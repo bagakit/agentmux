@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AppUsage, MetricsObservation, RendererPerformanceSnapshot, RendererTimingKind } from '@agentmux/core/control'
 
+const processTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium' })
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 
 
@@ -167,7 +168,9 @@ function ProcessDetails({ app, group, observation, available, paused }: GroupPro
   return <div className="performance-processes">
     <p className="performance-note">Process CPU is the latest interval average, not the group’s 10s peak. Peaks can occur at different times.</p>
     {processes.map(value => <div className="performance-resource-row performance-process-row" key={`${value.pid}:${value.creationTime}`} data-process-pid={value.pid} data-process-created={value.creationTime}>
-      <span className="performance-process-name"><strong>PID {value.pid}</strong><small>{value.type}{value.intervalMs === null ? ' · CPU interval unavailable' : ` · ${(value.intervalMs / 1000).toFixed(1)}s interval`}</small></span>
+      <span className="performance-process-name"><strong>PID {value.pid}</strong>
+        <small>Started {processTime.format(value.creationTime)}</small>
+        <small>{value.type}{value.intervalMs === null ? ' · CPU interval unavailable' : ` · ${(value.intervalMs / 1000).toFixed(1)}s interval`}</small></span>
       <ResourceCells cpu={value.cpuPercent} rss={value.rssKib} maximumRss={processRss} basis={basis} available={available} />
     </div>)}
     {processes.length < group.processCount ? <p className="performance-note">{group.processCount - processes.length} process details omitted in this group.</p> : null}

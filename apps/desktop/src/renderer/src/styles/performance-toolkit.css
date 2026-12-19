@@ -114,7 +114,7 @@ div.performance-run-summary > span { min-width:0; overflow:hidden; text-overflow
 /* One Tool, with a compact overview and room for deliberate analysis. */
 .performance-popover[data-performance-expanded=true] { width:min(960px,var(--toolkit-available-width,calc(100vw - 24px))); height:min(740px,var(--toolkit-available-height,calc(100vh - 48px))); max-height:calc(100vh - 48px); }
 .performance-popover:has(.performance-workbench) { container-type:inline-size; }
-.performance-popover:has(.performance-workbench[data-expanded=false]) { width:min(528px,calc(100vw - 24px)); max-height:min(704px,calc(100vh - 48px)); }
+.performance-popover:has(.performance-workbench[data-expanded=false]) { width:min(528px,calc(100vw - 24px)); height:min(652px,calc(100vh - 48px)); max-height:calc(100vh - 48px); }
 .performance-workbench { display:flex; flex-direction:column; min-height:0; flex:1; }
 .performance-workbench [role=tabpanel][hidden] { display:none; }
 .performance-navigation { position:relative; isolation:isolate; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); flex:none; gap:var(--sp-1); padding:var(--sp-1) var(--sp-3) var(--sp-3); border-bottom:1px solid var(--line-soft); }
@@ -127,7 +127,9 @@ div.performance-run-summary > span { min-width:0; overflow:hidden; text-overflow
 .performance-navigation > button[aria-selected=true] { color:var(--green-text); background:transparent; box-shadow:none; }
 .performance-navigation > .liquid-selection { border:0; background:linear-gradient(135deg,color-mix(in srgb,var(--green) 12%,transparent),transparent),var(--surface-3); box-shadow:var(--hl); }
 .performance-navigation > button:focus-visible { outline:1px solid var(--focus-line); outline-offset:1px; }
-.performance-workbench .performance-body { flex:1; padding-inline:clamp(12px,3.1cqi,20px); overscroll-behavior:contain; }
+.performance-workbench .performance-body { flex:1; display:flex; flex-direction:column; padding-inline:clamp(12px,3.1cqi,20px); overscroll-behavior:contain; }
+.performance-workbench .performance-body > * { flex:none; }
+.performance-workbench .performance-sources { margin-top:auto; }
 .performance-workbench :is(summary, button, select):focus-visible { outline:2px solid var(--focus-line); outline-offset:1px; }
 .performance-live__heading { padding:var(--sp-3) 0; }
 .performance-live__heading > div { display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--sp-3); min-width:0; }
