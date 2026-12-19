@@ -107,6 +107,41 @@ async function click(label: string) {
   expect(button, label).toBeDefined(); await act(async () => button!.click())
 }
 
+it('member review keeps only the pending member observation after the tab hides and releases it after completion', async () => {
+  cleanup.push(await useAppStore.getState().initialize())
+  const instance = await fixture('hidden-queue')
+  const { target, sid, original, d, tabId, attach, observeMember } = instance
+  const member = { ...target, target: { ...target.target, expectedAdmission: { kind: 'creation' as const, operationId: 'original-creation-hidden-queue' } } }
+  const owner = originalSourceInputOwnerKey(member.target.runtimeId, sid)
+  useAppStore.getState().setViewMode(owner, 'activity', { focus: false })
+  const core = d.core as unknown as { registry: import('../../../packages/core/src/agent-session-registry').AgentMuxAgentSessionRegistry; publisher: { publish(event: unknown): void } }
+  const status = async (state: 'working' | 'done', observedAt: number) => {
+    await core.registry.put({ ...original, updatedAt: observedAt, semanticStatus: { state, source: 'native-hook', observedAt } }, original.run)
+    await act(async () => core.publisher.publish({ type: 'agent-status', agentSessionId: sid, state, evidence: { source: 'native-hook', run: original.run, observedAt } }))
+  }
+  const render = (visible: boolean) => act(async () => root.render(<DesktopClientUiProvider>
+    <SpaceMemberWorkface target={member} visible={visible} active={visible} sourceTabId={tabId} />
+  </DesktopClientUiProvider>))
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue()
+  const observedAt = Date.now()
+  await status('working', observedAt)
+  await render(true)
+  await vi.waitFor(() => expect(observeMember).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'session', session: expect.objectContaining({ status: expect.objectContaining({ state: 'working' }) }) })))
+  await act(async () => { container.querySelector('[role="textbox"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+  const queued = useAppStore.getState().agentSteerQueues[owner]![0]!
+  expect(queued.promptCondition).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
+  await render(false)
+  const signals = () => vi.mocked(api.spaceMounts.member).mock.calls.map(call => call[2]).filter(signal => signal && !signal.aborted)
+  expect(signals()).toHaveLength(1)
+  await status('done', observedAt + 1)
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+  expect(submit.mock.calls[0]?.slice(0, 3)).toEqual([{ kind: 'space-member-target', target: member }, queued.text, queued.operationId])
+  await vi.waitFor(() => expect(signals()).toHaveLength(0))
+  expect(attach).not.toHaveBeenCalled()
+})
+
 it.each(['picker', 'completion', 'changed'] as const)('keeps mounted project references off both the local namesake and the executor in %s', async mode => {
   const instance = await fixture('project-' + mode)
   const { b, reference, target, sid, tabId, prompt, writes } = instance
