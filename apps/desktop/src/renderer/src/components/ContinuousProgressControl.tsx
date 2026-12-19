@@ -46,6 +46,29 @@ function recordedProgressRequest(request: ProgressRequest, result: AgentProgress
     loop.lastMutation.expectedRevision === (input.expectedLoop.revision ?? 0) && loop.lastMutation.requestDigest === continuousProgressRequestDigest(input))
 }
 
+function RetainedProgressRequest({ request, inspect }: {
+  request: ProgressRequest
+  inspect(request: ProgressRequest): Promise<void>
+}) {
+  const [checking, setChecking] = useState(false)
+  const [issue, setIssue] = useState<string>()
+  async function check() {
+    setChecking(true)
+    setIssue(undefined)
+    try { await inspect(request) }
+    catch (failure) { setIssue(presentError(failure)) }
+    finally { setChecking(false) }
+  }
+  return <div>
+    <p role="status">{request.dispatch === 'prepared' ? 'Not dispatched.' : issue ?? 'Original result remains unconfirmed.'}</p>
+    <code>{request.input.operationId}</code>
+    <pre className="continuous-progress-control__prompt">{JSON.stringify(request.input, null, 2)}</pre>
+    {request.dispatch !== 'prepared' && <Button type="button" disabled={checking} onClick={() => void check()}>
+      {checking ? 'Checking…' : 'Check retained request'}
+    </Button>}
+  </div>
+}
+
 /** Read the original Host only for this visible Session consumer; retained forms stay mounted. */
 type ContinuousProgressControlProps = {
   targetName?: string | undefined
@@ -209,6 +232,11 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     : sources.includes('active') ? 'active' : sources.includes('paused') ? 'paused'
     : sources.includes('inactive') ? 'inactive' : 'not-configured'
   useEffect(() => { onStatusChange?.(combinedStatus) }, [onStatusChange, combinedStatus])
+  async function inspectRetainedRequest(request: ProgressRequest) {
+    const result = await progressApi.list(request.input.target, request.input.operationId)
+    if (!recordedProgressRequest(request, result)) throw new Error('The original operation is still unconfirmed. No action was repeated.')
+    if (useLauncherState.getState().clearProgressRequest(draftKey, request)) await checkpointLauncherState()
+  }
   async function performRequest(request: ProgressRequest, releasePreparation?: () => void) {
     const captured = target
     try { await initializeLauncherState() }
@@ -236,17 +264,18 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     return run(request.input.operationId, async () => {
       const result = await (request.kind === 'create' ? progressApi.create(request.input) : progressApi.action(request.input.target,
         request.input.loopId, request.input.action, request.input.expectedLoop, request.input.operationId))
-      if (useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId !== request.input.operationId) return
       if (!recordedProgressRequest(request, result)) {
-        if (current.current === captured) setSaveNotice('The original result remains unconfirmed. Check the original operation before continuing.')
+        if (current.current === captured && useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId === request.input.operationId)
+          setSaveNotice('The original result remains unconfirmed. Check the original operation before continuing.')
         return
       }
       const local = 'loop' in result && (request.kind === 'action' || sameContinuousProgressTarget(result.loop, captured))
-      if (!useLauncherState.getState().clearProgressRequest(draftKey, request.input.operationId, local ? result.loop : undefined)) return
-      if (!local && current.current === captured) setSaveNotice('The Host confirmed the original creation. Current control of this automation is unconfirmed.')
+      const settled = useLauncherState.getState().clearProgressRequest(draftKey, request, local ? result.loop : undefined)
+      if (!settled) return
+      if (settled === 'current' && !local && current.current === captured) setSaveNotice('The Host confirmed the original creation. Current control of this automation is unconfirmed.')
       try { await checkpointLauncherState() }
       catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
-      return local ? result.loop : undefined
+      return settled === 'current' && local ? result.loop : undefined
     })
   }
   async function returnToEditing() {
@@ -280,10 +309,12 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       const confirmed = recordedProgressRequest(request, await records)
       const currentLoop = !confirmed && returnToLoop ? (await latest)?.find(value => request.kind === 'create'
         ? value.creationOperationId === request.input.operationId : value.loopId === request.input.loopId) : undefined
-      if (current.current !== captured || useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId !== request.input.operationId) return
       if (confirmed) {
-        useLauncherState.getState().clearProgressRequest(draftKey, request.input.operationId)
-        setSaveNotice('The original operation was found in Host storage. This is a recovered observation; no action was repeated.')
+        const settled = useLauncherState.getState().clearProgressRequest(draftKey, request)
+        if (!settled) return
+        if (settled === 'current' && current.current === captured) setSaveNotice('The original operation was found in Host storage. This is a recovered observation; no action was repeated.')
+      } else if (current.current !== captured || useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId !== request.input.operationId) {
+        return
       } else if (currentLoop) {
         useLauncherState.getState().retainProgressRequest(draftKey, request.input.operationId)
         setSaveNotice('The original loop is shown. The previous action remains unconfirmed below; it was not repeated.')
@@ -490,7 +521,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       {saveNotice ? <p>{saveNotice}</p> : null}
     </section> : null}
     {presented && previousRequests?.length ? <details><summary>Retained progress requests</summary>{previousRequests.map(request =>
-      <div key={request.input.operationId}><p>{request.dispatch === 'prepared' ? 'Not dispatched.' : 'Original result remains unconfirmed.'}</p><code>{request.input.operationId}</code><pre className="continuous-progress-control__prompt">{JSON.stringify(request.input, null, 2)}</pre></div>)}</details> : null}
+      <RetainedProgressRequest key={request.input.operationId} request={request} inspect={inspectRetainedRequest} />)}</details> : null}
     {selectedRule ? <>{progress}{loop && !pendingRequest && (!pendingUpdate || pendingUpdate.expectedLoop?.loopId === loop.loopId) && progressForm}</>
       : original ? <>{presented ? progress : null}{presented ? progressForm : null}<p className="continuous-progress-control__help">Calendar schedules are not connected through this original Session route.</p></> : <CalendarScheduleControl target={target} onStatusChange={setCalendarStatus} presented={visible} detailsPresented={presented} unified
       progressConfigured={!!loop}
