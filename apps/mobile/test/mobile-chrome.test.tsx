@@ -1,7 +1,10 @@
 import { fixtureEpoch, fixturePath } from '../../../test/fixture-values.mjs'
 import { readFileSync } from 'node:fs'
+import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
+import { readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { requestRelativeConversationView } from '@agentmux/core/conversation'
 import { PMO_TEAMS_TOPIC_ID } from '@agentmux/core/mote-preferences'
 import { MobileApp } from '../src/MobileApp'
 import { createBrowserPlatform } from '../src/platform/browser'
@@ -50,6 +53,8 @@ const topic = { topicId: 'topic-original', title: '讨论甲', summary: '', host
 function originalClient() {
   const f = fixture(), state = { rootFails: false, dialogueFails: false }
   f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'original-runtime', ownerInstanceId: 'original-process', availability: 'connected' })
+  // These catalog rows describe the connected Source's own Sessions on a concrete Host.
+  f.client.runtimeIdentity = () => ({ hostId, instanceId: 'original-runtime', protocolVersion: 1, processId: null, buildIdentity: 'fixture' })
   const rpc = vi.fn(async (method: string, params: any) => {
     if (method === 'space.ls') {
       if (state.rootFails && JSON.stringify(params.target) === '{}') throw new Error('原需要你来源暂不可读')
@@ -77,6 +82,9 @@ function originalClient() {
 }
 
 const shown = (root: ParentNode, selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].filter(node => !node.closest('[hidden]'))
+// The primary pane groups the header and work. Keep its siblings in the count too.
+const shellRows = (element: HTMLElement) => [...element.querySelector('.mobile-app')!.children]
+  .flatMap(node => node.matches('.mobile-primary-pane') ? [...node.children] : [node])
 const header = (element: HTMLElement) => element.querySelector<HTMLElement>('.mobile-header')!
 const strip = (element: HTMLElement) => element.querySelector<HTMLElement>('.mobile-mote-context')!
 async function settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) }) }
@@ -108,8 +116,10 @@ function expectWork(element: HTMLElement, page: string, back?: string) {
 }
 
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
+const closeReaders: Array<() => Promise<void>> = []
 afterEach(async () => {
   for (const item of mounted.splice(0)) { await act(async () => item.root.unmount()); item.element.remove() }
+  for (const close of closeReaders.splice(0)) await close()
   document.head.querySelectorAll('style[data-mobile-chrome]').forEach(node => node.remove())
   delete document.documentElement.dataset.browserKeyboard
   document.body.replaceChildren(); vi.restoreAllMocks()
@@ -248,7 +258,7 @@ describe('actual phone chrome around work', () => {
     expect(view.element.querySelector('.mobile-mote-team-summary')).toBeNull()
     expect(header(view.element).querySelector('.mobile-session-title')?.textContent).toBe('Member Agent')
     // Everything above the conversation names the member exactly once: the header owns the name.
-    const chrome = [...view.element.querySelector('.mobile-app')!.children].filter(node => !node.matches('.mobile-main, .mobile-navigation-bar') && !node.closest('[hidden]'))
+    const chrome = shellRows(view.element).filter(node => !node.matches('.mobile-main, .mobile-navigation-bar') && !node.closest('[hidden]'))
     expect(chrome.map(node => node.textContent ?? '').join('').split('Member Agent')).toHaveLength(2)
     expect(member.querySelector('.mobile-mote-context__role')?.textContent).toBe('成员')
     expect(button(member, '查看本 Mote 团队')).toBeDefined()
@@ -303,14 +313,45 @@ describe('actual phone chrome around work', () => {
   })
 
   it('returns between Focus and the open conversation three times without new reads, a rebuilt conversation or a lost draft', async () => {
-    const f = originalClient(), view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
+    const f = originalClient(), sid = 'session-original'
+    // The shared fake rebuilds both full histories for every delta. Measure actual Core reads instead.
+    const native = await nativeHistoryFixture('codex', cwd => jsonl([
+      { type: 'session_meta', payload: { id: 'native-main', cwd } },
+      { type: 'response_item', payload: { type: 'message', id: 'original-reply', role: 'assistant',
+        content: [{ type: 'output_text', text: '保留原阅读正文' }] } }
+    ]), { agentSessionId: sid })
+    closeReaders.push(native.close)
+    const reader = native.client
+    const full = vi.fn(reader.readAgentConversation.bind(reader)), changes = vi.fn(reader.readConversationChanges.bind(reader))
+    const history = vi.spyOn(reader.providers.get('codex'), 'readSessionHistoryPage')
+    const timeline = vi.spyOn(native.store, readCapturedHistoryOpening)
+    const release = vi.fn()
+    const observe = vi.fn(async (...args: Parameters<typeof reader.observeConversation>) => {
+      const handle = await reader.observeConversation(...args)
+      if (!args[0].view) return handle
+      return { ...handle, dispose() { release(); handle.dispose() } }
+    })
+    Object.assign(f.client, { readAgentConversation: full, readConversationChanges: changes, observeConversation: observe,
+      releaseConversationView: reader.releaseConversationView.bind(reader) })
+    const view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
     await openPrimary(view.element, 'Focus')
     await openRow(view.element, '.mobile-focus-project', 'Original Agent')
     const surface = view.element.querySelector('.mobile-conversation-slot')!.firstElementChild, originalEditor = editor(view.element)
     await paste(view.element, '往返之间保留的原草稿')
-    await settle()
-    const cost = () => ({ catalog: f.calls('space.ls'), subscriptions: vi.mocked(f.client.observeSessionHistory).mock.calls.length,
-      releases: f.disposeHistory.mock.calls.length, history: f.readHistory.mock.calls.length, timeline: f.readTimeline.mock.calls.length })
+    await vi.waitFor(async () => {
+      await settle()
+      expect(view.element.textContent).toContain('保留原阅读正文')
+      // Do not charge a late initial source opening to a return trip.
+      const count = changes.mock.calls.length
+      const page = await changes.mock.results.at(-1)?.value
+      expect(page?.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
+      expect(page?.more).toBe(false)
+      await settle()
+      expect(changes.mock.calls).toHaveLength(count)
+    }, { timeout: 8000, interval: 10 })
+    const cost = () => ({ catalog: f.calls('space.ls'), subscriptions: observe.mock.calls.length,
+      releases: release.mock.calls.length, full: full.mock.calls.length, changes: changes.mock.calls.length,
+      history: history.mock.calls.length, timeline: timeline.mock.calls.length })
     const trips: Array<ReturnType<typeof cost>> = []
     for (let trip = 1; trip <= 3; trip++) {
       const start = cost()
@@ -318,13 +359,26 @@ describe('actual phone chrome around work', () => {
       expectRoot(view.element, `Focus after return ${trip}`)
       await openRow(view.element, '.mobile-focus-project', 'Original Agent')
       expectWork(view.element, `conversation after return ${trip}`, '返回 Focus')
+      await vi.waitFor(async () => {
+        await settle()
+        expect(changes.mock.calls.length - start.changes).toBe(2)
+        const page = await changes.mock.results.at(-1)!.value
+        expect(page).toMatchObject({ more: false, update: 'unchanged' })
+      }, { timeout: 8000, interval: 10 })
       await settle()
+      const [delta, catchUp] = changes.mock.calls.slice(start.changes)
+      expect(catchUp![0]).toEqual(delta![0])
+      expect(delta![0].view).toBe(requestRelativeConversationView(observe.mock.calls[start.subscriptions]![0].view!))
+      expect(changes.mock.invocationCallOrder[start.changes]).toBeLessThan(observe.mock.invocationCallOrder[start.subscriptions]!)
+      expect(changes.mock.invocationCallOrder[start.changes + 1]).toBeGreaterThan(observe.mock.invocationCallOrder[start.subscriptions]!)
+      expect(view.element.textContent).toContain('保留原阅读正文')
       const end = cost()
       trips.push(Object.fromEntries(Object.entries(end).map(([key, value]) => [key, value - start[key as keyof typeof start]])) as ReturnType<typeof cost>)
       expect(view.element.querySelector('.mobile-conversation-slot')!.firstElementChild, `conversation instance after return ${trip}`).toBe(surface)
     }
-    // A hidden conversation releases its live reading and resumes it once when shown again.
-    expect(trips[0]).toMatchObject({ subscriptions: 1, releases: 1, history: 1, timeline: 1 })
+    // The retained view resumes from its accepted cut, then closes the read/watch gap with one
+    // delta. Neither request may reopen native or captured history.
+    expect(trips[0]).toMatchObject({ subscriptions: 1, releases: 1, full: 0, changes: 2, history: 0, timeline: 0 })
     // Catalog budget per trip: the shown Focus directory, the resumed attention reader, and the Mote team and header identity.
     expect(trips[0]!.catalog).toBeLessThanOrEqual(4)
     expect(trips[1], 'the second trip costs what the first did').toEqual(trips[0])
@@ -332,7 +386,7 @@ describe('actual phone chrome around work', () => {
     expect(editor(view.element)).toBe(originalEditor)
     expect(originalEditor.textContent).toBe('往返之间保留的原草稿')
     expect(f.submit).not.toHaveBeenCalled()
-  })
+  }, 30000)
 
   it('animates only a returning tab bar, through a motion attribute that reduced motion and the soft keyboard override', async () => {
     const css = ['../src/mobile.css', '../src/navigation/shell.css', '../src/conversation/chrome.css'].map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n')
@@ -389,7 +443,7 @@ describe('actual phone chrome around work', () => {
   it('keeps the terminal under its one header without the Mote context strip, for the Mote main and a member alike', async () => {
     const f = originalClient(), view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
     // Everything above the work area, other than the work area itself and the bounded notices.
-    const chromeRows = () => [...view.element.querySelector('.mobile-app')!.children].filter(node => !node.matches('.mobile-main, .mobile-notice-stack') && !node.closest('[hidden]'))
+    const chromeRows = () => shellRows(view.element).filter(node => !node.matches('.mobile-main, .mobile-notice-stack') && !node.closest('[hidden]'))
     for (const variant of ['main', 'member'] as const) {
       if (variant === 'member') {
         await click(button(header(view.element), '返回 Mote'))
