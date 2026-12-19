@@ -593,6 +593,40 @@ it('distinguishes recent deliveries from activity and updates the original proje
   expect(useAppStore.getState().sessions).toBe(sessions)
 })
 
+it.each(['list', 'cards'] as const)('opens the exact %s delivery from a filtered folder and lists tied Topic owners once', async focusTaskLayout => {
+  const { at, firstProject } = await independentContainerScene()
+  const space = directoryIdentity(firstProject.hostId, firstProject.path)
+  const { zoneId } = source(topicBy('a'))
+  const metadata = (id: string, completed: number) => {
+    const agentSessionId = `canonical-${id}`
+    return [JSON.stringify(['local', agentSessionId]), { hostId: 'local', agentSessionId, providerId: 'codex', executorId: 'codex',
+      workspacePath: id === 'hot-topic' ? topicBy('a').directoryPath : firstProject.path, label: id,
+      state: 'active', retainedTaskActivityAt: at + 9000, retainedTaskCompletedAt: completed }]
+  }
+  await act(async () => useAppStore.setState({ focusTaskLayout, spaceZoneBindings: {
+    ...bindings, [zoneId]: { ...bindings[zoneId]!, relations: { [space]: true } }
+  }, sessionNameMetadata: Object.fromEntries([metadata('hot-topic', at + 5000), metadata('project', at + 5000),
+    metadata('checkout', at + 1000), metadata('second-project', at + 4000)]) }))
+  await focusScanAction(host, 'Recent deliveries')
+  await search('Task project')
+  const trigger = laneFor('project').querySelector<HTMLButtonElement>('.focus-group-delivery')!
+  expect(trigger.querySelector('time')?.dateTime).toBe(new Date(at + 5000).toISOString())
+  await act(async () => trigger.click())
+  const entries = [...document.querySelectorAll<HTMLButtonElement>('.focus-delivery-member')]
+  expect(entries).toHaveLength(2)
+  const original = entries.find(entry => entry.textContent?.includes('Task hot-topic'))!
+  expect(original.textContent).toContain('Alpha Topic')
+  expect(original.textContent).toContain('Outside current filters')
+  expect(select).not.toHaveBeenCalled()
+  await act(async () => useAppStore.setState({ sessionNameMetadata: Object.fromEntries([metadata('project', at + 7000)]) }))
+  expect(trigger.querySelector('time')?.dateTime).toBe(new Date(at + 7000).toISOString())
+  expect(original.isConnected).toBe(true)
+  await act(async () => original.click())
+  expect(select).toHaveBeenCalledWith('hot-topic', undefined)
+  expect(card('hot-topic')).toBeNull()
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')?.value).toBe('Task project')
+})
+
 it.each(['changed', 'ambiguous'] as const)('does not promote a delivery when the native source is %s', async state => {
   const { at, before } = await independentContainerScene()
   const sessions = before.sessions.map(row => row.kind === 'agent' && row.id === 'hot-topic'
