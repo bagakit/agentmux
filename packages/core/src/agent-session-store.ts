@@ -2210,7 +2210,7 @@ function assertLifecycleCommit(
         !isDeepStrictEqual(operation.restartLaunch, original.restartLaunch) ||
         !isDeepStrictEqual(operation.messageInput, original.messageInput) ||
         !isDeepStrictEqual(operation.previousRun, original.previousRun) || !isDeepStrictEqual(operation.nativeTarget, original.nativeTarget) ||
-        original.launchInput && ['input', 'prompt', 'message', 'digest', 'delivery', 'lifecycleOperationId', 'launchPlan'].some(
+        original.launchInput && ['input', 'inputEpoch', 'authorCheck', 'prompt', 'message', 'digest', 'delivery', 'lifecycleOperationId', 'launchPlan'].some(
           key => !isDeepStrictEqual(operation.launchInput?.[key as keyof NonNullable<typeof operation.launchInput>], original.launchInput![key as keyof NonNullable<typeof original.launchInput>])))) {
       throw new AgentMuxError('Resume commit changed its original prepared identity or input.', 'INVALID_AGENT_SESSION_STORE')
     }
