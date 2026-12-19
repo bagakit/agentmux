@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { dirname, join } from 'node:path'
-import { StatementSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { AgentMuxControlServer, parseUserContextParams, parseUserContextResult, type UserContextResultMap } from '@agentmux/core'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { fixture, identity, other, person, ref, source, target } from './helpers/context-heartbeat.js'
@@ -101,6 +101,96 @@ it('suspends reads and heartbeat intake while keeping the personal source, anoth
   f.batch() // Do not introduce another message through shared collection.
   await f.tick('after')
   expect((await f.history()).events).toHaveLength(1)
+})
+
+it('keeps dated heartbeat and page reads independent of out-of-window bodies in both archives',async()=>{
+  const sample=fixture()
+  const call=sample.host.owner.call.bind(sample.host.owner)
+  await call('context.source',{source,enabled:true,retention:'full'},person)
+  await call('context.subscribe',{...grant,scope:{read:'summary',range:{from:100,to:200}}},person)
+  const trace=vi.spyOn(DatabaseSync.prototype,'prepare')
+  await call('context.ls',{target},main)
+  const reader=trace.mock.contexts[0] as DatabaseSync
+  trace.mockRestore()
+  const database=new DatabaseSync(sample.path)
+  try {
+    const extract=database.prepare('SELECT json_extract(?,?) AS field')
+    let decoded=0
+    reader.function('json_extract',{deterministic:true},(data,field)=>{
+      if (field==='$.at') decoded++
+      return extract.get(data,field)!.field ?? null
+    })
+    const grow=(first:number,last:number)=>{
+      for (const [parity,table] of ['signals','personal_signals'].entries())
+        database.prepare(`WITH RECURSIVE noise(position) AS (VALUES(?) UNION ALL SELECT position+2 FROM noise WHERE position+2<=?)
+          INSERT INTO ${table}(seq,source,native,data)
+          SELECT position,?,'noise-'||position,json_object('id','noise-'||position,'senderId','author','kind','text','at',20,'text','unrelated')
+          FROM noise`).run(first+parity,last,JSON.stringify(source))
+    }
+    async function measure(size:number) {
+      decoded=0
+      expect(await sample.tick('empty-'+size)).toBe(true)
+      const heartbeat=decoded
+      const page=await call('context.events',{...ref,limit:1},main)
+      expect(page).toMatchObject({events:[],next:null,subscription:{pending:false,reviewed:0}})
+      return {heartbeat,page:decoded-heartbeat}
+    }
+    grow(1,50)
+    expect(reader.prepare("SELECT json_extract(data,'$.at') AS saved FROM signals WHERE seq=1").get()?.saved).toBe(20)
+    expect(decoded).toBe(1)
+    const small=await measure(50)
+    grow(51,5000)
+    const large=await measure(5000)
+    console.log(JSON.stringify({probe:'dated-context-decoding',small,large}))
+    expect.soft(large).toEqual(small)
+    expect.soft(large).toEqual({heartbeat:0,page:0})
+    await sample.set(true)
+    sample.collect.mockResolvedValueOnce({cursor:'in-range',more:false,events:[
+      {id:'arrival',kind:'text',senderId:'author',at:100,text:'visible'}]})
+    await call('context.collect',{source},person)
+    decoded=0
+    await sample.tick('arrival')
+    expect((await sample.history()).events).toMatchObject([{through:5001}])
+    expect(await call('context.events',ref,main)).toMatchObject({
+      events:[{sequence:5001,text:'visible'}],subscription:{pending:true,reviewed:0}})
+    expect(decoded).toBe(0)
+    expect(sample.collect).toHaveBeenCalledOnce()
+  } finally {database.close()}
+})
+
+it('preserves dated sequence order and independent review across damaged rows, pause and reopen',async()=>{
+  const sample=fixture()
+  const range={from:100,to:200}
+  const second={subscriptionId:'live'}
+  const saved=(id:string,at:number)=>({id,at,kind:'text' as const,senderId:'author',text:id})
+  const call=sample.host.owner.call.bind(sample.host.owner)
+  await call('context.source',{source,enabled:true,retention:'full'},person)
+  await call('context.subscribe',{...grant,scope:{read:'full',range}},person)
+  await sample.grant(second.subscriptionId,source.channelId,other)
+  sample.collect.mockResolvedValueOnce({cursor:'private',more:false,events:[saved('before',99),saved('late',199),saved('end',200)]})
+  await call('context.collect',{source},person)
+  sample.collect.mockResolvedValueOnce({cursor:'shared',more:false,events:[saved('start',100),saved('outside',20)]})
+  await call('context.sync',second,person)
+  const first=await call('context.events',{...ref,limit:1},main)
+  expect(first).toMatchObject({events:[{sequence:2,text:'late'}],next:2})
+  expect(await call('context.events',{...ref,after:first.next!},main)).toMatchObject({events:[{sequence:4,text:'start'}],next:null})
+  expect((await call('context.history',{source,range,recent:true},person)).events.map(item=>item.sequence)).toEqual([4,2])
+  await expect(call('context.review',{...ref,sequence:3},main)).rejects.toMatchObject(deny)
+  await expect(call('context.read',{...ref,sequence:3},main)).rejects.toMatchObject(deny)
+  await expect(call('context.read',{...second,sequence:2},main)).rejects.toMatchObject(deny)
+  expect(await call('context.read',{...ref,sequence:2},main)).toMatchObject({event:{text:'late'}})
+  expect(await call('context.review',{...ref,sequence:4},main)).toMatchObject({pending:false,reviewed:4})
+  const database=new DatabaseSync(sample.path)
+  try {
+    database.exec("UPDATE signals SET data='{' WHERE seq=5; UPDATE personal_signals SET data='{' WHERE seq=1")
+  } finally {database.close()}
+  await expect(call('context.delivery',change(false,0),main)).rejects.toMatchObject(deny)
+  expect(await call('context.delivery',change(false,0),person)).toMatchObject({receiving:false,reviewed:4,deliveryRevision:1})
+  sample.reopen()
+  await expect(sample.host.owner.call('context.events',ref,main)).rejects.toMatchObject(deny)
+  expect(await sample.host.owner.call('context.delivery',change(true,1),person)).toMatchObject({receiving:true,reviewed:4,pending:false})
+  expect((await sample.host.owner.call('context.events',{...ref,after:0},main)).events.map(item=>item.sequence)).toEqual([2,4])
+  expect((await sample.host.owner.call('context.ls',{target:other},main)).subscriptions).toMatchObject([{...second,reviewed:0,pending:true}])
 })
 
 it('does not commit a delayed sync across a pause and immediate restart',async()=>{
