@@ -7,6 +7,12 @@ import { AgentMuxError } from '../src/errors.js'
 import type { AgentMuxAgentSessionStore } from '../src/agent-session-store.js'
 import { cleanups, fixture } from './helpers/prepared-resume-fixture.js'
 
+function barrier<Value = void>() {
+  let resolve!: (value: Value) => void
+  const promise = new Promise<Value>(accept => { resolve = accept })
+  return { promise, resolve }
+}
+
 async function authorizedRecovery(delivery: 'positional-argv' | 'post-launch-only', recheckMaxAttempts = 0) {
   const sample = await fixture(delivery)
   const { client, previous, request, root } = sample
@@ -128,6 +134,38 @@ it.each(['reader-closed', 'revoked', 'cold'])('rechecks an admitted Hosted input
   }
 })
 
+it('keeps the scheduled recovery when a different direct request loses authority after preparation', async () => {
+  const sample = await authorizedRecovery('positional-argv', 2)
+  const { agentSessionId, operationId } = sample.intent
+  const supervisor = sample.inner.recovery.continuitySupervisor
+  const timer: { at(id: string, operation: string, deadline: number, execute: () => void): void } = supervisor
+  const schedule = timer.at.bind(timer)
+  const due = barrier<() => void>()
+  vi.spyOn(timer, 'at').mockImplementationOnce((id, operation, deadline, execute) =>
+    schedule(id, operation, deadline, () => due.resolve(execute)))
+  vi.spyOn(sample.inner.kernel, 'status').mockRejectedValueOnce(new AgentMuxError('First status unavailable', 'CONTROL_UNAVAILABLE'))
+  await expect(sample.local()).resolves.toMatchObject({ value: { kind: 'pending', reason: 'runtime-unverified' } })
+  const waiting = await sample.read()
+  expect(waiting).toMatchObject({ operationId, nextActionAt: expect.any(Number), launchInput: { authorCheck: 'local' } })
+  const direct = { ...sample.request, operationId: 'revoked-direct' }
+  sample.afterPreparation(sample.revoke)
+  await expect(sample.resume(direct)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const held = await sample.store.readMetadata(agentSessionId)
+  const revoked = held?.continuityOperations?.[direct.operationId]
+  expect(revoked).toMatchObject({ kind: 'pending', reason: 'input-before-start', errorCode: 'CONTROL_PERMISSION_DENIED',
+    launchInput: { state: 'prepared', input: { prompt: direct.prompt } } })
+  expect(sample.start).not.toHaveBeenCalled()
+  const recheck = await due.promise
+  recheck()
+  await supervisor.serialize(agentSessionId, async () => {})
+  const restored = await sample.client.readAgentSession(agentSessionId)
+  expect(restored?.continuity).toMatchObject({ operationId, kind: 'resumed', newRun: restored?.run,
+    launchInput: { state: 'launch-carried', input: { prompt: sample.intent.input.prompt, sourceDevice: sample.localSource } } })
+  expect(held?.continuity).toEqual(waiting)
+  expect(restored?.continuityOperations?.[direct.operationId]).toEqual(revoked)
+  sample.noReplacement()
+})
+
 it.each([
   ['CONTROL_PERMISSION_DENIED', 'positional-argv'],
   ['CONTROL_UNAVAILABLE', 'positional-argv'],
@@ -213,6 +251,58 @@ it('rejoins a direct post-launch input after device rename and preserves its ori
   expect((await sample.read())?.errorCode).toBeUndefined()
   await sample.resume()
   sample.noReplacement(1)
+})
+
+it('keeps a confirmed post-launch receipt when an unauthorized observer finishes last', async () => {
+  const sample = await authorizedRecovery('post-launch-only')
+  sample.start.mockImplementationOnce(async (...args: unknown[]) => {
+    await sample.nativeStart(...args)
+    throw new AgentMuxError('Original Start reply lost', 'CONTROL_UNAVAILABLE')
+  })
+  await expect(sample.invoke()).resolves.toMatchObject({ value: { kind: 'pending', reason: 'operation-unconfirmed' } })
+  const observer = await sample.reader()
+  const store: AgentMuxAgentSessionStore = observer.store
+  const save = store.compareAndSwapMetadata.bind(store)
+  const recorded = barrier(), release = barrier()
+  const { agentSessionId, operationId } = sample.intent
+  vi.spyOn(store, 'compareAndSwapMetadata').mockImplementation(async (...args) => {
+    await save(...args)
+    if (args[1]?.continuityOperations?.[operationId]?.errorCode === 'AGENT_INPUT_AUTHORIZATION_REQUIRED') {
+      recorded.resolve()
+      await release.promise
+    }
+  })
+  const reading = observer.client.ensureAgentContinuity(sample.intent)
+  try {
+    await Promise.race([recorded.promise, reading.then(() => { throw new Error('Observer did not record missing authority') })])
+    const pending = await sample.read()
+    expect(pending).toMatchObject({ kind: 'resumed', errorCode: 'AGENT_INPUT_AUTHORIZATION_REQUIRED',
+      error: expect.stringMatching(/rejoin/i), launchInput: { state: 'prepared' } })
+    sample.noReplacement()
+    await expect(sample.invoke()).resolves.toMatchObject({ value: { kind: 'resumed', run: pending!.newRun,
+      continuity: { launchInput: { state: 'terminal-confirmed', key: pending!.launchInput!.key } } } })
+    const confirmed = await sample.read()
+    expect(confirmed?.errorCode).toBeUndefined()
+    expect(confirmed?.error).toBeUndefined()
+    expect((await sample.client.inspectAgentPromptSubmission(confirmed!.launchInput!.key!))?.admission?.acknowledged).toBe(true)
+    release.resolve()
+    const late = await reading
+    expect(late.continuity?.errorCode).toBeUndefined()
+    expect(late.continuity?.error).toBeUndefined()
+    expect(late.continuity).toEqual(confirmed)
+    expect(late).toMatchObject({ kind: 'resumed', session: { run: confirmed!.newRun, continuity: confirmed } })
+    const saved = await store.readMetadata(agentSessionId)
+    expect(saved?.continuityOperations?.[operationId]).toEqual(late.continuity)
+    expect(saved?.continuity).toEqual(late.continuity)
+    const replay = await observer.client.ensureAgentContinuity(sample.intent)
+    expect(replay.continuity?.launchInput).toEqual(confirmed?.launchInput)
+    expect(replay.continuity?.errorCode).toBeUndefined()
+    expect(replay.continuity?.error).toBeUndefined()
+    sample.noReplacement(1)
+  } finally {
+    release.resolve()
+    await reading.catch(() => {})
+  }
 })
 
 it.each(['local', 'device'])('reports a legacy %s direct input with unknown authority while reattaching its healthy Run', async source => {
