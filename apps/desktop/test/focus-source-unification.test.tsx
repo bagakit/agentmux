@@ -1045,6 +1045,19 @@ it('the ordinary source projection preserves the complete mixed Tab, narrows onl
   expect((await f.b.spatial.read())!.graph.regions).toHaveLength(2)
 })
 
+it('dismisses the earlier source chooser when the user selects a different local task', async () => {
+  const original = await fixture({ foreign: true, multiple: true })
+  await original.settle(2)
+  const source = cards().find(card => card.dataset.sessionId !== SID)!
+  const local = cards().find(card => card.dataset.sessionId === SID)!
+  await act(async () => source.click())
+  expect(dom.container.querySelectorAll('.focus-location-choice')).toHaveLength(2)
+  await act(async () => local.click())
+  expect(original.navigate).toHaveBeenCalledWith(SID, undefined)
+  expect(dom.container.querySelector('.focus-location-choices')).toBeNull()
+  expect(cards().find(card => card.dataset.sessionId !== SID)).toBe(source)
+})
+
 it('several original positions are one Context and primary selection asks for an exact workface without choosing the first', async () => {
   const f = await fixture({ foreign: true, multiple: true }); await f.settle(2)
   // The extra retained position has no creation admission. Its metadata may be
