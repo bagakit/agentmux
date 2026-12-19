@@ -22,6 +22,7 @@ export type ContextSearch = {
 export type ContextSearchResult = {
   items: {
     ref: ContextReference
+    version: string
     at: number
     kind: ContextSignal['kind']
     senderId: string
@@ -82,10 +83,14 @@ function timestamp(value: unknown, range: ContextRange | undefined, code: Code) 
   return at
 }
 
+export function searchVersion(revision: unknown, code: Code) {
+  if (typeof revision !== 'string' || !/^[0-9a-f]{64}$/u.test(revision)) invalid(code)
+  return revision
+}
+
 function cursor(value: unknown, range: ContextRange | undefined, code: Code): Cursor {
   const { at, sequence, revision } = rpcRecord(value, ['at', 'sequence', 'revision'], code)
-  if (typeof revision !== 'string' || !/^[0-9a-f]{64}$/u.test(revision)) invalid(code)
-  return { at: timestamp(at, range, code), sequence: integer(sequence, code, 1), revision }
+  return { at: timestamp(at, range, code), sequence: integer(sequence, code, 1), revision: searchVersion(revision,code) }
 }
 
 export function parseSearch(value: unknown): ContextSearch {
@@ -156,7 +161,8 @@ export function parseSearchResult(value: unknown, input: ContextSearch): Context
   const seen = new Set(input.cursor ? [input.cursor.sequence] : [])
   let previous: Position | undefined = input.cursor
   for (const row of items) {
-    const item = rpcRecord(row, ['ref', 'at', 'kind', 'senderId', 'senderName', 'displayName', 'field', 'snippet', 'start', 'length', 'mediaCount'], protocol)
+    const item = rpcRecord(row, ['ref', 'version', 'at', 'kind', 'senderId', 'senderName', 'displayName', 'field', 'snippet', 'start', 'length', 'mediaCount'], protocol)
+    searchVersion(item.version,protocol)
     const ref = rpcRecord(item.ref, ['source', 'sequence'], protocol)
     const origin = source(ref.source, protocol)
     if (input.sources !== 'all' && !input.sources.some(selected => sameSource(origin, selected))) invalid()

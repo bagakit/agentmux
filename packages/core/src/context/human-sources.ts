@@ -1,7 +1,7 @@
 import { checkParts, checkResource, isStyledHistory, type ContextHistoryFormat, type ContextMessagePart } from './message-content.js'
 import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
-import { parseSearch, parseSearchResult, type ContextSearch, type ContextSearchResult } from './search.js'
+import { parseSearch, parseSearchResult, searchVersion, type ContextSearch, type ContextSearchResult } from './search.js'
 import { discoveryLimits, isConversationName, type ConversationPage } from './discovery.js'
 import { rpcRecord } from '../rpc-data.js'
 import { contextCapabilities, contextEvents, hookStatuses, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
@@ -60,8 +60,8 @@ export type HumanSourceParamsMap = {
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true; topic?: { anchor: number; restart?: true } }
   /** Sent order requires recent. Continue with both the last at (beforeAt) and sequence (after). */
-  'context.history': { source: ContextSource; recent?: true; bodies?: true; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; referencesOf?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
-  'context.item': { source: ContextSource; sequence: number; rich?: ContextHistoryFormat }
+  'context.history': { source: ContextSource; recent?: true; bodies?: true; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; expectedVersion?: string; referencesOf?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
+  'context.item': { source: ContextSource; sequence: number; rich?: ContextHistoryFormat; expectedVersion?: string }
   'context.resource': { source: ContextSource; sequence: number; resourceId: string; purpose?: 'preview' }
 }
 export type HumanSourceResultMap = {
@@ -99,8 +99,8 @@ const fields = {
   'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
-  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich'],
-  'context.item': ['source', 'sequence', 'rich'],
+  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich', 'expectedVersion'],
+  'context.item': ['source', 'sequence', 'rich', 'expectedVersion'],
   'context.resource': ['source', 'sequence', 'resourceId', 'purpose']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.search'|'context.query'|'context.around'>, readonly string[]>
 
@@ -116,6 +116,10 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
   if (method==='context.around') return parseAround(value) as HumanSourceParamsMap[M]
   const p = rpcRecord(value, fields[method as keyof typeof fields], code)
   if ('rich' in p && p.rich !== true && !isStyledHistory(p.rich)) invalid(code)
+  if ('expectedVersion' in p) {
+    if (method === 'context.history' && !('anchor' in p)) invalid(code)
+    searchVersion(p.expectedVersion,code)
+  }
   switch (method) {
     case 'context.discover':
       id(p.adapterId,code)
