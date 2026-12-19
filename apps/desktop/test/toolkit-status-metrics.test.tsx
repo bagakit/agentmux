@@ -694,6 +694,30 @@ it('separates rolling average, latest and peak output and inspects both series a
   expect(document.querySelector('.fleet-output')?.textContent).toContain('Partial coverage')
 })
 
+it('pins the original interval across a manual refresh while the status bar keeps following new reports', async () => {
+  let publish!: (at: number) => void
+  const observe = vi.spyOn(api.toolkit, 'observe').mockImplementation((toolId, deliver) => {
+    expect(toolId).toBe(AGENT_OBSERVATION_TOOL_ID)
+    publish = at => deliver({ schema: 'agentmux.toolkit.v1', kind: 'throughput', toolId: AGENT_OBSERVATION_TOOL_ID,
+      observation: outputThroughput([{ at, source: 'external', outputTokens: at === 300000 ? 3000 : 6000 }], at, 1, ['codex'], false) })
+    return { dispose: vi.fn() }
+  })
+  useAppStore.setState({ config: composerConfig, sessions: [] })
+  await dom.render(footer)
+  const click = async (selector: string) => act(async () => { document.querySelector<HTMLButtonElement>(selector)!.click() })
+  await act(async () => publish(300000))
+  await click(`button[data-toolkit-id="${AGENT_OBSERVATION_TOOL_ID}"]`)
+  await click('.performance-trend-inspect')
+  await click('.performance-actions button')
+  expect(observe).toHaveBeenCalledTimes(2)
+  expect(document.querySelector('.fleet-output__rates')).toBeNull()
+  await act(async () => publish(310001))
+  expect(metricIn(AGENT_OBSERVATION_TOOL_ID, 'throughput')?.textContent).toBe('Fleet20 tok/s')
+  expect(document.querySelector('[data-sample-state=selected] > span')?.textContent).toBe('Output 300 tok/s')
+  await click('[aria-label^="Latest "]')
+  expect(document.querySelector('[data-sample-state=idle] > span')?.textContent).toBe('Output 600 tok/s')
+})
+
 it('pins the original Fleet window through poll drift, then returns to current readings without rebucketing the selection', async () => {
   const show = async (now: number, sources = 1) => {
     const sample = outputThroughput([
@@ -721,7 +745,8 @@ it('pins the original Fleet window through poll drift, then returns to current r
   await show(450000)
   expect(detail()).toBe('Sample expired')
   await click('[aria-label^="Latest"]')
-  expect(document.querySelector('.fleet-output__summary')?.textContent).toContain('800 output tokens')
+  // The report one millisecond after the cutoff still contributes.
+  expect(document.querySelector('.fleet-output__summary')?.textContent).toContain((200 + 800).toLocaleString() + ' output tokens')
   await inspect()
   await show(460020)
   await click('[aria-label^="Latest"]')

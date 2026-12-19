@@ -137,6 +137,13 @@ app.whenReady().then(async () => {
     await waitUntil("document.querySelector('.performance-trend-inspect')")
     await read("document.querySelector('.performance-trend-inspect').click()")
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Output 517 tok/s')`)
+    await read("document.querySelector('.performance-actions button').click()")
+    await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Output 517 tok/s')`)
+    await read(`document.querySelector('.fleet-output [aria-label="Next sample"]').focus()`)
+    win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+    win.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'})
+    await waitUntil(`document.activeElement === document.querySelector('.fleet-output .performance-trend') &&
+      document.querySelector('.fleet-output [data-sample-state=idle]')`)
     for (const [sample, expected] of [['untimed', 'No matching engine timing'], ['partial', 'Partial coverage']]) {
       await read(`window.metricsScene('dark', 'footer', '${sample}')`)
       await read("document.querySelector('.performance-actions button').click()")
