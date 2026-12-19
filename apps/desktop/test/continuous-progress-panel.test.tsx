@@ -1,6 +1,6 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ContinuousProgressPanel } from '../src/renderer/src/components/ContinuousProgressPanel'
@@ -391,6 +391,102 @@ describe('continuous progress panel', () => {
     expect(update.mock.calls).toEqual([[request], [request], [request]])
     expect(held()?.progressUpdate).toBeUndefined()
     expect(held()?.progressDraft?.prompt).toBe(mode === 'unchanged' ? undefined : request.prompt)
+  })
+
+  it.each([
+    { winner: 'first', order: 'success first' },
+    { winner: 'first', order: 'failure first' },
+    { winner: 'retry', order: 'success first' },
+    { winner: 'retry', order: 'failure first' }
+  ])('shares the confirmed $winner save across both editors with $order', async ({ winner, order }) => {
+    const original = saved('paused')
+    const accepted = { ...original, prompt: 'Confirmed by Host', revision: 1 }
+    const success = deferred<ReturnType<typeof confirmed>>(), failure = deferred<never>()
+    const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [original] })
+    const update = vi.spyOn(api.continuousProgress, 'update')
+      .mockReturnValueOnce(winner === 'first' ? success.promise : failure.promise)
+      .mockReturnValueOnce(winner === 'retry' ? success.promise : failure.promise)
+    await dom.render(<><ContinuousProgressControl session={composerSession()} />
+      <section aria-label="Peer"><ContinuousProgressControl session={composerSession()} /></section></>)
+    await edit('textarea', accepted.prompt)
+    await submit()
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce())
+    await dom.click('[aria-label="Peer"] [aria-label="Edit continuous progress"]')
+    await dom.click('[aria-label="Peer"] form[aria-label="Continuous progress setup"] button[type="submit"]')
+    expect(update.mock.calls[1]).toEqual(update.mock.calls[0])
+    const lose = () => act(async () => { failure.reject(new Error('Reply lost')); await failure.promise.catch(() => {}) })
+    if (order === 'failure first') {
+      await lose()
+      expect(dom.container.textContent).toContain('Reply lost')
+      expect(held()?.progressUpdate).toEqual(update.mock.calls[0]![0])
+    }
+    await act(async () => success.resolve(confirmed(accepted)))
+    expect(held()?.progressUpdate).toBeUndefined()
+    expect(held()?.progressDraft).toBeUndefined()
+    const submits = dom.container.querySelectorAll<HTMLButtonElement>('form[aria-label="Continuous progress setup"] button[type="submit"]')
+    expect([...submits].map(button => button.disabled)).toEqual([false, false])
+    if (order === 'success first') await lose()
+    const views = dom.container.querySelectorAll('[data-progress-state]')
+    expect(views).toHaveLength(2)
+    for (const view of views) {
+      expect(view.textContent).not.toContain('Reply lost')
+      expect(view.getAttribute('data-progress-state')).toBe('paused')
+      expect(view.querySelector('[data-progress-details="configuration"]')?.textContent).toContain(accepted.prompt)
+      const form = view.querySelector<HTMLFormElement>('form[aria-label="Continuous progress setup"]')!
+      expect(form.textContent).toContain('Changes saved.')
+      expect(form.querySelector('textarea')!.value).toBe(accepted.prompt)
+      expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false)
+    }
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(update).toHaveBeenCalledTimes(2)
+    update.mockResolvedValueOnce(confirmed({ ...accepted, revision: 2 }))
+    await dom.click('[aria-label="Peer"] form[aria-label="Continuous progress setup"] button[type="submit"]')
+    expect(update.mock.calls[2]![0].expectedLoop).toEqual(accepted)
+  })
+
+  it('ignores a failed review after the original update is confirmed in the other editor', async () => {
+    const original = saved()
+    const reply = deferred<ReturnType<typeof confirmed>>(), review = deferred<never>()
+    const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [original] })
+    vi.spyOn(api.continuousProgress, 'update').mockReturnValueOnce(reply.promise)
+    await dom.render(<><ContinuousProgressControl session={composerSession()} />
+      <section aria-label="Peer"><ContinuousProgressControl session={composerSession()} /></section></>)
+    await edit('textarea', 'New settings')
+    await submit()
+    const peer = dom.container.querySelector('[aria-label="Peer"]')!
+    await dom.click('[aria-label="Peer"] [aria-label="Edit continuous progress"]')
+    list.mockReturnValueOnce(review.promise)
+    await act(async () => [...peer.querySelectorAll('button')].find(button => button.textContent === 'Review latest settings')!.click())
+    expect(list).toHaveBeenCalledTimes(3)
+    await act(async () => reply.resolve(confirmed({ ...original, prompt: 'New settings', revision: 1 })))
+    await act(async () => { review.reject(new Error('Old review failed')); await review.promise.catch(() => {}) })
+    expect(peer.textContent).not.toContain('Old review failed')
+    expect(peer.textContent).toContain('Changes saved.')
+    expect(held()?.progressUpdate).toBeUndefined()
+  })
+
+  it.each([1, 20])('publishes a save without reading or rendering %i unrelated editors', async count => {
+    const original = saved()
+    const reads = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [original] })
+    const accepted = { ...original, prompt: 'Only the original editor changes', revision: 1 }
+    const receipt = deferred<ReturnType<typeof confirmed>>()
+    const update = vi.spyOn(api.continuousProgress, 'update').mockReturnValue(receipt.promise)
+    const commits = vi.fn()
+    await dom.render(<>
+      <ContinuousProgressControl session={composerSession()} />
+      <Profiler id="unrelated" onRender={commits}>
+        {Array.from({ length: count }, (_, index) => <ContinuousProgressControl key={index} session={composerSession(`other-${index}`)} visible={false} />)}
+      </Profiler>
+    </>)
+    expect(commits).toHaveBeenCalled()
+    await edit('textarea', accepted.prompt)
+    await submit()
+    expect(update).toHaveBeenCalledOnce()
+    commits.mockClear()
+    await act(async () => receipt.resolve(confirmed(accepted)))
+    expect(dom.container.querySelector('[data-progress-details="configuration"]')?.textContent).toContain(accepted.prompt)
+    expect(reads).toHaveBeenCalledExactlyOnceWith(target)
+    expect(commits).not.toHaveBeenCalled()
   })
 
   it('shares the edited fields between live editors while a retry awaits the same operation', async () => {
