@@ -15,8 +15,11 @@ import type { AgentMuxAgentSessionRegistry } from '../../src/agent-session-regis
 import type { AgentMuxStoredAgentSession } from '../../src/types.js'
 import type { AgentMuxRuntimeSubject } from '../../src/runtime.js'
 import type { AgentMuxRpcCoreClient } from '../../src/public-rpc-service.js'
+import type { AgentMuxRpcFileUploadsOwner } from '../../src/public-rpc-files.js'
 
-function isolatedCore(root: string) {
+type Uploads = Required<AgentMuxRpcFileUploadsOwner>
+
+function isolatedCore(root: string, inputResources?: Uploads) {
   const keys = Object.keys(process.env).filter(key => /^(AGENTMUX_|CTXMUX_)/u.test(key) && !key.startsWith('AGENTMUX_TEST_'))
   const previous = new Map(keys.map(key => [key, process.env[key]]))
   const privateEnvironment = {
@@ -29,17 +32,18 @@ function isolatedCore(root: string) {
   try {
     for (const key of keys) delete process.env[key]
     Object.assign(process.env, privateEnvironment)
-    return new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore(), providers: BUILT_IN_AGENT_PROVIDERS.filter(provider => provider.catalog.id === 'codex'), controlSocketPath: join(root, 'rpc.sock') })
+    return new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore(), providers: BUILT_IN_AGENT_PROVIDERS.filter(provider => provider.catalog.id === 'codex'), controlSocketPath: join(root, 'rpc.sock'), ...(inputResources ? { inputResources } : {}) })
   } finally {
     for (const key of Object.keys(privateEnvironment)) delete process.env[key]
     for (const [key, value] of previous) process.env[key] = value
   }
 }
 
-async function coreFixture(cleanup: Array<() => unknown | Promise<unknown>>, runtimeId: string, clients: () => AgentMuxRpcCoreClient[] = () => [], authoritySocketPath?: string) {
+async function coreFixture(cleanup: Array<() => unknown | Promise<unknown>>, runtimeId: string, clients: () => AgentMuxRpcCoreClient[] = () => [], authoritySocketPath?: string, uploads?: (directory: string) => Uploads) {
   const root = await mkdtemp(join(tmpdir(), 'amx-space-sessions-')); cleanup.push(() => rm(root, { recursive: true, force: true }))
   const spatial = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
-  const core = isolatedCore(root); cleanup.push(() => core.dispose())
+  const fileUploads = uploads?.(join(root, 'uploads'))
+  const core = isolatedCore(root, fileUploads); cleanup.push(() => core.dispose())
   const inner = core as unknown as { registry: AgentMuxAgentSessionRegistry; publishSession(session: AgentMuxStoredAgentSession): void }
   const owner = { runtimeId, ownerInstanceId: runtimeId + '-instance', protocolVersion: 2 as const, processId: process.pid, ctxmux: null, availability: 'connected' as const }
   vi.spyOn(core, 'connectRuntime').mockResolvedValue()
@@ -61,7 +65,7 @@ async function coreFixture(cleanup: Array<() => unknown | Promise<unknown>>, run
   const hosted = new AgentMuxHostedRuntimeService(core, null, () => owner); cleanup.push(() => hosted.dispose())
   const coreClients = vi.fn((hostId?: string) => [{ hostId: 'local', client: core }, ...clients()]
     .filter(source => hostId === undefined || source.hostId === hostId))
-  const serverOptions = { socketPath: join(root, 'rpc.sock'), spatialState: spatial, coreClients, ...(authoritySocketPath ? { forwardingPeer: { authoritySocketPath } } : {}), hostedRuntime: () => hosted }
+  const serverOptions = { socketPath: join(root, 'rpc.sock'), spatialState: spatial, coreClients, ...(fileUploads ? { fileUploads } : {}), ...(authoritySocketPath ? { forwardingPeer: { authoritySocketPath } } : {}), hostedRuntime: () => hosted }
   let server = new AgentMuxControlServer(serverOptions)
   cleanup.push(() => server.stop()); await server.start()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
@@ -74,10 +78,10 @@ async function coreFixture(cleanup: Array<() => unknown | Promise<unknown>>, run
     disconnect: async () => { await server.stop() },
     reconnect: async () => { owner.ownerInstanceId += '-renewed'; server = new AgentMuxControlServer(serverOptions); await server.start() } }
 }
-export async function createSpaceSessionsFixture(cleanup: Array<() => unknown | Promise<unknown>>, workspacePath = '/b/project') {
+export async function createSpaceSessionsFixture(cleanup: Array<() => unknown | Promise<unknown>>, workspacePath = '/b/project', uploads?: (directory: string) => Uploads) {
   const remotes: AgentMuxRpcCoreClient[] = []
   const b = await coreFixture(cleanup, 'runtime-b', () => remotes)
-  const d = await coreFixture(cleanup, 'runtime-d', () => [], b.server.path)
+  const d = await coreFixture(cleanup, 'runtime-d', () => [], b.server.path, uploads)
   remotes.push({ hostId: 'D-in-B', client: { forwardRpc: d.rpc.call.bind(d.rpc), subscribeRpc: d.rpc.subscribe.bind(d.rpc) } } as AgentMuxRpcCoreClient)
   const folder = await b.spatial.registerFolder({ id: 'original-b-project', hostId: 'local', name: 'B project', path: workspacePath })
   const reference = { runtimeId: b.owner.runtimeId, spaceId: folder.spaceId }

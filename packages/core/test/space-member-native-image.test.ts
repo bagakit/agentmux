@@ -45,3 +45,22 @@ it('a conversation or Session purpose cannot upload, and every upload keeps the 
   for (const params of [{ ...input, hostId: 'observer' }, { ...input, agentSessionId: 'another-agent' }, { ...input, expectedRun: { runId: 'another-run' } }])
     expect(() => parseSpaceMemberParams('space.member.call', { target, call: { method: 'file.upload', params } })).toThrow()
 })
+
+it('checks the original member on the prompt carrying an upload as well as on the upload itself', () => {
+  const target = { reference: { runtimeId: 'B', spaceId: 'original' }, regionId: 'original-region', runtimeId: 'D',
+    agentSessionId: 'recipient', expectedRun: { runId: 'original-run' }, expectedAdmission: { kind: 'creation' as const, operationId: 'creation' } }
+  const upload = { hostId: 'local', agentSessionId: target.agentSessionId, expectedRun: target.expectedRun,
+    operationId: 'selected-image', name: 'image', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
+  const prompt = '[Selected image]'
+  const submit = (identity: typeof target | Omit<typeof target, 'expectedAdmission'>, image: typeof upload, run = target.expectedRun) =>
+    parseSpaceMemberParams('space.member.call', { target: identity, call: { method: 'runtime.invoke',
+      params: { consumerId: 'composer', fence: { runtimeId: target.runtimeId, ownerInstanceId: 'execution-owner' },
+        invocation: { method: 'submitAgentPrompt', args: [{ operationId: 'prompt', agentSessionId: target.agentSessionId,
+          expectedRun: run, prompt, inputImages: [{ start: 0, end: prompt.length, bodyRevision: fileUploadRevision(new TextEncoder().encode(prompt)), upload: image }] }] } } } })
+  const { expectedAdmission: _creation, ...unpinned } = target
+  expect(() => submit(target, upload)).not.toThrow()
+  expect(() => submit(unpinned, upload)).toThrow()
+  expect(() => submit(target, { ...upload, hostId: 'observer' })).toThrow()
+  expect(() => submit(target, { ...upload, agentSessionId: 'namesake' })).toThrow()
+  expect(() => submit(target, upload, { runId: 'wrong-run' })).toThrow()
+})

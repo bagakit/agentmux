@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os'
 vi.mock('electron',()=>({app:{getPath:()=>tmpdir()}}))
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
 import { readSpaceSnapshot } from '../../../packages/core/src/space-authority-stream'
+import { FileUploadOwner } from '../../host/src/file-upload-owner'
+import { encodeSelectedImageReference, expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
+import { fileUploadRevision } from '@agentmux/core/files'
+import { sourceMemberImageRetention } from '../src/renderer/src/lib/source-member-tools'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -21,7 +25,7 @@ import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user
 const dom=composerDOM(),cleanup:Array<()=>unknown|Promise<unknown>>=[]
 afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close()})
 async function fixture(){
- const f=await createSpaceSessionsFixture(cleanup),sid='original-composer'
+ const f=await createSpaceSessionsFixture(cleanup, undefined, directory => new FileUploadOwner(directory)),sid='original-composer'
  const session=await f.d.put(sid),admitted=await f.admit('D-in-B',f.d.owner.runtimeId,sid,'original-composer-create')
  const main=spaceMountTransport(cleanup,[{id:'original-b-route',carrier:{forwardRpc:f.b.rpc.call.bind(f.b.rpc),subscribeRpc:f.b.rpc.subscribe.bind(f.b.rpc)}}],structuredClone(DEFAULT_CONFIG))
  const target:SpaceMountMemberTarget={hostId:'original-b-route',target:{reference:f.reference,regionId:admitted.address.regionId,runtimeId:f.d.owner.runtimeId,agentSessionId:sid,expectedRun:session.run}}
@@ -58,8 +62,9 @@ async function mountedComposer(text: string) {
   vi.spyOn(d.core, 'connect').mockResolvedValue()
   const delivery = vi.spyOn(d.core, 'submitAgentPrompt')
   const refresh = vi.fn(() => surface.call('read', {}))
+  const retainImage = sourceMemberImageRetention(main.api, member, surface)
   const render = (state: 'working' | 'done', question?: string) => dom.render(<AgentSessionComposer
-    sessionId={owner} visible source={{ target: member, refresh, session: { ...original,
+    sessionId={owner} visible source={{ target: member, refresh, retainImage, session: { ...original,
       status: { ...original.status, state, source: 'native-hook' },
       ...(question ? { pendingInteraction: { kind: 'permission', id: question, agentSessionId: local.id,
         title: 'Allow command?', options: [{ id: 'allow', label: 'Allow', kind: 'allow-once' }],
@@ -80,6 +85,55 @@ async function mountedComposer(text: string) {
   }
   return { ...instance, surface, refresh, original, member, owner, submit, render, enter, queue, observer, delivery }
 }
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')
+
+it('delivers the pasted bytes and original upload span only to the execution member', async () => {
+  const { render, member, original, owner, observer, delivery, queue, surface, d } = await mountedComposer('Inspect my selection')
+  vi.spyOn(api.ui, 'savePastedImage').mockResolvedValue('preview-only.png')
+  const localUpload = vi.spyOn(api.ui, 'retainInputImage')
+  await render('done')
+  const file = new File([new Uint8Array(png)], 'selection.png', { type: 'image/png' })
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { files: [file], types: ['Files'], getData: () => '',
+    items: [{ kind: 'file', type: file.type, getAsFile: () => file }] } })
+  await act(async () => { dom.editor().dispatchEvent(event) })
+  await vi.waitFor(() => expect(expandComposerInput(dom.draft(owner)!).inputImages).toHaveLength(1))
+  const { text, inputImages } = expandComposerInput(dom.draft(owner)!)
+  const image = inputImages[0]!
+  expect(text.slice(image.start, image.end)).toBe('[Selected image]')
+  expect(text).not.toContain('preview-only.png')
+  expect(image.upload).toMatchObject({ agentSessionId: member.target.agentSessionId, hostId: 'local',
+    expectedRun: original.control.run, revision: fileUploadRevision(png) })
+  expect(await surface.call('file.upload.inspect', image.upload)).toMatchObject({ ...image.upload, status: 'uploaded' })
+  expect(delivery).not.toHaveBeenCalled()
+  await dom.click('.composer-send')
+  await vi.waitFor(() => expect(queue()[0]?.inputReceipt?.key).toBeDefined())
+  const key = queue()[0]!.inputReceipt!.key
+  expect(delivery).toHaveBeenCalledOnce()
+  expect(delivery.mock.calls[0]![0]).toMatchObject({ prompt: text, expectedRun: image.upload.expectedRun, inputImages })
+  expect(await d.core.readAgentInputResource({ key, index: 0, revision: image.upload.revision, maxBytes: png.length }))
+    .toMatchObject({ status: 'available', dataBase64: png.toString('base64') })
+  expect(observer).not.toHaveBeenCalled()
+  expect(localUpload).not.toHaveBeenCalled()
+  expect(dom.draft(owner) ?? '').toBe('')
+})
+
+it.each(['observer', 'other-session'] as const)('keeps an image draft with an upload belonging to %s', async wrong => {
+  const { owner, member, render, queue, submit } = await mountedComposer('')
+  const image = encodeSelectedImageReference('[Selected image]', {
+    hostId: wrong === 'observer' ? member.hostId : 'local',
+    agentSessionId: wrong === 'other-session' ? 'other-agent' : member.target.agentSessionId,
+    expectedRun: member.target.expectedRun, operationId: 'wrong-image', name: 'image', mimeType: 'image/png',
+    byteLength: png.length, revision: fileUploadRevision(png)
+  })
+  useAppStore.getState().setAgentComposerDraft(owner, image)
+  await render('done')
+  await dom.click('.composer-send')
+  expect(dom.draft(owner)).toBe(image)
+  expect(queue()).toHaveLength(0)
+  expect(submit).not.toHaveBeenCalled()
+})
 
 it.each(['completion', 'interaction', 'manual'] as const)('consumes plain Enter once through the original member after %s', async mode => {
   const context = await mountedComposer('Original queued message ' + mode)
