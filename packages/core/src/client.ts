@@ -13920,9 +13920,11 @@ export class AgentMuxClient {
       void pending.then(() => this.nativeStatusSettlements.delete(pending))
     }
     let unavailableObservation = false
+    let observations: { confirmed?: AgentStatus } = {}
     const unavailable = (code: string, message: string): void => {
       if (!currentWatch()) return
       unavailableObservation = true
+      observations = {}
       watch.unconfirmed = true
       delete watch.memberActivity
       delete watch.ingressRecordId
@@ -13982,7 +13984,7 @@ export class AgentMuxClient {
         onSubagentCompletion: completion => onSubagentActivity([{ ...completion, status: 'completed' }]),
         onStatus: ({ nativeObservedAt, ...record }) => {
           const observation = { ...record, nativeObservedAt: isKnownAgentTime(nativeObservedAt, Date.now()) ? nativeObservedAt : undefined }
-          const previouslyConfirmed = watch.unconfirmed === false
+          const source = observations
           const latestSequence = watch.ingressSequence ?? watch.sequence
           if (currentWatch() && observation.recordId !== (watch.ingressRecordId ?? watch.recordId) &&
               (latestSequence === undefined || observation.sequence === undefined || observation.sequence > latestSequence)) {
@@ -13995,6 +13997,8 @@ export class AgentMuxClient {
               observation.recordId === watch.recordId || (watch.sequence !== undefined && observation.sequence !== undefined && observation.sequence <= watch.sequence)) return
             const current = this.requireAgentSession(session.agentSessionId)
             if (!sameRun(current.run, session.run) || current.providerId !== session.providerId || !sameNativeHandle(current.nativeHandle, session.nativeHandle) || this.endedRuns.has(current.run.runId)) return
+            const previouslyConfirmed = source.confirmed
+            delete source.confirmed
             const ended = observation.state === 'done' || observation.state === 'error' ||
               observation.state === 'unknown' && observation.endReason === 'interrupted'
             const hook = current.hookReceipt
@@ -14136,13 +14140,15 @@ export class AgentMuxClient {
                 content: JSON.stringify(observation.failure)
               } }, { source: 'native-transcript', run: { ...next.run }, observedAt }, next.hostId)
             }
-            if (!displayAccepted) {
-              if (priorTurn && previouslyConfirmed && watch.ingressRecordId === observation.recordId) watch.unconfirmed = false
-              if (!nativeTargetSourceUnconfirmed(next) && next.semanticStatus?.source === 'native-transcript' &&
-                  next.semanticStatus.state === observation.state && next.semanticStatus.nativeTurnId === observation.nativeTurnId && watch.ingressRecordId === observation.recordId) watch.unconfirmed = false
-              this.publishSession(next); return
+            const retained = next.semanticStatus
+            if (source === observations && !nativeTargetSourceUnconfirmed(next) && retained?.source === 'native-transcript' &&
+                (displayAccepted || retained.state === observation.state && retained.nativeTurnId === observation.nativeTurnId ||
+                  priorTurn && previouslyConfirmed?.state === retained.state && previouslyConfirmed.nativeTurnId === retained.nativeTurnId &&
+                  previouslyConfirmed.evidenceRevision === retained.evidenceRevision)) {
+              source.confirmed = retained
+              if (watch.ingressRecordId === observation.recordId) watch.unconfirmed = false
             }
-            if (watch.ingressRecordId === observation.recordId) watch.unconfirmed = false
+            if (!displayAccepted) { this.publishSession(next); return }
             if (next.activityCommit && !next.activityCommit.latestCommitted) await this.flushAgentActivity(next)
             if (watch.controller.signal.aborted || this.nativeStatusWatches.get(session.agentSessionId) !== watch) return
             if (observation.state === 'working' || ended)
