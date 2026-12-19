@@ -43,9 +43,11 @@ Check the original operation with `space inspect --operation-id ID`. The
 opening receipt and `agent inspect` expose the confirmed direct parent.
 
 A managed Agent can derive only from itself. Use `agent open --derive ACTION
---from-session SID` with a saved single-source action and destination. For a
-new Agent choose an allowed Executor unless a default is saved. For Pass on
-experience use `agent learning prepare --input FILE|-`.
+--from-session SID` with an explicit destination. Check the saved action with
+`settings derived-actions inspect ACTION`. It must accept one Agent. For a new
+Agent, `inputConditions` must allow one conversation reference. Omitted conditions
+allow references. Choose an allowed Executor unless a default is saved. For Pass
+on experience use `agent learning prepare --input FILE|-`.
 
 ## Take over a task
 
