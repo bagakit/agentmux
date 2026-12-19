@@ -38,6 +38,7 @@
   background: linear-gradient(115deg, color-mix(in srgb, var(--green) 10%, transparent), transparent 55%, color-mix(in srgb, var(--blue) 9%, transparent)), var(--surface-2);
   box-shadow: var(--hl);
 }
+.toolkit-settings__display > .brand-icon { border-radius: 23%; }
 .toolkit-settings__caption { display: grid; gap: var(--sp-2); }
 .toolkit-settings__caption strong { font-size: var(--fs-prose); font-weight: 600; }
 .toolkit-settings__caption small { color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45; }
