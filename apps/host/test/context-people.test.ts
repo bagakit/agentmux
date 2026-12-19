@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +12,7 @@ const source = { adapterId:'fixture', accountId:'account', channelId:'chat' }
 const other = { ...source, accountId:'other' }
 const caller = { assertCurrent:async () => {} }
 const read = { source, rich:true, recent:true, bodies:true, order:'sent' } as const
+const styled = { ...read, rich: 'styled' } as const
 const avatarDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const message = (id: number, senderId = 'same'): ContextSignal => ({
   kind:'text', text:'hello', senderId, at:id, id:String(id)
@@ -105,6 +106,206 @@ it('deduplicates authors and stores a thumbnail once; ordinary history and anoth
   close()
   expect((await open().owner.call('context.history',read,caller)).people).toEqual(page.people)
   expect(senderProfiles).toHaveBeenCalledTimes(2)
+})
+
+it('returns directory details only on styled personal pages and keeps signatures across chats and restart', async () => {
+  const events = [{ ...message(1), senderName: 'Signed here' }]
+  const { owner, store, senderProfiles, close, open } = fixture(events)
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+  senderProfiles.mockResolvedValueOnce([{ senderId: 'same', name: ' Ada ', alternateName: ' Al ', jobTitle: ' Editor ', avatarDataUrl }])
+  await owner.call('context.collect', { source }, caller)
+  const original = { senderId: 'same', name: 'Ada', avatarDataUrl, observedAt: expect.any(Number) }
+  const profile = { ...original, alternateName: 'Al', jobTitle: 'Editor' }
+  const page = await owner.call('context.history', styled, caller)
+  expect(page.people).toEqual([profile])
+  expect(page.events[0]).toMatchObject(events[0]!)
+  expect(JSON.stringify(page.events)).not.toMatch(/Ada|Editor|alternateName/u)
+  expect(store.people.read(source, events)).toEqual([original])
+  expect((await owner.call('context.history', read, caller)).people).toEqual([original])
+  const chat = { ...source, channelId: 'second' }
+  for (const target of [chat, other, { ...source, adapterId: 'other' }]) {
+    store.sources.configure({ source: target, enabled: true, retention: 'full' })
+    store.append(store.sources.access(target), null, { cursor: 'prior', events: [message(2)], more: false })
+    const result = await owner.call('context.history', { ...styled, source: target }, caller)
+    expect(result.people).toEqual(target === chat ? [profile] : [{ senderId: 'same', observedAt: 2 }])
+  }
+  const separate = { senderId: 'same', name: 'Alex', alternateName: 'Lex', jobTitle: 'Writer' }
+  senderProfiles.mockResolvedValueOnce([separate])
+  await owner.call('context.collect', { source: other }, caller)
+  expect((await owner.call('context.history', { ...styled, source: other }, caller)).people)
+    .toEqual([{ ...separate, observedAt: page.people![0]!.observedAt }])
+  close()
+  expect((await open().owner.call('context.history', styled, caller)).people).toEqual(page.people)
+  expect(senderProfiles).toHaveBeenCalledTimes(2)
+})
+
+it('validates profile fields independently and keeps only confirmed authors and fields on disk', async () => {
+  const limit = '名'.repeat(256)
+  const events = ['first', 'second', 'third', 'fourth', 'last'].map((sender, index) => message(index + 1, sender))
+  const { owner, senderProfiles, path } = fixture(events)
+  const records = [
+    { senderId: 'first', name: limit, alternateName: 'invalid\n', jobTitle: limit + 'x', email: 'private' },
+    { senderId: 'second', name: 'bad\u0000', alternateName: limit, jobTitle: '  ', phone: 'private' },
+    { senderId: 'third', name: limit + 'x', alternateName: limit + 'x', jobTitle: limit, token: 'private' },
+    { senderId: 'first', alternateName: 'duplicate', jobTitle: 'duplicate' },
+    { senderId: 'outside', alternateName: 'foreign', jobTitle: 'foreign' }
+  ]
+  senderProfiles.mockResolvedValueOnce(records)
+  await owner.call('context.collect', { source }, caller)
+  const page = await owner.call('context.history', styled, caller)
+  expect(page.people).toEqual([
+    { senderId: 'last', observedAt: 5 }, { senderId: 'fourth', observedAt: 4 },
+    { senderId: 'third', observedAt: expect.any(Number), jobTitle: limit },
+    { senderId: 'second', observedAt: expect.any(Number), alternateName: limit },
+    { senderId: 'first', observedAt: expect.any(Number), name: limit }
+  ])
+  const db = new DatabaseSync(path)
+  try {
+    const saved = db.prepare('SELECT * FROM personal_people_details').all()
+    expect(JSON.stringify(saved)).not.toMatch(/private|duplicate|foreign|invalid/u)
+    expect(db.prepare('SELECT count(DISTINCT sender) AS authors, count(*) AS entries FROM personal_people_details').get())
+      .toMatchObject({ authors: saved.length, entries: saved.length })
+  } finally { db.close() }
+})
+
+it('preserves confirmed fields through a later signature, a failed check and a partial directory change', async () => {
+  const events = [{ ...message(1), senderName: 'Original' }]
+  const { owner, senderProfiles } = fixture(events)
+  const now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  const profile = { senderId: 'same', name: 'Ada', alternateName: 'Al', jobTitle: 'Editor' }
+  senderProfiles.mockResolvedValueOnce([profile]).mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValueOnce([{ senderId: 'same', name: ' ', alternateName: 'bad\n', jobTitle: 'Lead' }])
+  await owner.call('context.collect', { source }, caller)
+  events[0] = { ...message(now + 1), senderName: 'New signature' }
+  clock.mockReturnValue(now + 310_000)
+  await owner.call('context.collect', { source }, caller)
+  const failed = await owner.call('context.history', styled, caller)
+  expect(failed.people).toEqual([{ ...profile, observedAt: now }])
+  expect(failed.events.map(event => event.senderName)).toEqual(['New signature', 'Original'])
+  clock.mockReturnValue(now + 620_000)
+  await owner.call('context.collect', { source }, caller)
+  expect((await owner.call('context.history', styled, caller)).people)
+    .toEqual([{ ...profile, observedAt: now + 620_000, jobTitle: 'Lead' }])
+  expect(senderProfiles).toHaveBeenCalledTimes(3)
+})
+
+it('does not attach a superseded response or join details to another base observation', async () => {
+  const { owner, senderProfiles, path } = fixture([message(1)])
+  let release!: () => void
+  const first = new Promise<void>(resolve => { release = resolve })
+  senderProfiles.mockImplementationOnce(async () => {
+    await first
+    return [{ senderId: 'same', alternateName: 'Late', jobTitle: 'Late' }]
+  }).mockResolvedValueOnce([{ senderId: 'same', name: 'Ada', alternateName: 'Al', jobTitle: 'Editor' }])
+  await owner.call('context.collect', { source }, caller)
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 310_000)
+  await owner.call('context.collect', { source }, caller)
+  release()
+  await nextTurn()
+  expect((await owner.call('context.history', styled, caller)).people?.[0])
+    .toMatchObject({ name: 'Ada', alternateName: 'Al', jobTitle: 'Editor' })
+  const db = new DatabaseSync(path)
+  try {
+    db.prepare('UPDATE personal_people_details SET alternate_name=?,job_title=?').run('invalid\n', 'x'.repeat(257))
+    expect((await owner.call('context.history', styled, caller)).people)
+      .toEqual([{ senderId: 'same', observedAt: expect.any(Number), name: 'Ada' }])
+    db.exec("UPDATE personal_people_details SET alternate_name='Al', job_title='Editor'")
+    db.exec("UPDATE personal_people SET name='Changed', observed=42")
+    expect((await owner.call('context.history', styled, caller)).people)
+      .toEqual([{ senderId: 'same', observedAt: 42, name: 'Changed' }])
+  } finally { db.close() }
+})
+
+it('keeps the previous observation and healthy peers when only a supplemental write fails', async () => {
+  const { owner, path, senderProfiles, open, close } = fixture([message(1), message(2, 'peer')])
+  const original = { senderId: 'same', name: 'Ada', alternateName: 'Al', jobTitle: 'Editor' }
+  const updated = { senderId: 'peer', alternateName: 'May', jobTitle: 'Lead' }
+  senderProfiles.mockResolvedValueOnce([original]).mockResolvedValueOnce([{ senderId: 'same', jobTitle: 'Rejected' }, updated])
+  await owner.call('context.collect', { source }, caller)
+  const previous = (await owner.call('context.history', styled, caller)).people?.[1]
+  expect(previous).toMatchObject(original)
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(`CREATE TRIGGER reject_detail BEFORE UPDATE ON personal_people_details
+      WHEN NEW.sender='same' BEGIN SELECT RAISE(ABORT,'unavailable'); END`)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 310_000)
+    expect((await owner.call('context.collect', { source }, caller)).page?.written).toBe(0)
+    await nextTurn()
+    close()
+    expect((await open().owner.call('context.history', styled, caller)).people)
+      .toEqual([{ ...updated, observedAt: expect.any(Number) }, previous])
+  } finally { db.close() }
+})
+
+it('keeps names and images available with a missing or unusable optional table', async () => {
+  const { owner, senderProfiles, path, close, open } = fixture([message(1)])
+  senderProfiles.mockResolvedValueOnce([{ senderId: 'same', name: 'Ada', alternateName: 'Al', jobTitle: 'Editor', avatarDataUrl }])
+  await owner.call('context.collect', { source }, caller)
+  close()
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('DROP TABLE personal_people_details')
+    const restored = open()
+    const expected = { senderId: 'same', observedAt: expect.any(Number), name: 'Ada', avatarDataUrl }
+    expect((await restored.owner.call('context.history', styled, caller)).people).toEqual([expected])
+    db.exec('CREATE TABLE personal_people_details (unavailable TEXT)')
+    expect((await restored.owner.call('context.history', styled, caller)).people).toEqual([expected])
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 90_000_000)
+    senderProfiles.mockResolvedValueOnce([{ senderId: 'same', name: 'Updated', jobTitle: 'Writer' }])
+    await restored.owner.call('context.collect', { source }, caller)
+    expect((await restored.owner.call('context.history', styled, caller)).people).toEqual([{ ...expected, name: 'Updated' }])
+  } finally { db.close() }
+})
+
+it('bounds profile reads and retained details to relevant senders and avoids rewriting a cached batch', async () => {
+  const events = Array.from({ length: 20 }, (_, index) => message(index + 1))
+  const { owner, senderProfiles, path } = fixture(events)
+  const profile = { senderId: 'same', name: 'Ada', alternateName: 'Al', jobTitle: 'Editor' }
+  senderProfiles.mockResolvedValueOnce([profile]).mockResolvedValueOnce([{ ...profile, jobTitle: 'Lead' }])
+  await owner.call('context.collect', { source }, caller)
+  const db = new DatabaseSync(path)
+  try {
+    const account = JSON.stringify([source.adapterId, source.accountId])
+    const bytes = db.prepare(`SELECT count(*) AS entries, sum(length(CAST(alternate_name || job_title AS BLOB))) AS bytes
+      FROM personal_people_details WHERE account=? AND sender=?`)
+    expect(bytes.get(account, 'same')).toEqual({ entries: 1, bytes: 8 })
+    db.exec(`CREATE TABLE detail_changes (sender TEXT);
+      CREATE TRIGGER count_detail_update AFTER UPDATE ON personal_people_details BEGIN
+        INSERT INTO detail_changes VALUES (NEW.sender); END;
+      CREATE TRIGGER count_detail_insert AFTER INSERT ON personal_people_details BEGIN
+        INSERT INTO detail_changes VALUES (NEW.sender); END`)
+    async function sample() {
+      const rows = vi.spyOn(StatementSync.prototype, 'all')
+      const reads = vi.spyOn(StatementSync.prototype, 'get')
+      const writes = vi.spyOn(StatementSync.prototype, 'run')
+      const page = await owner.call('context.history', { ...styled, limit: 20 }, caller)
+      const cost = { rows: rows.mock.results.map(result => result.value.length), reads: reads.mock.calls.length,
+        writes: writes.mock.calls.length }
+      rows.mockRestore()
+      reads.mockRestore()
+      writes.mockRestore()
+      expect(page.people).toEqual([{ ...profile, observedAt: expect.any(Number) }])
+      expect(cost.writes).toBe(0)
+      return cost
+    }
+    const baseline = await sample()
+    db.prepare(`WITH RECURSIVE authors(number) AS (VALUES (1) UNION ALL SELECT number+1 FROM authors WHERE number<2048)
+      INSERT INTO personal_people(account,sender,observed) SELECT ?, 'other-' || number, number FROM authors`).run(account)
+    db.prepare(`INSERT INTO personal_people_details(account,sender,observed,alternate_name,job_title)
+      SELECT account,sender,observed,'Other','Other' FROM personal_people WHERE account=? AND sender!='same'`).run(account)
+    expect(await sample()).toEqual(baseline)
+    db.exec('DELETE FROM detail_changes')
+    expect((await owner.call('context.collect', { source }, caller)).page?.written).toBe(0)
+    expect(senderProfiles).toHaveBeenCalledOnce()
+    expect(db.prepare('SELECT * FROM detail_changes').all()).toEqual([])
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 310_000)
+    await owner.call('context.collect', { source }, caller)
+    expect(senderProfiles.mock.calls.map(call => call[1])).toEqual([['same'], ['same']])
+    expect(db.prepare('SELECT * FROM detail_changes').all()).toEqual([{ sender: 'same' }])
+    expect(bytes.get(account, 'same')).toEqual({ entries: 1, bytes: 6 })
+    expect((await owner.call('context.history', styled, caller)).people?.[0]?.jobTitle).toBe('Lead')
+  } finally { db.close() }
 })
 
 it('limits external profile work per page and does not follow invalid or unrelated images',async () => {
