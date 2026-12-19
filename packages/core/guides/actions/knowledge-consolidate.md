@@ -14,4 +14,6 @@ A temporary request applies to this task alone. Do not mirror project files or m
 
 [Organize history](../../protocols/knowledge-consolidation.amux.prompt.md#cooling "amux:include")
 
+For a separately approved edit, read fresh versions. Copy the exact list lines to sibling HISTORY.md before replacing them in MEMORY.md. Keep existing history and a single working index link. On partial save check both versions, reuse a verified copy and repair only navigation.
+
 [Verify](../../protocols/knowledge-consolidation.amux.prompt.md#verify "amux:include")
