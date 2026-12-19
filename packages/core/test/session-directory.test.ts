@@ -398,8 +398,20 @@ it('keeps an intermediate Run completion after repeated resume, stop and explici
     const createBinding = inner.hookServer.createBinding
     inner.hookServer.createBinding = (_id: string, _provider: string, bindingId: string) => ({ ...createBinding(), bindingId })
     const first = await client.reopenAgent(fixture.input)
+    const earlier = Date.now() - 100
+    await owner.persistSemanticStatus(agentSessionId, first.run, { source: 'acp', state: 'done', observedAt: earlier })
+    expect(client.agentSession(agentSessionId).retainedTaskCompletedAt).toBe(earlier)
+    await owner.registry.update(agentSessionId, first.run, session => ({ ...session,
+      nativeSourceObservation: { state: 'ambiguous', run: first.run, reason: 'multiple main sources', observedAt: session.updatedAt } }))
+    expect(client.agentSession(agentSessionId).retainedTaskCompletedAt).toBeUndefined()
     ended.add(first.run.runId)
     const middle = await client.resumeAgent({ agentSessionId, operationId: 'middle-resume', prompt: 'Continue the original task' })
+    expect(middle.nativeSourceObservation).toBeUndefined()
+    expect(middle.retiredRuns).toContainEqual(first.run)
+    expect.soft(middle.retainedTaskCompletedAt, 'resume return').toBeUndefined()
+    expect.soft(client.agentSession(agentSessionId).retainedTaskCompletedAt, 'committed session').toBeUndefined()
+    expect.soft((await new AgentMuxFileAgentSessionStore(storePath).readSessionDirectory(hostId))[0]?.retainedTaskCompletedAt,
+      'cold directory').toBeUndefined()
     const completed = Date.now() - 2
     await owner.persistSemanticStatus(agentSessionId, middle.run, { source: 'native-transcript', state: 'done',
       stateEnteredAt: completed, observedAt: completed + 1 })
@@ -437,6 +449,50 @@ it('keeps an intermediate Run completion after repeated resume, stop and explici
     await fixture.close()
     vi.restoreAllMocks()
   }
+})
+
+it.each(['changed', 'ambiguous', 'unknown'] as const)('qualifies pending activity after resume with source state %s', async state => {
+  const store = new AgentMuxMemoryAgentSessionStore()
+  const client = new AgentMuxClient({ store })
+  try {
+    const { session, at } = priorRunSession(tmpdir())
+    const { agentSessionId, hostId, run } = session
+    const pending = { ...session.activityCommit.latest, id: 'pending-end', activityState: { ...session.activityCommit.latest.activityState, run } }
+    const latest = { id: 'boundary', source: 'run-process', createdAt: at + 20,
+      activityState: { run, boundary: 'lost', previousObservationId: pending.id } } as const
+    const activityCommit = { latest, latestCommitted: false, pending, priorTasks: [session.activityCommit.latest] }
+    await store.compareAndSwap(null, { ...session, activityCommit,
+      nativeSourceObservation: { state, run, reason: 'native observation', observedAt: at + 30 },
+      ...(state === 'changed' ? { observedNativeHandle: { kind: 'provider', providerId: session.providerId, sessionId: 'other' } } : {}) })
+    const { registry } = activityOwner(client)
+    const expected = state === 'unknown' ? at : undefined
+    const read = async () => (await client.sessionDirectory(hostId))[0]!
+    await registry.load(hostId)
+    expect((await read()).retainedTaskCompletedAt).toBe(expected)
+    const reservation = await registry.reserveExisting('resume', agentSessionId, run, 'resume-source')
+    const nextRun = { runId: 'next' }
+    await registry.commitLifecycle(reservation, { ...session, activityCommit, run: nextRun,
+      retiredRuns: [...session.retiredRuns, run], updatedAt: session.updatedAt + 1 })
+    expect(registry.get(agentSessionId).activityCommit).toMatchObject({ pending, latest, latestCommitted: false })
+    expect(client.agentSession(agentSessionId).retainedTaskCompletedAt).toBe(expected)
+    expect((await read()).retainedTaskCompletedAt).toBe(expected)
+    const working = at + 50
+    await registry.update(agentSessionId, nextRun, current => ({ ...current,
+      activityCommit: advanceAgentActivityCommit(current.activityCommit, { id: 'current', source: 'acp', createdAt: working,
+        activityState: { run: nextRun, state: 'working', stateEnteredAt: working } }) }))
+    expect((await read()).retainedTaskActivityAt).toBe(working)
+    expect((await read()).retainedTaskCompletedAt).toBe(expected)
+    const current = registry.get(agentSessionId)
+    expect(current.activityCommit?.pending).toEqual(pending)
+    const repeat = await registry.reserveExisting('resume', agentSessionId, nextRun, 'repeat-resume')
+    const lastRun = { runId: 'last' }
+    await registry.commitLifecycle(repeat, { ...current, run: lastRun, retiredRuns: [...current.retiredRuns, nextRun],
+      updatedAt: current.updatedAt + 1 })
+    expect((await read()).retainedTaskActivityAt).toBe(working)
+    expect((await read()).retainedTaskCompletedAt).toBe(expected)
+    await activityOwner(client).persistSemanticStatus(agentSessionId, lastRun, { source: 'acp', state: 'done', observedAt: working + 1 })
+    expect((await read()).retainedTaskCompletedAt).toBe(working + 1)
+  } finally { await client.dispose() }
 })
 
 it('keeps a conflicting source unconfirmed when the original Session is stopped', async () => {
