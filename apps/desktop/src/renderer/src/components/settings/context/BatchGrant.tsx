@@ -7,7 +7,7 @@ import type { ContextSubscription, HumanSource } from '@agentmux/core'
 import { BatchHooks } from '../automation/BatchHooks'
 import { acceptRetention, grantSelection, type GrantWrites } from './grantReview'
 import { forSelected, readSavedSource } from './selected-sources'
-import { GrantEffect, GrantLimits, GrantPolicy, ReadingScope, SourceRetention } from './GrantControls'
+import { deliveryStatus, GrantAction, GrantEffect, GrantLimits, GrantPolicy, grantSubject, ReadingScope, SourceRetention } from './GrantControls'
 import { grantDecision, levels } from './grantPolicy'
 import { grantRequest } from './grantRequest'
 import { conversationLabel, ConversationTitle, repeatedNames } from './ContextConversation'
@@ -182,12 +182,16 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
       <ul>{items.map(({ name, entry, waiting, check, item, granted, shared, supported, operation, status, removed, issue, action }) => {
         const { key, saved, result } = entry
         const retention = item?.retention
+        const distinguish = duplicate.has(conversationLabel(saved.source, name))
+        const subject = grantSubject(saved.source, name, distinguish)
         return <li key={key}>
           <div className="context-line">
-            <ConversationTitle source={saved.source} displayName={name} distinguish={duplicate.has(conversationLabel(saved.source, name))} />
+            <ConversationTitle source={saved.source} displayName={name} distinguish={distinguish} />
             {shared && <div className="context-actions grant-delivery">
-              <strong>{shared.scope?.range && 'Archive access only · '}{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</strong>
-              {shared.receiving === false && <Button onClick={() => inspect(shared.subscriptionId, false)}>Manage receiving</Button>}
+              <strong>{deliveryStatus(shared)}</strong>
+              {shared.receiving === false && <GrantAction subject={subject} onClick={() => inspect(shared.subscriptionId, false)}>
+                {shared.scope?.range ? 'Review archive access' : 'Manage receiving'}
+              </GrantAction>}
             </div>}
             {status && !shared && <strong className="context-source-state" data-enabled={operation === 'grant'}>
               {status}
@@ -204,16 +208,16 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
             : removed ? <p>{result?.revoked && <>{result.error} </>}Choose this source again to grant new access.</p>
             : action === 'reselect' ? <p>Previously shared. Current access is unconfirmed.</p> : <>
             {capabilities.get(saved.source.adapterId)?.includes('on-demand') && <p>Archive only · Select dates or remove this source for live access.</p>}
-            {!supported && connectors && <p role="alert">Connector unavailable. <Button onClick={retryConnectors}>Retry connectors</Button></p>}
+            {!supported && connectors && <p role="alert">Connector unavailable. <GrantAction subject={subject} onClick={retryConnectors}>Retry connectors</GrantAction></p>}
             {!check ? <p role="status">{pending ? 'Waiting for the Host…' : 'Checking saved source…'}</p> : 'error' in check ?
-              <p role="alert">{check.error} <Button disabled={!!pending} onClick={() => refresh(n => n + 1)}>Retry source</Button></p> :
+              <p role="alert">{check.error} <GrantAction subject={subject} disabled={!!pending} onClick={() => refresh(n => n + 1)}>Retry source</GrantAction></p> :
               retention && retention !== saved.retention && <p className="context-actions" role="alert">
                 Retention changed from {levels[saved.retention].toLowerCase()} to {levels[retention].toLowerCase()}.
-                <Button disabled={!!pending} onClick={() => {
+                <GrantAction subject={subject} disabled={!!pending} onClick={() => {
                   if (!item) return
                   acceptRetention(item)
                   show({ ...draft, entries: entries.map(row => row === entry ? { ...row, saved: grantSelection(item) } : row) })
-                }}>Use current retention</Button>
+                }}>Use current retention</GrantAction>
               </p>}
             {entry.request && !entry.stage && (!retryOnly || !samePolicy) && <p>
               Retry keeps {saved.source.adapterId === larkDocument.id ? 'Editor and time only' : levels[entry.request.policy.read]} · <GrantEffect receiving={entry.request.policy.receiving} history={entry.request.policy.history} />

@@ -1,7 +1,9 @@
+import { Button, type ButtonProps } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { NativeSelect, Switch } from '@agentmux/client-ui/input'
-import type { ContextReadScope, ContextSubscription, HumanSource } from '@agentmux/core'
-import { larkDocument } from './HumanConnectorCatalog'
+import type { ContextReadScope, ContextSource, ContextSubscription, HumanSource } from '@agentmux/core'
+import { humanConnectorName, larkDocument } from './HumanConnectorCatalog'
+import { conversationLabel } from './ContextConversation'
 import { levels, type defaultPolicy } from './grantPolicy'
 import { ContextRange, RangeLabel } from './ContextRange'
 
@@ -63,6 +65,20 @@ export function GrantLimits({ read, available, history, documents }: {
 export function SourceRetention({ item }: { item: HumanSource }) {
   return <p className="grant-retention">Source retention · {item.source.adapterId === larkDocument.id
     ? 'Latest observed edit' : levels[item.retention]}</p>
+}
+
+export function deliveryStatus({ receiving, scope }: ContextSubscription) {
+  return receiving === false ? 'Paused' : scope?.range ? 'Archive reading on' : 'Receiving'
+}
+
+export function grantSubject(source: ContextSource, displayName: string | undefined, distinguish: boolean) {
+  return distinguish
+    ? [displayName, humanConnectorName(source.adapterId), source.accountId, source.channelId].filter(Boolean).join(' · ')
+    : conversationLabel(source, displayName)
+}
+
+export function GrantAction({ subject, children, ...props }: ButtonProps & { subject: string; children: string }) {
+  return <Button {...props} aria-label={children + ' · ' + subject}>{children}</Button>
 }
 
 export function ReadingScope({ item, label }: { item: ContextSubscription; label?: string }) {

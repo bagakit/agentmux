@@ -12,7 +12,7 @@ import { BatchGrant } from './BatchGrant'
 import { useSubscriptionOperations, acceptRetention, grantSelection, type GrantWrites } from './grantReview'
 import { useExistingGrants } from './useExistingGrants'
 import { clearUnsubmittedDrafts, type BatchDrafts, type SavedSelection } from './batchGrantState'
-import { GrantEffect, GrantLimits, GrantPolicy, ReadingScope, SourceRetention } from './GrantControls'
+import { deliveryStatus, GrantAction, GrantEffect, GrantLimits, GrantPolicy, grantSubject, ReadingScope, SourceRetention } from './GrantControls'
 import { contextRetentionNotice, defaultPolicy, grantDecision, levels } from './grantPolicy'
 import { grantRequest, subscribe, type Grant, type GrantFailure } from './grantRequest'
 import { selectedSubscription, useGrantWrites } from './ContextHome'
@@ -205,8 +205,8 @@ function GrantAccess({ home, active, drafts, onGranted, retire, connectors, init
           {shared ? <div className="context-detail">
             {!saved && <GrantTarget name={home.name} source={shared.source} displayName={displayName} />}
             <p role="status">{savedHere ? 'Grant saved' : 'Already shared'} with <strong>{home.name}</strong></p>
+            <p>{deliveryStatus(shared)}</p>
             <ReadingScope item={shared} label="Read access" />
-            <p>{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</p>
             {form.pending && <p>Waiting for receipt from this request.</p>}
             <Button onClick={() => inspect(shared)}>View grant</Button>
           </div> : action === 'reselect' ? <div className="context-actions">
@@ -352,23 +352,22 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
           const live = !item.scope?.range
           const displayName = title(source)
           const distinguish = duplicate.has(conversationLabel(source, displayName))
+          const subject = grantSubject(source, displayName, distinguish)
           return <li className="subscription-row" key={id} data-subscription={id}
             onKeyDown={tool === 'revoke' ? revoke.onKeyDown : undefined}>
             <div className="context-line">
               <ConversationTitle source={source} displayName={displayName} distinguish={distinguish} />
-              <ContextDeliverySwitch refresh={reload} subscription={item} change={change(item)}
-                label={(live ? 'Receive messages for ' : 'Read archive for ') + (displayName || source.channelId)
-                  + (distinguish ? ' · ' + source.accountId + (displayName ? ' · ' + source.channelId : '') : '')}
+              <ContextDeliverySwitch refresh={reload} subscription={item} change={change(item)} subject={subject}
                 disabled={revoking || home.archived && item.receiving === false} />
             </div>
             <ReadingScope item={item} />
             {operation?.kind === 'failed' && <p role="alert">{source.channelId} · {operation.error}</p>}
             {access && <div className="context-actions grant-tools">
-              <Button onClick={() => open(item, 'context-subscriptions')}>Subscriptions</Button>
-              {canSend && <Button aria-expanded={tool === 'approve'} onClick={() =>
-                setSelected(tool === 'approve' ? undefined : { id, tool: 'approve' })}>Message approval</Button>}
-              <Button className="grant-remove" aria-expanded={tool === 'revoke'} disabled={revoking}
-                onClick={event => { revoke.trigger.current = event.currentTarget; setSelected({ id, tool: 'revoke' }) }}>{revoking ? 'Revoking…' : 'Revoke…'}</Button>
+              <GrantAction subject={subject} onClick={() => open(item, 'context-subscriptions')}>Subscriptions</GrantAction>
+              {canSend && <GrantAction subject={subject} aria-expanded={tool === 'approve'} onClick={() =>
+                setSelected(tool === 'approve' ? undefined : { id, tool: 'approve' })}>Message approval</GrantAction>}
+              <GrantAction subject={subject} className="grant-remove" aria-expanded={tool === 'revoke'} disabled={revoking}
+                onClick={event => { revoke.trigger.current = event.currentTarget; setSelected({ id, tool: 'revoke' }) }}>{revoking ? 'Revoking…' : 'Revoke…'}</GrantAction>
             </div>}
             {!access && <>
               <p className="subscription-progress">
@@ -378,13 +377,13 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
               </p>
               {issue && <p role="alert">{issue}</p>}
               <div className="context-actions grant-tools">
-                {live && <Button onClick={() => open(item, 'automation-hooks')}>Hooks &amp; activity</Button>}
-                <Button onClick={() => open(item, 'context-access')}>Permissions</Button>
+                {live && <GrantAction subject={subject} onClick={() => open(item, 'automation-hooks')}>Hooks &amp; activity</GrantAction>}
+                <GrantAction subject={subject} onClick={() => open(item, 'context-access')}>Permissions</GrantAction>
                 {live && !home.archived && !change(item) && item.receiving !== false && <div className="context-actions subscription-sync">
-                  <Button disabled={syncing || revoking} onClick={() => void writes.update(item, 'context.sync')}>
+                  <GrantAction subject={subject} disabled={syncing || revoking} onClick={() => void writes.update(item, 'context.sync')}>
                     {syncing ? 'Syncing…' : more ? 'Sync next page' : 'Sync now'}
-                  </Button>
-                  {issue && more && <Button disabled={syncing || revoking} onClick={() => void writes.update(item, 'context.sync', true)}>Restart this window</Button>}
+                  </GrantAction>
+                  {issue && more && <GrantAction subject={subject} disabled={syncing || revoking} onClick={() => void writes.update(item, 'context.sync', true)}>Restart this window</GrantAction>}
                 </div>}
               </div>
             </>}

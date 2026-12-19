@@ -9,7 +9,7 @@ import { HookActivity } from '../automation/HookActivity'
 import { ConversationIdentity, repeatedNames } from './ContextConversation'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { ContextHome, useGrantWrites } from './ContextHome'
-import { ReadingScope } from './GrantControls'
+import { GrantAction, ReadingScope } from './GrantControls'
 import { humanConnectorName } from './HumanConnectorCatalog'
 import { useLocalMoteHomes } from './LocalMotePane'
 import { ContextSyncStatus } from '../../ContextSyncStatus'
@@ -20,8 +20,8 @@ type Sharing = UserContextResultMap['context.sharing']['items'][number]
 const suffix = (id: string) => '…' + id.slice(-Math.min(6, Math.max(1, Math.floor(id.length / 2))))
 const time = (at: number) => new Date(at).toLocaleString()
 
-function SharingDetails({ item, archived, activityFor }: {
-  item: Sharing; archived: boolean | undefined; activityFor: string | undefined
+function SharingDetails({ item, subject, archived, activityFor }: {
+  item: Sharing; subject: string; archived: boolean | undefined; activityFor: string | undefined
 }) {
   const { personal, subscription: sub, hook, latest } = item
   const range = sub.scope?.range
@@ -29,8 +29,9 @@ function SharingDetails({ item, archived, activityFor }: {
   const rules = hook.rules?.filter(rule => rule.enabled) ?? []
   const hold = range ? 'History only' : sub.receiving === false ? 'Paused' : archived ? 'Archived' :
     archived === undefined || !hook.context ? 'Status unknown' : !hook.executable ? 'Unavailable' : ''
+  const summary = 'Collection & activity' + (personal?.issue || sub.issue || rules.some(rule => rule.issue) ? ' · Check settings' : '')
   return <details className="sharing-detail">
-    <summary>Collection &amp; activity{(personal?.issue || sub.issue || rules.some(rule => rule.issue)) && ' · Check settings'}</summary>
+    <summary aria-label={summary + ' · ' + subject}>{summary}</summary>
     <dl className="context-sharing-facts">
       <div><dt>Personal collection</dt><dd>{!personal ? 'No personal archive' : !personal.enabled ? 'Off' :
         personal.continuous ? 'Background' : 'On demand'}
@@ -117,6 +118,8 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
               const channel = distinguish ? chat.channelId : suffix(chat.channelId)
               const account = distinguish ? chat.accountId : suffix(chat.accountId)
               const reference = sameRecipient.has(recipient) ? ' · Grant ' + subscriptionId : ''
+              const connector = humanConnectorName(chat.adapterId)
+              const subject = [title, (!title || distinguish) && connector, name, channel, account].filter(Boolean).join(' · ') + reference
               const identified = revealed === subscriptionId
               const navigate = (section: 'context-subscriptions' | 'context-access' | 'automation-hooks') => {
                 if (home) select(home.id)
@@ -124,34 +127,33 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
               }
               return <li key={subscriptionId} className="sharing-row" onKeyDown={revoking === subscriptionId ? revoke.onKeyDown : undefined}>
                 <div className="context-line">
-                  <ConversationIdentity source={chat} title={<><bdi>{title || humanConnectorName(chat.adapterId)}</bdi> → <bdi>{name}</bdi></>}>
+                  <ConversationIdentity source={chat} title={<><bdi>{title || connector}</bdi> → <bdi>{name}</bdi></>}>
                     <div className="context-home">
-                      {title && humanConnectorName(chat.adapterId) + ' · '}Account {account} · {channel}{reference}
+                      {title && connector + ' · '}Account {account} · {channel}{reference}
                       {home?.archived && ' · Archived'}
-                      <Button aria-expanded={identified} onClick={() => reveal(identified ? undefined : subscriptionId)}>{identified ? 'Hide IDs' : 'Show IDs'}</Button>
+                      <GrantAction subject={subject} aria-expanded={identified} onClick={() => reveal(identified ? undefined : subscriptionId)}>{identified ? 'Hide IDs' : 'Show IDs'}</GrantAction>
                     </div>
                     {identified && <p>Source <code>{chat.channelId}</code><br />Account <code>{chat.accountId}</code><br />Grant <code>{subscriptionId}</code></p>}
                   </ConversationIdentity>
-                  <ContextDeliverySwitch refresh={reload} subscription={sub} disabled={busy || (!home || home.archived) && sub.receiving === false}
-                    label={(sub.scope?.range ? 'Read archive ' : 'Receive ') + (title || humanConnectorName(chat.adapterId)) + ' for ' + name + ' · ' + channel + ' · ' + account + reference}
-                    change={change(sub)} />
+                  <ContextDeliverySwitch refresh={reload} subscription={sub} subject={subject} change={change(sub)}
+                    disabled={busy || (!home || home.archived) && sub.receiving === false} />
                 </div>
                 {(!home || home.archived) && sub.receiving === false && <p>Restore this Mote’s original home to resume.</p>}
                 {operation?.kind === 'failed' && <p role="alert">{operation.error}</p>}
                 <ReadingScope item={sub} />
                 <div className="context-actions sharing-tools">
-                  <SharingDetails item={item} archived={home?.archived} activityFor={active && home ? name : undefined} />
-                  {home && <Button onClick={() => navigate('context-subscriptions')}>Subscriptions</Button>}
+                  <SharingDetails item={item} subject={subject} archived={home?.archived} activityFor={active && home ? name : undefined} />
+                  {home && <GrantAction subject={subject} onClick={() => navigate('context-subscriptions')}>Subscriptions</GrantAction>}
                   <details onToggle={event => { if (!event.currentTarget.open && revoking === subscriptionId) confirm(undefined) }}>
-                    <summary>More actions</summary>
+                    <summary aria-label={'More actions · ' + subject}>More actions</summary>
                     <div className="context-actions">
-                      {!source && <Button onClick={() => show(chat)}>Same conversation</Button>}
+                      {!source && <GrantAction subject={subject} onClick={() => show(chat)}>Same conversation</GrantAction>}
                       {home ? <>
-                        <Button onClick={() => navigate('automation-hooks')}>Hooks</Button>
-                        <Button onClick={() => navigate('context-access')}>Permissions</Button>
-                      </> : <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
-                      <Button disabled={busy} aria-expanded={revoking === subscriptionId}
-                        onClick={event => { revoke.trigger.current = event.currentTarget; confirm(subscriptionId) }}>{busy ? 'Revoking…' : 'Revoke…'}</Button>
+                        <GrantAction subject={subject} onClick={() => navigate('automation-hooks')}>Hooks</GrantAction>
+                        <GrantAction subject={subject} onClick={() => navigate('context-access')}>Permissions</GrantAction>
+                      </> : <GrantAction subject={subject} onClick={() => onNavigate('mote')}>Mote settings</GrantAction>}
+                      <GrantAction subject={subject} disabled={busy} aria-expanded={revoking === subscriptionId}
+                        onClick={event => { revoke.trigger.current = event.currentTarget; confirm(subscriptionId) }}>{busy ? 'Revoking…' : 'Revoke…'}</GrantAction>
                     </div>
                   </details>
                 </div>

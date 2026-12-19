@@ -1,27 +1,27 @@
-import { Button } from '@agentmux/client-ui/components/Button'
 import { Switch } from '@agentmux/client-ui/input'
 import type { ContextSubscription } from '@agentmux/core'
+import { deliveryStatus, GrantAction } from './GrantControls'
 import { changeDelivery, type DeliveryChange } from './useDeliveryPage'
 import './context-delivery.css'
 
-export function ContextDeliverySwitch({ subscription, disabled, label, change, refresh }: {
+export function ContextDeliverySwitch({ subscription, disabled, subject = subscription.subscriptionId, change, refresh }: {
   refresh(): void
   subscription: ContextSubscription
   disabled?: boolean
-  label?: string
+  subject?: string
   change: DeliveryChange | undefined
 }) {
-  const { subscriptionId, receiving = true } = subscription
+  const { receiving = true } = subscription
   const archive = !!subscription.scope?.range
   return <>
     <div className="context-delivery" data-receiving={receiving && !change}>
-      <strong>{change === 'saving' ? 'Updating…' : change ? 'Check status' : !receiving ? 'Paused' : archive ? 'Archive reading on' : 'Receiving'}</strong>
-      <Switch aria-label={label ?? (archive ? 'Read archive for ' : 'Receive messages for ') + subscriptionId} checked={receiving}
+      <strong>{change === 'saving' ? 'Updating…' : change ? 'Check status' : deliveryStatus(subscription)}</strong>
+      <Switch aria-label={(archive ? 'Read archive for ' : 'Receive messages for ') + subject} checked={receiving}
         disabled={disabled || !!change} onChange={() => void changeDelivery(subscription)} />
     </div>
     {change && change !== 'saving' && <div className="context-delivery-issue" role="alert">
       <p>{change.error}</p>
-      <Button onClick={refresh}>Refresh status</Button>
+      <GrantAction subject={subject} onClick={refresh}>Refresh status</GrantAction>
     </div>}
   </>
 }
