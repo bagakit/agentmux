@@ -78,6 +78,7 @@ type TitleAttempt = Pick<DemandTitleMutationOptions, 'context' | 'operationId' |
   targetId: string
   requested: string | null
   route: DecisionInput | undefined
+  checkReportReplay?: (goal: Demand) => void
 }
 type ActivityAttempt = { targetId: string; kind: string; message: string; actorId: string | null }
 type DecisionInput = Omit<DemandDecision, 'id' | 'createdAt'> & { id?: string; createdAt?: number }
@@ -1740,18 +1741,25 @@ export class DemandStore {
     const operationId = options.operationId ?? mintObjectId()
     const route = routingRecord(operationId, options.routingDecision)
     const decisionOnly = route && !options.participation && !Object.keys(patch).length
-    const reportRequest = (goal: Demand) => createHash('sha256')
-      .update(JSON.stringify([goal.workRound ?? 0, patch, route, options.participation])).digest('hex')
-    return this.mutate('update', (snapshot) => {
+    const reportIntent = patch.grounding && patch.projectId !== undefined && patch.projectName !== undefined ? { ...patch, projectName: undefined } : patch
+    const reportRequest = (goal: Demand, intent = reportIntent) => createHash('sha256')
+      .update(JSON.stringify([goal.workRound ?? 0, intent, route, options.participation])).digest('hex')
+    const checkReportReplay = (goal: Demand) => {
+      const saved = goal.groundingRequests && Object.hasOwn(goal.groundingRequests, operationId) ? goal.groundingRequests[operationId] : undefined
+      if (patch.grounding === undefined && saved === undefined) return
+      if (patch.grounding && saved && (saved === reportRequest(goal) || patch !== reportIntent && saved === reportRequest(goal, patch))) return
+      throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original report operation belongs to another work round or request. Inspect the original Goal before submitting new evidence.')
+    }
+    return this.mutate('update', (snapshot, names) => {
       const demand = findDemand(snapshot, id, this.storePath)
       if (demand.groundingRequests && Object.hasOwn(demand.groundingRequests, operationId)) {
-        if (demand.groundingRequests[operationId] !== reportRequest(demand))
-          throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original report operation belongs to another work round or request. Inspect the original Goal before submitting new evidence.')
+        checkReportReplay(demand)
         return { unchanged: demand }
       }
+      if (patch.grounding && names.get(operationId)?.target.id === id)
+        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The operation already belongs to a title change on this Goal.')
       const expected = options.expectedUpdatedAt
       if (expected !== undefined && expected !== demand.updatedAt) {
-        // Only a decision-only request has a complete receipt independent of later edits.
         if (decisionOnly && Number.isSafeInteger(expected) && expected >= 0 && this.hasDecision(demand, route)) return { unchanged: demand }
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Goal changed. Inspect the original record before appending its content association.')
       }
@@ -1770,6 +1778,8 @@ export class DemandStore {
       if (patch.title !== undefined) demand.title = inputString(patch.title, 'title') ?? demand.title
       if (patch.description !== undefined) demand.description = patch.description
       if (patch.status !== undefined) {
+        if (patch.grounding !== undefined && goalWorkEnded(demand.status) && patch.status !== demand.status)
+          throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Reopen the Goal first, then inspect its current version before submitting a report.')
         changeGoalWorkStatus(demand, ensureStatus(patch.status, 'status') ?? demand.status)
       }
       if (patch.priority !== undefined) demand.priority = ensurePriority(patch.priority, 'priority') ?? demand.priority
@@ -1791,6 +1801,8 @@ export class DemandStore {
           }
         }
         if (patch.grounding !== undefined) {
+          if (options.operationId !== undefined && (demand.workRound ?? 0) > 0 && expected === undefined)
+            throw new Error('Read the current Goal version and submit its updatedAt as expectedUpdatedAt when reporting on a reopened Goal.')
           const proposal = parseGroundingProposal(patch.grounding)
           const alignment = demand.alignment
           if (!alignment || proposal.alignmentRevision !== alignment.revision) throw new Error('Grounding must reference the current goal revision.')
@@ -1813,7 +1825,7 @@ export class DemandStore {
       validateNewDemand(demand, this.storePath)
       if (route && patch.title === undefined) this.recordDecision(demand, route)
       return demand
-    }, patch.title === undefined ? undefined : { ...options, route, targetId: id, requested: typeof patch.title === 'string' ? patch.title : null }, operationId)
+    }, patch.title === undefined ? undefined : { ...options, route, checkReportReplay, targetId: id, requested: typeof patch.title === 'string' ? patch.title : null }, operationId)
   }
 
   /** Atomically reserve the first explicit discussion source before any Core creation. */
@@ -2241,7 +2253,7 @@ export class DemandStore {
     return this.addDecision(id, input)
   }
 
-  private async mutate(operation: string, fn: (snapshot: DemandStoreSnapshot) => Demand | { unchanged: Demand }, titleAttempt?: TitleAttempt, requestedOperationId?: string, activityAttempt?: ActivityAttempt): Promise<DemandReceipt> {
+  private async mutate(operation: string, fn: (snapshot: DemandStoreSnapshot, names: DemandSnapshotRead['namesById']) => Demand | { unchanged: Demand }, titleAttempt?: TitleAttempt, requestedOperationId?: string, activityAttempt?: ActivityAttempt): Promise<DemandReceipt> {
     if (requestedOperationId !== undefined && (typeof requestedOperationId !== 'string' || !requestedOperationId.trim() || requestedOperationId.length > 4096 || requestedOperationId.includes('\0')))
       throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'A Goal operation ID must be a non-empty string.')
     let context: DemandNameChangeRecord['context'] | undefined
@@ -2276,12 +2288,15 @@ export class DemandStore {
         }
         const original = titleAttempt ? findDemand(prior, titleAttempt.targetId, this.storePath) : undefined
         const previous = titleAttempt ? prior.namesById.get(operationId) : undefined
+        if (!previous && original?.groundingRequests && Object.hasOwn(original.groundingRequests, operationId))
+          throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The operation already belongs to an original report without a title change.')
         if (previous) {
-          if (previous.target.id !== titleAttempt!.targetId || previous.requested !== titleAttempt!.requested || previous.context.source !== context!.source ||
+          if (!titleAttempt || previous.target.id !== titleAttempt.targetId || previous.requested !== titleAttempt.requested || previous.context.source !== context!.source ||
               previous.context.actor.kind !== context!.actor.kind || previous.context.actor.id !== context!.actor.id || previous.context.actor.verified !== context!.actor.verified) {
             throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The title operation ID already belongs to a different request or caller.')
           }
-          if (previous.status === 'applied' && titleAttempt?.route && !this.hasDecision(original!, titleAttempt.route))
+          if (previous.status === 'applied') titleAttempt.checkReportReplay?.(original!)
+          if (previous.status === 'applied' && titleAttempt.route && !this.hasDecision(original!, titleAttempt.route))
             throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original rename has no such routing decision.')
           try { await this.confirmSnapshot() } catch (error) {
             const failure = new DemandStoreError('WRITE_FAILED', 'write', this.storePath,
@@ -2303,7 +2318,7 @@ export class DemandStore {
             if (titleAttempt.expectedRevision !== undefined && titleAttempt.expectedRevision !== snapshot.revision) {
               throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, `Demand revision conflict: expected ${titleAttempt.expectedRevision}, actual ${snapshot.revision}.`)
             }
-            demand = fn(snapshot) as Demand
+            demand = fn(snapshot, prior.namesById) as Demand
           } catch (error) {
             if (!(error instanceof DemandStoreError)) throw error
             failure = error
@@ -2312,7 +2327,7 @@ export class DemandStore {
             demand = findDemand(snapshot, titleAttempt.targetId, this.storePath)
           }
         } else {
-          const updated = fn(snapshot)
+          const updated = fn(snapshot, prior.namesById)
           if ('unchanged' in updated) {
             await this.confirmSnapshot()
             return { schema: DEMAND_RECEIPT_SCHEMA, operation, operationId, revision: snapshot.revision,
