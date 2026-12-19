@@ -27,8 +27,8 @@ function fixture(path = ':memory:') {
   const messageParts = vi.fn<NonNullable<UserContextChannel['messageParts']>>()
   const collect = vi.fn<UserContextChannel['collect']>()
   const channel = { adapterId: first.adapterId, account: vi.fn(), collect, messageParts, resource: vi.fn() }
-  function open() {
-    const store = new ContextStore(path)
+  function open(quotaBytes?: number) {
+    const store = new ContextStore(path, quotaBytes)
     const owner = new ContextMux({ path, channels: [channel], authorize: vi.fn(), profile: vi.fn() },store)
     return { store, owner }
   }
@@ -54,7 +54,7 @@ function fixture(path = ':memory:') {
     }
   }
   return { channel, configure, append, share, get owner() { return current.owner },
-    reopen() { current.owner.close(); current = open() },
+    reopen(quotaBytes?: number) { current.owner.close(); current = open(quotaBytes) },
     search: (input: UserContextParamsMap['context.search']) => current.owner.call('context.search',input,person) }
 }
 
@@ -327,6 +327,57 @@ test('resumes after reopen and cancellation but refreshes changed selections, qu
   expect(refreshed.items).toMatchObject([{ ref, field: 'sender' }])
   sample.append(first,[message('backfill',5)])
   await expect(sample.search({ ...input, cursor: refreshed.next! })).rejects.toThrow(/refresh/i)
+})
+
+test('does not rebuild a rolled-back reply index for every collection page under the same quota', () => {
+  const { sample, db } = persistent()
+  const publish = sample.share(first,'live')
+  publish(Array.from({length: 256},(_,i) => message('reply-' + i,i,{ parentId: 'original' })))
+  db.exec('DROP INDEX by_channel_parent; VACUUM')
+  const page = Number(db.prepare('PRAGMA page_size').get()!.page_size)
+  const quota = (Number(db.prepare('PRAGMA page_count').get()!.page_count) + 1) * page
+  sample.reopen(quota)
+  const writes = vi.spyOn(DatabaseSync.prototype,'exec')
+  for (let i = 0; i < 3; i++) expect(sample.append(first,[message('tail-' + i,500+i)])?.page.written).toBe(1)
+  expect(writes.mock.calls.filter(([sql]) => sql.includes('CREATE INDEX IF NOT EXISTS by_channel_parent'))).toHaveLength(1)
+  expect(db.prepare("SELECT name FROM sqlite_schema WHERE name='by_channel_parent'").get()).toBeUndefined()
+  sample.reopen()
+  sample.append(first,[message('later',600)])
+  expect(db.prepare("SELECT name FROM sqlite_schema WHERE name='by_channel_parent'").get()).toBeDefined()
+})
+
+test('keeps search initialization inside quota without consuming the next collection page', async () => {
+  const { sample, db } = persistent()
+  sample.append(first,[message('first',1)])
+  db.exec('VACUUM')
+  const size = () => Number(db.prepare('PRAGMA page_count').get()!.page_count) * Number(db.prepare('PRAGMA page_size').get()!.page_size)
+  const quota = size()
+  sample.reopen(quota)
+  const input = { sources: [first], text: '海报' }
+  await expect(sample.search(input)).rejects.toMatchObject({ code: 'CONTEXT_STORAGE_QUOTA_EXCEEDED' })
+  expect(size()).toBe(quota)
+  expect(db.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'personal_search_%'").all()).toEqual([])
+  expect(sample.append(first,[message('second',2)])?.page.written).toBe(1)
+  expect(size()).toBe(quota)
+  sample.reopen()
+  expect((await sample.search(input)).items.map(item => item.ref.sequence)).toEqual([2,1])
+})
+
+test('keeps a hit across unrelated writes but refuses a changed row for both location and full text', async () => {
+  const sample = fixture()
+  sample.configure(first)
+  sample.append(first,[message('original',1)])
+  const [hit] = (await sample.search({ sources: [first], text: '海报' })).items
+  const item = () => sample.owner.call('context.item',{ ...hit!.ref, expectedVersion: hit!.version },person)
+  const locate = () => sample.owner.call('context.history',{ source: first, recent: true, order: 'sent',
+    anchor: hit!.ref.sequence, expectedVersion: hit!.version },person)
+  sample.append(first,[message('other',2)])
+  expect((await item()).event.id).toBe('original')
+  expect((await locate()).events.some(row => row.id === 'original')).toBe(true)
+  sample.append(first,[message('original',1,{ senderName: 'new name' })])
+  await expect(item()).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  await expect(locate()).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  expect((await sample.owner.call('context.item',hit!.ref,person)).event.senderName).toBe('new name')
 })
 
 test('shared appends, edits and withdrawals retire the cursor and the old exact reference', async () => {

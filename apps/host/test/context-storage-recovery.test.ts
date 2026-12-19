@@ -318,7 +318,10 @@ it.each([false,true])('expires search cursors after a formal restore reuses a se
     store.sources.configure(policy)
     const access = store.sources.access(source)
     store.append(access,'start',{ cursor: 'page', more: false, events: [{ ...live('older'), at: 10 }] })
-    const cursor = store.search(input,project).next!
+    const page = store.search(input,project)
+    const cursor = page.next!
+    const sameRow = { ...page.items[0]!.ref, expectedVersion: page.items[0]!.version }
+    const previous = store.search({ ...input, cursor },project).items[0]!
     expect(cursor).toMatchObject({ at: 20, sequence: 1 })
     expect(store.search({ ...input, cursor },project).items[0]?.ref.sequence).toBe(2)
     store.close()
@@ -332,8 +335,13 @@ it.each([false,true])('expires search cursors after a formal restore reuses a se
       const restoredAccess = recovered.sources.access(source)
       expect(restoredAccess.generation).toBe(access.generation)
       recovered.append(restoredAccess,'start',{ cursor: 'page', more: false, events: [{ ...live('newer'), at: 30 }] })
+      expect(() => recovered.item(sameRow)).toThrow(/refresh/i)
+      expect(() => recovered.history({ source, recent: true, order: 'sent', anchor: previous.ref.sequence,
+        expectedVersion: previous.version })).toThrow(/refresh/i)
       expect(() => recovered.search({ ...input, cursor },project)).toThrow(/refresh/i)
       const fresh = recovered.search(input,project)
+      expect(() => recovered.item(sameRow)).toThrow(/refresh/i)
+      expect(recovered.item({ ...fresh.items[0]!.ref, expectedVersion: fresh.items[0]!.version }).event.id).toBe('newer')
       expect(fresh.items).toMatchObject([{ at: 30, ref: { sequence: 2 } }])
       expect(recovered.search({ ...input, cursor: fresh.next! },project).items).toMatchObject([{ at: 20, ref: { sequence: 1 } }])
     } finally { recovered.close() }
