@@ -264,9 +264,10 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         return null
       }
       if (original) request = original
-      if (!original && (request.action === 'create' || request.action === 'subscribe') && request.params.target && request.params.inputEpoch === undefined) {
+      if (!original && (request.action === 'create' || request.action === 'subscribe') && request.params.inputEpoch === undefined) {
+        const hostId = request.params.mote ? request.params.mote.target.expectedResource.hostId : request.params.target.hostId
         let inputEpoch: string | undefined
-        try { inputEpoch = await api.sessions.readInputEpoch(request.params.target.hostId) ?? undefined }
+        try { inputEpoch = await api.sessions.readInputEpoch(hostId) ?? undefined }
         catch { /* Keep the original missing qualification. Never guess or renew it on retry. */ }
         if (inputEpoch !== undefined) request = request.action === 'create'
           ? { action: 'create', params: { ...request.params, inputEpoch } }
