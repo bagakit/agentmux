@@ -140,6 +140,40 @@ it('reuses each declared Markdown cell across reading, rendering and callback ch
   expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(3)
 })
 
+it('reads rich titles and keeps folded attachment views unmounted until the body is requested', async () => {
+  const read = createConversationReader(token => token, part => part.name!)
+  const style = {role:'title' as const}
+  const href = 'https://example.org/plan'
+  const reading = read([
+    {kind:'text',format:'markdown',text:`**本周** [计划](${href}) &amp; 数字`,style,disclosure:{size:1,expanded:false}},
+    {kind:'text',text:'\nInside\n'},
+    {kind:'link',href,text:'范围',style,disclosure:{titleSize:2,size:200,expanded:false}},
+    {kind:'text',text:'说明',style},
+    ...Array.from({length:200},(_,index) => ({kind:'file' as const,resourceId:String(index),name:`asset-${index}.pdf`}))
+  ])
+  const open = vi.fn(async () => {})
+  const resource = vi.fn((_part: unknown, label: ReactNode) => <span data-asset="">{label}</span>)
+  const display = (term: string) => render(<ConversationParts reading={reading} term={term} openLink={open} renderResource={resource} />)
+  await display('')
+  expect(reading.text).toContain('本周 计划 & 数字\nInside\n范围说明asset-0.pdf')
+  expect(reading.links.map(link => link.href)).toEqual([href,href])
+  expect(container.querySelector('summary strong')?.textContent).toBe('本周')
+  expect(container.querySelectorAll('summary')[1]?.textContent).toBe('范围说明')
+  await act(async () => action('计划').click())
+  expect(open).toHaveBeenCalledWith(href)
+  await display('数字')
+  expect(container.querySelector('summary mark')?.textContent).toBe('数字')
+  expect(resource).not.toHaveBeenCalled()
+  await display('asset-129')
+  expect(container.querySelectorAll('[data-asset]')).toHaveLength(200)
+  expect(container.querySelector('[data-asset] mark')?.textContent).toBe('asset-129')
+  await display('')
+  expect(container.querySelectorAll('[data-asset]')).toHaveLength(0)
+  await act(async () => container.querySelectorAll('summary')[1]!.click())
+  expect(container.querySelectorAll('[data-asset]')).toHaveLength(200)
+  expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(1)
+})
+
 it('reveals a match inside nested sections and restores the original fold without losing attachment text', async () => {
   const read = createConversationReader(token=>token, part=>part.name ?? part.kind)
   const title = (text:string, size:number) => ({kind:'text' as const,text,style:{role:'title' as const},disclosure:{size,expanded:false}})
@@ -150,7 +184,7 @@ it('reveals a match inside nested sections and restores the original fold withou
     openLink={vi.fn()} renderResource={(part,label)=><span data-resource={part.resourceId}>{label}</span>} />)
   const states = () => Array.from(container.querySelectorAll('details'), panel => panel.open)
   await display('')
-  expect(states()).toEqual([false,false,false])
+  expect(states()).toEqual([false,false])
   expect(reading.text).toContain('请看报告.pdf[image]')
   await display('看报告')
   expect(states()).toEqual([true,true,false])
@@ -159,9 +193,9 @@ it('reveals a match inside nested sections and restores the original fold withou
   expect(states()).toEqual([true,false,false])
   expect(container.querySelector('[data-resource="photo"] mark')?.textContent).toBe('[image]')
   await display('')
-  expect(states()).toEqual([false,false,false])
+  expect(states()).toEqual([false,false])
   await display('other-report')
-  expect(states()).toEqual([false,false,true])
+  expect(states()).toEqual([false,true])
   await display('')
   await act(async () => container.querySelector('summary')!.click())
   expect(states()).toEqual([true,false,false])
