@@ -3,7 +3,7 @@ import { resumeResolutionRequest, resumeResolutionDigest } from '../agent-prepar
 import type { RecoveryCheck } from '@agentmux/resurge'
 import { sameAutomaticInputSource } from '../automatic-input-source.js'
 import { ContinuityInputBeforeStart, type AgentSessionRunLifecycle } from './lifecycle.js'
-import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
+import { clearSettledInputAuthorizationError, type AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
 import { completedRecoveryOnRun, isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
@@ -541,6 +541,7 @@ export async function performAgentContinuity(
     }
     if (current) {
       await assertPolicyLifecycle()
+      const waitingForAuthor = receipt.launchInput?.delivery === 'post-launch' && receipt.errorCode === 'AGENT_INPUT_AUTHORIZATION_REQUIRED'
       try {
         current = await ports.sessions.updateExactAgentSession(current.agentSessionId, current.run, value => {
           assertStartupObservation(value)
@@ -614,13 +615,18 @@ export async function performAgentContinuity(
             receipt.launchInput && !sameRun(value.run, receipt.previousRun)
           if (supersededInput && latest && (!beforeRecoveryStart(latest) || !isDeepStrictEqual(latest, prior))) return value
           const launchInput = originalLaunch(value), messageInput = originalMessage(value)
+          if (waitingForAuthor && latest?.kind === 'resumed' && latest.errorCode !== receipt.errorCode &&
+              latest.launchInput?.delivery === 'post-launch' && latest.launchInput.state !== 'prepared') return value
           const next = { ...structuredClone(receipt), ...resumedFacts(value),
             ...(latest?.recoveryDelivery ? { recoveryDelivery: latest.recoveryDelivery } : {}),
             ...(launchInput ? { launchInput } : {}), ...(messageInput ? { messageInput } : {}),
             ...(supervision ? { supervision } : {}) }
+          clearSettledInputAuthorizationError(next)
           return { ...retainExecutor(value), ...(supersededInput ? {} : { continuity: next }),
             continuityOperations: { ...value.continuityOperations, [receipt.operationId]: next } }
         })
+        const saved = current.continuityOperations?.[receipt.operationId]
+        if (waitingForAuthor && saved) receipt = structuredClone(saved)
         startupObservation = undefined
         retainedIdleBasis = undefined
         if (current.continuity?.operationId === receipt.operationId) reevaluatedPolicy = undefined

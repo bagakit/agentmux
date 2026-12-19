@@ -10,7 +10,16 @@ import { type CtxmuxAdapterRun } from '../ctxmux-run-adapter.js'
 import { AgentMuxError } from '../errors.js'
 import type { AgentMuxStoredAgentSession } from '../types.js'
 import { terminalHandshakeOperationIdentity, terminalInitialPromptReadinessIdentity } from '../agent-runtime-helpers.js'
+import type { AgentMuxContinuityOperation } from './continuity-contract.js'
 import type { AgentSessionRecoveryPorts } from './ports.js'
+
+export function clearSettledInputAuthorizationError(operation: AgentMuxContinuityOperation): void {
+  const input = operation.launchInput
+  if (operation.errorCode !== 'AGENT_INPUT_AUTHORIZATION_REQUIRED' || input?.delivery !== 'post-launch' ||
+      !input.key || input.state === 'prepared') return
+  delete operation.errorCode
+  delete operation.error
+}
 
 /** Reconciles original Provider/Runtime facts; cannot start, stop or retire a Run. */
 export class AgentSessionRecoveryReconciler {
@@ -276,7 +285,7 @@ export class AgentSessionRecoveryReconciler {
       const operation = value.continuityOperations?.[operationId]
       if (!operation?.launchInput || ['terminal-confirmed', 'native-admitted', 'not-applied'].includes(operation.launchInput.state)) return value
       const next = { ...operation, launchInput: { ...operation.launchInput, state } }
-      if (next.errorCode === 'AGENT_INPUT_AUTHORIZATION_REQUIRED') { delete next.errorCode; delete next.error }
+      clearSettledInputAuthorizationError(next)
       return { ...value, ...(value.continuity?.operationId === operationId ? { continuity: next } : {}),
         continuityOperations: { ...value.continuityOperations, [operationId]: next }, updatedAt: Math.max(value.updatedAt, Date.now()) }
     })

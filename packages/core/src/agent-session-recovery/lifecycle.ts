@@ -1014,7 +1014,10 @@ export class AgentSessionRunLifecycle {
           error: failure instanceof Error ? failure.message : String(failure) }
         const saved = await this.ports.sessions.updateExactAgentSession(original.agentSessionId, original.previousRun, value => {
           if (!isDeepStrictEqual(value.continuityOperations?.[original.operationId], previous?.continuityOperations?.[original.operationId])) return value
-          return { ...value, ...(value.continuity?.operationId === previous?.continuity?.operationId ? { continuity: pending } : {}),
+          const current = value.continuity
+          const publish = current?.operationId === previous?.continuity?.operationId &&
+            (current?.nextActionAt === undefined || current.operationId === original.operationId)
+          return { ...value, ...(publish ? { continuity: pending } : {}),
             continuityOperations: { ...value.continuityOperations, [original.operationId]: pending }, updatedAt: Math.max(value.updatedAt + 1, pending.observedAt) }
         })
         this.ports.events.publishSession(saved)
