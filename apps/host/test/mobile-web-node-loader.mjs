@@ -32,8 +32,10 @@ registerHooks({
       if (entry?.startsWith('./dist/')) file = resolve(root, 'apps/host/src', entry.slice(7).replace(/\.js$/u, '.ts'))
     }
     else if (specifier.startsWith('@agentmux/client-ui/')) {
-      // Source qualification uses the package's actual exported type/source condition.
-      return next(specifier, { ...context, conditions: [...context.conditions, 'types'] })
+      // Resolve the package's own source exports in this checkout, even when
+      // node_modules is shared with another worktree.
+      return next(specifier, { ...context, parentURL: pathToFileURL(resolve(root,'packages/client-ui/package.json')).href,
+        conditions: [...context.conditions, 'types'] })
     }
     else if (specifier.startsWith('@agentmux/core/')) {
       const entry = manifest['./' + specifier.slice('@agentmux/core/'.length)]?.import
