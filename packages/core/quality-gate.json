@@ -499,7 +499,11 @@
     "decode-timing": "packages/core/test/decode-timing.test.ts",
     "mobile-configuration-consumer": "apps/mobile/test/conversation-protocol-consumer.test.tsx",
     "executor-rotation": "packages/core/test/executor-rotation.test.ts",
-    "executor-launch-origin": "packages/core/test/executor-launch-origin.test.ts"
+    "executor-launch-origin": "packages/core/test/executor-launch-origin.test.ts",
+    "executor-native-fork": "packages/core/test/current-fork-lifecycle.test.ts",
+    "executor-discussion": "packages/core/test/a2a-spawn.test.ts",
+    "executor-native-import": "packages/core/test/native-session-catalog-resume.test.ts",
+    "executor-host-source": "packages/core/test/public-rpc-native-sessions.test.ts"
   },
   "coverage": {
     "performance": [
@@ -762,5 +766,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "148650f3136711747df6ef3da5a10b7d3549d9ca283719c066a5f8f1257d9f8c"
+  "revision": "130368fa66ec939fba18542e923fc3cd942a96dfef72900b47e7ea2a7ad9a1d5"
 }

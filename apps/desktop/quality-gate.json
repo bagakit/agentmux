@@ -1089,7 +1089,8 @@
     "surface-signals": "apps/desktop/test/surface-selection-contract.test.ts",
     "focus-name-width-preservation": "apps/desktop/scripts/capture-focus-timeline-name-width.mjs",
     "executor-launch-profiles": "apps/desktop/test/executor-launch-profiles.test.tsx",
-    "executor-restart": "apps/desktop/scripts/verify-typed-native-restart.mjs"
+    "executor-restart": "apps/desktop/scripts/verify-typed-native-restart.mjs",
+    "executor-fork-route": "apps/desktop/test/space-agent-control.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1792,5 +1793,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "04315a2c56f7b2bdb2ae03a08241110450969b786e236618af03f884ea321e9e"
+  "revision": "dbf615bcc62429e4bca15afdd3e7812413d239a013889be328777f38158af87c"
 }
