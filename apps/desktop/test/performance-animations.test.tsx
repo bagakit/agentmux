@@ -104,7 +104,10 @@ it('keeps a pending read on its original source and busy boundary when the obser
 })
 
 it('does not evaluate stale or unconfirmed process targets', async () => {
-  await render(samples.stale); expect(button().disabled).toBe(true); await click()
+  await render(samples.stale)
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-performance-section-tab="diagnostics"]')!.click())
+  expect(button().closest<HTMLElement>('[role="tabpanel"]')?.hidden).toBe(false)
+  expect(button().disabled).toBe(true); await click()
   expect(evaluate).not.toHaveBeenCalled()
   await render(); expect(button().disabled).toBe(false)
   // The bounded hotspot list can omit this Renderer. Main owns the current identity.

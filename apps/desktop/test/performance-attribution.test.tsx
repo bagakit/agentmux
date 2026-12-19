@@ -150,7 +150,9 @@ it('refresh preserves exact process nodes, expanded group, focus and scroll; PID
   await render(samples.refresh)
   expect(node('[data-process-pid="2345"]')).toBe(process); expect(group.open).toBe(true); expect(document.activeElement).toBe(summary)
   expect(node('.performance-body').scrollTop).toBe(120); expect(process.textContent).toContain('118.0%')
+  const started = process.querySelector('small')!.textContent
   await render(samples.newInstance)
+  expect(node('[data-process-pid="2345"] small').textContent).not.toBe(started)
   expect(node('[data-process-pid="2345"]')).not.toBe(process)
   expect(container.querySelector('[data-renderer-memory]')).toBeNull()
   expect(group.textContent).toContain('could not be matched')
