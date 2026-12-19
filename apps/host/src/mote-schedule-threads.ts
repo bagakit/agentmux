@@ -518,8 +518,9 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
             return unconfirmed('The original conversation has no confirmed current Session in this Home.')
           preparation.bind(id, source.run)
           const restored = await rejoinSession(address,source,()=>assertDispatchAllowed(id))
-          if (restored.kind !== 'resumed' && restored.kind !== 'reattachable')
+          if (restored.kind !== 'resumed' && restored.kind !== 'reattachable' || restored.session.agentSessionId !== id)
             return unconfirmed('The original conversation cannot be resumed yet.')
+          assertScheduleInputEpoch(source.inputEpoch, restored.session.inputEpoch)
           return restored.session
         })()
         if (session.workspacePath !== original.path) return unconfirmed('The Thread execution directory differs from its original execution resource.')
@@ -625,19 +626,22 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           const source = await client().inspectAgentCreation(next)
           if (source.kind!=='agent' || source.agentSessionId!==next || source.workspacePath!==expectedPath)
             return unconfirmed('The current private recipient is unconfirmed.')
+          assertScheduleInputEpoch(claim.inputEpoch, source.inputEpoch)
           preparation.bind(next, source.run)
           const restored = await rejoinSession(address,source,()=>assertDispatchAllowed(next))
-          if (restored.kind!=='resumed' && restored.kind!=='reattachable')
+          if (restored.kind!=='resumed' && restored.kind!=='reattachable' ||
+              restored.session.agentSessionId !== next || restored.session.workspacePath !== expectedPath)
             return unconfirmed('The new recipient cannot be resumed yet.')
+          assertScheduleInputEpoch(claim.inputEpoch, restored.session.inputEpoch)
           await assertDispatchAllowed(next)
-          const changed:Claim = { conversationId:address,sessionId:next,run:restored.session.run,recap:claim.recap,
-            ...(restored.session.inputEpoch ? {inputEpoch:restored.session.inputEpoch} : {}) }
+          const changed: Claim = { ...claim, sessionId: next, run: restored.session.run }
+          if (await core.inspectAgentInput({ key: key(changed, operationId) }))
+            return unconfirmed('Check the existing recipient input before changing the original conversation.')
           replacePending(scheduleId, occurrenceAt, claim, changed)
           sessionId = next
           claim = changed
           preparation.bind(sessionId, claim.run)
           reference.agentSessionId = next
-          receipt = await client().inspectAgentInput({key:key(claim,operationId)})
         }
         await assertDispatchAllowed(sessionId)
       }
@@ -650,6 +654,11 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           // A predecessor retiring during the receipt read cannot finish its successor's due work.
           if (scheduledAgent) await assertInputAllowed()
           throw new AutomaticInputNotDispatchedError('The original Thread Agent retired before Core saved this input.')
+        }
+        if (!receipt) {
+          if (source.kind !== 'agent' || source.agentSessionId !== claim.sessionId || source.workspacePath !== expectedPath)
+            return unconfirmed('The original Thread recipient is unconfirmed before submission.')
+          assertScheduleInputEpoch(claim.inputEpoch, source.inputEpoch)
         }
         if (source.kind === 'agent' && source.agentSessionId === claim.sessionId && source.workspacePath === expectedPath &&
             (source.run.runId !== claim.run.runId || needsSession)) {
