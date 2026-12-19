@@ -28,7 +28,10 @@ function original(catalog = chatCatalog()) {
   f.client.ensureAgentContinuity = vi.fn()
   return f
 }
-beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
+beforeEach(async () => {
+  // Phone layout has no persistent Focus companion pane requesting a separate directory.
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
+  localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 afterEach(async () => {
   for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() }
   document.body.replaceChildren(); vi.restoreAllMocks()
@@ -36,11 +39,23 @@ afterEach(async () => {
 describe('phone chat-first navigation through the actual App', () => {
   it('opens the saved original conversation even when its metadata is unavailable, preserving its prior workface', async () => {
     await getDeviceWorkface().updatePresentation({ selectedSessionId: 'unobserved-original', hostUrl: '', panel: 'terminal' },
-      { primary: 'topics', showSession: false, showGoalWork: false, identity: { name: '原对话', project: '原项目' }, profile: null,
+      { primary: 'topics', showSession: true, showGoalWork: false, identity: { name: '原对话', project: '原项目' }, profile: null,
         topics: { context: { categoryId: 'original-category', topicId: null, mode: 'discussion' }, sources: [] } })
     const f = original()
     const view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
     expect(view.element.querySelector('.mobile-conversation-panel')?.hasAttribute('hidden')).toBe(false)
+    expect(getDeviceWorkface().snapshot().record.selectedSessionId).toBe('unobserved-original')
+    expect(getDeviceWorkface().snapshot().record.presentation?.topics?.context.categoryId).toBe('original-category')
+    expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+    expect(f.submit).not.toHaveBeenCalled()
+  })
+  it('keeps an explicitly open Topics directory above the last conversation without dropping either reference', async () => {
+    await getDeviceWorkface().updatePresentation({ selectedSessionId: 'unobserved-original', hostUrl: '', panel: 'terminal' },
+      { primary: 'topics', showSession: false, showGoalWork: false, identity: { name: '原对话', project: '原项目' }, profile: null,
+        topics: { context: { categoryId: 'original-category', topicId: null, mode: 'discussion' }, sources: [] } })
+    const f = original()
+    const view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
+    expect(view.element.querySelector('.mobile-conversation-panel')?.hasAttribute('hidden')).toBe(true)
     expect(getDeviceWorkface().snapshot().record.selectedSessionId).toBe('unobserved-original')
     expect(getDeviceWorkface().snapshot().record.presentation?.topics?.context.categoryId).toBe('original-category')
     expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
@@ -164,7 +179,8 @@ describe('Main discovery scope through the actual MobileApp', () => {
     expect(calls[0]).toEqual({ target: {} })
     expect(calls.find(input => input.target?.spaceId)).toEqual({ target: { spaceId: 'primary' }, presentation: true })
     // The separate shell attention reader is retained, rather than silently mocked away.
-    expect(calls).toContainEqual({ target: {}, presentation: true })
+    expect(calls).toContainEqual({ target: {}, presentation: 'status' })
+    expect(calls).not.toContainEqual({ target: {}, presentation: true })
     expect(getDeviceWorkface().snapshot().record.presentation?.identity?.mote?.spaceId).toBe('primary')
     expect(f.submit).not.toHaveBeenCalled(); expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
   })

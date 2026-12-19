@@ -36,6 +36,7 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
     for (const { path } of release.files) files.set('/' + path, gzipSync(await readFile(join(dist, path))))
     const types: Record<string,string> = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
     const site = https(tls, (req, res) => {
+      if (req.url === '/favicon.ico') { res.writeHead(204).end(); return }
       const path = req.url === '/' ? '/index.html' : req.url!
       const file = files.get(path)
       if (!file) { res.writeHead(404).end(); return }
@@ -48,15 +49,24 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       server.close()
     })
     const origin = 'https://' + await listen(site), endpoint = await listen(ingress)
-    const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true,
-      args: ['--no-proxy-server', '--ignore-certificate-errors-spki-list=' + pin] })
-    close.push(() => browser.close())
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'zh-CN' })
-    const page = await context.newPage()
-    page.setDefaultTimeout(8000)
     const errors: string[] = []
-    page.on('pageerror', (error: Error) => errors.push(error.message))
-    page.on('console', (msg: { type(): string; text(): string }) => { if (msg.type() === 'error') console.log(msg.text().slice(0,200)) })
+    async function launch() {
+      const context = await chromium.launchPersistentContext(join(root, 'browser'), {
+        executablePath: process.env.CHROME_PATH, headless: true,
+        args: ['--no-proxy-server', '--ignore-certificate-errors-spki-list=' + pin],
+        viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'zh-CN'
+      })
+      close.push(() => context.close())
+      const page = await context.newPage()
+      page.setDefaultTimeout(15000)
+      page.on('pageerror', (error: Error) => errors.push(error.message))
+      const network = await context.newCDPSession(page)
+      await network.send('Network.enable')
+      await network.send('Network.emulateNetworkConditions', { offline: false, latency: 100,
+        downloadThroughput: 500000, uploadThroughput: 125000, connectionType: 'cellular4g' })
+      return page
+    }
+    let page = await launch()
     const proof = process.env.MOBILE_PROOF
     const shot = async (name: string) => {
       if (proof) await page.screenshot({ path: join(proof, name + '.png'), animations: 'disabled' })
@@ -69,7 +79,10 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
         ms: Math.round(performance.now()), js: performance.getEntriesByType('resource').filter(r => r.name.endsWith('.js'))
           .reduce((sum, item) => sum + (item as PerformanceResourceTiming).encodedBodySize, 0)
       }))
-      console.log('entry', await metrics())
+      const first = await metrics()
+      console.log('entry', first)
+      expect(first.js).toBeGreaterThan(0)
+      expect(first.js).toBeLessThan(120000)
       await shot('entry')
       await page.setViewportSize({ width: 320, height: 568 })
       await shot('narrow')
@@ -78,10 +91,11 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       expect(await page.locator('.mobile-gateway button[type=submit]').isDisabled()).toBe(true)
       await page.getByRole('button', { name: '复制访问公钥' }).tap()
       const key = await page.locator('.mobile-gateway code').innerText()
+      const keyed = await metrics()
+      expect(keyed.js).toBeLessThan(120000)
       const token = randomBytes(32).toString('hex')
       const f = await actualRelayOwner({ outboundRelay: { relay: { endpoint: await listen(upstream), useTls: false },
         publisherToken: token, allowedClientKeys: [key] } })
-      await new AgentMuxSpatialStateStore().registerFolder({ id: 'browser-project', hostId: 'local', name: 'Mobile', path: f.root })
       await f.store.applyTimelineMutation({ type: 'append', agentSessionId: 'caller', item: { id: 'answer', agentSessionId: 'caller',
         kind: 'assistant_message', source: 'native-hook', status: 'complete', title: '答复',
         content: '已核对原会话的消息。', createdAt: Date.now(), updatedAt: Date.now() } })
@@ -97,28 +111,52 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       await page.locator('.mobile-gateway button[type=submit]').tap()
       await page.locator('.mobile-app[data-connection=connected]').waitFor()
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem('agentmux.connection-offer.v2')!))).toEqual(offer)
-      await page.getByRole('button', {name:'手机设置与连接'}).tap()
+      await page.getByText('还没读到空间目录，可以先打开已有对话。').waitFor()
+      await shot('connected')
+      await page.getByRole('button', { name: '手机设置与连接' }).tap()
       expect(await page.locator('.mobile-drawer-connection__address').innerText()).toBe(endpoint)
       await shot('drawer')
       await page.keyboard.press('Escape')
-      await page.getByRole('button', {name: '返回 Focus'}).tap()
+      await page.getByRole('button', { name: '已有对话' }).tap()
       await page.locator('.mobile-agent-row').first().waitFor()
       await shot('focus')
+      await new AgentMuxSpatialStateStore().registerFolder({ id: 'browser-project', hostId: 'local', name: 'Mobile', path: f.root })
       await page.locator('.mobile-agent-row button').first().tap()
       const editor = page.locator('[contenteditable=true]:visible').first()
       await editor.waitFor()
+      // Browser dispatch to the next animation callback, independent of relay round trips.
+      await editor.evaluate((el: HTMLElement) => {
+        const samples: number[] = []
+        el.addEventListener('input', () => {
+          const start = performance.now()
+          requestAnimationFrame(() => {
+            if (samples.length < 20) samples.push(performance.now() - start)
+            if (samples.length === 20) performance.measure('mobile-input-p95', {
+              start: 0, duration: [...samples].sort((a,b) => a - b)[18]!
+            })
+          })
+        })
+      })
+      await editor.pressSequentially('01234567890123456789', { delay: 45 })
+      await page.waitForFunction(() => performance.getEntriesByName('mobile-input-p95').length > 0)
+      console.log('input → rAF p95 ms', await page.evaluate(() => performance.getEntriesByName('mobile-input-p95')[0]!.duration))
       await editor.fill('回到原来的草稿')
       await page.waitForFunction(() => Object.keys(localStorage).some(k => k.startsWith('agentmux-mobile-workface-v1/') && localStorage.getItem(k)?.includes('回到原来的草稿')))
       await shot('conversation')
-      await page.reload()
+      await page.context().close()
+      page = await launch()
+      await page.goto(origin)
       await page.getByText('已核对原会话的消息。').first().waitFor()
       console.log('restored', await metrics())
-      expect(await editor.innerText()).toContain('回到原来的草稿')
+      expect(await page.locator('[contenteditable=true]:visible').first().innerText()).toContain('回到原来的草稿')
       await shot('restored')
       expect(errors).toEqual([])
       expect(f.authority.devices()).toHaveLength(1)
+      expect(f.requests.filter(row => row.frame.method === 'device.hello')).toHaveLength(1)
+      expect(f.rawInput).not.toHaveBeenCalled()
       expect(f.requests.some(row => row.frame.method === 'agent.prompt')).toBe(false)
     } catch (error) {
+      if (page.isClosed()) throw error
       await shot('failure')
       console.log((await page.locator('body').innerText()).slice(0,500), errors)
       throw error
