@@ -320,7 +320,7 @@ describe('local progressive AgentMux module skills', () => {
       const mote = await run(['--endpoint', selectedEndpoint, 'mote', '--skill'])
       expect(mote.code, mote.stderr).toBe(0); expect(mote.stderr).toBe('')
       for (const duty of [
-        'before asking for a persona', 'source, date and evidence links',
+        'before asking for a persona', 'source, date, scope and evidence links',
         'Use the original revision', 'Check the saved version in the receipt or read back manual edits', 'source-only withdrawal marker',
         'existing discussions keep their earlier context', 'authorized secure storage path',
         'do not persist the secret', 'amux mote playbook pmo', 'amux goal --skill',
@@ -383,7 +383,7 @@ describe('local progressive AgentMux module skills', () => {
         'outcome/: reusable findings and deliverables', '.agents/: concise collaborator identity and handoff',
         'Wiki: selected startup instructions and context', 'do not require a new taxonomy or moving old',
         'confirmed decision, important correction, reusable result or open commitment',
-        'update the relevant original\nknowledge', 'source, date, scope and evidence links',
+        'relevant original knowledge as needed', 'source, date, scope and evidence links',
         'Correct the relevant existing note or entry', 'mark superseded conclusions clearly',
         'No extra note is needed when nothing', 'save with its revision/CAS and read back before',
         'needed update that was not saved or confirmed', 'after an unknown result instead of blindly writing again',
@@ -395,6 +395,14 @@ describe('local progressive AgentMux module skills', () => {
     }
     expect(connections).toBe(0)
     expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
+  })
+
+  it('gives Topic and Mote one shared rule for updating the working summary', () => {
+    const rule = getAmuxProtocolTemplate('knowledge-consolidation', 'maintain')
+    expect(rule).toContain('On confirmed closure')
+    expect(rule).toContain('Link a recurring log once')
+    for (const name of ['topic', 'mote'] as const)
+      expect(agentMuxModuleSkill(name)!.split(rule), name).toHaveLength(2)
   })
 
   it('PMO operational references use the actual registered command syntax', () => {
