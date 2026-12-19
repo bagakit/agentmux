@@ -85,6 +85,36 @@ it('indexes only declared Markdown columns after filtering and deduplicating nat
   expect(event.resources).toBeUndefined()
 })
 
+it('keeps parsed Markdown cells in embedded and standalone native tables without promoting their metadata', () => {
+  const markdown = (...elements:object[]) => ({tag:'markdown',property:{originTag:'lark_md',elements,markdownElements:[]}})
+  const embedded = {tag:'table',property:{
+    columns:[{name:'0',displayName:'PR',dataType:'markdown'},{name:'1',displayName:'内容',dataType:'markdown'}],
+    rows:[{0:{data:markdown(plain('#1'))},1:{data:markdown(plain('加急'),plain('标记'))}}]
+  }}
+  const standalone = {tag:'table',property:{
+    columns:[{name:'price',displayName:'每月',dataType:'number'},{name:'note',displayName:'说明',dataType:'markdown'}],
+    rows:[{price:{data:0},note:{data:markdown(plain('预授权 $100'),{tag:'br'},
+      {tag:'link',property:{url,elements:[plain('会退回')]}},{tag:'img',img_key:'img_private'})}}]
+  }}
+  const {event,styled} = read({newBody:{elements:[markdown(plain('结论'),embedded),standalone]}})
+  expect(styled).toEqual([text('结论'),{kind:'table',header:['PR','内容'],rows:[['#1','加急标记']]},text('\n'),
+    {kind:'table',header:['每月','说明'],rows:[['0','预授权 $100\n会退回']]}])
+  expect(event.resources).toBeUndefined()
+  for (const rich of [true,false]) expect(feishuMessageParts(event,rich)).toEqual(styled)
+})
+
+it('selects a valid table by shape without materializing any of its rows during resource discovery', () => {
+  for (const count of [1,1000]) {
+    let reads = 0
+    const rows = Array.from({length:count},() => ({get task() { reads++; return {data:'Task'} }}))
+    const table = {tag:'table',property:{columns:[{name:'task'}],rows}}
+    const languages = {i18n_elements:{zh_cn:[table],en_us:[{tag:'img',img_key:'img_old'}]}}
+    const card = {elements:[languages,{tag:'img',img_key:'img_current'}]}
+    expect([...feishuResources('card',card)]).toEqual([['img_current','image']])
+    expect(reads).toBe(0)
+  }
+})
+
 it('reads compact user cards by row, keeping title, link label, mention and line breaks', () => {
   const {event,styled} = read({title:'Report', elements:[
     [{tag:'text',text:'See '},{tag:'a',href:url,text:'brief'},{tag:'text',text:' for '},{tag:'at',user_id:'@_user_1'}],
