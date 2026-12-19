@@ -1064,7 +1064,7 @@ it.each(['schedule','hook'] as const)('restores a Core-owned %s wait after Run e
         policy:DEFAULT_AGENT_CONTINUITY_POLICY,previousRun:previous.run,newRun:run,nativeTarget:nativeHandle,
         admittedAt:1,observedAt:1,rechecks:0,kind:'resumed',reason:'run-ended',evidence }
       await instance.store.compareAndSwap(previous,{...previous,run,retiredRuns:[previous.run],
-        nativeBinding:{source:'semantic-resume-target',run,observedAt:1},continuity,continuityOperations:{[input.operationId]:continuity},
+        nativeBinding:{source:'native-hook',run,observedAt:1},continuity,continuityOperations:{[input.operationId]:continuity},
         continuityExecutors:{[input.operationId]:{source:'provider',providerId:previous.providerId,executorId:previous.executorId}}})
       await instance.inner.registry.load('local')
       const session = instance.client.agentSession(original.agentSessionId)
@@ -1075,8 +1075,10 @@ it.each(['schedule','hook'] as const)('restores a Core-owned %s wait after Run e
     const clock = vi.spyOn(Date,'now').mockReturnValue(Date.now()+60000)
     await check(60000)
     expect(resume).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({trigger:'input',agentSessionId:original.agentSessionId,expectedRun:original.run}),expect.anything())
+    await expect(resume.mock.results[0]!.value).resolves.toMatchObject({kind:'resumed',run})
     expect(wake).not.toHaveBeenCalled()
-    expect(await instance.client.inspectAgentInput({key})).toMatchObject({key,ref:waiting!.ref,status:'terminal-confirmed',admission:{run}})
+    const received = await instance.client.inspectAgentInput({key})
+    expect(received,JSON.stringify(received?.control.waiting)).toMatchObject({key,ref:waiting!.ref,status:'terminal-confirmed',admission:{run}})
     clock.mockReturnValue(Date.now()+60000)
     await check(120000)
     if (schedule) expect(manager.inspectLoop(schedule.loopId)).toMatchObject({lastOutcome:'sent',lastMotePublication:{runId:run.runId}})
