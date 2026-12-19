@@ -85,6 +85,40 @@ describe('continuous progress panel', () => {
   const draftKey = 'progress-update:' + JSON.stringify(Object.values(target))
   const held = () => useLauncherState.getState().drafts[draftKey]
 
+  it.each(['create', 'update'])('keeps empty and invalid minutes editable before preparing a progress %s', async kind => {
+    const epoch = vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue(null)
+    const create = vi.spyOn(api.continuousProgress, 'create').mockRejectedValue(new Error('Missing receipt'))
+    const update = vi.spyOn(api.continuousProgress, 'update').mockRejectedValue(new Error('Missing receipt'))
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: kind === 'update' ? [saved()] : [] })
+    await dom.render(<ContinuousProgressControl session={composerSession()} />)
+    await edit('textarea', 'Keep my settings')
+    const form = dom.container.querySelector<HTMLFormElement>('form[aria-label="Continuous progress setup"]')!
+    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    for (const value of ['', '0.5', '9007199254740991']) {
+      await edit('input[type="number"]', value)
+      await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+      expect(epoch).not.toHaveBeenCalled()
+      expect(create).not.toHaveBeenCalled()
+      expect(update).not.toHaveBeenCalled()
+      expect(held()?.progressRequest).toBeUndefined()
+      expect(held()?.progressUpdate).toBeUndefined()
+      expect(held()?.progressDraft).toMatchObject({ interval: value, prompt: 'Keep my settings' })
+      expect(button.disabled).toBe(true)
+      expect(form.textContent).toContain('at least one minute')
+    }
+    await edit('input[type="number"]', '1.5')
+    expect(button.disabled).toBe(false)
+    await submit()
+    expect(kind === 'create' ? create : update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ intervalMs: 90_000 }))
+    if (kind === 'update') {
+      const original = held()!.progressUpdate!
+      await edit('input[type="number"]', '')
+      await submit()
+      expect(update.mock.calls).toEqual([[original], [original]])
+      expect(held()?.progressDraft?.interval).toBe('')
+    }
+  })
+
   it('claims creation before reading the epoch across reopened editors and releases only that draft', async () => {
     const first = deferred<string | null>()
     const reader = vi.spyOn(api.sessions, 'readInputEpoch').mockReturnValueOnce(first.promise).mockResolvedValue('later')
