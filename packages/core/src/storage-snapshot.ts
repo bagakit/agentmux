@@ -63,7 +63,10 @@ export function invalid(message: string): never { throw new AgentMuxError(messag
 export type RecoveryDigest = { sha256: string; bytes: number }
 // Scope scheduling to the capture, including its nested source and retention checks.
 // Concurrent inspections and restores must never inherit another request's priority.
-export const automaticCapture = new AsyncLocalStorage<boolean>()
+export const automaticCapture: {
+  run<T>(automatic: boolean, work: () => T): T
+  getStore(): boolean | undefined
+} = new AsyncLocalStorage<boolean>()
 async function recoveryCheck(input: string | number): Promise<true | RecoveryDigest> {
   const entry = new URL('./storage-recovery-check-worker' + extname(import.meta.filename), import.meta.url)
   const worker = new Worker(entry, { workerData: { input, automatic: automaticCapture.getStore() === true }, execArgv: [] })
@@ -103,7 +106,8 @@ export function dataGeneration(file: Pick<RecoveryFileReader, 'fd'>): number | u
     if ((error as NodeJS.ErrnoException).code !== 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE') throw error
   }
 }
-export const stamp = (value: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
+type RecoveryFileAttributes = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }
+export const stamp = (value: RecoveryFileAttributes) =>
   [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':')
 export const revisionWithGeneration = (version: string, generation: number | undefined): string | undefined =>
   generation ? `${version}:${generation}` : undefined
@@ -354,7 +358,7 @@ export function recoveryFileRevision(path: string): Promise<string | undefined> 
 }
 
 /** Match the file that was parsed, even if its name was temporarily rebound. */
-export async function observeRecoveryFileRevision(path: string, held?: { attributes: BigIntStats; generation: number | undefined }): Promise<string | undefined> {
+export async function observeRecoveryFileRevision(path: string, held?: { attributes: RecoveryFileAttributes; generation: number | undefined }): Promise<string | undefined> {
   const attributes = await lstat(path, { bigint: true })
   if (!attributes.isFile()) invalid('The original recovery member is not a regular file.')
   const original = stamp(attributes)
