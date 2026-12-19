@@ -143,9 +143,14 @@ Security、fuzz 和相关输入、可靠性用例各有分工。按实际运行�
 | 需要验证什么 | 从仓库根目录运行 |
 | --- | --- |
 | 工作区类型 | `pnpm typecheck` |
+| Core 的发布源码和指南 | `pnpm --filter @agentmux/core check:guides` |
+| Core 的 Vitest 用例及跨模块依赖 | `pnpm --filter @agentmux/core typecheck:test` |
+| Desktop 测试配置中的 TypeScript 文件及依赖 | `pnpm --filter @agentmux/desktop typecheck:test` |
 | Fast 与 Native | `pnpm test` |
 | 工作区类型、Fast、Native 与其余工作区包构建 | `pnpm check` |
 | 真实 Codex 生命周期 | 先按[隔离与清理指南](../guides/real-codex-private-lifecycle-test.md)准备独立 seed，再运行 `CODEX_HOME="$private_seed" pnpm test:real-codex` |
+
+单独检查测试前先运行 `pnpm build:test-dependencies`。Core 的 `typecheck` 同时检查 NodeNext 发布边界和[跨模块用例](../../tsconfig.core-tests.json)。Desktop 的 `typecheck` 只带定向 Activity 用例，核对其余用例要单独运行 `typecheck:test`。[分批检查](../../scripts/typecheck-tests.mjs)每批读取同一个完整类型图。批间输入变化或编译中断时，本次结果不完整。
 
 组合执行 `pnpm test` 或 `pnpm check` 时，Fast 与 Native 共用一次依赖构建。`pnpm check` 用同一份产物验证类型和测试，完成后构建其余工作区包。单独运行 Fast 或 Native 时，各自仍准备所需依赖。
 
@@ -591,6 +596,8 @@ ctxmux 只支持本机同一用户的非提权 daemon。每次发信号前重验
 构建与变异资格须量测宿主实际可用空间及本批产物占用，优先构建本次选定的精确 target；复用输出时绑定未变的源码、依赖、构建参数和实际产物身份，不将重编全部 integration 输出当作默认前置。空间不足时只释放本批已结束、可重建的缓存，保留在用产物、源码与执行证据；构建因外层资源不足应明确终止并记为未资格，编译失败、链接失败或资源超时均不计语义 RED 或 GREEN。这些要求约束 fixture 成本，不定义新的产品容量硬配额。
 
 ### 真实重启与恢复
+
+`node apps/desktop/scripts/verify-agent-launch-projection-restart.mjs` 在两个 Node 进程间核对投影失败后的原 Session、布局、草稿和真实 PTY 读写。它使用独立的 Core 空间库和模拟浏览器环境。Desktop 重启与原生上下文消费还须按本节分别取证。
 
 布局或 Session 生命周期变更须验证[工作面恢复](../design/behavior/session-recovery.md#durable-runtime-健康)。Composer 草稿和邮箱入口参照[重启验证指南](../guides/composer-workface-restart.md)。仅操作探针自建的隔离资源，不能停止用户的 App、daemon 或 Run。
 
