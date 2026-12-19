@@ -49,14 +49,14 @@ it('uses Fleet on first open, defaults to Session on focus and preserves Decode 
   const { save, commit, executorId } = await editor()
   expect(dom.container.querySelector<HTMLInputElement>(panel + ' input')?.checked).toBe(true)
   expect(trigger().textContent).toContain('This machine')
-  expect(preview()).toContain('Fleet')
+  expect(preview()).toBe('Fleet—')
   expect(radio()).toBeNull()
   await open()
   await select('Follow focused Agent')
   expect(radio()?.value).toBe('session')
-  expect(preview()).toContain('Session')
+  expect(preview()).toBe('Session—')
   await dom.click(panel + ' input[value="decode"]')
-  expect(preview()).toContain('Decode')
+  expect(preview()).toBe('Decode—')
   expect(save).not.toHaveBeenCalled()
   await open()
   await select('All AgentMux hosts')
@@ -87,5 +87,30 @@ it('pins the exact Agent on its host once, preserving the unavailable selection 
   expect(dom.container.querySelector(panel)?.textContent).toContain('studio / original')
   await dom.press('Escape', {}, document.querySelector<HTMLInputElement>('[aria-label="Find observation scope"]')!)
   await dom.click(panel + ' input[type="checkbox"]')
+  expect(dom.container.querySelector(panel + ' .toolkit-settings__preview-tool')?.getAttribute('data-enabled')).toBe('false')
+  expect(dom.container.querySelector(panel)?.textContent).toContain('Hidden from status bar')
   expect(await commit()).toEqual({ enabled: false, scope, metric: 'session' })
+})
+
+it('previews unsaved Performance choices in status bar order without starting an observation', async () => {
+  const observe = vi.spyOn(api.toolkit, 'observe').mockReturnValue({ dispose: vi.fn() })
+  const { save } = await editor()
+  await dom.click('.settings-sidebar [data-settings-target="toolkit-performance"]')
+  const tool = dom.container.querySelector('section[aria-label="Performance tool"]')!
+  const display = () => tool.querySelector('.toolkit-settings__preview-tool')!
+  expect(display().textContent).toBe('')
+  await dom.click('section[aria-label="Performance tool"] input[value="label"]')
+  expect(display().textContent).toBe('Performance')
+  for (const name of ['Agent Runs memory (RSS)', 'System CPU', 'AgentMux app memory (RSS)', 'Physical memory used']) {
+    const option = [...tool.querySelectorAll('label')].find(label => label.textContent === name)!
+    await act(async () => option.click())
+  }
+  expect([...display().querySelectorAll('.toolkit-status-metric')].map(metric => metric.textContent))
+    .toEqual(['CPU—', 'MEM—', 'App—', 'Runs—'])
+  await dom.click('section[aria-label="Performance tool"] .toolkit-settings__toggle input')
+  expect(display().getAttribute('data-enabled')).toBe('false')
+  await dom.click('section[aria-label="Performance tool"] .toolkit-settings__toggle input')
+  expect(display().textContent).toBe('PerformanceCPU—MEM—App—Runs—')
+  expect(observe).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
 })
