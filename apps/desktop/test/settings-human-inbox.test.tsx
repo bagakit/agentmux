@@ -377,7 +377,7 @@ it('renders a failed date page once, retries the same cursor and shows recovered
   expect(log()).not.toContain('Page not confirmed.')
 })
 
-it('shows the first saved messages before the next page resolves, while avoiding a local reread on every page', async () => {
+it.each(['chat', 'archive'])('shows the first saved messages before the next page resolves, while avoiding a local reread on every page in %s', async surface => {
   sources = [{ ...base, source: first }]
   const partial = { ...base, source: first, coverage: 'partial' as const, more: true, page: { received: 3, written: 1 } }
   let firstWrite!: (result: UserContextResultMap['context.collect']) => void
@@ -389,20 +389,30 @@ it('shows the first saved messages before the next page resolves, while avoiding
     .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
   await dom.render(<HumanInbox />)
   await dom.click('.hi-row')
+  const archive = surface === 'archive'
+  const initial = archive ? 2 : 1
+  if (archive) await dom.click('.hi-open-archive')
   await click('Collect now')
-  expect(log()).not.toContain('No saved messages')
+  const reading = () => dom.container.querySelector(archive ? '.hi-archive-results' : '.hi-log')!
+  expect(reading().closest('[hidden]')).toBeNull()
+  if (archive) expect(reading().textContent).toContain('No saved messages match these filters.')
+  else {
+    expect(reading().textContent).toContain('Collecting messages…')
+    expect(reading().textContent).not.toContain('No saved messages')
+  }
   expect(rail()[0]?.textContent).toContain('Collecting')
-  expect(history).toHaveBeenCalledOnce()
+  expect(history).toHaveBeenCalledTimes(initial)
   history.mockResolvedValueOnce({ source: first, next: null, events: [latest] })
   await act(async () => firstWrite({ ...partial, revision: 'r3' }))
-  expect(history).toHaveBeenCalledTimes(2)
-  expect(log()).toContain(latest.text)
-  expect(log()).toContain('Collecting')
+  expect(history).toHaveBeenCalledTimes(initial + 1)
+  expect(reading().querySelector('[role=article]')?.textContent).toContain(latest.text)
+  if (archive) expect(dom.container.querySelector('.hi-archive [role=status]')?.textContent).toContain('1 match · 1 checked')
+  expect(dom.container.querySelector('.hi-receipt[role=status]')?.textContent).toContain('Collecting')
   await act(async () => nextWrite({ ...partial, revision: 'r4' }))
-  expect(history).toHaveBeenCalledTimes(2)
+  expect(history).toHaveBeenCalledTimes(initial + 1)
   await act(async () => finish({ ...base, source: first, revision: 'r5', page: { received: 2, written: 2 } }))
-  expect(history).toHaveBeenCalledTimes(3)
-  expect(log()).toContain('11 received · 4 new or updated')
+  expect(history).toHaveBeenCalledTimes(initial + 2)
+  expect(dom.container.querySelector('.hi-receipt[role=status]')?.textContent).toContain('11 received · 4 new or updated')
   expect(rail()[0]?.textContent).not.toContain('Collecting')
 })
 
@@ -645,8 +655,12 @@ it('keeps the fresh directory when refreshing a later page fails and ignores its
   expect(log()).toContain('Could not refresh')
   expect(log()).toContain('Background')
   let finish!: (page: UserContextResultMap['context.sources']) => void
-  directory.mockResolvedValueOnce({ ...page, sources: [...page.sources] }).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const reads = directory.mock.calls.length
+  const messages = history.mock.calls.length
+  directory.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
   await dom.click('.hi-receipt[role="alert"] button')
+  expect(directory.mock.calls.slice(reads).map(([query]) => query.source)).toEqual([second])
+  expect(history).toHaveBeenCalledTimes(messages)
   await act(async () => rail()[0]!.click())
   await act(async () => finish({ sources: [{ ...base, source: second, displayName: 'Late lookup' }], next: null }))
   expect(log()).toContain('New name')
@@ -980,4 +994,50 @@ it('never spends a pending collection update on a different account with the sam
     expect(history.mock.calls.map(([request]) => request.source)).toEqual([first, second, first])
     expect(collect).toHaveBeenCalledOnce()
   } finally { vi.useRealTimers() }
+})
+
+it.each(['Work', 'Find', 'dates'])('suspends an archive walk behind %s without granting a fresh search budget', async surface => {
+  const page = { source: first, events: [latest], next: latest.sequence }
+  const slow = Promise.withResolvers<UserContextResultMap['context.history']>()
+  const earlier = { ...latest, id: 'earlier', sequence: 2, text: 'Earlier message', at: 1 }
+  history.mockResolvedValueOnce(page).mockResolvedValueOnce(page).mockReturnValueOnce(slow.promise)
+    .mockImplementation(async ({ after }) => after ? { source: first, events: [earlier], next: null } : page)
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  await dom.click('.hi-open-archive')
+  expect(history).toHaveBeenCalledTimes(3)
+  if (surface === 'Work') await dom.render(<HumanInbox active={false} />)
+  else await click(surface === 'Find' ? 'Find a conversation' : 'Choose dates')
+  await act(async () => slow.resolve({ source: first, events: [earlier], next: earlier.sequence }))
+  expect(history).toHaveBeenCalledTimes(3)
+  if (surface === 'Work') await dom.render(<HumanInbox />)
+  else await click(surface === 'Find' ? 'Back to messages' : 'Back to chat')
+  expect(history).toHaveBeenCalledTimes(surface === 'Work' ? 4 : 3)
+  expect(dom.container.querySelector('.hi-archive-results')?.textContent).not.toContain(earlier.text)
+  await click('Search earlier')
+  expect(history).toHaveBeenLastCalledWith(expect.objectContaining({ source: first, after: latest.sequence, beforeAt: latest.at }))
+  expect(dom.container.querySelector('.hi-archive-results')?.textContent).toContain(earlier.text)
+  expect(collect).not.toHaveBeenCalled()
+  expect(configure).not.toHaveBeenCalled()
+})
+
+it('finishes an authorized collection while away and shows its receipt with a single refreshed reading on return', async () => {
+  const pending = Promise.withResolvers<UserContextResultMap['context.collect']>()
+  collect.mockReturnValueOnce(pending.promise)
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  await click('Collect now')
+  await dom.render(<HumanInbox active={false} />)
+  const result = { ...base, source: first, revision: 'done', latest }
+  sources = [result]
+  directory.mockResolvedValue({ sources, next: null })
+  await act(async () => pending.resolve({ ...result, page: { received: 4, written: 1 } }))
+  expect(history).toHaveBeenCalledOnce()
+  history.mockResolvedValueOnce({ source: first, next: null, events: [latest] })
+  await dom.render(<HumanInbox />)
+  expect(history).toHaveBeenCalledTimes(2)
+  expect(log()).toContain('4 received · 1 new or updated')
+  expect(log()).toContain(latest.text)
+  expect(collect).toHaveBeenCalledOnce()
+  expect(configure).not.toHaveBeenCalled()
 })
