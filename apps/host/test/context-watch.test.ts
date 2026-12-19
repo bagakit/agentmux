@@ -157,3 +157,36 @@ it('reports scheduled personal collection after commit and isolates a failed rea
     stop.abort()
   } finally { vi.useRealTimers() }
 })
+
+it.each([true, false])('publishes a frozen personal window before a stalled read loses authority (dated=%s)', async dated => {
+  let release!: () => void
+  const stalled = new Promise<void>(resolve => { release = resolve })
+  const collect = vi.fn(async () => {
+    await stalled
+    return { cursor: 'next', more: false, events: [] }
+  })
+  const { owner } = fixture(false, undefined, undefined, [{
+    adapterId: source.adapterId, capabilities: ['history', 'range'], account: async () => source.accountId,
+    openWindow: () => 'private-position', collect
+  }]).host
+  const before = await owner.call('context.source', setting, person)
+  const hints: UserContextChange[] = []
+  const dispose = owner.watch(change => { hints.push(change) }, () => {}, new AbortController().signal)
+  const authority = new AbortController()
+  const range = { from: 1, to: 5 }
+  const request = owner.call('context.collect', { source, expectedRevision: before.revision, ...(dated && { range }) },
+    { assertCurrent: async () => authority.signal.throwIfAborted() })
+  try {
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledOnce())
+    expect(hints).toEqual([{ kind: 'collection', source }])
+    const [pending] = (await owner.call('context.sources', { source }, person)).sources
+    expect(pending?.revision).not.toBe(before.revision)
+    expect(pending).toMatchObject({ range: dated ? range : null, collectedAt: null, issue: null })
+  } finally {
+    authority.abort(new Error('Reader disconnected'))
+    release()
+    await expect(request).rejects.toThrow('Reader disconnected')
+    dispose()
+  }
+  expect(hints).toHaveLength(1)
+})
