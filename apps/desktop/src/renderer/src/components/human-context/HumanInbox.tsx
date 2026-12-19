@@ -87,34 +87,38 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     recheck(key => key + 1)
   }
   const [liveKey, advance] = useState(0)
-  const onUpdate = useEffectEvent((sources: Set<string> | undefined, history: Set<string>) => {
-    // A local import publishes its own progress and final confirmation.
-    if (sources && key && collecting) { sources.delete(key); history.delete(key) }
-    if (!sources || sources.size) {
-      pending.current ??= { previous: list.items, accept: () => refresh('live') }
-      choose(current)
-      check(undefined)
-      list.recheck()
-    }
-    if (key && !collecting && (!sources || sources.has(key) || history.has(key))) advance(n => n + 1)
+  const pendingHistory = useRef<string | undefined>(undefined)
+  // Record the reader at delivery. A collection may finish before the batch
+  // timer fires, and switching conversations already opens a fresh reader.
+  const noteChange = useEffectEvent((id?: string) => {
+    if (key && (!id || id === key)) pendingHistory.current = key
+    // The final receipt also reads this exact source, including on failure.
+    return id !== undefined && id === key && collecting
+  })
+  const flushHistory = useEffectEvent((completed: boolean) => {
+    if (collecting) return
+    if (key && pendingHistory.current === key && !(completed && collected)) advance(n => n + 1)
+    pendingHistory.current = undefined
+  })
+  const updateDirectory = useEffectEvent(() => {
+    pending.current ??= { previous: list.items, accept: () => refresh('live') }
+    choose(current)
+    check(undefined)
+    list.recheck()
   })
   useEffect(() => {
     if (!active) return
-    const sources = new Set<string>()
-    const history = new Set<string>()
-    let reconnect = false
+    let directory = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const release = observeContext(change => {
-      if (!change) reconnect = true
-      else if (change.kind === 'source' || change.kind === 'collection') sources.add(sourceKey(change.source))
-      else if (change.kind === 'activity') history.add(sourceKey(change.source))
-      else return
+      if (change && change.kind !== 'source' && change.kind !== 'collection' && change.kind !== 'activity') return
+      if (noteChange(change && sourceKey(change.source))) return
+      if (change?.kind !== 'activity') directory = true
       timer ??= setTimeout(() => {
         timer = undefined
-        onUpdate(reconnect ? undefined : sources, history)
-        reconnect = false
-        sources.clear()
-        history.clear()
+        if (directory) updateDirectory()
+        directory = false
+        flushHistory(false)
       }, 80)
     })
     return () => { release(); clearTimeout(timer) }
@@ -205,6 +209,8 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const status = key ? receipts.get(key) : undefined
   const current = rows.find(item => sourceKey(item.source) === key) ?? selected
   const collecting = status?.state === 'collecting'
+  const collected = status?.state === 'saved' || !!status && !collecting && current?.revision !== selected?.revision
+  useEffect(() => { flushHistory(true) }, [key, collecting])
   const isDocument = current?.source.adapterId === larkDocument.id
   const failedPage = current?.enabled && current.issue
   // An operation receipt can outlive its retention setting. Only the current
@@ -379,7 +385,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
         <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} liveKey={liveKey} progressKey={status?.progressKey}
-          collected={status?.state === 'saved' || !!status && !collecting && current.revision !== selected?.revision} collecting={collecting}
+          collected={collected} collecting={collecting}
           onImport={canImport ? () => settings(key) : undefined} />
       </div>
     </section> : <div className="hi-welcome">
