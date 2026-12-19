@@ -100,7 +100,10 @@ export function readMarkdownBlocks(blocks: BlockNode[] | null, content: string,
       if (node.kind === 'code') return host?.isDiagram(node.language) ? [] : [blockText(node.text, node)]
       if (node.kind === 'quote' || node.kind === 'container') return project(node.children)
       if (node.kind === 'alert') return [blockText(markdownAlertLabels[node.alert], node), ...project(node.children)]
-      if (node.kind === 'details') return node.open ? project(node.children) : []
+      if (node.kind === 'details') return [
+        ...(capture ? segments(inline(node.summary)) : []),
+        ...(node.open ? project(node.children) : [])
+      ]
       if (node.kind === 'html-table') {
         const { head, body } = htmlTableSections(node)
         const caption = node.caption ? segments(inline(node.caption)) : []

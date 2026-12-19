@@ -5,7 +5,7 @@ import { htmlBlocks, htmlInlines, type HtmlProjection } from './markdown-html.js
 import { htmlTableSections, joinReading, readMarkdownBlocks, type MessageLink, type ReadingPiece, type ReadingText, type ReadingWord } from './markdown-reading.js'
 import { markdownCardGroups, markdownReadingGrammar, splitBareMarkdownLink } from './markdown-source.js'
 
-export { htmlTableSections }
+export { htmlTableSections, messageAttachmentName }
 
 /** remark owns the grammar. This projection retains semantics as data, never executable HTML. */
 export type InlineNode =
@@ -403,12 +403,21 @@ export function readConversationMarkdown(part: TextSource | TableSource) {
   return 'header' in part ? messageTable(part) : messageDocument(part)
 }
 
+export function isStructuredContextMessage(event: Pick<ContextSignal, 'kind' | 'text' | 'deleted' | 'retained'> & { projected?: true }) {
+  if (event.projected || event.kind === 'text' || event.deleted || event.retained) return false
+  const value = event.text.trim()
+  if (/^(?:\{\s*["}]|\[\s*["{\[])/u.test(value)) return true
+  if (!value.endsWith(']') || !/^\[\s*(?:-?\d|true|false|null|\])/u.test(value)) return false
+  try { return Array.isArray(JSON.parse(value)) }
+  catch { return false }
+}
+
 export function readContextContent(event: ContextSignal, parts: readonly ContextMessagePart[] | undefined) {
   if (event.deleted || event.retained || event.kind === 'document') return
   const media: Pick<MessageResource, 'kind' | 'name'>[] = []
   if (!parts?.length) {
-    if (event.kind !== 'text') return
-    const { text } = event
+    const { kind, text } = event
+    if (kind !== 'text' && (!text || isStructuredContextMessage({ kind, text }))) return
     const links: string[] = []
     visitProseLinks(text, proseHttpLinkText, href => links.push(href))
     return { text, links, media }
