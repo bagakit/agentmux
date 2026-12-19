@@ -10,6 +10,7 @@ import { agentPromptCondition } from '../src/agent-prompt-condition.js'
 import type { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import { beginCapturedStream, capturedHistorySchema, commitCapturedMutation, readyCapturedStream } from '../src/captured-history.js'
 import { readDirectoryRows } from '../src/session-directory-store.js'
+import { parseRpcAgentSession } from '../src/agent-session-codec.js'
 import { advanceAgentActivityCommit, agentActivityTimelineItem } from '../src/agent-activity-state.js'
 import type { AgentActivityCommit, AgentActivityObservation, AgentMuxStoredAgentSession, AgentStatus, AgentTimelineItem } from '../src/types.js'
 import { capturedStorageSession } from './helpers/captured-history-fixture.js'
@@ -364,6 +365,11 @@ it.each(['File', 'Memory'] as const)('%s retains in-turn progress separately fro
     await registry.load(hostId)
     const expected = { retainedTaskActivityAt: progress, retainedTaskCompletedAt: at }
     expect(client.agentSession(agentSessionId)).toMatchObject(expected)
+    const publicSession = { ...client.agentSession(agentSessionId), taskHistoryRunId: run.runId }
+    expect(parseRpcAgentSession(publicSession)).toMatchObject({ ...expected, taskHistoryRunId: run.runId })
+    expect(() => parseRpcAgentSession({ ...publicSession, taskHistoryRunId: 'foreign' })).toThrow()
+    expect(() => parseRpcAgentSession({ ...publicSession, retainedTaskActivityAt: -1 })).toThrow()
+    expect(() => parseRpcAgentSession({ ...publicSession, retainedTaskCompletedAt: 'unconfirmed' })).toThrow()
     const reservation = await registry.reserveExisting('resume', agentSessionId, run, 'resume-progress')
     const resumed = await registry.commitLifecycle(reservation, { ...active, run: { runId: 'resumed' },
       retiredRuns: [...session.retiredRuns, run], updatedAt: session.updatedAt + 1 })
