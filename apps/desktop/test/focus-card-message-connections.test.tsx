@@ -736,3 +736,110 @@ it('keeps the original Runs distinct from receipt and queued facts in a repeated
   expect(lines()[0]!.dataset).toMatchObject({ timelineAt: String(sent), timelineToAt: String(submitted), timelineMessageId: ref.messageId })
   expect(lines()[1]!.parentElement!.getAttribute('aria-label')).toContain('3 observed messages')
 })
+
+it('traces original thread members through a reversed bundle, a different thread, split, hidden tracks and Escape', async () => {
+  timelineGeometry()
+  const make = (key: string, at: number, thread: string, from: string, sequence: number) => ({
+    from, at, key, messageId: key, senderSessionId: from === 'a' ? original.id : peer.id,
+    recipientSessionId: from === 'a' ? peer.id : original.id,
+    trace: { id: thread, threadId: thread, subject: { hostId: 'local', agentSessionId: original.id },
+      incarnation: 'source', sequence, replyTo: null }
+  })
+  const messages = [make('first', 50, 'alpha', 'a', 1), make('separate', 50.5, 'beta', 'b', 2), make('answer', 51, 'alpha', 'b', 3)]
+  const scope = { edges: [{ kind: 'communication' as const, from: 'a', to: 'b', sender: 'Build', recipient: 'Review',
+    sent: 1, received: 2, messages, coverage: 'Loaded message window' }], cards: true, notice: null, setTracks() {} }
+  const frame = vi.fn()
+  const show = async (start: number, end: number, hidden = false, late = false) => {
+    await dom.render(<FocusRelations.Provider value={scope}>
+      <section className="recent-focus"><div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={{ start, end }} onFrame={frame} />
+          {[original, peer].map((s, i) => <div key={s.id} hidden={hidden && (late || i === 1)}
+            data-direct-inputs={late && i === 0 ? JSON.stringify([{ messageId: 'separate', senderSessionId: peer.id,
+              recipientSessionId: original.id, recipientRunId: original.id, at: 85 }]) : undefined}
+            className="recent-focus__track" data-focus-timeline-key={i ? 'b' : 'a'} data-focus-timeline-id={s.id}>
+            <button className="recent-focus__working" data-working-entered-at={0} data-working-through={100} data-run-id={s.id} data-work-end="current" />
+          </div>)}
+        </div>
+      </div></section>
+    </FocusRelations.Provider>)
+  }
+  const key = async (target: Element, key: string) => act(async () => {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  const panel = () => dom.container.querySelector<HTMLElement>('[aria-label="Trace thread"]')!
+  const pinned = () => dom.container.querySelector<SVGPathElement>('[aria-pressed="true"] [data-timeline-message-id]')
+  const body = vi.spyOn(api.sessions, 'readMessage')
+  await show(0, 100)
+  expect(relationLine('communication')?.dataset.timelineCount).toBe('3')
+  await key(relationLine('communication')!.parentElement!, 'Enter')
+  expect(panel().textContent).toContain('1 / 2')
+  expect(panel().ownerDocument.activeElement).toBe(panel())
+  await key(panel(), 'ArrowRight')
+  expect(panel().textContent).toContain('2 / 2')
+  expect(pinned()?.dataset).toMatchObject({ timelineMessageId: 'answer', timelineFrom: 'b', timelineTo: 'a' })
+  expect(pinned()!.hasAttribute('marker-start')).toBe(false)
+  const anchor = pinned()!.parentElement!
+  const path = pinned()!
+  Object.defineProperties(path, {
+    getTotalLength: { value: () => 28 },
+    getPointAtLength: { value: (x: number) => new DOMPoint(400, 58 + x) }
+  })
+  await key(panel(), 'Escape')
+  expect(dom.container.ownerDocument.activeElement).toBe(anchor)
+  expect(relationLine('communication')!.dataset.timelineMessageId).toBe('first')
+  await key(anchor, 'Enter')
+  await key(panel(), 'ArrowRight')
+  await show(49, 53)
+  expect(pinned()?.dataset.timelineMessageId).toBe('answer')
+  expect(pinned()?.hasAttribute('data-timeline-count')).toBe(false)
+  await show(49, 53, true)
+  expect(pinned()).toBeNull()
+  expect(panel().textContent).toContain('Endpoints not in view')
+  await show(0, 100)
+  expect(pinned()?.dataset.timelineMessageId).toBe('answer')
+  const threads = panel().querySelector('select')!
+  await act(async () => { threads.selectedIndex = 1; threads.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(pinned()?.dataset.timelineMessageId).toBe('separate')
+  expect(panel().textContent).toContain('1 / 1')
+  await show(61, 100, false, true)
+  expect(pinned()).toBeNull()
+  const zoom = panel().querySelector<HTMLButtonElement>('[aria-label="Zoom to message"]')!
+  await act(async () => zoom.click())
+  expect(frame).toHaveBeenCalledWith(50.5, 85)
+  frame.mockClear()
+  await show(61, 100, true, true)
+  await act(async () => zoom.click())
+  expect(frame).toHaveBeenCalledWith(50.5, 85)
+  await key(panel(), 'Escape')
+  expect(panel()).toBeNull()
+  expect(body).not.toHaveBeenCalled()
+})
+
+it('frames a delayed input on the first jump from an empty project without keeping a visible recipient row', async () => {
+  timelineGeometry()
+  const at = Date.now(), sent = at - 90 * 60_000, received = at - 30 * 60_000
+  const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: at, stateEnteredAt: at - 2 * 3_600_000 }
+  const ref = { ...outgoing, messageId: 'Fg24QwfXd001', recipientRunId: peer.control.run.runId }
+  useAppStore.setState({ focusTaskLayout: 'list', focusTimelineWindow: { hours: 4, anchor: at },
+    sessions: [original, peer].map(session => ({ ...session, status, semanticStatus: status })),
+    timelines: { [peer.id]: { agentSessionId: peer.id, revision: 1, items: [{
+      id: 'prompt:' + ref.messageId, agentSessionId: peer.id, authorAgentSessionId: original.id, publicContent: 'confirmed',
+      kind: 'user_message', source: 'user', status: 'complete', createdAt: received, updatedAt: received, title: 'Request', content: 'Review',
+      inputRef: { kind: 'message', messageId: ref.messageId, agentSessionId: peer.id, expectedRun: peer.control.run }
+    }] } } })
+  const read = vi.spyOn(api.sessions, 'messageEvents').mockResolvedValue(readPage([{ ...event(1, ref), at: sent }], 1))
+  await renderFocus()
+  await vi.waitFor(() => expect(relationLine('communication')?.dataset.timelineToAt).toBe(String(received)))
+  const axis = dom.container.querySelector<HTMLElement>('.recent-focus')!
+  await act(async () => { relationLine('communication')!.parentElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  const click = (name: string) => act(async () => axis.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!.click())
+  await click('Previous focus window')
+  expect(axis.querySelector('.recent-focus__track')).toBeNull()
+  await click('Zoom to message')
+  expect(Number(axis.dataset.windowStart)).toBeLessThanOrEqual(sent)
+  expect(Number(axis.dataset.windowEnd)).toBeGreaterThanOrEqual(received)
+  expect(relationLine('communication')?.dataset.timelineToAt).toBe(String(received))
+  expect(read).toHaveBeenCalledTimes(1)
+})
