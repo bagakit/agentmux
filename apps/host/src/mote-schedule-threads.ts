@@ -56,9 +56,10 @@ const isConstraint = (error: unknown) => {
   const code = String((error as { code?: unknown })?.code ?? '')
   return code.startsWith('SQLITE_CONSTRAINT') || /constraint failed|unique constraint/iu.test(String(error))
 }
-const processIsAlive = (pid: number) => {
-  try { process.kill(pid, 0); return true }
-  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM' }
+const processExited = (pid: number) => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try { process.kill(pid, 0); return false }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH' }
 }
 
 /** Host-owned Thread generations and claimed input addresses. Core remains the input and Run owner. */
@@ -101,7 +102,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     for (let attempt = 0; attempt < 80; attempt++) {
       if (current.sessionId) return current
       const preparation = current.preparation
-      if (!preparation || preparation.owner === ownerId || !processIsAlive(preparation.pid)) {
+      if (!preparation || preparation.owner === ownerId || processExited(preparation.pid)) {
         const next = { ...current, preparation: { owner: ownerId, pid: process.pid } }
         const changed = write(db => db.prepare('UPDATE threads SET body=? WHERE id=? AND body=?')
           .run(JSON.stringify(next), id, JSON.stringify(current)).changes)
@@ -160,7 +161,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
   }
 
   function releaseStaleSubmission(scheduleId: string, at: number, original: Claim) {
-    if (!original.submission || original.submission.phase !== 'authorizing' || processIsAlive(original.submission.pid)) return original
+    if (!original.submission || original.submission.phase !== 'authorizing' || !processExited(original.submission.pid)) return original
     const { submission: _, ...next } = original
     const changed = write(db => db.prepare(`UPDATE inputs SET body=?
       WHERE schedule=? AND occurrence=? AND accepted=0 AND body=?`)
@@ -215,6 +216,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       return unconfirmed('The shared Thread belongs to another Mote identity. Check the original Home before continuing.')
     if (original && !original.sessionId) {
       assertScheduleInputEpoch(inputEpoch, original.inputEpoch)
+      assertScheduleInputEpoch(inputEpoch, await client().readAgentInputEpoch())
       original = await reserveThreadPreparation(id, original)
     }
     if (initial && (!original || initial.agentId && original.sessionId !== undefined && original.sessionId !== initial.sessionId)) {
@@ -350,6 +352,14 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       (!expected.inputKey || isDeepStrictEqual(key(claim, operationId), expected.inputKey))
   }
 
+  function submittedClaim(scheduleId: string, occurrenceAt: number, expected?: SubmittedThread) {
+    try { return claimAt(scheduleId, occurrenceAt) }
+    catch (error) {
+      if (!expected?.inputKey) throw error
+      return null
+    }
+  }
+
   async function inspectDetached(expected: SubmittedThread, operationId: string) {
     const { inputKey, threadId, agentSessionId } = expected
     if (!inputKey || inputKey.submissionId !== operationId || inputKey.agentSessionId !== agentSessionId) return
@@ -426,14 +436,14 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       expected:SubmittedThread, check:()=>Promise<void>, verify:(session:string)=>Promise<void>) {
       const address = conversationKey(work,scheduleId,occurrenceAt)
       return serialize(address,async()=>{
-        const claim = claimAt(scheduleId,occurrenceAt)
+        const claim = submittedClaim(scheduleId,occurrenceAt,expected)
         const operationId = moteScheduleInputOperationId(scheduleId,occurrenceAt)
         if (!claim || !matchesSubmission(claim,expected,operationId) || (claim.threadId ?? claim.conversationId)!==address)
           return inspectDetached(expected,operationId)
         if (claim.accepted) return occurrenceOf(claim)
         let receipt = await client().inspectAgentInput({key:key(claim,operationId)})
         const wake = continuation(receipt,claim,operationId)
-        if (receipt && wake && claim.submission?.phase === 'submitted') {
+        if (receipt && wake && claim.submission?.phase !== 'authorizing') {
           await check()
           const original = await resource(work)
           const recipient = work.destination && work.destination.kind!=='thread'
@@ -465,7 +475,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       })
     },
     async reconcileOccurrence(scheduleId: string, occurrenceAt: number, expected?: SubmittedThread) {
-      const claim = claimAt(scheduleId, occurrenceAt)
+      const claim = submittedClaim(scheduleId, occurrenceAt, expected)
       const operationId = moteScheduleInputOperationId(scheduleId, occurrenceAt)
       if (expected && !matchesSubmission(claim,expected,operationId)) return inspectDetached(expected,operationId)
       if (!claim || claim.accepted) return occurrenceOf(claim)
@@ -590,7 +600,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       if (!receipt && claim.submission) {
         // The scheduler already retries this key with backoff outside the destination queue.
         if (tick.recheck) return unconfirmed('The original Host reserved this submission. Its Core receipt is unavailable. The same input will be checked again.')
-        const ownerExited = !processIsAlive(claim.submission.pid)
+        const ownerExited = processExited(claim.submission.pid)
         receipt = await waitForSubmissionReceipt(claim, operationId) ?? null
         if (!receipt) return unconfirmed(ownerExited
           ? 'The original submission owner exited. Inspect this exact operation before any recovery action.'
@@ -716,7 +726,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         if (!reserved) return unconfirmed('The original input changed before submission. Keep it for reconciliation.')
         claim = reserved
         if (!claim.submission || claim.submission.owner !== ownerId) {
-          const ownerExited = claim.submission ? !processIsAlive(claim.submission.pid) : false
+          const ownerExited = claim.submission ? processExited(claim.submission.pid) : false
           receipt = await waitForSubmissionReceipt(claim, operationId) ?? null
           if (!receipt) return unconfirmed(ownerExited
             ? 'The original submission owner exited. Inspect this exact operation before any recovery action.'

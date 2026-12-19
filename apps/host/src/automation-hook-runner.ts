@@ -192,17 +192,15 @@ export class HookRunner {
     const {id,subscription,schedule,at,threadId,agentSessionId} = batch
     if (!agentSessionId || !threads.resumeWaiting) return
     try {
-      if (!this.store.get(subscription).subscription.active) {
-        const ref = await this.reconcile(threads,id,schedule,at)
-        if (ref?.accepted) rules.finish(id,'accepted',ref)
-        return
-      }
-      const {subscription:sub} = await this.grant(subscription)
-      const work = destinationFor(sub.target,rules.rule(batch))
+      const expected = rules.submission(id) ?? {threadId,agentSessionId}
+      const work = this.store.get(subscription).subscription.active && await this.grant(subscription)
+        .then(({subscription:sub}) => destinationFor(sub.target,rules.rule(batch))).catch(() => undefined)
+      if (this.stop.signal.aborted || work && threads.isDispatching(work,schedule,at)) return
       const check = async()=>{ await this.grant(subscription); rules.verify(batch) }
-      if (threads.isDispatching(work,schedule,at)) return
-      const ref = await threads.resumeWaiting(work,schedule,at,rules.submission(id) ?? {threadId,agentSessionId},check,
-        session=>this.privateAgent(sub.target,{hostId:'local',agentSessionId:session},check))
+      const ref = work
+        ? await threads.resumeWaiting(work,schedule,at,expected,check,
+          session=>this.privateAgent(work.mote,{hostId:'local',agentSessionId:session},check))
+        : await threads.reconcileOccurrence(schedule,at,expected)
       if (this.stop.signal.aborted) return
       if (ref?.accepted) rules.finish(id,'accepted',ref)
       else if (ref?.refused) rules.finish(id,'cancelled',ref,'Core confirmed no input was delivered.')
