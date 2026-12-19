@@ -89,7 +89,7 @@ it.each(['controlled', 'submission', 'launch', 'changed body'] as const)('fills 
   const original = { ...image, upload: { ...image.upload, hostId: 'original-device' } }
   const prompt = kind === 'changed body' ? `Changed ${body}` : body
   const promptWire = `Wire with additional context\n${prompt}`
-  const content = { userContent: prompt, authorHuman: true, inputImages: [original] }
+  const content = { userContent: prompt, authorHuman: true as const, inputImages: [original] }
   const item: AgentInputMailboxItem = kind === 'submission' || kind === 'launch' ? {
     kind: 'submission', sequence: 1, recordedAt: 1, key, record: { agentSessionId: session.id, run,
       ...(kind === 'launch' ? { launch: {

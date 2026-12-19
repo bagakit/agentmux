@@ -261,11 +261,12 @@ it.each(['closed', 'search'] as const)('continues keyboard recall across origina
 })
 
 it.each(['accept', 'edit', 'blur', 'down'] as const)('continues keyboard recall past empty scans and handles %s during the older read', async action => {
-  const gate = Promise.withResolvers<void>()
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
   const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
     if (input.source !== 'captured') return page(reference, input.source)
     if (input.cursor === 'earlier') {
-      await gate.promise
+      await pending
       return page(reference, input.source, [queryMessage('earlier', 'Earlier input')])
     }
     return { ...page(reference, input.source), scan: { examined: 200, complete: false },
@@ -283,7 +284,7 @@ it.each(['accept', 'edit', 'blur', 'down'] as const)('continues keyboard recall 
   if (action === 'down') await arrow('ArrowDown')
   const saved = dom.draft(sid)
   expect(reads.mock.calls.at(-1)![2]?.signal?.aborted).toBe(action !== 'accept')
-  await act(async () => gate.resolve())
+  await act(async () => release())
   await settle()
   expect(dom.editorText()).toBe(action === 'accept' ? 'Earlier input' : saved)
   expect(dom.draft(sid)).toBe(saved)
