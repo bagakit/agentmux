@@ -191,12 +191,23 @@ it('reviews the original grant and returns keyboard focus without revoking or cl
   expect(calls.some(([method]) => method === 'context.revoke')).toBe(false)
 })
 
-it('names lookalike subscription switches with the same complete coordinates as the visible source', async () => {
+function expectNamedActions(row: Element, labels: string[], ...coordinates: string[]) {
+  const actions = [...row.querySelectorAll('button, summary')]
+  for (const label of labels) {
+    const action = actions.find(node => node.textContent === label)
+    const name = action?.getAttribute('aria-label') ?? action?.textContent ?? ''
+    expect(name, label).toContain(label)
+    for (const coordinate of coordinates) expect(name, label).toContain(coordinate)
+  }
+}
+
+it.each(['access', 'subscriptions'])('names lookalike %s actions with the same complete coordinates as the visible source', async view => {
   const chats = ['alpha', 'beta'].map(label => ({
     ...source, channelId: 'oc_' + label + '_same_suffix', accountId: 'ou_' + label + '_same_suffix'
   }))
   fixtures = target => chats.map((chat, index) => ({ ...row(target), source: chat, subscriptionId: 'grant-' + index }))
-  await render(<Subscriptions {...props} />)
+  const Pane = view === 'access' ? Access : Subscriptions
+  await render(<Pane {...props} />)
   const target = (calls[0]![1] as UserContextParamsMap['context.ls']).target
   const inventory = fixtures(target)
   vi.mocked(api.userContext.call).mockResolvedValueOnce({ subscriptions: inventory, next: null })
@@ -210,6 +221,8 @@ it('names lookalike subscription switches with the same complete coordinates as 
       expect(toggle.getAttribute('aria-label')).toContain(coordinate)
     }
     expect(toggle.getAttribute('aria-label')).toContain('Planning')
+    expectNamedActions(entry, view === 'access' ? ['Subscriptions', 'Message approval', 'Revoke…']
+      : ['Permissions', 'Hooks & activity', 'Sync next page'], 'Planning', chat.channelId, chat.accountId)
   }
 })
 
@@ -1086,6 +1099,7 @@ it('changes receiving on one exact grant only after confirmation, preserves revi
   context.mockReturnValueOnce(pending.promise)
   const toggle = '[data-subscription=first] [role=switch]'
   await dom.click(toggle)
+  expect(dom.container.querySelector('[data-subscription=first] .context-delivery strong')?.textContent).toBe('Updating…')
   expect(context.mock.calls.at(-1)).toEqual(['context.delivery', { target, subscriptionId: 'first', receiving: false, expectedRevision: 7 }])
   expect(dom.container.querySelector<HTMLInputElement>(toggle)?.disabled).toBe(true)
   expect(dom.container.querySelector<HTMLInputElement>(toggle)?.checked).toBe(true)
@@ -1098,7 +1112,8 @@ it('changes receiving on one exact grant only after confirmation, preserves revi
   context.mockRejectedValueOnce(new Error('Access changed'))
   await dom.click(toggle)
   expect(context.mock.calls.at(-1)).toEqual(['context.delivery', { target, subscriptionId: 'first', receiving: true, expectedRevision: 8 }])
-  expect(first.textContent).toContain('Refresh')
+  expect(first.querySelector('.context-delivery strong')?.textContent).toBe('Check status')
+  expectNamedActions(first, ['Refresh status'], source.channelId)
   expect(dom.container.querySelector<HTMLInputElement>(toggle)?.checked).toBe(false)
   await click('Refresh')
   expect(dom.container.querySelector<HTMLInputElement>(toggle)?.checked).toBe(true)
@@ -2150,6 +2165,7 @@ it('checks existing access before offering new grants and distinguishes the resu
   expect(existing?.textContent).toContain('Source retention · Metadata only')
   expect(existing?.textContent).toContain('Read access · Metadata only')
   expect(existing?.textContent).toContain('Paused')
+  expectNamedActions(existing!, ['Manage receiving'], 'Design', source.accountId, source.channelId)
   expect(review().querySelector('[aria-label="Grant saved"] li')?.textContent).toContain('Receiving')
 })
 
@@ -2219,14 +2235,20 @@ it('requires a fresh choice if an already shared row disappears from the refresh
   expect(subscribe.mock.calls.map(([request]) => request.source)).toEqual([second])
 })
 
-it('keeps a previously shared CLI archive out of the new live grant and exposes the correct next step', async () => {
+it.each([true, false])('keeps a previously shared CLI archive out of the new live grant and exposes the correct next step (reading %s)', async receiving => {
   const { visit, subscribe, archive, grants } = batchFixture()
   fixtures = target => [
-    { ...row(target), source: archive, scope: { read: 'metadata', range: { from: 1, to: 2 } } },
+    { ...row(target), receiving, source: archive, scope: { read: 'metadata', range: { from: 1, to: 2 } } },
     ...grants.values()
   ]
   await visit()
-  expect(dom.container.textContent).toContain('Archive access only')
+  const existing = review().querySelector('[aria-label="Already shared · unchanged"] li')!
+  const status = receiving ? 'Archive reading on' : 'Paused'
+  expect(existing.querySelector('strong')?.textContent).toBe(status)
+  expect(dom.container.querySelector('[data-subscription=first] .context-delivery strong')?.textContent).toBe(status)
+  expect(existing.textContent).toContain('Read access · Metadata only · History only')
+  expect(existing.querySelectorAll('time')).toHaveLength(2)
+  if (!receiving) expectNamedActions(existing, ['Review archive access'], 'Design', archive.accountId, archive.channelId)
   expect(dom.container.querySelector('[aria-label="Start receiving now"]')).not.toBeNull()
   await dom.click('[aria-label="Start receiving now"]')
   await click('Grant access to 1 source')
@@ -2674,6 +2696,7 @@ it('distinguishes lookalike shares before a switch and reveals full IDs only on 
     expect(pane.textContent).not.toContain(item.personal.source.channelId)
   }
   await click('Show IDs', rows[1]!)
+  expectNamedActions(rows[1]!, ['Hide IDs'], 'Reviews')
   expect(rows[1]!.textContent).toContain('oc_1_common')
   expect(rows[1]!.textContent).toContain(items[1]!.subscription.subscriptionId)
   expect(pane.textContent).not.toContain('oc_0_common')
@@ -3074,7 +3097,7 @@ it('keeps the original choice when returning to the unedited manual ID after rev
   expect(dom.container.textContent).not.toContain('Grant read access')
 })
 
-it('distinguishes same-name grants with matching suffixes both visually and by switch name', async () => {
+it('distinguishes same-name grants with matching suffixes in visible and spoken actions', async () => {
   directory(1)
   await dom.render(<SettingsPanel initialSection="context-access" onClose={() => {}} />)
   const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
@@ -3090,10 +3113,27 @@ it('distinguishes same-name grants with matching suffixes both visually and by s
   expect(rows).toHaveLength(2)
   for (const [index, row] of rows.entries()) {
     const channel = items[index]!.subscription.source.channelId
+    expectNamedActions(row, ['Show IDs', 'Collection & activity', 'Subscriptions', 'More actions', 'Same conversation',
+      'Hooks', 'Permissions', 'Revoke…'], 'Ops', moteTopics[0]!.title, channel, source.accountId)
     for (const coordinate of [channel, source.accountId]) {
       expect(row.querySelector('.context-home')?.textContent).toContain(coordinate)
       expect(row.querySelector('[role=switch]')?.getAttribute('aria-label')).toContain(coordinate)
     }
+  }
+})
+
+it('names the exact grant when a conversation has two unavailable recipients', async () => {
+  await render(<Subscriptions {...props} />)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  const items = ['one', 'two'].map(id => {
+    const item = shared({ ...target, zoneId: 'unavailable-' + id })
+    return { ...item, subscription: { ...item.subscription, subscriptionId: 'grant-' + id } }
+  })
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ items, next: null })
+  await render(<Sharing {...props} />)
+  const rows = dom.container.querySelectorAll('.sharing-row')
+  for (const [index, { subscription }] of items.entries()) {
+    expectNamedActions(rows[index]!, ['Mote settings', 'Revoke…'], 'Home unavailable', subscription.subscriptionId)
   }
 })
 
