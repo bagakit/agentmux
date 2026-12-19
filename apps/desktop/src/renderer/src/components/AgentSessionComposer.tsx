@@ -29,6 +29,7 @@ import type { SpaceMountMemberTarget } from '../../../shared/space-mount'
 import { SCRATCH_WORKSPACE_ID, isScratchTopicId, scratchTopicDirectoryName, scratchTopicIdFromWorkspacePath, scratchWorkspaceFilePath,
   workspaceOwnsSessionPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { sessionResourceContext } from '../lib/session-resource-context'
+import type { memberComposerProject } from '../lib/source-files-discovery'
 import { api } from '../lib/api'
 import { useComposerAttachments, type ComposerImageRetention } from '../lib/use-composer-attachments'
 import { ComposerFileReferences } from './ComposerFileReferences'
@@ -97,11 +98,11 @@ function createComposerSessionReader(sessionId: string, owner: ComposerSessionOw
 // Directory scans publish both a reading flag and a result. Only a changed
 // resource or execution Workspace changes the Composer's reference owner.
 function createComposerResourceReader(session: Parameters<typeof sessionResourceContext>[1],
-  mountedSource: boolean, resourceWorkspaceId: string | undefined) {
+  mountedSource: WorkspaceRecord | null | undefined, resourceWorkspaceId: string | undefined) {
   type Facts = Pick<ReturnType<typeof useAppStore.getState>, 'config' | 'scratchTopicSnapshots'>
   function read(config: AppConfig | null, topics: ReturnType<typeof scratchTopicsForConfig>) {
-    if (mountedSource) {
-      const workspace = config?.workspaces.find(item => item.id === resourceWorkspaceId)
+    if (mountedSource !== undefined) {
+      const workspace = mountedSource
       return { runtimeWorkspace: undefined, resourceDirectory: undefined, resource: workspace ? { workspace, address: { hostId: workspace.hostId, path: workspace.path } }
         : { issue: 'The original project file Workspace is unconfirmed. Your draft and message queue are kept; open the original project to reference its files.' } }
     }
@@ -120,7 +121,7 @@ function createComposerResourceReader(session: Parameters<typeof sessionResource
   let previous: ReturnType<typeof read> | undefined
   return ({ config, scratchTopicSnapshots }: Facts) => {
     const current = sessionPresentationSettings({ config })?.workspaces
-    const scratch = mountedSource ? undefined : publishedTopicDirectory(scratchTopicSnapshots[SCRATCH_WORKSPACE_ID])
+    const scratch = mountedSource !== undefined ? undefined : publishedTopicDirectory(scratchTopicSnapshots[SCRATCH_WORKSPACE_ID])
     if (!previous || workspaces !== current || directory !== scratch?.topics || scope !== scratch?.scope) {
       workspaces = current
       directory = scratch?.topics
@@ -311,7 +312,7 @@ export function AgentSessionComposer({
   mailboxOrigin?: OpenHttpLinkOrigin | undefined
   resultReview?: ((onNavigate: () => void) => ReactNode) | undefined
   /** Foreign execution facts and locator; drafts and queues still use sessionId as their canonical owner. */
-  source?: { target: SpaceMountMemberTarget; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; refresh?: () => Promise<SessionSnapshot>; inputReading?: ComposerInputReading | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
+  source?: { target: SpaceMountMemberTarget; project?: ReturnType<typeof memberComposerProject>; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; refresh?: () => Promise<SessionSnapshot>; inputReading?: ComposerInputReading | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
   visible?: boolean
   /** Activity's reader visibility for a projected Pane. A selected Mote Composer lives outside that reader. */
   projectedReaderVisible?: boolean | undefined
@@ -464,8 +465,10 @@ export function AgentSessionComposer({
   }) : undefined
   const config = useObservedAppStore('composer', visible, consumerScope, state => sessionPresentationSettings(state)?.completion ?? null)
   const toolExecution = session?.kind === 'agent' ? session.toolExecution : undefined
-  const readResources = useMemo(() => createComposerResourceReader(session, Boolean(source), resourceWorkspaceId),
-    [session?.kind, session?.hostId, session?.workspacePath, Boolean(source), resourceWorkspaceId,
+  const projectMount = source ? source.project?.mount ?? null : undefined
+  const projectWorkspace = source ? source.project?.workspace ?? null : undefined
+  const readResources = useMemo(() => createComposerResourceReader(session, projectWorkspace, resourceWorkspaceId),
+    [session?.kind, session?.hostId, session?.workspacePath, projectWorkspace, resourceWorkspaceId,
       toolExecution?.bindingId, toolExecution?.workspacePath, toolExecution?.resourceHostId,
       session?.kind === 'agent' ? session.workPlacement?.resourceHostId : undefined])
   const { runtimeWorkspace, resource, resourceDirectory } = useObservedAppStore('composer', visible, consumerScope, readResources)
@@ -501,10 +504,11 @@ export function AgentSessionComposer({
     : composerSubmitMode(session, disabled || readOnly)
   const draftScope = [draftOwner, sessionId, session?.hostId, session?.workspacePath,
     ...(session?.kind === 'agent' ? [session.control.hostId, session.control.agentSessionId, session.providerId] : [])]
-  const completion = useComposerCandidates({ scope: JSON.stringify([...draftScope, source?.inputReading?.conversation.identity]),
+  const completion = useComposerCandidates({ scope: JSON.stringify([...draftScope, source?.inputReading?.conversation.identity, projectMount]), projectMount,
     active: visible && submitMode.canType, config, resourceWorkspace: workspace, runtimeWorkspace, resourceDirectory, resourceIssue: resource.issue,
     sessionId: !source && session?.kind === 'agent' ? session.control.agentSessionId : undefined,
-    sessionHostId: source?.target.hostId ?? (session?.kind === 'agent' ? session.control.hostId : undefined),
+    sessionHostId: source ? source.target.target.runtimeId === source.target.target.reference.runtimeId ? source.target.hostId : ownerKey
+      : session?.kind === 'agent' ? session.control.hostId : undefined,
     providerId: !source && session?.kind === 'agent' ? session.providerId : undefined, ...(source ? { originalSkills: source.inputReading?.skills ?? originalSkillsUnavailable } : {}), commands: composerOptions?.commands, insertion: insertionRef })
   const requestPending = session?.kind === 'agent' && Boolean(session.pendingInteraction)
   const nativeQueuePending = session?.kind === 'agent' && Boolean(interactionNativeComposerBinding(session))
@@ -634,14 +638,14 @@ export function AgentSessionComposer({
 
   const [fileReferencesOpen, setFileReferencesOpen] = useState(false)
   const onRemoteFiles = useMemo(() => setFileReferencesOpen.bind(null, true), [setFileReferencesOpen])
-  const attachmentScope = JSON.stringify([...draftScope, resource.address, workspace?.id, resourceDirectory, ...(source ? [source.target] : [])])
+  const attachmentScope = JSON.stringify([...draftScope, resource.address, workspace?.id, resourceDirectory, ...(source ? [source.target, projectMount] : [])])
   useEffect(() => { setFileReferencesOpen(false) }, [attachmentScope, visible])
   const attachments = useComposerAttachments({ scope: attachmentScope, sessionControl: !source && session?.kind === 'agent' ? session.control : undefined, hostId: source ? undefined : session?.hostId,
     ...(source ? { retainImage: source.retainImage ?? originalImageRetentionUnavailable } : {}),
     workspacePath: source ? undefined : session?.workspacePath,
     logicalDirectory: resourceDirectory,
     ...(source || session?.kind === 'agent' && session.toolExecution ? {
-      fileResource: workspace ? { hostId: workspace.hostId, workspacePath: workspace.path } : null
+      fileResource: workspace ? { hostId: source?.project && source.project.resource.hostId !== 'local' ? source.project.resource.hostId : workspace.hostId, workspacePath: workspace.path } : null
     } : {}),
     disabled: !submitMode.canType, insertion: insertionRef, feedback,
     document: dialogDocument, shortcutActive: visible && !readOnly, ...(workspace ? { onRemoteFiles } : {}) })
@@ -822,7 +826,7 @@ export function AgentSessionComposer({
     {(mailbox, pending, composerRef) => (
     <>
     {moteComposer ? aboveInput : null}
-    {fileReferencesOpen && workspace && visible ? <ComposerFileReferences key={attachmentScope} workspace={workspace} initialDirectory={resourceDirectory}
+    {fileReferencesOpen && workspace && visible ? <ComposerFileReferences key={attachmentScope} workspace={workspace} initialDirectory={resourceDirectory} mount={projectMount}
       onClose={() => setFileReferencesOpen(false)} onSelect={path => { void attachments.referencePaths([path]) }} /> : null}
     <SessionComposerSurface source={sourceProps} inputOwner={inputOwner} surfaceRef={composerRef} key={sessionId}
       draftOwner={draftOwner}
@@ -911,7 +915,7 @@ export function AgentSessionComposer({
       // Resource helpers edit the existing draft, including while a request is pending.
       // Submission eligibility stays with Core; it does not disable local drafting.
       {...(submitMode.canType ? {
-        onAttach: () => { void attachments.chooseFiles() },
+        onAttach: () => { if (projectMount) onRemoteFiles(); else void attachments.chooseFiles() },
         onPasteImage: attachments.pasteImage,
         onDropFiles: attachments.dropFiles
       } : {})}

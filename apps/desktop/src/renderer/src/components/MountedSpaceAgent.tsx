@@ -25,6 +25,7 @@ import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { ConversationReadingFeedback } from './ConversationReadingFeedback'
 import { sourceMemberImageRetention, sourceMemberMail } from '../lib/source-member-tools'
+import { memberComposerProject } from '../lib/source-files-discovery'
 import { attachTerminalReading, hasTerminalRegionReading, loadTerminalRegionReading, readTerminalRegionPreference, terminalRegionReadPosition, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 
 function useMemberRecordReveal(intent: ConversationRevealIntent | undefined, ownerKey: string,
@@ -112,6 +113,10 @@ export function SpaceMemberWorkface({
     const root = state.mountedSpaceInputs
     return root && typeof root === 'object' && !Array.isArray(root) ? (root as Record<string, unknown>)[spaceMountKey(target.target.reference)] : root
   })
+  const projectKey = spaceMountKey(target.target.reference)
+  const projectSnapshot = useAppStore(state => privateInput && state.mountedSpaceObservations[projectKey]?.snapshot)
+  const project = useMemo(() => memberComposerProject(useAppStore.getState(), target, privateInput),
+    [key, privateInput?.hostId, privateInput?.reference.runtimeId, privateInput?.reference.spaceId, privateInput?.zoneId, privateInput?.workspaceId, projectSnapshot, savedInput])
   useEffect(() => {
     if (!visible) return
     // Saving original local intent does not require a successful Native observation.
@@ -377,8 +382,8 @@ export function SpaceMemberWorkface({
       {...(original && session?.kind === 'agent' && session.processState === 'running' ? {
         onOpenTerminal: () => useAppStore.getState().setViewMode(ownerKey, 'terminal', { focus: false })
       } : {})}
-      source={{ target, viewMode: mode, ...(session ? { session } : {}), ...(original ? { refresh: () => original.surface.call('read', {}) } : {}),
-        ...(inputReading ? { inputReading } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} resourceWorkspaceId={privateInput?.workspaceId} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
+      source={{ target, project, viewMode: mode, ...(session ? { session } : {}), ...(original ? { refresh: () => original.surface.call('read', {}) } : {}),
+        ...(inputReading ? { inputReading } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
   </div></LoadedConversationProseScope>
 }
 export { SpaceMemberWorkface as MountedSpaceAgent }
