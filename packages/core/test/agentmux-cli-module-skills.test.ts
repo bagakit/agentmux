@@ -1,3 +1,4 @@
+import { getAmuxProtocolTemplate } from '../src/amux-protocol.js'
 import { browserProgramGuide } from '../src/agentmux-cli-browser-guide.js'
 import { guideActionsAgentOpen, guideSharedDiagnostic, guideActionsAgentNative, guideSharedSpatial, guideActionsBrowserTargets, guideActionsBrowserTask } from '../src/generated/agentmux-guides.js'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -325,7 +326,7 @@ describe('local progressive AgentMux module skills', () => {
         'do not persist the secret', 'amux mote playbook pmo', 'amux goal --skill',
         'Keep MEMORY.md a short current index', 'reusable results in outcome/',
         'Fix the current task first', 'amux knowledge playbook consolidate',
-        'read the current linked original before applying it',
+        getAmuxProtocolTemplate('knowledge-consolidation', 'lookup'), 'amux --help file read',
         'narrow, correct or withdraw that same method', 'record a confirmed preference for its actual author even when no method changed',
         'global installed skills or permissions', 'amux notebook --skill',
         'create an ordinary Markdown note through Files', 'label a proposal',

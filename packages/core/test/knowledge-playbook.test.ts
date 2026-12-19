@@ -37,7 +37,8 @@ it('discovers only the requested knowledge procedure and returns its exact order
   expect(command.stdout).toContain('mode:"check"|"apply"')
   expect(guide.stdout).toContain('amux knowledge correct --help')
   expect(guide.stdout).toContain('link directly to its current owner')
-  expect(guide.stdout).toContain('A superseded draft cannot fill the gap')
+  expect(guide.stdout.split(getAmuxProtocolTemplate('knowledge-consolidation', 'lookup'))).toHaveLength(2)
+  expect(guide.stdout).toContain('Never substitute a superseded draft')
   for (const [name, expected] of Object.entries(stages)) {
     for (const text of [guide.stdout, help.stdout]) expect(text).toContain('amux knowledge playbook ' + name)
     const response = await run('knowledge', 'playbook', name)
