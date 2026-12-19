@@ -101,6 +101,16 @@ function codeText(node: Node) {
  * or media reference. Collection uses this same traversal for native keys. */
 export function projectFeishuCard(body: Node, target: FeishuProjection) {
   const visibility = new WeakMap<object, boolean>()
+  function listName(person: Node, out: FeishuProjection) {
+    const name = displayLabel(person.user_name ?? person.name) || displayLabel(content(person) ?? person.text)
+    if (name) return line(name)
+    const key = person.user_id ?? person.userID ?? person.id
+    if (!nonblank(key)) return ''
+    const attachment = body.json_attachment ?? body.jsonAttachment
+    const people = object(attachment) && attachment.persons
+    const entry = object(people) && Object.hasOwn(people, key) && people[key]
+    return object(entry) && line(displayLabel(entry.content)) || out.labels.get(key)
+  }
   function visible(value: unknown, depth: number, markdown = false): value is Node | string | unknown[] {
     if (!object(value) && !array(value)) return readable(value)
     const known = visibility.get(value)
@@ -153,6 +163,20 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
         if (out.collecting) return
         const caption = displayLabel(node.text) || displayLabel(node) || displayLabel(node.hoverTips)
         out.link(destination(node), markdown ? cardEntities(caption) : caption, style)
+        return
+      }
+      case 'person_list': {
+        if (out.collecting || !array(node.persons)) return
+        let separated = false
+        for (const entry of node.persons) {
+          if (out.done) break
+          if (!object(entry)) continue
+          const name = listName(fields(entry), out)
+          if (!name) continue
+          if (separated) out.text(', ', style)
+          out.text(name, { ...style, role:'mention' })
+          separated = true
+        }
         return
       }
       case 'at_all': case 'at': case 'person': case 'person_v1': {
