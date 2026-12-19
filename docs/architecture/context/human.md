@@ -38,6 +38,12 @@
 
 ## 按变化查阅
 
+[Host](../../../apps/host/src/context/changes.ts) 在确认可见写入后按来源或授权发出变化提示。来源设置和采集按连接器、账号与会话区分。授权、规则和活动另带由原 Home 身份派生的范围标识和订阅号。提示不含正文、规则内容、路径或数据库游标。监听失败不影响写入，重复确认同一活动不会触发回读循环。
+
+原本机用户经 Unix 连接订阅 [`context.watch`](../../../packages/core/src/context/amux.ts)，CLI 入口为 `amux context watch`。初始空帧确认已接通，每条 `change` 只提示重新查询。Core 在打开与投递时核对原身份和连接。该订阅不承诺重放，不能用于判定授权或操作结果。
+
+[Desktop](../../../apps/desktop/src/renderer/src/lib/context-observation.ts) 在每个有读者的窗口共用一条连接。先挂监听再查原页，接通时补读，合并连续变化。读者离开或切换对象时丢弃旧响应，最后一个读者离开、文档导航或渲染进程退出时释放订阅。实际读取和写入沿用各自的原调用与权限检查。
+
 [历史页](../../../apps/host/src/context/human/signals.ts)按来源合并个人与共享表的当前记录。默认按入库序号读变化。[聊天](../../../apps/desktop/src/renderer/src/components/human-context/inboxPages.ts) 按发送时间倒序，补采旧消息不挤掉新消息。两种相邻关系不可混用。
 
 - **目录和聊天。** 来源页按键多取一行判断后续。每个来源沿两表的时间索引各取首尾合并为 `savedSpan`，无需解码全部记录。旧库首次打开需建立索引。`sentRows` 续页先取同毫秒更小的序号，再补更早时刻。定位按原序号找发送时间，向两侧读取，保留命中本身。
