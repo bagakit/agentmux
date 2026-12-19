@@ -190,6 +190,29 @@ it('preserves confirmed fields through a later signature, a failed check and a p
   expect(senderProfiles).toHaveBeenCalledTimes(3)
 })
 
+it('keeps learning local signatures when the directory confirms only an alias or role', async () => {
+  const events = [{ ...message(1), senderName: 'First signature' }, message(2, 'peer')]
+  const { owner, senderProfiles, store } = fixture(events)
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+  senderProfiles.mockResolvedValueOnce([
+    { senderId: 'same', alternateName: 'Al' }, { senderId: 'peer', jobTitle: 'Writer' }
+  ])
+  await owner.call('context.collect', { source }, caller)
+  const later = [{ ...message(now + 1), senderName: 'Ada' }, { ...message(now + 2, 'peer'), senderName: 'Maya' }]
+  const chat = { ...source, channelId: 'second' }
+  store.sources.configure({ source: chat, enabled: true, retention: 'full' })
+  const saved = store.append(store.sources.access(chat), null, { cursor: 'next', events: later, more: false })
+  await store.people.refresh(saved!, later, undefined)
+  const page = await owner.call('context.history', styled, caller)
+  expect(page.events[1]?.senderName).toBe('First signature')
+  expect(page.people).toEqual([
+    { senderId: 'peer', name: 'Maya', jobTitle: 'Writer', observedAt: now + 2 },
+    { senderId: 'same', name: 'Ada', alternateName: 'Al', observedAt: now + 1 }
+  ])
+  expect(senderProfiles).toHaveBeenCalledOnce()
+})
+
 it('does not attach a superseded response or join details to another base observation', async () => {
   const { owner, senderProfiles, path } = fixture([message(1)])
   let release!: () => void
