@@ -9,6 +9,7 @@ import { join, resolve, relative } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const parser = 'packages/client-ui/src/lib/markdown-html.ts'
 const owner = 'packages/client-ui/src/lib/agent-markdown.ts'
+const reading = 'packages/client-ui/src/lib/markdown-reading.ts'
 const renderer = 'packages/client-ui/src/components/AgentMarkdown.tsx'
 const config = 'packages/client-ui/test/markdown-html.config.mts'
 const tests = ['packages/client-ui/test/markdown-html-subset.test.tsx', 'packages/client-ui/test/markdown-html-render.test.tsx', 'packages/client-ui/test/markdown-semantics.test.tsx']
@@ -72,13 +73,13 @@ const mutations = [
   { mode: 'rejected-link-label-reclassified', witness: 'keeps rejected link labels inert',
     path: renderer, from: "if (target.kind !== 'http') return <Fragment key={key}><Inline nodes={node.children} context={labelContext} /></Fragment>", to: "if (target.kind !== 'http') return <Fragment key={key}><Inline nodes={node.children} context={context} /></Fragment>" },
   { mode: 'rejected-label-missing-from-find', witness: 'keeps rejected link labels in deferred find',
-    path: renderer, from: "inline(node.children, { ...value, inLink: true })", to: "inline(node.children, value)" },
+    path: reading, from: "const label = inline(node.children, true)", to: "const label = inline(node.children, false)" },
   { mode: 'rejected-label-enters-gallery', witness: 'keeps rejected link labels in deferred find',
     path: 'packages/client-ui/src/lib/conversation-image-references.ts', from: "inline(node.children, true)", to: "inline(node.children, Boolean(options.readOnlyImages))" },
   { mode: 'table-row-rescanned', witness: 'keeps table width work linear',
     path: renderer, from: "const Cell = cell.header ? 'th' : 'td'", to: "entry.cells.map(entry => entry.width?.endsWith('%') ? Number.parseFloat(entry.width) : NaN).reduce((sum, value) => sum + value, 0); const Cell = cell.header ? 'th' : 'td'" },
   { mode: 'closed-details-searchable', witness: 'offers deferred find only',
-    path: renderer, from: 'if (node.kind === \'details\') return node.open ? project(node.children) : []', to: "if (node.kind === 'details') return project(node.children)" },
+    path: reading, from: 'if (node.kind === \'details\') return node.open ? project(node.children) : []', to: "if (node.kind === 'details') return project(node.children)" },
   { mode: 'readme-anchor-inert', witness: 'navigates from README.zh-CN.md',
     path: renderer, from: "navigateWithinMarkdown(event.currentTarget, 'data-md-anchor', target.anchor)", to: 'undefined' },
   { mode: 'readme-file-inert', witness: 'navigates from README.md',

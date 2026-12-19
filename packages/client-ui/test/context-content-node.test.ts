@@ -1,0 +1,52 @@
+import type { ContextMessagePart, ContextSignal } from '@agentmux/core'
+import { readContextContent } from '@agentmux/client-ui/agent-markdown'
+import { afterEach, expect, it, vi } from 'vitest'
+import { markdownReadingGrammar } from '../src/lib/markdown-source.js'
+import * as tokens from '../src/lib/terminal-path-link.js'
+
+vi.mock('react', () => { throw new Error('A context read loaded React') })
+vi.mock('react/jsx-runtime', () => { throw new Error('A context read loaded JSX') })
+vi.mock('react-dom', () => { throw new Error('A context read loaded React DOM') })
+
+const message: ContextSignal = { id: 'message', senderId: 'author', at: 1, kind: 'text', text: '' }
+
+afterEach(() => { vi.restoreAllMocks() })
+
+it('preserves empty and literal text without Markdown work or a fallback to hidden structured data', () => {
+  const parse = vi.spyOn(markdownReadingGrammar, 'parse')
+  const text = '原文 **保留** https://example.org/a。https://example.org/task(2)).'
+  expect(readContextContent(message, undefined)).toEqual({ text: '', links: [], media: [] })
+  expect(readContextContent({ ...message, text }, undefined)).toEqual({
+    text, links: ['https://example.org/a', 'https://example.org/task(2)'], media: []
+  })
+  const card = { ...message, kind: 'card' as const, text: '{"callback":"private","translations":["hidden"]}' }
+  expect(readContextContent(card, undefined)).toBeUndefined()
+  expect(readContextContent(card, [])).toBeUndefined()
+  for (const state of [{ deleted: true }, { retained: 'metadata' }, { kind: 'document' }] as const) {
+    expect(readContextContent({ ...card, ...state }, [{ kind: 'text', text: 'old' }])).toBeUndefined()
+  }
+  expect(parse).not.toHaveBeenCalled()
+})
+
+it('scans one complete prose run and checks the resource list once regardless of split or repeated positions', () => {
+  const scan = vi.spyOn(tokens, 'terminalUriTokens')
+  const hidden = vi.fn(() => '{"callback":"not selected"}')
+  for (const count of [2, 64]) {
+    scan.mockClear()
+    const resources = vi.fn(() => ['visible', 'other'])
+    const event: ContextSignal = { ...message, kind: 'post', get text() { return hidden() }, get resources() { return resources() } }
+    const prose = '字'.repeat(count) + ' https://user@example.org/secret，https://example.org/ok'
+    const parts: ContextMessagePart[] = [
+      ...Array.from(prose, text => ({ kind: 'text' as const, text })),
+      { kind: 'text', format: 'markdown', text: ' [标签](https://example.org/target)' },
+      ...Array.from({ length: count }, () => ({ kind: 'video' as const, resourceId: 'visible', name: '片段' }))
+    ]
+    expect(readContextContent(event, parts)).toEqual({
+      text: prose + '标签' + '片段'.repeat(count), links: ['https://example.org/ok', 'https://example.org/target'],
+      media: Array.from({ length: count }, () => ({ kind: 'video', name: '片段' }))
+    })
+    expect(scan.mock.calls.map(([value]) => value.length)).toEqual([prose.length])
+    expect(resources).toHaveBeenCalledOnce()
+    expect(hidden).not.toHaveBeenCalled()
+  }
+})
