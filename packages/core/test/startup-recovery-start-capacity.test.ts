@@ -1,3 +1,4 @@
+import { backgroundWriteReserveBytes, idleStartupPressure } from '../src/background-resource-pressure.js'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
@@ -24,7 +25,7 @@ async function capacityFixture(ids: string[], beforeStart: (id: string, operatio
   const provider = fixture.client.providers.get('codex')
   const core = fixture.client as unknown as {
     registry: { update(id: string, run: { runId: string }, change: (session: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession): Promise<unknown> }
-    recovery: { continuitySupervisor: { readyStartupStarts: ReadonlyMap<string, unknown> } }
+    recovery: { continuitySupervisor: { idleStartUnderPressure(): Promise<boolean>; readyStartupStarts: ReadonlyMap<string, unknown> } }
     kernel: {
       creationRuntimeIdentity(): unknown
       status(id: string): Promise<CtxmuxAdapterRun>
@@ -181,7 +182,7 @@ function qualificationFixture(records: AgentMuxStoredAgentSession[]) {
       prepared.push(original.agentSessionId)
       const result = { kind: 'pending' as const, reason: 'start-capacity' as const, agentSessionId: original.agentSessionId,
         previousRun: original.previousRun, evidence: { kind: 'run-ended' as const, state: 'interrupted' as const, observedAt: original.observedAt } }
-      observation!.deferStart!(async () => { started.push(original.agentSessionId); return result })
+      observation!.deferStart!(async () => { started.push(original.agentSessionId); return result }, false)
       return { ...result, continuity: original }
     }
   })
@@ -405,6 +406,74 @@ it('retains an unstarted supervised retry through an outage and charges it only 
   }), { timeout: 12_000 })
   expect(startedIds()).toEqual(['retry', 'retry'])
   expect(starts[1]!.operation).not.toBe(starts[0]!.operation)
+})
+
+it('shares the local pressure sample and fails open when a counter is unavailable or stalled', async () => {
+  const volume = vi.fn(async () => ({ bavail: backgroundWriteReserveBytes, bsize: 1n }))
+  const unavailable = () => { throw new Error('No system counter') }
+  const healthy = idleStartupPressure('state', 250, unavailable, volume)
+  expect(await Promise.all(Array.from({ length: 32 }, healthy))).toEqual(Array(32).fill(false))
+  expect(volume).toHaveBeenCalledTimes(1)
+  expect(volume).toHaveBeenCalledWith('state', { bigint: true })
+  expect(await idleStartupPressure('state', 250, () => 1, async () => ({ bavail: backgroundWriteReserveBytes - 1n, bsize: 1n }))()).toBe(true)
+  expect(await idleStartupPressure('state', 250, () => 2, volume)()).toBe(true)
+  expect(await idleStartupPressure('state', 250, () => 4, volume)()).toBe(true)
+  expect(volume).toHaveBeenCalledTimes(1)
+  expect(await idleStartupPressure('state', 250, () => undefined, unavailable)()).toBe(false)
+  const slow = vi.fn(() => new Promise<never>(() => {}))
+  const delayed = idleStartupPressure('state', 10, () => 1, slow)
+  expect(await delayed()).toBe(false)
+  expect(await delayed()).toBe(false)
+  expect(slow).toHaveBeenCalledTimes(1)
+})
+
+it('yields idle startup under pressure without occupying slots or spending attempts on the original operation', async () => {
+  const { core, fixture, hosted, request, startedIds, oldRun } = await capacityFixture(
+    ['idle', 'cancelled', 'manual', 'healthy', 'work'], async () => {})
+  await core.registry.update('work', oldRun('work'), session => ({ ...session,
+    semanticStatus: { state: 'working', source: 'native-hook', observedAt: session.updatedAt } }))
+  let pressured = true
+  const pressure = vi.spyOn(core.recovery.continuitySupervisor, 'idleStartUnderPressure').mockImplementation(async () => pressured)
+  for (const id of ['idle', 'cancelled']) {
+    await expect(hosted.sdk.ensureAgentContinuity(request(id))).resolves.toMatchObject({
+      kind: 'pending', reason: 'start-capacity', previousRun: oldRun(id), continuity: { supervision: { attemptCount: 0 } }
+    })
+  }
+  await vi.waitFor(() => expect(pressure.mock.calls.length).toBeGreaterThan(2), { timeout: 3000 })
+  expect(core.recovery.continuitySupervisor.readyStartupStarts.size).toBe(0)
+  expect(startedIds()).toEqual([])
+  await expect(hosted.sdk.controlAgentContinuity({ agentSessionId: 'cancelled', expectedRun: oldRun('cancelled'),
+    operationId: 'cancel-while-waiting', intentOperationId: 'startup-cancelled', action: 'cancel' }))
+    .resolves.toMatchObject({ receipt: { outcome: 'cancelled' } })
+  await expect(hosted.sdk.ensureAgentContinuity(request('healthy'))).resolves.toMatchObject({ kind: 'reattachable', run: oldRun('healthy') })
+  await expect(hosted.sdk.ensureAgentContinuity(request('manual', 'manual'))).resolves.toMatchObject({ kind: 'resumed' })
+  await expect(hosted.sdk.ensureAgentContinuity(request('work'))).resolves.toMatchObject({ kind: 'resumed' })
+  expect(startedIds()).toEqual(['manual', 'work'])
+  pressured = false
+  await vi.waitFor(async () => expect((await fixture.store.readMetadata('idle'))?.continuityOperations?.['startup-idle']).toMatchObject({
+    kind: 'resumed', previousRun: oldRun('idle'), newRun: { runId: 'resumed-idle' },
+    nativeTarget: { sessionId: 'native-idle' }, supervision: { attemptCount: 1 }
+  }), { timeout: 9000 })
+  expect(startedIds()).toEqual(['manual', 'work', 'idle'])
+})
+
+it('releases a prepared idle slot if pressure begins before dispatch and requalifies after relief', async () => {
+  const held = Promise.withResolvers<void>()
+  const { core, hosted, request, holdFirst, startedIds } = await capacityFixture(
+    ['first', 'idle'], async id => { if (id === 'first') await held.promise })
+  const pressure = vi.spyOn(core.recovery.continuitySupervisor, 'idleStartUnderPressure').mockResolvedValue(false)
+  const first = holdFirst(held.resolve)
+  await vi.waitFor(() => expect(startedIds()).toEqual(['first']), { timeout: 5000 })
+  await expect(hosted.sdk.ensureAgentContinuity(request('idle'))).resolves.toMatchObject({ kind: 'pending', reason: 'start-capacity' })
+  await vi.waitFor(() => expect(core.recovery.continuitySupervisor.readyStartupStarts.has('idle')).toBe(true), { timeout: 3000 })
+  pressure.mockClear().mockResolvedValue(true)
+  held.resolve()
+  await expect(first).resolves.toMatchObject({ kind: 'resumed' })
+  await vi.waitFor(() => expect(pressure).toHaveBeenCalled(), { timeout: 3000 })
+  expect(core.recovery.continuitySupervisor.readyStartupStarts.size).toBe(0)
+  expect(startedIds()).toEqual(['first'])
+  pressure.mockResolvedValue(false)
+  await vi.waitFor(() => expect(startedIds()).toEqual(['first', 'idle']), { timeout: 9000 })
 })
 
 it('paces same-dependency automatic Starts, preserving original operations and independent manual and healthy paths', async () => {
