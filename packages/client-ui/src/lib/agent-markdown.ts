@@ -140,12 +140,17 @@ function inlineFrom(nodes: readonly PhrasingContent[], context: ParseContext): I
   return out
 }
 
-function inlineText(nodes: readonly InlineNode[]): string {
-  return nodes.map(node => 'text' in node ? node.text : 'children' in node ? inlineText(node.children) : node.kind === 'image' ? node.alt : '').join('')
+function inlineText(nodes: readonly InlineNode[], lineBreak = ' '): string {
+  return nodes.map(node => {
+    if ('text' in node) return node.text
+    if ('children' in node) return inlineText(node.children, lineBreak)
+    if (node.kind === 'break') return lineBreak
+    return node.kind === 'image' ? node.alt : ''
+  }).join('')
 }
 
 function headingAnchor(children: readonly InlineNode[], context: ParseContext): string {
-  const base = inlineText(children).toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s+/gu, '-') || 'section'
+  const base = inlineText(children, '').toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s+/gu, '-') || 'section'
   // Anchors only accumulate within this parse. Resume after the last suffix,
   // while retaining the Set for collisions with literal headings like "a-1".
   let suffix = context.nextAnchorSuffix.get(base) ?? 0
@@ -281,6 +286,12 @@ export function parseAgentMarkdown(source: string): BlockNode[] {
   return parseMarkdown(source, false).blocks
 }
 
+export function htmlTableSections({ rows }: Extract<BlockNode, { kind: 'html-table' }>) {
+  const head: HtmlTableRow[] = [], body: HtmlTableRow[] = []
+  for (const row of rows) (row.head ? head : body).push(row)
+  return { head, body }
+}
+
 export function markdownCaption(source: string): string {
   function caption(block: BlockNode): string {
     switch (block.kind) {
@@ -289,9 +300,12 @@ export function markdownCaption(source: string): string {
       case 'alert': case 'container': case 'quote': return block.children.map(caption).join(' ')
       case 'details': return inlineText(block.summary)
       case 'list': return block.items.flatMap(item => item.map(caption)).join(' ')
-      case 'table': return block.header.map(inlineText).join(' ')
-      case 'html-table': return block.caption ? inlineText(block.caption) :
-        block.rows[0]?.cells.flatMap(cell => cell.children.map(caption)).join(' ') ?? ''
+      case 'table': return block.header.map(cell => inlineText(cell)).join(' ')
+      case 'html-table': {
+        if (block.caption) return inlineText(block.caption)
+        const { head, body } = htmlTableSections(block)
+        return (head[0] ?? body[0])?.cells.flatMap(cell => cell.children.map(caption)).join(' ') ?? ''
+      }
       case 'footnotes': case 'rule': return ''
     }
   }
