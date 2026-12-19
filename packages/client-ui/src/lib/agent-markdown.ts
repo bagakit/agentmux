@@ -1,6 +1,11 @@
+import type { ContextMessagePart, ContextSignal } from '@agentmux/core'
 import type { Blockquote, Definition, FootnoteDefinition, Link, Root, RootContent, PhrasingContent } from 'mdast'
+import { messageAttachmentName, proseHttpLinkText, readConversationParts, visitProseLinks, type MessageResource } from './conversation-reading.js'
 import { htmlBlocks, htmlInlines, type HtmlProjection } from './markdown-html.js'
+import { htmlTableSections, joinReading, readMarkdownBlocks, type MessageLink, type ReadingPiece, type ReadingText, type ReadingWord } from './markdown-reading.js'
 import { markdownCardGroups, markdownReadingGrammar, splitBareMarkdownLink } from './markdown-source.js'
+
+export { htmlTableSections }
 
 /** remark owns the grammar. This projection retains semantics as data, never executable HTML. */
 export type InlineNode =
@@ -286,12 +291,6 @@ export function parseAgentMarkdown(source: string): BlockNode[] {
   return parseMarkdown(source, false).blocks
 }
 
-export function htmlTableSections({ rows }: Extract<BlockNode, { kind: 'html-table' }>) {
-  const head: HtmlTableRow[] = [], body: HtmlTableRow[] = []
-  for (const row of rows) (row.head ? head : body).push(row)
-  return { head, body }
-}
-
 export function markdownCaption(source: string | BlockNode[]): string {
   function caption(block: BlockNode): string {
     switch (block.kind) {
@@ -329,4 +328,99 @@ export function looksLikeMarkdown(source: string): boolean {
     source.includes('$') || /^(#{1,6}\s|\s*[-*+]\s|\s*\d+[.)]\s|```|~~~|>\s|\||---|\*\*\*|\s*\[[^\]]+\]:)/mu.test(source) ||
     /`|\*\*|__|~~|\[[^\]]*\]\(|\[[^\]]*\]\[[^\]]*\]|\[\^[^\]]+\]|(?:^|[\s\p{P}])[*_][^\s*_][^\n]*?[*_](?=[\s\p{P}]|$)|\n\s*=+\s*(?:\n|$)| {2,}\n/u.test(source)
   )
+}
+
+export type TextSource = { readonly text: string }
+export type TableSource = {
+  readonly header: readonly string[]
+  readonly rows: readonly (readonly string[])[]
+  readonly markdownColumns?: readonly number[]
+}
+export type MessageDocument = ReadingText & { source: string; blocks: BlockNode[]; links: MessageLink[] }
+export type MessageTable = ReadingText & {
+  kind: 'message-table'
+  align: []
+  header: InlineNode[][]
+  rows: (InlineNode[] | MessageDocument)[][]
+  links: MessageLink[]
+}
+
+const messageDocuments = new WeakMap<TextSource, MessageDocument>()
+const messageTables = new WeakMap<TableSource, MessageTable>()
+
+function parseMessage(source: string): MessageDocument {
+  const blocks = parseAgentMarkdown(source)
+  const links: MessageLink[] = []
+  const words: ReadingWord[] = []
+  const text = readMarkdownBlocks(blocks, source, { links, words }).join('\n')
+  if (!blocks.length) return { source, blocks, links, text, words: [{ node: blocks, start: 0, text }] }
+  return { source, blocks, links, text, words }
+}
+
+function messageDocument(part: TextSource) {
+  const known = messageDocuments.get(part)
+  if (known?.source === part.text) return known
+  const value = parseMessage(part.text)
+  messageDocuments.set(part, value)
+  return value
+}
+
+function messageTable(part: TableSource) {
+  const known = messageTables.get(part)
+  if (known) return known
+  const columns = new Set(part.markdownColumns)
+  const links: MessageLink[] = []
+  const pieces: ReadingPiece[] = []
+  function literal(text: string): InlineNode[] {
+    const node = { kind: 'text' as const, text }
+    pieces.push({ node, text })
+    return [node]
+  }
+  const header = part.header.map((text, index) => {
+    if (index) pieces.push('\t')
+    return literal(text)
+  })
+  const rows = part.rows.map(row => {
+    pieces.push('\n')
+    return row.map((text, index) => {
+      if (index) pieces.push('\t')
+      if (!columns.has(index) || !text) return literal(text)
+      const cell = parseMessage(text)
+      pieces.push(cell)
+      for (const link of cell.links) links.push(link)
+      return cell
+    })
+  })
+  const table: MessageTable = { kind: 'message-table', align: [], header, rows, links, ...joinReading(pieces) }
+  messageTables.set(part, table)
+  return table
+}
+
+export function readConversationMarkdown(part: TableSource): MessageTable
+export function readConversationMarkdown(part: TextSource): MessageDocument
+export function readConversationMarkdown(part: TextSource | TableSource): ReadingText & { links: readonly MessageLink[] }
+export function readConversationMarkdown(part: TextSource | TableSource) {
+  return 'header' in part ? messageTable(part) : messageDocument(part)
+}
+
+export function readContextContent(event: ContextSignal, parts: readonly ContextMessagePart[] | undefined) {
+  if (event.deleted || event.retained || event.kind === 'document') return
+  const media: Pick<MessageResource, 'kind' | 'name'>[] = []
+  if (!parts?.length) {
+    if (event.kind !== 'text') return
+    const { text } = event
+    const links: string[] = []
+    visitProseLinks(text, proseHttpLinkText, href => links.push(href))
+    return { text, links, media }
+  }
+  let resources: Set<string> | undefined
+  const reading = readConversationParts(parts, readConversationMarkdown, proseHttpLinkText, part => {
+    resources ??= new Set(event.resources)
+    if (!resources.has(part.resourceId)) return
+    const name = part.name && messageAttachmentName(part)
+    media.push({ kind: part.kind, ...(name && { name }) })
+    return name || `[${part.kind}]`
+  })
+  if (!reading.text && !reading.links.length && !media.length) return
+  return { text: reading.text, links: reading.links.map(link => link.href), media }
 }

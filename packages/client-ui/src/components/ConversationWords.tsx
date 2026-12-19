@@ -1,34 +1,9 @@
 import { Fragment, type ReactNode } from 'react'
-import type { ContextMessagePart, ContextMessageStyle } from '@agentmux/core'
+import type { ContextMessageStyle } from '@agentmux/core'
+import type { MessageProse } from '../lib/conversation-reading.js'
+import type { ReadingText } from '../lib/markdown-reading.js'
 import { literalReadingMatches, readingQuery } from '../lib/reading-find.js'
-import { terminalUriTokens } from '../lib/terminal-path-link.js'
-import { ConversationLink, conversationLinkTarget } from './ConversationProse.js'
-
-type TextPart = Extract<ContextMessagePart, { kind: 'text' }>
-type Link = Extract<ContextMessagePart, { kind: 'link' }>
-type FragmentText = { text: string; style?: ContextMessageStyle | undefined }
-type Token = { link?: Link | undefined; fragments: FragmentText[] }
-export type ReadingWord = { node: object; start: number; text: string }
-export type ReadingText = { text: string; words: ReadingWord[] }
-export type ReadingPiece = string | { node: object; text: string } | ReadingText
-export type MessageProse = { kind: 'prose'; tokens: Token[]; style: ContextMessageStyle | undefined }
-
-export function joinReading(pieces: ReadingPiece[]): ReadingText {
-  let offset = 0
-  const words: ReadingWord[] = []
-  const text = pieces.map(piece => {
-    if (typeof piece === 'string') {
-      offset += piece.length
-      return piece
-    }
-    if ('words' in piece) {
-      for (const word of piece.words) words.push({ ...word, start: offset + word.start })
-    } else words.push({ ...piece, start: offset })
-    offset += piece.text.length
-    return piece.text
-  }).join('')
-  return { text, words }
-}
+import { ConversationLink } from './ConversationProse.js'
 
 export function highlightWords({ text, words }: ReadingText, term: string) {
   if (!term) return
@@ -63,48 +38,6 @@ export function highlightConversationText(text: string, term: string) {
   if (!term) return text
   const node = { text }
   return highlightWords({ text, words: [{ node, text, start: 0 }] }, term)?.get(node) ?? text
-}
-
-export function readProse(parts: TextPart[], httpLinkText: (token: string) => string | null, links: Link[], pieces: ReadingPiece[]): MessageProse {
-  const text = parts.map(part => part.text).join('')
-  const first = parts[0]?.style
-  const style = first && parts.every(part => part.style?.role === first.role && part.style?.tone === first.tone) ? first : undefined
-  const tokens: Token[] = []
-  let index = 0, start = 0, cursor = 0
-  function take(end: number, link?: Link) {
-    if (end <= cursor) return
-    const fragments: FragmentText[] = []
-    while (cursor < end) {
-      const part = parts[index]!
-      const next = start + part.text.length
-      const value = text.slice(cursor, Math.min(next, end))
-      const node = { text: value, style: part.style }
-      fragments.push(node)
-      pieces.push({ node, text: value })
-      cursor += value.length
-      if (cursor === next) {
-        start = next
-        index++
-      }
-    }
-    tokens.push({ link, fragments })
-  }
-  if (/https?:\/\//iu.test(text)) {
-    const scanText = text.replace(/[\u3000-\u303f\uff00-\uffef]/gu, character =>
-      /[\s、。，；：！？（）「」『』《》〈〉【】〔〕｡｢｣､]/u.test(character) ? ' ' : '~')
-    for (const token of terminalUriTokens(scanText)) {
-      const boundary = httpLinkText(token.text)
-      if (!boundary) continue
-      const href = text.slice(token.index, token.index + boundary.length)
-      if (!conversationLinkTarget(href)) continue
-      const link: Link = { kind: 'link', text: href, href }
-      links.push(link)
-      take(token.index)
-      take(token.index + href.length, link)
-    }
-  }
-  take(text.length)
-  return { kind: 'prose', tokens, style }
 }
 
 export function styledWords(content: ReactNode, marks: ContextMessageStyle['marks']) {

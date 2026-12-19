@@ -1,92 +1,22 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import type { ContextMessagePart } from '@agentmux/core'
+import { readConversationMarkdown } from '../lib/agent-markdown.js'
+import { messageAttachmentName, proseHttpLinkText, readConversationParts,
+  type ConversationReading, type MessageResource, type MessageSection, type MessageSegment } from '../lib/conversation-reading.js'
 import { readingQuery } from '../lib/reading-find.js'
-import { ConversationFormattedText, readConversationMarkdown } from './AgentMarkdown.js'
-import { ConversationLink, conversationLinkTarget } from './ConversationProse.js'
-import { ConversationWords, highlightWords, joinReading, readProse, styledWords, withMessageRole,
-  type MessageProse, type ReadingPiece, type ReadingText } from './ConversationWords.js'
+import { ConversationFormattedText } from './AgentMarkdown.js'
+import { ConversationLink } from './ConversationProse.js'
+import { ConversationWords, highlightWords, styledWords, withMessageRole } from './ConversationWords.js'
 
 export { highlightConversationText } from './ConversationWords.js'
 
-type MessageResource = Extract<ContextMessagePart, { resourceId: string }>
-type AuthoredLink = Extract<ContextMessagePart, { kind: 'link' }>
-type TextPart = Extract<ContextMessagePart, { kind: 'text' }>
-type MessageSection = {
-  kind: 'section'; title: MessageSegment[]; body: MessageSegment[]; expanded: boolean
-  firstPiece: number; afterPiece: number; firstLink: number; afterLink: number
-}
-type AttachmentLabel = { kind: 'attachment'; resource: MessageResource; text: string }
-type MessageSegment = Exclude<ContextMessagePart, MessageResource> | MessageProse | MessageSection | AttachmentLabel
-type ConversationReading = ReadingText & { links: AuthoredLink[]; segments: MessageSegment[]; sectionPieces?: ReadingPiece[] }
-
-export function createConversationReader(httpLinkText: (token: string) => string | null, resourceLabel: (part: MessageResource) => string) {
+export function createConversationReader(httpLinkText = proseHttpLinkText, resourceLabel = messageAttachmentName) {
   const cache = new WeakMap<readonly ContextMessagePart[], ConversationReading>()
   return (parts: readonly ContextMessagePart[]): ConversationReading => {
     const known = cache.get(parts)
     if (known) return known
-    const links: AuthoredLink[] = []
-    const pieces: ReadingPiece[] = []
-    let hasSections = false
-    function group(start: number, end: number, heading = false): MessageSegment[] {
-      const body: MessageSegment[] = []
-      let prose: TextPart[] = []
-      function flush() {
-        if (!prose.length) return
-        body.push(readProse(prose, httpLinkText, links, pieces))
-        prose = []
-      }
-      for (let index = start; index < end; index++) {
-        const part = parts[index]!
-        if (!heading && 'disclosure' in part && part.disclosure) {
-          flush()
-          hasSections = true
-          const { size, titleSize = 1, expanded } = part.disclosure
-          const content = index + titleSize
-          const after = content + size
-          const title = group(index, content, true)
-          const firstPiece = pieces.length
-          const firstLink = links.length
-          const children = group(content, after)
-          body.push({ kind:'section', title, expanded, body:children, firstPiece, afterPiece:pieces.length, firstLink, afterLink:links.length })
-          index = after - 1
-          continue
-        }
-        if (part.kind === 'text' && !part.format && part.text === '\n' &&
-            (parts[index - 1]?.kind === 'table' || parts[index + 1]?.kind === 'table')) {
-          flush()
-          pieces.push(part.text)
-          continue
-        }
-        if (part.kind === 'text' && !part.format && !part.style?.marks?.includes('code') &&
-            part.style?.role !== 'action' && part.style?.role !== 'divider') {
-          if (part.text.startsWith('\n')) flush()
-          prose.push(part)
-          if (part.text.endsWith('\n')) flush()
-          continue
-        }
-        flush()
-        if ('resourceId' in part) {
-          const label: AttachmentLabel = {kind:'attachment', resource:part, text:part.name ? resourceLabel(part) : `[${part.kind}]`}
-          body.push(label)
-          pieces.push({ node:label, text:label.text })
-          continue
-        }
-        body.push(part)
-        if (part.kind === 'table' || part.kind === 'text' && part.format === 'markdown') {
-          const reading = readConversationMarkdown(part)
-          pieces.push(reading)
-          for (const link of reading.links) links.push({ kind: 'link', ...link })
-        } else if (part.kind === 'link') {
-          pieces.push({ node: part, text: part.text || part.href })
-          if (conversationLinkTarget(part.href)) links.push(part)
-        } else pieces.push({ node: part, text: part.text })
-      }
-      flush()
-      return body
-    }
-    const segments = group(0, parts.length)
-    const reading: ConversationReading = { ...joinReading(pieces), links, segments }
-    if (hasSections) reading.sectionPieces = pieces
+    const reading = readConversationParts(parts, readConversationMarkdown, httpLinkText,
+      part => part.name ? resourceLabel(part) : `[${part.kind}]`)
     cache.set(parts, reading)
     return reading
   }

@@ -17,3 +17,10 @@ export function parseHttpLinkUrl(rawUrl: string): string | null {
     return null
   }
 }
+
+export function conversationLinkTarget(href: string) {
+  const url = parseHttpLinkUrl(href)
+  if (!url) return null
+  const target = new URL(url)
+  return target.username || target.password ? null : target
+}

@@ -1,14 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { presentError } from '../lib/error-presentation.js'
-import { parseHttpLinkUrl } from '../lib/link-url.js'
+import { conversationLinkTarget } from '../lib/link-url.js'
 import { SemanticIcon } from '../theme/icons.js'
 
-export function conversationLinkTarget(href: string) {
-  const url = parseHttpLinkUrl(href)
-  if (!url) return null
-  const target = new URL(url)
-  return target.username || target.password ? null : target
-}
+export { conversationLinkTarget }
 
 /** Preserve the text node boundaries of the originating message. The host
  * supplies prose URL boundaries and navigation. No page or title reads. */

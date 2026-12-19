@@ -4,7 +4,9 @@ import { semanticIconComponent } from '../theme/icons.js'
 import { observeThemePalette, readResolvedTheme } from '../theme/runtime.js'
 const ThemeFootnoteReferenceIcon = semanticIconComponent('navigation.footnote-reference')
 const ImageReferenceIcon = semanticIconComponent('object.image')
-import { htmlTableSections, looksLikeMarkdown, parseAgentMarkdown, parseAgentMarkdownDocument, type BlockNode, type InlineNode, type MarkdownAlertType } from '../lib/agent-markdown.js'
+import { htmlTableSections, looksLikeMarkdown, parseAgentMarkdown, parseAgentMarkdownDocument, readConversationMarkdown,
+  type BlockNode, type InlineNode, type MarkdownAlertType, type MessageDocument, type MessageTable, type TableSource, type TextSource } from '../lib/agent-markdown.js'
+import { markdownAlertLabels, readMarkdownBlocks } from '../lib/markdown-reading.js'
 import { classifyMarkdownLinkHref, referenceRevealLocation, splitMarkdownFileReferences, type MarkdownFileReference } from '../lib/markdown-file-reference.js'
 import { splitPastedImageReferences } from '../lib/pasted-image-reference.js'
 import { ConversationImage, type ReadPastedImage } from './ConversationImage.js'
@@ -24,9 +26,11 @@ import { ConversationProgressiveBody, needsProgressiveText } from './Conversatio
 import { markProgrammaticReadingScroll } from '../lib/reading-scroll.js'
 import { isConversationBitmap } from '../lib/conversation-files.js'
 import { VisibleFileImage, type RenderFileThumbnail } from './ConversationFileVisual.js'
-import { ConversationLink, conversationLinkTarget } from './ConversationProse.js'
-import { joinReading, styledWords, withMessageRole, type ReadingPiece, type ReadingText, type ReadingWord } from './ConversationWords.js'
+import { ConversationLink } from './ConversationProse.js'
+import { styledWords, withMessageRole } from './ConversationWords.js'
 import { ConversationLinkCard } from './ConversationLinkCard.js'
+
+export { readConversationMarkdown }
 
 export type LinkClickModifiers = { metaKey: boolean; ctrlKey: boolean; altKey?: boolean; clientX: number; clientY: number }
 export type OpenHttpLink = (url: string, event: LinkClickModifiers) => void
@@ -284,17 +288,18 @@ function MarkdownTable({ node, context }: { node: Extract<BlockNode, { kind: 'ta
   </div>
 }
 
-const ALERT_PRESENTATION: Record<MarkdownAlertType, { label: string; Icon: ReturnType<typeof semanticIconComponent> }> = {
-  note: { label: 'Note', Icon: semanticIconComponent('editor.markdown-alert-note') },
-  tip: { label: 'Tip', Icon: semanticIconComponent('editor.markdown-alert-tip') },
-  important: { label: 'Important', Icon: semanticIconComponent('editor.markdown-alert-important') },
-  warning: { label: 'Warning', Icon: semanticIconComponent('editor.markdown-alert-warning') },
-  caution: { label: 'Caution', Icon: semanticIconComponent('editor.markdown-alert-caution') }
+const ALERT_ICONS: Record<MarkdownAlertType, ReturnType<typeof semanticIconComponent>> = {
+  note: semanticIconComponent('editor.markdown-alert-note'),
+  tip: semanticIconComponent('editor.markdown-alert-tip'),
+  important: semanticIconComponent('editor.markdown-alert-important'),
+  warning: semanticIconComponent('editor.markdown-alert-warning'),
+  caution: semanticIconComponent('editor.markdown-alert-caution')
 }
 
 /** The type is named in text and by icon; color is a third, redundant signal. */
 function MarkdownAlert({ node, context, path }: { node: Extract<BlockNode, { kind: 'alert' }>; context: InlineContext; path: string }) {
-  const { label, Icon } = ALERT_PRESENTATION[node.alert]
+  const Icon = ALERT_ICONS[node.alert]
+  const label = markdownAlertLabels[node.alert]
   return <div className="md-alert" data-alert-type={node.alert} role="note" aria-label={label}>
     <p className="md-alert__title"><Icon size={14} aria-hidden="true" />{context.openMessageLink ? messageWords(node, label, context) : label}</p>
     {node.children.map((child, index) => <Block key={index} node={child} context={context} path={`${path}:alert:${index}`} />)}
@@ -574,164 +579,27 @@ function MarkdownDocumentGutter({ children }: { children: ReactNode }) {
   return <div ref={ref} className="md-document-gutter">{children}</div>
 }
 
-/** Host output splits a reading block. Captured messages expose literal
- * image labels and math sources instead, matching their inert display. */
-function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, context: InlineContext,
-  capture?: { links: MessageLink[]; words: ReadingWord[] }): string[] {
-  type Piece = string | null | { node: InlineNode; text: string }
-  let offset = 0
-  function blockText(text: string, node?: BlockNode) {
-    if (capture && node) capture.words.push({ node, text, start: offset })
-    offset += text.length + 1
-    return text
+function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, context: InlineContext) {
+  function splitImages(text: string) {
+    return context.readPastedImage ? splitPastedImageReferences(text).map(segment => segment.kind === 'image' ? null : segment.text) : [text]
   }
-  function textPieces(text: string, value: InlineContext): (string | null)[] {
-    if (value.readOnly && !value.readOnlyImages || value.inLink) return [text]
-    if (value.renderObjectLink) return splitObjectLinkReferences(text).flatMap(segment => segment.kind === 'object'
-      ? [null] : textPieces(segment.text, { ...value, renderObjectLink: undefined }))
-    return value.readPastedImage ? splitPastedImageReferences(text).map(segment => segment.kind === 'image' ? null : segment.text) : [text]
-  }
-  function inline(nodes: InlineNode[], value = context): Piece[] {
-    return nodes.flatMap<Piece>(node => {
-      if (capture && !('children' in node) && node.kind !== 'break') {
-        const text = node.kind === 'image' ? node.alt || node.href : node.kind === 'math' ? node.source :
-          node.kind === 'footnote-reference' ? String(node.number) : node.text
-        return [{ node, text }]
-      }
-      if (node.kind === 'text') return textPieces(node.text, value)
-      if (node.kind === 'code') return textPieces(node.text, { ...value, renderObjectLink: undefined })
-      if (node.kind === 'math' || node.kind === 'image' || node.kind === 'break') return [null]
-      if (node.kind === 'footnote-reference') return [String(node.number)]
-      if (node.kind === 'link') {
-        if (value.inLink) return inline(node.children, value)
-        if (!capture && resolveLink(node, value).kind === 'object') return [null]
-        const label = inline(node.children, { ...value, inLink: true })
-        if (capture && conversationLinkTarget(node.href)) {
-          const text = label.map(piece => piece === null ? '\n' : typeof piece === 'string' ? piece : piece.text).join('')
-          capture.links.push({ href: node.href, text: text || node.href })
-        }
-        return label
-      }
-      return inline(node.children, value)
-    })
-  }
-  function segments(pieces: Piece[]): string[] {
-    const result: string[] = []
-    let text = ''
-    for (const piece of pieces) {
-      if (piece === null) { if (text) result.push(blockText(text)); text = '' }
-      else if (typeof piece === 'string') text += piece
-      else {
-        capture?.words.push({ ...piece, start: offset + text.length })
-        text += piece.text
-      }
-    }
-    if (text) result.push(blockText(text))
-    return result
-  }
-  function project(nodes: BlockNode[]): string[] {
-    return nodes.flatMap(node => {
-      if (node.kind === 'paragraph' || node.kind === 'heading') return segments([
-        ...(node.kind === 'heading' && context.inputMode && node.sourceMarker ? [node.sourceMarker + (node.children.length ? ' ' : '')] : []),
-        ...inline(node.children)
-      ])
-      if (node.kind === 'math') return capture ? [blockText(node.source, node)] : []
-      if (node.kind === 'code') return context.hasDiagramRenderer && context.visible && !context.readOnly && markdownDiagramLanguage(node.language) ? [] : [blockText(node.text, node)]
-      if (node.kind === 'quote' || node.kind === 'container') return project(node.children)
-      if (node.kind === 'alert') return [blockText(ALERT_PRESENTATION[node.alert].label, node), ...project(node.children)]
-      // Matches the DOM walker: a summary is a control and a closed body is not readable.
-      if (node.kind === 'details') return node.open ? project(node.children) : []
-      if (node.kind === 'html-table') {
-        const { head, body } = htmlTableSections(node)
-        const caption = node.caption ? segments(inline(node.caption)) : []
-        return [...caption, ...[...head, ...body].flatMap(row => row.cells.flatMap(cell => project(cell.children)))]
-      }
-      if (node.kind === 'list') return node.items.flatMap(project)
-      if (node.kind === 'table') return [node.header, ...node.rows].flatMap(row => row.flatMap(cell => segments(inline(cell))))
-      if (node.kind === 'footnotes') return node.items.flatMap(note => project(note.children))
-      return []
-    })
-  }
-  return blocks?.length ? project(blocks) : segments(textPieces(content, context))
+  return readMarkdownBlocks(blocks, content, {
+    inputMode: context.inputMode,
+    textPieces(text, code) {
+      if (context.readOnly && !context.readOnlyImages) return [text]
+      if (!code && context.renderObjectLink) return splitObjectLinkReferences(text).flatMap(segment =>
+        segment.kind === 'object' ? [null] : splitImages(segment.text))
+      return splitImages(text)
+    },
+    isObjectLink: node => resolveLink(node, context).kind === 'object',
+    isDiagram: language => context.hasDiagramRenderer && context.visible && !context.readOnly && !!markdownDiagramLanguage(language)
+  })
 }
 
-type MessageLink = { href: string; text: string }
-type TextSource = { readonly text: string }
-type TableSource = {
-  readonly header: readonly string[]
-  readonly rows: readonly (readonly string[])[]
-  readonly markdownColumns?: readonly number[]
-}
-type MessageDocument = ReadingText & { source: string; blocks: BlockNode[]; links: MessageLink[] }
-type MessageTable = ReadingText & {
-  kind: 'message-table'
-  align: []
-  header: InlineNode[][]
-  rows: (InlineNode[] | MessageDocument)[][]
-  links: MessageLink[]
-}
-
-// Reuse the exact grammar, blocks and reading projection of AgentMarkdown.
-// The lifetime is the caller's immutable message part, never a global text index.
-const messageDocuments = new WeakMap<TextSource, MessageDocument>()
-const messageTables = new WeakMap<TableSource, MessageTable>()
 const messageContext: InlineContext = {
   workspaceRoot: '', homeDir: '', openHttpLink: undefined,
   documentMode: false, inputMode: false, readOnly: true, readOnlyImages: false,
   visible: false, hasDiagramRenderer: false, embedCapsules: false
-}
-
-function parseMessage(source: string): MessageDocument {
-  const blocks = parseAgentMarkdown(source)
-  const links: MessageLink[] = []
-  const words: ReadingWord[] = []
-  const text = markdownReadingBlocks(blocks, source, messageContext, { links, words }).join('\n')
-  if (!blocks.length) return { source, blocks, links, text, words: [{ node: blocks, start: 0, text }] }
-  return { source, blocks, links, text, words }
-}
-
-function messageDocument(part: TextSource) {
-  const known = messageDocuments.get(part)
-  if (known?.source === part.text) return known
-  const value = parseMessage(part.text)
-  messageDocuments.set(part, value)
-  return value
-}
-
-function messageTable(part: TableSource) {
-  const known = messageTables.get(part)
-  if (known) return known
-  const columns = new Set(part.markdownColumns)
-  const links: MessageLink[] = []
-  const pieces: ReadingPiece[] = []
-  function literal(text: string): InlineNode[] {
-    const node = { kind: 'text' as const, text }
-    pieces.push({ node, text })
-    return [node]
-  }
-  const header = part.header.map((text, index) => {
-    if (index) pieces.push('\t')
-    return literal(text)
-  })
-  const rows = part.rows.map(row => {
-    pieces.push('\n')
-    return row.map((text, index) => {
-      if (index) pieces.push('\t')
-      if (!columns.has(index) || !text) return literal(text)
-      const cell = parseMessage(text)
-      pieces.push(cell)
-      for (const link of cell.links) links.push(link)
-      return cell
-    })
-  })
-  const table: MessageTable = { kind: 'message-table', align: [], header, rows, links, ...joinReading(pieces) }
-  messageTables.set(part, table)
-  return table
-}
-
-/** Search and copy the rendered words. Link targets are separate from labels. */
-export function readConversationMarkdown(part: TextSource | TableSource): ReadingText & { links: readonly MessageLink[] } {
-  return 'header' in part ? messageTable(part) : messageDocument(part)
 }
 
 function messageWords(node: object, text: string, context: InlineContext) {
@@ -753,10 +621,10 @@ export const ConversationFormattedText = memo(function ConversationFormattedText
   const style = 'style' in part ? part.style : undefined
   const context = { ...messageContext, decorateText, openMessageLink: openLink, highlighted, messageMarks: style?.marks }
   let content: ReactNode
-  if ('header' in part) content = <MarkdownTable node={messageTable(part)} context={context} />
+  if ('header' in part) content = <MarkdownTable node={readConversationMarkdown(part)} context={context} />
   else if (part.format === 'code') content = <MarkdownCodeBlock code={part.text} language={null} readOnly visible={false}
     decorateLiteral={text => messageWords(part, text, context)} />
-  else if (part.format === 'markdown') content = <MessageBlocks document={messageDocument(part)} context={context} />
+  else if (part.format === 'markdown') content = <MessageBlocks document={readConversationMarkdown(part)} context={context} />
   else return withMessageRole(messageWords(part, part.text, context), style)
   return withMessageRole(<div className="md md-input" data-markdown-root="">{content}</div>, style, true)
 })
