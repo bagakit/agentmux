@@ -665,8 +665,11 @@ export class AgentPromptSubmissionCoordinator {
       // The input lane recognizes the original yield by identity and waits for its ACK.
       if (nativeClaimAttempted || (preclaim && error === preclaim.interruption)) return error
       const original = error instanceof AgentMuxError ? error : undefined
+      if (original?.controlFailure && (original.controlFailure.disposition !== 'not_applied' || original.controlFailure.confirmedInputBytes !== 0))
+        return original
+      const detail = original && original.detail === undefined ? JSON.stringify({ unclaimedPromptInput: inputKey }) : original?.detail
       const failure = new AgentMuxError(error instanceof Error ? error.message : String(error),
-        original?.code ?? 'AGENT_NATIVE_INPUT_UNAVAILABLE', original?.detail, { disposition: 'not_applied', confirmedInputBytes: 0 },
+        original?.code ?? 'AGENT_NATIVE_INPUT_UNAVAILABLE', detail, { disposition: 'not_applied', confirmedInputBytes: 0 },
         original?.logId, original?.creationFailure, original?.storageFailure, original?.executionFailure)
       Object.defineProperty(failure, 'cause', { value: error })
       return failure

@@ -1,3 +1,5 @@
+import { dequal } from 'dequal'
+import type { AgentPromptInputKey } from './agent-prompt-condition.js'
 import { AgentMuxError } from './errors.js'
 
 type NativeInputObservation = 'executable' | 'queue-source' | 'listener'
@@ -23,6 +25,16 @@ export function isUnclaimedNativeInputObservation(error: unknown): boolean {
   return error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied' &&
     error.controlFailure.confirmedInputBytes === 0 &&
     (isNativeExecutableObservationGap(error) || isNativeTransportGap(error))
+}
+
+export function isUnclaimedPromptPreparation(error: unknown, key: AgentPromptInputKey): boolean {
+  if (!(error instanceof AgentMuxError) || error.controlFailure?.disposition !== 'not_applied' ||
+      error.controlFailure.confirmedInputBytes !== 0) return false
+  if (isUnclaimedNativeInputObservation(error) || error.code === 'AGENT_PROMPT_PREPARATION_FAILED' ||
+      error.code === 'AGENT_PROMPT_CONDITION_CHANGED' || error.code === 'AGENT_TURN_END_UNCONFIRMED') return true
+  if (!error.detail) return false
+  try { return dequal(JSON.parse(error.detail)?.unclaimedPromptInput, key) }
+  catch { return false }
 }
 
 /** Provider-neutral facts for a temporarily unavailable, complete native composer. */
