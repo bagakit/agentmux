@@ -20,7 +20,7 @@ import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-inser
 import { AgentContextUsage } from './AgentContextUsage'
 import { SemanticIcon } from './semantic-icons'
 import { AgentComposerTools } from './AgentComposerTools'
-import type { AppConfig, ComposerShortcut, SessionSnapshot } from '../../../shared/contracts'
+import type { AppConfig, ComposerShortcut, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { configValuesEqual } from '../../../shared/config-edit'
 import type { AgentCatalogEntry } from '@agentmux/core'
 import { postureChoice } from '@agentmux/core/agent-posture'
