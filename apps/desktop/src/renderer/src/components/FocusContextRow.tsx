@@ -121,7 +121,7 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
     aria-keyshortcuts={list ? 'ArrowUp ArrowDown Space Enter Shift+F10' : 'ArrowDown Space Enter Shift+F10'} onClick={openSession} onContextMenu={hover.close}>
     {content()}
   </button>
-  const main = rename ? <FocusAgentNameEdit {...rename} sessionId={context.id} className={className}
+  const main = rename ? <FocusAgentNameEdit {...rename} context={context} className={className}
     data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
     onClose={restoreFocus => { restoreRenameFocus.current = restoreFocus; setRename(null) }}>
     {content}

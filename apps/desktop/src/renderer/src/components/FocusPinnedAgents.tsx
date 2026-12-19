@@ -7,12 +7,13 @@ import type { FocusContext } from '../lib/focus-context'
 import { FocusContextCards } from './FocusContextCards'
 import { FocusGroupLabel } from './FocusContextState'
 import { FocusAgentPinMark, focusAgentPinLabels } from './FocusAgentPinMark'
+import { FocusRenamePins } from '../lib/use-focus-renames'
 
 const Unpin = semanticIconComponent('action.unpin')
 const Pin = semanticIconComponent('action.pin')
 
-export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, cards, cardWidth }: {
-  group: FocusAgentPinGroup; name: string; entries: readonly FocusLanePinEntry[]
+export function FocusPinnedAgents({ group, name, entries, count, onOpen, searchRef, cards, cardWidth }: {
+  group: FocusAgentPinGroup; name: string; entries: readonly FocusLanePinEntry[]; count: number
   onOpen(context: FocusContext, click?: WorkfaceClickTiming): void; searchRef: RefObject<HTMLInputElement | null>
   cards: Omit<ComponentProps<typeof FocusContextCards>, 'contexts'>
   cardWidth?: number | undefined
@@ -39,8 +40,10 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, car
   }, [name, group, restoreAfterRemoval])
   return <section ref={region} className="focus-agent-pins" aria-label={`Pinned Agents · ${name}`} data-focus-pin-group={group.scope}
     style={cardWidth === undefined ? undefined : { '--focus-pin-card-width': `${cardWidth}px` } as CSSProperties}>
-    <h3 className="focus-context-group__header"><FocusGroupLabel icon={Pin} label="Pinned" count={entries.length} /></h3>
-    <FocusContextCards {...cards} pinGroup={group} contexts={entries.map(entry => entry.context)}
-      pinPlacement={{ entries, renderPin, onOpen, onUnpin: restoreAfterRemoval }} />
+    <h3 className="focus-context-group__header"><FocusGroupLabel icon={Pin} label="Pinned" count={count} /></h3>
+    <FocusRenamePins.Provider value={entries}>
+      <FocusContextCards {...cards} pinGroup={group} contexts={entries.map(entry => entry.context)}
+        pinPlacement={{ entries, renderPin, onOpen, onUnpin: restoreAfterRemoval }} />
+    </FocusRenamePins.Provider>
   </section>
 }

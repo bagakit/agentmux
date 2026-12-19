@@ -53,6 +53,7 @@ import { focusVisitTimes, focusQuietProject } from '../lib/focus-attention'
 import { focusLaneOrigins } from '../lib/focus-lane-origin'
 import { EMPTY_FOCUS_FILTERS, focusInteractionTime, focusMatchesProject, focusMatchesTypes, type FocusFilters as FocusFilterSelection } from '../lib/focus-filters'
 import { useFocusTaskFilter } from '../lib/use-focus-task-filter'
+import { FocusRenameScope, useFocusRenames } from '../lib/use-focus-renames'
 import { FocusFilters } from './FocusFilters'
 import { FocusActiveFiltersBar } from './FocusActiveFiltersBar'
 import { readSurveyItems, surveyItemLocations } from '../lib/survey-exploration-name'
@@ -603,9 +604,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     previousPinGroups.current = next
     return next
   }, [originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost])
-  const visibleMembers = useCallback((members: Readonly<typeof collectedLanes>) => filterFocusScanLanes(members,
-    lane => !filters.projects.length || !!projectFilters.byLane.get(lane.id)?.some(key => focusMatchesProject(key, filters.projects)), filteredIds),
-  [filters.projects, filteredIds, projectFilters])
+  const { keepRenameLanes, renameCards } = useFocusRenames(filterContexts, searchRef)
+  const visibleMembers = useCallback((members: Readonly<typeof collectedLanes>) => keepRenameLanes(members, filterFocusScanLanes(members,
+    lane => !filters.projects.length || !!projectFilters.byLane.get(lane.id)?.some(key => focusMatchesProject(key, filters.projects)), filteredIds)),
+  [filters.projects, filteredIds, projectFilters, keepRenameLanes])
   const { ordered: boardLanes, refreshable } = useFocusProjectOrder({
     lanes: collectedLanes, visible: taskScanVisible, retainVisit: surfaceVisible, layout: focusLayoutRef, pointer: scanInteraction,
     preferences: config?.focus?.projects, choice: projectOrder, contexts: executionRows, interactions: observedTimes, filter: visibleMembers
@@ -833,7 +835,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const pinGroup = scope ? pinGroups.get(scope) : undefined
     const saved = scope ? groupPinPreferences[scope] ?? EMPTY_FOCUS_AGENT_PINS : EMPTY_FOCUS_AGENT_PINS
     const savedPins = pinGroup && (saved.length || pinGroup.originalPins.length) ? resolveFocusAgentPins(saved, pinGroup.originalPins) : []
-    const { entries, ordinary } = focusLanePinEntries(savedPins, contexts, pinGroup?.runtimeByHost)
+    const matches = focusLanePinEntries(savedPins, contexts, pinGroup?.runtimeByHost)
+    const { entries, ordinary, scope: renameScope } = renameCards(lane.id, contexts, matches)
     const includesScan = (id: string) => lane.id === id || lane.zones?.some(zone => zone.id === id)
     const searchKey = activeSearchItem?.kind === 'execution' && includesScan(activeSearchItem.scanId) ? activeSearchItem.key : undefined
     const revealHere = !agentReveal || (revealScanId !== undefined && includesScan(revealScanId))
@@ -849,11 +852,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     }
     const alignCards = entries.some(entry => entry.mode === 'pinned-only')
     const pinCardWidth = alignCards && laneMetrics.width > 0 ? focusCardColumnWidth(laneMetrics) : undefined
-    return <FocusScanLaneContent list={list} icons={lane.collection ? spaceObjectIcons : undefined} alignCards={alignCards} lane={lane}
+    return <FocusRenameScope.Provider value={renameScope}><FocusScanLaneContent list={list} icons={lane.collection ? spaceObjectIcons : undefined} alignCards={alignCards} lane={lane}
     contexts={contexts} ordinary={ordinary} compareCards={compareSearchCards} observedGroupChange={observedGroupChange} unreadGroupChange={unreadGroupChange}
     heading={heading} metrics={laneMetrics} onGridMounted={onLaneGridMounted} replyLines={replyLines} topicPresentation={topicPresentation}
     pins={pinGroup && entries.length ? topics => <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name}
-      entries={entries} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} cardWidth={pinCardWidth} /> : undefined}
+      entries={entries} count={matches.entries.length} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} cardWidth={pinCardWidth} /> : undefined}
     creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : searchKey}
     renderCards={(grouped, _columns, changes, topics, sections, creationRows, toggleCreation) => <FocusContextCards {...sharedCards}
       list={list} contexts={grouped} layoutReady={list || laneMetrics.measured} topics={topics} sections={sections}
@@ -864,10 +867,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       creationRows={creationRows} onToggleCreation={searchKey && toggleCreation ? key => {
         searchNavigation.invalidate()
         toggleCreation(key)
-      } : toggleCreation} onOpenRelated={selectTimelineContext} />} />
+      } : toggleCreation} onOpenRelated={selectTimelineContext} />} /></FocusRenameScope.Provider>
   }
-  const leadingResults = sortedCoordination.length || moteChoices ? <>
-      {sortedCoordination.length ? <section className="focus-coordination-results" aria-label="Matching Mote coordination contexts" data-collapsed={moteCollapsed || undefined}>
+  const coordinationCards = renameCards(null, visibleCoordination)
+  const leadingResults = coordinationCards.ordinary.length || moteChoices ? <>
+      {coordinationCards.ordinary.length ? <section className="focus-coordination-results" aria-label="Matching Mote coordination contexts" data-collapsed={moteCollapsed || undefined}>
         <header>
           <button type="button" className="focus-coordination-results__toggle" aria-expanded={!moteCollapsed} title="Independent coordination focus" onClick={() => setMoteCollapsed(value => !value)}>
             <DisclosureIcon size={12} aria-hidden="true" />
@@ -878,8 +882,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           {!moteCollapsed && moteCapped && moteExpanded ? <button type="button" className="focus-coordination-results__more" onClick={() => setMoteExpanded(false)}>Show fewer</button> : null}
         </header>
         {!moteCollapsed ? <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-coordination-results__body">
-          <FocusContextCards list={list} replyLines={replyLines} contexts={visibleCoordination} topics={moteCardTopics} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={boardActive}
-            selectedId={selectedMoteId} activeSearchKey={activeContextKey} activeSearchId={activeSearchOptionId} goalLinks={goalLinks} identities={contextIdentities} onSelect={id => openMoteContext(id)} />
+          <FocusRenameScope.Provider value={coordinationCards.scope}>
+            <FocusContextCards list={list} replyLines={replyLines} contexts={coordinationCards.ordinary} topics={moteCardTopics} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={boardActive}
+              selectedId={selectedMoteId} activeSearchKey={activeContextKey} activeSearchId={activeSearchOptionId} goalLinks={goalLinks} identities={contextIdentities} onSelect={id => openMoteContext(id)} />
+          </FocusRenameScope.Provider>
           {hiddenCoordinationCount > 0 ? <div className="focus-coordination-results__footer">
             <button type="button" className="focus-coordination-results__more" data-focus-mote-expand="" onClick={() => setMoteExpanded(true)}>
               Expand remaining {hiddenCoordinationCount}

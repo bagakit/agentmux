@@ -1,10 +1,12 @@
-import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { TextInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusNameEditor, FocusNameSave } from '../lib/focus-name-edit'
+import type { FocusContext } from '../lib/focus-context'
+import { useFocusRenamePlacement } from '../lib/use-focus-renames'
 
 const SaveIcon = semanticIconComponent('action.confirm'), CancelIcon = semanticIconComponent('action.close')
 type Feedback =
@@ -12,10 +14,13 @@ type Feedback =
   | { kind: 'confirm'; message: string; operationId: string; version: number; nameRevision: number }
 
 /** One editor holds one original name owner and its last observed revision. */
-export function FocusAgentNameEdit({ name, revision, owner, className, sessionId, onClose, children, ...surfaceProps }: {
+export function FocusAgentNameEdit({ name, revision, owner, className, context, onClose, children, ...surfaceProps }: {
   name: string; revision: number; owner: FocusNameEditor; className: string
-  sessionId: string; onClose(restoreFocus: boolean): void; children?: (title: ReactNode) => ReactNode
+  context: FocusContext; onClose(restoreFocus: boolean): void; children?: (title: ReactNode) => ReactNode
 } & Omit<ComponentProps<'div'>, 'children' | 'onClose'>) {
+  const outside = useFocusRenamePlacement(context)
+  const fallback = useRef<HTMLInputElement | null>(null)
+  useLayoutEffect(() => { fallback.current = outside?.current ?? null })
   const [draft, setDraft] = useState(name)
   const [progress, setProgress] = useState<'Saving name…' | 'Checking name…' | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
@@ -24,7 +29,7 @@ export function FocusAgentNameEdit({ name, revision, owner, className, sessionId
   const surface = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const feedbackId = useId()
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (input.current) {
       input.current.focus()
       input.current.select()
@@ -35,7 +40,9 @@ export function FocusAgentNameEdit({ name, revision, owner, className, sessionId
 
   function close() {
     const editor = surface.current
-    onClose(Boolean(editor?.contains(editor.ownerDocument.activeElement)))
+    const focused = Boolean(editor?.contains(editor.ownerDocument.activeElement))
+    if (focused) fallback.current?.focus({ preventScroll: true })
+    onClose(focused && !fallback.current)
   }
 
   function settle(result: FocusNameSave, version: number) {
@@ -104,13 +111,14 @@ export function FocusAgentNameEdit({ name, revision, owner, className, sessionId
     </IconButton> : null}
     <IconButton aria-label={closeLabel} onClick={close}><CancelIcon size={13} aria-hidden="true" /></IconButton>
   </span>
-  return <div {...surfaceProps} ref={surface} className={`${className} focus-context--renaming`} data-session-id={sessionId} onKeyDown={event => {
+  return <div {...surfaceProps} ref={surface} className={`${className} focus-context--renaming`} data-session-id={context.id} onKeyDown={event => {
     event.stopPropagation()
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') { event.preventDefault(); close() }
     if (event.key === 'Enter' && event.target === input.current) { event.preventDefault(); save() }
   }}>
     {children ? children(title) : title}
+    {outside ? <div className="focus-context__rename-feedback" role="status">Outside current filters</div> : null}
     {progress || feedback ? <div className="focus-context__rename-feedback">
       <span role="status" id={feedbackId}>{progress ?? feedback?.message}</span>
       {needsCheck ? <Button aria-disabled={progress !== null || undefined} onClick={check}>{feedback.kind === 'confirm' ? 'Confirm saved name' : 'Check current name'}</Button> : null}
