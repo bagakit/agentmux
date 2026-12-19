@@ -31,15 +31,16 @@ function profileText(value: unknown) {
 }
 
 function directoryDetails(db: DatabaseSync, account: string, ids: string[]) {
-  const details = new Map<string, { observed: number; alternateName: string | null; jobTitle: string | null }>()
+  const details = new Map<string, { observed: number; named: boolean; alternateName: string | null; jobTitle: string | null }>()
   if (!ids.length) return details
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='personal_people_details'").get()) return details
-    const rows = db.prepare(`SELECT sender,observed,alternate_name,job_title FROM personal_people_details
+    const rows = db.prepare(`SELECT sender,observed,named,alternate_name,job_title FROM personal_people_details
       JOIN personal_people USING(account,sender,observed)
       WHERE account=? AND sender IN (${ids.map(() => '?').join(',')})`).all(account, ...ids)
     for (const row of rows) details.set(String(row.sender), {
-      observed: Number(row.observed), alternateName: profileText(row.alternate_name), jobTitle: profileText(row.job_title)
+      observed: Number(row.observed), named: row.named === 1,
+      alternateName: profileText(row.alternate_name), jobTitle: profileText(row.job_title)
     })
   } catch {}
   return details
@@ -48,13 +49,14 @@ function directoryDetails(db: DatabaseSync, account: string, ids: string[]) {
 function detailWriter(db: DatabaseSync) {
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS personal_people_details (
-      account TEXT NOT NULL, sender TEXT NOT NULL, observed INTEGER NOT NULL, alternate_name TEXT, job_title TEXT,
+      account TEXT NOT NULL, sender TEXT NOT NULL, observed INTEGER NOT NULL, named INTEGER NOT NULL DEFAULT 0,
+      alternate_name TEXT, job_title TEXT,
       PRIMARY KEY(account,sender), FOREIGN KEY(account,sender) REFERENCES personal_people(account,sender) ON DELETE CASCADE
     ) WITHOUT ROWID`)
-    return db.prepare(`INSERT INTO personal_people_details(account,sender,observed,alternate_name,job_title)
-      SELECT account,sender,checked,?,? FROM personal_people WHERE account=? AND sender=? AND checked=?
+    return db.prepare(`INSERT INTO personal_people_details(account,sender,observed,named,alternate_name,job_title)
+      SELECT account,sender,checked,?,?,? FROM personal_people WHERE account=? AND sender=? AND checked=?
       ON CONFLICT(account,sender) DO UPDATE SET
-      observed=excluded.observed,alternate_name=excluded.alternate_name,job_title=excluded.job_title`)
+      observed=excluded.observed,named=excluded.named,alternate_name=excluded.alternate_name,job_title=excluded.job_title`)
   } catch { return undefined }
 }
 
@@ -119,11 +121,20 @@ export class PersonalPeople {
         CREATE INDEX IF NOT EXISTS by_personal_image ON personal_people(checked) WHERE image IS NOT NULL`)
       const page = [...authorsOnPage.values()]
       const confirmed = directoryDetails(db, account, page.filter(row => row.senderName).map(row => row.senderId))
-      const values = page.filter(row => !confirmed.has(row.senderId))
+      const values = page.filter(row => !confirmed.get(row.senderId)?.named)
       if (values.length) db.prepare(`INSERT INTO personal_people(account,sender,name,observed) VALUES ${values.map(() => '(?,?,?,?)').join(',')}
-        ON CONFLICT(account,sender) DO UPDATE SET name=excluded.name,observed=excluded.observed
+        ON CONFLICT(account,sender) DO UPDATE SET name=excluded.name,observed=max(observed,excluded.observed)
         WHERE excluded.name IS NOT NULL AND (name IS NULL OR observed<excluded.observed)`)
         .run(...values.flatMap(row => [account, row.senderId, profileText(row.senderName), row.at]))
+      const signatures = values.filter(row => confirmed.has(row.senderId)).map(row => row.senderId)
+      if (signatures.length) {
+        try {
+          db.prepare(`UPDATE personal_people_details AS detail SET observed=person.observed FROM personal_people AS person
+            WHERE detail.account=? AND detail.sender IN (${signatures.map(() => '?').join(',')})
+            AND person.account=detail.account AND person.sender=detail.sender AND person.observed<>detail.observed`)
+            .run(account, ...signatures)
+        } catch {}
+      }
       // No backlog. A saturated Host still keeps local names and may try again
       // on a later explicit check. Profile requests never own the page receipt.
       if (!directory || this.batches >= 2) return
@@ -182,8 +193,8 @@ export class PersonalPeople {
           let savedDetails = false
           if (save && (prior || label || alternateName || jobTitle)) {
             try {
-              savedDetails = !!save.run(alternateName ?? prior?.alternateName ?? null, jobTitle ?? prior?.jobTitle ?? null,
-                account, senderId, now).changes
+              savedDetails = !!save.run(Number(!!label || !!prior?.named), alternateName ?? prior?.alternateName ?? null,
+                jobTitle ?? prior?.jobTitle ?? null, account, senderId, now).changes
             } catch {}
           }
           if (!label && !avatar && !savedDetails) continue
