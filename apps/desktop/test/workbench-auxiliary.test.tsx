@@ -758,6 +758,39 @@ it('delayed Launcher read cannot replace or dispatch an original Note request fr
   expect(f.launcher.useLauncherState.getState().drafts[id]?.noteCreation).toEqual(original)
 })
 
+it.each(['interval', 'clear', 'save'])('merges only authored schedule fields after a delayed Launcher read during %s', async gesture => {
+  const instance = await coldLauncher()
+  const key = 'schedule-create:' + JSON.stringify(instance.target)
+  const original = { open: true, timing: 'everyMs', kind: 'daily', prompt: 'Unsubmitted body', displayTitle: 'Original title',
+    delay: '30', delayUnit: 'minutes', target: instance.target, timezone: 'UTC', checkIn: false }
+  await instance.seed({ [key]: { browser: '', note: '', schedule: { form: original } } })
+  const create = vi.spyOn(instance.api.schedule, 'create').mockRejectedValue(new Error('Unexpected submission'))
+  const { ScheduleCreateForm } = await import('../src/renderer/src/components/ScheduleCreateForm')
+  const reading = instance.launcher.initializeLauncherState()
+  await instance.entered
+  const container = await render(h(ScheduleCreateForm, { draftKey: key, target: instance.target, embedded: true,
+    initialMessage: 'Unreviewed copy', reviewDestination: 'Original Agent', onReceipt: vi.fn() }))
+  const field = container.querySelector<HTMLInputElement>(gesture === 'clear'
+    ? '[aria-label="Arrangement title"]' : '[aria-label="Repeat interval in minutes"]')!
+  const edit = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await edit(gesture === 'clear' ? 'Temporary title' : '57')
+  if (gesture === 'clear') await edit('')
+  if (gesture === 'save') {
+    const submit = container.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    await act(async () => submit.click())
+    await act(async () => submit.click())
+  }
+  await act(async () => { instance.release(); await reading })
+  await instance.launcher.checkpointLauncherState()
+  const expected = { ...original, ...(gesture === 'clear' ? { displayTitle: '' } : { delay: '57' }) }
+  expect(instance.launcher.useLauncherState.getState().drafts[key]?.schedule?.form).toEqual(expected)
+  expect(JSON.parse((await instance.saved()).desktopFragments.launcher).state.drafts[key].schedule.form).toEqual(expected)
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('delayed Launcher read cannot overwrite or dispatch the original schedule from an early competing action', async () => {
   const f = await coldLauncher(), key = 'cold-schedule'
   const original: any = { action: 'pause', params: { operationId: 'original-schedule-intent', scheduleId: 'original-schedule', expectedRevision: 1 } }
