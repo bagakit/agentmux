@@ -9,7 +9,7 @@ import { expect, it, vi } from 'vitest'
 import { retainedFileBytes } from '../../../test/helpers/retained-file-bytes.mjs'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { commitCapturedMutation, readCapturedProcessHistory } from '../src/captured-history.js'
-import { rebuildCapturedOrder } from '../src/captured-history-order.js'
+import { rebuildCapturedOrder, selectCapturedOrder } from '../src/captured-history-order.js'
 import { decodeCapturedFrame } from '../src/captured-body.js'
 import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
 import { messageJournalIo } from './helpers/message-journal-io.js'
@@ -19,7 +19,7 @@ vi.mock('node:fs/promises', async original => {
   return { ...fs, statfs: vi.fn(fs.statfs) }
 })
 
-async function fixture(cleanup: (dispose: () => Promise<void>) => void, count = 3) {
+async function fixture(cleanup: (dispose: () => Promise<void>) => void, count = 3, times: readonly number[] = []) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-old-tools-')))
   const session = capturedStorageSession(root), id = session.agentSessionId
   const path = join(root, 'sessions.sqlite')
@@ -31,7 +31,10 @@ async function fixture(cleanup: (dispose: () => Promise<void>) => void, count = 
   cleanup(async () => { db.close() })
   const records = capturedStorageRecords(count)
   const tools = records.filter(item => item.kind === 'tool_call')
-    .map(item => ({ ...item, toolOutput: mixedToolOutput(item.id, 123) }))
+    .map((item, i) => {
+      const at = times[i] ?? item.createdAt
+      return { ...item, createdAt: at, updatedAt: at, toolOutput: mixedToolOutput(item.id, 123) }
+    })
   // Real versions, original order and revisions. Model a pre-frame writer
   // whose JSON whitespace differs from the current serializer's.
   db.exec('BEGIN')
@@ -94,6 +97,28 @@ it('keeps the protected prefix, input and prior cuts readable through exact, ord
   expect(appended.stream.epoch).toBe(original.epoch)
   expect(db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+})
+
+it('keeps adjacent 16-digit creation times distinct when a reader rebuilds order from old and new tools', async ({ onTestFinished }) => {
+  const old = [999_999_999_999_999, 1_111_111_111_111_111, 1_111_111_111_111_112]
+  const { prepared, trigger, store, db, id, path, body, tools, json } = await fixture(onTestFinished, old.length, old)
+  const at = old[2]! + 1
+  const fresh = { ...tools[1]!, id: 'fresh', createdAt: at, updatedAt: at }
+  await trigger('prepare')
+  await prepared()
+  const { stream } = await store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: fresh })
+  const ordered = { epoch: stream.epoch, throughSequence: stream.sequence, order: { through: stream.sequence, before: [] } }
+  const page = await store.readCapturedHistory(id, ordered)
+  db.exec('DROP TABLE captured_order_witnesses; DROP TABLE captured_order_tree_nodes; DROP TABLE captured_order_roots; DROP TABLE captured_order_cuts')
+  rebuildCapturedOrder(db, id)
+  const rebuilt = selectCapturedOrder(db, id, stream, stream.sequence, [], 5)
+  expect(rebuilt.records.map(record => record.recorded_at)).toEqual([at, old[0], old[2], old[1], old[0]])
+  expect(await new AgentMuxFileAgentSessionStore(path).readCapturedHistory(id, ordered)).toEqual(page)
+  expect(body(2)).toBe(json[1])
+  expect(body(3)).toBe(json[2])
+  expect(body(4)).toBeInstanceOf(Uint8Array)
+  expect(typeof body(5)).toBe('string')
+  expect(db.prepare('SELECT after_id=through_id AS complete FROM captured_frame_progress').get()?.complete).toBe(1)
 })
 
 it.for(['ABORT', 'ROLLBACK'])('retries after %s during indexing without losing either projection or the commit', async (action, { onTestFinished }) => {
