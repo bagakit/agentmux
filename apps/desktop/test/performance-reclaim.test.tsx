@@ -54,6 +54,33 @@ it('reads cache once per visible entry without cleanup or another metrics observ
   expect(api.performance.inspectCache).toHaveBeenCalledTimes(2)
 })
 
+it('draws only measured Renderer size shares and distinguishes missing counters from zero', async () => {
+  const sample = cache({ target: currentPerformanceCaptureTarget(snapshot().observation)! }, 'inspect')
+  const usage = sample.before!.usage
+  usage.images!.sizeBytes = 4096
+  usage.xslStyleSheets!.sizeBytes = 0
+  vi.mocked(api.performance.inspectCache).mockImplementation(async () => structuredClone(sample))
+  await render(); await click(tab('reclaim'))
+  const segments = () => Array.from(document.querySelectorAll<HTMLElement>('.performance-cache-bar span'), item => [item.dataset.category, item.style.width])
+  expect(node('[data-cache-size]').textContent).toBe('8.0 KiB')
+  expect(segments()).toEqual([['images', '50%'], ['scripts', '12.5%'], ['cssStyleSheets', '12.5%'], ['fonts', '12.5%'], ['other', '12.5%']])
+  expect(Array.from(node('[aria-label="Renderer cache by resource"]').children, item => item.textContent)).toEqual([
+    'Images4.0 KiB', 'Scripts1.0 KiB', 'CSS1.0 KiB', 'XSL0 B', 'Fonts1.0 KiB', 'Other1.0 KiB'
+  ])
+  usage.scripts!.sizeBytes = null
+  await click('[aria-label="Refresh cache reading"]')
+  expect(node('[data-cache-size]').textContent).toBe('—')
+  expect(node('dl [data-category=scripts] dd').textContent).toBe('—')
+  expect(node('dl [data-category=images] dd').textContent).toBe('4.0 KiB')
+  expect(document.querySelector('.performance-cache-bar')).toBeNull()
+  for (const entry of Object.values(usage)) entry!.sizeBytes = 0
+  await click('[aria-label="Refresh cache reading"]')
+  expect(node('[data-cache-size]').textContent).toBe('0 B')
+  expect(node('dl [data-category=scripts] dd').textContent).toBe('0 B')
+  expect(document.querySelector('.performance-cache-bar')).toBeNull()
+  expect(api.performance.reclaimCache).not.toHaveBeenCalled()
+})
+
 it('cleans only the exact Renderer cache on one click, keeps missing counters unknown and retains its original target', async () => {
   const value = snapshot(); await render(value); await click(tab('reclaim')); await click('[data-clean-cache]')
   expect(api.performance.reclaimCache).toHaveBeenCalledTimes(1)
@@ -155,9 +182,12 @@ it('uses the cleanup before and after counters directly, preserves signed increa
   expect(api.performance.inspectCache).toHaveBeenCalledTimes(1)
   expect(node('[data-cache-size]').textContent).toBe('8.0 KiB')
   expect(node('[data-cache-change]').textContent).toBe('+2.0 KiB')
+  expect(node('.performance-cache-bar [data-category=images]').style.width).toBe('37.5%')
+  expect(node('dl [data-category=images] dd').textContent).toBe('3.0 KiB')
   expect(node('.performance-reclaim-counters').textContent).toContain('Before6.0 KiBAfter8.0 KiB')
   await click('[aria-label="Refresh cache reading"]')
   expect(node('[data-cache-size]').textContent).toBe('6.0 KiB')
+  expect(node('dl [data-category=images] dd').textContent).toBe('1.0 KiB')
   expect(node('.performance-reclaim-counters').textContent).toContain('Before6.0 KiBAfter8.0 KiB')
   expect(node('[data-cache-change]').textContent).toBe('+2.0 KiB')
 })
