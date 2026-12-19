@@ -5,7 +5,7 @@ import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { runSourceObjectCli } from './helpers/source-object-cli.js'
-import type { AgentMuxAgentSession } from '../src/types.js'
+import type { AgentMuxAgentSession, AgentMuxStoredAgentSession } from '../src/types.js'
 import { core, cleanups, fixture, otherRuntime } from './helpers/prepared-resume-fixture.js'
 
 function fileStore({ store }: Awaited<ReturnType<typeof fixture>>) {
@@ -64,6 +64,67 @@ it('keeps acknowledged direct resume work and original prepared input after comm
   commit.mockRestore(); const recovered = await f.resume()
   expect(recovered.run).toEqual(resumed.run); expect((await f.store.readMetadata(f.previous.agentSessionId))?.run).toEqual(resumed.run)
   f.noReplacement(1)
+})
+
+async function resumeWithConflictedDelivery(owner: 'file' | 'memory') {
+  const original = await fixture('positional-argv', false, owner)
+  const { client, inner, previous } = original
+  const { agentSessionId, run } = previous
+  const completed = Date.now() - 1000
+  await inner.persistSemanticStatus(agentSessionId, run, { source: 'native-hook', state: 'done', observedAt: completed })
+  expect(client.agentSession(agentSessionId).retainedTaskCompletedAt).toBe(completed)
+  await inner.registry.update(agentSessionId, run, (session: AgentMuxStoredAgentSession) => ({ ...session,
+    nativeSourceObservation: { state: 'ambiguous', run, observedAt: session.updatedAt, reason: 'multiple main sources' } }))
+  expect(client.agentSession(agentSessionId).retainedTaskCompletedAt).toBeUndefined()
+  return original
+}
+
+it.each(['file', 'memory'] as const)('isolates a revoked delivery during an uncommitted direct resume in the %s store', async owner => {
+  const original = await resumeWithConflictedDelivery(owner)
+  const { client, previous, store } = original
+  const { agentSessionId } = previous
+  const events: AgentMuxAgentSession[] = []
+  client.onEvent(event => { if (event.type === 'agent-session') events.push(event.session) })
+  const commit = vi.spyOn(store, 'commitLifecycle').mockRejectedValueOnce(new Error('Controlled commit rejected'))
+  const started = await original.resume()
+  expect(started.continuity?.reason).toBe('operation-unconfirmed')
+  expect((await store.readMetadata(agentSessionId))?.run).toEqual(previous.run)
+  const published = events.filter(session => session.run.runId === started.run.runId)
+  expect(published.length).toBeGreaterThan(0)
+  for (const session of [started, ...published, await client.readAgentSession(agentSessionId)]) {
+    expect(session?.retainedTaskCompletedAt).toBeUndefined()
+    expect(session?.taskHistoryRunId).toBe(started.run.runId)
+  }
+  await original.write(started)
+  commit.mockRestore()
+  const confirmed = await original.resume()
+  expect(confirmed.run).toEqual(started.run)
+  expect(confirmed.retainedTaskCompletedAt).toBeUndefined()
+  expect(confirmed.taskHistoryRunId).toBe(started.run.runId)
+  original.noReplacement(1)
+})
+
+it('retains a verified delivery when the attached Run exits during restart', async () => {
+  const original = await resumeWithConflictedDelivery('file')
+  const { client, inner, store, request } = original
+  const { agentSessionId, run, hostId } = await original.resume()
+  await client.reattachAgent(agentSessionId)
+  const completed = Date.now()
+  await inner.persistSemanticStatus(agentSessionId, run, { source: 'native-hook', state: 'done', observedAt: completed })
+  expect(client.agentSession(agentSessionId)).toMatchObject({ retainedTaskCompletedAt: completed, taskHistoryRunId: run.runId })
+  original.start.mockImplementationOnce(async (...args: Parameters<typeof original.nativeStart>) => {
+    await vi.waitFor(async () => expect((await store.readMetadata(agentSessionId))?.activityCommit).toMatchObject({
+      latest: { activityState: { run, boundary: 'exited' } }, latestCommitted: true
+    }))
+    return original.nativeStart(...args)
+  })
+  const restarted = await client.restartAgent({ agentSessionId, expectedRun: run, operationId: 'restart-after-delivery', args: request.args! })
+  expect(restarted.run).not.toEqual(run)
+  expect(restarted).toMatchObject({ retainedTaskCompletedAt: completed, taskHistoryRunId: restarted.run.runId })
+  expect(restarted.retainedTaskIdle).toBeUndefined()
+  const reader = new core.AgentMuxFileAgentSessionStore(fileStore(original).path)
+  expect(await reader.readSessionDirectory(hostId)).toMatchObject([{ retainedTaskCompletedAt: completed }])
+  expect((await reader.readMetadata(agentSessionId))?.activityCommit?.latest.activityState).toMatchObject({ run, boundary: 'exited' })
 })
 
 it('reads the same direct resume receipt after applied commit ACK loss', async () => {

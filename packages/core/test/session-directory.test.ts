@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { appendFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
@@ -386,6 +386,40 @@ it.each(['File', 'Memory'] as const)('%s retains in-turn progress separately fro
   }
 })
 
+it.each(['resume', 'stop'] as const)('retains progress without a known state entry across %s', async action => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-directory-progress-'))
+  const path = join(root, 'sessions.sqlite')
+  const store = new AgentMuxFileAgentSessionStore(path)
+  const client = new AgentMuxClient({ store })
+  try {
+    const { session, at } = priorRunSession(root)
+    const { agentSessionId, hostId, run } = session
+    const commit = advanceAgentActivityCommit(session.activityCommit, { id: 'untimed', source: 'native-transcript',
+      createdAt: 0, activityState: { run, state: 'working' } })
+    const active = { ...session, activityCommit: { ...commit, latestCommitted: true } }
+    await store.compareAndSwap(null, { ...active, semanticStatus: { source: 'native-transcript', nativeTurnId: 'first',
+      state: 'working', observedAt: at + 2 } })
+    const { registry } = activityOwner(client)
+    await registry.load(hostId)
+    const expected = { retainedTaskActivityAt: at + 2, retainedTaskCompletedAt: at }
+    expect(client.agentSession(agentSessionId)).toMatchObject(expected)
+    if (action === 'resume') {
+      const reservation = await registry.reserveExisting('resume', agentSessionId, run, 'resume-progress')
+      await registry.commitLifecycle(reservation, { ...active, run: { runId: 'resumed' },
+        retiredRuns: [...session.retiredRuns, run], updatedAt: session.updatedAt + 1 })
+    } else {
+      const stop = await registry.reserveExisting('stop', agentSessionId, run, 'stop-progress',
+        { daemonInstance: 'directory-owner', operationKey: 'stop-progress', runId: run.runId })
+      await registry.commitLifecycle(stop, null)
+    }
+    const reader = new AgentMuxFileAgentSessionStore(path)
+    expect(await reader.readSessionDirectory(hostId)).toMatchObject([{ ...expected, state: action === 'stop' ? 'retired' : 'active' }])
+  } finally {
+    await client.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it.each(['File', 'Memory'] as const)('%s retains a superseded semantic time through resume without reviving the old state', async kind => {
   const root = await mkdtemp(join(tmpdir(), 'amux-directory-resume-'))
   const path = join(root, 'sessions.sqlite')
@@ -419,6 +453,45 @@ it.each(['File', 'Memory'] as const)('%s retains a superseded semantic time thro
   } finally {
     await client.dispose()
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each([true, false])('does not adopt the old transcript end on explicit reopen with predecessor available=%s', async available => {
+  const fixture = await retiredReopenFixture('codex')
+  const { client, old, store, path } = fixture
+  try {
+    const { agentSessionId, hostId } = old
+    const event = (type: string, turn: string, at: number) => JSON.stringify({ type: 'event_msg', timestamp: new Date(at).toISOString(),
+      payload: { type, turn_id: turn, thread_id: old.nativeHandle!.sessionId } }) + '\n'
+    await appendFile(path, event('task_complete', 'original-turn', old.createdAt + 1))
+    const provider = client.providers.get(old.providerId)
+    const read = vi.spyOn(provider, 'readPromptExecutionEvidence')
+    if (!available) read.mockRejectedValueOnce(new Error('Original transcript temporarily unavailable'))
+    const observations = vi.spyOn(client as unknown as { ensureNativeStatusObservation(...args: unknown[]): Promise<boolean> }, 'ensureNativeStatusObservation')
+    const reopened = await client.reopenAgent(fixture.input)
+    await client.statusAgent(agentSessionId)
+    expect(await observations.mock.results.at(-1)?.value).toBe(true)
+    const current = client.agentSession(agentSessionId)
+    expect.soft(current.semanticStatus).toBeUndefined()
+    expect.soft(current.retainedTaskIdle).toBeUndefined()
+    expect.soft(current.retainedTaskCompletedAt).toBeUndefined()
+    expect.soft((await store.readMetadata(agentSessionId))?.nativeTurnEnds).toBeUndefined()
+    expect.soft((await client.sessionDirectory(hostId))[0]?.retainedTaskCompletedAt).toBeUndefined()
+    expect.soft(read).toHaveBeenCalledOnce()
+    if (available) expect.soft(reopened.nativePromptPredecessor).toMatchObject({ run: reopened.run, previousRun: old.run })
+    else expect(reopened.nativePromptPredecessor).toBeUndefined()
+    const at = Date.now()
+    await appendFile(path, event('task_started', 'fresh-turn', at - 1) + event('task_complete', 'fresh-turn', at))
+    await vi.waitFor(() => expect(client.agentSession(agentSessionId)).toMatchObject({
+      run: reopened.run, semanticStatus: { state: 'done', nativeTurnId: 'fresh-turn' }, retainedTaskCompletedAt: at, retainedTaskIdle: true
+    }))
+    expect((await store.readMetadata(agentSessionId))?.nativeStatusPosition).toMatchObject({
+      nativeTurnId: 'fresh-turn', sourcePosition: { sourceId: expect.any(String), offset: expect.any(Number) }
+    })
+    expect(fixture.starts).toHaveLength(1)
+  } finally {
+    await fixture.close()
+    vi.restoreAllMocks()
   }
 })
 
