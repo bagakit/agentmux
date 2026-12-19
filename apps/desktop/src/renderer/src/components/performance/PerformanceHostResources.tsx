@@ -20,6 +20,9 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
   const source = observation?.diagnostics, storage = source?.data?.storage, host = source?.data?.host
   const [selected, setSelected] = useState('')
   const interfaces = host?.network.data?.interfaces ?? [], network = interfaces.find(item => interfaceKey(item) === selected)
+  const networkSummary = network ? `${network.name} · ↓ ${rate(network.receiveBytesPerSecond)} · ↑ ${rate(network.sendBytesPerSecond)}`
+    : selected ? 'Selected interface missing' : !interfaces.length ? 'No interfaces observed'
+    : interfaces.length === 1 ? '1 interface · select to inspect' : `${interfaces.length} interfaces · choose one`
   const pressure = host?.pressure.data?.level, cpu = host?.cpu.data, memory = host?.memory.data
   const used = memory && memory.totalBytes > 0 && memory.freeBytes <= memory.totalBytes ? memory.totalBytes - memory.freeBytes : null
   return <section className="performance-host" aria-label="Local Host resources">
@@ -34,7 +37,7 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
         <small>{bytes(memory?.freeBytes)} free of {bytes(memory?.totalBytes)}</small></div>
     </div>
     <div className="performance-host-row" data-host-memory>
-      <div><strong>Memory pressure</strong><small>Reported by the OS</small></div>
+      <div><strong>Memory pressure</strong><small>{pressure ? 'Reported by the OS' : 'No OS reading'}</small></div>
       <div><strong data-memory-pressure={pressure ?? 'unknown'}>{pressure ? pressure[0]!.toUpperCase() + pressure.slice(1) : 'Unavailable'}</strong><small>Swap used {bytes(host?.swap.data?.usedBytes)}</small></div>
     </div>
     <div className="performance-host-row" data-host-volume>
@@ -43,7 +46,7 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
       <ResourceMeter tone="blue" value={storage?.availableBytes} total={storage?.totalBytes} />
     </div>
     <details className="performance-disclosure performance-network" data-host-network>
-      <summary>Network <span>{network ? `${network.name} · ↓ ${rate(network.receiveBytesPerSecond)} · ↑ ${rate(network.sendBytesPerSecond)}` : `${interfaces.length} interfaces · choose one`}</span><SemanticIcon name="navigation.down" size={12} /></summary>
+      <summary>Network <span>{networkSummary}</span><SemanticIcon name="navigation.down" size={12} /></summary>
       <label>Interface<select aria-label="Network interface" value={selected} onChange={event => setSelected(event.currentTarget.value)}>
         <option value="">Select an interface</option>
         {selected && !network ? <option value={selected}>Selected interface unavailable</option> : null}
