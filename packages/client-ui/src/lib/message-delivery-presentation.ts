@@ -5,6 +5,18 @@ import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt, AgentSessi
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import { isOriginalInputWaitStopped, originalInputAcceptance, originalInputIsInspectionOnly, originalInputUnavailableImage } from '@agentmux/core/input-receipt-projection'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
+import type { MoteDialogueInputInspection } from '@agentmux/core/mote-dialogue'
+
+export function pendingMainInputMessage(result: MoteDialogueInputInspection) {
+  if (result.setup?.issue) return result.setup.issue
+  if (result.retryRecovery) return '原消息还未送出，可以继续发送这条消息。'
+  const recovery = result.recovery
+  if (recovery?.reason === 'input-before-start') return '恢复尚未启动。请在原设备核对授权后继续，正文已保留。'
+  if (recovery?.reason === 'session-run-changed' && recovery.launchInput?.state === 'not-applied')
+    return '会话已由另一次操作恢复。这次启动没有携带原消息，仍需核对原输入。'
+  if (recovery?.launchInput?.state === 'unknown') return '尚未确认恢复启动是否携带原消息，请先核对原对话，避免重复发送。'
+  return '原主对话消息仍在核对，正文已保留。'
+}
 
 // The action belongs to the caller. Error codes describe failures and cannot identify what the user clicked.
 const toolOperations = {
