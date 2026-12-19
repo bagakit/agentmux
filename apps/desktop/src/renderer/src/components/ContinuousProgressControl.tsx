@@ -408,6 +408,17 @@ export function ContinuousProgressControl({ session, original, targetName, selec
           <label>Public Tracker script<TextInput aria-label="Public Tracker script" value={readerPath} onChange={event => editSource({ readerPath: event.target.value })} /></label>
         </div> : <p className="continuous-progress-control__help">Periodic continuation only. This loop is not bound to a business task source.</p>}
       </details>
+      {(loop || pendingUpdate) && draft?.source ? <details className="continuous-progress-control__details" aria-label="Task source draft" onToggle={event => event.stopPropagation()}>
+        <summary>Task source draft</summary>
+        <div className="continuous-progress-control__detail-body">
+          <p className="continuous-progress-control__help">Kept for a new loop. Saving these settings leaves the current task source unchanged.</p>
+          <dl>
+            <dt>Feature ID</dt><dd>{sourceId || 'Not entered'}</dd>
+            <dt>Tracker root</dt><dd>{sourceRoot || 'Not entered'}</dd>
+            <dt>Public Tracker script</dt><dd>{readerPath || 'Not entered'}</dd>
+          </dl>
+        </div>
+      </details> : null}
         {loop ? <p className="continuous-progress-control__help">Applies to future checks. {loop.status === 'paused' ? 'Stays paused.' : 'Stays active.'}</p> : null}
         {[...new Set([saveNotice, persistenceIssue, error, observationError].filter(Boolean))].map(notice => <p key={notice} className="continuous-progress-control__notice" role="status">{notice}</p>)}
         {pendingUpdate && !busy ? <p className="continuous-progress-control__help">Previous save is unconfirmed. Retry saves its original values; your newer draft is kept.</p> : null}

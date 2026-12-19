@@ -36,6 +36,9 @@ export type ProgressDraft = {
   source?: { enabled?: boolean; root?: string; id?: string; readerPath?: string }
   expectedLoop?: ContinuousProgressLoop | undefined
 }
+function unsubmittedProgressSource(draft: ProgressDraft | undefined): ProgressDraft | undefined {
+  return draft?.source ? { source: draft.source } : undefined
+}
 export type LauncherDraft = { topicRequest?: string | undefined; browser: string; note: string; noteCreation?: NoteCreationReceipt; moteIdea?: MoteIdeaDraft; schedule?: ScheduleDraft;
   moteProfile?: MoteProfileDraft | undefined;
   moteQuick?: MoteQuickDraft | undefined;
@@ -247,7 +250,8 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
       matched = true
       return { drafts: { ...state.drafts, [launcherId]: { ...draft, progressRequest: undefined,
         ...(draft.progressRequest.kind === 'create' && draft.progressDraftOperationId === operationId &&
-          { progressDraft: undefined, progressDraftOperationId: undefined }) } } }
+          { progressDraft: draft.progressRequest.input.taskSource ? undefined : unsubmittedProgressSource(draft.progressDraft),
+            progressDraftOperationId: undefined }) } } }
     }); return matched }
     catch { reportStorageIssue('The original progress result could not be saved on this device.'); return matched }
   },
@@ -281,7 +285,7 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
       if (!saved && draft.progressUpdate !== attempt) return state
       matched = true
       let progressDraft = draft.progressDraft
-      if (saved && draft.progressDraftOperationId === attempt.operationId) progressDraft = undefined
+      if (saved && draft.progressDraftOperationId === attempt.operationId) progressDraft = unsubmittedProgressSource(progressDraft)
       else if (saved && progressDraft?.expectedLoop?.loopId === attempt.loopId && progressDraft.expectedLoop.revision === attempt.expectedLoop.revision) {
         progressDraft = { ...progressDraft, expectedLoop: saved }
       }
