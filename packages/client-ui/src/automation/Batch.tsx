@@ -56,12 +56,16 @@ export function Batch({
 }) {
   const { t } = display
   const repeated = useMemo(() => (start.kind === 'select' ? repeatedTitles(start.candidates) : undefined), [start])
-  const [stage, setStage] = useState<Stage>(start)
+  const [view, setStage] = useState<Stage>(start)
   const [action, setAction] = useState<AutomationBatchAction>('pause')
   const [ids, setIds] = useState(new Set<string>())
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const pending = useRef(false)
+  const waiting = busy && (view.kind === 'preview' ? view.plan.id : view.kind === 'receipt' ? view.receipt.id :
+    view.kind === 'unknown' ? view.id : undefined)
+  const live = waiting && controller.receipts?.find(receipt => receipt.id === waiting)
+  const stage: Stage = live ? { kind: 'receipt', receipt: live } : view
   const label = (a: AutomationBatchAction) =>
     a === 'pause' ? t('Pause future checks', '暂停未来触发') : t('Resume schedules', '恢复定时安排')
   const title =

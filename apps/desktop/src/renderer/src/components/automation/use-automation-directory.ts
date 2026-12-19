@@ -7,12 +7,12 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
 import { observeScheduleChanges } from '../../lib/schedule-controller'
 import { desktopUserFragments } from '../../lib/desktop-user-state'
-import { createAutomationBatches, desktopBatchJournal } from '../../lib/automation-batches'
+import { createAutomationBatches, desktopBatchJournal, type BatchChange } from '../../lib/automation-batches'
 import { useAppStore } from '../../store'
 import type { AutomationConnection, SessionSnapshot } from '../../../../shared/contracts'
 import { agentReference } from './automation-agents'
 
-const changed = new Set<() => void>()
+const changed = new Set<BatchChange>()
 // Presentation may replace a label. Only the original typed reference carries
 // the route of the page from which the user selected it.
 const origins = new WeakMap<Row['ref'], AutomationConnection>()
@@ -27,7 +27,7 @@ function connectedRoute(id: string) {
     ? { host, runtimeId: transport.runtimeId ?? host.runtimeId } : undefined
 }
 const batches = createAutomationBatches((...args) => api.automation.workspace(...args), desktopBatchJournal(desktopUserFragments),
-  () => { for (const refresh of changed) refresh() }, { current: connectedRoute, origin: automationOrigin })
+  (receipts, owner) => { for (const notify of changed) notify(receipts, owner) }, { current: connectedRoute, origin: automationOrigin })
 
 export function automationSession(sessions: readonly SessionSnapshot[], row: Row) {
   const target = agentReference(row)
@@ -58,15 +58,15 @@ export function useAutomationDirectory() {
   const [hosts, setHosts] = useState<AutomationHostView[]>([])
   const [receipts, setReceipts] = useState<AutomationReceipt[]>([])
   const [historyIssue, setHistoryIssue] = useState('')
-  const requests = useRef(new Map<string, object>())
+  const requests = useRef(new Map<string, { appending: boolean; refresh: boolean }>())
   const depth = useRef(new Map<string, number>())
   const verified = useRef(new Map<string, string>())
-  const fetch = useCallback(async (hostId: string, previous?: Page) => {
+  const fetch = useCallback(async (hostId: string, previous?: Page): Promise<void> => {
     const connection = connections.current.get(hostId)
     if (!connection?.connected) return
     const route = connection.host.kind === 'ssh'
       ? { host: connection.host, runtimeId: connection.runtimeId ?? connection.host.runtimeId ?? verified.current.get(hostId) } : undefined
-    const token = {}
+    const token = { appending: !!previous, refresh: false }
     requests.current.set(hostId, token)
     const patch = (update: Partial<AutomationHostView>) => {
       if (requests.current.get(hostId) !== token) return
@@ -101,30 +101,48 @@ export function useAutomationDirectory() {
     } catch (error) {
       const denied = error instanceof Error && 'code' in error && (error.code === 'CONTROL_PERMISSION_DENIED' || error.code === 'RUNTIME_OWNER_MISMATCH')
       if (denied && requests.current.get(hostId) === token) {
+        token.refresh = false
         depth.current.delete(hostId)
         verified.current.delete(hostId)
       }
       // A newly authenticated page at this address is not the previously selected receiver.
       patch({ issue: presentError(error), loading: false,
         ...(denied ? { page: undefined, connectionKey: String(++generation.current) } : {}) })
+    } finally {
+      if (requests.current.get(hostId) === token) {
+        requests.current.delete(hostId)
+        if (token.refresh) void fetch(hostId)
+      }
     }
   }, [])
   const refresh = useCallback(() => {
     for (const [hostId, connection] of connections.current) if (connection.connected) void fetch(hostId)
   }, [fetch])
 
-  useLayoutEffect(() => observeScheduleChanges(() => { void fetch('local') }), [fetch])
+  const refreshHost = useCallback((hostId: string) => {
+    const request = requests.current.get(hostId)
+    if (request?.appending) request.refresh = true
+    else void fetch(hostId)
+  }, [fetch])
+  useLayoutEffect(() => observeScheduleChanges(() => refreshHost('local')), [refreshHost])
 
   useLayoutEffect(() => {
-    changed.add(refresh)
+    const update: BatchChange = (receipts, owner) => {
+      setReceipts(receipts)
+      if (!owner) return
+      const { hostId, runtimeId } = owner
+      if (hostId === 'local' || runtimeId && runtimeId === (connectedRoute(hostId)?.runtimeId ?? verified.current.get(hostId)))
+        refreshHost(hostId)
+    }
+    changed.add(update)
     return () => {
-      changed.delete(refresh)
+      changed.delete(update)
       requests.current.clear()
       depth.current.clear()
       verified.current.clear()
       connections.current.clear()
     }
-  }, [refresh])
+  }, [refreshHost])
 
   // Invalidate only the original route that changed. A rename does not
   // invalidate a page, its outstanding request or its continuation depth.
@@ -169,5 +187,5 @@ export function useAutomationDirectory() {
     const host = hosts.find(host => host.hostId === id)
     if (host?.page?.nextCursor && !host.loading) void fetch(id, host.page)
   }
-  return { hosts, refresh, refreshHost: fetch, more, historyIssue, batch: { ...batches.controller, receipts } }
+  return { hosts, refresh, refreshHost, more, historyIssue, batch: { ...batches.controller, receipts } }
 }

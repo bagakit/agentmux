@@ -17,6 +17,7 @@ type Group = { hostId: string; runtimeId?: string; request?: BatchApply; selecte
 type Saved = { id: string; action: AutomationBatchAction; groups: Group[]; settled?: true }
 type Journal = { load(): Promise<Saved[]>; save(entries: Saved[], mode: 'checkpoint' | 'stage'): Promise<void> }
 type Item = AutomationReceipt['items'][number]
+export type BatchChange = (receipts: AutomationReceipt[], owner?: Pick<Group, 'hostId' | 'runtimeId'>) => void
 const routeArgs = (route?: AutomationConnection): [] | [AutomationConnection] => route ? [route] : []
 const undispatched = (reason: string) => Object.assign(new Error(reason), { undispatched: true })
 
@@ -96,7 +97,7 @@ function recovered(row: Selection): Row {
 }
 
 /** One coordinator per window. The Host alone admits mutations and owns their outcomes. */
-export function createAutomationBatches(call: Call, journal: Journal, changed: () => void, routing?: Routing) {
+export function createAutomationBatches(call: Call, journal: Journal, changed: BatchChange, routing?: Routing) {
   // Keep full connection settings in memory only. Receipts survive reconnection
   // using the authenticated Runtime, not a mutable Host alias.
   function route(group: Group, selected?: readonly Pick<Row, 'ref'>[]): AutomationConnection | false | undefined {
@@ -219,11 +220,25 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
   }
 
   async function readOrApply(batch: Saved, initial: AutomationReceipt, apply: boolean): Promise<AutomationReceipt> {
-    const updates = new Map<string, Omit<Item, 'row'>>()
+    const unresolved = new Set(initial.items.filter(item => item.status === 'unknown' || item.status === 'pending')
+      .map(item => item.row.ref.hostId))
+    function publish(updates: ReadonlyMap<string, Omit<Item, 'row'>>, group?: Group) {
+      const previous = history.get(batch.id) ?? initial
+      let confirmed = false
+      const items = previous.items.map(item => {
+        if (group && item.status !== 'unknown' && item.status !== 'pending') return item
+        const update = updates.get(automationRuleKey(item.row.ref))
+        if (!update) return item
+        if (update.status === 'confirmed') confirmed = true
+        return { ...item, ...update }
+      })
+      history.set(batch.id, { ...previous, items })
+      changed([...history.values()].reverse(), confirmed ? group : undefined)
+    }
     const unsent = new Map<string, string>()
     const pending = batch.groups.map(async group => {
       const { hostId, request, selected } = group
-      if (!request) return
+      if (!request || !unresolved.has(hostId)) return
       let receipt: BatchReceipt | null = null
       let issue: string | undefined
       const source = route(group, apply ? selected : undefined)
@@ -247,10 +262,12 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
           : code === 'CONTROL_PROTOCOL_ERROR' ? step + ' returned a mismatched receipt.'
           : step + ' unavailable. Check the original request when the Host reconnects.'
       }
+      const updates = new Map<string, Omit<Item, 'row'>>()
+      const answers = new Map(receipt?.items.map(answer => [answer.itemId, answer]))
       for (const item of selected) {
         if (item.excluded) continue
-        const answer = !issue && receipt?.items.find(a => a.itemId === item.itemId && a.operationId === item.operationId)
-        if (!answer) {
+        const answer = answers.get(item.itemId)
+        if (issue || !answer || answer.operationId !== item.operationId) {
           updates.set(automationRuleKey(item.ref), { status: 'unknown',
             reason: issue ?? 'No matching operation in this receipt.' })
           continue
@@ -261,6 +278,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
           reason: receiptReason(answer)
         })
       }
+      publish(updates, group)
     })
     // The route can change while the original keys are being saved. Checkpoint
     // only these proven non-submissions, independently of other Hosts' replies.
@@ -269,21 +287,19 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
         for (const id of unsent.values()) unsaved.add(id)
       })
       await serial
+      const updates = new Map<string, Omit<Item, 'row'>>()
       for (const [key, id] of unsent) updates.set(key, { status: 'skipped', reason: exclusionReason(id, 'host-changed') })
+      publish(updates)
     }
+    if (!unresolved.size) publish(new Map())
     await Promise.all(pending)
-    const result = { ...initial, items: initial.items.map(item => {
-      const update = updates.get(automationRuleKey(item.row.ref))
-      return update && (item.status === 'unknown' || item.status === 'pending') ? { ...item, ...update } : item
-    }) }
-    history.set(batch.id, result)
+    const result = history.get(batch.id) ?? initial
     if (!batch.settled && result.items.every(item => item.status !== 'pending' && item.status !== 'unknown')) {
       // Coalesce this hint with ordinary document writes. A slow disk cannot
       // delay a Host receipt, and a lost hint only retains history longer.
       batch.settled = true
       serial = serial.then(async () => journal.save(await load(), 'stage')).catch(() => { delete batch.settled })
     }
-    changed()
     return result
   }
 
