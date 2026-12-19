@@ -134,16 +134,24 @@ it.each(['reader-closed', 'revoked', 'cold'])('rechecks an admitted Hosted input
   }
 })
 
-it.each(['direct', 'before-admission', 'after-admission'] as const)('keeps the scheduled recovery when a different request loses authority at %s', async stage => {
-  const sample = await authorizedRecovery('positional-argv', 2)
+it.each(['direct', 'before-admission', 'after-admission', 'during-recheck', 'during-last-recheck'] as const)(
+  'keeps the scheduled recovery when a different request loses authority at %s', async stage => {
+  const overlapping = stage === 'during-recheck' || stage === 'during-last-recheck'
+  const sample = await authorizedRecovery('positional-argv', stage === 'during-last-recheck' ? 1 : 2)
   const other = stage === 'direct' ? undefined : await sample.reader()
   const { agentSessionId, operationId } = sample.intent
   const supervisor = sample.inner.recovery.continuitySupervisor
   const timer: { at(id: string, operation: string, deadline: number, execute: () => void): void } = supervisor
   const schedule = timer.at.bind(timer)
-  const due = barrier<() => void>()
-  vi.spyOn(timer, 'at').mockImplementationOnce((id, operation, deadline, execute) =>
+  let due = barrier<() => void>()
+  vi.spyOn(timer, 'at').mockImplementation((id, operation, deadline, execute) =>
     schedule(id, operation, deadline, () => due.resolve(execute)))
+  const runRecheck = async () => {
+    const execute = await due.promise
+    due = barrier<() => void>()
+    execute()
+    await supervisor.serialize(agentSessionId, async () => {})
+  }
   vi.spyOn(sample.inner.kernel, 'status').mockRejectedValueOnce(new AgentMuxError('First status unavailable', 'CONTROL_UNAVAILABLE'))
   await expect(sample.local()).resolves.toMatchObject({ value: { kind: 'pending', reason: 'runtime-unverified' } })
   const waiting = await sample.read()
@@ -155,11 +163,12 @@ it.each(['direct', 'before-admission', 'after-admission'] as const)('keeps the s
   } else {
     const verify = sample.assertCurrent.getMockImplementation()!
     let checks = 0
-    if (stage === 'after-admission') {
+    if (stage === 'after-admission' || overlapping) {
       const store: AgentMuxAgentSessionStore = other.store
       const prepare = store.prepareResume.bind(store)
       vi.spyOn(store, 'prepareResume').mockImplementationOnce(async (...args) => {
         const saved = await prepare(...args)
+        if (overlapping) await runRecheck()
         await sample.revoke()
         return saved
       })
@@ -177,13 +186,22 @@ it.each(['direct', 'before-admission', 'after-admission'] as const)('keeps the s
   expect(revoked).toMatchObject({ kind: 'pending', reason: 'input-before-start', errorCode: 'CONTROL_PERMISSION_DENIED',
     launchInput: { state: 'prepared', input: { prompt: direct.prompt } } })
   expect(sample.start).not.toHaveBeenCalled()
-  expect(held?.continuity).toEqual(waiting)
-  const recheck = await due.promise
-  recheck()
-  await supervisor.serialize(agentSessionId, async () => {})
+  if (overlapping) {
+    expect(held?.continuityOperations?.[operationId]).toMatchObject({ operationId, kind: 'pending', reason: 'input-before-start',
+      errorCode: 'AGENT_SESSION_BUSY', rechecks: 1, launchInput: waiting?.launchInput })
+  } else expect(held?.continuity).toEqual(waiting)
+  if (stage === 'during-last-recheck') {
+    expect(held?.continuityOperations?.[operationId]?.nextActionAt).toBeUndefined()
+    expect(timer.at).toHaveBeenCalledTimes(1)
+    await expect(sample.local()).resolves.toMatchObject({ value: { kind: 'resumed' } })
+  } else {
+    expect(held?.continuity).toMatchObject({ operationId, nextActionAt: expect.any(Number) })
+    await runRecheck()
+  }
   const restored = await sample.client.readAgentSession(agentSessionId)
   expect(restored?.continuity, restored?.continuity?.reason).toMatchObject({ operationId, kind: 'resumed', newRun: restored?.run,
     launchInput: { state: 'launch-carried', input: { prompt: sample.intent.input.prompt, sourceDevice: sample.localSource } } })
+  expect(restored?.continuity?.errorCode).toBeUndefined()
   expect(restored?.continuityOperations?.[direct.operationId]).toEqual(revoked)
   sample.noReplacement()
 })
