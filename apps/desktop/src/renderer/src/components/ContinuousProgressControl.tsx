@@ -48,15 +48,16 @@ function recordedProgressRequest(request: ProgressRequest, result: AgentProgress
 
 function RetainedProgressRequest({ request, inspect }: {
   request: ProgressRequest
-  inspect(request: ProgressRequest): Promise<void>
+  inspect(request: ProgressRequest): Promise<boolean>
 }) {
   const [checking, setChecking] = useState(false)
   const [issue, setIssue] = useState<string>()
   async function check() {
     setChecking(true)
     setIssue(undefined)
-    try { await inspect(request) }
-    catch (failure) { setIssue(presentError(failure)) }
+    try {
+      if (!await inspect(request)) setIssue('The original operation is still unconfirmed. No action was repeated.')
+    } catch (failure) { setIssue(presentError(failure)) }
     finally { setChecking(false) }
   }
   return <div>
@@ -232,10 +233,15 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     : sources.includes('active') ? 'active' : sources.includes('paused') ? 'paused'
     : sources.includes('inactive') ? 'inactive' : 'not-configured'
   useEffect(() => { onStatusChange?.(combinedStatus) }, [onStatusChange, combinedStatus])
+  async function checkpointResult() {
+    try { await checkpointLauncherState() }
+    catch (failure) { if (current.current === target) setSaveNotice(presentError(failure)) }
+  }
   async function inspectRetainedRequest(request: ProgressRequest) {
     const result = await progressApi.list(request.input.target, request.input.operationId)
-    if (!recordedProgressRequest(request, result)) throw new Error('The original operation is still unconfirmed. No action was repeated.')
-    if (useLauncherState.getState().clearProgressRequest(draftKey, request)) await checkpointLauncherState()
+    if (!recordedProgressRequest(request, result)) return false
+    if (useLauncherState.getState().clearProgressRequest(draftKey, request)) await checkpointResult()
+    return true
   }
   async function performRequest(request: ProgressRequest, releasePreparation?: () => void) {
     const captured = target
@@ -273,18 +279,16 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       const settled = useLauncherState.getState().clearProgressRequest(draftKey, request, local ? result.loop : undefined)
       if (!settled) return
       if (settled === 'current' && !local && current.current === captured) setSaveNotice('The Host confirmed the original creation. Current control of this automation is unconfirmed.')
-      try { await checkpointLauncherState() }
-      catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
+      await checkpointResult()
       return settled === 'current' && local ? result.loop : undefined
     })
   }
   async function returnToEditing() {
     const request = useLauncherState.getState().drafts[draftKey]?.progressRequest
     if (busy || !request) return
-    const captured = target
     useLauncherState.getState().retainProgressRequest(draftKey, request.input.operationId)
-    try { await checkpointLauncherState(); if (current.current === captured) setSaveNotice(request.dispatch === 'prepared' ? 'The original request was not dispatched and is kept below. Edit, then explicitly save a new request.' : 'The original request remains unconfirmed and is kept below. Edit, then explicitly save a new independent request.') }
-    catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
+    setSaveNotice('Saving again starts a new independent request.')
+    await checkpointResult()
   }
   async function checkOriginalRequest(returnToLoop = false) {
     const request = useLauncherState.getState().drafts[draftKey]?.progressRequest
@@ -317,11 +321,9 @@ export function ContinuousProgressControl({ session, original, targetName, selec
         return
       } else if (currentLoop) {
         useLauncherState.getState().retainProgressRequest(draftKey, request.input.operationId)
-        setSaveNotice('The original loop is shown. The previous action remains unconfirmed below; it was not repeated.')
+        setSaveNotice('The original loop is shown. No action was repeated.')
       } else setSaveNotice('The original operation remains unconfirmed. Missing records do not prove it was not applied. No action was repeated.')
-      await checkpointLauncherState().catch(failure => {
-        if (current.current === captured) setSaveNotice(presentError(failure))
-      })
+      await checkpointResult()
     } catch (failure) {
       if (current.current === captured && useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId === request.input.operationId) setSaveNotice(presentError(failure))
     } finally { setBusyOperation(active => active === request.input.operationId ? undefined : active) }
