@@ -139,6 +139,34 @@ it('reuses each declared Markdown cell across reading, rendering and callback ch
   expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(3)
 })
 
+it('reveals a match inside nested sections and restores the original fold without losing attachment text', async () => {
+  const read = createConversationReader(token=>token, part=>part.name ?? part.kind)
+  const title = (text:string, size:number) => ({kind:'text' as const,text,style:{role:'title' as const},disclosure:{size,expanded:false}})
+  const reading = read([title('Launch',4),title('Files',2),{kind:'text',text:'请看'},
+    {kind:'file',resourceId:'doc',name:'报告.pdf'},{kind:'image',resourceId:'photo'},
+    title('Other',1),{kind:'text',text:'Unrelated'}])
+  const display = (term:string) => render(<ConversationParts reading={reading} term={term}
+    openLink={vi.fn()} renderResource={(part,label)=><span data-resource={part.resourceId}>{label}</span>} />)
+  const states = () => Array.from(container.querySelectorAll('details'), panel => panel.open)
+  await display('')
+  expect(states()).toEqual([false,false,false])
+  expect(reading.text).toContain('请看报告.pdf[image]')
+  await display('看报告')
+  expect(states()).toEqual([true,true,false])
+  expect([...container.querySelectorAll('mark')].map(mark=>mark.textContent).join('')).toBe('看报告')
+  await display('[image]')
+  expect(states()).toEqual([true,false,false])
+  expect(container.querySelector('[data-resource="photo"] mark')?.textContent).toBe('[image]')
+  await display('')
+  expect(states()).toEqual([false,false,false])
+  await act(async () => container.querySelector('summary')!.click())
+  expect(states()).toEqual([true,false,false])
+  await display('Unrelated')
+  expect(states()).toEqual([true,false,true])
+  await display('')
+  expect(states()).toEqual([true,false,false])
+})
+
 it('scans each complete address once per projection and reuses the same Markdown during search', async () => {
   const address = vi.fn((token: string) => token)
   const read = createConversationReader(address, part => part.kind)

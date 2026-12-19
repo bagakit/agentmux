@@ -11,6 +11,7 @@ import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-ser
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { ContextMux } from '../src/context/amux/index.js'
 import { around, query } from '../src/context/human/query.js'
+import { historyPage } from '../src/context/human/signals.js'
 import { sourceKey } from '../src/context/human/sources.js'
 import { ContextStore } from '../src/context/store.js'
 
@@ -263,6 +264,32 @@ function observedArchive(observe:(source:string,sequence:number) => void) {
   const insert = db.prepare('INSERT INTO main.personal_signals(seq,source,native,data) VALUES(?,?,?,?)')
   return { db,insert,info:(source:ContextSource) => store.sources.info(source) }
 }
+
+test('resolves a local reply from the original source without decoding the intervening archive', () => {
+  const reads = new Set<number>()
+  const {db,insert} = observedArchive((_source,sequence) => reads.add(sequence))
+  const key = sourceKey(one)
+  insert.run(1,key,'root',JSON.stringify(message('root')))
+  insert.run(2,sourceKey(other),'photo',JSON.stringify(message('photo',{text:'wrong source'})))
+  insert.run(3,key,'reply',JSON.stringify(message('reply',{parentId:'photo',threadId:'root'})))
+  const request = {source:one,order:'sent',recent:true,bodies:true,rich:'styled',referencesOf:3} as const
+  function read() {
+    reads.clear()
+    return historyPage(db,key,undefined,10,undefined,request).events.map(record=>record.sequence)
+  }
+  expect(read()).toEqual([3,1])
+  expect([...reads].sort()).toEqual([1,3])
+  db.prepare(`INSERT INTO main.signals(seq,source,native,data) VALUES(?,?,?,?)`)
+    .run(4,key,'photo',JSON.stringify(message('photo',{kind:'image',resources:['img']})))
+  db.prepare(`WITH RECURSIVE seq(position) AS (VALUES(5) UNION ALL SELECT position+1 FROM seq WHERE position<3005)
+    INSERT INTO main.personal_signals(seq,source,native,data)
+    SELECT position,?,position,json_set(?,'$.id',CAST(position AS TEXT)) FROM seq`).run(key,JSON.stringify(message('other')))
+  expect(read()).toEqual([4,3,1])
+  expect([...reads].sort()).toEqual([1,3,4])
+  db.exec(`UPDATE main.personal_signals SET data=json_set(data,'$.threadId','different') WHERE seq=1`)
+  expect(read()).toEqual([4,3])
+  expect(() => historyPage(db,sourceKey(other),undefined,10,undefined,request)).toThrow()
+})
 
 test('copy checks fetch only the selected earlier native candidate as unrelated history grows', () => {
   const reads:number[] = []
