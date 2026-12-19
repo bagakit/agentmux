@@ -97,7 +97,8 @@ function SessionObservation({ scope, active, revision, open, metricName, ...view
   }))
   const { hostId, agentSessionId, runId, providerId, nativeSessionId, state, turnId } = agent ?? {}
   const [offline, setOffline] = useState<string>()
-  const key = JSON.stringify([hostId, agentSessionId, runId, providerId, nativeSessionId, turnId, state, revision])
+  const sourceKey = JSON.stringify([hostId, agentSessionId, runId, providerId, nativeSessionId])
+  const key = JSON.stringify([sourceKey, turnId, state, revision])
   const [reading, setReading] = useState<{ key: string; usage?: AgentModelUsage; receivedAt?: number; detail?: string; expired?: boolean }>()
   useEffect(() => {
     if (!active) { setReading(undefined); return }
@@ -172,7 +173,7 @@ function SessionObservation({ scope, active, revision, open, metricName, ...view
   const metric = metricName === 'fleet' ? fleet : metricName === 'decode' ? decoding : sessionMetric
   return <Observation {...view} metric={metric}>
         <p className="performance-note">{agent ? [scope.kind === 'session' ? 'Pinned' : 'Focused', agent.label, agent.providerLabel, agent.hostId].join(' · ') : detail}</p>
-        {metricName === 'fleet' && <FleetOutput sample={sample} metric={fleet} />}
+        {metricName === 'fleet' && <FleetOutput key={sourceKey} sample={sample} metric={fleet} />}
         {turn && <section className="usage-speed" aria-label="Active output estimate">
           <div className="usage-speed__head"><span>{turn.ended ? 'Measured average' : paused ? 'Waiting' : 'Recent speed'}</span>
             <strong>{measured.value ?? '—'}</strong></div>
@@ -186,6 +187,6 @@ function SessionObservation({ scope, active, revision, open, metricName, ...view
         <ToolkitStatusMetricDetails metrics={[{ ...decoding, id: 'decode' }, wall]} />
         {decode && <p className="performance-note">Decode estimates the first response of the last completed turn. Transport and batching can affect it.</p>}
         {completed && <p className="performance-note">Turn time includes tools, approvals and network waits.</p>}
-        {agent && metricName !== 'fleet' && <FleetOutput sample={sample} metric={fleet} />}
+        {agent && metricName !== 'fleet' && <FleetOutput key={sourceKey} sample={sample} metric={fleet} />}
   </Observation>
 }

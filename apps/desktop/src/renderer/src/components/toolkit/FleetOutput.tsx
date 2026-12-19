@@ -43,17 +43,17 @@ function PeakDial({ latest, peak }: { latest: number; peak: number }) {
   </div>
 }
 
-export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot | undefined; metric: ToolkitStatusMetric }) {
-  if (!sample?.sources) return <section className="fleet-output" aria-label="Fleet throughput">
-    <p className="performance-note">{metric.detail}</p>
-  </section>
-  return <FleetWindow current={sample} />
-}
-
-function FleetWindow({ current }: { current: MachineOutputSnapshot }) {
+export function FleetOutput({ sample: current, metric }: { sample?: MachineOutputSnapshot | undefined; metric: ToolkitStatusMetric }) {
   // Every read anchors new buckets to its own clock. Keep one original window
   // while inspecting it, without changing the observation or the status bar.
   const [inspection, setInspection] = useState<{ point: TrendSelection; window: MachineOutputSnapshot } | null>(null)
+  // A pending read temporarily hides the graph. A confirmed empty source set ends inspection.
+  if (!current?.sources) {
+    if (current && inspection) setInspection(null)
+    return <section className="fleet-output" aria-label="Fleet throughput">
+      <p className="performance-note">{metric.detail}</p>
+    </section>
+  }
   const pinned = inspection && inspection.point.at > current.observedAt - current.windowMs
   const sample = pinned ? inspection.window : current
   const { input, cache, decode, reports, samples, partial } = sample
