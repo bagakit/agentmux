@@ -293,6 +293,42 @@ it('a source Host clock ahead does not invalidate the exact unavailable receipt 
   await facts({ scenario: 'source-clock-domain', sourceTime, decision, binding: bound.binding, reference: bound.reference })
 })
 
+it.each(['creation', 'rollover'] as const)('continues only the original first Thread question after a route gap during %s', async mode => {
+  const sample = mode === 'creation' ? await createMoteConversationStartFixture({ providerId: 'claude' }) : await fixture('keep-current', false)
+  if (mode === 'creation') closes.push(sample.close)
+  const { h, rpc, target } = sample
+  const thread = { operationId: 'first-original-question', prompt: 'Retain only this first question' }
+  const submit = h.client.submitAgentPrompt.bind(h.client)
+  let interrupted = false
+  const intake = vi.spyOn(h.client, 'submitAgentPrompt').mockImplementation(async (input, context) => {
+    if (input.operationId === thread.operationId && !interrupted) {
+      interrupted = true
+      throw new AgentMuxError('Original intake disconnected after route claim', 'CONTROL_UNAVAILABLE')
+    }
+    return submit(input, context)
+  })
+  const started = h.started.length
+  const initial = await rpc.call('space.mote.dialogue.input.submit', { target, thread })
+  expect(initial.setup?.binding, initial.setup?.issue ?? '').toBe('confirmed')
+  expect(interrupted).toBe(true)
+  const effects = intake.mock.calls.length
+  const inspect = () => rpc.call('space.mote.dialogue.input.inspect', { target, operationId: thread.operationId, thread: true })
+  const held = await inspect()
+  expect(held).toMatchObject({ retryRecovery: true, record: null, input: null,
+    setup: { operationId: initial.setup!.operationId, binding: 'confirmed', reference: initial.setup!.reference } })
+  expect(held.route!.reference).toEqual(initial.setup!.reference)
+  expect((await rpc.call('space.mote.dialogue.input.submit', { target, thread })).input).toBeNull()
+  expect(intake).toHaveBeenCalledTimes(effects)
+  const retry = { target, thread, retryRecovery: true as const }
+  const accepted = await rpc.call('space.mote.dialogue.input.submit', retry)
+  expect(accepted.route).toEqual(held.route)
+  expect(accepted.input).toMatchObject({ key: held.route!.key, persistence: 'confirmed' })
+  expect((await rpc.call('space.mote.dialogue.input.submit', retry)).input?.ref).toEqual(accepted.input!.ref)
+  await vi.waitFor(async () => expect((await inspect()).record?.admission?.intent?.message?.userContent).toBe(thread.prompt), { timeout: 10000 })
+  expect(h.started).toHaveLength(started + 1)
+  expect(intake).toHaveBeenCalledTimes(effects + 1)
+})
+
 it('submits an ordinary Thread question through the public CLI and converges concurrent questions on one successor', async () => {
   const f = await fixture('keep-current', false)
   const starts = f.h.started.length
