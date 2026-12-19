@@ -1,3 +1,6 @@
+import { ComposerFollowUps, composerFollowUpReading, followUpInsertion, type ComposerFollowUpSource } from '@agentmux/client-ui/components/ComposerFollowUps'
+import { mobileFollowUpTarget } from './mobile-follow-ups'
+import './composer-options.css'
 import { useMobileCommands } from './use-mobile-commands'
 import { chineseConversationToolLabels } from '@agentmux/client-ui/platform'
 import { useMobileAgentReferences } from './use-mobile-agent-references'
@@ -38,6 +41,7 @@ import type { MobileConnection } from './use-hosted-conversation'
 import { useMobileReadingGesture } from './use-mobile-reading-gesture'
 import { useMobileConversationReading } from './use-mobile-conversation-reading'
 import { MobileMessageTools, MobilePosturePicker } from './MobileMessageTools'
+import { MobileModelPicker } from './MobileModelPicker'
 import { MobileSkillsPicker } from './MobileSkillsPicker'
 import { MobileMailbox } from './MobileMailbox'
 import { MobileAttachments, type MobileAttachmentControls } from './MobileAttachments'
@@ -284,7 +288,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     try {
       if (client?.sessionObservation?.().state === 'unconfirmed') return {}
       const provider = session?.providerId ? client?.catalog?.().find(entry => entry.id === session.providerId) : undefined
-      return { route: provider?.capabilities.asyncQuestionReply, postureControl: provider?.postureControl, commands: provider?.composer?.commands }
+      return { followUps: provider?.capabilities.followUpPrompts, route: provider?.capabilities.asyncQuestionReply, postureControl: provider?.postureControl, commands: provider?.composer?.commands }
     } catch (error) { return { route: undefined, postureControl: undefined, commands: undefined, issue: errorMessage(error) } }
   })()
   const questionCapability = { route: providerCapabilities.route, issue: providerCapabilities.issue }
@@ -445,6 +449,35 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     if (page.agentSessionId !== agentSessionId || page.hostId !== 'local') throw new Error('历史返回了另一个 Agent 的记录，没有采用。')
     return page
   }, [client, agentSessionId])
+  const composerSurface = useRef<HTMLDivElement>(null)
+  const target = visible && available && conversationStatus.metadata.state === 'active' && conversationStatus.session &&
+    !moteMainIssue && !preparing && attempt?.phase !== 'sending' && providerCapabilities.followUps === 'assistant-reply'
+    ? mobileFollowUpTarget(conversationStatus.session, reading.activity) : undefined
+  const followUpScope = target && JSON.stringify([historyScope, textDraftKey, composer?.ownerKey, target,
+    session?.nativeBinding, session?.semanticStatus?.currentActivityRevision, target.turnId ? null : session?.semanticStatus?.observedAt])
+  const activeFollowUp = useRef(followUpScope)
+  activeFollowUp.current = followUpScope
+  const followUps: ComposerFollowUpSource | undefined = target && followUpScope && client ? {
+    scope: followUpScope,
+    ...composerFollowUpReading(target, {
+      reference: target, readHistory: readInputHistory, conversation: { reference: { hostId: target.hostId, agentSessionId: target.agentSessionId }, port: client },
+      onFailure: error => {
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+        console.warn('Mobile follow-up read unavailable', { hostId: session?.hostId, agentSessionId, runId,
+          code: typeof code === 'string' && /^[A-Z_]{1,80}$/.test(code) ? code : 'READ_UNCONFIRMED' })
+      }
+    }),
+    async insert(text, isCurrent) {
+      const editor = insertion.current
+      if (!editor) { setCopyNotice('编辑器还没准备好，未写入追问。'); return }
+      try {
+        await editor.insert(() => originalEditorTarget() && isCurrent() && activeFollowUp.current === followUpScope &&
+          insertion.current === editor && current.current.client === client && current.current.agentSessionId === target.agentSessionId &&
+          current.current.runId === target.runId ? followUpInsertion(drafts.current.get(textDraftKey) ?? '', text) : null,
+        { append: true, focus: false })
+      } catch (error) { if (originalEditorTarget() && activeFollowUp.current === followUpScope) setCopyNotice(errorMessage(error)) }
+    }
+  } : undefined
   async function readHistoryMessage(message: AgentSessionUserMessage, signal: AbortSignal) {
     const original = { scope: historyScope, client, agentSessionId, visible }
     const unchanged = () => mounted.current && currentHistory.current.scope === original.scope &&
@@ -809,10 +842,12 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       {retainedResponses.map(([key, attempt]) => responseStatus(key, attempt))}
       {unidentifiedResponses.map(([key, attempt]) => <MobileNotice identity={[key,attempt.original?.input.operationId,attempt.phase,attempt.message]} key={key} role="status">{attempt.message}</MobileNotice>)}
       <div className="mobile-conversation__composer">
-        <MobileComposerSource sourceKey={composerSource} insertionRef={insertion}
+        <MobileComposerSource sourceKey={composerSource} insertionRef={insertion} surfaceRef={composerSurface}
           onFocusCapture={event => { if ((event.target as HTMLElement).isContentEditable) setComposerFocused(true) }}
           onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerFocused(false) }}
-          aboveInput={<MobileAttachments owner={attachmentOwner} client={client} session={session ?? null} agentSessionId={agentSessionId}
+          aboveInput={currentDraft => <>
+            {followUps && <ComposerFollowUps key={followUps.scope} source={followUps} draft={currentDraft} surface={composerSurface} language="zh" />}
+            <MobileAttachments owner={attachmentOwner} client={client} session={session ?? null} agentSessionId={agentSessionId}
           connected={connection.state === 'connected' && !reading.disconnected} controls={attachmentControls}
           onPendingContentChange={setHasPendingAttachments}
           promptOperationId={attempt?.operationId ?? null} confirmedPrompt={confirmedAttachmentPrompt}
@@ -839,7 +874,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
               }
               return appendNamedFileReference('', path, original.identity.name)
             }, { separate: 'attachment' })
-          }} />}
+          }} /></>}
           active={visible} onCompletionQuery={onCompletionQuery}
           commands={commandSuggestions} promptKeywords={mobileCommands.promptKeywords} references={agentReferences.references}
           {...(agentReferences.issue ? { completionFeedback: agentReferences.issue } : {})}
@@ -850,6 +885,12 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             commandsIssue={mobileCommands.issue} retryCommands={mobileCommands.retry}
             skills={<MobileSkillsPicker client={client} session={session} agentSessionId={agentSessionId} scope={JSON.stringify([historyScope, session?.providerId, session?.workspacePath, session?.run.runId])}
               connected={connection.state === 'connected' && !reading.disconnected} visible={visible} onSelect={item => { void insertSuggestion(item) }} />} />}
+          {...(!draftScope && !moteSource && !moteTarget && moteDirectAgent === undefined && client?.forwardRpc && runtimeId &&
+            visible && available && session && session.agentSessionId === agentSessionId && conversationStatus.metadata.state === 'active' ? {
+            configurationTool: <MobileModelPicker key={JSON.stringify([historyScope, runtimeId, runId, session.providerId, session.nativeHandle?.sessionId])}
+              client={client} session={session} runtimeId={runtimeId}
+              writable={reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted'} />
+          } : {})}
           {...(postureControl && session && available && reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted' ? { postureTool:
             <MobilePosturePicker key={JSON.stringify([historyScope, runId, postureControl.id])}
               control={postureControl} disabled={!available} onSet={modeId => { void changePosture(postureChoice(session.providerId, postureControl, modeId)) }} />

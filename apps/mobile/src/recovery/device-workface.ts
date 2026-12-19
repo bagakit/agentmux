@@ -26,6 +26,7 @@ import { knowledgeDraftIdentity, mobileKnowledgeDraftKey, parseMobileKnowledgeDr
 import { moteFileDraftKey, parseMoteFileDraft, parseMoteFileDrafts, parseMoteFileDraftConflicts,
   MoteFileDraftInvalidError, MoteFileDraftCapacityError, type MoteFileDraft, type MoteFileDraftCommit } from './mote-file-drafts'
 import { organizationDraftScopeKey, parseTopicOrganizationDraft, parseTopicOrganizationDrafts, type MobileTopicOrganizationDraft } from './topic-organization-drafts'
+import { parseMobileModelIntent, type MobileModelIntent } from './model-intents'
 import { mobilePostureIntentKey, parseMobilePostureIntent, type MobilePostureIntent } from './posture-intents'
 
 export { DEVICE_WORKFACE_KEY } from './device-storage-lock'
@@ -90,7 +91,7 @@ function sameGoalOperation(a: MobileGoalOperation, b: MobileGoalOperation): bool
 export type DeviceWorkface = Navigation & { version: 1;
   agentCreates?: MobileAgentCreateIntent[]; agentResumes?: MobileAgentResumeIntent[]; recordId?: string; host: DeviceWorkfaceHost | null; conversation: DraftRecord; presentation?: MobilePresentationRoute; goalWork?: GoalWorkface; goalIntents?: GoalIntent[]; fileUploads?: MobileFileUpload[]; goalDrafts?: MobileGoalDraft[]; goalDraftConflicts?: MobileGoalDraft[]; knowledgeDrafts?: MobileKnowledgeDraft[]; knowledgeDraftConflicts?: MobileKnowledgeDraft[];
   moteFileDrafts?: MoteFileDraft[]; moteFileDraftConflicts?: MoteFileDraft[]; moteQuickDrafts?: MoteQuickDraft[]; moteQuickDraftConflicts?: MoteQuickDraft[]; goalOperationRecords?: MobileGoalOperationRecord[];
-  topicOrganizationDrafts?: MobileTopicOrganizationDraft[]; postureIntents?: MobilePostureIntent[] }
+  topicOrganizationDrafts?: MobileTopicOrganizationDraft[]; postureIntents?: MobilePostureIntent[]; modelIntents?: MobileModelIntent[] }
 type DeviceWorkfaceHost = { origin: string; hostId: string; runtimeId?: string; deviceKeyFingerprint?: string }
 function matchesGoalSource({ host, hostUrl }: DeviceWorkface, scope: MobileGoalDraftScope): boolean {
   return (host?.hostId ?? null) === scope.deviceHostId && (host?.origin || hostUrl || globalThis.location?.origin) === scope.origin &&
@@ -314,7 +315,19 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
   if (value && typeof value === 'object' && Object.hasOwn(value, 'agentResumes')) keys.push('agentResumes')
   if (value && typeof value === 'object' && Object.hasOwn(value, 'agentCreates')) keys.push('agentCreates')
   if (value && typeof value === 'object' && Object.hasOwn(value, 'postureIntents')) keys.push('postureIntents')
+  if (value && typeof value === 'object' && Object.hasOwn(value, 'modelIntents')) keys.push('modelIntents')
   const v = record(value, keys)
+  if (v.modelIntents !== undefined) {
+    if (!Array.isArray(v.modelIntents) || v.modelIntents.length > MAX_ENTRIES) throw invalid()
+    const targets = new Set<string>(), operations = new Set<string>()
+    for (const raw of v.modelIntents) {
+      const { runtimeId, request } = parseMobileModelIntent(raw)
+      const key = JSON.stringify([runtimeId, request.target.agentSessionId])
+      if (targets.has(key) || operations.has(request.operationId)) throw invalid()
+      targets.add(key)
+      operations.add(request.operationId)
+    }
+  }
   if (v.postureIntents !== undefined) {
     if (!Array.isArray(v.postureIntents)) throw invalid()
     const requests = new Set<string>()
@@ -579,6 +592,17 @@ export class DeviceWorkfaceStore {
   snapshot(): { record: DeviceWorkface; issue: string | null } {
     this.refresh(); return { record: structuredClone(this.recoverUnconfirmed(this.value)), issue: this.issue }
   }
+  /** A prefetch hint only. The original navigation is still read at mount. */
+  hasConversationWorkface(): boolean {
+    this.refresh()
+    return Boolean(this.value.selectedSessionId || this.value.presentation?.identity?.mote)
+  }
+  snapshotAgentCreates(runtimeId: string | undefined): { deviceHostId: string | null; intents: MobileAgentCreateIntent[] } {
+    this.refresh()
+    const deviceHostId = this.value.host?.hostId ?? null
+    const intents = (this.value.agentCreates ?? []).filter(item => item.runtimeId === runtimeId && item.deviceHostId === deviceHostId)
+    return { deviceHostId, intents: structuredClone(intents) }
+  }
   snapshotNavigation(): { workface: Navigation; presentation?: MobilePresentationRoute; issue: string | null } {
     this.refresh()
     return { workface: { selectedSessionId: this.value.selectedSessionId, hostUrl: this.value.hostUrl, panel: this.value.panel },
@@ -828,6 +852,23 @@ export class DeviceWorkfaceStore {
     // Cancelling this one wait must not let later writes overtake an earlier write.
     this.tail = previous.then(() => work.catch(() => {}))
     return work
+  }
+  /** One unresolved selection per original Host and Session, even after replacing the Run. */
+  modelIntent(runtimeId: string, sessionId: string): MobileModelIntent | undefined {
+    this.refresh()
+    const found = this.value.modelIntents?.find(item => item.runtimeId === runtimeId && item.request.target.agentSessionId === sessionId)
+    return found && parseMobileModelIntent(found)
+  }
+  retainModelIntent(intent: MobileModelIntent, expectedRecordId: string | null) {
+    const captured = parseMobileModelIntent(intent)
+    const find = (record: DeviceWorkface) => record.modelIntents?.find(item => item.runtimeId === captured.runtimeId &&
+      item.request.target.agentSessionId === captured.request.target.agentSessionId)
+    return this.update(record => find(record) ? record : { ...record, modelIntents: [...record.modelIntents ?? [], captured] }, expectedRecordId,
+      record => ({ intent: find(record)!, recordId: record.recordId ?? null }), undefined, false)
+  }
+  forgetModelIntent(operationId: string, expectedRecordId: string | null): Promise<void> {
+    return this.update(record => ({ ...record,
+      modelIntents: record.modelIntents?.filter(item => item.request.operationId !== operationId) ?? [] }), expectedRecordId, undefined, undefined, false)
   }
   retainPostureIntent(intent: MobilePostureIntent, expectedRecordId: string | null) {
     const captured = parseMobilePostureIntent(intent), key = mobilePostureIntentKey(captured)
