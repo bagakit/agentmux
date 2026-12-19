@@ -14,10 +14,14 @@
   background: radial-gradient(ellipse at 6% 12%,color-mix(in srgb,var(--green) 9%,transparent),transparent 47%),
     radial-gradient(ellipse at 100% 45%,color-mix(in srgb,var(--blue) 6%,transparent),transparent 52%),var(--surface-2);
 }
+.performance-title > .brand-icon { flex: none; border-radius: 23%; }
 .fleet-output__scope { max-width: 55%; color: var(--text-2); font-size: var(--fs-meta); text-align: end; overflow-wrap: anywhere; }
 .fleet-output { container-type: inline-size; border-block: 1px solid var(--line); padding-block: var(--sp-5); font-variant-numeric: tabular-nums; }
 .fleet-output__headline { display: flex; gap: var(--sp-5); align-items: center; margin-bottom: var(--sp-5); }
-.fleet-output__dial { position: relative; width: 78px; flex: none; color: var(--green); }
+.fleet-output__dial {
+  position: relative; width: 84px; flex: none; color: var(--green);
+  background: radial-gradient(closest-side,var(--green-bg),transparent);
+}
 .fleet-output__dial svg { display: block; width: 100%; }
 .fleet-output__dial span { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; padding-top: var(--sp-4); color: var(--green-text); font-size: var(--fs-title); font-weight: 650; }
 .fleet-output__dial small { font-size: var(--fs-micro); color: var(--text-2); font-weight: 450; }
@@ -36,12 +40,18 @@
 .fleet-output__legend { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); font-size: var(--fs-meta); color: var(--text-2); }
 .fleet-output__legend span { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .fleet-output__legend span::before { content: ''; width: 14px; border-top: 2px solid var(--green); }
-.fleet-output__legend span:nth-child(2)::before { height: 8px; border: 0; background: repeating-linear-gradient(to right,var(--blue) 0 3px,transparent 3px 5px); }
+.fleet-output__legend .fleet-output__input::before { height: 8px; border: 0; background: repeating-linear-gradient(to right,var(--blue) 0 3px,transparent 3px 5px); }
+.fleet-output__legend .fleet-output__reports::before { height: 6px; border: 0; border-radius: 2px; background: linear-gradient(90deg,color-mix(in srgb,var(--purple) 25%,transparent),var(--purple)); }
+.performance-trend__reports { fill: var(--purple); }
 .fleet-output__legend small { margin-inline-start: auto; font-size: inherit; }
 .fleet-output .performance-trend-reader { display: grid; grid-template-columns: minmax(0,1fr) 4.6em; row-gap: var(--sp-3); }
-.fleet-output .performance-trend { display: block; height: auto; margin: 0; }
+.fleet-output .performance-trend {
+  display: block; height: auto; margin: 0;
+  background: radial-gradient(circle, var(--line-soft) .7px, transparent .9px) 0 0 / 8px 8px;
+}
 .performance-trend-scales { position: relative; font-size: var(--fs-micro); color: var(--green-text); }
-.performance-trend-scales span { position: absolute; inset-inline-end: 0; transform: translateY(-50%); line-height: 1; }
+.performance-trend-scales b { font-weight: 500; color: var(--purple); }
+.performance-trend-scales :is(span,b) { position: absolute; inset-inline-end: 0; transform: translateY(-50%); line-height: 1; }
 .fleet-output .performance-trend__series { filter: drop-shadow(0 1px 4px color-mix(in srgb,var(--green) 18%,transparent)); }
 .performance-trend__minutes { stroke: var(--line); vector-effect: non-scaling-stroke; }
 .fleet-output .performance-trend__grid { stroke: var(--line); stroke-dasharray: 2 4; }
@@ -87,7 +97,9 @@
   .usage-rates td:first-of-type { font-size: var(--fs-body); }
   .usage-rates tbody small { font-size: var(--fs-micro); }
   .fleet-output .performance-trend-reader { grid-template-columns: minmax(0,1fr) 4em; }
-  .fleet-output .performance-trend-detail { font-size: var(--fs-micro); }
+  .fleet-output .performance-trend-detail { font-size: var(--fs-micro); display: grid; grid-template-columns: minmax(0,1fr) auto; }
+  .fleet-output .performance-trend-detail > button { grid-column: 2; grid-row: 1 / 3; }
+  .fleet-output .performance-trend-detail > small { grid-column: 1; }
   .fleet-output__headline { gap: var(--sp-4); }
   .fleet-output__dial { width: 60px; }
   .fleet-output__dial span { font-size: var(--fs-body); }

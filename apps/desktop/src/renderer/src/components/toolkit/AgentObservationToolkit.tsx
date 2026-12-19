@@ -12,6 +12,7 @@ import { sessionPresentationById } from '../../lib/session-presentation'
 import { useWorkbenchDocumentVisibility } from '../../lib/workbench-window-registry'
 import { useAppStore } from '../../store'
 import { SettingsNavigation } from '../SettingsNavigation'
+import { BrandIcon } from '../BrandIcon'
 import { ToolkitPopover, type ToolkitPopoverSelection } from '../performance/PerformancePopover'
 import { ToolkitStatusMetricDetails, type ToolkitStatusMetric } from './ToolkitStatusMetrics'
 import { PerformanceTrend } from '../performance/PerformanceTrend'
@@ -28,7 +29,7 @@ function Observation({ metric, scopeLabel, children, showMetrics, setOpen, refre
   const settings = useContext(SettingsNavigation)
   return <ToolkitPopover {...selection} toolId={AGENT_OBSERVATION_TOOL_ID} name="Agent observation" icon={<AgentIcon size={14} aria-hidden="true" />} metrics={showMetrics ? [metric] : undefined} onVisibleChange={setOpen}>
     {close => <>
-      <header className="performance-header"><div className="performance-title"><AgentIcon size={15} /><h2>Agent observation</h2></div>
+      <header className="performance-header"><div className="performance-title"><BrandIcon size={26} /><h2>Agent observation</h2></div>
         {scopeLabel && <span className="fleet-output__scope">{scopeLabel}</span>}
         <button type="button" className="performance-icon-button" data-toolkit-close aria-label="Close Agent observation" onClick={close}><CloseIcon size={14} /></button></header>
       <div className="performance-body">

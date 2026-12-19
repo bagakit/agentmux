@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 
-type Point = { id: string; at: number; value: number | null; bar?: number; detail?: string }
+type Point = { id: string; at: number; value: number | null; bar?: number; reports?: number; detail?: string }
 type Bins = { ticks: string[]; reference: number; peakIndex: number; durationMs: number; barColor?: string }
 type Selection = Pick<Point, 'id' | 'at'>
 const scale = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 })
@@ -30,7 +30,9 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
   const width = bins ? 216 : 180
   const barColor = bins?.barColor
   const barBase = 69, barSize = 16
-  const height = barColor ? barBase + 1 : 48
+  const baseline = barColor ? barBase : 43
+  const reportMax = bins ? Math.max(0, ...points.map(point => point.reports ?? 0)) : 0
+  const height = bins ? baseline + 10 : 48
   const peak = bins && points[bins.peakIndex]
   const ceiling = Math.max(bins ? 0 : 1, ...valid.map(point => point.value!))
   const levels = ceiling ? [ceiling, ceiling / 2, 0] : [0]
@@ -92,16 +94,21 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
         `M0 8H${width} M0 25H${width} M0 43H${width}`} />
       {bins && <>
         {bins.ticks.slice(1, -1).map((tick, i) => <path key={tick} className="performance-trend__minutes"
-          d={`M${width * (i + 1) / (bins.ticks.length - 1)} 2V${barColor ? barBase : 43}`} />)}
-        {point && <rect x={step * index} width={step} height={barColor ? height : 43} rx="1" fill="currentColor" opacity=".1" />}
+          d={`M${width * (i + 1) / (bins.ticks.length - 1)} 2V${baseline}`} />)}
+        {point && <rect x={step * index} width={step} height={height} rx="1" fill="currentColor" opacity=".1" />}
         <path className="performance-trend__reference" d={`M0 ${y(bins.reference)}H${width}`} />
       </>}
-      {barColor && <g fill={`url(#${gradientId}-bars)`} aria-hidden="true">{points.map(({ id, bar }, i) => {
+      {barColor && <g className="performance-trend__bars" fill={`url(#${gradientId}-bars)`} aria-hidden="true">{points.map(({ id, bar }, i) => {
         if (!bar) return null
         const barHeight = bar / barMax * barSize
         return <rect key={id} x={x(i) - step * .34} y={barBase - barHeight} width={step * .68} height={barHeight} rx=".9"
           fill={index === i ? barColor : undefined} opacity={index === i ? 1 : .78} />
       })}</g>}
+      {bins && <g className="performance-trend__reports" aria-hidden="true">
+        {points.map(({ id, reports }, i) => <rect key={id} x={x(i) - step * .36} y={height - 5}
+          width={step * .72} height="4" rx="1" fillOpacity={reports ? .28 + .72 * reports / reportMax : 0}
+          stroke={index === i ? 'var(--text)' : reports ? 'none' : 'var(--line)'} vectorEffect="non-scaling-stroke" />)}
+      </g>}
       {drawable.length ? drawable.map((values, segmentIndex) => {
         const d = line(values)
         return <g key={segmentIndex} className="performance-trend__series" aria-hidden="true"><path className="performance-trend__area" d={area(values)} fill={`url(#${gradientId})`} />
@@ -116,10 +123,11 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
         <circle r="5" opacity=".14" />
         <path d="M0 -2.7 L2.7 0 0 2.7 -2.7 0 Z" />
       </g>}
-      {point ? <g className="performance-trend__cursor" aria-hidden="true"><line x1={x(index)} x2={x(index)} y1="4" y2={barColor ? barBase : 43} />
+      {point ? <g className="performance-trend__cursor" aria-hidden="true"><line x1={x(index)} x2={x(index)} y1="4" y2={bins ? height - 6 : 43} />
         {available(point.value) ? <circle cx={x(index)} cy={y(point.value)} r="2.5" /> : null}</g> : null}
     </svg>
     {bins && <div className="performance-trend-scales" aria-hidden="true">
+      <b style={{ top: (height - 3) / height * 100 + '%' }}>≤{scale.format(reportMax)}</b>
       {levels.map(n =>
         <span key={n} style={{ top: y(n) / height * 100 + '%' }}>{scale.format(n)}</span>)}
       {barColor && (barMax ? [barMax, 0] : [0]).map(n =>
@@ -129,7 +137,8 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
     <div className="performance-trend-detail" id={detailId} data-sample-state={expired ? 'expired' : selected !== null ? 'selected' : point ? 'preview' : 'idle'} aria-live={selected !== null ? 'polite' : 'off'}>
       <span>{detail?.detail ?? value}</span>
       <small>{period ?? (at === null ? 'Hover or use ← → to inspect' :
-        `${selected === null ? 'Preview' : expired ? 'Left retained history' : 'Selected'} · ${sampleTime(at)}`)}</small>
+        `${selected === null ? 'Preview' : expired ? 'Left retained history' : 'Selected'} · ${sampleTime(at)}`)}
+        {detail?.reports !== undefined && <> · {detail.reports ? detail.reports.toLocaleString() + (detail.reports === 1 ? ' report' : ' reports') : 'No reports'}</>}</small>
       {selected === null && peak && <button type="button" className="performance-trend-inspect" onClick={() => {
         chart.current?.focus({ preventScroll: true })
         setSelected({ id: peak.id, at: peak.at })

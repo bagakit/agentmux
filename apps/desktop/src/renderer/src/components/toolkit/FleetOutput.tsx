@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { OUTPUT_BUCKET_MS, OUTPUT_WINDOW_MS, type MachineOutputSnapshot } from '@agentmux/core/output-throughput'
 import type { ToolkitStatusMetric } from './ToolkitStatusMetrics'
 import { PerformanceTrend } from '../performance/PerformanceTrend'
@@ -22,14 +23,21 @@ export function fleetMetric(scope: string, sample?: MachineOutputSnapshot, error
 }
 
 function PeakDial({ latest, peak }: { latest: number; peak: number }) {
+  const gradient = useId()
   const share = latest * 100 / peak
   const label = share > 0 && share < 1 ? '<1%' : share > 99 && share < 100 ? '>99%' : Math.round(share) + '%'
   const arc = 'M-24 24 A34 34 0 1 1 24 24'
   return <div className="fleet-output__dial" role="img" aria-label={label + ' of ' + windowLabel + ' peak'}>
-    <svg viewBox="-41 -41 82 72" aria-hidden="true" fill="none" stroke="currentColor">
-      <path d={arc} pathLength="100" strokeWidth="8" strokeDasharray=".65 1.85" opacity=".42" />
-      <path d={arc} pathLength="100" strokeWidth="4" opacity=".14" />
-      {share > 0 && <path d={arc} pathLength="100" strokeWidth="4" strokeLinecap="round" strokeDasharray={share + ' 100'} />}
+    <svg viewBox="-44 -44 88 76" aria-hidden="true" fill="none" stroke="currentColor">
+      <defs>
+        <linearGradient id={gradient} x1="0" y1="1" x2="1" y2="0">
+          <stop stopColor="var(--blue)" /><stop offset=".55" stopColor="currentColor" /><stop offset="1" stopColor="var(--green-text)" />
+        </linearGradient>
+      </defs>
+      <path d={arc} transform="scale(1.17)" pathLength="100" strokeWidth="4" strokeDasharray=".55 1.95" opacity=".56" />
+      <path d={arc} pathLength="100" strokeWidth="5" strokeLinecap="round" opacity=".14" />
+      {share > 0 && <path d={arc} pathLength="100" stroke={`url(#${gradient})`} strokeWidth="5" strokeLinecap="round" strokeDasharray={share + ' 100'} />}
+      <circle transform={`rotate(${share * 2.7})`} cx="-24" cy="24" r="3" fill="var(--text)" stroke="var(--surface-2)" />
     </svg>
     <span>{label}<small>of peak</small></span>
   </div>
@@ -57,13 +65,14 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
       </dl>
     </div>
     <div className="fleet-output__legend">
-      <span>Output</span>{input && <span>Input</span>}
+      <span>Output</span>{input && <span className="fleet-output__input">Input</span>}
+      <span className="fleet-output__reports">Reports</span>
       <small>{input ? 'tok/s · separate scales' : 'tok/s'}</small>
     </div>
     <PerformanceTrend live color="var(--green)" unit="tok/s" label={input ? 'Output and input per second' : 'Output per second'}
       bins={{ ticks, peakIndex, durationMs: OUTPUT_BUCKET_MS, reference: sample.outputTokens * 1000 / sample.windowMs, ...(input && { barColor: 'var(--blue)' }) }}
       points={samples.map(point => ({
-        id: String(point.at), at: point.at, value: point.outputTokens / bucketSeconds,
+        id: String(point.at), at: point.at, reports: point.reports, value: point.outputTokens / bucketSeconds,
         ...(point.input && { bar: point.input.tokens / bucketSeconds }),
         detail: 'Output ' + bucketRate(point.outputTokens) + (input ? ' · Input ' +
           (point.input ? rate(point.input.tokens, OUTPUT_BUCKET_MS, partial || point.input.reports < point.reports) : '—') : '')
