@@ -94,16 +94,18 @@ function heldReadingContent(context: FocusContext) {
   return { recap, activity }
 }
 
+const readingChangedNotice = 'Card content changed · Reading kept'
+
 const HeldReading = memo(function HeldReading({ request, enabled, available, follow = false }: { request: PreviewRequest; enabled: boolean; available: boolean; follow?: boolean }) {
   const context = request.context
   const { recap, activity } = heldReadingContent(context)
   const copyReply = request.pinned && recap && recap.source !== 'Last prompt'
   return <>
-    {!recap && request.contentChanged ? <small className="agent-information-reader__change">Card content changed · Reading kept</small> : null}
+    {!recap && request.contentChanged ? <small className="agent-information-reader__change">{readingChangedNotice}</small> : null}
     {recap ? <section className="focus-context-hover__recap">
       <small title={`${recap.source} · ${recap.origin}`}>
         {recap.source === 'Last reply observation' ? COLLECTED_REPLY_TITLE : recap.source === 'Last assistant message' ? 'Latest reply' : recap.source === 'Saved conversation excerpt' ? 'Saved excerpt' : 'Latest input'}
-        {request.contentChanged ? <span>Card content changed · Reading kept</span> : (recap.reading?.truncated ?? true) ? <span>Excerpt</span> : null}
+        {request.contentChanged ? <span>{readingChangedNotice}</span> : (recap.reading?.truncated ?? true) ? <span>Excerpt</span> : null}
         {copyReply ? <ReadingCopy text={recap.reading?.text ?? recap.text} label={recap.source === 'Saved conversation excerpt' ? 'Copy saved excerpt' : recap.reading?.truncated === false ? 'Copy current reply' : 'Copy reply excerpt'} identity={JSON.stringify([context.runId, request.sourceKey])} /> : null}
       </small>
       <ReadingBody reading={recap.reading ?? { text: recap.text, truncated: true }} active={enabled} localImages={!context.access} />
@@ -235,8 +237,15 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
     return () => clearTimeout(timer)
   }, [visible, session, observationNow])
   const [readingRequest, setReadingRequest] = useState(request)
-  const currentReading = request.bookmark ? readingRequest : request
-  const displayedReading = useMemo(() => request.bookmark ? { ...currentReading, pinned: true, bookmark: request.bookmark } : currentReading, [currentReading, request.bookmark])
+  const transient = !request.pinned && !readingRequest.pinned
+  const currentReading = transient || request.bookmark ? readingRequest : request
+  const displayedReading = useMemo(() => {
+    if (request.bookmark) return { ...currentReading, pinned: true, bookmark: request.bookmark }
+    if (context.access && context.access !== currentReading.context.access) {
+      return { ...currentReading, context: { ...currentReading.context, access: context.access } }
+    }
+    return currentReading
+  }, [currentReading, request.bookmark, context.access])
   const { recap, activity } = heldReadingContent(context)
   const previousContent = heldReadingContent(readingRequest.context)
   const recapText = recap?.reading?.text ?? recap?.text
@@ -343,9 +352,9 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
       snapshot={session ?? request.session} active={visible} beforeOpen={() => {
         if (!request.pinned) { request.restoreFocus(); agentInformationPreview.dismiss(request.token) }
       }} /> : null}
-    {request.contentChanged ? <p>Original card content changed. Close and reopen its preview to read the latest observed text.</p> : null}
     <p>Text, positions and Goal links were captured for this preview. Status and usage follow the same confirmed Run and source.</p>
-    <p>This preview contains the latest observed reply and recent inputs. Earlier records remain in the Agent’s History.</p>
+    {request.contentChanged ? <p>Original card content changed. Close and reopen its preview to read the latest observed text.</p>
+      : <p>This preview contains the latest observed reply and recent inputs. Earlier records remain in the Agent’s History.</p>}
     {request.identity ? <section className="focus-context-hover__workbench" aria-label={`${request.identity.occurrenceCount} confirmed ${request.identity.occurrenceCount === 1 ? 'position' : 'positions'}`}>
       {request.identity.tabs.map(position => <section key={position.occurrenceKey ?? position.tabId} data-focus-occurrence-key={position.occurrenceKey}>
         <span className="focus-context-hover__position-glyph"><WorkbenchTabGlyph tab={position} /></span>
@@ -522,6 +531,7 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
     {sourceNotice || service ? <div className="agent-information-reader__service" role={sourceNotice ? 'status' : undefined}>
       <p>{sourceNotice ?? service}</p><button type="button" onPointerDown={event => { if (event.button === 0) event.preventDefault() }} onClick={() => showMetadata('source')}>Source</button>
     </div> : null}
+    {!request.pinned && request.contentChanged ? <div className="agent-information-reader__update" role="status">{readingChangedNotice}</div> : null}
     {changedReading ? <div className="agent-information-reader__update" role="status">New Agent content <button type="button" onClick={() => { setReadingRequest(request); setReadingProtected(false) }}>Show latest</button></div> : null}
     <div className="agent-information-reader__body">
       <div ref={reading} className="agent-information-reader__reading" tabIndex={0} aria-label="Original Agent content"

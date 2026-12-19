@@ -68,6 +68,12 @@ function sourceBookmarkMatches(bookmark: AgentBookmark | undefined, context: Foc
   return Boolean(bookmark && context.access && bookmark.sourceRuntimeId !== undefined && bookmark.sourceRuntimeId === context.access.identity.runtimeId &&
     bookmark.agentSessionId === context.access.identity.agentSessionId && bookmark.presentationId === context.id)
 }
+function hasNewRecap(original: FocusContext, next: FocusContext) {
+  const before = original.recap, after = next.recap
+  if (!after) return false
+  return !before || before.source !== after.source || before.origin !== after.origin ||
+    (before.reading && after.reading ? before.reading.text !== after.reading.text : before.text !== after.text)
+}
 export function savedAgentBookmarkRecap(excerpt: string | undefined): FocusContext['recap'] {
   return excerpt ? { text: excerpt, reading: { text: excerpt, truncated: true }, source: 'Saved conversation excerpt', origin: 'timeline' } : null
 }
@@ -86,7 +92,7 @@ function pinReading(request: AgentInformationPreview, bounds?: AgentBookmarkBoun
   if (access) {
     const key = agentBookmarks.pin({ hostId: request.context.hostId, sourceRuntimeId: access.identity.runtimeId, agentSessionId: access.identity.agentSessionId, presentationId: request.context.id, label: request.context.name, workspaceName: request.context.workspaceName, excerpt: request.context.recap?.reading?.text ?? request.context.recap?.text, bounds: bounds ?? { x: 32, y: 72, width: 460, height: 600 } })
     const bookmark = agentBookmarks.get().bookmarks.find(item => item.key === key)
-    publish(current.map(item => item === request ? { ...item, pinned: true, bookmark } : item))
+    publish(current.map(item => item === request ? { ...item, pinned: true, bookmark, contentChanged: false } : item))
     return bookmark
   }
   if (session?.kind !== 'agent') { publish(current.map(item => item === request ? { ...item, pinned: true } : item)); return }
@@ -94,7 +100,7 @@ function pinReading(request: AgentInformationPreview, bounds?: AgentBookmarkBoun
     workspaceName: request.context.workspaceName, excerpt: request.context.recap?.reading?.text ?? request.context.recap?.text,
     bounds: bounds ?? { x: 32, y: 72, width: 460, height: 600 } })
   const bookmark = agentBookmarks.get().bookmarks.find(item => item.key === key)
-  publish(current.map(item => item === request ? { ...item, pinned: true, bookmark } : item))
+  publish(current.map(item => item === request ? { ...item, pinned: true, bookmark, contentChanged: false } : item))
   return bookmark
 }
 
@@ -147,8 +153,10 @@ export const agentInformationPreview = {
     }
     // Transient text is held from intent. Bookmarks derive live facts independently of origin rows.
     const request = byToken.get(token)
-    if (!request?.pinned || request.bookmark || request.contentChanged) return
-    if (request.context.recap?.reading?.text !== context.recap?.reading?.text) publish(current.map(item => item === request ? { ...item, contentChanged: true } : item))
+    if (!request || request.bookmark || request.contentChanged || context.access || !hasNewRecap(request.context, context)) return
+    if (!request.pinned && (request.context.runId !== context.runId || request.context.nativeSessionId !== context.nativeSessionId ||
+        !originalPreviewSession(useAppStore.getState().sessions, request.context))) return
+    publish(current.map(item => item === request ? { ...item, contentChanged: true } : item))
   },
   noteSourceObservation(token: object, context: FocusContext) {
     const request = byToken.get(token) ?? current.find(item => sourceBookmarkMatches(item.bookmark, context))
@@ -159,6 +167,11 @@ export const agentInformationPreview = {
     const sameSource = observed && original.runId === context.runId && original.nativeSessionId === context.nativeSessionId &&
       (previous === access.session || previous?.kind !== 'agent' || access.session?.kind === 'agent' && sameAgentControl(previous.control, access.session.control) &&
         nativeBindingKey(previous) === nativeBindingKey(access.session))
+    if (sameSource && !request.pinned) {
+      const contentChanged = request.contentChanged || hasNewRecap(original, context)
+      publish(current.map(item => item === request ? { ...item, context, contentChanged } : item))
+      return
+    }
     let observation = access.observation ?? 'unconfirmed'
     if (sameSource) observation = 'current'
     else if (observed) observation = original.runId ? 'changed' : 'unconfirmed'
@@ -168,7 +181,7 @@ export const agentInformationPreview = {
     const refreshed = { ...original }
     if (updateAccess) {
       const { session, ...route } = held
-      refreshed.access = sameSource ? access : { ...route, ...(session && { retainedSession: session }), observation, isCurrent: () => false }
+      refreshed.access = { ...route, ...(session && { retainedSession: session }), observation, isCurrent: () => false }
     }
     if (updateSubagents) {
       if (context.nativeSubagents) refreshed.nativeSubagents = context.nativeSubagents

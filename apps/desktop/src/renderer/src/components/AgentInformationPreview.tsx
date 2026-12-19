@@ -131,10 +131,10 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
   }, [token, context?.id, context?.hostId, context?.runId, context?.nativeSessionId, context?.access?.observation, context?.name, context?.state, context?.detail,
     context?.recap?.text, context?.recap?.source, context?.recap?.origin, context?.recap?.reading?.text,
     context?.recap?.reading?.truncated, context?.workspacePath, context?.originAddress])
-  const readingAccess = open ? context?.access : undefined
+  const readingSource = open && context?.access ? context : undefined
   useLayoutEffect(() => {
     if (context?.access) agentInformationPreview.noteSourceObservation(token, context)
-  }, [readingAccess?.session, readingAccess?.observation, context?.nativeSubagents, context?.nativeSessionId, context?.runId, token])
+  }, [readingSource, context?.nativeSubagents, context?.nativeSessionId, context?.runId, token])
   // Metadata becoming readable must follow the actual held input on this invoker.
   // A cached relationship highlight cannot create a new reading intent.
   useLayoutEffect(() => {
