@@ -99,6 +99,50 @@ export function projectFocusCommunication(relations: readonly CollaborationRelat
   return { messages, unplaced }
 }
 
+function preferObservation(next: TimelineMessage, held: TimelineMessage) {
+  if (!!next.trace !== !!held.trace) return !!next.trace
+  if (next.arrival?.kind !== held.arrival?.kind) return next.arrival?.kind === 'submitted' || !held.arrival
+  // Keep the same participant for both directions when the evidence is equal.
+  return (next.trace?.id ?? '') < (held.trace?.id ?? '')
+}
+
+/** Deduplicate drawing only. Each participant's original window still owns its thread and body reads. */
+export function mergeTimelineMessages(pairs: readonly FocusMessageConnection[]): FocusMessageConnection[] {
+  type Observation = { message: TimelineMessage; pair: FocusMessageConnection; to: string }
+  const originals = new Map<string, Observation | null>()
+  for (const pair of pairs) for (const message of pair.messages ?? []) {
+    if (message.from !== pair.from && message.from !== pair.to) continue
+    const to = message.from === pair.from ? pair.to : pair.from
+    // The projector's key includes the Host and journal incarnation. Conflicting
+    // track assignments for one original cannot establish a unique route.
+    const held = originals.get(message.key)
+    if (held === null) continue
+    if (held && (held.message.from !== message.from || held.to !== to)) originals.set(message.key, null)
+    else if (!held || preferObservation(message, held.message)) originals.set(message.key, { message, pair, to })
+  }
+  const ordered = [...originals.values()].filter(item => item !== null)
+    .sort(({ message: a }, { message: b }) => a.at - b.at || (a.trace?.sequence ?? 0) - (b.trace?.sequence ?? 0) ||
+      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+  const groups = new Map<string, { edge: FocusMessageConnection; messages: TimelineMessage[]; coverage: Set<string> }>()
+  for (const { message, pair, to } of ordered) {
+    const { from } = message
+    const key = JSON.stringify(from < to ? [from, to] : [to, from])
+    let group = groups.get(key)
+    if (!group) {
+      const forward = from === pair.from
+      const messages: TimelineMessage[] = []
+      const edge: FocusMessageConnection = { kind: 'communication', from, to, sent: 0, received: 0, messages,
+        sender: forward ? pair.sender : pair.recipient, recipient: forward ? pair.recipient : pair.sender, coverage: pair.coverage }
+      group = { edge, messages, coverage: new Set() }
+      groups.set(key, group)
+    }
+    group.messages.push(message)
+    group.edge[from === group.edge.from ? 'sent' : 'received']++
+    group.coverage.add(pair.coverage)
+  }
+  return Array.from(groups.values(), ({ edge, coverage }) => ({ ...edge, coverage: [...coverage].join(' · ') }))
+}
+
 function inThread(message: TimelineMessage, id: string): message is TimelineMessage & { trace: FocusMessageTrace } {
   return message.trace?.id === id
 }

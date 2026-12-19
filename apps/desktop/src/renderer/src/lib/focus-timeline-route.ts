@@ -1,16 +1,16 @@
 import { TIMELINE_LINK_HIT_WIDTH } from './focus-timeline-messages'
 import { FOCUS_RELATION_ARROW_LENGTH } from './focus-card-link-path'
 import { relationPathData, relationTerminal, type RelationSegment } from './relation-curve'
+import { TIMELINE_MARKER_HEIGHT } from './timeline-marker-layout'
 
-export type TimelineObstacle = { left: number; right: number }
+export type TimelineObstacle = { left: number; right: number; marker?: boolean }
+export type TimelineCrossing = { top: number; bottom: number; obstacles: readonly TimelineObstacle[] }
 
 const shoulder = FOCUS_RELATION_ARROW_LENGTH + 2
 const radius = 5
 const reach = shoulder + radius
 
-// Plan once per visible track pair. Merge the intervening clips before
-// looking up either bend. The ruler has an 8px inset beyond each end.
-export function timelineClipRouter(left: number, right: number, occupied: TimelineObstacle[]) {
+function obstacleIndex(occupied: TimelineObstacle[]) {
   const blocked: TimelineObstacle[] = []
   for (const box of occupied.sort((a, b) => a.left - b.left)) {
     const last = blocked.at(-1)
@@ -26,16 +26,74 @@ export function timelineClipRouter(left: number, right: number, occupied: Timeli
     }
     return low
   }
+  return { blocked, firstObstacle, covers: (x: number) => (blocked[firstObstacle(x)]?.left ?? Infinity) < x }
+}
+
+// A long clip can fill the whole ruler. Pass behind its face, leaving the
+// 5px seams visible. Markers start at the very top of the row.
+function crossingIndex(rows: readonly TimelineCrossing[]) {
+  return rows.map(({ top, bottom, obstacles }) => ({
+    top, bottom,
+    work: obstacleIndex(obstacles.filter(box => !box.marker)).covers,
+    marker: obstacleIndex(obstacles.filter(box => box.marker)).covers
+  }))
+}
+
+function passBehind(rows: ReturnType<typeof crossingIndex>, left: number, right: number, stem: number,
+  route: ReturnType<typeof timelineClipRoute>) {
+  const hidden: { top: number; bottom: number }[] = []
+  for (const row of rows) {
+    if (row.bottom <= row.top) continue
+    const work = row.work(stem), marker = row.marker(stem)
+    if (!work && !marker) continue
+    const top = marker ? row.top : row.top + 5
+    const bottom = work ? row.bottom - 5 : row.top + TIMELINE_MARKER_HEIGHT
+    if (bottom > top) hidden.push({ top, bottom })
+  }
+  if (!hidden.length) return route
+  // Clip the single continuous path so dashes and the inspection pulse
+  // preserve their phase. Keep the count in the closest visible seam.
+  const middle = route.badge.y
+  const first = Math.min(route.outgoing.y, route.incoming.y), last = Math.max(route.outgoing.y, route.incoming.y)
+  let start = route.bounds.y - 8, occlusion = '', distance = Infinity
+  const show = (end: number) => {
+    if (end <= start) return
+    occlusion += `M ${left - 16} ${start} H ${right + 16} V ${end} H ${left - 16} Z`
+    const y = Math.max(start + 5, Math.min(end - 5, middle))
+    const cost = Math.abs(y - middle) + (y - 4 < first || y + 4 > last ? route.bounds.height : 0)
+    if (end - start >= 10 && cost < distance) {
+      route.badge.y = y
+      distance = cost
+    }
+  }
+  for (const { top, bottom } of hidden) {
+    show(top)
+    start = bottom
+  }
+  show(route.bounds.y + route.bounds.height + 8)
+  return { ...route, occlusion, hidden }
+}
+
+// Plan once per visible track pair. Only index individual rows when
+// neither nearby bend can clear all the intervening clips.
+export function timelineClipRouter(left: number, right: number, occupied: TimelineObstacle[], rows: readonly TimelineCrossing[]) {
+  const { blocked, firstObstacle } = obstacleIndex(occupied)
+  const budget = Math.max(2 * reach, Math.min(6 * reach, (right - left) / 5))
+  let crossing: ReturnType<typeof crossingIndex> | undefined
   const uses = new Map<number, number>()
   let previousRight = -Infinity
   return (x: number, from: number, to: number, message: boolean, targetSeam?: number, nextGap = Infinity, targetX = x, reverse = false) => {
+    // A delayed receipt may legitimately span the ruler. Limit the
+    // additional excursion beyond both event times, never their distance.
+    const nearLeft = Math.max(left, Math.min(x, targetX) - budget)
+    const nearRight = Math.min(right, Math.max(x, targetX) + budget)
     // Leave a full hit stroke between the facing bends of nearby events.
     // For a shared detour, fan the stems out in the same gap and stagger
     // the two horizontal runs within the empty seam.
-    const choice = (side: number) => {
+    const choice = (side: number, local: boolean) => {
       const bend = x + side * reach
-      const index = firstObstacle(bend)
-      const box = blocked[index]
+      const index = local ? 0 : firstObstacle(bend)
+      const box = local ? undefined : blocked[index]
       const wall = box && box.left <= bend ? box : undefined
       const base = wall ? (side < 0 ? wall.left : wall.right) : bend
       // Nest two turns without crossing. Time runs left to right, so
@@ -45,8 +103,8 @@ export function timelineClipRouter(left: number, right: number, occupied: Timeli
       const paired = second || wall && bend + nextGap <= wall.right
       const lane = paired && side < 0 ? count + (second ? -1 : 1) : count
       const parallel = base + side * lane * TIMELINE_LINK_HIT_WIDTH
-      const start = blocked[index - 1]?.right ?? left - radius
-      const end = blocked[wall ? index + 1 : index]?.left ?? right + radius
+      const start = Math.max(nearLeft, blocked[index - 1]?.right ?? left)
+      const end = local ? nearRight : Math.min(nearRight, blocked[wall ? index + 1 : index]?.left ?? right)
       const fits = parallel >= start && parallel <= end
       const stem = fits ? parallel : base
       const crowded = side < 0 ? previousRight + TIMELINE_LINK_HIT_WIDTH > stem : stem + reach + TIMELINE_LINK_HIT_WIDTH > x + nextGap
@@ -56,13 +114,20 @@ export function timelineClipRouter(left: number, right: number, occupied: Timeli
       const cost = (overlap ? right - left : 0) + (Math.abs(stem - x) + Math.abs(stem - targetX)) / 2 + (crowded ? reach : 0) + (count ? reach : 0)
       return { base, count, stem, cost, inset: paired && lane % 2 === 0 ? 6 : 3.5 }
     }
-    const before = choice(-1), after = choice(1)
-    const difference = after.cost - before.cost
-    const turn = x - left < reach + 2 ? after : right - x < reach + 2 ? before
-      : (Math.abs(difference) < 1 ? message : difference < 0) ? after : before
+    const choose = (local: boolean) => {
+      const before = choice(-1, local), after = choice(1, local)
+      const difference = after.cost - before.cost
+      if (x - left < reach + 2 || before.stem < nearLeft) return after
+      if (right - x < reach + 2 || after.stem > nearRight) return before
+      return (Math.abs(difference) < 1 ? message : difference < 0) ? after : before
+    }
+    let turn = choose(false)
+    const local = turn.stem < nearLeft || turn.stem > nearRight
+    if (local) turn = choose(true)
     previousRight = Math.max(previousRight, x, turn.stem)
     uses.set(turn.base, turn.count + 1)
-    return timelineClipRoute(x, from, to, turn.stem, message, turn.inset, targetSeam, targetX, reverse)
+    const route = timelineClipRoute(x, from, to, turn.stem, message, turn.inset, targetSeam, targetX, reverse)
+    return local ? passBehind(crossing ??= crossingIndex(rows), left, right, turn.stem, route) : route
   }
 }
 

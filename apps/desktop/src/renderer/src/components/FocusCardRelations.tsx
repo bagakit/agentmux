@@ -1,27 +1,42 @@
 import { createContext, useContext, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { collaborationSubjectKey, createCollaborationProjector } from '../lib/agent-collaboration'
 import { api } from '../lib/api'
-import { projectFocusCommunication, type FocusCommunicationStep } from '../lib/focus-communication-trace'
+import { mergeTimelineMessages, projectFocusCommunication, type FocusCommunicationStep } from '../lib/focus-communication-trace'
 import type { FocusContext } from '../lib/focus-context'
 import { useCollaborationReading } from '../lib/use-collaboration-reading'
 import { FocusCardConnections } from './FocusCardConnections'
 import type { FocusCardConnection } from './FocusConnectionDrawing'
-import type { focusSelectedCreations } from '../lib/focus-agent-creations'
+import { focusTimelineCreations, type FocusAgentCreations, type focusSelectedCreations } from '../lib/focus-agent-creations'
+import { focusContextIdentityKey } from '../lib/focus-context-identity'
+import { shallow } from 'zustand/shallow'
 import { useAppStore } from '../store'
 
 const noActivity = { current: new Set<string>() }
 
+// This callback stays stable while link data changes. Timeline rows never
+// subscribe to the message windows they make visible.
+type Endpoint = Pick<FocusContext, 'hostId' | 'id' | 'name'>
+export type TimelineParticipant = Endpoint & { historical: boolean }
+type Viewport = ReadonlyMap<string, TimelineParticipant>
+type Demand = { viewport: Viewport; pinned: ReadonlySet<string> | null; retained: Viewport }
+export const FocusTrackDemand = createContext<((tracks: Viewport) => void) | undefined>(undefined)
+
 export const FocusRelations = createContext<{
   edges: readonly FocusCardConnection[]
+  cardEdges?: readonly FocusCardConnection[]
+  originals?: readonly FocusCardConnection[]
+  pin?: (keys: ReadonlySet<string> | null) => void
   unplaced?: readonly FocusCommunicationStep[]
   notice: ReactNode
   cards: boolean
   setTracks(active: boolean): void
 } | null>(null)
 
-/** One participant window for the board and timeline, even with both open.
- * Only the two SVG consumers subscribe to changes in this projection. */
-export function FocusRelationScope({ creations, contexts, selected, cards, runtimeByHost, children }: {
+/** Cards follow selection. Tracks follow the viewport. Both consume the
+ * same bounded participant window when they address the same journal. */
+export function FocusRelationScope({ creation, timeline, creations, contexts, selected, cards, runtimeByHost, children }: {
+  creation: FocusAgentCreations
+  timeline: boolean
   creations?: ReturnType<typeof focusSelectedCreations> | undefined
   contexts: readonly FocusContext[]
   selected?: FocusContext | undefined
@@ -29,20 +44,57 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
   children: ReactNode
   runtimeByHost: ReadonlyMap<string, string>
 }) {
-  const [tracks, setTracks] = useState(false)
-  const active = cards || tracks
+  const [mounted, setTracks] = useState(false)
+  const tracks = mounted && timeline
+  const [{ viewport, pinned, retained }, setDemand] = useState<Demand>(() => ({ viewport: new Map(), pinned: null, retained: new Map() }))
+  const report = useMemo(() => (viewport: Viewport) =>
+    setDemand(previous => shallow(previous.viewport, viewport) ? previous : { ...previous, viewport }), [])
+  // A trace can scroll away from both ends. Retain only the identities
+  // known at selection, with no subscription or geometry for archived rows.
+  const pin = useMemo(() => (pinned: ReadonlySet<string> | null) => setDemand(({ viewport }) => ({
+    viewport, pinned, retained: new Map(pinned ? [...viewport].filter(([, row]) => row.historical) : [])
+  })), [])
   const control = selected?.kind === 'agent' ? selected.control : undefined
-  const subject = useMemo(() => control && active ? { hostId: control.hostId, agentSessionId: control.agentSessionId } : undefined,
-    [control?.hostId, control?.agentSessionId, active])
-  const reading = useCollaborationReading(subject ? [subject] : [], Boolean(subject), noActivity, 'recent-messages')
-  const source = reading.sources[0]
-  const fact = subject ? reading.facts.find(item => item.subject.hostId === subject.hostId && item.subject.agentSessionId === subject.agentSessionId) : undefined
-  const relations = useMemo(() => fact ? createCollaborationProjector()([fact]).relations : [], [fact])
-  const hasQualifiedMessages = useMemo(() => relations.some(relation => relation.evidence.some(evidence =>
-    evidence.kind === 'communication' && Boolean(evidence.message.senderRuntimeId || evidence.message.recipientRuntimeId))), [relations])
+  const selectedKey = control && (cards || tracks) ? collaborationSubjectKey(control) : undefined
+  const visible = useMemo(() => {
+    const result = new Map<string, Endpoint & { current?: FocusContext }>()
+    if (!tracks) return result
+    for (const [key, row] of viewport) if (row.historical) result.set(key, row)
+    for (const card of contexts) {
+      if (card.kind !== 'agent') continue
+      const key = focusContextIdentityKey(card.hostId, card.id)
+      if (viewport.get(key)?.historical === false) result.set(key, { hostId: card.hostId, id: card.id, name: card.name, current: card })
+    }
+    return result
+  }, [contexts, tracks, viewport])
+  const participants = useMemo(() => {
+    const result = new Map<string, FocusContext>()
+    if (selectedKey && selected) result.set(selectedKey, selected)
+    if (tracks) for (const card of contexts) {
+      if (card.kind !== 'agent' || !card.control) continue
+      const key = collaborationSubjectKey(card.control)
+      if (pinned?.has(key) || visible.has(focusContextIdentityKey(card.hostId, card.id))) result.set(key, card)
+    }
+    return result
+  }, [contexts, tracks, visible, selected, selectedKey, pinned])
+  const subjects = useMemo(() => Array.from(participants.values(), card => {
+    const { hostId, agentSessionId } = card.control!
+    return { hostId, agentSessionId }
+  }), [participants])
+  const reading = useCollaborationReading(subjects, subjects.length > 0, noActivity, 'recent-messages')
+  const windows = useMemo(() => reading.sources.flatMap(source => {
+    if (!source.history || !source.events.length) return []
+    const relations = createCollaborationProjector()([source]).relations
+    const window = source.history.before === null ? 'Loaded message window' : 'Latest recorded window · Earlier events exist'
+    const coverage = source.issues.events ? 'Last loaded message window · Refresh needed' : source.observationIssue
+      ? `${window} · Live updates unconfirmed` : window
+    return [{ source, relations, coverage }]
+  }), [reading.sources])
+  const qualified = windows.find(({ relations }) => relations.some(relation => relation.evidence.some(evidence =>
+    evidence.kind === 'communication' && Boolean(evidence.message.senderRuntimeId || evidence.message.recipientRuntimeId))))
   const localHost = useAppStore(state => state.config?.hosts.find(host => host.id === 'local' && host.kind === 'local'))
   const transports = useAppStore(state => state.hostTransports)
-  const localCut = hasQualifiedMessages && !runtimeByHost.get('local') && localHost ? fact?.incarnation : undefined
+  const localCut = !runtimeByHost.get('local') && localHost ? qualified?.source.incarnation : undefined
   const [local, setLocal] = useState<{ cut: string; host: typeof localHost; runtimeId?: string }>()
   useEffect(() => {
     if (!localCut) return
@@ -64,9 +116,9 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
     return result
   }, [runtimeByHost, transports, local, localCut, localHost])
   const originalCards = useMemo(() => {
-    const hosts = new Map<string, FocusContext | null>(), runtimes = new Map<string, FocusContext | null>()
-    const add = (index: typeof hosts, key: string, context: FocusContext) => index.set(key, index.has(key) ? null : context)
-    for (const context of subject ? contexts : []) {
+    const hosts = new Map<string, Endpoint | null>(), runtimes = new Map<string, Endpoint | null>()
+    const add = (index: typeof hosts, key: string, context: Endpoint) => index.set(key, index.has(key) ? null : context)
+    for (const context of contexts) {
       if (context.kind !== 'agent') continue
       const control = context.control
       const agentSessionId = control?.agentSessionId ?? context.access?.identity.agentSessionId
@@ -76,25 +128,63 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
       if (runtimeId) add(runtimes, JSON.stringify([runtimeId, agentSessionId]), context)
     }
     return { hosts, runtimes }
-  }, [contexts, confirmedRuntimes, subject])
-  const { messages, unplaced } = useMemo(() => {
-    if (!subject || !selected || !source?.history) return { messages: [], unplaced: [] }
-    const window = source.history.before === null ? 'Loaded message window' : 'Latest recorded window · Earlier events exist'
-    const coverage = source.issues.events ? 'Last loaded message window · Refresh needed' : source.observationIssue
-      ? `${window} · Live updates unconfirmed` : window
-    return projectFocusCommunication(relations, { card: selected, subject, runtimeId: confirmedRuntimes.get(subject.hostId) }, originalCards, coverage)
-  }, [subject, selected, source?.history, source?.issues.events, source?.observationIssue, relations, originalCards, confirmedRuntimes])
-  const edges = useMemo(() => [...creations?.edges ?? [], ...messages], [creations, messages])
-  const notice = subject && source?.issues.events ? <div className="focus-message-connection-notice" role="status" title={source.issues.events}>
-    <span>Message links could not refresh.</span><button type="button" onClick={() => reading.act(subject, 'refresh')}>Retry</button>
+  }, [contexts, confirmedRuntimes])
+  const endpoints = useMemo(() => {
+    const archived: Endpoint[] = [...visible.values()].filter(card => !card.current)
+    for (const [key, card] of retained) {
+      if (!visible.has(key) && !originalCards.hosts.has(collaborationSubjectKey({ hostId: card.hostId, agentSessionId: card.id }))) archived.push(card)
+    }
+    if (!archived.length) return originalCards
+    // A retained row can resolve an existing observation. It grants no
+    // control or additional journal access to a closed Session.
+    const hosts = new Map(originalCards.hosts), runtimes = new Map(originalCards.runtimes)
+    for (const card of archived) {
+      const key = collaborationSubjectKey({ hostId: card.hostId, agentSessionId: card.id })
+      hosts.set(key, hosts.has(key) ? null : card)
+      const runtimeId = confirmedRuntimes.get(card.hostId)
+      if (runtimeId) {
+        const address = JSON.stringify([runtimeId, card.id])
+        runtimes.set(address, runtimes.has(address) ? null : card)
+      }
+    }
+    return { hosts, runtimes }
+  }, [originalCards, visible, retained, confirmedRuntimes])
+  const origins = useMemo(() => focusTimelineCreations(creation, visible), [creation, visible])
+  const projection = useMemo(() => {
+    const originals = [], unplaced = []
+    const cardEdges: FocusCardConnection[] = [...creations?.edges ?? []]
+    for (const { source, relations, coverage } of windows) {
+      const subject = source.subject, key = collaborationSubjectKey(subject)
+      const card = participants.get(key)
+      if (!card) continue
+      const owner = { card, subject, runtimeId: confirmedRuntimes.get(subject.hostId) }
+      const group = projectFocusCommunication(relations, owner, endpoints, coverage)
+      if (key === selectedKey) cardEdges.push(...(endpoints === originalCards ? group :
+        projectFocusCommunication(relations, owner, originalCards, coverage)).messages)
+      if (tracks) {
+        originals.push(...group.messages)
+        unplaced.push(...group.unplaced)
+      }
+    }
+    const drawable = originals.filter(pair => visible.has(pair.from) && visible.has(pair.to))
+    return { edges: [...origins, ...mergeTimelineMessages(drawable)], originals, cardEdges, unplaced }
+  }, [creations, windows, participants, confirmedRuntimes, originalCards, endpoints, selectedKey, tracks, origins, visible])
+  const failures = reading.sources.filter(source => source.issues.events)
+  const notice = failures.length ? <div className="focus-message-connection-notice" role="status" title={failures.map(s => s.issues.events).join('\n')}>
+    <span>Message links could not refresh.</span><button type="button" onClick={() => {
+      for (const source of failures) reading.act(source.subject, 'refresh')
+    }}>Retry</button>
   </div> : null
-  return <FocusRelations.Provider value={{ edges, unplaced, cards, notice, setTracks }}>{children}</FocusRelations.Provider>
+  return <FocusTrackDemand.Provider value={timeline ? report : undefined}>
+    <FocusRelations.Provider value={{ ...projection, cards, notice, setTracks, pin }}>{children}</FocusRelations.Provider>
+  </FocusTrackDemand.Provider>
 }
 
 export function FocusCardRelations({ list }: { list: boolean }) {
   const scope = useContext(FocusRelations)
   if (!scope) return null
-  const edges = list ? scope.edges.filter(edge => edge.kind !== 'communication') : scope.edges
+  const all = scope.cardEdges ?? scope.edges
+  const edges = list ? all.filter(edge => edge.kind !== 'communication') : all
   return <>
     {edges.length ? <FocusCardConnections edges={edges} requirePinnedEndpoint={list} /> : null}
     {scope.cards && scope.notice}

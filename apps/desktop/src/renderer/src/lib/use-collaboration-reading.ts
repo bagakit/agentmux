@@ -76,12 +76,16 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
   const metadata = useRef(new Map<string, CollaborationReading>())
   const eventIndexes = useRef(new Map<string, { incarnation: string; events: Map<number, AgentMuxMessageEvent> }>())
   const spawnIndexes = useRef(new Map<string, Map<string, CollaborationReading['spawns'][number]>>())
+  // A new viewport can join a card read already in progress. Share only
+  // the same latest-page request, never a read from a previous activation.
+  const recentPages = useRef(new Map<string, { through: number; page: Promise<Events> }>())
   const previousActive = useRef(new Set<string>())
   const generation = useRef(0), state = useRef(sources), wasEnabled = useRef(false), observedThrough = useRef(new Map<string, number>())
   const runner = useRef<(key: string, action: Action) => void>(() => {})
   useEffect(() => {
     const token = ++generation.current, restarting = !wasEnabled.current
     wasEnabled.current = enabled
+    if (!enabled || !recentMessages) recentPages.current.clear()
     if (!enabled) return
     const originals = new Map(subjects.map(subject => [collaborationSubjectKey(subject), subject]))
     const previousSources = state.current, entering = new Set([...originals.keys()].filter(key => !previousActive.current.has(key)))
@@ -89,6 +93,7 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
     // Demand controls IO. Already-read windows belong to this map lifetime, including offscreen subjects.
     const held = recentMessages ? Object.fromEntries(Object.entries(previousSources).filter(([key]) => originals.has(key))) : { ...previousSources }
     if (recentMessages) {
+      for (const key of recentPages.current.keys()) if (!originals.has(key)) recentPages.current.delete(key)
       for (const key of metadata.current.keys()) if (!originals.has(key)) metadata.current.delete(key)
     }
     for (const [key, source] of Object.entries(held)) if (source.loading.length) held[key] = { ...source, loading: [] }
@@ -118,6 +123,7 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
       try { const page = await fetch(); patch(key, source => apply(source, page)); succeeded = true }
       catch (error) { patch(key, source => ({ ...source, issues: { ...source.issues, [lane]: reason(error) } })) }
       finally {
+        if (current() && recentMessages) recentPages.current.delete(key)
         pending.delete(operation); patch(key, source => ({ ...source, loading: source.loading.filter(name => name !== lane) }))
         const nextThrough = wanted.get(key) ?? 0
         const updates = state.current[key]?.updates
@@ -136,7 +142,16 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
           : (action === 'updates' || action === 'resume') && source.updates && source.incarnation ? { afterSequence: source.updates.after, incarnation: source.incarnation,
             ...(source.updates.through === undefined ? {} : { throughSequence: source.updates.through }), limit: 50 }
             : { latest: true as const, limit: 50 }
-        jobs.push(read<Events>(key, 'events', () => api.sessions.messageEvents(subject, options), (previous, page) => {
+        const load = () => {
+          if (!recentMessages) return api.sessions.messageEvents(subject, options)
+          const through = wanted.get(key) ?? 0
+          const pages = recentPages.current, pending = pages.get(key)
+          if (pending && pending.through === through) return pending.page
+          const page = api.sessions.messageEvents(subject, options)
+          pages.set(key, { through, page })
+          return page
+        }
+        jobs.push(read<Events>(key, 'events', load, (previous, page) => {
           if (page.hostId !== subject.hostId || page.participantSessionId !== subject.agentSessionId) throw new Error('The original message Host or participant did not match.')
           const latest = 'latest' in options
           if (latest && previous.incarnation !== null && previous.incarnation !== page.incarnation) {

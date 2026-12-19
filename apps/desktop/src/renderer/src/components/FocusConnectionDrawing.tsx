@@ -18,6 +18,8 @@ export type FocusCardConnection = FocusCreationEdge | FocusMessageConnection
 export type Connection = FocusCardConnection & Pick<FocusCardLink, 'path' | 'length' | 'terminals' | 'bounds'> & {
   outgoing: RingCenter; incoming: RingCenter; timelineAt?: number; timelineToAt?: number; badge?: RingCenter
   clips?: { from: HTMLElement; to: HTMLElement; height: number }
+  occlusion?: string
+  hidden?: readonly { top: number; bottom: number }[]
 }
 type ConnectionPreview = { edge: Connection; x: number; y: number; placement: 'right-start' | 'top' }
 
@@ -51,7 +53,6 @@ function messageDirection(sender: string, recipient: string, count: number) {
 function messageDirections(edge: FocusMessageConnection) {
   const lines = [messageDirection(edge.sender, edge.recipient, edge.sent)]
   if (edge.received) lines.push(messageDirection(edge.recipient, edge.sender, edge.received))
-  if (edge.remainder) lines.push('Additional messages without separate timeline arrows')
   return lines
 }
 
@@ -173,7 +174,12 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         x = event.clientX - origin.left
         y = event.clientY - origin.top
       }
-      const nearby = hitIndex.query({ x: x - .5, y: y - .5, width: 1, height: 1 })
+      const candidates = hitIndex.query({ x: x - .5, y: y - .5, width: 1, height: 1 })
+      if (!candidates.length) return
+      // isPointInStroke ignores SVG clipping. Leave covered parts of a
+      // crossing to the row, including captions with pointer-events: none.
+      const nearby = timeline ? candidates.filter(({ edge }) =>
+        !edge.hidden?.some(band => band.top <= y && y <= band.bottom)) : candidates
       if (!nearby.length) return
       const point = layer.createSVGPoint()
       point.x = x; point.y = y
@@ -265,6 +271,11 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     const kind = prior && prior.kind !== edge.kind && active !== edge ? undefined : edge.kind
     rings.set(key, { card, direction, center, emphasized: active === edge, kind })
   }
+  const masks = new Map<string, string>()
+  if (timeline) for (const { occlusion } of paths) {
+    if (occlusion && !masks.has(occlusion)) masks.set(occlusion, `${markerId}-crossing-${masks.size}`)
+  }
+  const clip = (edge: Connection) => edge.occlusion ? `url(#${masks.get(edge.occlusion)})` : undefined
   return <svg ref={svg} className={timeline ? 'recent-focus__connections' : 'focus-creation-connections'} data-preview={Boolean(active) || undefined}
     aria-label={timeline ? 'Timeline relationships' : 'Agent relationships'} aria-hidden={paths.length ? undefined : true}>
     <defs>
@@ -275,8 +286,9 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
           <FocusDirectionHead head={head} ink={color} />
         </marker>
       })}
+      {[...masks].map(([d, id]) => <clipPath key={id} id={id} clipPathUnits="userSpaceOnUse"><path d={d} /></clipPath>)}
     </defs>
-    {paths.map(edge => <path key={relationKey(edge)} className="focus-creation-underlay" data-preview={timeline && active === edge || undefined} d={edge.path} aria-hidden="true" />)}
+    {paths.map(edge => <path key={relationKey(edge)} className="focus-creation-underlay" clipPath={clip(edge)} data-preview={timeline && active === edge || undefined} d={edge.path} aria-hidden="true" />)}
     {paths.map(edge => {
       const { from, to, path } = edge
       const message = edge.kind === 'communication'
@@ -285,7 +297,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
       const arrow = `${markerId}-${edge.kind}`
       const usableLength = edge.length - (hasReturnArrow(edge) ? FOCUS_RELATION_ARROW_LENGTH + 2 : 0)
       const { stroke, strokeDasharray } = focusRelationStroke(edge.kind, usableLength)
-      return <g key={relationKey(edge)} className="focus-creation-edge" role={trace ? 'button' : 'img'} tabIndex={0}
+      return <g key={relationKey(edge)} className="focus-creation-edge" clipPath={clip(edge)} role={trace ? 'button' : 'img'} tabIndex={0}
         aria-pressed={trace ? pinned === edge : undefined}
         onClick={trace ? () => trace(edge) : undefined}
         onKeyDown={trace ? event => {
@@ -313,7 +325,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         {!timeline && edge.kind === 'path' ? <CreationDistance path={path} hops={edge.via.hops} /> : null}
         {edge.terminals ? <path className="focus-message-terminal" d={edge.terminals} aria-hidden="true" /> : null}
         {edge.timelineAt !== undefined && <circle className="recent-focus__connection-source" cx={edge.outgoing.x} cy={edge.outgoing.y} r={2.4} aria-hidden="true" />}
-        {count && edge.badge && <g className="recent-focus__connection-count" aria-hidden="true" transform={`translate(${edge.badge.x} ${edge.badge.y})`}>
+        {count && edge.badge && <g className="recent-focus__connection-count" aria-hidden="true" transform={`translate(${edge.badge.x} ${edge.badge.y})${edge.occlusion ? ' scale(.8)' : ''}`}>
           <rect x={count > 9 ? -11 : -7} y={-6} width={count > 9 ? 22 : 14} height={12} rx={5} />
           <text textAnchor="middle" dy=".34em">{count}</text>
         </g>}

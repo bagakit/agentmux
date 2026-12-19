@@ -930,7 +930,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       </div>
     </FocusToolbar>
     {workspaceVisible ? <SourceCloseFeedback active placement="focus-toolbar" /> : null}
-    <FocusRelationScope creations={relations} contexts={executionRows} runtimeByHost={sourceFacts.runtimeByHost}
+    <FocusRelationScope creation={creation} timeline={visible && documentActive && !mapMode} creations={relations} contexts={executionRows} runtimeByHost={sourceFacts.runtimeByHost}
       selected={visible && documentActive && relationKey && filteredIds.has(relationKey) ? relationSubject ?? undefined : undefined}
       cards={boardActive && !list && !!selectedCreationKey}>
     <div ref={focusLayoutRef} className="global-focus-layout" data-addressing-map={mapMode || undefined}>

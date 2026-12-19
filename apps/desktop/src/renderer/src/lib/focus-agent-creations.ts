@@ -7,11 +7,10 @@ import { focusContextIdentityKey } from './focus-context-identity'
 
 const contextKey = (context: FocusContext) => focusContextIdentityKey(context.hostId, context.id)
 
-type Creation = {
+type RecordedCreation = { createdAt: number; childRunId?: string }
+type Creation = Partial<RecordedCreation> & {
   creator: string | null
   creatorContext: FocusContext | null
-  createdAt?: number
-  childRunId?: string
   incoming: FocusCreationPort
   kind: AgentMuxAgentParent['kind']
   parent: AgentMuxAgentParent
@@ -43,6 +42,7 @@ type Connection = { child: FocusContext; creator: FocusContext; path: FocusCreat
 type Projection = { parents: Map<string, Connection>; children: Map<string, Connection[]> }
 export type FocusAgentCreations = {
   parents: ReadonlyMap<string, Creation>
+  created: ReadonlyMap<string, RecordedCreation | null>
   children: ReadonlyMap<string, readonly AgentMuxAgentParent[]>
   project(visible?: ReadonlySet<string>): Projection
   index: ReturnType<typeof agentCreationIndex>
@@ -58,19 +58,51 @@ export type FocusCreationEdge = { from: string; to: string; creator: string; chi
   | { kind: 'path'; via: FocusCreationPath }
 )
 
+function creationOrigin(parent: AgentMuxAgentParent, recorded: Partial<RecordedCreation> | null | undefined) {
+  const parentRunId = parent.run?.runId
+  if (!parentRunId || recorded?.createdAt === undefined) return
+  return { at: recorded.createdAt, parentRunId, ...(recorded.childRunId && { childRunId: recorded.childRunId }) }
+}
+
+function directCreation(creation: FocusAgentCreations, child: FocusContext, creator: FocusContext) {
+  const from = contextKey(creator), to = contextKey(child)
+  const direct = creation.parents.get(to)!
+  const origin = direct.creator === from && creationOrigin(direct.parent, direct)
+  return { from, to, creator: creator.name, child: child.name, kind: directKind(direct.kind), ...(origin && { origin }) }
+}
+
+type TimelineCard = Pick<FocusContext, 'hostId' | 'id' | 'name'> & { current?: FocusContext | undefined }
+
+/** Retained rows can outlive their Focus cards. Join unique visible endpoints to dated direct operations only. */
+export function focusTimelineCreations(creation: FocusAgentCreations, visible: ReadonlyMap<string, TimelineCard>) {
+  const edges: FocusCreationEdge[] = []
+  if (!creation.index.direct.size || visible.size < 2) return edges
+  const tracks = new Map<string, string | null>()
+  for (const [key, { hostId, id, current }] of visible) {
+    if (key !== focusContextIdentityKey(hostId, id)) continue
+    const subject = current ? creation.contextIdentity(current) : creation.originalKey({ hostId, agentSessionId: id })
+    if (!subject || creation.ambiguous.has(subject)) continue
+    if (current && (current.kind !== 'agent' || contextKey(current) !== key || creation.endpoint(subject) !== current)) continue
+    tracks.set(subject, tracks.has(subject) ? null : key)
+  }
+  for (const [subject, to] of tracks) {
+    const edge = creation.index.direct.get(subject)
+    const from = edge && tracks.get(edge.parent)
+    if (!edge || !from || !to) continue
+    const origin = creationOrigin(edge.relation, creation.created.get(subject))
+    if (origin) edges.push({ from, to, creator: visible.get(from)!.name, child: visible.get(to)!.name,
+      kind: directKind(edge.relation.kind), origin })
+  }
+  return edges
+}
+
 export function focusSelectedCreations(creation: FocusAgentCreations, selected: string, visible?: ReadonlySet<string>) {
   const { parents, children } = creation.project(visible)
   const parent = parents.get(selected)
   const incomingPaths = new Map<string, FocusCreationPort>()
   const edges: FocusCreationEdge[] = [...(parent ? [parent] : []), ...(children.get(selected) ?? [])].map(({ child, creator, path }) => {
     const edge = { from: contextKey(creator), to: contextKey(child), creator: creator.name, child: child.name }
-    if (path.kind !== 'path') {
-      const direct = creation.parents.get(edge.to)
-      const parentRunId = direct?.parent.run?.runId
-      const origin = direct?.creator === edge.from && direct.createdAt !== undefined && parentRunId
-        ? { at: direct.createdAt, parentRunId, ...(direct.childRunId && { childRunId: direct.childRunId }) } : undefined
-      return { ...edge, kind: path.kind, ...(origin && { origin }) }
-    }
+    if (path.kind !== 'path') return directCreation(creation, child, creator)
     // The path ends on the same port. Keep the direct source available even
     // when the nearest visible ancestor is several steps away.
     const original = creation.parents.get(edge.to)!.incoming
@@ -93,7 +125,7 @@ export function focusCreationDirectory(sources: readonly (AgentCreationSource & 
   const originalKey = (subject: { hostId: string; agentSessionId: string }) => agentRelationKey(subject, runtimeFor(subject.hostId))
   // Keep the child's recorded creation instant only for a unique, accepted
   // operation. A current Session or the first visible work cannot date an edge.
-  const created = new Map<string, { createdAt: number; childRunId?: string } | null>()
+  const created = new Map<string, RecordedCreation | null>()
   if (index.direct.size) for (const source of sources) {
     if (!source.history?.creation) continue
     const key = originalKey(source), edge = index.direct.get(key)
@@ -202,7 +234,7 @@ export function focusAgentCreations({ index, endpoints, originalKey, created }: 
     last = { visible, result }
     return result
   }
-  return { parents, children, project, index, originalKey, contextIdentity: identity, endpoint, ambiguous, describe }
+  return { parents, created, children, project, index, originalKey, contextIdentity: identity, endpoint, ambiguous, describe }
 }
 
 type Bucket = FocusContext['bucket']

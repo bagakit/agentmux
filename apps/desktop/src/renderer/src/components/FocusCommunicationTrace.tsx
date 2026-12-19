@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { collaborationSubjectKey } from '../lib/agent-collaboration'
 import { focusCommunicationTrace, readFocusOriginalMessage, type FocusCommunicationStep } from '../lib/focus-communication-trace'
 import type { MessageTarget } from '../lib/focus-timeline-messages'
 import type { TimeWindow } from '../lib/timeline-scale'
@@ -54,14 +55,16 @@ function Original({ step, time, target }: { step: FocusCommunicationStep; time: 
   </Dialog.Root>
 }
 
-type Choice = { thread: string; key: string }
+type Choice = { thread: string; key: string; source: string }
 type Selection = Choice & { choices: Choice[] }
 
 export function useCommunicationTrace(svg: RefObject<SVGSVGElement | null>, edges: readonly FocusCardConnection[],
   paths: readonly Connection[], range: TimeWindow, time: Format = String, onFrame: ((start: number, through: number) => void) | undefined,
   onRecipients: ((keys: ReadonlySet<string> | null) => void) | undefined,
   reveal: (step: FocusCommunicationStep) => MessageTarget | undefined) {
-  const unplaced = useContext(FocusRelations)?.unplaced
+  const scope = useContext(FocusRelations)
+  const { unplaced, pin } = scope ?? {}
+  const originals = scope?.originals ?? edges
   const [selection, select] = useState<Selection | null>(null)
   const navigation = useRef({ range, reveal, onFrame })
   useLayoutEffect(() => { navigation.current = { range, reveal, onFrame } }, [range, reveal, onFrame])
@@ -69,14 +72,20 @@ export function useCommunicationTrace(svg: RefObject<SVGSVGElement | null>, edge
     if (edge.kind !== 'communication' || !edge.members) return
     const threads = new Map<string, Choice>()
     for (const { message } of edge.members) {
-      const id = message.trace?.id
-      if (id && !threads.has(id)) threads.set(id, { thread: id, key: message.key })
+      const trace = message.trace
+      if (trace && !threads.has(trace.id)) threads.set(trace.id, { thread: trace.id, key: message.key, source: collaborationSubjectKey(trace.subject) })
     }
     const choices = [...threads.values()]
     if (choices.length) select({ ...choices[0]!, choices })
   }, [])
+  const choices = selection?.choices
+  useLayoutEffect(() => {
+    if (!choices || !pin) return
+    pin(new Set(choices.map(choice => choice.source)))
+    return () => pin(null)
+  }, [choices, pin])
   const thread = selection?.thread
-  const steps = useMemo(() => thread ? focusCommunicationTrace(edges, thread, unplaced) : [], [edges, thread, unplaced])
+  const steps = useMemo(() => thread ? focusCommunicationTrace(originals, thread, unplaced) : [], [originals, thread, unplaced])
   const recipients = useMemo(() => thread ? new Set(steps.flatMap(item => item.to ? [item.to] : [])) : null, [thread, steps])
   const stableRecipients = useShallow((keys: typeof recipients) => keys)(recipients)
   useLayoutEffect(() => {

@@ -1,19 +1,15 @@
-/* The shared SVG starts in the identity rail and extends over the work
-   clips. All clicks, hover and scrubbing continue to reach the track. */
+/* The shared SVG follows the plot. Clips retain their own hit targets. */
 .recent-focus__tracks { position: relative; isolation: isolate; }
 .recent-focus__connections {
   position: absolute;
   top: 0;
-  left: calc(var(--focus-name-width, 180px) - 32px);
+  left: var(--focus-name-width, 180px);
   z-index: 3;
-  width: calc(100% - var(--focus-name-width, 180px) + 32px);
+  width: calc(100% - var(--focus-name-width, 180px));
   height: 100%;
   overflow: visible;
   color: var(--text-2);
   pointer-events: none;
-}
-.recent-focus__connections:has(> .focus-creation-edge:not([data-clip-link])) ~ .recent-focus__project .recent-focus__gutter {
-  padding-inline-end: 32px;
 }
 .recent-focus__connection-source {
   fill: currentColor;
@@ -69,7 +65,6 @@
   .recent-focus__tracks [data-link-preview] { outline-color: Highlight; }
 }
 
-.recent-focus__connections:not([data-preview]) .focus-creation-edge:not([data-clip-link]) { opacity: .57; }
 .recent-focus__connection-count rect { fill: var(--surface-1); stroke: currentColor; }
 .recent-focus__connection-count text { fill: currentColor; font-size: var(--fs-micro); font-weight: 600; }
 

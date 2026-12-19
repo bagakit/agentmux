@@ -63,6 +63,7 @@ import { focusLanesByContext, uniqueFocusLane, type FocusHierarchyFacts, type Fo
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { FOCUS_WINDOW_HOURS, HOUR_MS, orderedFocusVisits, createFocusVisitWindow, projectFocusVisit, focusTimeWindow, focusWheelTimeDelta, focusWindowLabel, focusWorkSegment, type FocusVisit, type FocusTimeWindow } from '../lib/focus-time-window'
 import { createTimelineIntervalIndex, timelineRowBounds, timePosition as focusTimePosition } from '../lib/timeline-scale'
+import { FocusTrackDemand, type TimelineParticipant } from './FocusCardRelations'
 import { FocusTimelineConnections } from './FocusTimelineConnections'
 import { TimelineScaleControl, useTimelineCompression } from './TimelineScaleControl'
 import { TimelineBand, TimelineGrid, TimelineRuler } from './TimelineRuler'
@@ -496,22 +497,38 @@ const FocusHistoryClip = memo(function FocusHistoryClip({
 
 // Warm two rows on each side of the scrollport. Keep the native buttons
 // mounted so an offscreen clip can still be reached by Tab or a direct focus.
-function trackLayerRef() {
+function trackLayerRef(report?: (tracks: ReadonlyMap<string, TimelineParticipant>) => void) {
+  // Use the existing near-viewport boundary. No document scans or
+  // participant discovery during projection of a new time range.
+  const visible = new Map<Element, TimelineParticipant>()
+  const publish = () => {
+    if (!report) return
+    const tracks = new Map<string, TimelineParticipant>()
+    for (const participant of visible.values()) tracks.set(focusContextIdentityKey(participant.hostId, participant.id), participant)
+    report(tracks)
+  }
   let observer: IntersectionObserver | undefined
-  const rows = new Map<Element, (skipped: boolean) => void>()
-  return (node: HTMLDivElement, setSkipped: (skipped: boolean) => void) => {
+  const rows = new Map<Element, { update(skipped: boolean): void; participant: TimelineParticipant | undefined }>()
+  return (node: HTMLDivElement, setSkipped: (skipped: boolean) => void, participant?: TimelineParticipant) => {
     if (typeof IntersectionObserver === 'undefined') return
     observer ??= new IntersectionObserver(entries => {
       for (const entry of entries) {
+        const row = rows.get(entry.target)
+        if (!row) continue
         entry.target.toggleAttribute('data-in-view', entry.isIntersecting)
-        rows.get(entry.target)?.(!entry.isIntersecting)
+        row.update(!entry.isIntersecting)
+        if (!report) continue
+        if (row.participant && entry.isIntersecting) visible.set(entry.target, row.participant)
+        else visible.delete(entry.target)
       }
+      publish()
     }, { root: node.closest('.recent-focus__viewport'), rootMargin: `${2 * TRACK_HEIGHT}px 0px` })
-    rows.set(node, setSkipped)
+    rows.set(node, { update: setSkipped, participant })
     observer.observe(node)
     return () => {
       observer!.unobserve(node)
       rows.delete(node)
+      if (visible.delete(node)) publish()
       if (!rows.size) {
         observer!.disconnect()
         observer = undefined
@@ -632,22 +649,32 @@ function FocusTimeProjection({ row, source }: ProjectionProps) {
   // Time facts, keyboard order and project summaries always stay current.
   // Only the visual layout inside an offscreen work button is deferred.
   const [skipped, setSkipped] = useState(false)
+  const { current, identity, inputReference, sessionId } = row.track
+  const hostId = current?.hostId ?? inputReference?.hostId ?? identity?.hostId
+  const id = current?.id ?? inputReference?.agentSessionId ?? sessionId
+  const kind = current?.kind ?? identity?.kind
+  const historical = !current
+  const name = historical ? identity?.name ?? id : id
+  const participant = useMemo(() => hostId && kind !== 'terminal' ? { hostId, id, name, historical } : undefined,
+    [hostId, id, name, historical, kind])
   const trackLayer = useCallback((node: HTMLDivElement | null) => {
     if (!node) return
-    setSkipped(false)
-    return layer(node, setSkipped)
-  }, [layer])
+    setSkipped(!row.observing)
+    if (row.observing) return layer(node, setSkipped, participant)
+  }, [layer, row.observing, participant])
   const reveal = useCallback(() => setSkipped(false), [])
   return <TrackSurface row={row} source={source} window={window} position={position}
-    skipped={skipped} trackLayer={trackLayer} reveal={reveal} />
+    skipped={skipped} trackLayer={trackLayer} reveal={reveal}
+    trackKey={participant && focusContextIdentityKey(participant.hostId, participant.id)} />
 }
 
 type SurfaceProps = ProjectionProps & {
+  trackKey: string | undefined
   window: FocusTimeWindow; position: number; skipped: boolean; reveal: () => void
   trackLayer: (node: HTMLDivElement | null) => void | (() => void)
 }
 
-const TrackSurface = memo(function TrackSurface({ row, source, window, position, skipped, trackLayer, reveal }: SurfaceProps) {
+const TrackSurface = memo(function TrackSurface({ row, source, window, position, skipped, trackLayer, reveal, trackKey }: SurfaceProps) {
   const { track, selected, nativeMessages, retainedWork, observing, now, scaleWidth, lanePath, laneProject, laneSummary,
     time, onSelect, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence } = row
   const { originalSource, trackHost, localIdentity, scope, agent, canonicalSessionId, name, trackRecords, timeline,
@@ -679,7 +706,6 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
     ? (record: ConversationRecord) => focusFilmFrames(record, trackHost, originalSource) : undefined,
   [trackHost, observing, originalSource])
   const recipients = useContext(TraceRecipients)
-  const trackKey = context && focusContextIdentityKey(context.hostId, sessionId)
   const tracing = !!trackKey && recipients?.has(trackKey)
   const includeInputs = needsCues || !!tracing
   const selectCues = useMemo(() => createFocusClipSelector(framesFor), [sessionId, framesFor])
@@ -1511,7 +1537,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     for (const label of labels) observer.observe(label, { box: 'border-box' })
     return () => { active = false; observer.disconnect() }
   }, [documentVisible, mode, tickLabels, time, range, ticks, scaleWidth])
-  const layer = useMemo(trackLayerRef, [])
+  const reportTracks = useContext(FocusTrackDemand)
+  const layer = useMemo(() => trackLayerRef(reportTracks), [reportTracks])
   const position = focusTimePosition(now, range)
   const projection = useMemo(() => ({ range, layer, position }), [range, layer, position])
   const previewRange = useMemo(() => preview?.records && focusMessageRange(preview.records), [preview?.records])
