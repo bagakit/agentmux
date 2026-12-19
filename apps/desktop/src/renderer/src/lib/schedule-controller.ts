@@ -206,7 +206,14 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
   const finish = (request: ScheduleRequest, created = false) => {
     const state = useLauncherState.getState()
     const draft = state.drafts[draftKey]?.schedule
-    if (!sameRequest(scheduleDraftFor(draft, entryKey)?.pending, request)) return false
+    if (!sameRequest(scheduleDraftFor(draft, entryKey)?.pending, request)) {
+      const retained = draft?.unconfirmedCreations
+      if (created && retained?.some(item => item.operationId === request.params.operationId)) {
+        state.setScheduleDraft(draftKey, { unconfirmedCreations: retained.filter(item => item.operationId !== request.params.operationId) })
+        if (isCurrent()) setError(undefined)
+      }
+      return false
+    }
     const submitted = created && draft?.formOperationId === request.params.operationId && draft.form
     // Only sourced forms must suppress a frozen initial message on reopen.
     // A completed ordinary form must not seed the next message or repeat rule.
@@ -315,8 +322,30 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) }
     }
   }
-  async function inspect() {
-    const request = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
+  async function keepCreation(onKept?: () => void) {
+    if (pending?.action !== 'create' || flight.current || entryKey) return
+    const state = useLauncherState.getState()
+    const draft = state.drafts[draftKey]?.schedule
+    if (draft?.pending?.action !== 'create' || !sameRequest(draft.pending, pending)) return
+    const release = claimAutomationPreparation(draftKey)
+    if (!release) {
+      setError('The original request is still being saved. Check it before editing separately.')
+      return
+    }
+    try {
+      setError(undefined)
+      if (!state.setScheduleDraft(draftKey, {
+        pending: undefined, unconfirmedCreations: [...(draft.unconfirmedCreations ?? []), draft.pending.params]
+      })) return
+      onKept?.()
+      await checkpointLauncherState()
+    } catch (failure) { setError(presentError(failure)) }
+    finally { release() }
+  }
+  async function inspect(previous?: ScheduleParamsMap['schedule.create']) {
+    const draft = useLauncherState.getState().drafts[draftKey]?.schedule
+    if (previous && !draft?.unconfirmedCreations?.includes(previous)) return
+    const request: ScheduleRequest | undefined = previous ? { action: 'create', params: previous } : scheduleDraftFor(draft, entryKey)?.pending
     if (!request || flight.current?.key === draftKey) return
     const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey)
     try {
@@ -325,7 +354,11 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         ? receipt.schedule.creationOperationId === request.params.operationId && matchesScheduleList(receipt.schedule, request.params.mote ? { mote: request.params.mote.target } : { target: request.params.target })
         : receipt.schedule.loopId === request.params.scheduleId)
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
-      if (sameIdentity && request.action === 'editOccurrence' && scheduleMatchesOccurrenceEdit(receipt.occurrenceEdit, request.params)) {
+      if (previous) {
+        setError(sameIdentity && requestMatches(request, receipt.schedule!)
+          ? `The Host has a matching arrangement for ${previous.operationId}. No request was repeated.`
+          : `The original save for ${previous.operationId} is still unconfirmed. No request was repeated.`)
+      } else if (sameIdentity && request.action === 'editOccurrence' && scheduleMatchesOccurrenceEdit(receipt.occurrenceEdit, request.params)) {
         setError('The original edit was recorded. The current arrangement is shown. Retry to confirm the original save.')
       } else setError(sameIdentity && requestMatches(request, receipt.schedule!)
         ? 'The Host now shows the requested state. The original save receipt is still unconfirmed; retry retains the same operation.'
@@ -334,5 +367,5 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     finally { if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) } }
   }
   const feedback = issue?.key === draftKey ? issue : undefined
-  return { pending, busy: busyKey === draftKey, error: feedback?.message ?? persistenceIssue ?? undefined, rejectedEdit: feedback?.rejectedEdit, perform, inspect }
+  return { pending, busy: busyKey === draftKey, error: feedback?.message ?? persistenceIssue ?? undefined, rejectedEdit: feedback?.rejectedEdit, perform, inspect, keepCreation }
 }

@@ -45,6 +45,7 @@ export type SubscriptionEntryDraft = { pending?: ScheduleRequest | undefined; su
 
 export type ScheduleDraft = SubscriptionEntryDraft & {
   form?: ScheduleFormDraft | undefined
+  unconfirmedCreations?: ScheduleParamsMap['schedule.create'][]
   /** The exact form claimed at submission. Survives JSON hydration, never sent to the Host. */
   formOperationId?: string
   subscriptions?: Record<string, SubscriptionEntryDraft>

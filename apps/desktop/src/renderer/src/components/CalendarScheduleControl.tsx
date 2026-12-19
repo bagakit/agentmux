@@ -103,7 +103,8 @@ export function CalendarScheduleControl({ target, mote, onStatusChange, initialM
         {editor !== 'request' ? <p className="continuous-progress-control__help">{creationKind === 'schedule' ? 'Sent to this Agent when due and input is available.' : 'Continue after completed work. Busy checks are skipped.'}</p> : null}
         <div hidden={creationKind !== 'schedule'}><ScheduleCreateForm key={draftKey} draftKey={draftKey} target={target} mote={mote} onReceipt={source.accept} records={source.records}
           reviewDestination={target ? ['Agent', target.hostId, target.agentSessionId].join(' · ') : mote?.title}
-          initialMessage={initialMessage} initialMessageContext={initialMessageContext} onMessageChange={onMessageChange} embedded reviewOriginal={editor === 'request'} /></div>
+          initialMessage={initialMessage} initialMessageContext={initialMessageContext} onMessageChange={onMessageChange} embedded
+          onLeaveOriginal={editor === 'request' ? () => openEditor('new') : undefined} /></div>
         <div hidden={creationKind !== 'progress'}>{progressForm}</div>
       </div>
     </div> : <ScheduleCreateForm key={draftKey} draftKey={draftKey} target={target} mote={mote} onReceipt={source.accept} records={source.records}

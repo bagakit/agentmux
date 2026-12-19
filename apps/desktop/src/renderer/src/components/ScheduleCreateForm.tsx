@@ -39,7 +39,7 @@ function draftWhen(form: ScheduleFormDraft) {
 }
 
 export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialMessage, initialMessageContext, onMessageChange, initialDate, records = [],
-  defaultTiming, defaultKind = 'daily', calendarEditor, onShowSaved, embedded = false, reviewDestination, onCreated, onLateSaved, reviewOriginal = false }: {
+  defaultTiming, defaultKind = 'daily', calendarEditor, onShowSaved, embedded = false, reviewDestination, onCreated, onLateSaved, onLeaveOriginal }: {
   draftKey: string; target?: ContinuousProgressTarget | undefined; mote?: { target: MotePreferencesTarget | null; title: string } | undefined; onReceipt(record: ContinuousProgressLoop): void
   initialMessage?: string | undefined; initialMessageContext?: string | undefined; onMessageChange?: ((value: string) => void) | undefined
   initialDate?: string; defaultTiming?: ScheduleFormDraft['timing']; defaultKind?: ScheduleFormDraft['kind']
@@ -50,7 +50,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   onCreated?: () => void
   onLateSaved?: (() => void) | undefined
   reviewDestination?: string | undefined
-  reviewOriginal?: boolean
+  onLeaveOriginal?: (() => void) | undefined
 }) {
   const [review, setReview] = useState<{ form: ScheduleFormDraft; destination: string }>()
   const timingName = useId()
@@ -112,7 +112,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   }
   const operation = useScheduleOperation(draftKey, onReceipt, confirmed)
   const original = operation.pending?.action === 'create' ? operation.pending.params : undefined
-  const reviewing = reviewOriginal || (embedded && !!original && draft?.formOperationId !== original.operationId)
+  const reviewing = !!onLeaveOriginal || (embedded && !!original && draft?.formOperationId !== original.operationId)
   const locked = operation.busy || !!operation.pending
   const openRequest = calendarEditor?.selection
   const anchor = openRequest?.anchor.isConnected ? openRequest.anchor : calendarEditor?.trigger.current ?? null
@@ -194,13 +194,26 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
       onChange={event => update({ checkIn: event.target.checked })} />Quiet follow-up (explicit opt-in)</label>
     {form.checkIn ? <p className="continuous-progress-control__help">at least {form.checkInPolicy.silenceMs / 3600000}h silence; {form.checkInPolicy.minIntervalMs / 3600000}h between attempts; {form.checkInPolicy.dailyBudget} attempts per local day. Quiet hours {form.checkInPolicy.quiet.start}–{form.checkInPolicy.quiet.end}.</p> : null}
   </>
+  const requestSummary = (request: NonNullable<typeof original>) => <>
+    {request.displayTitle && <p className="schedule-arrangement__message">Title · {request.displayTitle}</p>}
+    <p className="continuous-progress-control__help">{request.afterMs === undefined ? scheduleRuleLabel(request) : `Countdown · ${request.afterMs / 1000} seconds`}</p>
+    <p className="continuous-progress-control__prompt">{request.prompt}</p>
+  </>
   const contents = <>
     {embedded ? <ScheduleOperationNotice operation={operation} revealError /> : null}
-    {reviewing && original ? <div className="calendar-schedules__original">
-      {original.displayTitle && <p className="schedule-arrangement__message">Title · {original.displayTitle}</p>}
-      <p className="continuous-progress-control__help">{original.afterMs === undefined ? scheduleRuleLabel(original) : `Countdown · ${original.afterMs / 1000} seconds`}</p>
-      <p className="continuous-progress-control__prompt">{original.prompt}</p>
-    </div> : null}
+    {reviewing && original ? <div className="calendar-schedules__original">{requestSummary(original)}</div> : null}
+    {original && !operation.busy && <div className="calendar-schedules__notice">
+      <p>The original may still take effect. Saving separately creates another arrangement.</p>
+      <Button type="button" onClick={() => { setReview(undefined); void operation.keepCreation(onLeaveOriginal) }}>Keep original and edit separately</Button>
+    </div>}
+    {draft?.unconfirmedCreations?.length ? <details className="continuous-progress-control__details" onToggle={event => event.stopPropagation()}>
+      <summary>Previous requests · {draft.unconfirmedCreations.length}</summary>
+      {draft.unconfirmedCreations.map(request => <div key={request.operationId} className="continuous-progress-control__detail-body">
+        <code>{request.operationId}</code>
+        {requestSummary(request)}
+        <Button type="button" disabled={operation.busy} onClick={() => void operation.inspect(request)}>Check saved request</Button>
+      </div>)}
+    </details> : null}
     {copyOffered && initialMessage && !locked &&
       <p role="note">The original schedule draft was kept. <button type="button" className="automation-button" onClick={() => { update({ prompt: [form.prompt, initialMessage].filter(Boolean).join('\n') }); offerCopy(false) }}>Append current message</button></p>}
     <form className="calendar-schedules__form" hidden={reviewing} onSubmit={event => { event.preventDefault(); create() }}>
