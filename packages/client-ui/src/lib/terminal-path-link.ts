@@ -61,6 +61,40 @@ export function terminalUriTokens(text: string): { index: number; text: string }
   return [...text.matchAll(pattern)].map(match => ({ index: match.index, text: match[0] }))
 }
 
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u
+
+export function terminalHttpLinkText(token: string): string | null {
+  const boundary = token.search(/[\u3000-\u303f\uff00-\uffef]/u)
+  const value = boundary < 0 ? token : token.slice(0, boundary)
+  const address = /^(https?:\/\/)([^/?#]+)(.*)$/i.exec(value)
+  if (!address) return null
+  const [, scheme = '', host = '', suffix = ''] = address
+  let end = value.length
+  const prose = suffix.search(CJK)
+  if (prose === 1) return null
+  if (prose > 1) end = scheme.length + host.length + prose
+  if (!suffix) {
+    const start = host.search(CJK)
+    if (start > 0 && /^[a-zA-Z0-9.-]+\.[a-zA-Z]+$/u.test(host.slice(0, start))) end = scheme.length + start
+  }
+  return trimTerminalUriPunctuation(value.slice(0, end))
+}
+
+export function trimTerminalUriPunctuation(value: string): string {
+  let end = value.length
+  while (end && /[.,;!]/u.test(value[end - 1]!)) end--
+  for (const [open, close] of [['(', ')'], ['[', ']'], ['{', '}']] as const) {
+    if (value[end - 1] !== close) continue
+    let balance = 0
+    for (let index = 0; index < end; index++) {
+      if (value[index] === open) balance++
+      if (value[index] === close) balance--
+    }
+    while (balance < 0 && value[end - 1] === close) { end--; balance++ }
+  }
+  return value.slice(0, end)
+}
+
 const NAME = String.raw`[\p{L}\p{M}\p{N}\p{Pc}\p{Pd}\p{Extended_Pictographic}\u200c\u200d.@+%~]`
 const PARENTHESIZED_FILENAME = new RegExp(String.raw`^\((` + NAME + String.raw`+\.\p{L}[\p{L}\p{N}]+)\)$`, 'u')
 const SEGMENT = String.raw`(?:` + NAME + String.raw`|\\[ \t]|\(` + NAME + String.raw`+\)|\[` + NAME + String.raw`+\])+`

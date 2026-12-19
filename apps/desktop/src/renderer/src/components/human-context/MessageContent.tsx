@@ -1,10 +1,10 @@
 import { createContext, useContext, useMemo } from 'react'
 import type { ContextMessagePart, ContextSource } from '@agentmux/core'
+import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
 import { ConversationParts, createConversationReader, highlightConversationText } from '@agentmux/client-ui/components/ConversationParts'
 import { api } from '../../lib/api'
-import { terminalHttpLinkText } from '../../lib/terminal-http-link'
-import { attachmentName, MessageResource } from './MessageAttachments'
-import { structured, type Message } from './inboxPages'
+import { MessageResource } from './MessageAttachments'
+import type { Message } from './inboxPages'
 export { MessageMediaSession, MessageMediaScope, mediaRevision } from './MessageAttachments'
 
 export const MatchTerm = createContext('')
@@ -14,10 +14,10 @@ export function MatchText({ text }: { text: string }) {
 }
 
 const openLink = (url: string) => api.ui.openExternal(url)
-const readParts = createConversationReader(terminalHttpLinkText, attachmentName)
+const readParts = createConversationReader()
 
 export function messageLinks(row: Message) {
-  if (row.deleted || row.retained || row.truncated || row.kind === 'document' || (!row.parts?.length && structured(row))) return []
+  if (row.deleted || row.retained || row.truncated || row.kind === 'document' || (!row.parts?.length && isStructuredContextMessage(row))) return []
   return readParts(row.parts?.length ? row.parts : [{ kind: 'text', text: row.text }]).links
 }
 

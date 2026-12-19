@@ -2,7 +2,7 @@ import type { ContextMessagePart, ContextMessageStyle } from '@agentmux/core'
 import type { readConversationMarkdown } from './agent-markdown.js'
 import { conversationLinkTarget } from './link-url.js'
 import { joinReading, type ReadingPiece, type ReadingText } from './markdown-reading.js'
-import { terminalUriTokens } from './terminal-path-link.js'
+import { terminalHttpLinkText, terminalUriTokens } from './terminal-path-link.js'
 
 export type MessageResource = Extract<ContextMessagePart, { resourceId: string }>
 type AuthoredLink = Extract<ContextMessagePart, { kind: 'link' }>
@@ -22,35 +22,11 @@ export function messageAttachmentName(part: MessageResource) {
   return part.name?.split(/[\\/]/u).pop()?.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/^\.+/u, '') || part.kind
 }
 
-const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u
-
-export function proseHttpLinkText(token: string) {
-  const address = /^(https?:\/\/)([^/?#]+)(.*)$/iu.exec(token)
-  if (!address) return null
-  const [, scheme = '', host = '', suffix = ''] = address
-  let end = token.length
-  const prose = suffix.search(cjk)
-  if (prose === 1) return null
-  if (prose > 1) end = scheme.length + host.length + prose
-  if (!suffix) {
-    const boundary = host.search(cjk)
-    if (boundary > 0 && /^[a-zA-Z0-9.-]+\.[a-zA-Z]+$/u.test(host.slice(0, boundary))) end = scheme.length + boundary
-  }
-  while (end && /[.,;!]/u.test(token[end - 1]!)) end--
-  for (const [open, close] of [['(', ')'], ['[', ']'], ['{', '}']] as const) {
-    if (token[end - 1] !== close) continue
-    let balance = 0
-    for (let index = 0; index < end; index++) {
-      if (token[index] === open) balance++
-      if (token[index] === close) balance--
-    }
-    while (balance < 0 && token[end - 1] === close) { end--; balance++ }
-  }
-  return token.slice(0, end)
+export function messageAttachmentLabel(part: MessageResource, name = messageAttachmentName) {
+  return part.name ? name(part) : `[${part.kind}]`
 }
 
-export function visitProseLinks(text: string, httpLinkText: (token: string) => string | null,
-  visit: (href: string, index: number) => void) {
+export function visitProseLinks(text: string, visit: (href: string, index: number) => void, httpLinkText = terminalHttpLinkText) {
   if (!/https?:\/\//iu.test(text)) return
   const scanText = text.replace(/[\u3000-\u303f\uff00-\uffef]/gu, character =>
     /[\s、。，；：！？（）「」『』《》〈〉【】〔〕｡｢｣､]/u.test(character) ? ' ' : '~')
@@ -62,7 +38,7 @@ export function visitProseLinks(text: string, httpLinkText: (token: string) => s
   }
 }
 
-function readProse(parts: TextPart[], httpLinkText: (token: string) => string | null, links: AuthoredLink[], pieces: ReadingPiece[]): MessageProse {
+function readProse(parts: TextPart[], links: AuthoredLink[], pieces: ReadingPiece[], httpLinkText?: typeof terminalHttpLinkText): MessageProse {
   const text = parts.map(part => part.text).join('')
   const first = parts[0]?.style
   const style = first && parts.every(part => part.style?.role === first.role && part.style?.tone === first.tone) ? first : undefined
@@ -86,18 +62,18 @@ function readProse(parts: TextPart[], httpLinkText: (token: string) => string | 
     }
     tokens.push({ link, fragments })
   }
-  visitProseLinks(text, httpLinkText, (href, start) => {
+  visitProseLinks(text, (href, start) => {
     const link: AuthoredLink = { kind: 'link', text: href, href }
     links.push(link)
     take(start)
     take(start + href.length, link)
-  })
+  }, httpLinkText)
   take(text.length)
   return { kind: 'prose', tokens, style }
 }
 
 export function readConversationParts(parts: readonly ContextMessagePart[], readMarkdown: typeof readConversationMarkdown,
-  httpLinkText: (token: string) => string | null, resourceLabel: (part: MessageResource) => string | undefined): ConversationReading {
+  resourceLabel: (part: MessageResource) => string | undefined, httpLinkText?: typeof terminalHttpLinkText): ConversationReading {
   const links: AuthoredLink[] = []
   const pieces: ReadingPiece[] = []
   let hasSections = false
@@ -106,7 +82,7 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
     let prose: TextPart[] = []
     function flush() {
       if (!prose.length) return
-      body.push(readProse(prose, httpLinkText, links, pieces))
+      body.push(readProse(prose, links, pieces, httpLinkText))
       prose = []
     }
     for (let index = start; index < end; index++) {

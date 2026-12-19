@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import type { ContextMessagePart } from '@agentmux/core'
 import { readConversationMarkdown } from '../lib/agent-markdown.js'
-import { messageAttachmentName, proseHttpLinkText, readConversationParts,
+import { messageAttachmentLabel, readConversationParts,
   type ConversationReading, type MessageResource, type MessageSection, type MessageSegment } from '../lib/conversation-reading.js'
 import { readingQuery } from '../lib/reading-find.js'
 import { ConversationFormattedText } from './AgentMarkdown.js'
@@ -10,13 +10,12 @@ import { ConversationWords, highlightWords, styledWords, withMessageRole } from 
 
 export { highlightConversationText } from './ConversationWords.js'
 
-export function createConversationReader(httpLinkText = proseHttpLinkText, resourceLabel = messageAttachmentName) {
+export function createConversationReader(httpLinkText?: (token: string) => string | null, resourceLabel?: (part: MessageResource) => string) {
   const cache = new WeakMap<readonly ContextMessagePart[], ConversationReading>()
   return (parts: readonly ContextMessagePart[]): ConversationReading => {
     const known = cache.get(parts)
     if (known) return known
-    const reading = readConversationParts(parts, readConversationMarkdown, httpLinkText,
-      part => part.name ? resourceLabel(part) : `[${part.kind}]`)
+    const reading = readConversationParts(parts, readConversationMarkdown, part => messageAttachmentLabel(part, resourceLabel), httpLinkText)
     cache.set(parts, reading)
     return reading
   }

@@ -1,11 +1,12 @@
 import type { ContextMessagePart, ContextSignal } from '@agentmux/core'
 import type { Blockquote, Definition, FootnoteDefinition, Link, Root, RootContent, PhrasingContent } from 'mdast'
-import { messageAttachmentName, proseHttpLinkText, readConversationParts, visitProseLinks, type MessageResource } from './conversation-reading.js'
+import { messageAttachmentLabel, readConversationParts, visitProseLinks, type MessageResource } from './conversation-reading.js'
 import { htmlBlocks, htmlInlines, type HtmlProjection } from './markdown-html.js'
 import { htmlTableSections, joinReading, readMarkdownBlocks, type MessageLink, type ReadingPiece, type ReadingText, type ReadingWord } from './markdown-reading.js'
 import { markdownCardGroups, markdownReadingGrammar, splitBareMarkdownLink } from './markdown-source.js'
 
-export { htmlTableSections, messageAttachmentName }
+export { htmlTableSections }
+export { messageAttachmentName } from './conversation-reading.js'
 
 /** remark owns the grammar. This projection retains semantics as data, never executable HTML. */
 export type InlineNode =
@@ -419,16 +420,16 @@ export function readContextContent(event: ContextSignal, parts: readonly Context
     const { kind, text } = event
     if (kind !== 'text' && (!text || isStructuredContextMessage({ kind, text }))) return
     const links: string[] = []
-    visitProseLinks(text, proseHttpLinkText, href => links.push(href))
+    visitProseLinks(text, href => links.push(href))
     return { text, links, media }
   }
   let resources: Set<string> | undefined
-  const reading = readConversationParts(parts, readConversationMarkdown, proseHttpLinkText, part => {
+  const reading = readConversationParts(parts, readConversationMarkdown, part => {
     resources ??= new Set(event.resources)
     if (!resources.has(part.resourceId)) return
-    const name = part.name && messageAttachmentName(part)
-    media.push({ kind: part.kind, ...(name && { name }) })
-    return name || `[${part.kind}]`
+    const label = messageAttachmentLabel(part)
+    media.push({ kind: part.kind, ...(part.name && { name: label }) })
+    return label
   })
   if (!reading.text && !reading.links.length && !media.length) return
   return { text: reading.text, links: reading.links.map(link => link.href), media }
