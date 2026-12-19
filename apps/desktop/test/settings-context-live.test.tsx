@@ -6,6 +6,8 @@ import { contextScopeId } from '@agentmux/core/mote-preferences'
 import { api } from '../src/renderer/src/lib/api'
 import { ContextSyncStatus } from '../src/renderer/src/components/ContextSyncStatus'
 import { useDeliveryPage } from '../src/renderer/src/components/settings/context/useDeliveryPage'
+import { useExistingGrants } from '../src/renderer/src/components/settings/context/useExistingGrants'
+import { sourceKey } from '../src/renderer/src/lib/context-source'
 import { useSourceNames } from '../src/renderer/src/components/settings/context/useSourceNames'
 import { HookActivity } from '../src/renderer/src/components/settings/automation/HookActivity'
 import { composerDOM } from './helpers/composer-dom-fixture'
@@ -126,10 +128,10 @@ it('refreshes only the private label for an exact source and retains the previou
 it.each(['collection', 'hook', 'activity'] as const)('checks an in-flight %s against the incoming sharing page', async kind => {
   function Sharing() {
     const { displayPage } = useDeliveryPage(true, 'context.sharing', {})
-    return <output>{displayPage?.items.map(row => row.subscription.receiving ? 'on' : 'off')}</output>
+    return <output>{displayPage?.items.map(row => row.subscription.reviewed)}</output>
   }
   const hook = { subscriptionId: grant.subscriptionId, source, enabled: true }
-  const shared = (receiving: boolean) => ({ items: [{ subscription: { ...grant, receiving }, hook }], next: null })
+  const shared = (reviewed: number) => ({ items: [{ subscription: { ...grant, reviewed }, hook }], next: null })
   const slow = Promise.withResolvers<ReturnType<typeof shared>>()
   const last = Promise.withResolvers<ReturnType<typeof shared>>()
   const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce({ items: [], next: null })
@@ -139,16 +141,16 @@ it.each(['collection', 'hook', 'activity'] as const)('checks an in-flight %s aga
   await settle()
   const event: UserContextChange = kind === 'collection' ? { kind, source } : { ...signal, kind }
   for (let index = 0; index < 100; index++) change(event)
-  await act(async () => slow.resolve(shared(true)))
+  await act(async () => slow.resolve(shared(1)))
   // Collection and activity do not change receiving. A rule change needs a new check.
-  expect(dom.container.textContent).toBe(kind === 'hook' ? '' : 'on')
+  expect(dom.container.textContent).toBe(kind === 'hook' ? '' : '1')
   await settle()
   expect(call).toHaveBeenCalledTimes(3)
   change(kind === 'collection' ? { kind, source: { ...source, accountId: 'other' } }
     : { ...signal, kind, scopeId: contextScopeId({ ...target, zoneId: 'other' }) })
-  await act(async () => last.resolve(shared(false)))
+  await act(async () => last.resolve(shared(2)))
   await settle()
-  expect(dom.container.textContent).toBe('off')
+  expect(dom.container.textContent).toBe('2')
   expect(call).toHaveBeenCalledTimes(3)
 })
 
@@ -201,4 +203,28 @@ it('refreshes just the changed name when a whole grant page falls outside the fi
   await settle()
   expect(call.mock.calls).toEqual([['context.sources', { source: changed }]])
   expect(dom.container.textContent).toContain('50 Other Updated')
+})
+
+it('finishes an off-page access check across progress and discards it as soon as membership changes', async () => {
+  const home = { target, name: 'Home', archived: false }
+  const selected = [{ ...source, channelId: 'off-page' }]
+  const key = sourceKey(selected[0]!)
+  function Check() {
+    const read = useDeliveryPage(true, 'context.ls', { target })
+    const lookup = useExistingGrants(home, selected, read.page?.subscriptions, !!read.page?.next, read.error)
+    return <output>{lookup(key)?.item === null ? 'absent' : 'checking'}</output>
+  }
+  const pending = Promise.withResolvers<{ items: []; next: null }>()
+  const call = vi.spyOn(api.userContext, 'call').mockImplementation(async method =>
+    method === 'context.ls' ? { subscriptions: [{ ...grant }], next: grant.subscriptionId } : pending.promise)
+  await dom.render(<Check />)
+  change({ kind: 'collection', source })
+  await settle()
+  expect(call.mock.calls.map(([method]) => method)).toEqual(['context.ls', 'context.sharing', 'context.ls'])
+  await act(async () => pending.resolve({ items: [], next: null }))
+  expect(dom.container.textContent).toBe('absent')
+  act(() => change({ ...signal, source: selected[0]!, subscriptionId: 'added' }))
+  expect(dom.container.textContent).toBe('checking')
+  await settle()
+  expect(call.mock.calls.filter(([method]) => method === 'context.sharing')).toHaveLength(2)
 })

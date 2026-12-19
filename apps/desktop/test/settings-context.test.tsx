@@ -3423,6 +3423,29 @@ async function withApprovalDraft(run: (controls: {
   }
 }
 
+it('retires the displayed original on a live change while keeping the approval draft in place', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  await withApprovalDraft(async ({ form, pause, requests }) => {
+    const editor = form().querySelector('textarea')
+    const { target } = requests('context.ls')[0] as UserContextParamsMap['context.ls']
+    await pause()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const before = requests('context.ls').length
+      act(() => watch.mock.calls.at(-1)![0]({
+        kind: 'subscription', scopeId: contextScopeId(target), source: second, subscriptionId: 'origin'
+      }))
+      expect(form().textContent).toContain('Original access unconfirmed')
+      expect(form().querySelector('textarea')).toBe(editor)
+      expect(editor?.value).toBe(exact)
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      expect(form().textContent).toContain('Receiving paused')
+      expect(requests('context.ls')).toHaveLength(before + 1)
+      expect(requests('context.disclose')).toEqual([])
+    } finally { vi.useRealTimers() }
+  })
+})
+
 it('refreshes an off-page original on each explicit access refresh without losing the editor', async () => {
   await withApprovalDraft(async ({ form, pause, moveOriginalOffPage, requests }) => {
     const editor = form().querySelector<HTMLTextAreaElement>('textarea')!
