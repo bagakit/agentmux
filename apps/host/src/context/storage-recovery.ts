@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join, relative } from 'node:path'
 import { captureRecoveryFile, hashRecoveryFile, recoverySourceCapture, restoreMissingRecoveryFile, snapshotRecoveryFile } from '@agentmux/core/storage-recovery'
-import type { RecoveryGap, RecoveryRestoreMember, RecoverySource } from '@agentmux/core'
+import { AgentMuxError, type RecoveryGap, type RecoveryRestoreMember, type RecoverySource } from '@agentmux/core'
 import { contextIdentity, identityPath, readIdentity } from './storage-identity.js'
 
 const databaseName = 'user-context.sqlite'
@@ -20,6 +20,12 @@ function snapshotIdentity(file: string) {
     if (state.kind === 'ready') return state.incarnation
     if (state.kind === 'legacy') return null
   } finally { db.close() }
+}
+
+function matchingPair(database: string, identity: string) {
+  if (!lstatSync(database, { throwIfNoEntry: false })?.isFile()) return false
+  const expected = snapshotIdentity(database)
+  return expected !== undefined && readIdentity(identity) === expected
 }
 
 function recoveredContextTables(db: DatabaseSync) {
@@ -74,9 +80,6 @@ async function prepareDatabase(member: RecoveryRestoreMember, file: string): Pro
 }
 
 async function restoreMissingContextDatabase(member: RecoveryRestoreMember): Promise<'restored' | 'same' | 'conflict'> {
-  const identity = snapshotIdentity(member.file)
-  const existing = readIdentity(identityPath(member.target))
-  if (identity === undefined || existing !== null && existing !== identity) return 'conflict'
   if (member.originalSHA256 && member.originalSHA256 !== member.sha256)
     return restoreMissingRecoveryFile(member.file, member.target, member.sha256)
   // Direct owner restores and operations admitted before preparation was
@@ -158,15 +161,22 @@ export function createHostContextStorageRecoverySource(directory: string): Recov
       } else if (identity) missing(databaseName)
       return { revision: createHash('sha256').update(JSON.stringify(members.map(member => [member.id, member.revision]))).digest('hex'), members, gaps }
     }),
+    // The independent thread database does not depend on the Context pair.
+    restoreGroup: id => id === threadsName ? 0 : 1,
     async prepareRestore(members, output) {
       const database = members.find(member => member.id === databaseName)
       const identity = members.find(member => member.id === identityName)
+      const path = join(directory, databaseName)
       if (database || identity) {
-        const path = join(directory, databaseName)
-        const original = database?.file ?? path
-        const expected = lstatSync(original, { throwIfNoEntry: false })?.isFile() ? snapshotIdentity(original) : undefined
-        if (expected === undefined || readIdentity(identity?.file ?? identityPath(path)) !== expected)
-          return { state: 'unavailable', selectors: [{ memberId: (database ?? identity)!.id, reason: 'RECOVERY_SOURCE_CHANGED' }] }
+        const unavailable = (reason: string) => ({
+          state: 'unavailable' as const, selectors: [{ memberId: database?.id ?? identityName, reason }]
+        })
+        try {
+          if (!matchingPair(database?.file ?? path, identity?.file ?? identityPath(path))) return unavailable('RECOVERY_SOURCE_CHANGED')
+        } catch {
+          // An unreadable surviving member only invalidates this pair.
+          return unavailable('RECOVERY_SOURCE_UNAVAILABLE')
+        }
       }
       const prepared: RecoveryRestoreMember[] = []
       // Put the database before its paired identity, also for older manifests.
@@ -185,14 +195,27 @@ export function createHostContextStorageRecoverySource(directory: string): Recov
     async restoreMissing(member: RecoveryRestoreMember) {
       const target = targets.find(item => item.id === member.id)
       if (!target || member.target !== target.target || relative(directory, target.target).startsWith('..')) throw new Error('The recovery target is outside the Host Context owner.')
-      if (target.id === databaseName) return restoreMissingContextDatabase(member)
-      if (target.id === identityName) {
-        const database = join(directory, databaseName)
-        // Captures put the database first. Never leave an orphan sidecar if
-        // restoring it was skipped, rejected or not selected.
-        if (!lstatSync(database, { throwIfNoEntry: false })?.isFile() || snapshotIdentity(database) !== readIdentity(member.file)) return 'conflict'
+      if (target.id === threadsName) return restoreMissingRecoveryFile(member.file, target.target, member.sha256)
+      const database = join(directory, databaseName)
+      const identity = identityPath(database)
+      const matches = () => {
+        if (target.id === identityName) return matchingPair(database, member.file)
+        // Only a pair selected together has an identity beside the prepared
+        // database. A database-only restore depends on the surviving file.
+        const published = lstatSync(identity, { throwIfNoEntry: false })
+        return matchingPair(member.file, published ? identity : identityPath(member.file))
       }
-      return restoreMissingRecoveryFile(member.file, target.target, member.sha256)
+      const changed = () => {
+        // A direct owner call can report a conflict. For an admitted operation
+        // Core reserves conflict for an existing target it actually retained.
+        if (!member.originalSHA256) return 'conflict' as const
+        throw new AgentMuxError('The User Context pairing changed during restore. Keep both originals and inspect the recovery operation.', 'RECOVERY_SOURCE_CHANGED')
+      }
+      if (!matches()) return changed()
+      const result = target.id === databaseName
+        ? await restoreMissingContextDatabase(member)
+        : await restoreMissingRecoveryFile(member.file, target.target, member.sha256)
+      return matches() ? result : changed()
     },
     subscribe(changed, unavailable) {
       const targetPaths = new Set(targets.map(item => item.target))
