@@ -12,6 +12,16 @@ const message: ContextSignal = { id: 'message', senderId: 'author', at: 1, kind:
 
 afterEach(() => { vi.restoreAllMocks() })
 
+it('preserves terminal punctuation boundaries while message prose keeps fullwidth target characters', () => {
+  const url = 'https://example.org/r１２３'
+  expect(tokens.terminalHttpLinkText(url)).toBe('https://example.org/r')
+  expect(tokens.terminalHttpLinkText('HtTpS://例子.test/demo。')).toBe('HtTpS://例子.test/demo')
+  expect(tokens.terminalHttpLinkText('https://例子.测试/文档')).toBeNull()
+  expect(tokens.terminalHttpLinkText('https://example.org报告')).toBe('https://example.org')
+  expect(tokens.trimTerminalUriPunctuation('file(name)[2]{v}}!')).toBe('file(name)[2]{v}')
+  expect(readContextContent({ ...message, text: url }, undefined)?.links).toEqual([url])
+})
+
 it('reads unstructured notices and file captions literally without turning resource IDs into media', () => {
   const parse = vi.spyOn(markdownReadingGrammar, 'parse')
   for (const [kind, text] of [

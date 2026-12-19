@@ -1,10 +1,14 @@
 import type { ContextMessagePart, ContextSignal } from '@agentmux/core'
 import { readContextContent } from '@agentmux/client-ui/agent-markdown'
 import { ConversationParts, createConversationReader } from '@agentmux/client-ui/components/ConversationParts'
+import * as terminalLinks from '@agentmux/client-ui/terminal-path-link'
 import { Window } from 'happy-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
+import { messageLinks, projectedText } from '../../../apps/desktop/src/renderer/src/components/human-context/MessageContent'
 import { markdownReadingGrammar } from '../src/lib/markdown-source.js'
+
+vi.mock('../../../apps/desktop/src/renderer/src/lib/api', () => ({ api: {} }))
 
 const card: ContextSignal = {
   id: 'message', senderId: 'author', at: 1, kind: 'card',
@@ -14,6 +18,37 @@ const card: ContextSignal = {
 const reader = createConversationReader()
 
 afterEach(() => { vi.restoreAllMocks() })
+
+it('shares complete address checks and safe attachment labels with desktop copy and link search', () => {
+  const boundary = vi.spyOn(terminalLinks, 'terminalHttpLinkText')
+  const first = 'https://ａｂｃ．test/v１２３'
+  const second = 'HtTpS://例子.test/task(2)'
+  const parts: ContextMessagePart[] = [
+    { kind: 'text', text: first + '，HtTpS://例' },
+    { kind: 'text', text: '子.test/task(2)).中文', style: { marks: ['bold'] } },
+    { kind: 'file', resourceId: 'doc', name: 'folder\\..\u202e报告.pdf' },
+    { kind: 'image', resourceId: 'photo' }
+  ]
+  const row = { ...card, sequence: 1, truncated: false, parts }
+  const text = `${first}，${second}).中文报告.pdf[image]`
+  expect(readContextContent(card, parts)).toEqual({
+    text, links: [first, second], media: [{ kind: 'file', name: '报告.pdf' }, { kind: 'image' }]
+  })
+  expect(boundary).toHaveBeenCalledTimes(2)
+  boundary.mockClear()
+  expect(projectedText(parts)).toBe(text)
+  expect(messageLinks(row).map(link => link.href)).toEqual([first, second])
+  expect(boundary).toHaveBeenCalledTimes(2)
+})
+
+it('exposes the same notice links on desktop and in context without opening structured originals', () => {
+  const href = 'https://example.org/release'
+  const notice = { ...card, sequence: 1, truncated: false, kind: 'other' as const, text: `[deploy] ${href}` }
+  expect(messageLinks(notice).map(link => link.href)).toEqual([href])
+  expect(readContextContent(notice, undefined)?.links).toEqual([href])
+  expect(messageLinks({ ...notice, text: JSON.stringify([0, { callback: href }]) })).toEqual([])
+  expect(messageLinks({ ...notice, truncated: true })).toEqual([])
+})
 
 it('reads across styled fragments and separates visible labels from complete link targets', () => {
   const parts: ContextMessagePart[] = [
@@ -105,6 +140,8 @@ it('finds and highlights details summaries in order without exposing closed bodi
   const reading = reader(parts)
   expect(reading.text).toBe(content?.text)
   expect(reading.links.map(link => link.href)).toEqual(content?.links)
+  expect(projectedText(parts)).toBe(content?.text)
+  expect(messageLinks({ ...card, sequence: 1, truncated: false, parts }).map(link => link.href)).toEqual(content?.links)
   const view = new Window()
   try {
     const root = view.document.createElement('div')
