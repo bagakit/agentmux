@@ -95,7 +95,7 @@ const launch = async (_work: unknown, creationOperationId: string) => {
 const work = {
   kind: 'internal' as const,
   thread: 'shared' as const,
-  mote: { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: root } }
+  mote: { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: root! } }
 }
 
 try {

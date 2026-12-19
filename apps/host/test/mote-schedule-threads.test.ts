@@ -803,7 +803,23 @@ it('keeps the event input epoch through a storage cut before Thread preparation'
   } finally { await close() }
 })
 
-it.each(['exited', 'live', 'submitted'] as const)('polls the original Hook preparation with owner state %s without opening history', async mode => {
+it('does not repeat an incomplete Thread launch across a storage cut', async () => {
+  const instance = await fixture()
+  try {
+    const threads = instance.open()
+    const attempt = () => threads.dispatch(instance.shared, 'Check changes', occurrence('incomplete', 12), current, false, instance.root)
+    instance.launch.mockRejectedValueOnce(Error('Interrupted launch'))
+    await expect(attempt()).rejects.toThrow('Interrupted launch')
+    const recovery = await instance.store.admitRecoveryInputCut({ operationId: 'before-retry', sourceSHA256: 'b'.repeat(64) })
+    expect(recovery.state).toBe('admitted')
+    await instance.inner.registry.load('local')
+    await expect(attempt()).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+    expect(instance.launch).toHaveBeenCalledOnce()
+    expect(instance.inner.kernel.input).not.toHaveBeenCalled()
+  } finally { await instance.close() }
+})
+
+it.each(['exited', 'live', 'unknown', 'submitted'] as const)('polls the original Hook preparation with owner state %s without opening history', async mode => {
   const { instance, collect, reopen, poll, row, close } = await liveThread()
   try {
     const submit = vi.spyOn(instance.client, 'submitAgentPrompt')
@@ -813,7 +829,8 @@ it.each(['exited', 'live', 'submitted'] as const)('polls the original Hook prepa
     await poll()
     expect(row()).toMatchObject({ status: 'unknown', due: expect.any(Number) })
     expect(Number(row().due)).toBeLessThan(0)
-    const pid = mode === 'live' ? process.pid : Number((await promisify(execFile)(process.execPath, ['-p', 'process.pid'])).stdout)
+    const pid = mode === 'live' ? process.pid : mode === 'unknown' ? Number.MAX_SAFE_INTEGER
+      : Number((await promisify(execFile)(process.execPath, ['-p', 'process.pid'])).stdout)
     const journal = new DatabaseSync(instance.path)
     try {
       const submission = { owner: 'previous', pid, phase: mode === 'submitted' ? 'submitted' : 'authorizing' }
@@ -838,7 +855,7 @@ it.each(['exited', 'live', 'submitted'] as const)('polls the original Hook prepa
   } finally { await close() }
 })
 
-it.each(['poll', 'history', 'conflict', 'no-receipt', 'legacy'] as const)('reconciles only the independently saved Hook key after Thread loss via %s', async mode => {
+it.each(['poll', 'history', 'conflict', 'no-receipt', 'legacy', 'unreadable', 'disabled'] as const)('reconciles only the independently saved Hook key after Thread loss via %s', async mode => {
   const { instance, context, collect, reopen, poll, row, close } = await liveThread()
   try {
     await collect('event')
@@ -857,12 +874,15 @@ it.each(['poll', 'history', 'conflict', 'no-receipt', 'legacy'] as const)('recon
     const journal = new DatabaseSync(instance.path)
     try {
       if (mode === 'conflict') journal.exec(`UPDATE inputs SET body=json_set(body,'$.run.runId','different')`)
+      else if (mode === 'unreadable') journal.exec('ALTER TABLE inputs RENAME COLUMN body TO unavailable')
       else journal.exec('DELETE FROM inputs')
     } finally { journal.close() }
     if (mode === 'legacy') {
       const database = new DatabaseSync(context.path)
       try { database.exec('ALTER TABLE hook_batches DROP COLUMN inputKey') } finally { database.close() }
     }
+    if (mode === 'disabled') await context.host.automationHooks.call('automation.hook', { target, subscriptionId: 'first', enabled: false,
+      rule: { event: 'group', prompt: 'Read changes', thread: 'shared', debounceMs: 0, maxWaitMs: 10000, revision: 1 } }, person)
     const inspect = vi.spyOn(instance.client, 'inspectAgentInput')
     const wake = vi.spyOn(instance.client, 'rejoinAgentInputWaiting')
     reopen()
