@@ -134,6 +134,7 @@ export type Demand = {
   alignment?: DemandAlignment
   grounding?: DemandGrounding
   groundingWorkRound?: number
+  groundingRequests?: Record<string, string>
   /** Original Goal report retained when a combined result is accepted. */
   acceptedGroundingSource?: DemandGrounding
   acceptedResults?: DemandGrounding[]
