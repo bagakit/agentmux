@@ -553,7 +553,7 @@ it('checks a Thread without dispatch and explicitly wakes its owned wait on the 
   expect(editor(view.element).textContent).toBe('Later draft')
 })
 
-it.each([false, true])('rechecks a Thread once when stop events arrive before the submit reply (visit interrupted=%s)', async hidden => {
+it.each(['visible', 'hidden', 'reopened'])('rechecks a Thread once when stop events arrive before the submit reply (%s)', async timing => {
   const reply = deferred<void>(), read = deferred<MoteDialogueInputInspection>()
   const { source, submit, inspect, original, view } = await startWaitingThread(successor, reply.promise)
   const stopped = stoppedThread(original), operationId = original.route!.operationId
@@ -563,12 +563,14 @@ it.each([false, true])('rechecks a Thread once when stop events arrive before th
     source.emit({ type: 'agent-input', receipt: stopped.input! })
     source.emit({ type: 'agent-input', receipt: waitingThreadReceipt(operationId, false, main).input! })
   })
-  if (hidden) {
-    await click(button(view.element, 'Threads'))
-    await click(button(view.element, 'Discussion'))
-  }
+  if (timing !== 'visible') await click(button(view.element, 'Threads'))
+  if (timing === 'reopened') await click(button(view.element, 'Discussion'))
   expect(inspect).not.toHaveBeenCalled()
   await act(async () => reply.resolve())
+  if (timing === 'hidden') {
+    expect(inspect).not.toHaveBeenCalled()
+    await click(button(view.element, 'Discussion'))
+  }
   const panel = await openThreadDetails(view.element)
   expect(inspect).toHaveBeenCalledExactlyOnceWith({ target, operationId, thread: true })
   await act(async () => read.resolve(stopped))
