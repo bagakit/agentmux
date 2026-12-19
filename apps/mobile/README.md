@@ -73,6 +73,8 @@ pnpm --filter @agentmux/mobile verify:standalone
 
 仅发布 `apps/mobile/dist-web/` 的静态产物。保留服务端原有的 WebSocket 升级路由，给带哈希的 assets 使用长期不可变缓存，入口与清单重新校验，更新时保留旧页面仍可能加载的资源。独立网页由站点更新，不参加 Mac 托管页的版本切换。验证脚本在仓库外临时目录执行类型检查和构建，使用已安装的第三方依赖与第一方包声明的产物。
 
+静态站支持预压缩时，可改用 `pnpm --filter @agentmux/mobile build:static`。同一份 `dist-web/` 在带哈希的 JS、CSS 旁生成已回读校验的 `.br` 和 `.gz`。站点按 `Accept-Encoding` 协商，保留原 URL、类型和原文件，设置对应的 `Content-Encoding` 与 `Vary: Accept-Encoding`。入口和清单仍每次重新校验。没有启用协商的站点继续用普通构建。
+
 原生 iOS 与 Android 包装需要先同步网页产物。
 
 ```sh
@@ -87,6 +89,12 @@ open apps/mobile/ios/App/App.xcodeproj
 改手机界面前先读[手机客户端的呈现](../../docs/design/presentation/mobile-client.md)：手机的尺度、控件、文案、状态与动效由该页定义。共享组件要分清 Desktop 默认与手机适配的范围，不能只把桌面布局缩小。
 
 真实 MobileApp 的操作与采图入口是 [capture-ui.mjs](scripts/fixtures/mobile-product-redesign/capture-ui.mjs)，参数和受控边界见[场景说明](scripts/fixtures/mobile-product-redesign/scenario.md)。完整截图须经[独立看图评审](../../docs/guides/agent-visual-e2e-review.md)；构建与采图成功不等于视觉或真机验收通过。
+
+### 重开和单手操作回归
+
+完成依赖构建后执行 `pnpm --filter @agentmux/mobile test:gateway`。需要 OpenSSL、Playwright Core 和 Chromium。可通过 `PLAYWRIGHT_CORE_PATH` 指定 Playwright Core 模块目录，通过 `CHROME_PATH` 指定 Chromium 可执行文件，通过 `MOBILE_PROOF` 指定截图目录。测试使用临时浏览器资料、回环 HTTPS 站点、独立 WSS 网关和隔离 Host，Agent 输出由夹具提供，无需访问公网。
+
+入口、同设备重启、禁用缓存的 gzip 与 Brotli 分别计量。查看输出中的 `answerMs` 和各脚本请求起止时间及传输量。计时从导航开始到原回复进入可见对话后的动画帧，另行核对编辑器和草稿。已配对设备应在渲染器下载完成前开始请求连接脚本，原对话资源须在连接脚本下载结束前开始请求。网络模拟为 100ms 延迟、4Mbps 下行。耗时受本机负载影响。触控测试用 320×568、390×844 和 390×420 的可视区，检查点按、焦点、编辑器连续性与未发送输入。原生软键盘和真实蜂窝网络另行验证。
 
 在手机上输入时，设备工作面按改动的草稿写入正文。正文及其 Mote 来源一起提交。再次打开或导出备份时，以设备已确认的提交为准。写入中断时保留下来的原始文字可从该设备记录的冲突副本找回，不会自动发送。
 
