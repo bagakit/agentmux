@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { parseContextSignal } from '@agentmux/core'
 import { createFeishuContextChannel } from '../src/human/feishu.js'
+import { createFeishuCliContextChannel } from '../src/human/feishu-cli.js'
+import { feishuResources, feishuResourceType } from '../src/human/feishu-content.js'
 import { messagePage } from '../src/human/feishu-history.js'
 import { openHistoryWindow } from '../src/human/history.js'
 
@@ -130,6 +132,43 @@ it('admits bounded label hints only on original full messages with mention evide
     { mentionLabels: [{ ...label, name: 'x'.repeat(257) }] }, { mentionLabels: [{ ...label, key: 'x'.repeat(65) }] },
     { mentionLabels: Array.from({ length: 80 }, (_, i) => ({ key: 'k' + i, name: 'x'.repeat(255) })) }
   ]) expect(() => parseContextSignal({ ...event, ...patch })).toThrow()
+})
+
+const peopleCard = { i18n_elements: {
+  zh_cn: [{ tag: 'person_list', persons: [{ id: '@_user_1' }] }],
+  en_us: [{ tag: 'img', img_key: 'img_en' }]
+} }
+const peopleRow = { ...base, msg_type: 'interactive', body: { content: JSON.stringify(peopleCard) } }
+
+it('uses the saved mention label to select a people-only translation and reject the other image even on old records', () => {
+  const label = { key: '@_user_1', name: '林' }
+  const event = decode({ ...peopleRow, mentions: [label] })[0]!
+  expect(event.mentions).toEqual([])
+  expect(event.mentionLabels).toEqual([label])
+  const old = { ...event, resources: ['img_en'] }
+  for (const channel of [createFeishuContextChannel(), createFeishuCliContextChannel()]) {
+    expect(channel.messageParts!(old, 'styled')).toEqual([{ kind: 'text', text: '@林', style: { role: 'mention' } }])
+    expect(channel.messageParts!(event, true)).toEqual([{ kind: 'text', text: '@林' }])
+  }
+  expect(() => feishuResourceType(old, 'img_en')).toThrow()
+  expect([...feishuResources('card', peopleCard, event.mentionLabels)]).toEqual([])
+  expect(event.resources).toBeUndefined()
+})
+
+it('reselects and saves the image when names exceed the label budget or the complete record budget', () => {
+  const manyNames = Array.from({ length: 80 }, (_, index) => ({
+    key: '@_user_' + index, id: 'ou_' + index, name: '林'.repeat(255)
+  }))
+  const largeRecord = manyNames.slice(0, 31).map(entry => ({ ...entry, id: entry.id.padEnd(4096, 'a') }))
+  for (const mentions of [manyNames, largeRecord]) {
+    const event = decode({ ...peopleRow, mentions })[0]!
+    expect(event).not.toHaveProperty('mentionLabels')
+    expect(event.mentions).toEqual(mentions.map(entry => entry.id))
+    expect(event.text).toBe(peopleRow.body.content)
+    expect(event.resources).toEqual(['img_en'])
+    expect(createFeishuContextChannel().messageParts!(event, 'styled')).toEqual([{ kind: 'image', resourceId: 'img_en' }])
+    expect(feishuResourceType(event, 'img_en')).toBe('image')
+  }
 })
 
 it('records only explicit visible attachment keys while keeping the unmodified message', () => {

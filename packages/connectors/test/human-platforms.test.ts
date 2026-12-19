@@ -369,6 +369,35 @@ const reply = { ...anchor, message_id: 'om_reply', parent_id: anchor.message_id,
   create_time: String(historySecond * 1000), msg_type: 'text', body: { content: '{"text":"Earlier reply"}' } }
 const feishuAck = (data: unknown) => ack({ code: 0, data })
 
+it('rechecks the saved Feishu card labels before downloading a topic image from an older record', async () => {
+  const channel = createFeishuContextChannel(directory)
+  const key = '@_user_1'
+  const content = JSON.stringify({ elements: [{ tag: 'markdown_v1',
+    fallback: { tag: 'person_list', persons: [{ id: key }] }, elements: [{ tag: 'img', img_key: 'img_old' }]
+  }] })
+  feishuAck({ open_id: feishu.accountId })
+  feishuAck({ items: [anchor] })
+  feishuAck({ has_more: false, items: [{ ...reply, msg_type: 'interactive', body: { content },
+    mentions: [{ key, name: 'Lin', id: 'ou_peer' }] }] })
+  const page = await channel.collectTopic!(feishu, topic, null, current)
+  const event = page.events[0]!
+  expect(channel.messageParts!(event)).toEqual([{ kind: 'text', text: '@Lin' }])
+  expect(event.resources).toBeUndefined()
+  const { mentionLabels, ...unnamed } = event
+  expect(mentionLabels).toEqual([{ key, name: 'Lin' }])
+  const download = (saved: typeof event) => channel.resource!(feishu, saved, 'img_old', current)
+  await expect(download({ ...event, resources: ['img_old'] })).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  await expect(download(unnamed)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(transport).toHaveBeenCalledTimes(3)
+  const original = { ...unnamed, resources: ['img_old'] }
+  expect(channel.messageParts!(original)).toEqual([{ kind: 'image', resourceId: 'img_old' }])
+  feishuAck({ open_id: feishu.accountId })
+  transport.mockResolvedValueOnce(new Response('photo'))
+  await expect(download(original)).resolves.toEqual(Buffer.from('photo'))
+  expect(url(4).pathname).toBe('/open-apis/im/v1/messages/om_reply/resources/img_old')
+  expect(url(4).searchParams.get('type')).toBe('image')
+})
+
 it('imports a confirmed topic one user page at a time with no chat window, automation or fan-out', async () => {
   const channel = createFeishuContextChannel(directory)
   const source = { ...feishu }, saved = { ...topic }
