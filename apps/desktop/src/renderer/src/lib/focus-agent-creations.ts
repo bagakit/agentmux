@@ -258,7 +258,8 @@ export type FocusCreationTree = {
 
 /** Keep the pre-existing scan order for roots and siblings. Each accepted child has one tree home. */
 export function focusCreationTree(groups: GroupedContexts, creation: FocusAgentCreations, visible: ReadonlySet<string>,
-  collapsed: ReadonlySet<string>, section?: ReadonlyMap<string, { id: string; name: string }>, revealKey?: string): FocusCreationTree {
+  collapsed: ReadonlySet<string>, section?: ReadonlyMap<string, { id: string; name: string }>, revealKey?: string,
+  place?: (key: string, bucket: Bucket) => Bucket): FocusCreationTree {
   const projected = creation.project(visible)
   const ordered = FOCUS_BUCKETS.flatMap(bucket => groups[bucket].map(context => ({ context, bucket })))
   const local = new Map(ordered.map(({ context }) => [contextKey(context), context.bucket]))
@@ -300,7 +301,7 @@ export function focusCreationTree(groups: GroupedContexts, creation: FocusAgentC
       const childCount = descendants.length + references.length
       if (depth || childCount) rows.set(key, { depth, guides, path: depth ? projected.parents.get(key)?.path : undefined,
         childCount, references: expanded ? references : [], expanded })
-      displayed[bucket].push(context)
+      displayed[place?.(key, bucket) ?? bucket].push(context)
       if (expanded && descendants.length) {
         const through = depth < focusCreationIndentLimit && descendants.length > 1 ? [...guides, depth] : guides
         for (let index = descendants.length - 1; index >= 0; index--) {

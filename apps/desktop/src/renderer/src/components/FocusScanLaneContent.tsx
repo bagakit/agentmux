@@ -38,14 +38,15 @@ export function FocusScanLaneContent({ lane, icons, contexts, ordinary = context
   useLayoutEffect(() => { if (hasGrid || alignCards) onGridMounted?.() }, [hasGrid, alignCards, onGridMounted])
   // Header totals include pinned-only members. The grid and creation tree lay out ordinary rows.
   const actual = useMemo(() => groupFocusContexts(contexts), [contexts])
-  const { groups, pending, scope, changes } = useFocusContextPlacements(ordinary, groupsRef, lane.id, observedGroupChange)
-  if (compareCards) for (const bucket of FOCUS_BUCKETS) {
-    groups[bucket].sort((a, b) => compareCards(a, b, changes))
-  }
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const withSections = organized && organization === 'sections'
   const hasLocalCreator = list && creation?.children.size && ordinary.some(context => creation.children.has(focusTopicContextKey(context.hostId, context.id)))
-  const tree = creation && hasLocalCreator && visibleKeys ? focusCreationTree(groups, creation, visibleKeys, collapsed, withSections ? topics : undefined, revealKey) : null
+  const { groups: displayed, tree, pending, scope, changes } = useFocusContextPlacements(ordinary, groupsRef, lane.id, observedGroupChange, {
+    compareCards,
+    tree: creation && hasLocalCreator && visibleKeys
+      ? (groups, place) => focusCreationTree(groups, creation, visibleKeys, collapsed, withSections ? topics : undefined, revealKey, place)
+      : undefined
+  })
   const ancestors = tree?.revealAncestors
   useLayoutEffect(() => {
     if (!ancestors?.size) return
@@ -61,7 +62,6 @@ export function FocusScanLaneContent({ lane, icons, contexts, ordinary = context
       return next
     })
   }
-  const displayed = tree?.groups ?? groups
   const counts: FocusLaneCounts = [displayed.attention.length, displayed.working.length, displayed.results.length, displayed.idle.length]
   const sparse = ordinary.length === 1 && (!alignCards || list)
   const changed = new Set<string>()
