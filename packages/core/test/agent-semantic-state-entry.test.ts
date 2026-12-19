@@ -71,7 +71,10 @@ async function harness(initial = session(), store: AgentMuxAgentSessionStore = n
   // is pre-veto; its real task_complete authority is tested separately.
   const hook: AgentNativeHookSpecification = { nativeHandle: { sessionIdKeys: ['session_id'] }, nativeTurnIdKeys: ['turn_id'], rules: [
     { events: ['Stop'], state: 'done', lifecycleEvent: 'turn-end' },
-    { events: ['UserPromptSubmit'], state: 'working', lifecycleEvent: 'turn-start' },
+    { events: ['SessionStart'], state: 'working', lifecycleEvent: 'session-start' },
+    { events: ['UserPromptSubmit'], state: 'working', lifecycleEvent: 'user-prompt-submit' },
+    { events: ['TurnStart'], state: 'working', lifecycleEvent: 'turn-start' },
+    { events: ['PreToolUse'], state: 'working', lifecycleEvent: 'tool-use-start' },
     { events: ['PostToolUse'], state: 'working', lifecycleEvent: 'tool-use-end' }
   ] }
   const client = new AgentMuxClient({ store, providers: BUILT_IN_AGENT_PROVIDERS.map(provider => {
@@ -334,6 +337,64 @@ it.each(['claim', 'new turn', 'native start'] as const)('rechecks an earlier Hoo
     release()
     await old
   }
+})
+
+it.each([
+  ['Stop', 'UserPromptSubmit'],
+  ['Stop', 'TurnStart'],
+  ['UserPromptSubmit', 'UserPromptSubmit']
+])('preserves a new turn from %s through %s when a tool replaces the start receipt', async (initial, start) => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(reshapeFixtureEpoch(1))
+  const owner = await harness()
+  await owner.feed(initial, 'first')
+  const delayed = await harness(session(), owner.store, false)
+  const before = await delayed.stored()
+  const history = vi.spyOn(delayed.store, 'loadTimeline')
+  const update = delayed.inner.registry.updateWithTimeline.bind(delayed.inner.registry)
+  let active!: AgentMuxStoredAgentSession
+  vi.spyOn(delayed.inner.registry, 'updateWithTimeline').mockImplementationOnce(async (...args) => {
+    await owner.feed(start, 'next-start')
+    await owner.feed('PreToolUse', 'next-tool')
+    active = await owner.stored()
+    return update(...args)
+  })
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 1))
+  await delayed.feed('Stop', 'delayed-end')
+  expect(active.hookReceipt).toMatchObject({ id: 'next-tool', lifecycleEvent: 'tool-use-start' })
+  expect(active.semanticStatus).toMatchObject({ state: 'working', observedAt: Date.now() })
+  if (initial === 'UserPromptSubmit') expect(active.activityCommit).toEqual(before.activityCommit)
+  const saved = await delayed.stored()
+  expect(saved.semanticStatus).toEqual(active.semanticStatus)
+  expect(saved.hookReceipt).toEqual(active.hookReceipt)
+  expect(saved.activityCommit).toEqual(active.activityCommit)
+  expect(saved.terminalPromptReadiness).toBeUndefined()
+  expect(delayed.events.filter(event => event.type === 'agent-status')).toEqual([])
+  expect(delayed.client.agentSession('entry-agent').semanticStatus).toEqual(active.semanticStatus)
+  expect(history).not.toHaveBeenCalled()
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 2))
+  await delayed.feed('Stop', 'next-end')
+  expect(delayed.client.agentSession('entry-agent')).toMatchObject({ retainedTaskIdle: true,
+    semanticStatus: { state: 'done', stateEnteredAt: Date.now() }, hookReceipt: { id: 'next-end' } })
+})
+
+it.each([
+  { initial: 'UserPromptSubmit', event: 'PreToolUse', turn: undefined },
+  { initial: 'Stop', event: 'PreToolUse', turn: 'current' },
+  { initial: 'Stop', event: 'SessionStart', turn: undefined }
+])('allows the current Stop after another owner records $event following $initial', async ({ initial, event, turn }) => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(reshapeFixtureEpoch(1))
+  const owner = await harness()
+  await owner.feed(initial, 'first')
+  const delayed = await harness(session(), owner.store, false)
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 1))
+  if (turn) await owner.feed('UserPromptSubmit', 'current-start', turn)
+  await owner.feed(event, 'current-activity', turn)
+  expect((await owner.stored()).hookReceipt?.id).toBe('current-activity')
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 2))
+  await delayed.feed('Stop', 'current-end', turn)
+  expect(await delayed.stored()).toMatchObject({ hookReceipt: { id: 'current-end' },
+    terminalPromptReadiness: { source: 'native-stop', id: 'current-end' }, semanticStatus: { state: 'done', stateEnteredAt: Date.now() } })
+  expect(delayed.client.agentSession('entry-agent').retainedTaskIdle).toBe(true)
 })
 
 it.each(['receipt', 'turn'])('keeps consumed idle sealed against a duplicate identified by %s', async identity => {
