@@ -92,20 +92,15 @@
 .context-settings .grant-policy + .grant-group { border-top: 1px solid var(--line-soft); padding-top: var(--sp-4); }
 .context-settings .grant-options > .grant-scope-summary { margin: 0; padding-block: 0 var(--sp-3); border: 0; }
 
-.grant-inventory .subscription-row {
-  display: grid;
-  gap: var(--sp-3);
-  padding-block: var(--sp-4);
+.grant-inventory .subscription-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  max-width: none;
 }
-.grant-inventory .subscription-row > * { min-width: 0; }
-.grant-inventory .subscription-row > .context-line + .context-line { margin-top: 0; }
-.grant-inventory .subscription-row > p,
-.grant-inventory .subscription-row > .context-line p { margin: 0; font-size: var(--fs-meta); }
-.grant-inventory .conversation-identity + p { padding-top: var(--sp-2); }
-.grant-inventory .conversation-identity + p span { font-weight: 550; color: var(--text); }
-.grant-inventory .grant-tools { gap: var(--sp-2); }
+.grant-inventory .grant-tools { padding-block-start: var(--sp-1); }
+.grant-tools .subscription-sync { margin-inline-start: auto; }
 .grant-tools .small-button:not(:hover, :focus-visible, [aria-expanded=true]) { box-shadow: none; background: var(--surface-1); }
 .grant-tools .small-button[aria-expanded=true] { color: var(--text); background: var(--surface-2); }
 .grant-tools .grant-remove { margin-inline-start: auto; color: var(--red-text); }
-.grant-inventory .grant-confirm .context-actions { justify-content: flex-end; }
 .grant-inventory .context-approval { margin: 0; }

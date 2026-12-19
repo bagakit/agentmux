@@ -45,7 +45,7 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer, nav
     {intro}
     <section className="mote-destination" data-settings-field={route && navigationRequest?.field}>
       {homes.length ? <label>Mote
-        <NativeSelect value={home?.id ?? ''} onChange={event => select(event.target.value)}>
+        <NativeSelect title={home?.path} value={home?.id ?? ''} onChange={event => select(event.target.value)}>
           <option value="" disabled>Choose a Mote</option>
           {homes.map(item => <option key={item.id} value={item.id}>{item.name}{item.archived ? ' (archived)' : ''} · {item.path}</option>)}
         </NativeSelect>
@@ -54,7 +54,6 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer, nav
           !retry ? 'The local Mote workspace is unavailable.' : 'No local Mote home is available.'}</p>
         {!directory.reading && <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
       </div>}
-      {home && <p className="context-home">Local home <code>{home.path}</code></p>}
       {home?.archived && <p role="status">Archived Mote. Restore it in Motes to grant new access. Existing access can still be revoked.</p>}
       {home?.issue && <p role="alert">{home.issue}</p>}
       {key && !home && homes.length > 0 && <p role="alert">The selected home is unavailable. Choose a Mote to continue.</p>}

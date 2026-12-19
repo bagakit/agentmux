@@ -13,15 +13,15 @@ export function ContextDeliverySwitch({ subscription, disabled, label, change, r
 }) {
   const { subscriptionId, receiving = true } = subscription
   const archive = !!subscription.scope?.range
-  return <div className="context-delivery" data-receiving={receiving && !change}>
-    <div>
+  return <>
+    <div className="context-delivery" data-receiving={receiving && !change}>
       <strong>{change === 'saving' ? 'Updating…' : change ? 'Check status' : !receiving ? 'Paused' : archive ? 'Archive reading on' : 'Receiving'}</strong>
       <Switch aria-label={label ?? (archive ? 'Read archive for ' : 'Receive messages for ') + subscriptionId} checked={receiving}
         disabled={disabled || !!change} onChange={() => void changeDelivery(subscription)} />
     </div>
-    {change && change !== 'saving' && <div role="alert">
+    {change && change !== 'saving' && <div className="context-delivery-issue" role="alert">
       <p>{change.error}</p>
       <Button onClick={refresh}>Refresh status</Button>
     </div>}
-  </div>
+  </>
 }

@@ -32,19 +32,19 @@ export function GrantPolicy({ form, edit, available, archiveOnly, automation, do
         <option value="full">{levels.full}</option>
       </NativeSelect>
     </label>}
+    {!documents && <p className="grant-scope-summary">{limits[read].summary}</p>}
     {!available ? <p role="status">Confirm connector capabilities to grant access.</p> : archiveOnly ? <p>Share only records you’ve collected locally, within the dates you choose.</p> : <label><span><SemanticIcon name="object.history" size={15} aria-hidden="true" />History access</span>
       <NativeSelect aria-label="History access" value={history ? 'range' : 'live'} onChange={e => edit({ history: e.target.value === 'range' })}>
         <option value="live">{documents ? 'Saved and new observations' : 'Shared history and new messages'}</option>
         <option value="range">Specific dates only</option>
       </NativeSelect>
     </label>}
-    {!documents && <p className="grant-scope-summary">{limits[read].summary}</p>}
     {history && <ContextRange value={draft} onChange={draft => edit({ draft })} />}
     <div className="grant-start">
       <h3><SemanticIcon name="object.notifications" size={15} aria-hidden="true" />{receivingLabel}</h3>
       <Switch aria-label={receivingLabel} checked={receiving} onChange={() => edit({ receiving: !receiving })} />
     </div>
-    <p>{receiving ? receivingHint : history ? 'Resume to let this Mote read the selected dates.' : 'Reading, sync and hooks stay paused until you turn receiving on.'}</p>
+    <p className="grant-scope-summary">{receiving ? receivingHint : history ? 'Resume to let this Mote read the selected dates.' : 'Reading, sync and hooks stay paused until you turn receiving on.'}</p>
   </div>
 }
 
@@ -69,7 +69,7 @@ export function ReadingScope({ item, label }: { item: ContextSubscription; label
   const range = item.scope?.range
   const prefix = label && <>{label} · </>
   const document = item.source.adapterId === larkDocument.id
-  return <p>{item.receiving === false && 'When resumed · '}{prefix}<span>{document ? 'Editor and time only' : levels[item.scope?.read ?? 'full']}</span> · {range
+  return <p className="reading-scope">{item.receiving === false && 'When resumed · '}{prefix}<span>{document ? 'Editor and time only' : levels[item.scope?.read ?? 'full']}</span> · {range
     ? <>History only · <RangeLabel range={range} /></>
     : document ? 'Saved and new observations' : 'Shared history and new messages'}</p>
 }

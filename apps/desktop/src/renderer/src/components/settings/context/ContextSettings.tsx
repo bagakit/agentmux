@@ -5,7 +5,7 @@ import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { MessageApproval, ReceiptLookup, UnsubmittedMessages } from './ContextApproval'
-import { ConversationTitle, GrantTarget, repeatedNames } from './ContextConversation'
+import { conversationLabel, ConversationTitle, GrantTarget, repeatedNames } from './ContextConversation'
 import { sourceKey } from '../../../lib/context-source'
 import { parseRange } from './ContextRange'
 import { BatchGrant } from './BatchGrant'
@@ -18,7 +18,8 @@ import { grantRequest, subscribe, type Grant, type GrantFailure } from './grantR
 import { selectedSubscription, useGrantWrites } from './ContextHome'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { conversationId, ConversationPicker, SavedSourcePicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
-import { ContextScene } from './ContextScene'
+import { ContextSyncStatus } from '../../ContextSyncStatus'
+import { RevokeConfirmation, useRevokePanel } from './RevokeConfirmation'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
 import { larkDocument, validChannelId } from './HumanConnectorCatalog'
 import { LocalMotePane, type Home } from './LocalMotePane'
@@ -266,6 +267,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   const discovery = useHumanConnectors(active && access && !home.archived)
   const operations = useSubscriptionOperations(writes)
   const [selected, setSelected] = useState<{ id: string; tool: 'approve' | 'revoke' }>()
+  const revoke = useRevokePanel(() => setSelected(undefined))
   // A receipt identifies the write. Only the current Home inventory can offer follow-up actions.
   const [receipt, setReceipt] = useState<string>()
   const listed = receipt && page?.subscriptions.find(item => item.active && item.subscriptionId === receipt)
@@ -274,7 +276,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   const grant = listed || exact.page?.subscriptions.find(item => item.active && item.subscriptionId === receipt)
   const names = useSourceNames(active ? pageKey : undefined, displayPage?.subscriptions)
   const title = (source: ContextSource) => names.get(sourceKey(source))
-  const duplicate = repeatedNames(displayPage?.subscriptions.map(({ source }) => title(source) || source.channelId) ?? [])
+  const duplicate = repeatedNames(displayPage?.subscriptions.map(({ source }) => conversationLabel(source, title(source))) ?? [])
 
   useLayoutEffect(() => { if (!active) setReceipt(undefined) }, [active])
   function open(item: ContextSubscription, section: 'context-access' | 'context-subscriptions' | 'automation-hooks') {
@@ -314,9 +316,17 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
           }}>Refresh</Button>
         </div>
       </div>
+      <ContextSyncStatus />
       {focus && <div className="context-line"><p>Showing the selected grant.</p>
         <Button onClick={() => { clear(navigationRequest); go(null) }}>Show all</Button></div>}
-      {access && !!displayPage?.subscriptions.length && <details className="grant-explanation"><summary>Change a reading limit</summary><p>Revoke access and grant it again.</p></details>}
+      {access && !!displayPage?.subscriptions.length && <details className="grant-explanation">
+        <summary>Reading and sending permissions</summary>
+        <p>Revoke and grant again to change a reading limit. Sending as you requires separate approval for each message and destination.</p>
+      </details>}
+      {!access && <details className="grant-explanation">
+        <summary>What happens when I pause?</summary>
+        <p>This Mote stops reading, syncing and triggering rules for this source. Its grant and progress stay saved. Personal collection, other grants and delivered work stay unchanged.</p>
+      </details>}
       {receipt && page && !grant && <p role="status">{!page.next || exact.page
         ? 'The original grant is no longer shared.' : exact.error ? 'Current access could not be confirmed.' : 'Checking current access…'}</p>}
       {grant && <div className="context-detail">
@@ -340,52 +350,50 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
           const syncing = operation?.kind === 'syncing'
           const revoking = operation?.kind === 'revoking'
           const live = !item.scope?.range
-          return <li className="subscription-row" key={id} data-subscription={id}>
+          const displayName = title(source)
+          const distinguish = duplicate.has(conversationLabel(source, displayName))
+          return <li className="subscription-row" key={id} data-subscription={id}
+            onKeyDown={tool === 'revoke' ? revoke.onKeyDown : undefined}>
             <div className="context-line">
-              <div>
-                <ConversationTitle source={source} displayName={title(source)} distinguish={duplicate.has(title(source) || source.channelId)} />
-                <ReadingScope item={item} />
-              </div>
+              <ConversationTitle source={source} displayName={displayName} distinguish={distinguish} />
               <ContextDeliverySwitch refresh={reload} subscription={item} change={change(item)}
+                label={(live ? 'Receive messages for ' : 'Read archive for ') + (displayName || source.channelId)
+                  + (distinguish ? ' · ' + source.accountId + (displayName ? ' · ' + source.channelId : '') : '')}
                 disabled={revoking || home.archived && item.receiving === false} />
             </div>
+            <ReadingScope item={item} />
             {operation?.kind === 'failed' && <p role="alert">{source.channelId} · {operation.error}</p>}
             {access && <div className="context-actions grant-tools">
               <Button onClick={() => open(item, 'context-subscriptions')}>Subscriptions</Button>
               {canSend && <Button aria-expanded={tool === 'approve'} onClick={() =>
                 setSelected(tool === 'approve' ? undefined : { id, tool: 'approve' })}>Message approval</Button>}
               <Button className="grant-remove" aria-expanded={tool === 'revoke'} disabled={revoking}
-                onClick={() => setSelected({ id, tool: 'revoke' })}>{revoking ? 'Revoking…' : 'Revoke…'}</Button>
+                onClick={event => { revoke.trigger.current = event.currentTarget; setSelected({ id, tool: 'revoke' }) }}>{revoking ? 'Revoking…' : 'Revoke…'}</Button>
             </div>}
             {!access && <>
-              <p><strong className="context-source-state" data-enabled={pending}>{pending ? 'Unread messages' : 'No unread messages'}</strong> · {reviewed ? 'Reviewed through #' + reviewed : 'No messages reviewed yet'}</p>
-              {live && <div className="context-line">
-                <p>{collectedAt === null ? 'No confirmed shared sync' : 'Shared source last synced ' + new Date(collectedAt).toLocaleString()}
-                  {more && ' · More available'}</p>
-                {!home.archived && !change(item) && item.receiving !== false && <div className="context-actions">
+              <p className="subscription-progress">
+                <span><strong className="context-source-state" data-enabled={pending}>{pending ? 'Unread messages' : 'No unread messages'}</strong> · {reviewed ? 'Reviewed through #' + reviewed : 'None reviewed yet'}</span>
+                {live && <span>{collectedAt === null ? 'No confirmed shared sync' : 'Shared source last synced ' + new Date(collectedAt).toLocaleString()}
+                  {more && ' · More available'}</span>}
+              </p>
+              {issue && <p role="alert">{issue}</p>}
+              <div className="context-actions grant-tools">
+                {live && <Button onClick={() => open(item, 'automation-hooks')}>Hooks &amp; activity</Button>}
+                <Button onClick={() => open(item, 'context-access')}>Permissions</Button>
+                {live && !home.archived && !change(item) && item.receiving !== false && <div className="context-actions subscription-sync">
                   <Button disabled={syncing || revoking} onClick={() => void writes.update(item, 'context.sync')}>
                     {syncing ? 'Syncing…' : more ? 'Sync next page' : 'Sync now'}
                   </Button>
                   {issue && more && <Button disabled={syncing || revoking} onClick={() => void writes.update(item, 'context.sync', true)}>Restart this window</Button>}
                 </div>}
-              </div>}
-              {issue && <p role="alert">{issue}</p>}
-              <div className="context-actions grant-tools">
-                {live && <Button onClick={() => open(item, 'automation-hooks')}>Hooks &amp; activity</Button>}
-                <Button onClick={() => open(item, 'context-access')}>Permissions</Button>
               </div>
             </>}
-            {tool === 'revoke' && <div className="context-detail grant-confirm">
-              <p>Remove <strong>{home.name}</strong>’s access to {title(source) && <><bdi>{title(source)}</bdi> · </>}<code>{source.channelId}</code> on <code>{source.accountId}</code>? This cancels unused disclosures and approvals involving this conversation and disables its event hook.</p>
-              <div className="context-actions">
-                <Button disabled={revoking} onClick={() => setSelected(undefined)}>Cancel</Button>
-                <Button disabled={revoking} variant="danger" onClick={() => {
-                  setSelected(undefined)
-                  if (receipt === id) setReceipt(undefined)
-                  void writes.update(item, 'context.revoke')
-                }}>Revoke access</Button>
-              </div>
-            </div>}
+            {tool === 'revoke' && <RevokeConfirmation item={item} name={home.name} displayName={displayName}
+              panel={revoke.panel} busy={revoking} cancel={revoke.cancel} confirm={() => {
+                setSelected(undefined)
+                if (receipt === id) setReceipt(undefined)
+                void writes.update(item, 'context.revoke')
+              }} />}
             {active && tool === 'approve' && canSend && <MessageApproval destination={item} home={home} page={displayPage} review={revision} stale={!!error}
               after={after} focused={!!focus} remember={remember} />}
           </li>
@@ -443,14 +451,11 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
   // Keep only receipt identifiers, even if the original Home or draft is gone.
   const [receipts, setReceipts] = useState<ReceiptRef[]>([])
   function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }
-  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest} intro={view === 'subscriptions' && <ContextScene scene={view} />}
-    footer={view === 'access' ? <><ContextScene scene={view} /><ReceiptLookup key={receipts[0]?.operationId} receipts={receipts} /></>
-      : <section className="context-line" aria-label="Reading permissions">
-        <div><h3>Reading permissions</h3><p>Choose sources to share or review existing grants for this Mote.</p></div>
-        <div className="context-actions">
-          <Button onClick={() => onNavigate('context-sources')}>Choose sources</Button>
-          <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
-        </div>
+  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
+    footer={view === 'access' ? <ReceiptLookup key={receipts[0]?.operationId} receipts={receipts} />
+      : <section className="context-actions" aria-label="Reading permissions">
+        <Button onClick={() => onNavigate('context-sources')}>Choose sources</Button>
+        <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
       </section>}>
     {home => <SubscriptionPage key={home.id} drafts={drafts} batches={batches} writes={writes} selection={selection} clearSelection={() => setSelection({ ...selection, single: undefined, sources: [] })}
       navigationRequest={navigationRequest} home={home} active={active} view={view} remember={remember} onNavigate={onNavigate} />}

@@ -1,5 +1,19 @@
-.context-delivery { min-width: 0; }
-.context-delivery > div:first-child { display: flex; gap: var(--sp-2); align-items: center; justify-content: flex-end; }
+.context-delivery {
+  display: flex;
+  min-width: 0;
+  gap: var(--sp-2);
+  align-items: center;
+  justify-content: flex-end;
+}
 .context-delivery strong { color: var(--text-2); font-size: var(--fs-meta); font-weight: 550; }
-.context-delivery [role=alert] { display: grid; gap: var(--sp-1); justify-items: end; max-inline-size: 28ch; overflow-wrap: anywhere; color: var(--red-text); }
 .context-delivery[data-receiving=true] strong { color: var(--green-text); }
+.context-delivery-issue {
+  display: flex;
+  flex: 1 0 100%;
+  gap: var(--sp-2);
+  align-items: center;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.context-delivery-issue > p { flex: 1 1 16rem; }
+:is(.context-settings, .mote-context) .context-delivery-issue > p { margin: 0; color: var(--red-text); font-size: var(--fs-meta); }
