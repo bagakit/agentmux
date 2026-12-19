@@ -105,7 +105,7 @@ function Original({ row, homes, onOpenHooks, onExit }: {
 export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   onClose(): void; onBack: (() => void) | undefined; onOpenHooks(field: string): void
 }) {
-  const { hosts, batch, refresh, refreshHost, more, historyIssue } = useAutomationDirectory()
+  const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory()
   const [saved, showSaved] = useState('')
   const [destination, preselect] = useState<Row>()
   const [editor, open] = useState<Row | 'create'>()
@@ -129,16 +129,12 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   useLayoutEffect(() => {
     if (editor && editor !== 'create' && !hosts.some(host => host.hostId === editor.ref.hostId && host.page)) open(undefined)
   }, [editor, hosts])
-  function back() {
-    open(undefined)
-    if (editor && editor !== 'create' && editor.ref.kind === 'progress') void refreshHost(editor.ref.hostId)
-  }
   return <>
     {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
     <AutomationWorkbench hosts={views} renderTarget={renderTarget} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
       onClose={onClose} onBack={onBack} onRefresh={refresh} onMore={more} />
-    {editor && <Dialog.Root open onOpenChange={value => { if (!value) back() }}>
+    {editor && <Dialog.Root open onOpenChange={value => { if (!value) open(undefined) }}>
       <DocumentOverlayPortal component={Dialog.Portal}>
         <Dialog.Overlay className="dialog-scrim" />
         <Dialog.Content className="dialog-surface automation-window" data-mode="session" aria-describedby={undefined}>

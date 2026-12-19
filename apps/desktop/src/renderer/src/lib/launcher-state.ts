@@ -43,6 +43,19 @@ function unsubmittedProgressSource(draft: ProgressDraft | undefined): ProgressDr
 
 type ProgressReceiptListener = (kind: ProgressRequest['kind'] | 'update', loop: ContinuousProgressLoop) => void
 const progressListeners = new Map<string, Set<ProgressReceiptListener>>()
+const progressChanges = new Set<() => void>()
+
+export function observeLocalProgressChanges(listener: () => void) {
+  progressChanges.add(listener)
+  return () => { progressChanges.delete(listener) }
+}
+
+function publishProgress(launcherId: string, kind: ProgressRequest['kind'] | 'update',
+  target: ProgressRequest['input']['target'], saved?: ContinuousProgressLoop) {
+  if (saved) progressListeners.get(launcherId)?.forEach(listener => listener(kind, saved))
+  if (progressChanges.size && launcherId === 'progress-update:' + JSON.stringify([target.hostId, target.agentSessionId, target.providerId, target.workspacePath]))
+    for (const changed of progressChanges) changed()
+}
 
 export function observeProgressReceipts(launcherId: string, listener: ProgressReceiptListener) {
   const listeners = progressListeners.get(launcherId) ?? new Set<ProgressReceiptListener>()
@@ -285,7 +298,7 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
               progressDraftOperationId: undefined }) }
     try { set(state => ({ drafts: { ...state.drafts, [launcherId]: next } })) }
     catch { reportStorageIssue('The original progress result could not be saved on this device.') }
-    if (current && saved) progressListeners.get(launcherId)?.forEach(listener => listener(request.kind, saved))
+    publishProgress(launcherId, request.kind, request.input.target, current ? saved : undefined)
     return current ? 'current' : 'retained'
   },
   retainProgressRequest(launcherId, operationId) {
@@ -323,7 +336,7 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
       }
       return { drafts: { ...state.drafts, [launcherId]: { ...draft, progressUpdate: undefined, progressDraft, progressDraftOperationId: undefined } } }
     }) } catch { reportStorageIssue('The original configuration result could not be saved on this device.') }
-    if (saved) progressListeners.get(launcherId)?.forEach(listener => listener('update', saved))
+    if (saved) publishProgress(launcherId, 'update', attempt.target, saved)
     return true
   },
   setProgressDraft(launcherId, patch, basis) {

@@ -6,6 +6,7 @@ import type { AutomationHostView, AutomationReceipt } from '@agentmux/client-ui/
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
 import { observeScheduleChanges } from '../../lib/schedule-controller'
+import { observeLocalProgressChanges } from '../../lib/launcher-state'
 import { desktopUserFragments } from '../../lib/desktop-user-state'
 import { createAutomationBatches, desktopBatchJournal, type AutomationPages, type BatchChange } from '../../lib/automation-batches'
 import { useAppStore } from '../../store'
@@ -129,6 +130,7 @@ export function useAutomationDirectory() {
     else void fetch(hostId)
   }, [fetch])
   useLayoutEffect(() => observeScheduleChanges(() => refreshHost('local')), [refreshHost])
+  useLayoutEffect(() => observeLocalProgressChanges(() => refreshHost('local')), [refreshHost])
 
   useLayoutEffect(() => {
     const update: BatchChange = (receipts, owner) => {
