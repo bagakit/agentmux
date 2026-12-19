@@ -286,13 +286,14 @@ async function prepareRecall(searching: boolean) {
   await act(async () => { editor().focus() })
 }
 
-it.each(['captured', 'native'] as const)('reopens the cancelled %s head while the other original source has a cursor', async delayed => {
+it.each((['captured', 'native'] as const).flatMap(delayed => [false, true].map(hasItem => ({ delayed, hasItem }))))(
+  'reopens the cancelled $delayed head while the other source has a cursor, cached item=$hasItem', async ({ delayed, hasItem }) => {
   const pending = deferred<void>()
   const searching = delayed === 'native'
   let armed = false, attempts = 0
   const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
     if (!armed) return page(reference, input.source, input.query && input.source === 'captured' ? [queryMessage('match', 'Mercury match')] : [])
-    if (input.source !== delayed) return recallPage(reference, input.source, input.cursor ? [1] : [], input.cursor ? undefined : 'earlier')
+    if (input.source !== delayed) return recallPage(reference, input.source, Boolean(input.cursor) !== hasItem ? [1] : [], input.cursor ? undefined : 'earlier')
     if (++attempts === 1) {
       await pending.promise
       return recallPage(reference, input.source, [9])
@@ -465,6 +466,23 @@ it('yields on a repeated cursor and lets the next key resume with the original s
   expect(dom.editorText()).toBe('Input 1')
   await arrow('ArrowDown')
   expect(dom.editorText()).toBe(draft)
+})
+
+it('retries a missing middle page before consuming the other source’s older tail', async () => {
+  let attempts = 0
+  vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (input.source === 'captured') return recallPage(reference, input.source, [4, 1])
+    if (!input.cursor) return recallPage(reference, input.source, [3], 'middle')
+    if (++attempts === 1) throw Object.assign(new Error('Read interrupted'), { code: 'CONTROL_UNAVAILABLE' })
+    return recallPage(reference, input.source, [2])
+  })
+  await prepareRecall(false)
+  for (const position of [4, 3, 3, 2, 1]) {
+    await arrow('ArrowUp')
+    expect(dom.editorText()).toBe('Input ' + position)
+  }
+  expect(attempts).toBe(2)
+  expect(dom.draft(sid)).toBe(draft)
 })
 
 it('retries a temporary continuation failure on the exact cursor without restarting the original read', async () => {
