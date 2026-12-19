@@ -424,7 +424,9 @@ export class AgentSessionRunLifecycle {
     let continuity = previous?.continuityOperations?.[input.operationId] ? structuredClone(previous.continuityOperations[input.operationId])
       : previous?.continuity?.operationId === input.operationId ? structuredClone(previous.continuity) : undefined
     if (expectedRun && previous && !sameRun(previous.run, expectedRun)) {
-      throw new AgentMuxError('Agent Session changed before native resume.', 'STALE_AGENT_SESSION')
+      const changed = new AgentMuxError('Agent Session changed before native resume.', 'STALE_AGENT_SESSION')
+      if (continuity?.launchInput) throw new ContinuityInputBeforeStart(changed)
+      throw changed
     }
     if (resolutionHandoff && continuity) continuity = { ...continuity, kind: 'starting', reason: 'explicit-request' }
     const frozenInput = continuity?.launchInput
@@ -448,7 +450,15 @@ export class AgentSessionRunLifecycle {
     if (!knownCapability) await this.ports.runtime.prepareExecutionEnvironment?.()
     let reservation = resolutionHandoff?.reservation ?? restartReservation ?? (reopening
       ? await this.ports.sessions.registry.reserveReopen(input.agentSessionId, reopening.expectedRetiredAt, lifecycleOperationId, input.operationId)
-      : await this.ports.sessions.registry.reserveExisting('resume', previous!.agentSessionId, previous!.run, lifecycleOperationId))
+      : await this.ports.sessions.registry.reserveExisting('resume', previous!.agentSessionId, previous!.run, lifecycleOperationId).catch(error => {
+          if (frozenInput && error instanceof AgentMuxError && ['AGENT_SESSION_BUSY', 'STALE_AGENT_SESSION'].includes(error.code))
+            throw new ContinuityInputBeforeStart(error)
+          throw error
+        }))
+    if (continuity?.launchInput && continuity.reason === 'input-before-start') {
+      continuity.kind = 'starting'
+      continuity.reason = 'explicit-request'
+    }
     let hookBinding: AgentHookBinding | null = null
     let persisted: AgentMuxStoredAgentSession | null = null
     let abandonedRun: AgentMuxRunRef | null = null

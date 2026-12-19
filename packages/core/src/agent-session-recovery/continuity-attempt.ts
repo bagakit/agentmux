@@ -20,7 +20,7 @@ import { sameNativeHandle, sameRun } from '../agent-session-identity.js'
 import { AgentMuxError, storageCapacityFailure } from '../errors.js'
 import { executorUnavailableError } from '../executable-probe.js'
 import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
-import { isInitialContinuityObservationReason, normalizeAgentContinuityMessageInput, normalizeAgentContinuityPolicy, DEFAULT_AGENT_CONTINUITY_CONTINUATION, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult, type AgentMuxAgentContinuityRunEvidence } from './continuity-contract.js'
+import { beforeRecoveryStart, isInitialContinuityObservationReason, normalizeAgentContinuityMessageInput, normalizeAgentContinuityPolicy, DEFAULT_AGENT_CONTINUITY_CONTINUATION, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult, type AgentMuxAgentContinuityRunEvidence } from './continuity-contract.js'
 import { decideAgentSessionContinuity, agentContinuityAdmission, agentSessionHasNoNativeConversation } from './continuity-policy.js'
 import { startupIdlePredecessor } from './continuity-activity.js'
 import type { AgentCapabilitySnapshot, AgentMuxRun, AgentMuxStoredAgentSession, AgentPromptExecutionEvidence } from '../types.js'
@@ -488,7 +488,7 @@ export async function performAgentContinuity(
         interruptedWorking: saved.interruptedWorking, ...(saved.recoveryInputs ? { recoveryInputs: saved.recoveryInputs } : {}) } : {}) }
   }
   const supersededBeforeStart = async (error: unknown) => {
-    if (!input.input || prior || !current || !sameRun(current.run, input.expectedRun) ||
+    if (!input.input || prior && !beforeRecoveryStart(prior) || !current || !sameRun(current.run, input.expectedRun) ||
         !(error instanceof AgentMuxError) || error.code !== 'STALE_AGENT_SESSION') return false
     const stored = await ports.sessions.store.readMetadata(input.agentSessionId)
     return !!stored && !sameRun(stored.run, input.expectedRun)
@@ -501,7 +501,7 @@ export async function performAgentContinuity(
     receipt.reason = reason ?? ('reason' in result ? result.reason : result.kind)
     receipt.evidence = result.evidence.kind === 'provider-native' ? result.evidence.previousRun : result.evidence
     if (result.kind === 'conflict' && receipt.launchInput?.state === 'prepared' &&
-        (!prior || prior.kind === 'pending' && isInitialContinuityObservationReason(prior.reason))) {
+        (!prior || beforeRecoveryStart(prior))) {
       // This intent never attempted Start. A different operation's lease/Run
       // cannot claim that it carried this input; unknown starts stay unknown.
       receipt.launchInput.state = 'not-applied'
@@ -608,7 +608,7 @@ export async function performAgentContinuity(
               : latest?.supervision ?? receipt.supervision
           const supersededInput = result.kind === 'conflict' && result.reason === 'session-run-changed' &&
             receipt.launchInput && !sameRun(value.run, receipt.previousRun)
-          if (supersededInput && latest) return value
+          if (supersededInput && latest && (!beforeRecoveryStart(latest) || !isDeepStrictEqual(latest, prior))) return value
           const launchInput = originalLaunch(value), messageInput = originalMessage(value)
           const next = { ...structuredClone(receipt), ...resumedFacts(value),
             ...(latest?.recoveryDelivery ? { recoveryDelivery: latest.recoveryDelivery } : {}),
@@ -1131,7 +1131,8 @@ export async function performAgentContinuity(
           frozen.authorCheck !== receipt.launchInput.authorCheck || frozen.inputEpoch !== receipt.launchInput.inputEpoch)) throw new AgentMuxError(
         'The original recovery input was already frozen with another body or source.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       const messageInput = originalMessage(value)
-      const original = { ...structuredClone(receipt), ...(messageInput ? { messageInput } : {}) }
+      const original = { ...structuredClone(receipt), ...(messageInput ? { messageInput } : {}),
+        ...(receipt.launchInput ? { kind: 'pending' as const, reason: 'input-before-start' as const } : {}) }
       const continuityOperations = { ...value.continuityOperations, [receipt.operationId]: original }
       // A staged child names the next ordinal; an already charged child names
       // the current ordinal. The Store fence above requires the exact active root.
@@ -1169,6 +1170,7 @@ export async function performAgentContinuity(
           nativeSessionId: decision.nativeHandle.sessionId, previousRun: decision.evidence } }, receipt.reason)
     } catch (error) {
       if (error instanceof ContinuityInputBeforeStart) {
+        if (await supersededBeforeStart(error.failure)) return performAgentContinuity(context, input, intentOperationId, inputContextSource, captured)
         recordFailure(error.failure)
         return pending('input-before-start', evidence)
       }
