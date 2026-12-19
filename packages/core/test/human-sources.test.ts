@@ -23,6 +23,7 @@ const event = { id: 'msg', at: range.from, updatedAt: 1100, kind: 'text', sender
 const preview = { ...event, sequence: 3, truncated: false }
 const history = { source, events: [preview], next: 3 }
 const inputs = {
+  'context.search': { sources: [source], text: 'saved' },
   'context.query': { sources: [source] },
   'context.around': { ref: { source, sequence: 3 } },
   'context.discover': { adapterId: source.adapterId, accountId: source.accountId },
@@ -38,6 +39,11 @@ const inputs = {
   'context.resource': { source, sequence: 3, resourceId: 'media' }
 } satisfies HumanSourceParamsMap
 const outputs = {
+  'context.search': {
+    items: [{ ref: inputs['context.item'], at: event.at, kind: event.kind, senderId: event.senderId,
+      field: 'body', snippet: event.text, start: 0, length: 5, mediaCount: 0 }],
+    checked: 1, sourceCount: 1, next: null
+  },
   'context.query': { sources: [status], items: [], through: 0, more: false },
   'context.around': { items: [{ ref: inputs['context.around'].ref, event, truncated: false }], moreBefore: false, moreAfter: false },
   'context.discover': { ...inputs['context.discover'], conversations: [{ channelId: source.channelId }], next: null },
