@@ -59,6 +59,12 @@ it('saves authored overrides in list order, with stable identities, through the 
   const write = vi.spyOn(api.config, 'save')
   await add()
   expect(document.activeElement).toBe(field('Profile name'))
+  const profiles = dom.container.querySelector('.launch-profiles')!
+  const icon = (name: string) => `[data-semantic-icon="${name}"][aria-hidden="true"]`
+  expect(profiles.querySelectorAll(icon('object.executor-profiles'))).toHaveLength(1)
+  expect(profiles.querySelector(icon('object.executor-fallback'))?.closest('label')?.querySelector('[role="switch"]')).toBeTruthy()
+  expect(profiles.querySelector(icon('status.executor-profile-bound'))?.closest('p')?.textContent).toContain('Existing sessions keep their profile')
+  expect(profiles.querySelector('button ' + icon('object.executor-round-robin'))).toBeTruthy()
   const [base, custom] = order()
   expect(base).toBeTruthy()
   expect(custom).not.toBe(base)
@@ -69,7 +75,11 @@ it('saves authored overrides in list order, with stable identities, through the 
   await toggle('Pause West')
   for (const strategy of ['least-active', 'priority']) {
     await dom.click('.launch-profiles__controls button')
+    for (const id of ['round-robin', 'least-active', 'priority']) {
+      expect(document.querySelector(`[role="option"][data-value="${id}"] ${icon('object.executor-' + id)}`)).toBeTruthy()
+    }
     await act(async () => document.querySelector<HTMLButtonElement>(`[role="option"][data-value="${strategy}"]`)!.click())
+    expect(profiles.querySelector('button ' + icon('object.executor-' + strategy))).toBeTruthy()
     expect(dom.container.querySelector('.launch-profiles__controls')?.textContent).toContain(strategy === 'least-active' ? 'Fewest active sessions' : 'In order')
   }
   await toggle('Move profile up')
@@ -169,6 +179,8 @@ it('registers explicit profiles only on the selected Host and keeps private over
     input: host, state: 'ready', result: { routeHostId, runtimeId, executors: [{ ...executor, rotation }] }
   } } }))
   const summary = dom.container.querySelector('[aria-label="Host launch profiles"]')
+  expect(summary?.querySelectorAll('[data-semantic-icon="object.executor-profiles"]')).toHaveLength(1)
+  expect(summary?.querySelector('[data-semantic-icon="status.executor-profile-bound"]')).toBeTruthy()
   expect(summary?.textContent).toContain('Paused')
   expect(summary?.outerHTML).not.toContain('private-name')
   expect(summary?.querySelector('input')).toBeNull()

@@ -22,6 +22,20 @@ it('distinguishes the navigator and route reader from each other and from a Mote
   expect(iconShapes('object.context', saved)).toBe(ICON_GLYPHS['human-folio'])
 })
 
+it('keeps launch strategies and their binding note independent of similarly drawn actions', () => {
+  const override = { kind: 'glyph', glyph: 'workflow' } as const
+  const icons = { 'action.repeat': override, 'conversation.message-queue': override, 'action.pin': override }
+  const saved = parseThemeFile(serializeThemeFile({ ...GRAPHITE_THEME, icons })).icons
+  expect(saved).toEqual(icons)
+  expect(iconShapes('object.executor-profiles', saved)).toBe(ICON_GLYPHS['launch-deck'])
+  expect(iconShapes('object.executor-round-robin', saved)).toBe(ICON_GLYPHS['repeat-2'])
+  expect(iconShapes('object.executor-least-active', saved)).toBe(ICON_GLYPHS['launch-least-active'])
+  expect(iconShapes('object.executor-priority', saved)).toBe(ICON_GLYPHS['list-ordered'])
+  expect(iconShapes('object.executor-fallback', saved)).toBe(ICON_GLYPHS['launch-fallback'])
+  expect(iconShapes('status.executor-profile-bound', saved)).toBe(ICON_GLYPHS.pin)
+  expect(iconShapes('object.executor-round-robin', { 'object.executor-round-robin': override })).toBe(ICON_GLYPHS.workflow)
+})
+
 it('every declared product meaning has actual default geometry and a collision-free SVG identity', () => {
   expect(SEMANTIC_ICON_IDS.length).toBeGreaterThan(300)
   const hrefs = new Set<string>()
