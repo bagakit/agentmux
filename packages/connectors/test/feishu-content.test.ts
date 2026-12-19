@@ -231,6 +231,21 @@ it('preserves readable text when the original post fits but the style runs excee
   expect(feishuMessageParts({...event,text}, 'styled')).toEqual([{kind:'text', text:'a'.repeat(rows.length)}])
 })
 
+it('falls back to the full readable panel and literal controls if styled parts exceed the response limit', () => {
+  const runs = Array.from({length:1050},() => ({tag:'text',text:'x',style:['bold']}))
+  const caption = 'https://example.org/option'
+  const panel = {tag:'collapsible_panel',header:{title:{tag:'plain_text',content:'Details'}},elements:[
+    runs,{tag:'overflow',options:[{text:{tag:'plain_text',content:caption},value:'private'}]}
+  ]}
+  const text = JSON.stringify({elements:[panel,{tag:'plain_text',content:'Tail'}]})
+  expect(text.length).toBeLessThan(65536)
+  const saved = {...event,kind:'card' as const,text}
+  const parts = [{kind:'text',text:'Details\n'+'x'.repeat(runs.length)+'\n'},
+    {kind:'text',text:caption,format:'literal'},{kind:'text',text:'\nTail'}]
+  expect(feishuMessageParts(saved,'styled')).toEqual(parts)
+  expect(feishuMessageParts(saved,true)).toEqual(parts)
+})
+
 it('reads a legacy post text beside its attachments without duplicating the newer body', () => {
   const post = { title:'Report', text:'original text', file_attachments:[{key:'file_old',name:'Report.pdf'}] }
   const file = {kind:'file',resourceId:'file_old',name:'Report.pdf'}

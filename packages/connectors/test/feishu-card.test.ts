@@ -195,6 +195,60 @@ it('reads compact user cards by row, keeping title, link label, mention and line
     text('Report\nSee '),{kind:'link',text:'brief',href:url},text(' for @Taylor\nToday')])
 })
 
+const heading = (title:string,size:number,expanded = false) =>
+  ({...text(title),style:{role:'title'},disclosure:{size,expanded}})
+
+it('counts emitted parts of nested panels without merging inner or outer text with the following block', () => {
+  const hidden = {tag:'img',img_key:'img_hidden'}
+  const inner = {tag:'collapsible_panel',property:{expanded:true,
+    header:{title:plain('Open'),expandedTitle:plain('Inside'),icon:hidden},
+    i18nElements:{zh_cn:[{tag:'select_img',options:[{img_key:'img_chart',value:hidden}]},plain('End')],en_us:[hidden]}
+  }}
+  const title = {tag:'markdown',property:{elements:[plain('影响'),{tag:'br'},{tag:'link',property:{content:'范围',url}}]}}
+  const outer = {tag:'collapsible_panel',property:{expanded:false,header:{title,expandedTitle:plain('Close')},
+    elements:[plain('Start'),inner,plain('After')]}}
+  const {event,styled} = read({schema:'2.0',newBody:{tag:'body',property:{elements:[plain('Before'),outer,plain('Tail')]}}})
+  const chart = {kind:'image',resourceId:'img_chart'}
+  expect(styled).toEqual([text('Before\n'),heading('影响\n范围',6),text('\nStart\n'),heading('Inside',3,true),
+    text('\n'),chart,text('\nEnd'),text('\nAfter'),text('\nTail')])
+  expect(event.resources).toEqual(['img_chart'])
+  expect(feishuResourceType(event,'img_chart')).toBe('image')
+  expect(() => feishuResourceType({...event,resources:['img_hidden']},'img_hidden')).toThrow()
+  for (const channel of [createFeishuContextChannel(),createFeishuCliContextChannel()]) {
+    expect(channel.messageParts!(event,'styled')).toEqual(styled)
+    for (const rich of [false,true]) {
+      const parts = channel.messageParts!(event,rich)
+      expect(parts?.some(part => 'disclosure' in part)).toBe(false)
+      expect(parts?.map(part => 'text' in part ? part.text : part.kind).join(''))
+        .toBe('Before\n影响\n范围\nStart\nInside\nimage\nEnd\nAfter\nTail')
+    }
+  }
+})
+
+it('keeps the prefix before a collapse divider visible and separates folded controls from the next panel', () => {
+  const panel = {tag:'collapsible_panel',header:{title:{tag:'markdown',content:'Details'}},elements:[
+    plain('Always'),{tag:'collapse_divider'},{tag:'overflow',options:[{text:plain(url)}]}
+  ]}
+  const adjacent = {tag:'collapsible_panel',expanded:'true',header:{title:{tag:'link',text:plain('Next'),url}},
+    elements:[plain('Last'),{tag:'br'}]}
+  const {styled} = read({elements:[panel,adjacent,plain('Outside')]})
+  expect(styled).toEqual([text('Always\n'),heading('Details',2),text('\n'),{...text(url),style:{role:'action'}},
+    text('\n'),heading('Next',1),text('\nLast\n'),text('Outside')])
+})
+
+it('keeps empty and unnamed panels readable without adding empty folds or dropping their controls', () => {
+  const {event,styled} = read({elements:[
+    {tag:'collapsible_panel',header:{title:plain('Title')},elements:[]},
+    {tag:'collapsible_panel',elements:[plain('Body'),{tag:'input',label:plain('Answer')}]},
+    {tag:'collapsible_panel',header:{title:plain('Only')},elements:[{tag:'br'}]},
+    {tag:'collapsible_panel',header:{title:plain('Photo')},elements:[{tag:'img',img_key:'img_cover'}]}
+  ]})
+  expect(styled?.filter(part => 'disclosure' in part)).toEqual([heading('Photo',2)])
+  const offline = feishuMessageParts({...event,resources:[]},'styled')
+  expect(offline?.some(part => 'disclosure' in part)).toBe(false)
+  expect(offline?.map(part => 'text' in part ? part.text : part.kind).join('').trimEnd()).toBe('Title\nBody\nAnswer\nOnly\n\nPhoto')
+})
+
 it('reads one body and one translation, with explicit roles and typography only on styled reads', () => {
   const {event,styled} = read({
     header:{tag:'card_header',property:{template:'green',title:plain('Done'),subtitle:plain('Sprint')}},
