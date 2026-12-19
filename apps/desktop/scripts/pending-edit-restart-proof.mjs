@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
+import { runProbeProcess, listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
 
 const root = resolve(import.meta.dirname, '../../..'), exec = promisify(execFile), require = createRequire(import.meta.url)
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -58,7 +58,7 @@ export async function runPendingEditRestart(arguments_, mode = 'pending-edit') {
   // The inner real harness has Unix sockets below this tree. macOS's per-user
   // tmpdir prefix would exceed sockaddr_un's path limit after that nesting.
   const privateRoot = resumedBuild ? await realpath(resumedBuild.privateRoot) : await realpath(await mkdtemp(join(process.platform === 'darwin' ? _hygiene_fixturePath("tmp") : tmpdir(), displayLayoutSet ? 'amx-ls-' : demandCollaboration ? 'amx-dc-' : phaseCapture ? 'amx-ps-' : steerRecovery ? 'amx-sr-' : 'amx-pe-')))
-  const privateHome = join(privateRoot, 'home')
+  const privateHome = preparedResume ? join(privateRoot, 'scene/ui/home') : join(privateRoot, 'home')
   await mkdir(evidence, { recursive: true })
   const requestedReceipt = arguments_.find(value => value.startsWith('--receipt-path='))?.slice('--receipt-path='.length)
   const receiptPath = requestedReceipt ? resolve(root, requestedReceipt) : join(evidence, 'receipt.json')
@@ -81,7 +81,7 @@ export async function runPendingEditRestart(arguments_, mode = 'pending-edit') {
   const build = resumedBuild ?? { schema: 'agentmux.pending-edit-restart-build.v1', privateRoot, sources: {}, compiled: {}, commands: [],
     sharedSourceWritten: false, userRunTouched: false, sourceCommit,
     sourceMode: requestedSourceRef ? 'exact-git-archive-with-test-only-overlay' : 'captured-working-source', requestedSourceRef: requestedSourceRef ?? null, ...(finalQualification || demandCollaboration ? { mainAtCapture, productOverlayProhibited: true } : {}), proofOverlays: {}, archive: null }
-  let failure, outcome
+  let failure, outcome, resumeEnvironment, verifyCandidate
   const record = async (directory, destination) => {
     for (const file of await readdir(directory, { recursive: true, withFileTypes: true })) if (file.isFile()) {
       const path = join(file.parentPath, file.name)
@@ -126,6 +126,12 @@ export async function runPendingEditRestart(arguments_, mode = 'pending-edit') {
     }
   }
   try {
+    if (preparedResume) {
+      const { buildPreparedResume } = await import('./build-prepared-resume.mjs')
+      const candidate = await buildPreparedResume({ root, build, command, record, worker, inactiveWindowDirectory })
+      resumeEnvironment = candidate.environment
+      verifyCandidate = candidate.verify
+    } else {
     if (!resumedBuild) {
     if (requestedSourceRef) {
       const archive = sourceArchivePath
@@ -450,9 +456,6 @@ export default Object.fromEntries(Object.entries(actual).map(([key,value])=>[key
       'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'apps/desktop/src/renderer/src/components/SessionMailbox.tsx']) {
       assert.equal(build.desktopSourceClosure[path], build.sources[path], 'Private Desktop consumed actual captured production source: ' + path)
     }
-    if (preparedResume) for (const path of ['apps/desktop/src/renderer/src/components/SessionPane.tsx', 'apps/desktop/src/renderer/src/lib/continuity-presentation.ts', 'apps/desktop/src/renderer/src/lib/workbench-persistence.ts']) {
-      assert.equal(build.desktopSourceClosure[path], build.sources[path], 'Actual prepared resume workface and recovery consumer: ' + path)
-    }
     if (displayLayoutSet) for (const path of ['apps/desktop/src/renderer/src/lib/workbench-persistence.ts', 'apps/desktop/src/renderer/src/lib/desktop-spatial-state.ts']) {
       assert.equal(build.desktopSourceClosure[path], build.sources[path], 'Actual layout restore and persistence owner: ' + path)
     }
@@ -475,19 +478,25 @@ export default Object.fromEntries(Object.entries(actual).map(([key,value])=>[key
         build.preservedCompiled[source] = { path: destination, sha256: copied }
       }
     }
+    }
     await mkdir(privateHome, { recursive: true, mode: 0o700 })
     build.privateHome = { path: privateHome, source: 'test-process-env', parentEnvironmentMutated: false,
       scope: 'Set before loading the entire worker; Core/Provider setup and all private Electron descendants inherit this HOME.' }
     await writeFile(buildReceiptPath, JSON.stringify(build, null, 2))
     const args = arguments_.filter(value => value !== '--inactive-window' && !value.startsWith('--receipt-path=') && !value.startsWith('--probe-root=') && !value.startsWith('--' + mode + '-source-ref=') && !value.startsWith('--agent-close-chain-reuse-build=') && !value.startsWith('--agent-close-chain-resume-build=') && !value.startsWith('--startup-first-send-product-manifest=') && !value.startsWith('--startup-first-send-product-manifest-sha='))
     const lines = []
-    const executionEnvironment = { ...process.env, HOME: privateHome, [environmentKey]: buildReceiptPath }
+    const executionEnvironment = { ...(resumeEnvironment ?? process.env), HOME: privateHome, [environmentKey]: buildReceiptPath }
     delete executionEnvironment.ELECTRON_RUN_AS_NODE
     outcome = await runProbeProcess(process.execPath, [join(privateRoot, 'apps/desktop/scripts', worker), ...args,
       '--probe-root=' + privateRoot, '--receipt-path=' + receiptPath], { cwd: privateRoot, temporaryRoot: privateRoot,
       env: executionEnvironment, timeoutMs: demandCollaboration ? 600_000 : steerRecovery || phaseCapture || preparedResume || agentCloseChain ? 300_000 : 130_000, onLine: line => lines.push(line) })
     await writeFile(join(evidence, 'restart.log'), lines.join('\n') + '\n')
     assert.equal(outcome.timedOut, false)
+    assert.equal(outcome.exitConfirmed, true)
+    if (preparedResume && outcome.exitCode !== 0) {
+      const failed = await readFile(receiptPath, 'utf8').then(JSON.parse).catch(() => null)
+      throw new Error(failed?.failure?.message ?? (lines.slice(-12).join('\n') || 'Private resume worker failed'))
+    }
     assert.equal(outcome.exitCode, 0)
     const result = JSON.parse(await readFile(receiptPath, 'utf8'))
     assert.equal(result.passed, true); assert.equal(result[resultField]?.passed, true)
@@ -508,6 +517,10 @@ export default Object.fromEntries(Object.entries(actual).map(([key,value])=>[key
         'Every actual private App window stays visible without taking OS focus')
       assert.ok(build.privateWindowObservations.every(window => window.home === privateHome && window.nodeHome === privateHome),
         'Every actual private App resolves HOME and homedir() inside this proof root')
+      if (preparedResume) {
+        assert.deepEqual(build.privateWindowObservations.map(window => window.pid).sort(), [result.firstPid, result.secondPid].sort())
+        await verifyCandidate()
+      } else {
       build.privateHome.appConnectorDirectories = build.privateWindowObservations.map(window => ({
         pid: window.pid, path: join(window.nodeHome, '.agentmux', 'connectors'),
         basis: 'Observed post-hydration Main homedir plus exact ipc.ts connector owner',
@@ -521,6 +534,7 @@ export default Object.fromEntries(Object.entries(actual).map(([key,value])=>[key
         if (error.code !== 'ENOENT') throw error
         build.privateHome.connectorDatabase = { path: databasePath, exists: false }
       }
+      }
     }
   } catch (error) { failure = error; outcome ??= error.probe }
   finally {
@@ -530,6 +544,11 @@ export default Object.fromEntries(Object.entries(actual).map(([key,value])=>[key
       let current
       try { current = sha(await readFile(join(root, path))) } catch (error) { if (error.code !== 'ENOENT') throw error; current = null }
       if (current !== captured) build[differenceField].push({ path, captured, current })
+    }
+    if (preparedResume) {
+      if (build[differenceField].length) failure ??= new Error('The prepared resume candidate changed during verification')
+      try { await stopProbeProcesses(-1, privateRoot) }
+      catch (error) { build.cleanupError = error.message; failure ??= error }
     }
     const remaining = await listProbeProcesses(-1, privateRoot)
     if (completeHostBuild && remaining.length) {
