@@ -15,7 +15,8 @@ import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { focusScanAction } from './fixtures/focus-scan-actions'
 import { executeSettingsControl } from '../src/main/settings-control'
 import { createFocusCardViewport, FocusContextCards } from '../src/renderer/src/components/FocusContextCards'
-import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
+import { agentContextForSession, groupFocusContexts } from '../src/renderer/src/lib/focus-context'
+import { FocusGroupHeader, FocusGroupMembers } from '../src/renderer/src/components/FocusGroupHeader'
 import { createRef } from 'react'
 vi.mock('electron', async () => { const { tmpdir } = await import('node:os'); return { app: { getPath: () => tmpdir() } } })
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
@@ -172,6 +173,26 @@ it('a bad future visit cannot erase an already confirmed recent visit and hide i
   ] } } })))
   expect(old.dataset.collapsed).toBeUndefined()
   expect(old.querySelector('[data-focus-heat]')?.getAttribute('data-focus-heat')).toBe('warm')
+})
+
+it('distinguishes equal delivery names by original Source Runtime, Host and Session', async () => {
+  const open = vi.fn(), at = Date.now() - 1000
+  const rows = ['east', 'west'].map(runtimeId => ({
+    ...agentContextForSession(composerSession('shared'), undefined, 'Same agent', composerConfig.workspaces[0], null),
+    id: JSON.stringify(['display', runtimeId, 'shared']), hostId: JSON.stringify(['route', runtimeId]),
+    access: { identity: { runtimeId, agentSessionId: 'shared' }, executionHostId: 'original-host',
+      locations: [], select() {}, open() {}, refresh() {} }
+  }))
+  await dom.render(<FocusGroupMembers.Provider value={{ groups: groupFocusContexts(rows), changed: new Set() }}>
+    <FocusGroupHeader name="Shared" active project compact={false} identity="Shared" activityAt={at} actions={null}
+      delivery={{ at, members: rows.map(context => ({ context, outsideFilter: false })) }} onOpenDelivery={open} />
+  </FocusGroupMembers.Provider>)
+  await click('Show last delivery · Shared')
+  const contributors = [...document.querySelectorAll<HTMLButtonElement>('.focus-delivery-member')]
+  expect(contributors.map(item => item.querySelector('small')?.textContent)).toEqual(rows.map(row =>
+    [row.workspaceName, row.access.identity.runtimeId, 'original-host', 'shared'].filter(Boolean).join(' · ')))
+  await act(async () => contributors[1]!.click())
+  expect(open).toHaveBeenCalledWith(rows[1])
 })
 
 it('the original card consumer defers hidden source reads and pauses summary demand while retaining its visited body', async () => {
