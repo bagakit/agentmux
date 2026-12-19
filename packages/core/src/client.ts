@@ -273,7 +273,7 @@ import {
   type AgentMuxRuntimeSubjectTarget
 } from './runtime.js'
 import { agentTimelineMutationFromAcpEvent } from './session-timeline.js'
-import { acceptsAgentActivityState, advanceAgentActivityCommit, agentActivityTimelineItem } from './agent-activity-state.js'
+import { acceptsAgentActivityState, advanceAgentActivityCommit, agentActivityTimelineItem, supersededHookCompletion } from './agent-activity-state.js'
 import { agentTaskStateTime, isKnownAgentTime } from './agent-time.js'
 import { retainedTime } from './session-directory-time.js'
 import type { AgentActivityObservation, AgentSemanticState, AgentActivityState, AgentCapabilitySnapshot, AgentCatalogEntry, AgentExecutorId, AgentProviderId, AgentMuxAgentPasteInput, AgentMuxAgentWriteInput, AgentMuxAgentSession, AgentMuxAgentCreationInspection, AgentNativeActivityEvent, AgentCurrentActivity, AgentMuxNativeSessionConfirmationInput, AgentMuxNativeSessionConfirmation, AgentPromptMessageContent, AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxObservationOrigin, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationReceipt, AgentMuxRun, AgentMuxRunAppliedSize, AgentMuxRunAttachment, AgentMuxRunAttachmentRequest, AgentMuxRunDataEvent, AgentMuxRunInputAck, AgentMuxRunInputData, AgentMuxRunInputOperation, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentMuxRuntimeDiagnostics, AgentMuxRuntimeIdentity, AgentMuxRuntimeResourceSnapshot, AgentNativeSessionHandle, AgentNativeResumeSource, AgentNativeSessionCatalog, AgentNativeSessionCandidate, AgentNativeHistoryReadOptions, AgentProviderSessionHistoryPage, AgentNativeHistoryResourceReadOptions, AgentProviderSessionHistoryResourceReadResult, AgentSessionHistoryMetadata, AgentSessionHistoryPage, AgentSessionHistoryPageOptions, AgentSessionHistoryResourceReadOptions, AgentSessionHistoryResourceReadResult, AgentSessionQuestionReplyReceipt, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentSessionHistoryObservation, AgentSessionHistoryObservationOptions, AgentSessionHistoryObservationHandle, AgentTerminalCapabilityState, AgentTerminalOutputChannelState, AgentTimelineItem, AgentTimelineMutation, AgentTimelinePreview, AgentTimelineSnapshot, AgentStatus, NativeHookEnvelope } from './types.js';
@@ -15328,8 +15328,14 @@ export class AgentMuxClient {
     // A late native start must not update semanticStatus before this same fence.
     if (nativeActivity && !this.acceptsNativeCurrentActivity(
       session.nativeHandle || !normalized.nativeHandle ? session : { ...session, nativeHandle: normalized.nativeHandle }, nativeActivity)) return
-    const knownActivity = session.activityCommit?.latest.id === activityId || session.activityCommit?.pending?.id === activityId
-    if (knownActivity) {
+    const nativeEnd = provider.observeSessionStatus !== undefined
+    const semanticRuleApplies = !(nativeEnd && normalized.mainSubject && normalized.lifecycleEvent === 'turn-end') &&
+      (normalized.semanticState !== 'unknown' || normalized.lifecycleEvent === 'turn-end')
+    const taskCompletion = semanticRuleApplies && normalized.mainSubject && normalized.semanticState === 'done'
+    const alreadyHandled = (current: AgentMuxStoredAgentSession) =>
+      current.activityCommit?.latest.id === activityId || current.activityCommit?.pending?.id === activityId ||
+      taskCompletion && supersededHookCompletion(session, current, envelope.receiptId, activityId, normalized.nativeTurnId)
+    if (alreadyHandled(session)) {
       await this.flushAgentActivity(session)
       return
     }
@@ -15353,19 +15359,14 @@ export class AgentMuxClient {
     const nextTurnPhase = nativeActivity?.mainState === 'idle' ? 'turn-ended' : hookTurnPhaseAfter(normalized.lifecycleEvent)
     // 闸门的前提是「收尾之后要再动工必先开新一轮」。这家 Provider 若声明不出任何重开事件，前提不成立，
     // 抑制就会从可逆退化成永久——所以把前提可满足性算出来喂进去，而不是让闸门默认它成立。
-    // A Provider contributing native turn outcomes owns completion, including after tool Hooks.
-    // An ordinary Stop proves a yield; it cannot prove success or overwrite that outcome.
-    const nativeEnd = provider.observeSessionStatus !== undefined
-    const semanticRuleApplies = !(nativeEnd && normalized.mainSubject && normalized.lifecycleEvent === 'turn-end') &&
-      (normalized.semanticState !== 'unknown' || normalized.lifecycleEvent === 'turn-end')
     const providerCanReopen = provider.hook.rules.some(rule => eventNamesCanReopenTurn(rule.events, rule.lifecycleEvent, provider.hook.lifecycle))
     let updatesSemanticStatus = !interactionAlreadyEnded && semanticRuleApplies &&
       hookEventUpdatesSemanticStatus(turnPhase, normalized.lifecycleEvent, providerCanReopen)
     // A tool end reports that one call finished and never starts work, so it cannot retire an accepted
     // native idle, live or durable. Only a start can; a late end still settles its exact request.
     const retiresNativeIdle = normalized.lifecycleEvent !== 'tool-use-end'
-    if (updatesSemanticStatus && acceptsAgentActivityState(session.activityCommit, session.run,
-      transitionAgentSemanticStatus(session.semanticStatus, normalized.status), session.semanticStatus)) {
+    if (updatesSemanticStatus && (taskCompletion || acceptsAgentActivityState(session.activityCommit, session.run,
+      transitionAgentSemanticStatus(session.semanticStatus, normalized.status), session.semanticStatus))) {
       // A replay can outlive the recent display window. Only inspect its original activity.
       try {
         if (await this.store.hasCapturedActivity(session.agentSessionId, activityId)) {
@@ -15429,11 +15430,14 @@ export class AgentMuxClient {
       request.agentSessionId === session.agentSessionId && request.evidence.source === 'native-hook' &&
       request.evidence.run?.runId === session.run.runId
     const keepsCurrentReceipt = normalized.subject?.kind !== 'foreign' && normalized.subject?.kind !== 'unknown'
+    let skippedActivity = false
     const persistReceipt = (
       current: AgentMuxStoredAgentSession
     ): AgentMuxStoredAgentSession => {
       signal.throwIfAborted()
       if (!sameNativeHandle(current.nativeHandle, session.nativeHandle)) throw new AgentMuxError('Native binding changed before Hook publication.', 'AGENT_NATIVE_CONFIRMATION_STALE')
+      skippedActivity = alreadyHandled(current)
+      if (skippedActivity) return current
       interactionAlreadyEnded = normalized.interaction !== undefined && retainedInteractionEnd(current, normalized.interaction) !== undefined
       updatesSemanticStatus = !interactionAlreadyEnded && semanticRuleApplies &&
         hookEventUpdatesSemanticStatus(phaseFor(current), normalized.lifecycleEvent, providerCanReopen)
@@ -15717,20 +15721,16 @@ export class AgentMuxClient {
       next = await saveReceipt()
     } catch (error) {
       if (!(error instanceof AgentMuxError) || error.code !== 'STALE_AGENT_SESSION') throw error
-      await this.registry.load(session.hostId)
+      const canonical = await this.registry.refresh(session.agentSessionId, session.run, undefined, signal)
       signal.throwIfAborted()
-      const canonical = this.requireAgentSession(session.agentSessionId)
-      if (!sameRun(canonical.run, session.run)) {
-        throw new AgentMuxError(
-          'Agent Session changed while adopting its native Hook receipt.',
-          'STALE_AGENT_SESSION'
-        )
-      }
-      next = canonical.hookReceipt?.id === receipt.id
-        ? canonical
-        : await saveReceipt()
+      skippedActivity = alreadyHandled(canonical)
+      next = skippedActivity || canonical.hookReceipt?.id === receipt.id ? canonical : await saveReceipt()
     }
     signal.throwIfAborted()
+    if (skippedActivity) {
+      await this.flushAgentActivity(next)
+      return
+    }
     if (nativeActivity && next.recoveryActivity?.hookReceiptId !== receipt.id) {
       this.discardSupersededNativeActivity(next)
       return

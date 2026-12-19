@@ -1,8 +1,9 @@
 import type {
-  AgentActivityCommit, AgentActivityObservation, AgentMuxRunRef, AgentStatus, AgentTimelineItem
+  AgentActivityCommit, AgentActivityObservation, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentStatus, AgentTimelineItem
 } from './types.js'
 import { agentTaskCompletionTime, agentTaskStateTime } from './agent-time.js'
 import { startsNewTaskState } from './agent-semantic-state.js'
+import { hookTurnPhaseAfter } from './hook-turn-phase.js'
 
 /** Compact accepted facts independently of delivery to the history writer. */
 export function priorTaskObservations(observations: Iterable<AgentActivityObservation | undefined>, now = Date.now()) {
@@ -47,6 +48,31 @@ export function acceptsAgentActivityState(
   const latest = previous?.latest.activityState
   return !latest || latest.run.runId !== run.runId || !('state' in latest) || latest.state !== status.state ||
     (status.state === 'done' && startsNewTaskState(previousStatus, status))
+}
+
+export function supersededHookCompletion(
+  original: AgentMuxStoredAgentSession, current: AgentMuxStoredAgentSession,
+  receiptId: string, activityId: string, nativeTurnId: string | undefined
+): boolean {
+  const admission = current.promptCompletionAdmission
+  const before = original.promptCompletionAdmission
+  if (original.inputEpoch !== current.inputEpoch ||
+      (admission?.submissionId ?? admission?.operationId) !== (before?.submissionId ?? before?.operationId)) return true
+  const status = current.semanticStatus
+  if (nativeTurnId && (status?.idleEvidenceConsumed && status.nativeTurnId === nativeTurnId ||
+      admission?.nativeTurnCut?.previousTurnId === nativeTurnId && status?.nativeTurnId !== nativeTurnId)) return true
+  const reopened = current.hookReceipt?.id !== original.hookReceipt?.id && hookTurnPhaseAfter(current.hookReceipt?.lifecycleEvent) === 'in-turn'
+  if ((reopened || status?.nativeTurnId !== original.semanticStatus?.nativeTurnId) &&
+      (!nativeTurnId || status?.nativeTurnId !== nativeTurnId)) return true
+  const readiness = current.terminalPromptReadiness
+  const consumed = current.terminalPromptSubmission?.readinessEvidence
+  const commit = current.activityCommit
+  return current.hookReceipt?.id === receiptId ||
+    readiness?.source === 'native-stop' && readiness.id === receiptId ||
+    consumed?.source === 'native-stop' && consumed.id === receiptId ||
+    commit?.latest.activityState.previousObservationId === activityId ||
+    !!commit?.priorTasks?.some(item => item.id === activityId && item.source === 'native-hook' &&
+      item.activityState.run.runId === current.run.runId && 'state' in item.activityState && item.activityState.state === 'done')
 }
 
 export function agentActivityTimelineItem(
