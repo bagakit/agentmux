@@ -4,6 +4,7 @@ import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
 import type { ContextHistoryFormat, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../lib/api'
 import { sourceKey } from '../../lib/context-source'
+import { isTransientContextError } from '../../lib/context-observation'
 
 export type Conversation = UserContextResultMap['context.sources']['sources'][number]
 type History = UserContextResultMap['context.history']
@@ -13,10 +14,14 @@ export function autoImages(item: Conversation) {
   return item.enabled && item.retention === 'full' && item.canPreviewImages === true
 }
 
+function mismatchedVersion() {
+  return Object.assign(Error('Could not verify this saved version. Refresh the results.'), { code: 'CONTROL_PROTOCOL_ERROR' })
+}
+
 export async function readFullMessage(source: ContextSource, row: Message, expectedVersion?: string): Promise<Message> {
   const full = await api.userContext.call('context.item', { source, sequence: row.sequence, ...(expectedVersion && { expectedVersion }), ...(row.rich && { rich: row.rich }) })
   if (sourceKey(full.source) !== sourceKey(source) || full.sequence !== row.sequence || full.event.id !== row.id) {
-    throw Error('Could not verify this saved version. Refresh the results.')
+    throw mismatchedVersion()
   }
   return { ...row, ...full.event, ...(full.parts && { parts: full.parts }), truncated: false }
 }
@@ -25,7 +30,7 @@ export async function readHistory(request: UserContextParamsMap['context.history
   const page = await api.userContext.call('context.history', { ...request, ...(rich && { rich }) })
   if (request.anchor !== undefined && (sourceKey(page.source) !== sourceKey(request.source) ||
     !page.events.some(event => event.sequence === request.anchor))) {
-    throw Error('Could not verify this saved version. Refresh the results.')
+    throw mismatchedVersion()
   }
   if (!rich) return page
   const people = new Map(page.people?.map(person => [person.senderId, person]))
@@ -89,10 +94,12 @@ export async function readMessages(source: ContextSource, after?: number, before
 
 // Each instance belongs to a single list. Switching conversations remounts its reader.
 // Retrying a page never appends it twice or discards a successfully loaded prefix.
-export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat, current?: () => boolean) => Promise<Page<T, Cursor>>,
-  initial?: Page<T, Cursor>) {
+export function useInboxPages<T, Cursor>(
+  load: (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat, current?: () => boolean) => Promise<Page<T, Cursor>>,
+  hidden = false, initial?: Page<T, Cursor>
+) {
   type Request = CursorOptions & { after?: Cursor; opened?: number }
-  const [request, setRequest] = useState<Request | undefined>(initial ? undefined : {})
+  const [request, setRequest] = useState<Request>({})
   const [page, show] = useState<Page<T, Cursor>>(initial ?? { items: [], next: null })
   const [depth, setDepth] = useState(1)
   const [invalidated, invalidate] = useState(false)
@@ -108,18 +115,23 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
   // A background update never interrupts an explicit page read. Reopen only
   // the pages already on screen, using fresh cursors and a single publication.
   useEffect(() => {
-    if (busy || !invalidated) return
+    if (hidden || busy || !invalidated) return
     invalidate(false)
     start({ opened: depth })
-  }, [busy, invalidated, depth, start])
+  }, [hidden, busy, invalidated, depth, start])
+  // A single earlier page in flight can still reach its original reader.
+  // Only an unfinished window check needs to be repeated on return.
+  const readingFirst = busy && request.after === undefined
+  const suspended = hidden && readingFirst
   useEffect(() => {
-    if (!request) return
+    if (!busy || suspended) return
+    // A fresh first page covers all notifications received before it starts.
+    if (request.after === undefined) invalidate(false)
     let current = true
-    let firstPage = request.after === undefined
-    const read = async () => {
+    let opened = 0
+    async function read() {
       let result = await load(request.after, request.beforeAt, request.legacy, request.directoryFormat, () => current)
-      firstPage = false
-      let opened = 1
+      opened = 1
       const items = [...result.items]
       while (current && opened < (request.opened ?? 1) && result.next !== null) {
         result = await load(result.next, result.beforeAt, result.legacy, result.directoryFormat)
@@ -131,13 +143,15 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
       show(last => ({ ...result, items: request.after === undefined ? items : last.items.concat(items) }))
     }
     void read().catch(cause => {
-      if (current) fail({ message: presentError(cause) || 'Could not read this page.', invalid: firstPage && invalidRequest(cause) })
+      if (!current) return
+      fail({ message: presentError(cause) || 'Could not read this page.',
+        invalid: !opened && request.after === undefined && !isTransientContextError(cause) })
     }).finally(() => { if (current) wait(false) })
     return () => { current = false }
-  }, [request, load])
+  }, [request, load, busy, suspended])
   const refresh = useCallback(() => start({}), [start])
   const recheck = useCallback(() => invalidate(true), [])
-  const background = busy && !!request?.opened
+  const background = busy && !!request.opened
   function more() {
     if (page.next === null || busy && !background) return
     // A click or search owns the current cursor. Retire the background reply
@@ -148,8 +162,8 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
       ...(page.beforeAt !== undefined && { beforeAt: page.beforeAt }), ...(page.legacy && { legacy: true })
     })
   }
-  return { ...page, recheck, busy: busy && !background, error: failure?.message ?? '', invalid: !!failure?.invalid,
-    more, retry: () => start({ ...request }), refresh }
+  return { ...page, recheck, readingFirst, checking: background || invalidated, busy: busy && !background,
+    error: failure?.message ?? '', invalid: !!failure?.invalid, more, retry: () => start({ ...request }), refresh }
 }
 
 export function preview(event: ContextSignal & { projected?: true }) {

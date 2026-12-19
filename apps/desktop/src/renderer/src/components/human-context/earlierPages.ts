@@ -6,11 +6,11 @@ export type HistoryPage = ReturnType<typeof useInboxPages<Message, number>>
 /** Walk the current local cursor only. A new filter or first page stops the next read. */
 export function useEarlierPages<Row, Cursor>(page: ReturnType<typeof useInboxPages<Row, Cursor>>, { scope, count, limit, found }: {
   scope: string; count: number; limit: number; found?(appended: Row[]): void
-}) {
+}, hidden = false) {
   const [scan, update] = useState<{
     scope: string; first: Row | undefined; count: number; after: Cursor; remaining: number; from: number
   }>()
-  const pending = scan && scan.scope === scope && scan.first === page.items[0] && !page.error
+  const pending = !hidden && scan && scan.scope === scope && scan.first === page.items[0] && !page.error
   const paused = pending && scan.remaining === 0 && scan.after === page.next
   useEffect(() => {
     if (!scan) return
