@@ -338,20 +338,123 @@ it('finishes the same restore after losing the database publication receipt with
   } finally { await cold.dispose() }
 })
 
-it('does not report a missing database as retained when the surviving identity belongs to another namespace', async () => {
+function saveThreads(directory: string) {
+  const path = join(directory, 'mote-schedule-threads.sqlite')
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('CREATE TABLE threads(id TEXT PRIMARY KEY, body TEXT NOT NULL)')
+    db.prepare('INSERT INTO threads VALUES (?,?)').run('original', JSON.stringify({ sessionId: 'kept-session' }))
+  }
+  finally { db.close() }
+  return path
+}
+
+function verifyThreads(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true })
+  try { expect(db.prepare('SELECT body FROM threads WHERE id=?').get('original')?.body).toBe(JSON.stringify({ sessionId: 'kept-session' })) }
+  finally { db.close() }
+}
+
+it.each(['database removed', 'database replaced', 'identity removed', 'identity replaced'])(
+  'rechecks the surviving Context member at apply after %s and retains independent thread recovery', async change => {
+    const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
+    initialize(path).close()
+    const threads = saveThreads(directory)
+    const recovery = new AgentMuxStorageRecovery(join(root(), 'recovery'), 'local', [createHostContextStorageRecoverySource(directory)])
+    try {
+      const { generationId, manifestHash } = await recovery.capture()
+      const [missing, surviving] = change.startsWith('database') ? [file, path] as const : [path, file] as const
+      rmSync(missing)
+      rmSync(threads)
+      const operationId = 'pair-recheck'
+      expect((await recovery.restorePreflight({ operationId, generationId, manifestHash })).state).toBe('prepared')
+      rmSync(surviving)
+      if (change.endsWith('replaced')) {
+        const other = join(root(), 'user-context.sqlite')
+        initialize(other).close()
+        renameSync(surviving === path ? other : other + '.sqlite-identity', surviving)
+      }
+      const replacement = fs.existsSync(surviving) ? await hashRecoveryFile(surviving) : null
+      const result = await recovery.restoreApply(operationId)
+      expect(result.state).toBe('unknown')
+      expect(result.items).toContainEqual(expect.objectContaining({ state: 'unknown', code: 'RECOVERY_SOURCE_CHANGED' }))
+      expect(fs.existsSync(missing)).toBe(false)
+      expect(fs.existsSync(surviving) ? await hashRecoveryFile(surviving) : null).toEqual(replacement)
+      verifyThreads(threads)
+      expect(await recovery.restoreInspect(operationId)).toEqual(result)
+    } finally { await recovery.dispose() }
+  }
+)
+
+it('keeps a missing counterpart unconfirmed when it disappears during publication', async () => {
   const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
   initialize(path).close()
   const recovery = new AgentMuxStorageRecovery(join(root(), 'recovery'), 'local', [createHostContextStorageRecoverySource(directory)])
   try {
     const { generationId, manifestHash } = await recovery.capture()
     rmSync(path)
-    writeFileSync(file, 'another_namespace')
-    const request = { operationId: 'mismatch', generationId, manifestHash }
-    await recovery.restorePreflight(request)
-    const result = await recovery.restoreApply(request.operationId)
-    expect(result.state).toBe('unavailable')
-    expect(fs.existsSync(path)).toBe(false)
-    expect(readFileSync(file, 'utf8')).toBe('another_namespace')
+    const operationId = 'publication-race'
+    await recovery.restorePreflight({ operationId, generationId, manifestHash })
+    const original = fsp.link
+    const move = vi.spyOn(fsp, 'link').mockImplementation(async (from, to) => {
+      await original(from, to)
+      if (to === path) rmSync(file)
+    })
+    try {
+      const result = await recovery.restoreApply(operationId)
+      expect(fs.existsSync(file)).toBe(false)
+      expect(result.state).toBe('unknown')
+      expect((await recovery.restoreApply(operationId)).state).toBe('unknown')
+    } finally { move.mockRestore() }
+  } finally { await recovery.dispose() }
+})
+
+it.each(['database', 'identity'])('restores the missing %s with a healthy counterpart', async missing => {
+  const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
+  initialize(path).close()
+  const original = readFileSync(file, 'utf8')
+  const recovery = new AgentMuxStorageRecovery(join(root(), 'recovery'), 'local', [createHostContextStorageRecoverySource(directory)])
+  try {
+    const { generationId, manifestHash } = await recovery.capture()
+    rmSync(missing === 'database' ? path : file)
+    const operationId = 'single-member'
+    expect((await recovery.restorePreflight({ operationId, generationId, manifestHash })).state).toBe('prepared')
+    expect((await recovery.restoreApply(operationId)).state).toBe('complete')
+    expect(readFileSync(file, 'utf8')).toBe(original)
+    const opened = new ContextStore(path)
+    try { expect(opened.inspectStorage().facts.signals).toBe(1) } finally { opened.close() }
+  } finally { await recovery.dispose() }
+})
+
+it.each(['wrong identity', 'invalid identity', 'invalid database', 'threads only'])('preserves independent thread recovery with %s', async scenario => {
+  const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
+  initialize(path).close()
+  const threads = saveThreads(directory)
+  const recovery = new AgentMuxStorageRecovery(join(root(), 'recovery'), 'local', [createHostContextStorageRecoverySource(directory)])
+  try {
+    const { generationId, manifestHash } = await recovery.capture()
+    const [missing, surviving] = scenario === 'invalid database' ? [file, path] as const : [path, file] as const
+    rmSync(missing)
+    rmSync(threads)
+    const damaged = scenario.startsWith('invalid')
+    const value = damaged ? 'invalid bytes!' : 'another_namespace'
+    writeFileSync(surviving, value)
+    const onlyThreads = scenario === 'threads only'
+    const operationId = 'mismatch'
+    const thread = { sourceId: 'host.context', memberId: 'mote-schedule-threads.sqlite' }
+    const plan = await recovery.restorePreflight({ operationId, generationId, manifestHash, ...(onlyThreads ? { selectors: [thread] } : {}) })
+    expect(plan.state).toBe(onlyThreads ? 'prepared' : 'unavailable')
+    expect(plan.items).toContainEqual({ ...thread, state: 'missing' })
+    const result = await recovery.restoreApply(operationId)
+    expect(result.state).toBe(onlyThreads ? 'complete' : 'unavailable')
+    if (!onlyThreads) expect(result.items).toContainEqual({
+      sourceId: 'host.context', memberId: missing === path ? 'user-context.sqlite' : 'user-context.sqlite.sqlite-identity',
+      state: 'unavailable', code: damaged ? 'RECOVERY_SOURCE_UNAVAILABLE' : 'RECOVERY_SOURCE_CHANGED'
+    })
+    expect(result.items).toContainEqual({ ...thread, state: 'restored' })
+    verifyThreads(threads)
+    expect(fs.existsSync(missing)).toBe(false)
+    expect(readFileSync(surviving, 'utf8')).toBe(value)
   } finally { await recovery.dispose() }
 })
 
@@ -455,9 +558,11 @@ it('measures synthetic storage and compacts without deleting revoked or historic
     VALUES ('revoked','${JSON.stringify(target)}','mote','${JSON.stringify(source)}','{}',0,1);
     INSERT INTO actions(id,subscription,body,status) VALUES ('operation','revoked','synthetic','revoked');
     INSERT INTO context_delivery(subscription,receiving,revision) VALUES ('revoked',0,3);`)
+  db.exec('BEGIN')
   const insert = db.prepare('INSERT INTO personal_signals(seq,source,native,data) VALUES (?,?,?,?)')
   for (let sequence = 3; sequence <= 2002; sequence++)
     insert.run(sequence, JSON.stringify(source), `personal-${sequence}`, JSON.stringify({ id: `personal-${sequence}`, kind: 'text', senderId: 'sender', at: sequence, text: 'x'.repeat(120) }))
+  db.exec('COMMIT')
   db.close()
 
   const before = store.inspectStorage()
