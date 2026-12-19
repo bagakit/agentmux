@@ -981,7 +981,7 @@ function resolvedSessionNotices(state: Pick<AppState, 'sessions' | 'notification
 // a semantic resume from silently consuming messages addressed to its predecessor.
 export const MAX_AGENT_STEER_QUEUE_ENTRIES = 100
 // Only asynchronous control lives here; queue contents and delivery reasons stay in Store.
-const agentSteerDrains = new Map<string, { promise: Promise<void>; active: boolean; wake: boolean; explicitSteers: Set<string>; submitted: Set<string>; received: Set<string>; failures: Map<string, unknown>; waitingForInteraction: Set<string> }>()
+const agentSteerDrains = new Map<string, { promise: Promise<void>; active: boolean; wake: boolean; memberWakes: Set<string>; explicitSteers: Set<string>; submitted: Set<string>; received: Set<string>; failures: Map<string, unknown>; waitingForInteraction: Set<string> }>()
 // This index schedules the existing drain while this producer lives. Original input,
 // authority, and receipts remain in the queue. Reopen never recreates this index.
 const agentInputIntakeRetries = new Map<string, { operationId: string; delay: number; readyAt: number }>()
@@ -1263,6 +1263,24 @@ type MemberQueueReader = {
   refresh?(): Promise<SessionSnapshot>
 }
 const memberQueueReaders = new Map<string, Set<MemberQueueReader>>()
+
+export function memberQueueNeedsObservation(queue: readonly AgentSteerQueueEntry[] | undefined, member: SpaceMountMemberTarget) {
+  return Boolean(queue?.some(entry => !entry.archived && !entry.awaitingExplicitSend &&
+    !entry.directInputBinding && !entry.recoveredSourceInput && entry.runId === member.target.expectedRun.runId &&
+    dequal(entry.originalMember, member)))
+}
+
+export function wakeMemberQueue(owner: string, member: SpaceMountMemberTarget, working: boolean) {
+  const state = useAppStore.getState()
+  const pending = state.agentSteerQueues[owner]?.find(entry =>
+    (!working || entry.execution !== undefined) && steerEntryWakesItself(entry, member.target.expectedRun.runId) &&
+    dequal(entry.originalMember, member))
+  if (!pending) return
+  const drain = agentSteerDrains.get(owner)
+  if (drain?.active && state.agentSteerInFlight[owner] && state.agentSteerInFlight[owner] !== pending.operationId)
+    drain.memberWakes.add(pending.operationId)
+  void state.flushAgentSteerQueue(owner)
+}
 
 export function observeMemberQueue(owner: string, reader: MemberQueueReader): () => void {
   const readers = memberQueueReaders.get(owner) ?? new Set<MemberQueueReader>()
@@ -16765,7 +16783,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const explicitSteers = new Set(previousDrain?.explicitSteers)
     for (const selected of selectedIds) explicitSteers.add(selected)
     if (requested) explicitSteers.add(requested)
-    const drain = { promise: Promise.resolve(), active: true, wake: false, explicitSteers, submitted: new Set<string>(), received: new Set<string>(), failures: new Map<string, unknown>(), waitingForInteraction: new Set<string>() }
+    const drain = { promise: Promise.resolve(), active: true, wake: false, memberWakes: new Set<string>(), explicitSteers, submitted: new Set<string>(), received: new Set<string>(), failures: new Map<string, unknown>(), waitingForInteraction: new Set<string>() }
+    const hasNextSelection = () => get().agentSteerQueues[sessionId]?.some(item => drain.explicitSteers.has(item.operationId) ||
+      drain.memberWakes.has(item.operationId) && !item.archived && !item.awaitingExplicitSend && item.promptCondition === null)
     const retainWaitingSelections = (runId: string): void => {
       for (const item of get().agentSteerQueues[sessionId] ?? []) {
         if (!item.archived && !item.awaitingExplicitSend && item.runId === runId &&
@@ -16827,6 +16847,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             return
           }
           if (selected.originalMember) session = steerSession(state, sessionId, selected) ?? undefined
+          drain.memberWakes.delete(selected.operationId)
           // Once the interaction clears, choose the usual controlled input on the already selected Run.
           const reactionBinding = session?.kind === 'agent' && !session.pendingInteraction && selected.reaction &&
             !selected.directInputBinding && !selected.inputIntakeStarted && selected.promptCondition === null
@@ -17072,7 +17093,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               }
               drain.received.add(entry.operationId)
               if (originalInputDeliveryConfirmed(receipt)) drain.submitted.add(entry.operationId)
-              if (!get().agentSteerQueues[sessionId]?.some(item => drain.explicitSteers.has(item.operationId))) return
+              if (!hasNextSelection()) return
               continue
             }
             if (session?.kind !== 'agent') throw controlFailure('UNKNOWN_AGENT_SESSION', 'The original Agent Session disappeared before queue dispatch. No replacement or input was created.')
@@ -17288,8 +17309,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             })
             drain.explicitSteers.delete(entry.operationId)
             // A steer grants no background tail permission. Other explicit requests still run.
-            if (!get().agentSteerQueues[sessionId]?.some(item =>
-              drain.explicitSteers.has(item.operationId))) return
+            if (!hasNextSelection()) return
           } catch (error) {
             const receipt = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)?.resumeInputReceipt
             if (confirmedResumeInputDelivery(receipt) || drain.submitted.has(entry.operationId)) {

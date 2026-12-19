@@ -4,7 +4,8 @@ import type { RuntimeEvent, SessionSnapshot, TerminalSessionSnapshot } from '../
 import type { MemberConversationEvent, SpaceMountMemberEvent, SpaceMountMemberSurface, SpaceMountMemberTarget, SpaceMountReadingSurface, SpaceMountReadingTarget, SpaceMountRecord } from '../../../shared/space-mount'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { api } from '../lib/api'
-import { checkpointMountedSpaceInputs, consumeOriginalMemberInputReceipt, handoffOriginalMemberComposerInput, inspectOriginalMemberReceipts, useAppStore } from '../store'
+import { checkpointMountedSpaceInputs, consumeOriginalMemberInputReceipt, handoffOriginalMemberComposerInput, inspectOriginalMemberReceipts, memberQueueNeedsObservation, useAppStore } from '../store'
+import { useObservedAppStore } from '../lib/use-observed-app-store'
 import { terminalObservationErrorCode } from '../lib/terminal-attach-recovery'
 import { recoverableInitialTerminalObservation, TerminalInitialObservationRecovery } from '../lib/terminal-initial-observation-recovery'
 import { spaceMemberTerminalSource } from '../lib/space-member-terminal'
@@ -98,7 +99,10 @@ export function SpaceMemberWorkface({
   const mode = viewPreference ?? structuredSessionViewMode(session) ?? 'terminal'
   const terminalOpened = useRef<string | null>(null)
   if (mode === 'terminal') terminalOpened.current = key
-  const terminalRequested = terminalOpened.current === key
+  const queueScope = useMemo(() => ({ sessionIds: [ownerKey], navigation: false }), [ownerKey])
+  const observeMember = useObservedAppStore('reactions', visible, queueScope,
+    state => visible || memberQueueNeedsObservation(state.agentSteerQueues[ownerKey], target))
+  const terminalRequested = visible && terminalOpened.current === key
   const activityOpened = useRef(false)
   if (mode === 'activity') activityOpened.current = true
   const [attempt, setAttempt] = useState(0)
@@ -163,7 +167,7 @@ export function SpaceMemberWorkface({
     }
   }, [readingKey, visible, readingAttempt])
   useEffect(() => {
-    if (!visible || !target.target.expectedRun.runId) return
+    if (!observeMember || !target.target.expectedRun.runId) return
     const controller = new AbortController()
     const conversations = new Map<string, (event: MemberConversationEvent) => void>()
     let acquired: SpaceMountMemberSurface | undefined
@@ -283,7 +287,7 @@ export function SpaceMemberWorkface({
     }
     void open()
     return () => { inspectReceipts.current = () => {}; controller.abort(); recovery.dispose(); if (acquired) release(acquired) }
-  }, [key, visible, listeners, attempt, subscribe, terminalRequested, readingPlacement?.regionId, readingPlacement?.runtimeId])
+  }, [key, observeMember, listeners, attempt, subscribe, terminalRequested, readingPlacement?.regionId, readingPlacement?.runtimeId])
   const original = reader?.key === key ? reader : undefined
   async function refresh() {
     onRefreshSource?.()
