@@ -39,11 +39,11 @@ export function PerformanceLiveOverview({ snapshot, paused, waiting, onInspectRe
       </div>
       <div className="performance-live-metrics">
         <PerformanceMetric compact live={live && app?.cpuPercent != null} emptyLabel={live && app?.cpuPercent != null ? 'Collecting history' : 'History unavailable'}
-          leader={processor && app?.cpuPercent != null ? { name: processRoles[processor.role], value: cpu(processor.cpuPercent) } : undefined}
-          label="App CPU" value={cpu(app?.cpuPercent)} hint={`${cpuCoreLabel(app?.cpuPercent, observation?.units.cpuBasis)} · 10s peak`}
+          leader={processor ? { name: processRoles[processor.role], value: cpu(processor.cpuPercent) } : undefined}
+          label="App CPU" value={cpu(app?.cpuPercent)} hint={processor && app?.cpuPercent == null ? 'Measured groups · 10s peak' : `${cpuCoreLabel(app?.cpuPercent, observation?.units.cpuBasis)} · 10s peak`}
           points={trend.map(point => ({ id: JSON.stringify(point), at: point.observedAt, value: point.appCpuPercent }))} sourceKey={observationKey} color="var(--green)" />
         <PerformanceMetric compact live={live && app?.rssKib != null} emptyLabel={live && app?.rssKib != null ? 'Collecting history' : 'History unavailable'}
-          leader={resident && app?.rssKib != null ? { name: processRoles[resident.role], value: memory(resident.rssKib) } : undefined}
+          leader={resident ? { name: processRoles[resident.role], value: memory(resident.rssKib) } : undefined}
           label="Resident memory" value={memory(app?.rssKib)} hint={`Latest RSS · ${app?.processCount ?? '—'} ${app?.processCount === 1 ? 'process' : 'processes'}`}
           points={trend.map(point => ({ id: JSON.stringify(point), at: point.observedAt, value: point.appRssKib }))} sourceKey={observationKey} unit="KiB" color="var(--blue)" />
       </div>

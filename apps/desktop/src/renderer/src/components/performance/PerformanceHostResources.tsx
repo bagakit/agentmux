@@ -17,7 +17,7 @@ function HostGauge({ label, percent, value, children }: {
       <ToolkitDial percent={percent} />
       <strong>{value}</strong>
     </span>
-    <div><strong>{label}</strong>{percent == null ? <small>Unavailable</small> : children}</div>
+    <div><strong>{label}</strong>{children}</div>
   </div>
 }
 
@@ -50,12 +50,11 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
     {source?.state === 'stale' || source?.state === 'unavailable' ? <p className="performance-state" data-tone="warning">{source.state === 'stale' ? 'Previous Host reading' : 'Host observation unavailable'}{source.reason ? ` · ${source.reason}` : ''}</p> : null}
     <div className="performance-host-load">
       <HostGauge label="System CPU" percent={cpu?.percent ?? null} value={performanceCPU(cpu?.percent)}>
-        <small>{cpu?.logicalCpuCount} logical {cpu?.logicalCpuCount === 1 ? 'core' : 'cores'}</small>
-        {cpu?.intervalMs != null && <small>{Math.round(cpu.intervalMs)} ms interval</small>}
+        {cpu && <small>{cpu.logicalCpuCount} logical {cpu.logicalCpuCount === 1 ? 'core' : 'cores'}</small>}
+        <small>{cpu?.intervalMs != null ? `${Math.round(cpu.intervalMs)} ms interval` : cpu ? 'Waiting for interval' : 'Unavailable'}</small>
       </HostGauge>
       <HostGauge label="Memory used" percent={used} value={used == null ? '—' : `${Math.round(used)}%`}>
-        <small>{bytes(memory?.freeBytes)} free</small>
-        <small>{bytes(memory?.totalBytes)} total</small>
+        {memory ? <><small>{bytes(memory.freeBytes)} free</small><small>{bytes(memory.totalBytes)} total</small></> : <small>Unavailable</small>}
       </HostGauge>
     </div>
     <div className="performance-host-row" data-host-memory>
