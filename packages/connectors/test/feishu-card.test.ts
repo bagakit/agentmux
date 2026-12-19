@@ -81,6 +81,57 @@ it('keeps overflow menu captions read-only inside an action group or a standalon
   }
 })
 
+it('keeps image choices in order and grants only explicit native keys from the selected options', () => {
+  const hidden = {tag:'img',img_key:'img_private'}
+  const choice = {img_key:'img_a',alt:plain('Front'),value:hidden}
+  const control = {tag:'select_img',property:{name:'private-field',selectedValues:['img_selected'],options:[
+    {imageID:'img_internal',value:'img_value',image:{url},actions:[{type:'callback',action:hidden}]},
+    {img_key:url,value:'img_other'},choice,{property:{image_key:'img_b'}},choice
+  ]}}
+  const front = {kind:'image',resourceId:'img_a',name:'Front'}
+  const back = {kind:'image',resourceId:'img_b'}
+  for (const wrapper of [{tag:'action',property:{actions:[control]}},{tag:'form',property:{elements:[control]}}]) {
+    const {event,styled} = read({body:{elements:[hidden]},newBody:{i18nElements:{zh_cn:[wrapper],en_us:[hidden]}},
+      json_attachment:{images:{img_internal:{origin_key:'img_origin'}}}})
+    expect(event.resources).toEqual(['img_a','img_b'])
+    expect(styled).toEqual([front,text('\n'),back,text('\n'),front])
+    for (const channel of [createFeishuContextChannel(),createFeishuCliContextChannel()]) {
+      expect(channel.messageParts!(event,'styled')).toEqual(styled)
+      expect(channel.messageParts!(event,true)).toEqual(styled)
+    }
+    expect(feishuResourceType(event,'img_a')).toBe('image')
+    expect(feishuResourceType(event,'img_b')).toBe('image')
+    for (const key of ['img_private','img_internal','img_origin','img_selected','img_value','img_other',url])
+      expect(() => feishuResourceType({...event,resources:[key]},key)).toThrow()
+  }
+})
+
+it('retains image choice captions offline and skips private-only choices when selecting a translation', () => {
+  const invalid = {tag:'select_img',options:[{imageID:'img_internal',value:{image_key:'img_private'}},{img_key:url}]}
+  const control = {tag:'select_img',label:plain('Pick'),options:[
+    {img_key:'img_current',alt:plain('Cover')},{imageID:'img_other',text:plain('Other')}
+  ],description:plain('Optional')}
+  const {event} = read({i18n_elements:{zh_cn:[invalid],en_us:[control]}})
+  expect(event.resources).toEqual(['img_current'])
+  const offline = {...event,resources:['img_other']}
+  expect(feishuMessageParts(offline,false)).toEqual([text('Pick\nCover\nOther\nOptional')])
+  expect(() => feishuResourceType(offline,'img_current')).toThrow()
+})
+
+it('discovers image choices without reading unrelated control values or option labels', () => {
+  for (const count of [1,500]) {
+    let reads = 0
+    const options = Array.from({length:count},() => ({
+      get value() { reads++; return {img_key:'img_private'} },
+      get alt() { reads++; return plain('Other') },
+      get text() { reads++; return plain('Other') }
+    }))
+    const card = {elements:[{tag:'select_img',options:[{image_key:'img_selected'},...options]}]}
+    expect([...feishuResources('card',card)]).toEqual([['img_selected','image']])
+    expect(reads).toBe(0)
+  }
+})
+
 it('keeps the Markdown body columns from a native reply on both styled readers', () => {
   const {event} = read(feishuReplyCard(`| 项目 | 进度 |\n|---|---|\n| **报告** | [计划](${url}) |`))
   const table = {kind:'table',header:['项目','进度'],rows:[['**报告**',`[计划](${url})`]]}
