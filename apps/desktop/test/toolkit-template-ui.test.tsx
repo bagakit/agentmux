@@ -10,8 +10,8 @@ import { ConfigOwner } from '../src/main/config-owner'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { executeToolkitConfig, prepareToolkitConfig } from '../src/main/toolkit-config'
 import type { AppConfig } from '../src/shared/contracts'
-import { ToolkitSettingsPane } from '../src/renderer/src/components/settings/ToolkitSettingsPane'
-import { accountUsageScript } from '../src/renderer/src/components/settings/account-usage-template'
+import { CustomToolkitSettingsPane } from '../src/renderer/src/components/settings/CustomToolkitSettingsPane'
+import { isObjectId } from '@agentmux/core/object-id'
 import { composerDOM } from './helpers/composer-dom-fixture'
 
 vi.mock('electron', () => ({ app: { getPath: () => _hygiene_fixturePath("tmp"), getAppPath: () => process.cwd() } }))
@@ -39,7 +39,7 @@ async function setup(saved: ToolkitToolDefinition[] = []) {
     })
   }
   const run = vi.fn(async () => 'Admitted')
-  const pane = (tools = config.toolkit!.tools!, key = 'same') => <ToolkitSettingsPane key={key} tools={tools} active performance={{ enabled: true, statusBar: 'icon' }} writer={writer} onSave={vi.fn()} onRemoveTool={vi.fn()} onRunTool={run} />
+  const pane = (tools = config.toolkit!.tools!, key = 'same') => <CustomToolkitSettingsPane key={key} tools={tools} active writer={writer} onRemoveTool={vi.fn()} onRunTool={run} />
   return { owner, writer, run, path, pane }
 }
 async function button(text: string) {
@@ -54,37 +54,44 @@ async function input(selector: string, value: string) {
     node!.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
-describe('actual Toolkit Settings account template consumer', () => {
-  it('previews and creates one disabled ordinary draft, then saves through the actual ConfigOwner without running', async () => {
+describe('Custom tool starting points', () => {
+  it('opens a disabled workspace example and persists only the reviewed draft through ConfigOwner', async () => {
     const m = await setup(); await dom.render(m.pane())
-    expect(dom.container.querySelector('[data-tool-template="account-usage"]')?.textContent).toBe('Account usage example')
-    await dom.click('[data-tool-template="account-usage"]')
-    expect(dom.container.querySelector('[aria-label="Account usage template"]')).not.toBeNull()
-    expect(dom.container.querySelector('.toolkit-template__source')?.textContent).toBe(accountUsageScript)
-    expect(m.writer.add).not.toHaveBeenCalled(); expect(m.run).not.toHaveBeenCalled()
-    await button('Use this starting point')
+    const starter = '[data-tool-starting-point="workspace-snapshot"]'
+    expect(dom.container.querySelector(starter + ' strong')?.textContent).toBe('Workspace snapshot')
+    await dom.click(starter)
     const name = dom.container.querySelector<HTMLInputElement>('.toolkit-editor__name input')
-    expect(name).not.toBeNull(); expect(name!.value).toBe('Account usage'); expect(document.activeElement).toBe(name)
-    expect(dom.container.querySelector<HTMLInputElement>('.toolkit-editor__toggle input')?.checked).toBe(false)
+    expect(name?.value).toBe('Workspace snapshot')
+    expect(document.activeElement).toBe(name)
+    expect(dom.container.querySelector<HTMLButtonElement>('.toolkit-editor__run')?.disabled).toBe(true)
+    const script = dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Script test field"]')!.value
+    expect(script).toContain('process.cwd()')
+    expect(script).toContain('process.version')
+    expect(m.writer.add).not.toHaveBeenCalled()
+    expect(m.run).not.toHaveBeenCalled()
     await input('.toolkit-editor__directory input', _hygiene_fixturePath("fixed-fixture"))
     await button('Save tool')
-    expect(m.writer.add).toHaveBeenCalledTimes(1); expect(m.run).not.toHaveBeenCalled()
+    expect(m.writer.add).toHaveBeenCalledTimes(1)
+    await act(async () => { await m.writer.add.mock.results[0]!.value })
     const [id, value] = m.writer.add.mock.calls[0]!
-    expect(id).toMatch(/^tool-/)
-    expect(value).toEqual({ name: 'Account usage', icon: 'gauge', enabled: false, statusBar: 'icon', workspacePath: _hygiene_fixturePath("fixed-fixture"), script: accountUsageScript, args: ['', ''], actions: [] })
+    expect(isObjectId(id)).toBe(true)
+    expect(value).toEqual({ name: 'Workspace snapshot', icon: 'terminal', enabled: false, autoStart: true, statusBar: 'icon', workspacePath: _hygiene_fixturePath("fixed-fixture"), script, args: [], actions: [] })
     const saved: AppConfig = JSON.parse(await readFile(m.path, 'utf8'))
     expect(saved.toolkit!.tools).toHaveLength(1)
     expect(saved.toolkit!.tools![0]).toMatchObject({ id, revision: expect.any(String), ...value })
+    expect(m.run).not.toHaveBeenCalled()
   })
-  it('keeps an independently edited saved tool while previewing and creating another template and on fresh hydrate', async () => {
+  it('keeps an independently edited account tool when creating a new custom tool and reopening Settings', async () => {
     const original: ToolkitToolDefinition = { id: 'template:account-usage', revision: 'user-authored', name: 'My account view', icon: 'terminal', enabled: true,
       statusBar: 'label', workspacePath: _hygiene_fixturePath("user-fixed"), script: "console.log('independent authored output')", args: ['user-query', 'exact-user-key'], actions: [] }
     const m = await setup([original]); await dom.render(m.pane())
     await dom.click('[data-tool-id="template:account-usage"]')
     expect(dom.container.querySelector<HTMLInputElement>('.toolkit-editor__name input')?.value).toBe(original.name)
-    await dom.click('[data-tool-template="account-usage"]'); await button('Use this starting point')
+    await dom.click('.toolkit-workbench__create')
+    await input('.toolkit-editor__name input', 'New script')
     await input('.toolkit-editor__directory input', _hygiene_fixturePath("new-fixed")); await button('Save tool')
     expect(m.writer.add).toHaveBeenCalledTimes(1)
+    await act(async () => { await m.writer.add.mock.results[0]!.value })
     const saved: AppConfig = JSON.parse(await readFile(m.path, 'utf8'))
     expect(saved.toolkit!.tools).toHaveLength(2)
     expect(saved.toolkit!.tools![0]).toEqual(original)
@@ -95,12 +102,16 @@ describe('actual Toolkit Settings account template consumer', () => {
     expect(m.writer.update).not.toHaveBeenCalled(); expect(m.run).not.toHaveBeenCalled()
     expect(JSON.parse(await readFile(m.path, 'utf8')).toolkit.tools[0]).toEqual(original)
   })
-  it('does not execute or create tools while previewing at the ordinary 128-tool limit', async () => {
+  it('prevents both inline and package creation at the shared 128-tool limit', async () => {
     const tools = Array.from({ length: 128 }, (_, index): ToolkitToolDefinition => ({ id: `saved-${index}`, revision: `saved-revision-${index}`, name: `Saved ${index}`, icon: 'terminal', enabled: false, statusBar: 'icon', workspacePath: _hygiene_fixturePath("fixed"), script: 'console.log(1)', args: [], actions: [] }))
     const m = await setup(tools); await dom.render(m.pane())
-    await dom.click('[data-tool-template="account-usage"]')
-    const create = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button')).find(node => node.textContent?.trim() === 'Use this starting point')
-    expect(create).toBeDefined(); expect(create!.disabled).toBe(true)
+    const actions = dom.container.querySelectorAll<HTMLButtonElement>('.toolkit-workbench__toolbar button')
+    expect(actions).toHaveLength(2)
+    for (const action of actions) {
+      expect(action.disabled).toBe(true)
+      await act(async () => action.click())
+    }
+    expect(dom.container.querySelectorAll('[data-tool-id]')).toHaveLength(128)
     expect(m.writer.add).not.toHaveBeenCalled(); expect(m.writer.update).not.toHaveBeenCalled(); expect(m.run).not.toHaveBeenCalled()
     expect(m.owner.current.toolkit!.tools).toEqual(tools)
   })
