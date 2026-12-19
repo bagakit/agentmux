@@ -13,6 +13,16 @@ export type ProfileDraft = Pick<Profile, 'id' | 'label' | 'disabled'> & {
 }
 export type RotationDraft = Omit<Rotation, 'profiles'> & { profiles: ProfileDraft[] }
 
+// Keep only deleted rows, outside the serializable draft and its conflict checks.
+export type RemovedProfile = Pick<RotationDraft, 'strategy' | 'fallback'> & { profile: ProfileDraft; index: number }
+
+/** A save receipt covers only the rows removed before submission. */
+export function pendingRemovals(current: RemovedProfile[], submitted: RemovedProfile[]) {
+  if (!submitted.length || !current.length) return current
+  const accepted = new Set(submitted)
+  return current.filter(row => !accepted.has(row))
+}
+
 export function rotationDraft(rotation: Rotation | undefined): RotationDraft | undefined {
   return rotation && { ...rotation, profiles: rotation.profiles.map(profile => ({
     ...profile, command: profile.command ?? '', args: profile.args?.map(quote).join('\n'),

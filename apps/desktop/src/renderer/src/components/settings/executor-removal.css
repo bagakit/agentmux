@@ -1,0 +1,33 @@
+.executor-removal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3) var(--sp-5);
+  width: 100%;
+  min-width: 0;
+  border-block-start: 1px solid var(--line-soft);
+  padding-block: var(--sp-4);
+}
+/* Keep the keyboard focus ring inside the Host detail scrollport. */
+.settings-registration-remove .executor-removal { padding-inline-end: var(--sp-3); }
+.executor-removal__scope {
+  display: grid;
+  gap: var(--sp-1);
+  flex: 1 1 22ch;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.executor-removal__scope strong {
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  font-weight: 550;
+}
+.executor-removal > button {
+  margin-inline-start: auto;
+  color: var(--red-text);
+  background: transparent;
+}
+.executor-removal > button:enabled:hover { background: var(--red-bg); }

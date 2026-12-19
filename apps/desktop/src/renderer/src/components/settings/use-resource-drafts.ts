@@ -14,7 +14,7 @@ function withField<T extends object>(record: T, key: string, value: unknown): T 
 }
 
 /** The two resource editors retain authored field expectations, including additions and deletions. */
-export function useResourceDrafts<T extends object>(saved: Records<T>, initial?: { value: Records<T>; expected: Records<T> }) {
+export function useResourceDrafts<T extends object>(saved: Records<T>, initial?: { value: Records<T>; expected: Records<T> }, identityKey?: keyof T) {
   const [draft, setDraft] = useState(() => ({ value: initial?.value ?? saved, expected: initial?.expected ?? saved, saving: false }))
   useEffect(() => {
     setDraft((current) => {
@@ -28,6 +28,9 @@ export function useResourceDrafts<T extends object>(saved: Records<T>, initial?:
           if (committed) value[id] = expected[id] = committed
           else { delete value[id]; delete expected[id] }
         } else if (local && baseline && committed) {
+          // A reused record ID cannot rebase authored fields onto a different
+          // owner. Keep the original expectation for the save conflict.
+          if (identityKey !== undefined && !equal(baseline[identityKey], committed[identityKey])) continue
           for (const key of new Set([...Object.keys(local), ...Object.keys(baseline), ...Object.keys(committed)])) {
             if (equal(field(local, key), field(baseline, key))) {
               value[id] = withField(value[id]!, key, field(committed, key))
@@ -38,7 +41,7 @@ export function useResourceDrafts<T extends object>(saved: Records<T>, initial?:
       }
       return equal(value, current.value) && equal(expected, current.expected) ? current : { ...current, value, expected }
     })
-  }, [saved, draft.value, draft.expected, draft.saving])
+  }, [saved, draft.value, draft.expected, draft.saving, identityKey])
   return {
     ...draft,
     dirty: !equal(draft.value, draft.expected),

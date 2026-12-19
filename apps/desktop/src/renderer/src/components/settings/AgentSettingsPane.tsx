@@ -1,8 +1,9 @@
 import { ExecutorModelUsage } from './ExecutorModelUsage'
+import { ExecutorRemoval } from './ExecutorRemoval'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ExecutorLaunchPreview } from './ExecutorLaunchPreview'
 import { ExecutorLaunchProfiles } from './ExecutorLaunchProfiles'
-import { decodeProfiles, parseEnv, ProfileFieldError, rotationDraft, type RotationDraft } from './executor-profile-draft'
+import { decodeProfiles, parseEnv, pendingRemovals, ProfileFieldError, rotationDraft, type RemovedProfile, type RotationDraft } from './executor-profile-draft'
 import { ConfigConflict, configValuesEqual } from '../../../../shared/config-edit'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { AGENT_AVATAR_BADGE_IDS, AGENT_AVATAR_BADGE_LABELS } from '../../../../shared/contracts'
@@ -42,7 +43,6 @@ const ThemeActionCreateExecutorIcon = semanticIconComponent('action.create-execu
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 const ThemeStatusUnrestrictedIcon = semanticIconComponent('status.unrestricted')
-const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
 const ThemeObjectAgentIcon = semanticIconComponent('object.agent')
 const ThemeObjectSkillIcon = semanticIconComponent('object.skill')
 
@@ -60,6 +60,9 @@ type ExecutorDraft = {
   terminalOnly?: true
   avatar?: AgentAvatarAppearance | undefined
 }
+
+type ProfileHistory = { providerId: string; rows: RemovedProfile[] }
+type DeletedExecutor = { id: string; draft: ExecutorDraft; index: number; history?: ProfileHistory | undefined }
 
 type PermissionReceipt = Record<string, Pick<AgentExecutorConfig, 'providerId' | 'args'> | undefined>
 
@@ -182,8 +185,58 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     onSubpageChange?.(scope === 'providers' ? 'providers' : 'executors')
   }, [onSubpageChange, scope])
   const savedDrafts = useMemo(() => executorDrafts(config.executors), [config.executors])
-  const resource = useResourceDrafts(savedDrafts)
+  const resource = useResourceDrafts(savedDrafts, undefined, 'providerId')
   const drafts = resource.value, setDrafts = resource.setValue
+  const [deleted, setDeleted] = useState<DeletedExecutor[]>([])
+  const lastDeleted = deleted.at(-1)
+  const reviewAgain = useMemo(() => {
+    const ids = new Set<string>()
+    for (const { id } of deleted) {
+      if (!configValuesEqual(resource.expected[id], savedDrafts[id])) ids.add(id)
+    }
+    for (const [id, baseline] of Object.entries(resource.expected)) {
+      if (Object.hasOwn(savedDrafts, id) && baseline.providerId !== savedDrafts[id]!.providerId) ids.add(id)
+    }
+    return ids
+  }, [deleted, resource.expected, savedDrafts])
+  function keepMine() {
+    resource.keepMine()
+    if (!reviewAgain.size) return
+    // Rebase other edits, but never carry a destructive confirmation or
+    // private launch parameters over to an unrelated template.
+    resource.useSaved([...reviewAgain])
+    setDeleted(current => current.filter(entry => !reviewAgain.has(entry.id)))
+    const restored = [...reviewAgain].find(id => Object.hasOwn(savedDrafts, id))
+    if (restored) {
+      setProviderId(savedDrafts[restored]!.providerId)
+      setFilter({ query: '', snapshot: new Set<string>() })
+      selectExecutor(restored)
+    }
+  }
+  const [removedProfiles, setRemovedProfiles] = useState(() => new Map<string, ProfileHistory>())
+  // Raw profile edits belong to this draft only. An external publication can
+  // replace a clean template or bring back an ID while this pane stays open.
+  useEffect(() => {
+    if (!removedProfiles.size) return
+    const next = new Map(removedProfiles)
+    for (const [id, history] of removedProfiles) {
+      const draft = Object.hasOwn(drafts, id) ? drafts[id] : undefined
+      if (!draft || draft.providerId !== history.providerId) { next.delete(id); continue }
+      const present = new Set(draft.rotation?.profiles.map(profile => profile.id))
+      const rows = history.rows.filter(row => !present.has(row.profile.id))
+      if (!rows.length) next.delete(id)
+      else if (rows.length !== history.rows.length) next.set(id, { ...history, rows })
+    }
+    if ([...removedProfiles].some(([id, item]) => next.get(id) !== item)) setRemovedProfiles(next)
+  }, [resource.expected, removedProfiles])
+  function rememberRemovals(id: string, rows: RemovedProfile[], nextId = id, provider = drafts[id]!.providerId) {
+    setRemovedProfiles(previous => {
+      const next = new Map(previous)
+      next.delete(id)
+      if (rows.length) next.set(nextId, { providerId: provider, rows })
+      return next
+    })
+  }
   const detectionKeys = useRef<string[]>([])
   const nextDetectionKeys = Object.keys(drafts).map(id => executorDetectionKey(hostId, id))
   if (nextDetectionKeys.length !== detectionKeys.current.length || nextDetectionKeys.some((key, index) => key !== detectionKeys.current[index])) {
@@ -336,7 +389,27 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     setPendingEdit({ id, select: false })
   }
 
+  function undoDelete() {
+    if (!lastDeleted || saving) return
+    const { id, draft, index, history } = lastDeleted
+    setDrafts(current => {
+      const entries = Object.entries(current)
+      entries.splice(index, 0, [id, draft])
+      return Object.fromEntries(entries)
+    })
+    if (history) rememberRemovals(id, history.rows, id, draft.providerId)
+    setDeleted(current => current.slice(0, -1))
+    setFilter({ query: '', snapshot: new Set<string>() })
+    setProviderId(draft.providerId)
+    selectExecutor(id)
+  }
+
   function removeExecutor(id: string): void {
+    if (Object.hasOwn(resource.expected, id)) {
+      const removed = { id, draft: drafts[id]!, index: Object.keys(drafts).indexOf(id), history: removedProfiles.get(id) }
+      setDeleted(current => [...current, removed])
+    }
+    rememberRemovals(id, [])
     setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([candidate]) => candidate !== id)))
     const next = scopedExecutors.find((executor) => executor.id !== id)?.id ?? null
     setSelectedId(next)
@@ -366,6 +439,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     const previous = providerCatalog.find((provider) => provider.id === draft.providerId)
     const next = providerCatalog.find((provider) => provider.id === providerId)!
     const nextId = createExecutorId()
+    rememberRemovals(id, removedProfiles.get(id)?.rows ?? [], nextId, providerId)
     setDrafts((current) => {
       const records = { ...current }
       records[nextId] = { ...records[id]!, providerId,
@@ -407,6 +481,15 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
       try {
         await onSave(executors, expected)
         committed = true
+        setDeleted([])
+        if (removedProfiles.size) setRemovedProfiles(current => {
+          const next = new Map<string, ProfileHistory>()
+          for (const [id, item] of current) {
+            const pending = pendingRemovals(item.rows, removedProfiles.get(id)?.rows ?? [])
+            if (pending.length) next.set(id, { ...item, rows: pending })
+          }
+          return next
+        })
       } finally {
         submitted.finish(committed ? executorDrafts(executors) : undefined)
       }
@@ -560,6 +643,8 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
         {executors.filter(({ id }) => id === selectedId).map(({ id, draft, detection }) => {
           const status = statusCopy(detection)
           const saved = Object.hasOwn(config.executors, id)
+          const editing = active && scope === 'templates' && (!narrow || view === 'editor')
+          const history = removedProfiles.get(id)
           // Effective appearance is a projection; the editable baseline remains the Executor DTO.
           const legacy = config.appearance.agentAvatars
           const avatar = draft.avatar ?? (legacy && Object.hasOwn(legacy, id) ? legacy[id] : undefined)
@@ -574,10 +659,15 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
                 {detection?.detail ? <p className="settings-inline-error">{detection.detail}</p> : null}
                 {Object.hasOwn(resource.expected, id) ? <dl className="settings-executor-identity"><div><dt>Provider</dt><dd>{agentProviderLabel(draft.providerId)}</dd></div><div><dt>Executor ID</dt><dd><code>{id}</code></dd></div></dl> :
                   <label><span>Provider</span><NativeSelect data-executor-provider disabled={saving} value={draft.providerId} onChange={(event) => chooseProvider(id, event.target.value)}>{!providerCatalog.some(provider => provider.id === draft.providerId) ? <option value={draft.providerId}>{agentProviderLabel(draft.providerId)} · current draft</option> : null}{providerCatalog.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</NativeSelect></label>}
-                {saved && detectionHost && <ExecutorModelUsage active={active && scope === 'templates' && (!narrow || view === 'editor')}
+                {saved && detectionHost && <ExecutorModelUsage active={editing}
                   hostId={hostId} executorId={id} providerId={draft.providerId} />}
-                <ExecutorLaunchProfiles value={draft.rotation} onChange={rotation => update(id, { rotation })}
-                  target={draft.rotation && active && scope === 'templates' && (!narrow || view === 'editor') && detectionHost &&
+                <ExecutorLaunchProfiles key={draft.providerId} active={editing} owner={draft.label.trim() || id} value={draft.rotation}
+                  removed={history?.providerId === draft.providerId ? history.rows : undefined}
+                  onChange={(rotation, removed) => {
+                    update(id, { rotation })
+                    if (removed) rememberRemovals(id, removed)
+                  }}
+                  target={draft.rotation && editing && detectionHost &&
                     configValuesEqual(draft, savedDrafts[id]) ? { host: detectionHost, executorId: id, providerId: draft.providerId } : undefined}
                   problem={pendingEdit?.id === id && pendingEdit.field instanceof ProfileFieldError ? pendingEdit.field : undefined} />
                 <label data-draft-field="command"><span>{draft.rotation ? 'Base executable' : 'Executable'}</span><TextInput aria-label="Executor executable" value={draft.command} onChange={(event) => update(id, { command: event.target.value })} /></label>
@@ -607,7 +697,9 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
                     </div> : null}
                   </div>
                 </details>
-                <div className="settings-executor-remove"><Button type="button" disabled={saving} onClick={() => removeExecutor(id)}><ThemeActionRemoveIcon size={13} /> Delete executor</Button></div>
+                <ExecutorRemoval active={editing} busy={saving}
+                  target={{ kind: 'template', executorId: id, draft, expected: Object.hasOwn(resource.expected, id) ? resource.expected[id] : undefined, saved: saved ? savedDrafts[id] : undefined }}
+                  onConfirm={target => removeExecutor(target.executorId)} />
               </div>
             </section>
           )
@@ -633,7 +725,16 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
           </div>
         </div>
       <div className="settings-agent-save" hidden={scope !== 'templates'}>
-        <SettingsSaveBar save={footerSave} dirty={dirty} resolution={permissionSave ? undefined : resource} label="Save all executors" onSave={() => void saveDrafts()} />
+        {footerSave.conflict && reviewAgain.size > 0 && <p className="settings-group-note" role="status">
+          “Keep mine” reloads {[...reviewAgain].join(', ')} for review because the saved templates changed. Other edits stay in the draft.
+        </p>}
+        {lastDeleted && <div className="launch-profiles__removed" role="status">
+          <span>Delete “{lastDeleted.draft.label.trim() || lastDeleted.id}” on save{deleted.length > 1 && ` · ${deleted.length} executors`}</span>
+          <Button type="button" disabled={saving} onClick={undoDelete}>Undo</Button>
+        </div>}
+        <SettingsSaveBar save={footerSave} dirty={dirty} resolution={permissionSave ? undefined : {
+          keepMine, useSaved: () => { setRemovedProfiles(new Map()); setDeleted([]); resource.useSaved() }
+        }} label="Save all executors" onSave={() => void saveDrafts()} />
       </div>
     </div>
   )

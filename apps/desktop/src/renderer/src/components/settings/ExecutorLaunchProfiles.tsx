@@ -8,14 +8,13 @@ import type { HostConfig } from '../../../../shared/contracts'
 import { hostExecutorInventoryMatches } from '../../lib/executors'
 import { useAppStore } from '../../store'
 import { SelectionField, type SelectionOption } from '../SelectionField'
-import type { ProfileDraft, ProfileFieldError, RotationDraft } from './executor-profile-draft'
+import { ConfirmationDialog } from '../ConfirmationDialog'
+import * as Menu from '../DropdownMenu'
+import type { ProfileDraft, ProfileFieldError, RemovedProfile, RotationDraft } from './executor-profile-draft'
 import './executor-launch-profiles.css'
 
 const Refresh = semanticIconComponent('action.refresh')
 const Add = semanticIconComponent('action.create-profile')
-const Earlier = semanticIconComponent('action.move-up')
-const Later = semanticIconComponent('action.move-down')
-const Remove = semanticIconComponent('action.remove')
 const Expand = semanticIconComponent('navigation.disclosure')
 const Collapse = semanticIconComponent('navigation.down')
 const strategies = [
@@ -32,8 +31,9 @@ function newProfile(label: string): ProfileDraft {
 }
 
 function overrides(profile: ProfileDraft) {
-  return [profile.command.trim() && 'Executable', profile.args !== undefined && 'Arguments',
-    profile.env.trim() && 'Environment'].filter(Boolean).join(' · ') || 'Use base'
+  const fields = [profile.command.trim() && 'executable', profile.args !== undefined && 'arguments',
+    profile.env.trim() && 'environment'].filter(Boolean)
+  return fields.length ? `Overrides ${fields.join(' · ')}` : 'Uses base settings'
 }
 
 function order(index: number) {
@@ -63,16 +63,18 @@ function ProfilesHeading() {
   return <strong className="launch-profiles__caption"><SemanticIcon name="object.executor-profiles" size={16} />Launch profiles</strong>
 }
 
-function FallbackNote({ enabled }: { enabled: boolean }) {
+function ProfileNotes({ fallback, snapshot }: { fallback: boolean; snapshot?: Summary | undefined }) {
   return <div className="launch-profiles__notes">
-    {enabled && <p>Try the next profile if the executable is missing before launch. Invalid keys, rate limits and process exits never trigger a resend.</p>}
     <p className="launch-profiles__caption"><SemanticIcon name="status.executor-profile-bound" size={14} />Existing sessions keep their profile.</p>
+    <details>
+      <summary>How selection works</summary>
+      <p>New sessions use enabled profiles only. Paused profiles keep their settings.</p>
+      {fallback && <p>Fallback tries another profile only if the executable is missing or isn’t a file before launch. Invalid keys, rate limits and process exits never trigger a resend.</p>}
+      {snapshot?.profiles.some(item => item.active !== undefined) && <p>Active counts include starting sessions and all retained bindings.</p>}
+      {snapshot?.nextId && <p>Next is an estimate.</p>}
+      {snapshot?.last && <p>Last selection shows the profiles tried, even if the session didn’t start.</p>}
+    </details>
   </div>
-}
-
-function ProfileLegend({ snapshot }: { snapshot: Summary }) {
-  if (!snapshot.profiles.some(item => item.active !== undefined)) return null
-  return <p>Active includes starting sessions and all retained bindings. Next is an estimate.</p>
 }
 
 /** Read only the saved, matching local Host inventory, never infer allocation from a draft. */
@@ -100,38 +102,101 @@ export function HostLaunchProfiles({ rotation }: { rotation: Summary }) {
     <div className="launch-profiles__header"><ProfilesHeading />
       <span>{strategies.find(option => option.value === rotation.strategy)?.label} · Fallback {rotation.fallback ? 'on' : 'off'}</span>
     </div>
+    <p>Read-only view. Private settings stay on the Host.</p>
     <ol>{rotation.profiles.map((profile, index) => <li key={profile.id}>
       <div className="launch-profiles__row" data-paused={profile.disabled}>
         {order(index)}<strong>{profile.label}</strong><ProfileLoad snapshot={rotation} index={index} /><span>{profile.disabled ? 'Paused' : 'Enabled'}</span>
       </div>
     </li>)}</ol>
     <SelectionHistory snapshot={rotation} />
-    <ProfileLegend snapshot={rotation} />
-    <FallbackNote enabled={rotation.fallback} />
+    <ProfileNotes fallback={rotation.fallback} snapshot={rotation} />
   </section>
 }
 
+function profileName(profile: ProfileDraft, index: number) {
+  return profile.label.trim() || `Profile ${index + 1}`
+}
+
+function ProfileActions({ index, rotation, name, owner, registering, edit, move, remove }: {
+  index: number
+  rotation: RotationDraft
+  name: string
+  owner: string
+  registering: boolean
+  edit(): void
+  move(offset: -1 | 1): void
+  remove(): void
+}) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [requested, setRequested] = useState<RotationDraft>()
+  const handoff = useRef(false)
+  const count = rotation.profiles.length
+  const label = `Profile actions for ${name} · ${index + 1}`
+  const confirming = requested !== undefined && requested === rotation
+  const effect = confirming && count === 1 ? 'New sessions will use the base settings only.'
+    : confirming && rotation.profiles.every((item, i) => i === index || item.disabled)
+      ? 'All remaining profiles are paused. Enable one before starting new sessions.'
+      : 'New sessions will skip this profile.'
+  return <>
+    <Menu.Root modal={false}>
+      <Menu.Trigger asChild>
+        <button type="button" ref={trigger} aria-label={label} title="Edit, reorder or remove profile"
+          className="icon-button launch-profiles__actions"><SemanticIcon name="action.more" size={16} /></button>
+      </Menu.Trigger>
+      <Menu.Portal><div className="window-overlay-host__entry" data-overlay-layer="popover">
+        <Menu.Content className="tab-context-menu" aria-label={label} align="end" sideOffset={4} collisionPadding={8}
+          onCloseAutoFocus={event => {
+            if (handoff.current) event.preventDefault()
+            handoff.current = false
+          }}>
+          <Menu.Item className="tab-context-menu__item" onSelect={() => { handoff.current = true; edit() }}><SemanticIcon name="action.edit" size={14} />Edit profile</Menu.Item>
+          <Menu.Item className="tab-context-menu__item" disabled={index === 0} onSelect={() => move(-1)}>
+            <SemanticIcon name="action.move-up" size={14} />Move up
+          </Menu.Item>
+          <Menu.Item className="tab-context-menu__item" disabled={index === count - 1} onSelect={() => move(1)}>
+            <SemanticIcon name="action.move-down" size={14} />Move down
+          </Menu.Item>
+          <Menu.Separator className="tab-context-menu__separator" />
+          <Menu.Item className="tab-context-menu__item launch-profiles__remove" onSelect={() => { handoff.current = true; setRequested(rotation) }}>
+            <SemanticIcon name="action.remove" size={14} />Remove profile…
+          </Menu.Item>
+        </Menu.Content>
+      </div></Menu.Portal>
+    </Menu.Root>
+    {confirming && <ConfirmationDialog open title={count === 1 ? 'Remove the last profile?' : 'Remove this profile?'}
+      subject={`${owner} / ${String(index + 1).padStart(2, '0')} · ${name}`}
+      description={`The executor stays. ${effect} ${registering ? 'Changes apply on registration.' : 'Changes apply on save.'} Existing sessions keep their profile.`}
+      confirmLabel="Remove profile" returnFocusRef={trigger} onCancel={() => setRequested(undefined)}
+      onConfirm={remove} />}
+  </>
+}
+
 /** The parent holds all authored text. Only the expanded profile mounts its overrides. */
-export function ExecutorLaunchProfiles({ value, onChange, problem, target }: {
+export function ExecutorLaunchProfiles({ active, value, onChange, problem, target, owner, registering = false, removed = [] }: {
+  active: boolean
+  owner: string
+  registering?: boolean
+  removed?: RemovedProfile[] | undefined
   value: RotationDraft | undefined
-  onChange(value: RotationDraft | undefined): void
+  onChange(value: RotationDraft | undefined, removals?: RemovedProfile[]): void
   problem?: ProfileFieldError | undefined
   target?: SnapshotTarget | undefined
 }) {
   const { snapshot, reading, refresh } = useProfileSnapshot(target, value)
   const [expanded, setExpanded] = useState<string>()
-  const [focus, setFocus] = useState<'label' | 'args' | 'env' | 'add' | 'row'>()
+  const [focus, setFocus] = useState<'label' | 'args' | 'env' | 'undo' | 'row'>()
   const editor = useRef<HTMLDivElement>(null)
-  const add = useRef<HTMLButtonElement>(null)
+  const undo = useRef<HTMLButtonElement>(null)
   const selected = useRef<HTMLButtonElement>(null)
   const profiles = value?.profiles ?? []
+  const latest = removed.at(-1)
   const enabled = profiles.filter(item => !item.disabled).length
   useLayoutEffect(() => {
     if (problem) { setExpanded(problem.id); setFocus(problem.field) }
   }, [problem])
   useLayoutEffect(() => {
     if (!focus) return
-    const field = focus === 'add' ? add.current : focus === 'row' ? selected.current
+    const field = focus === 'undo' ? undo.current : focus === 'row' ? selected.current
       : editor.current?.querySelector<HTMLInputElement>(`[data-profile-field="${focus}"] :is(input, textarea)`)
     field?.focus()
     if (focus === 'label' && field && 'select' in field) field.select()
@@ -158,23 +223,39 @@ export function ExecutorLaunchProfiles({ value, onChange, problem, target }: {
     const next = profiles.slice()
     next.splice(index + offset, 0, ...next.splice(index, 1))
     onChange({ ...value, profiles: next })
-    setFocus('row')
   }
 
-  function remove(index: number) {
+  function remove(profile: ProfileDraft) {
     if (!value) return
-    const next = profiles.filter((_, i) => i !== index)
-    onChange(next.length ? { ...value, profiles: next } : undefined)
-    setExpanded(undefined)
-    setFocus('add')
+    const index = profiles.findIndex(item => item.id === profile.id)
+    if (index < 0) return
+    const next = profiles.filter(item => item.id !== profile.id)
+    onChange(next.length ? { ...value, profiles: next } : undefined,
+      [...removed, { profile, index, strategy: value.strategy, fallback: value.fallback }])
+    if (expanded === profile.id) setExpanded(undefined)
+    setFocus('undo')
+  }
+
+  function restore() {
+    if (!latest || profiles.some(item => item.id === latest.profile.id)) return
+    const { profile, index, strategy, fallback } = latest
+    const next = profiles.slice()
+    next.splice(index, 0, profile)
+    onChange({ ...(value ?? { strategy, fallback }), profiles: next }, removed.slice(0, -1))
+    setExpanded(profile.id)
+    setFocus('row')
   }
 
   return <section className="launch-profiles" aria-label="Launch profiles">
     <div className="launch-profiles__header">
       <ProfilesHeading />
       <span>{value ? `${enabled} of ${profiles.length} enabled` : 'Base only'}</span>
-      <Button ref={add} onClick={addProfile}><Add size={13} />Add profile</Button>
+      <Button type="button" onClick={addProfile}><Add size={13} />Add profile</Button>
     </div>
+    {latest && <div className="launch-profiles__removed" role="status">
+      <span>Removed “{profileName(latest.profile, latest.index)}”{removed.length > 1 && ` · ${removed.length} removed`}</span>
+      <Button type="button" ref={undo} onClick={restore}><SemanticIcon name="action.undo" size={14} />Undo</Button>
+    </div>}
     {value ? <>
       <div className="launch-profiles__controls">
         <label><span>New sessions</span>
@@ -188,7 +269,7 @@ export function ExecutorLaunchProfiles({ value, onChange, problem, target }: {
       <ol>{profiles.map((profile, index) => {
         const { id, label, disabled, command, args, env } = profile
         const open = expanded === id
-        const name = label.trim() || `Profile ${index + 1}`
+        const name = profileName(profile, index)
         const { disabled: _disabled, ...enabledProfile } = profile
         return <li key={id} data-profile-id={id}>
           <div className="launch-profiles__row" data-paused={disabled} data-expanded={open}>
@@ -202,25 +283,20 @@ export function ExecutorLaunchProfiles({ value, onChange, problem, target }: {
               <Switch checked={!disabled} aria-label={`${disabled ? 'Enable' : 'Pause'} ${name}`}
                 onChange={event => replace(event.target.checked ? enabledProfile : { ...profile, disabled: true })} />
             </label>
+            {active && <ProfileActions index={index} rotation={value} name={name} owner={owner} registering={registering}
+              edit={() => { setExpanded(id); setFocus('label') }}
+              move={offset => move(index, offset)} remove={() => remove(profile)} />}
           </div>
           {open ? <div className="launch-profiles__editor" ref={editor}>
-            <div className="launch-profiles__name">
-              <label data-profile-field="label"><span>Profile name</span>
-                <TextInput aria-label="Profile name" value={label} onChange={event => replace({ ...profile, label: event.target.value })} />
-              </label>
-              <button type="button" className="icon-button" aria-label="Move profile up" title="Move up" disabled={index === 0}
-                onClick={() => move(index, -1)}><Earlier size={14} /></button>
-              <button type="button" className="icon-button" aria-label="Move profile down" title="Move down" disabled={index === profiles.length - 1}
-                onClick={() => move(index, 1)}><Later size={14} /></button>
-              <button type="button" className="icon-button" aria-label="Remove profile" title={profiles.length === 1 ? 'Remove last profile and use base only' : 'Remove profile'}
-                onClick={() => remove(index)}><Remove size={14} /></button>
-            </div>
+            <label data-profile-field="label"><span>Profile name</span>
+              <TextInput aria-label="Profile name" value={label} onChange={event => replace({ ...profile, label: event.target.value })} />
+            </label>
             <label><span>Executable</span>
               <TextInput aria-label="Profile executable" value={command} placeholder="Use base executable"
                 onChange={event => replace({ ...profile, command: event.target.value })} />
             </label>
             <div className="launch-profiles__args">
-              <label data-profile-field="args"><span>Arguments <small>Replace all or inherit</small></span>
+              <label data-profile-field="args"><span>Arguments <small>{args === undefined ? 'Inherits base' : args.trim() ? 'Replaces all' : 'No arguments'}</small></span>
                 <ComposerTextarea aria-label="Profile arguments" value={args ?? ''} placeholder={args === undefined ? 'Use base arguments' : 'No arguments'}
                   rows={2} onValueChange={args => replace({ ...profile, args })} />
               </label>
@@ -231,7 +307,7 @@ export function ExecutorLaunchProfiles({ value, onChange, problem, target }: {
               <ComposerTextarea aria-label="Profile environment" value={env} rows={2} placeholder={'{"PROFILE": "work"}'}
                 onValueChange={env => replace({ ...profile, env })} />
             </label>
-            <p>Use a private wrapper or a profile name for credentials. Avoid pasting keys here.</p>
+            <p>Profile names are public. Use a private wrapper for credentials and avoid pasting keys here.</p>
           </div> : null}
         </li>
       })}</ol>
@@ -241,9 +317,8 @@ export function ExecutorLaunchProfiles({ value, onChange, problem, target }: {
         <button type="button" className="icon-button" aria-label="Refresh profile activity" disabled={reading} onClick={() => void refresh()}>
           <Refresh size={13} /></button>
       </div>}
-      {snapshot && <ProfileLegend snapshot={snapshot} />}
       {!enabled ? <p role="status" className="launch-profiles__warning">All profiles are paused. Enable one to start new sessions.</p> : null}
-      <FallbackNote enabled={value.fallback} />
-    </> : null}
+      <ProfileNotes fallback={value.fallback} snapshot={snapshot} />
+    </> : <p>New sessions use the settings below. Add a profile to keep them as Base and customize a second option.</p>}
   </section>
 }

@@ -1,9 +1,10 @@
 import { ExecutorModelUsage } from './ExecutorModelUsage'
+import { ExecutorRemoval, type RegistrationRemoval } from './ExecutorRemoval'
 import { missingExecutableLabel } from '../../lib/executor-detection'
 import { HostExecutorProbe } from './HostExecutorProbe'
 import { ExecutorLaunchPreview } from './ExecutorLaunchPreview'
 import { ExecutorLaunchProfiles, HostLaunchProfiles } from './ExecutorLaunchProfiles'
-import { decodeProfiles, parseEnv, ProfileFieldError, type RotationDraft } from './executor-profile-draft'
+import { decodeProfiles, parseEnv, pendingRemovals, ProfileFieldError, type RemovedProfile, type RotationDraft } from './executor-profile-draft'
 import { ComposerTextarea, NativeSelect, Switch, TextInput } from '@agentmux/client-ui/input'
 import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 import { useEffect, useRef, useState } from 'react'
@@ -41,6 +42,7 @@ type Registration = {
   error?: string | null
   problem?: ProfileFieldError | undefined
   value: RegistrationDraft
+  removed?: RemovedProfile[] | undefined
   accepted?: { host: HostConfig | undefined; value: RegistrationDraft; receipt: HostExecutorConfiguration }
 }
 
@@ -153,25 +155,25 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
         setQuery('')
       }
       setRegistration(current => ({ ...current, adding: !configValuesEqual(current.value, submitted),
+        removed: pendingRemovals(current.removed ?? [], registration?.removed ?? []),
         accepted: { host: submittedHost, value: submitted, receipt } }))
       await refresh()
     } catch (cause) {
       setRegistration(current => ({ ...current, error: presentError(cause), problem: cause instanceof ProfileFieldError ? cause : undefined }))
     } finally { setSaving(false) }
   }
-  async function unregister() {
-    if (saving || !host || selectedExecutor?.source !== 'registered' || !selectedExecutor.registrationRevision) return
-    const submitted = selectedExecutor
+  async function unregister(submitted: RegistrationRemoval) {
+    if (saving || !submitted.registrationRevision || !sameHostConnectionConfiguration(submitted.host, host)) return
     setSaving(true); setError(null); setRemovalError(null)
     try {
-      await api.executors.unregister({ hostId, executorId: submitted.executorId, expectedRegistrationRevision: submitted.registrationRevision! })
+      await api.executors.unregister({ hostId: submitted.host.id, executorId: submitted.executorId, expectedRegistrationRevision: submitted.registrationRevision })
       setRegistration(current => {
         if (current.accepted?.receipt.executor.executorId !== submitted.executorId) return current
         const { accepted: _removed, ...remaining } = current
         return remaining
       })
       await refresh()
-    } catch (cause) { setRemovalError({ host, executorId: submitted.executorId, detail: presentError(cause) }) }
+    } catch (cause) { setRemovalError({ host: submitted.host, executorId: submitted.executorId, detail: presentError(cause) }) }
     finally { setSaving(false) }
   }
   return <div ref={pane} className="settings-pane-stack settings-host-executors" aria-label="Host executors" data-compact-detail={compactDetail || undefined}>
@@ -209,7 +211,11 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
         <label><span>Name</span><TextInput aria-label="Host Executor name" value={label} onChange={event => update({ label: event.target.value })} /></label>
         <label><span>Provider</span><NativeSelect aria-label="Host Executor Provider" value={providerId} disabled={!!providerFilter} onChange={event => update({ providerId: event.target.value })}>
           {!validProvider && <option value={providerId}>{providerId || 'Provider'} · unconfirmed</option>}{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</NativeSelect></label>
-        <ExecutorLaunchProfiles value={value.rotation} onChange={rotation => update({ rotation })} problem={registration?.problem} />
+        <ExecutorLaunchProfiles active={active} registering owner={label.trim() || executorId.trim() || 'New registration'}
+          value={value.rotation} removed={registration?.removed} problem={registration?.problem}
+          onChange={(rotation, removed) => setRegistration(current => ({
+            ...current, value: { ...value, rotation }, removed: removed ?? current.removed
+          }))} />
         <label><span>{value.rotation ? 'Base executable on this Host' : 'Executable on this Host'}</span><TextInput aria-label="Host Executor command" placeholder="executable name or absolute path" value={command} onChange={event => update({ command: event.target.value })} /></label>
         <p className="settings-group-note">One executable name or path on this Host, without arguments or shell quotes. Paths may contain spaces.</p>
         <label><span>{value.rotation ? 'Base arguments' : 'Arguments'} <small>shell-style quoting</small></span><ComposerTextarea aria-label="Host Executor arguments" value={args} onValueChange={args => update({ args })} /></label>
@@ -241,10 +247,12 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
         {onHooks ? <div className="settings-host-executor-actions settings-executor-hook-link">
           <button className="small-button" type="button" onClick={() => onHooks(hostId, selectedExecutor.providerId, selectedExecutor.executorId)}>View Hook scope</button>
         </div> : null}
-        {selectedExecutor.source === 'registered' ? <div>
-          <p className="settings-group-note">Remove only this Host registration. A same-ID Provider default may remain. Retained Sessions, history and admitted launches keep their required registration.</p>
-          <div className="settings-host-executor-actions"><button className="small-button" disabled={saving || !selectedExecutor.registrationRevision} onClick={() => void unregister()}>Remove registration</button></div>
-        </div> : null}
+        {selectedExecutor.source === 'registered' && host && observed?.result ? <ExecutorRemoval
+          active={active && (!narrow || compactDetail)} busy={saving}
+          target={{ kind: 'registration', host, runtimeId: observed.result.runtimeId, executorId: selectedExecutor.executorId,
+            label: selectedExecutor.label, registrationRevision: selectedExecutor.registrationRevision,
+            profileCount: selectedExecutor.rotation?.profiles.length ?? 0 }}
+          onConfirm={target => void unregister(target)} /> : null}
         {selectedExecutor.cause ? <p className="settings-group-note">{selectedExecutor.cause.message}</p> : null}
       </section> : <div className="settings-resource-editor__empty"><ThemeObjectAgentIcon size={28} /><strong>{checking ? 'Reading Host configurations…' : observed?.state === 'error' ? 'Host inventory is unknown' : 'Choose a Host Executor'}</strong><p>Inspect the command and availability supplied by this Host.</p></div>}</section>
     </div>}
