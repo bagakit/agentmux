@@ -2188,7 +2188,6 @@ export class ContinuousProgressLoopManager {
     let current: Awaited<ReturnType<ContinuousProgressLoopManager['currentAutomationExecution']>>
     try {
       current = await this.currentAutomationExecution(loop, loop.targetAgentId)
-      delivery.preparation.bind(current.target.agentSessionId, current.run)
     } catch (error) {
       if (preparingCurrent()) {
         this.deferCheck(loopId, checkAt)
@@ -2377,6 +2376,7 @@ export class ContinuousProgressLoopManager {
         }
         const due = scheduleOccurrenceIntent(claim.loop)
         const observation = await awaitUntilCancelled(() => this.observe(due, claim.tickId, now ?? Date.now(), controller.signal), controller.signal)
+        deliveryState.preparation?.bind(observation.session.agentSessionId, observation.session.run)
         if (!isCurrent()) break delivery
         if(claim.loop.inputEpoch!==observation.session.inputEpoch){outcome='unknown';this.pauseWithReason(claim.loop.loopId,'preparation');this.patch(claim.loop.loopId,{lastOutcome:'unknown',lastDecision:'This original arrangement belongs to an earlier or unconfirmed input storage cut. Its definition and unknown inputs are retained; create a new explicit arrangement for new work.'});await this.persist(claim.loop.loopId);break delivery}
         if (claim.loop.taskSource?.kind === 'goal') {

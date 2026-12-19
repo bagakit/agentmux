@@ -831,9 +831,10 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     }
   }
 
-  async function dispatchThread(...args: DispatchArguments) {
+  type Dispatch = (...args: DispatchArguments) => ReturnType<typeof owner.dispatch>
+  async function prepare<T>(run: (dispatch: Dispatch) => Promise<T>) {
     const preparation = preparations.begin()
-    try { return await owner.dispatch(preparation, ...args) }
+    try { return await run((...args) => owner.dispatch(preparation, ...args)) }
     finally { preparation.release() }
   }
   return {
@@ -854,15 +855,15 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       return receipt?.persistence==='confirmed' && (receipt.status==='waiting' && receipt.observation==='owned' ||
         receipt.status==='unknown' && client().isObservingAgentInput?.(receipt.ref)===true)
     },
-    withPreparation(work:MoteAutomationWork,scheduleId:string,at:number,run:(dispatch:typeof dispatchThread)=>Promise<void>) {
-      return serialize(conversationKey(work,scheduleId,at),()=>run(dispatchThread))
+    withPreparation(work:MoteAutomationWork,scheduleId:string,at:number,run:(dispatch:Dispatch)=>Promise<void>) {
+      return serialize(conversationKey(work,scheduleId,at),()=>prepare(run))
     },
     async dispatch(...args: DispatchArguments) {
       const [work, , tick] = args
       // Schedule and Hook checks have separate lifetimes. Serialize from lookup through
       // receipt at their common destination, rechecking every caller after queueing.
       const id = conversationKey(work, tick.scheduleId, tick.occurrenceAt)
-      return serialize(id, () => dispatchThread(...args))
+      return serialize(id, () => prepare(dispatch => dispatch(...args)))
     }
   }
 }

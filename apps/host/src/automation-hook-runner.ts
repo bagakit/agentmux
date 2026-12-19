@@ -361,14 +361,13 @@ export class HookRunner {
       this.delivering.add(id)
       admitted = true
       await this.automation.dispatch(target,async () => {
-        const {subscription:sub,mote} = await this.grant(subscription)
-        if (mote !== original.mote || !sameMotePreferencesTarget(sub.target,original.subscription.target)) denied()
-        rules.rule(batch)
-        if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
-        const {path} = await resource(work)
-        await checkRule()
         if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
         const prepare = async (dispatch:Threads['dispatch'])=>{
+          const {subscription:sub,mote} = await this.grant(subscription)
+          if (mote !== original.mote || !sameMotePreferencesTarget(sub.target,original.subscription.target)) denied()
+          rules.rule(batch)
+          const {path} = await resource(work)
+          await checkRule()
           if (!claimed && await threads.waitingForInput?.(work,scheduleId,occurrenceAt)) return rules.defer(batch)
           await checkRule()
           if (!claimed && !rules.claim(batch)) return
