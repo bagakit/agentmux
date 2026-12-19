@@ -117,7 +117,7 @@ async function mount(initialContext?: import('../src/recovery/presentation-route
   const buttons = (text: string) => [...element.querySelectorAll('button')].filter(button => (button.getAttribute('aria-label') ?? button.textContent) === text && !button.closest('[hidden]'))
   const click = async (text: string) => { const button = buttons(text)[0]; expect(button, text).toBeDefined(); await act(async () => { button!.click() }) }
   const wait = async (text: string) => { await vi.waitFor(async () => { await act(async () => {}); expect(element.textContent).toContain(text) }, { timeout: 5000 }) }
-  return { element, forwardRpc, render, click, wait, buttons, openSession, root, client, sdk }
+  return { element, forwardRpc, render, click, wait, buttons, openSession, root, client, sdk, service }
 }
 async function existingGoal() {
   await seedStoredDemand(owner, { id: 'original-goal', title: 'Actual goal' }); await owner.update('original-goal', { alignment: proposal })
@@ -799,6 +799,120 @@ it('late confirmation acknowledgement never replaces a newer owner proposal alre
   await view.click('刷新目标'); await view.wait('Newer proposal actually read')
   await act(async () => settle(undefined)); await view.wait('现在有更新的提案')
   expect(view.element.textContent).toContain('Newer proposal actually read'); expect(view.buttons('确认当前目标')).toHaveLength(1)
+})
+
+async function acceptedGoalWithSupervisor() {
+  const supervisor = { kind: 'agent', id: 'original-supervisor', hostId: 'local', runtimeId: creationRuntime } as const
+  const { demand } = await owner.create({ title: '保留实验报告', status: 'in_review', supervisorSessionId: supervisor.id, assigneeSessionIds: [supervisor.id] })
+  const goalId = demand.id
+  const reopen = async () => (await openDemandStore({ root: join(directory, 'demands') }).get(goalId))!
+  await owner.update(goalId, { alignment: proposal })
+  await owner.confirmAlignment(goalId, 1)
+  await owner.update(goalId, { grounding: { alignmentRevision: 1, summary: '本轮实验已复核', checks: [
+    { criterionId: 'c', outcome: 'met', note: '核对完成', evidence: ['report.md'] }
+  ] } })
+  const submissionId = (await reopen()).grounding!.submissionId
+  await owner.acceptGrounding(goalId, 1, submissionId)
+  const accepted = await reopen()
+  const ask = async (decisionId: string, question: string) => {
+    const current = await reopen()
+    await owner.decideGoal(goalId, decisionId, {
+      kind: 'ask', basis: projectHostGoal(current).closureBasis!, question, context: '两版实验数据均已核对。',
+      options: [{ id: 'shared', label: '分享摘要', consequence: '只公开汇总结论。' },
+        { id: 'local', label: '保留原稿', consequence: '数据只留在项目内。' }], recommendedId: 'local'
+    }, supervisor, current.updatedAt)
+  }
+  const withdraw = async (decisionId: string) => owner.decideGoal(goalId, 'withdraw-' + decisionId,
+    { kind: 'withdraw', decisionId }, supervisor, (await reopen()).updatedAt)
+  return { goalId, accepted, reopen, ask, withdraw }
+}
+
+it('mobile Goal decision keeps acceptance visible before, during and after a real Supervisor question and withdrawal', async () => {
+  const { accepted, ask, withdraw, reopen } = await acceptedGoalWithSupervisor()
+  const view = await mount(undefined, true)
+  const row = () => view.element.querySelector<HTMLButtonElement>('.mobile-goals-list button')!
+  const detail = () => view.element.querySelector('article[aria-label="目标详情"]:not([hidden])')!
+  await view.wait('结果已接受，Goal 仍开放')
+  expect(row().textContent).not.toContain('待你决定')
+  await ask('first', '如何分享这份报告？')
+  await view.click('刷新目标')
+  await view.wait('待你决定')
+  expect(row().textContent).toContain('结果已接受，Goal 仍开放')
+  expect(row().textContent).toContain('如何分享这份报告？')
+  await act(async () => row().click())
+  await view.wait('本轮实验已复核')
+  expect(detail().textContent).toContain('已验收，目标仍开放。')
+  expect(detail().textContent).toContain('两版实验数据均已核对。')
+  const choices = () => [...detail().querySelectorAll<HTMLInputElement>('input[type=radio]')]
+  expect(choices().map(input => [input.value, input.checked])).toEqual([['shared', false], ['local', false]])
+  const labels = choices().map(input => input.closest('label')?.textContent)
+  expect(labels[0]).toContain('分享摘要')
+  expect(labels[0]).toContain('只公开汇总结论。')
+  expect(labels[0]).not.toContain('主管推荐')
+  expect(labels[1]).toContain('保留原稿')
+  expect(labels[1]).toContain('数据只留在项目内。')
+  expect(labels[1]).toContain('主管推荐')
+  expect(view.buttons('提交决定')[0]?.disabled).toBe(true)
+  expect(view.buttons('结束目标')).toHaveLength(1)
+  await act(async () => choices()[0]!.click())
+  expect(view.buttons('提交决定')[0]?.disabled).toBe(false)
+  await withdraw('first')
+  await view.click('刷新目标')
+  await vi.waitFor(() => expect(choices()).toHaveLength(0))
+  expect(detail().textContent).toContain('主管已撤回问题')
+  expect(detail().textContent).not.toContain('待你决定')
+  expect(detail().textContent).toContain('已验收，目标仍开放。')
+  await ask('second', '是否把摘要交给评审？')
+  await view.click('刷新目标')
+  await view.wait('是否把摘要交给评审？')
+  expect(choices().map(input => input.checked)).toEqual([false, false])
+  expect(view.forwardRpc.mock.calls.filter(([method]) => ['goal.decision', 'goal.accept', 'goal.confirm', 'goal.discuss', 'agent.send'].includes(method))).toEqual([])
+  expect((await reopen()).grounding).toEqual(accepted.grounding)
+})
+
+const savedGoalIntents = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.goalIntents ?? []
+
+it('mobile Goal decision submits only the selected original option with device authority and checks a lost receipt without replay', async () => {
+  const { goalId, accepted, ask, reopen } = await acceptedGoalWithSupervisor()
+  await ask('approved-question', '是否公开摘要？')
+  const view = await mount({ goalId, mode: 'detail', discussion: null }, true)
+  await view.wait('是否公开摘要？')
+  const choice = view.element.querySelector<HTMLInputElement>('input[value="shared"]')!
+  await act(async () => choice.click())
+  const forward = view.forwardRpc.getMockImplementation()!
+  view.forwardRpc.mockImplementation(async (method, params) => {
+    const result = await forward(method, params)
+    if (method === 'goal.decision') throw new Error('Answer ACK lost')
+    return result
+  })
+  await view.click('提交决定')
+  await view.wait('Answer ACK lost')
+  const writes = () => view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')
+  expect(writes().map(([, params]) => params)).toEqual([{ goalId, operationId: expect.any(String),
+    action: { kind: 'answer', decisionId: 'approved-question', optionId: 'shared' } }])
+  expect(choice.checked).toBe(true)
+  expect(choice.disabled).toBe(true)
+  expect(view.element.querySelector('.mobile-goal-question')?.textContent).not.toContain('待你决定')
+  expect(view.element.textContent).toContain('决定待核对')
+  expect(view.element.textContent).toContain('核对不会重复提交')
+  expect(savedGoalIntents()).toMatchObject([{ kind: 'answer', goalId, decisionId: 'approved-question', optionId: 'shared', phase: 'unknown' }])
+  expect(view.buttons('提交决定')).toHaveLength(0)
+  await view.click('核对决定')
+  await view.wait('已记录选择')
+  expect(savedGoalIntents()).toEqual([])
+  expect(writes()).toHaveLength(1)
+  const saved = await reopen()
+  expect(saved.decisionRequests?.at(-1)?.resolution).toMatchObject({ kind: 'answer', operationId: writes()[0]![1].operationId,
+    optionId: 'shared', by: { kind: 'device', id: 'approved-phone' } })
+  expect(saved.patrols).toHaveLength(1)
+  expect(saved.grounding).toEqual(accepted.grounding)
+  expect(saved.status).toBe(accepted.status)
+  expect(saved.supervisorSessionId).toEqual(accepted.supervisorSessionId)
+  const detail = view.element.querySelector('article[aria-label="目标详情"]:not([hidden])')!
+  expect(detail.textContent).toContain('已验收，目标仍开放。')
+  expect(detail.textContent).toContain('分享摘要')
+  expect(detail.textContent).not.toContain('待你决定')
+  expect(detail.querySelector('input[type=radio]')).toBeNull()
 })
 
 it('actual gap acceptance keeps the exact submission and reported difference', async () => {
