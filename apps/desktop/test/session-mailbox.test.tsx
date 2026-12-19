@@ -552,6 +552,7 @@ it('shows ordered Inputs and wires retry, exact Copy and archive without sending
   { operationId: 'queued-2', runId: 'run-agent-1', text: 'Second exact words', status: 'queued' as const }]
   useAppStore.setState({ agentSteerQueues: { 'agent-1': queued } })
   const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue('submitted')
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
   vi.spyOn(useAppStore.getState(), 'flushAgentSteerQueue').mockResolvedValue()
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
@@ -560,11 +561,17 @@ it('shows ordered Inputs and wires retry, exact Copy and archive without sending
   expect(send).not.toHaveBeenCalled()
   expect(mailbox().querySelectorAll('.composer-notice')).toHaveLength(2)
   expect(mailbox().textContent).not.toContain('private-cursor')
-  await dom.click('[data-record-key^="notice:queue:"]') // Read the queue notice.
-  await dom.click('.composer-notice__body button') // View Inputs
+  await dom.click('[data-record-key^="notice:queue:"]')
+  const viewInputs = [...mailbox().querySelectorAll<HTMLButtonElement>('.composer-notice__body button')]
+    .filter(button => button.textContent?.trim() === 'View Inputs')
+  expect(viewInputs).toHaveLength(1)
+  await act(async () => viewInputs[0]!.click())
+  expect(mailbox().querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('aria-label')).toBe('Inputs: 2 pending')
   expect(mailbox().querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain('First exact words')
   expect([...mailbox().querySelectorAll('.composer-outbox .composer-mailbox__preview')].map((item) => item.textContent))
     .toEqual(['First exact words', 'Second exact words'])
+  expect(send).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
   const action = async (text: string) => {
     const button = [...mailbox().querySelectorAll<HTMLButtonElement>('.composer-outbox button')].find((item) => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === text)
     expect(button).toBeDefined()
