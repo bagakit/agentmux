@@ -15,10 +15,10 @@ const body = (goal: AgentMuxRpcGoal) => ({ title: goal.title, description: goal.
 const dirty = (draft: EditableDraft) => draft.title !== draft.baseline.title || draft.description !== draft.baseline.description
 
 /** The original client and device owner supply scope; null is never a wildcard. */
-export function mobileGoalDraftSource(client: AgentMuxHostedClient | null, owner: DeviceWorkfaceStore):
+export function mobileGoalDraftSource(client: AgentMuxHostedClient | null, owner: DeviceWorkfaceStore, record = owner.snapshotIdentity()):
   { scope: MobileGoalDraftScope; ownerInstanceId: string } | null {
   try {
-    const runtime = client?.runtimeOwnerIdentity(), record = owner.snapshot().record
+    const runtime = client?.runtimeOwnerIdentity()
     if (!runtime || runtime.availability !== 'connected' || !runtime.ownerInstanceId) return null
     const scope = parseMobileGoalDraftScope({ origin: record.host?.origin || record.hostUrl || location.origin,
       runtimeId: runtime.runtimeId, deviceHostId: record.host?.hostId ?? null })
@@ -85,7 +85,7 @@ export function useGoalDraft(goalId: string, goal: AgentMuxRpcGoal | null, factS
         if (error instanceof DeviceWorkfaceRecordChangedError || error instanceof MobileGoalDraftInvalidError) return { canForward: false, committed: false }
         // A same-record I/O failure retains the original in-memory intent. It
         // does not deny an explicit original-Host request or local editing.
-        return { canForward: owner.recordIdentity() === recordId && owner.canRetrySave() && owner.snapshot().issue !== null, committed: false }
+        return { canForward: owner.recordIdentity() === recordId && owner.canRetrySave() && owner.snapshotIssue() !== null, committed: false }
       }
     })
     queue.current = work

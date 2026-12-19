@@ -2,7 +2,7 @@ import { goalConclusion, pendingGoalDecision } from '@agentmux/demand/goals'
 import { demandAgentReferenceLabel } from '@agentmux/demand/relations'
 import { MobileAvatarNoticeOutlet, MobileNotice, MobileNoticeScope, useMobileNotices } from '../notices/MobileNotice'
 import { formatMobileTime, withMobileTime } from '../presentation/time'
-import { mobileGoalStatus as statuses, mobileGoalQuestion, mobileGoalResult, mobileGoalReport } from './presentation'
+import { mobileGoalStatus as statuses, goalQuestionKey, mobileGoalQuestion, mobileGoalResult, mobileGoalReport } from './presentation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -26,7 +26,8 @@ import { MobileGoalEvidence } from './MobileGoalEvidence'
 import type { MobileObjectIdentity } from '../navigation/MobileIdentity'
 import { getDeviceWorkface } from '../recovery/device-workface'
 import type { MobileGoalsContext } from '../recovery/presentation-route'
-import type { MobileGoalDraftScope } from '../recovery/goal-drafts'
+import { sameMobileGoalDraftScope, type MobileGoalDraftScope } from '../recovery/goal-drafts'
+import { goalOwnerParams, matchesGoalOwner, savedAnswerOwner } from './goal-intents'
 import { mobileGoalDraftSource, useGoalDraft } from './useGoalDraft'
 import { MobileGoalDraftEditor } from './MobileGoalDraftEditor'
 import { MobileWorkfaceFrame, MobileWorkfacePane } from '../layout/MobileWorkfaceFrame'
@@ -47,6 +48,11 @@ export type MobileGoalsSurfaceProps = {
 const priorities = { low: '低', normal: '普通', high: '高', urgent: '紧急' }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 type Decisions = AgentMuxRpcResult<'goal.decisions'>['decisions']
+
+function newerGoal(previous: AgentMuxRpcGoal | undefined, next: AgentMuxRpcGoal) {
+  if (!previous || previous.address && next.address && !matchesGoalOwner(next, previous.address)) return next
+  return previous.updatedAt > next.updatedAt ? previous : next
+}
 
 /** The original Goal owner supplies all facts and validates all mutations. */
 export function MobileGoalsSurface({ client, connected, visible, wide = false, openSession, onBackChange, initialContext, context: presentedContext, onContextChange, copyText }: MobileGoalsSurfaceProps) {
@@ -80,12 +86,19 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
   const [details, setDetails] = useState<Record<string, AgentMuxRpcGoal>>({})
   const [detailScopes, setDetailScopes] = useState<Record<string, MobileGoalDraftScope | null>>({})
   const listScope = useRef<MobileGoalDraftScope | null>(null)
-  const submissions = new Map(listScope.current ? owner.snapshotGoalAnswers(listScope.current).map(intent => [intent.decisionId, intent]) : [])
+  const currentDetails = useRef(details)
+  currentDetails.current = details
+  const source = () => mobileGoalDraftSource(client, owner)
+  const inspectOwner = (goalId: string, before: ReturnType<typeof source>) => currentDetails.current[goalId]?.address ??
+    (before ? savedAnswerOwner(owner.snapshotGoalAnswers(before.scope, goalId)) : undefined)
+  const instance = source()?.ownerInstanceId
+  const submissions = new Map(listScope.current ? owner.snapshotGoalAnswers(listScope.current)
+    .filter(intent => !intent.ownerInstanceId || intent.ownerInstanceId === instance)
+    .map(intent => [goalQuestionKey(intent.namespace, intent.decisionId), intent]) : [])
   const [checkedAnswers, setCheckedAnswers] = useState<Record<string, string | undefined>>({})
   const onChecked = useCallback((goalId: string, operationId?: string) => {
     setCheckedAnswers(previous => previous[goalId] === operationId ? previous : { ...previous, [goalId]: operationId })
   }, [])
-  const source = () => mobileGoalDraftSource(client, getDeviceWorkface())
   const readScope = (before: ReturnType<typeof source>) => {
     const after = source()
     if (before && JSON.stringify(before) !== JSON.stringify(after)) throw new Error('Mac 连接在读取期间已变化，请刷新核对。')
@@ -138,16 +151,18 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
       try {
         const before = source()
         const recordId = owner.recordIdentity()
-        const result = await client.forwardRpc!('goal.inspect', { goalId: selected })
+        const address = inspectOwner(selected, before)
+        const result = await client.forwardRpc!('goal.inspect', { goalId: selected, ...goalOwnerParams(address) })
         if (!live || epoch !== (factEpoch.current.goals[selected] ?? 0)) return
         const goal = result.goal
         if (owner.recordIdentity() !== recordId) throw new Error('读取期间设备工作面已变化')
         if (goal && goal.id === selected) {
+          if (!matchesGoalOwner(goal, address)) throw new Error('返回的目标来源不一致，请连回原目标核对。')
           const scope = readScope(before)
-          setDetails(values => ({ ...values, [selected]: goal }))
+          setDetails(values => ({ ...values, [selected]: newerGoal(values[selected], goal) }))
           setDetailScopes(values => ({ ...values, [selected]: scope }))
           setDetailIssue('')
-          if (scope) void reconcileGoalAnswers(goal, scope, recordId).catch(error => {
+          if (scope && before) void reconcileGoalAnswers(goal, scope, recordId, before.ownerInstanceId).catch(error => {
             if (live && epoch === (factEpoch.current.goals[selected] ?? 0)) setDetailIssue(`核对本机决定失败：${message(error)}`)
           })
         }
@@ -168,14 +183,18 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
   const updated = (goal: AgentMuxRpcGoal, fields: Array<keyof AgentMuxRpcGoal>) => {
     factEpoch.current.list += 1
     factEpoch.current.goals[goal.id] = (factEpoch.current.goals[goal.id] ?? 0) + 1
-    const merge = (previous: AgentMuxRpcGoal) => goal.updatedAt < previous.updatedAt ? previous : goal
+    const merge = (previous: AgentMuxRpcGoal) => matchesGoalOwner(goal, previous.address) ? newerGoal(previous, goal) : previous
     setDetails(values => { const previous = values[goal.id]; return previous ? { ...values, [goal.id]: merge(previous) } : values }); setGoals(values => values?.map(value => value.id === goal.id ? merge(value) : value) ?? null)
   }
-  const deleted = (id: string) => {
+  const deleted = (original: AgentMuxRpcGoal) => {
+    const { id } = original
+    const matches = (goal: AgentMuxRpcGoal) => goal.id === id && goal.createdAt === original.createdAt && matchesGoalOwner(goal, original.address)
+    const current = currentDetails.current[id]
+    if (!current || !matches(current)) return
     factEpoch.current.list += 1
     factEpoch.current.goals[id] = (factEpoch.current.goals[id] ?? 0) + 1
-    setGoals(values => values?.filter(goal => goal.id !== id) ?? null)
-    setDetails(values => Object.fromEntries(Object.entries(values).filter(([key]) => key !== id)))
+    setGoals(values => values?.filter(goal => !matches(goal)) ?? null)
+    setDetails(values => Object.fromEntries(Object.entries(values).filter(([, goal]) => !matches(goal))))
     if (selectedRef.current === id) select(null)
   }
   const openDiscussion = (receipt: GoalDiscussionReceipt) => {
@@ -184,15 +203,20 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
     setContext(value => ({ ...value, discussion: { goalId: receipt.goalId, tabId: receipt.tabId, regionId: receipt.regionId, hostId: receipt.hostId, agentSessionId: receipt.agentSessionId } }))
     if (receipt.agentSessionId && receipt.hostId === 'local' && openSession) openSession(receipt.agentSessionId, { name: '目标 Mote', project: details[receipt.goalId]?.projectName ?? '未分配项目' })
   }
-  const visibleGoals = useMemo(() => goals?.filter(goal => (!status || goal.status === status) && `${goal.title} ${goal.description} ${goal.projectName ?? ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())), [goals, status, query])
+  const visibleGoals = useMemo(() => goals?.map(row => {
+    const scope = detailScopes[row.id]
+    return scope && listScope.current && sameMobileGoalDraftScope(scope, listScope.current) ? newerGoal(details[row.id], row) : row
+  }).filter(goal => (!status || goal.status === status) && `${goal.title} ${goal.description} ${goal.projectName ?? ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())), [goals, details, detailScopes, status, query])
   const confirmedEmpty = goals?.length === 0 && listStatus === '' && !status && !query && !issue
   return <MobileNoticeScope owner={client}><section className="mobile-goals" data-wide={wide || undefined} data-detail={Boolean(selected || discussionTab) || undefined} aria-label="Goals">
     <header className="mobile-page-header"><MobileHeaderMenu hidden={Boolean(selected || discussionTab)} />{(selected || discussionTab) && <button className="mobile-goals-back" aria-label={discussionTab ? '返回目标' : '返回目标列表'} onClick={discussionTab ? backToGoal : backToList}><SemanticIcon name="navigation.back" size={18} /><span>返回</span></button>}<h1>{selected ? details[selected]?.title ?? '目标' : discussionTab ? '目标讨论' : 'Goals'}</h1><div className="mobile-section-actions">{!selected && !discussionTab && <><button type="button" className="mobile-icon-button mobile-goals-new" aria-label="新建目标" title="新建目标" aria-expanded={createOpen} onClick={() => setCreateOpen(value => !value)}><SemanticIcon name="action.add-item" size={20} /></button><details className="mobile-goal-lookup"><summary aria-label="按 Goal ID 打开" title="按 Goal ID 打开"><SemanticIcon name="action.search" size={18} /><span className="mobile-visually-hidden">按 Goal ID 打开</span></summary><div className="mobile-goal-lookup__panel"><form onSubmit={event => {
         event.preventDefault()
         if (!client?.forwardRpc) { setLookupIssue('读取未发送：Mac 上的目标服务暂不可用。'); return }
         const goalId = lookup, sequence = ++lookupRead.current, epoch = factEpoch.current.goals[lookup] ?? 0, before = source()
-        void client.forwardRpc('goal.inspect', { goalId }).then(result => {
+        const address = inspectOwner(goalId, before)
+        void client.forwardRpc('goal.inspect', { goalId, ...goalOwnerParams(address) }).then(result => {
           if (sequence !== lookupRead.current || epoch !== (factEpoch.current.goals[goalId] ?? 0)) return
+          if (result.goal && (result.goal.id !== goalId || !matchesGoalOwner(result.goal, address))) throw new Error('返回的目标来源不一致，请连回原目标核对。')
           if (result.goal) { choose(result.goal, readScope(before)); setLookupIssue('') }
           else setLookupIssue('没有找到这个 Goal ID。')
         }).catch(error => { if (sequence === lookupRead.current && epoch === (factEpoch.current.goals[goalId] ?? 0)) setLookupIssue(`读取目标失败：${message(error)}。可以重试。`) })
@@ -290,7 +314,7 @@ function GoalDetail({ goalId, goal, factScope, presented, decisions, checked, on
   const request = pendingGoalDecision(goal)
   const owner = getDeviceWorkface()
   const device = request && owner.snapshotIdentity()
-  const retained = request && factScope ? owner.snapshotGoalAnswers(factScope, goal.id).find(intent => intent.decisionId === request.id) : undefined
+  const answers = request && factScope ? owner.snapshotGoalAnswers(factScope, goal.id).filter(intent => intent.decisionId === request.id) : []
   const latest = goal.decisionRequests?.at(-1)
   const answer = latest?.resolution
   const saved = answer?.kind === 'answer' && answer.supersededAt === undefined
@@ -302,7 +326,7 @@ function GoalDetail({ goalId, goal, factScope, presented, decisions, checked, on
   return <article aria-label="目标详情" hidden={!presented}>
     {!editing && <h2>{goal.title || '待定义目标'}</h2>}
     {conclusion.kind === 'accepted-open' && <p className="mobile-goal-accepted">已验收，目标仍开放。</p>}
-    {request && <MobileGoalDecision key={JSON.stringify([factScope, device?.recordId, device?.host?.deviceKeyFingerprint, request.id])} goalId={goal.id} request={request} retained={retained}
+    {request && <MobileGoalDecision key={JSON.stringify([factScope, device?.recordId, device?.host?.deviceKeyFingerprint, goal.address?.namespace, request.id])} goal={goal} request={request} answers={answers}
       checked={checked} onChecked={onChecked} client={client} connected={connected} factScope={factScope} updated={updated} refresh={refresh} />}
     {latest && (saved || answer?.kind === 'withdraw') && <details className="mobile-goal-answer" key={latest.id}>
       <summary>{saved ? `已记录选择 · ${saved.label}` : '主管已撤回问题'}</summary>

@@ -29,11 +29,14 @@ export function mobileGoalDecisionState(operationId?: string, checked?: string) 
   const retry = operationId !== undefined && operationId === checked
   return { retry, heading: retry ? '可重试提交' : operationId ? '决定待核对' : reviewLabels['awaiting-decision'] }
 }
-export function mobileGoalQuestion(goal: ReviewGoal & Pick<AgentMuxRpcGoal, 'id'>,
+export function goalQuestionKey(namespace: string | undefined, decisionId: string) {
+  return JSON.stringify([namespace, decisionId])
+}
+export function mobileGoalQuestion(goal: ReviewGoal & Pick<AgentMuxRpcGoal, 'id' | 'address'>,
   submissions?: ReadonlyMap<string, { goalId: string; operationId: string }>, checked?: string): string | undefined {
   const request = pendingGoalDecision(goal)
   if (!request) return
-  const intent = submissions?.get(request.id)
+  const intent = submissions?.get(goalQuestionKey(goal.address?.namespace, request.id))
   const { heading } = mobileGoalDecisionState(intent?.goalId === goal.id ? intent.operationId : undefined, checked)
   return `${heading} · ${request.question}`
 }
