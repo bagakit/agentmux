@@ -54,6 +54,32 @@ it.each(['list', 'cards'] as const)('keeps the selected folder and its Topic in 
     expect(await focusFilterOptions(host, 'project')).toContainEqual({ value: projectKey, text: `${project.name} · 1` })
     await act(async () => useAppStore.setState({ sessions: [executionAgent, ordinaryAgent] }))
     expect(cards()).toEqual([executionAgent.id, ordinaryAgent.id].sort())
+    const original = host.querySelector<HTMLButtonElement>(`button[data-session-id="${ordinaryAgent.id}"]`)!
+    await act(async () => {
+      original.focus()
+      original.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
+    })
+    const rename = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'Rename Agent')
+    await vi.waitFor(() => expect(rename()).toBeTruthy())
+    await act(async () => rename()!.click())
+    const editor = () => host.querySelector<HTMLInputElement>(`.focus-context--renaming[data-session-id="${ordinaryAgent.id}"] input`)
+    await vi.waitFor(() => expect(editor()).toBeTruthy())
+    const input = editor()!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Unsent Topic rename')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.focus()
+      input.setSelectionRange(2, 8)
+    })
+    for (const sessions of [[ordinaryAgent], [executionAgent, ordinaryAgent]]) {
+      await act(async () => useAppStore.setState({ sessions }))
+      expect(editor()).toBe(input)
+      expect(input.value).toBe('Unsent Topic rename')
+      expect([input.selectionStart, input.selectionEnd]).toEqual([2, 8])
+      expect(document.activeElement).toBe(input)
+      expect(cards()).toEqual(sessions.filter(session => session !== ordinaryAgent).map(session => session.id))
+      expect(host.querySelectorAll('.focus-project-launcher-button')).toHaveLength(1)
+    }
   } finally {
     await act(async () => root.unmount())
     host.remove()
@@ -87,7 +113,7 @@ it('keeps committed membership through an abandoned render and an active kind ch
     const result = useFocusCollectionLanes([unknown ? { ...lane, objectKind: 'unknown' } : lane], data.catalog, data.content, rows, pointer, true)
     attempts.push(data === b ? 'b' : 'a')
     if (suspend) throw never
-    return <div ref={rows}>{result.map(group => <div key={group.id} data-collection={group.collection?.categories[0]?.spaceId}>
+    return <div ref={rows}><button>Saved history</button>{result.map(group => <div key={group.id} data-focus-order-key={focusScanOrderKey(group)} data-collection={group.collection?.categories[0]?.spaceId}>
       <input aria-label="Original Agent rename" defaultValue="Unsent rename" />
     </div>)}</div>
   }
@@ -99,17 +125,19 @@ it('keeps committed membership through an abandoned render and an active kind ch
     await act(async () => { startTransition(() => root.render(view(b, true))) })
     expect(attempts).toContain('b'); expect(host.querySelector('input')).toBe(input)
     await act(async () => { input.focus(); input.setSelectionRange(2, 8) })
-    await act(async () => root.render(view(a)))
+    await act(async () => root.render(view(a, false, true)))
     expect(host.querySelector('input')).toBe(input)
     expect(input.parentElement?.dataset.collection).toBe('a')
     expect(input.value).toBe('Unsent rename'); expect([input.selectionStart, input.selectionEnd]).toEqual([2, 8])
     expect(document.activeElement).toBe(input)
-    await act(async () => root.render(view(a, false, true)))
-    expect(host.querySelector('input')).toBe(input)
-    expect(input.parentElement?.dataset.collection).toBe('a')
-    expect(input.value).toBe('Unsent rename'); expect(document.activeElement).toBe(input)
     await act(async () => { input.blur(); document.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Tab' })) })
     expect(host.querySelector('input')?.parentElement?.dataset.collection).toBeUndefined()
+    await act(async () => root.render(view(a)))
+    const history = host.querySelector('button')!
+    await act(async () => history.focus())
+    await act(async () => root.render(view(b)))
+    expect(host.querySelector('input')?.parentElement?.dataset.collection).toBe('b')
+    expect(document.activeElement).toBe(history)
   } finally {
     await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals()
   }

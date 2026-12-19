@@ -27,6 +27,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { chooseFocusFilter, focusFilterOptions, openFocusFilters } from './fixtures/focus-filter-menu'
 import { focusProjectKey } from '../src/renderer/src/lib/focus-project-lanes'
 import { useFocusCollectionLanes } from '../src/renderer/src/lib/use-focus-collection-lanes'
@@ -801,13 +802,13 @@ it.each([4, 32])('bucket placement observes the one held card beside %i unrelate
   const wholeLane = vi.spyOn(Element.prototype, 'querySelectorAll')
   const local = vi.spyOn(Element.prototype, 'querySelector')
   const observe = vi.spyOn(MutationObserver.prototype, 'observe')
-  const interactionSelector = '.focus-context--renaming, .is-menu-open'
+  const interactionSelector = /focus-context--renaming|is-menu-open/
   await requireOriginalPermission()
   expect(original.closest('.global-agents-group')).toBe(bucket)
   expect(document.activeElement).toBe(original)
   expect(original.dataset.bucket).toBe('attention')
   expect(board.querySelector('.focus-context-group__pending')).toBeTruthy()
-  expect(wholeLane.mock.calls.filter(([selector]) => selector === interactionSelector)).toEqual([])
+  expect(wholeLane.mock.calls.filter(([selector]) => interactionSelector.test(selector))).toEqual([])
   const exactLookups = () => exact.mock.calls.filter(([id]) => id.startsWith('focus-card-')).map(([id]) => id)
   expect(exactLookups()).toEqual([slot.id])
   expect(observe.mock.calls.filter(([, options]) => options?.attributeFilter?.includes('class')).map(([target]) => target)).toContain(slot)
@@ -820,8 +821,8 @@ it.each([4, 32])('bucket placement observes the one held card beside %i unrelate
     await new Promise(resolve => setTimeout(resolve, 20))
   })
   expect(exactLookups()).toEqual([])
-  expect(wholeLane.mock.calls.filter(([selector]) => selector === interactionSelector)).toEqual([])
-  expect(local.mock.calls.filter(([selector]) => selector === interactionSelector)).toEqual([])
+  expect(wholeLane.mock.calls.filter(([selector]) => interactionSelector.test(selector))).toEqual([])
+  expect(local.mock.calls.filter(([selector]) => interactionSelector.test(selector))).toEqual([])
   const elsewhere = document.createElement('button'); document.body.append(elsewhere)
   await act(async () => elsewhere.focus())
   await until(() => card('alpha')?.closest<HTMLElement>('.global-agents-group')?.dataset.bucket === 'attention')
@@ -966,6 +967,64 @@ async function typeRename(input: HTMLInputElement, value: string) {
 async function renameKey(input: HTMLInputElement, key: string, isComposing = false) {
   await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key, isComposing })) })
 }
+async function moveAlphaToBeta() {
+  const { zoneId } = source(topics.at(-2)!)
+  await act(async () => useAppStore.setState(state => ({
+    spaceZoneBindings: { ...state.spaceZoneBindings, [zoneId]: { ...state.spaceZoneBindings[zoneId]!, relations: { [categories.at(-1)!.spaceId]: true } } }
+  })))
+}
+
+it('keeps the pending rename through a hidden Focus and releases to the latest project', async () => {
+  await render()
+  const original = lane('alpha'), input = await openRename(card('alpha')!)
+  await typeRename(input, 'Keep my hidden draft')
+  await moveAlphaToBeta()
+  expect(original.contains(input)).toBe(true)
+  observed.reset()
+  await render(false)
+  expect(renameField('alpha')).toBe(input)
+  expect(reads()).toBe(0)
+  await render()
+  expect(renameField('alpha')).toBe(input)
+  expect(original.contains(input)).toBe(true)
+  expect(input.value).toBe('Keep my hidden draft')
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 11])
+  await renameKey(input, 'Escape')
+  await act(async () => card('beta')!.focus())
+  await until(() => lane('alpha') === lane('beta'))
+})
+
+it('keeps separate project matches when an edited unconfirmed lane resolves into two Topics', async () => {
+  const confirmed = topics
+  topics = topics.map(topic => ({ ...topic, readError: 'Directory unavailable' }))
+  const directory = (revision: number) => ({ [scratchWorkspace.id]: {
+    scope: scratchTopicsScope(scratchWorkspace), revision, topics, error: null, reading: false
+  } })
+  useAppStore.setState({ scratchTopicSnapshots: directory(2), tabs: {}, layouts: {} })
+  await render()
+  const original = lane('alpha')
+  expect(lane('beta')).toBe(original)
+  const input = await openRename(card('alpha')!)
+  await typeRename(input, 'Still editing the original')
+  topics = confirmed
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: directory(3) }))
+  expect(original.contains(input)).toBe(true)
+  const options = await focusFilterOptions(host, 'project')
+  for (const category of categories) expect(options).toContainEqual({
+    value: focusProjectKey(category.hostId, category.spaceId), text: `${category.title} · 1`
+  })
+  await chooseFocusFilter(host, 'project', focusProjectKey('local', categories[1]!.spaceId))
+  expect(renameField('alpha')).toBe(input)
+  expect(input.value).toBe('Still editing the original')
+  expect(original.querySelector('.focus-context--renaming')?.textContent).toContain('Outside current filters')
+  expect(lane('beta')).toBe(original)
+  expect(original.querySelector('.focus-group-total__number')?.textContent).toBe('1')
+  await renameKey(input, 'Escape')
+  await until(() => !original.isConnected)
+  expect(card('alpha')).toBeNull()
+  expect(lane('beta').textContent).toContain('Category beta')
+})
+
 async function leaveWorking(kind: 'permission' | 'connection') {
   if (kind === 'permission') await requireOriginalPermission('original-bucket-permission')
   else {
@@ -1294,4 +1353,26 @@ it.each(['new draft', 'other editor'] as const)('filtered rename scopes a late n
     await useAppStore.getState().retryWorkbenchSave()
     await rm(directory, { recursive: true, force: true, maxRetries: 3 })
   }
+})
+
+it('marks only the current Region’s held occurrence when a new Agent joins its Topic', async () => {
+  vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), topics) })
+  await initializeSpatialControlFixture(topics)
+  const reference = { displayWorkspaceId: scratchWorkspace.id, groupId: 'cost-original-group', tabId: 'cost-original-tab', regionId: 'cost-original-region' }
+  await act(async () => root.render(<GlobalFocusSurface currentReference={reference} visible workspaceOpen={false} onSelectContext={selected} />))
+  const original = lane('alpha')
+  const current = () => [...host.querySelectorAll('.focus-project-lanes__row[data-focus-current="true"]')]
+  expect(current()).toEqual([original])
+  const input = await openRename(card('alpha')!)
+  await moveAlphaToBeta()
+  expect(current()).toEqual([original])
+  const joined = { ...composerSession('joined'), workspacePath: topics[0]!.directoryPath }
+  await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, joined] })))
+  expect(lane('joined')).toBe(lane('beta'))
+  expect(current()).toEqual([original])
+  expect(original.querySelector('.focus-project-lanes__axis')?.getAttribute('aria-current')).toBe('location')
+  await renameKey(input, 'Escape')
+  await act(async () => card('beta')!.focus())
+  await until(() => lane('alpha') === lane('joined'))
+  expect(current()).toEqual([lane('joined')])
 })

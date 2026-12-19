@@ -15,6 +15,8 @@ const config = 'apps/desktop/test/vitest.focus-consumer-cost.config.mts'
 const tests = ['apps/desktop/test/focus-consumer-cost.test.tsx', 'apps/desktop/test/focus-collection-concurrent.test.tsx']
 const regressions = ['apps/desktop/test/focus-group-heading-menu.test.tsx', 'apps/desktop/test/focus-collection-layout.test.tsx']
 const hook = 'apps/desktop/src/renderer/src/lib/use-focus-collection-lanes.ts'
+const collections = 'apps/desktop/src/renderer/src/lib/focus-collection-lanes.ts'
+const frames = 'apps/desktop/src/renderer/src/components/FocusProjectLanes.tsx'
 const placements = 'apps/desktop/src/renderer/src/lib/use-focus-context-placements.ts'
 const heading = 'apps/desktop/src/renderer/src/components/FocusLaneHeadingMenu.tsx'
 const sources = ['vitest.config.ts', 'vitest.setup.ts', 'test/fixture-values.mjs',
@@ -25,12 +27,15 @@ const sources = ['vitest.config.ts', 'vitest.setup.ts', 'test/fixture-values.mjs
   'apps/desktop/scripts/verify-focus-consumer-cost.mjs', 'apps/desktop/scripts/lib/verify-renderer-source-mutations.mjs',
   ...regressions, hook, placements, heading,
   'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', 'apps/desktop/src/renderer/src/lib/use-focus-sources.tsx',
-  'apps/desktop/src/renderer/src/lib/focus-collection-lanes.ts', 'apps/desktop/src/renderer/src/lib/focus-project-lanes.ts',
+  collections, 'apps/desktop/src/renderer/src/lib/focus-project-lanes.ts',
+  'apps/desktop/src/renderer/src/lib/focus-scan-interaction.ts', 'apps/desktop/src/renderer/src/lib/use-focus-renames.ts',
+  'apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'apps/desktop/src/renderer/src/lib/focus-project-order.ts',
+  'apps/desktop/src/renderer/src/lib/use-focus-task-filter.ts', 'apps/desktop/src/renderer/src/components/FocusAgentNameEdit.tsx',
   'apps/desktop/src/renderer/src/lib/use-focus-card-order.ts', 'apps/desktop/src/renderer/src/lib/focus-context-identity.ts',
   'apps/desktop/src/renderer/src/lib/focus-context.ts', 'apps/desktop/src/renderer/src/lib/workbench-navigation-catalog.ts',
   'apps/desktop/src/renderer/src/lib/space-agent-control.ts', 'apps/desktop/src/shared/space-addresses.ts',
   'apps/desktop/src/renderer/src/lib/scratch-topic-snapshots.ts', 'apps/desktop/src/renderer/src/store.ts',
-  'apps/desktop/src/renderer/src/components/FocusProjectLanes.tsx',
+  frames,
   'apps/desktop/src/renderer/src/components/FocusScanLaneContent.tsx',
   'apps/desktop/src/renderer/src/components/FocusLaneGroups.tsx',
   'apps/desktop/src/renderer/src/components/FocusContextCards.tsx',
@@ -59,8 +64,7 @@ const sources = ['vitest.config.ts', 'vitest.setup.ts', 'test/fixture-values.mjs
   'apps/desktop/src/main/scratch-topics.ts', 'apps/desktop/src/main/workspace-files.ts',
   'apps/host/src/topic-knowledge.ts', 'apps/host/src/topic-spatial-owner.ts',
   'packages/core/src/public-rpc-topics.ts', 'packages/core/src/spatial-state.ts']
-const heldCommit = '    if (!pending) held.current = { index: visible && !hasTopics ? null : currentIndex, lanes }'
-const commitEffect = `  useLayoutEffect(() => {\n    if (index) lastIndex.current = index\n    else if (visible && !hasTopics && !pending) lastIndex.current = null\n${heldCommit}\n  }, [index, visible, hasTopics, pending, currentIndex, lanes])`
+const segment = 'target === group ? segment : { ...segment, currentGroup: group }'
 const mutations = [
   { label: 'hidden-focus-rebuilds-complete-directory', file: hook,
     before: 'visible && hasTopics ? createFocusCollectionIndex(catalog, content)',
@@ -71,13 +75,21 @@ const mutations = [
   { label: 'related-directory-change-keeps-stale-index', file: hook,
     before: '[visible, hasTopics, catalog, content])', after: '[visible, hasTopics])' },
   { label: 'abandoned-render-overwrites-committed-membership', file: hook,
-    before: commitEffect,
-    after: commitEffect.replace(`${heldCommit}\n`, '') + `\n${heldCommit}` },
+    before: 'useLayoutEffect(() => { committed.current = result }, [result])', after: 'committed.current = result' },
   { label: 'held-context-borrows-current-lane-identity', file: hook,
-    before: 'let source = original ?? lane', after: 'let source = lane' },
+    before: 'original && original.id !== group.id && hold(original)', after: 'original && lane.topicId && original.id !== group.id && hold(original)' },
   { label: 'held-topic-merge-copies-accumulated-prefixes', file: hook,
-    before: 'if (projected.collection) entry.topics.push(...projected.collection.topics)',
-    after: 'if (projected.collection) entry.topics = [...entry.topics, ...projected.collection.topics]' },
+    before: `entry.parts.push(${segment})`, after: `entry.parts = [...entry.parts, ${segment}]` },
+  { label: 'hidden-focus-drops-pending-editor', file: hook,
+    before: 'visible ? projection?.lanes ?? desired : committed.current', after: 'projection?.lanes ?? desired' },
+  { label: 'unchanged-membership-reads-controls', file: hook,
+    before: 'original.id !== group.id && hold(original)', after: 'hold(original) && original.id !== group.id' },
+  { label: 'held-project-forgets-resolved-members', file: collections,
+    before: 'else result.segments = members', after: 'else result.segments = members.slice(0, 1)' },
+  { label: 'folder-departure-remounts-topic', file: frames,
+    before: '<div key={folder} data-focus-order-key=', after: '<div key={frame.key} data-focus-order-key=' },
+  { label: 'current-marker-ignores-original-context', file: frames,
+    before: '!currentContextKey || member.contextRefs.some', after: 'true || member.contextRefs.some' },
   { label: 'current-bucket-remounts-active-agent-editor', file: placements,
     before: 'bucket = previous', after: 'bucket = context.bucket' }
 ]
@@ -88,6 +100,11 @@ const expectedFailures = {
   'abandoned-render-overwrites-committed-membership': ['keeps committed membership through an abandoned render'],
   'held-context-borrows-current-lane-identity': ['the last original Topic becoming unknown keeps its active editor'],
   'held-topic-merge-copies-accumulated-prefixes': ['held merging visits Topic entries linearly'],
+  'hidden-focus-drops-pending-editor': ['keeps the pending rename through a hidden Focus'],
+  'unchanged-membership-reads-controls': ['bucket placement observes the one held card'],
+  'held-project-forgets-resolved-members': ['keeps separate project matches'],
+  'folder-departure-remounts-topic': ['keeps the selected folder and its Topic in list', 'keeps the selected folder and its Topic in cards'],
+  'current-marker-ignores-original-context': ['marks only the current Region'],
   'current-bucket-remounts-active-agent-editor': [
     'a relevant Agent bucket transition preserves its active rename input',
     'bucket placement holds every occurrence in a forward selection',
@@ -118,7 +135,7 @@ function verifyRun(output, files, mutant) {
     const failures = [...lines.join('\n').matchAll(/((?:^FAIL [^\n]+\n)+)^AssertionError:/gm)]
       .flatMap(([, group]) => group.trim().split('\n').map(line => line.replace(/^FAIL\s+/, '')))
     assert.equal(failures.length, failed, `${mutant} must fail through assertions only`)
-    const file = mutant === 'abandoned-render-overwrites-committed-membership' ? tests[1] : tests[0]
+    const file = ['abandoned-render-overwrites-committed-membership', 'folder-departure-remounts-topic'].includes(mutant) ? tests[1] : tests[0]
     for (const target of expectedFailures[mutant]) {
       assert.ok(failures.some(test => test.startsWith(file + ' > ' + target)), `${mutant} must fail ${target}`)
     }
