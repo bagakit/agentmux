@@ -816,6 +816,32 @@ it('never joins inconsistent same-revision bodies, senders, creation times or me
     .toEqual([{ ...original, sequence: 1, truncated: false }])
 })
 
+it('reads only the referenced picture and topic root through the compiled history CLI after reopen', async () => {
+  const sample = fixture()
+  sample.channel.messageParts = signal => signal.resources?.map(resourceId => ({kind:'image',resourceId}))
+  sample.channel.resource = vi.fn()
+  const initial = sample.open()
+  await initial.call('context.source',settings,person)
+  const picture = {...event('picture',100),kind:'image' as const,resources:['landscape'],senderName:'Casey',threadId:'root'}
+  const reply = {...event('reply',300),parentId:'picture',threadId:'root'}
+  sample.collect.mockResolvedValueOnce(page('stored',[reply,event('another',200),picture,event('root',1)]))
+  await initial.call('context.collect',{source},person)
+  await cleanup.pop()!()
+  const reopened = sample.open()
+  const cli = await startCli(sample.root,reopened)
+  const input = {source, recent:true, bodies:true, rich:'styled', order:'sent', referencesOf:1} as const
+  const history = await cli('history',input)
+  expect(history.next).toBeNull()
+  expect(history.events.map((row:ContextSignal) => row.id)).toEqual(['reply','picture','root'])
+  expect(history.events[1]).toMatchObject({sequence:3, parts:[{kind:'image',resourceId:'landscape'}]})
+  expect(history.people).toMatchObject([{senderId:'author',name:'Casey'}])
+  expect(sample.collect).toHaveBeenCalledOnce()
+  expect(sample.channel.resource).not.toHaveBeenCalled()
+  sample.collect.mockResolvedValueOnce(page('changed',[{...reply,updatedAt:400,text:'edited'}]))
+  await reopened.call('context.collect',{source},person)
+  await expect(reopened.call('context.history',input,person)).rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
+})
+
 it('projects an archived post through the requested connector after reopening without another platform call', async () => {
   const f = fixture()
   const source = {adapterId:'feishu',accountId:'ou_reader',channelId:'oc_team'}

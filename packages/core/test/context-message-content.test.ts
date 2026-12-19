@@ -11,6 +11,38 @@ const item = { source, sequence:7 }
 const row = { ...event, sequence:7, truncated:false, parts:[image] }
 const result = { source, events:[row], next:null }
 
+it('returns only the current message and its declared references in a local context read', () => {
+  const input = {...request, order:'sent', rich:'styled', referencesOf:7} as const
+  const current = {...row, parentId:'parent', threadId:'root'}
+  const parent = {...row, id:'parent', sequence:6}
+  const root = {...row, id:'root', sequence:2}
+  const page = {...result, events:[current,parent,root]}
+  expect(parseUserContextParams('context.history',input)).toEqual(input)
+  expect(parseUserContextResult('context.history',page,input)).toEqual(page)
+  expect(parseUserContextResult('context.history',{...page,events:[current]},input).events).toEqual([current])
+  for (const change of [{referencesOf:0},{topicId:'root'},{anchor:7},{limit:1},{range:{from:1,to:15}},
+    {after:7,beforeAt:12},{rich:true},{order:undefined}]) {
+    expect(() => parseUserContextParams('context.history',{...input,...change})).toThrow()
+  }
+  const removed = {id:row.id,kind:'other',senderId:row.senderId,at:row.at,text:'',sequence:7,truncated:false,deleted:true,parentId:'parent'}
+  for (const events of [[parent],[current,{...parent,id:'other'}],[current,parent,{...root,id:'parent'}],
+    [current,{...root,threadId:'conflict'}],[removed,parent]]) {
+    expect(() => parseUserContextResult('context.history',{...page,events},input)).toThrow()
+  }
+  expect(() => parseUserContextResult('context.history',{...page,next:2},input)).toThrow()
+})
+
+it('binds optional directory details to the styled history of the same authors', () => {
+  const author = {senderId:event.senderId, observedAt:12, alternateName:'Jay', jobTitle:'Designer'}
+  const page = {...result, people:[author]}
+  const input = {...request, rich:'styled'} as const
+  expect(parseUserContextResult('context.history',page,input)).toEqual(page)
+  expect(() => parseUserContextResult('context.history',page,{...request,rich:true})).toThrow()
+  for (const change of [{senderId:'another'},{alternateName:' '},{jobTitle:'x'.repeat(257)},{jobTitle:'line\nbreak'},{email:'private'}]) {
+    expect(() => parseUserContextResult('context.history',{...page,people:[{...author,...change}]},input)).toThrow()
+  }
+})
+
 it('limits personal bodies to requested recent versions and binds media to the saved resource list', () => {
   expect(parseUserContextParams('context.history',request)).toEqual(request)
   expect(() => parseUserContextParams('context.history',{source,bodies:true})).toThrow()
@@ -35,6 +67,18 @@ it('only accepts a bounded binary response to the original local user request', 
 })
 
 const savedPost = { id:'row', at:7, senderId:'sender', kind:'post' as const, text:'original' }
+it('only admits bounded, nested read-only sections on styled headings', () => {
+  const heading = (size:number) => ({kind:'text',text:'Details',style:{role:'title'},disclosure:{size,expanded:false}})
+  const text = {kind:'text',text:'Inside'}
+  const parts = [heading(3),heading(1),text,text]
+  expect(() => checkParts(parts,savedPost,'styled')).not.toThrow()
+  expect(() => checkParts(parts,savedPost,true)).toThrow()
+  for (const malformed of [[heading(0)],[heading(2),text],[heading(2),heading(2),text,text],
+    [{...heading(1),format:'markdown'},text],[{...heading(1),style:{role:'action'}},text],
+    [{...heading(1),disclosure:{size:1,expanded:'true'}},text]]) {
+    expect(() => checkParts(malformed,savedPost,'styled')).toThrow()
+  }
+})
 const table = { kind:'table' as const, header:['A','B'], rows:[['a\tb',''],['1','2']] }
 
 it('preserves literal captions and exactly the declared Markdown columns across item and history reads', () => {
