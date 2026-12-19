@@ -358,6 +358,7 @@ import { frozenBrowserInput, matchesBrowserInputMessage, type BrowserCapturedInp
 import { errorIdentity, presentError } from '@agentmux/client-ui/error-presentation'
 import type { ServiceNoticeKind } from './lib/service-window-notice'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanDrainNow } from './lib/agent-steer-queue-drain'
+import { spaceMemberUploadOwnerMatches } from '@agentmux/core/space-member-codec'
 import { interactionNativeComposerBinding } from './lib/interaction-native-composer-binding'
 import {
   retainUnconfirmedStop, sessionStopErrorCode, sessionStopFailedStage, sessionStopFailure, sessionStopInspectCommand, sessionStopIntentFor,
@@ -7803,8 +7804,9 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
     (onRejected ?? useAppStore.getState().reportError)(new Error('The original membership, Session or Run is unconfirmed. Refresh the original member. Your draft is kept.'))
     return false
   }
-  if (options?.originalMember && options.inputImages?.length) {
-    (onRejected ?? useAppStore.getState().reportError)(new Error('Image input through this original member connection is unavailable. The original draft and attachments are retained.'))
+  const member = options?.originalMember?.target
+  if (member && options?.inputImages?.some(image => !spaceMemberUploadOwnerMatches(member, image.upload))) {
+    (onRejected ?? useAppStore.getState().reportError)(new Error('This image belongs to another Host or Agent. Your draft and images are kept. Select the image for this member before sending.'))
     return false
   }
   const browserRecipient = options?.browserRecipient ?? options?.browserInput?.control

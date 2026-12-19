@@ -9,11 +9,14 @@ import { validateSessionHistoryReadInput, type AgentSessionHistoryReadInput } fr
 import { parseSessionHistoryResourceParams } from './session-history-resource.js'
 import { parseAgentInputMailboxRead } from './agent-input-mailbox.js'
 import { isAgentProgressMethod, parseAgentProgressParams } from './agent-progress.js'
-import { parseFileUploadParams, parseFileUploadIdentity } from './public-rpc-files.js'
+import { parseFileUploadParams, parseFileUploadIdentity, type FileUploadIdentity } from './public-rpc-files.js'
 import { parseMessageParticipantSelection, parseMessageReplySelector } from './agent-message-query.js'
 import { validateMessageFieldRead } from './agent-message-field.js'
 
 function mismatch(): never { throw new AgentMuxError('This operation does not identify the original Space member target. Its Session and other controls are retained.', 'SPACE_MEMBER_TARGET_MISMATCH') }
+export function spaceMemberUploadOwnerMatches(target: SpaceMemberTarget, upload: FileUploadIdentity): boolean {
+  return Boolean(target.expectedAdmission && upload.hostId === 'local' && upload.agentSessionId === target.agentSessionId)
+}
 export { parseSpaceMemberIdentity } from './space-member.js'
 export function parseSpaceMemberTarget(value: unknown): SpaceMemberTarget {
   const p = rpcRecord(value, ['reference', 'regionId', 'runtimeId', 'agentSessionId', 'expectedRun', 'expectedAdmission'])
@@ -71,7 +74,7 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
   }
   if (call.method === 'file.upload' || call.method === 'file.upload.inspect') {
     const file = call.method === 'file.upload' ? parseFileUploadParams(call.params) : parseFileUploadIdentity(call.params)
-    if (!('expectedRun' in target) || !target.expectedAdmission || file.hostId !== 'local' || file.agentSessionId !== target.agentSessionId || file.expectedRun.runId !== target.expectedRun.runId) mismatch()
+    if (!('expectedRun' in target) || !spaceMemberUploadOwnerMatches(target, file) || file.expectedRun.runId !== target.expectedRun.runId) mismatch()
     return
   }
   if (!('expectedRun' in target) && (call.method === 'runtime.bootstrap' || call.method === 'runtime.events')) throw new AgentMuxError(
@@ -179,6 +182,13 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
   }
   if (input.agentSessionId !== target.agentSessionId) mismatch()
   if (invocation.method !== 'inspectAgentInteractionOperation') run(input.expectedRun)
+  if (invocation.method === 'submitAgentPrompt' && input.inputImages !== undefined) {
+    if (!Array.isArray(input.inputImages)) mismatch()
+    for (const image of input.inputImages) {
+      const upload = parseFileUploadIdentity(rpcRecord(image).upload)
+      if (!spaceMemberUploadOwnerMatches(target, upload)) mismatch()
+    }
+  }
 }
 export function parseSpaceMemberParams<M extends keyof SpaceMemberParams>(method: M, value: unknown): SpaceMemberParams[M] {
   const p = rpcRecord(value, ['target', 'call']), target = parseSpaceMemberRoute(p.target), call = rpcRecord(p.call, ['method', 'params'])
