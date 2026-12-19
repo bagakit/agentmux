@@ -230,7 +230,11 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const [profileSourcePath, setProfileSourcePath] = useState<string | null>(initial.current.presentation?.profile?.sourcePath ?? null)
   const [moteEntryIssue, setMoteEntryIssue] = useState<{ client: typeof client; spaceId: string; message: string } | null>(null)
   const navigationRevision = useRef(0)
-  const originalConnection = useRef({ client, connected }); originalConnection.current = { client, connected }
+  const originalConnection = useRef({ client, connected })
+  useLayoutEffect(() => {
+    originalConnection.current = { client, connected }
+    return () => { originalConnection.current.connected = false }
+  }, [client, connected])
   // A direct Agent navigation stays direct until the user returns to the main conversation.
   const [moteDirectAgent, setMoteDirectAgent] = useState(initial.current.presentation?.moteView?.directAgent ?? false)
   const [moteView, setMoteView] = useState<Pick<NonNullable<MobilePresentationRoute['moteView']>, 'spaceId' | 'section' | 'detail'> | null>(initial.current.presentation?.moteView ?? null)
@@ -246,15 +250,22 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     setShowSession(true)
   }, [])
   const openMainAgent = useCallback((id: string, identity: MobileObjectIdentity, hostId: string,
-    observed?: { panel: Workface['panel'] }) => {
-    const foreign = hostId !== 'local', source = client
+    entry?: { panel: Workface['panel'] } | { reference: MoteDefaultConversation; roleRevision?: string | null | undefined }) => {
+    const source = client
+    let foreign = hostId !== 'local'
+    if (foreign && entry && 'reference' in entry) {
+      try {
+        const session = source?.agentSession(id)
+        if (session?.agentSessionId === id && session.hostId === hostId) foreign = false
+      } catch { foreign = true }
+    }
     const retained = identity.member ?? (foreign ? { sourceRuntimeId: source?.runtimeOwnerIdentity?.()?.runtimeId ?? null,
       issue: '正在核对原主对话的成员位置；未改用本机同名对话。' } : undefined)
     openSession(id, retained ? { ...identity, member: retained } : identity)
     setMoteDirectAgent(false)
-    if (observed) setWorkface(value => ({ ...value, panel: observed.panel }))
+    if (entry && 'panel' in entry) setWorkface(value => ({ ...value, panel: entry.panel }))
     if (identity.mote) setMoteView({ spaceId: identity.mote.spaceId, section: 'discussion', detail: false })
-    const revision = navigationRevision.current
+    const revision = navigationRevision.current, connection = originalConnection.current
     if (!source || !connected) { setNotice('连接暂不可用，连上 Mac 后可以恢复主 Agent。'); return }
     if (retained) {
       // A member route is never a Source-local recovery or input grant.
@@ -269,11 +280,19 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           setObjectIdentity(current => current?.member === retained ? { ...current, member } : current)
         }).catch(error => { if (originalConnection.current.client === source && navigationRevision.current === revision) setNotice('主对话位置尚未确认。请在团队中核对，原草稿已保留。', error instanceof Error ? error.message : String(error)) })
       }
-      return
     }
-    if (observed) return
-    void recoverMobileAgent({ client: source, agentSessionId: id, expectedHostId: hostId, mode: 'open',
-      isCurrent: () => originalConnection.current.client === source && originalConnection.current.connected && navigationRevision.current === revision,
+    if (entry && 'panel' in entry) return
+    const mote = identity.mote, content = mote?.contentReference ?? mote?.facts?.content
+    const saved = mote?.facts?.quickMode.status === 'saved' ? mote.facts.quickMode.defaults : undefined
+    const reference = entry?.reference ?? saved?.conversation
+    if (!mote || !content || !reference || reference.sessionId !== id || reference.hostId !== hostId) {
+      setNotice('主对话的原位置还没确认，可以在团队中核对。'); return
+    }
+    const target = { spaceId: mote.spaceId, zoneId: content.zoneId,
+      expectedResource: { hostId: content.hostId, workspaceId: content.workspaceId, workspacePath: content.workspacePath } }
+    const expectedRoleRevision = entry?.roleRevision ?? (sameMoteDefaultConversation(saved?.conversation, reference) ? saved?.conversationRevision : undefined)
+    void recoverMobileAgent({ client: source, agentSessionId: id, expectedHostId: hostId, main: { target, reference, expectedRoleRevision },
+      isCurrent: () => originalConnection.current === connection && connection.client === source && connection.connected && navigationRevision.current === revision,
       onNotice: setNotice, quietWhenConfirmed: true })
   }, [client, connected, openSession])
   const openSource = (value: TopicKnowledgeSource) => {
@@ -716,10 +735,11 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
       : original && objectIdentity?.mote && identityRecipient === workface.selectedSessionId
         ? { name: '主对话', project: objectIdentity.project, mote: objectIdentity.mote } : undefined
     if (!identity || !main) { setNotice('主对话还没确认，可以在团队中刷新或核对主 Agent。'); return }
-    let current
-    try { current = client?.agentSession(main.sessionId) } catch { /* Keep the saved original target, rather than selecting another Agent. */ }
-    if (!current || current.agentSessionId !== main.sessionId || current.hostId !== main.hostId) { setNotice('当前连接尚未匹配主对话，请刷新后重试。'); return }
-    openSession(main.sessionId, identity); setMoteDirectAgent(false); setMoteView({ spaceId: identity.mote!.spaceId, section: 'discussion', detail: false }); setSheet(null)
+    const observed = moteDialogue.page?.main
+    const roleRevision = observed?.status === 'ready' && !moteDialogue.unavailable &&
+      sameMoteDefaultConversation(observed.current ?? undefined, main) ? observed.roleRevision : undefined
+    openMainAgent(main.sessionId, identity, main.hostId, { reference: main, roleRevision })
+    setSheet(null)
   }
   const workMember = (source: MobileMoteWork) => team?.members.find(member => member.hostId === source.origin.hostId && member.sessionId === source.origin.recipientSessionId)
   const openMoteWork = (source: MobileMoteWork) => {
@@ -838,7 +858,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           onAutomaticConsumed={id => setMoteStart(current => current?.automatic?.decision.queryOperationId === id ? { spaceId: current.spaceId, mode: current.mode } : current)}
           memberName={reference => { const member = team?.members.find(member => member.hostId === reference.hostId && member.sessionId === reference.sessionId); return member && member.name !== member.sessionId ? member.name : undefined }}
           onConfigure={() => openProfile(objectIdentity)} onBound={() => { teamReading.refresh(); moteDialogue.refresh() }}
-          onOpenMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId)} onOpenPeriod={source => { navigationRevision.current++; setMoteHistory(source) }} />}
+          onOpenMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId, { reference })} onOpenPeriod={source => { navigationRevision.current++; setMoteHistory(source) }} />}
         {historyVisible && moteHistory && <section className="mobile-mote-period-view" data-workbench-reading-scroll aria-label="主对话历史"><button type="button" onClick={() => setMoteHistory(null)}>返回本次对话</button>
           <MotePeriodConversation source={moteHistory} client={client} visible={exposed && conversationVisible}
             name={moteTitle} onOpenOriginal={() => {
@@ -848,7 +868,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
               openSession(moteHistory.reference.sessionId, objectIdentity!)
             }} /></section>}
         {!welcomeVisible && !historyVisible && moteConversation && !moteDirectAgent && moteTarget && objectIdentity && <MobileMoteStartRecovery client={client} target={moteTarget} visible={exposed && conversationVisible}
-          onConfigure={() => openProfile(objectIdentity)} onBound={() => { teamReading.refresh(); moteDialogue.refresh() }} onOpenMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId)} />}
+          onConfigure={() => openProfile(objectIdentity)} onBound={() => { teamReading.refresh(); moteDialogue.refresh() }} onOpenMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId, { reference })} />}
         {!historyVisible && moteConversation && !moteDirectAgent && moteTarget &&
           <MoteDirectThreads
             key={JSON.stringify([client?.runtimeOwnerIdentity?.()?.runtimeId, moteTarget])}
