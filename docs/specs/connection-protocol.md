@@ -103,7 +103,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ### 跨来源查入库变化
 
-[context.query](../../packages/core/src/context/query.ts) 选择 1 至 8 个不同来源，按原时间范围、提及引用、直接回复目标或话题 ID 过滤，默认摘要。没有正文关键词参数。[Desktop 存档检索](../design/behavior/settings-and-observation.md#在哪里查找)使用单来源历史与点读。
+[context.query](../../packages/core/src/context/query.ts) 选择 1 至 8 个不同来源，按原时间范围、提及引用、直接回复目标或话题 ID 过滤，默认摘要。没有正文关键词参数。[Desktop](../design/behavior/settings-and-observation.md#在哪里查找) 的当前会话存档使用单来源历史与点读，跨会话查已存消息使用 `context.search`。
 
 每页按本机序号升序检查最多 100 个候选，返回至多 20 个预览。即使 `read:"full"`，超长正文仍须用 `context.item` 点读。`copies` 计本页跳过的[相同副本](../architecture/context/human.md#按变化查阅)。即使空页，只要 `more` 为真，保持原条件，将 `through` 传给 `after`。用 `context.around` 传回 `ref`（来源和序号），按同源入库顺序向两侧各取默认 2 条、最多 5 条。发送时间相邻的消息用 [history 的 anchor](#查阅单一来源)。
 
