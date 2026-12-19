@@ -173,6 +173,32 @@ it('keeps separate Host source times and does not use free memory to invent pres
   expect(node('[data-host-volume]').textContent).toContain('19.0 GiB')
 })
 
+it('keeps the selected link through unavailable interface readings and resumes its rates when the list returns', async () => {
+  const value = snapshot()
+  await render(value)
+  const select = node<HTMLSelectElement>('[aria-label="Network interface"]')
+  const key = JSON.stringify(['en0', 1])
+  await act(async () => { select.value = key; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  const pending = snapshot()
+  pending.observation!.diagnostics = { state: 'pending', observedAt: null, lastSuccessAt: null, reason: null, data: null }
+  parseMetricsObservation(pending.observation!)
+  await render(pending)
+  expect(node('[data-host-network] summary').textContent).toContain('Waiting for interfaces')
+  expect(node<HTMLSelectElement>('[aria-label="Network interface"]').value).toBe(key)
+  const interrupted = snapshot()
+  interrupted.observation!.diagnostics.data!.host.network = { data: null, observedAt: null, unavailable: 'Interface counters are unavailable' }
+  parseMetricsObservation(interrupted.observation!)
+  await render(interrupted)
+  expect(node('[data-host-network] summary').textContent).toContain('Interface list unavailable')
+  expect(node('[data-host-network]').textContent).toContain('Interface counters are unavailable')
+  expect(node('[data-host-network]').textContent).not.toContain('missing')
+  expect(node<HTMLSelectElement>('[aria-label="Network interface"]').value).toBe(key)
+  expect(node('.performance-network-rates').textContent).toBe('↓ Download—↑ Upload—')
+  await render(value)
+  expect(node<HTMLSelectElement>('[aria-label="Network interface"]').value).toBe(key)
+  expect(node('[data-host-network] summary').textContent).toContain('en0 · ↓ 2.0 KiB/s · ↑ 1.0 KiB/s')
+})
+
 it('reads one selected interface without summing duplicated VPN traffic or replacing a vanished identity', async () => {
   const value = snapshot(); await render(value)
   const select = node<HTMLSelectElement>('[aria-label="Network interface"]')
