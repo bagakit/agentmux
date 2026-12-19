@@ -49,14 +49,17 @@ const row = z.strictObject({
   target: z.strictObject({ kind: z.enum(['agent', 'mote', 'thread', 'legacy']), id: key, label: text }),
   title: text, ruleLabel: text,
   origin: z.enum(['manual', 'goal', 'heartbeat', 'subscription', 'other']),
-  agentSessionId: key.optional(), targetHostId: key.optional(), goalId: key.optional(), homeRef: key.optional(),
+  agentSessionId: key.optional(), currentAgentSessionId: key.optional(),
+  targetHostId: key.optional(), goalId: key.optional(), homeRef: key.optional(),
   basis: key,
   state: z.enum(['active', 'paused', 'stopped', 'unknown']),
   issue: z.enum(['preparation-unconfirmed', 'invalid-time']).optional(),
   nextEligibleAt: timestamp.optional(),
   last: z.strictObject({ at: timestamp, kind: key, reasonCode: key.optional(), occurrenceRef: key.optional() }).optional(),
   actions: z.array(key),
-}).refine(({ ref, target, homeRef }) => {
+}).refine(({ ref, target, homeRef, currentAgentSessionId, targetHostId }) => {
+  if (currentAgentSessionId && (target.kind !== 'agent' || targetHostId !== ref.hostId ||
+      ref.kind !== 'schedule' && ref.kind !== 'progress')) return false
   if (target.kind === 'mote' && target.id !== homeRef) return false
   if (ref.kind === 'event' || ref.kind === 'recording') return ref.homeRef === homeRef
   if (ref.kind === 'progress') return target.kind === 'agent' && ref.agentId === target.id

@@ -41,23 +41,23 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
       const run = async () => {
         if (method === 'automation.list') {
           const page = catalog.list(actor, params as AutomationParamsMap['automation.list'], now())
-          // Events address a durable Agent. Resolve only the selected page's local
-          // bindings for display. A receipt's previous Session is not a current binding.
           const sessions = new Map<string, string | undefined>()
           if (readAgentIdentity) for (const row of page.rows) {
-            if (row.ref.kind !== 'event' || row.target.kind !== 'agent' || row.agentSessionId !== undefined) continue
+            if (row.target.kind !== 'agent' || row.goalId) continue
+            if (row.ref.kind !== 'event' && row.targetHostId !== 'local') continue
             const id = row.target.id
             if (!sessions.has(id)) {
               context.signal?.throwIfAborted()
-              let sid: string | undefined
               try {
                 const binding = await readAgentIdentity(id)
-                if (binding?.agentId === id) sid = binding.currentSessionId
-              } catch { /* Keep the original event available when its display identity is unknown. */ }
-              sessions.set(id, sid)
+                sessions.set(id, binding?.agentId === id ? binding.currentSessionId : undefined)
+              } catch {
+                sessions.set(id, undefined)
+              }
             }
             const sid = sessions.get(id)
-            if (sid) row.agentSessionId = sid
+            if (sid && row.ref.kind === 'event') row.agentSessionId = sid
+            else if (sid) row.currentAgentSessionId = sid
           }
           return page
         }

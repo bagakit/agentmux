@@ -17,11 +17,12 @@ type Reference = SessionHistoryReference
 const key = (ref: Reference) => sessionNameMetadataKey(ref.hostId, ref.agentSessionId)
 
 export function agentReference(row: Row): Reference | undefined {
-  if (!row.agentSessionId || (row.target.kind !== 'agent' && row.target.kind !== 'legacy')) return
+  const agentSessionId = row.currentAgentSessionId ?? row.agentSessionId
+  if (!agentSessionId || (row.target.kind !== 'agent' && row.target.kind !== 'legacy')) return
   const hostId = row.targetHostId ?? row.ref.hostId
   // A second Host named by a remote owner is in that owner's namespace.
   if (row.ref.hostId !== 'local' && row.ref.hostId !== hostId) return
-  return { hostId, agentSessionId: row.agentSessionId }
+  return { hostId, agentSessionId }
 }
 
 function identify(state: AppState, ref: Reference, prompt: (id: string) => string | null) {

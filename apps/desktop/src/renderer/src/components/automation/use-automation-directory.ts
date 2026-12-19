@@ -9,6 +9,7 @@ import { desktopUserFragments } from '../../lib/desktop-user-state'
 import { createAutomationBatches, desktopBatchJournal } from '../../lib/automation-batches'
 import { useAppStore } from '../../store'
 import type { AutomationConnection, SessionSnapshot } from '../../../../shared/contracts'
+import { agentReference } from './automation-agents'
 
 const changed = new Set<() => void>()
 // Presentation may replace a label. Only the original typed reference carries
@@ -28,9 +29,9 @@ const batches = createAutomationBatches((...args) => api.automation.workspace(..
   () => { for (const refresh of changed) refresh() }, { current: connectedRoute, origin: automationOrigin })
 
 export function automationSession(sessions: readonly SessionSnapshot[], row: Row) {
-  const hostId = row.targetHostId ?? row.ref.hostId
-  if (!row.agentSessionId) return
-  const matches = agentSessionPresentationIndex(sessions).forAgent(hostId, row.agentSessionId)
+  const target = agentReference(row)
+  if (!target) return
+  const matches = agentSessionPresentationIndex(sessions).forAgent(target.hostId, target.agentSessionId)
   return matches.length === 1 ? matches[0] : undefined
 }
 
