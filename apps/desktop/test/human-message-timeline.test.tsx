@@ -1711,20 +1711,71 @@ it.each(['chat', 'thread'])('lets only the in-flight %s search page finish after
 const topicButton = '.hi-context-reader .hi-topic-lookup button'
 const topicReads = () => history.mock.calls.flatMap(([input]) => input.topicId ? [input.after] : [])
 
-async function openLocatedTopic() {
+it.each(['same', 'retained', 'replaced'] as const)('checks the original before restoring a thread displaced to chat page two (%s)', async version => {
+  const { scroll } = laidOutLog()
+  const chat = deferred<UserContextResultMap['context.history']>()
+  const check = deferred<UserContextResultMap['context.history']>()
+  const reply = (id: number) => row('reply-' + id, id, { threadId: 'opaque' })
+  const replies = (end: number) => Array.from({ length: 20 }, (_, i) => reply(end - i))
+  let updated = false
+  history.mockImplementation(async request => {
+    if (request.topicId) {
+      if (updated && request.after === undefined) return check.promise
+      const events = replies((request.after ?? 61) - 1)
+      return { source, events, next: events.at(-1)!.sequence === 1 ? null : events.at(-1)!.sequence }
+    }
+    if (request.after !== undefined) return chat.promise
+    const events = Array.from({ length: 20 }, (_, i) => {
+      const id = (updated ? 80 : 79) - i
+      return id === 60 ? reply(id) : row('chat-' + id, id)
+    })
+    return { source, events, next: events.at(-1)!.sequence }
+  })
+  const render = () => dom.render(<MessageTimeline item={detailed} liveKey={updated ? 1 : 0} collected={false} />)
+  await render()
+  await dom.click('.hi-open-thread')
+  await dom.click('.hi-topic-lookup button')
+  await scroll(85, thread()!.querySelector<HTMLElement>('.hi-thread-log')!)
+  updated = true
+  await render()
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ after: 61, beforeAt: 61000 })
+  expect(thread()).toBeNull()
+  expect(topicReads()).toEqual([undefined, 41])
+  const events = replies(60)
+  if (version === 'retained') events[0] = { ...reply(60), retained: 'metadata', text: '' }
+  if (version === 'replaced') events[0] = { ...reply(60), sequence: 81, text: 'New version' }
+  await act(async () => chat.resolve({ source, events, next: 41 }))
+  if (version !== 'same') {
+    expect(messages('.hi-thread')).not.toContain('message reply-21')
+    expect(messages('.hi-thread')).not.toContain('message reply-60')
+    await act(async () => check.resolve({ source, events, next: null }))
+    expect(topicReads()).toEqual([undefined, 41, undefined])
+    expect(messages('.hi-thread')).not.toContain('message reply-21')
+    return
+  }
+  expect(messages('.hi-thread')).toHaveLength(40)
+  await act(async () => check.resolve({ source, events: replies(60), next: 41 }))
+  expect(topicReads()).toEqual([undefined, 41, undefined, 41])
+  expect(thread()?.querySelector('[data-message-id="reply-23"]')?.getBoundingClientRect().top).toBe(-5)
+  await dom.click('.hi-topic-lookup button')
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ topicId: 'opaque', after: 21, beforeAt: 21000 })
+  expect(history.mock.calls.filter(([input]) => !input.topicId).map(([input]) => input.after)).toEqual([undefined, undefined, 61])
+})
+
+async function openLocatedTopic(newReplies = 0) {
   const reply = (id: number) => row('reply-' + id, id, { threadId: 'opaque' })
   let changed = false
   history.mockImplementation(async request => {
     if (!request.topicId) {
       if (request.anchor === undefined) return { source, events: [reply(60)], next: null }
-      const events = [reply(60), row('neighbor', 61, { at: 59500 })]
-      if (changed) events.unshift(row('unrelated', 62))
-      return { source, events, next: 61 }
+      const events = [reply(60), row('neighbor', 200, { at: 59500 })]
+      if (changed) events.unshift(newReplies ? reply(61) : row('unrelated', 62))
+      return { source, events, next: 200 }
     }
-    const end = request.beforeAt === undefined ? 60 : request.beforeAt / 1000 - 1
-    const events = Array.from({ length: 20 }, (_, offset) => reply(end - offset))
+    const end = request.beforeAt === undefined ? 60 + (changed ? newReplies : 0) : request.beforeAt / 1000 - 1
+    const events = Array.from({ length: Math.min(20, end) }, (_, offset) => reply(end - offset))
     const tail = events.at(-1)!
-    if (changed && end > 20) {
+    if (changed && !newReplies && end > 20) {
       tail.sequence += 100
       tail.text = 'edited ' + tail.id
     }
@@ -1742,6 +1793,34 @@ async function openLocatedTopic() {
   changed = true
   return render
 }
+
+it('seeks a displaced reply with the thread cursor and restores its offset without paging chat', async () => {
+  const { scroll } = laidOutLog()
+  const render = await openLocatedTopic(1)
+  const view = thread()!.querySelector<HTMLElement>('.hi-thread-log')!
+  await scroll(5, view)
+  await render(1)
+  expect(topicReads()).toEqual([undefined, 41, undefined, 42, 22])
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ topicId: 'opaque', after: 22, beforeAt: 22000 })
+  expect(view.querySelector('[data-message-id="reply-21"]')?.getBoundingClientRect().top).toBe(-5)
+  expect(history.mock.calls.some(([input]) => !input.topicId && input.after !== undefined)).toBe(false)
+  await dom.click(topicButton)
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ topicId: 'opaque', after: 2, beforeAt: 2000 })
+})
+
+it('stops at three extra thread pages and leaves the remaining cursor for the reader', async () => {
+  const { scroll } = laidOutLog()
+  const render = await openLocatedTopic(61)
+  await scroll(5, thread()!.querySelector<HTMLElement>('.hi-thread-log')!)
+  await render(1)
+  await render(1)
+  expect(topicReads()).toEqual([undefined, 41, undefined, 102, 82, 62, 42])
+  expect(thread()?.textContent).toContain('Load earlier thread messages to continue')
+  await dom.click(topicButton)
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ topicId: 'opaque', after: 22, beforeAt: 22000 })
+  expect(thread()?.textContent).not.toContain('Load earlier thread messages to continue')
+  expect(history.mock.calls.some(([input]) => !input.topicId && input.after !== undefined)).toBe(false)
+})
 
 it('rechecks a located thread to its opened depth with fresh objects and cursors without scanning chat', async () => {
   const { scroll } = laidOutLog()
