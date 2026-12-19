@@ -266,13 +266,13 @@ it('work links require an open Dispatch owned by this Main; rejected association
 
 it('actual rendered Mote module and delivered startup/input guidance teach an optional original assignment-to-thread route', () => {
   const guide = agentMuxModuleSkill('mote')!
-  expect(guide).toContain('Keep short questions')
+  expect(guide).toContain('Main stays available for short questions and delegates authorized independent work')
   expect(guide).toContain('amux mote playbook team')
   const team = agentMuxPlaybook('actions/mote-team').document
   expect(team).toContain('message dispatch open --source-message MESSAGE_ID')
   expect(team).toContain('agent.initialMessageId')
   expect(team).toContain('space mote dialogue link --input -')
-  expect(guide).toContain('Provider-native subagent')
+  expect(guide).toContain('Native subagents stay in the parent Session')
   expect(agentMuxCommandHelp('space.mote.dialogue.link')).toContain('requires its original open Dispatch')
   expect(MOTE_COORDINATION_ROLE).toContain('proactively reuse a suitable member')
   expect(MOTE_INPUT_GUIDANCE).toContain('Answer the original request')
@@ -718,7 +718,7 @@ it('binds the first Thread to a coherent live status when manual resume wins bef
   expect(runtime.started).toHaveLength(1)
 })
 
-it.each(['current', 'stale-read', 'before-admission'] as const)('first delivers the original Thread question when manual resume wins at %s', async scenario => {
+it.each(['current', 'stale-read', 'before-admission', 'before-reservation', 'after-observation'] as const)('first delivers the original Thread question when manual resume wins at %s', async scenario => {
   const sample = await fixture()
   const runtime = endedMainRuntime(sample)
   const { core, started, recovered } = runtime
@@ -728,6 +728,26 @@ it.each(['current', 'stale-read', 'before-admission'] as const)('first delivers 
   const request = { target: sample.target, thread: recoveryThread }
   const inspect = { target: sample.target, operationId: recoveryThread.operationId, thread: true as const }
   vi.spyOn(sample.client, 'ensureAgentContinuity').mockImplementationOnce(async (input, context) => {
+    if (scenario === 'before-reservation') {
+      const { AgentSessionRecoveryService } = await import('../src/agent-session-recovery/service.js')
+      const independent = new AgentSessionRecoveryService(core.recovery.ports)
+      closes.push(() => independent.dispose())
+      const reserve = core.registry.reserveExisting.bind(core.registry)
+      vi.spyOn(core.registry, 'reserveExisting').mockImplementationOnce(async (...args) => {
+        expect((await core.store.readMetadata('primary')).continuity).toMatchObject({
+          operationId: input.operationId, kind: 'pending', reason: 'input-before-start' })
+        expect((await independent.ensureAgentContinuity(manual)).kind).toBe('resumed')
+        return reserve(...args)
+      })
+      return ensure(input, context)
+    }
+    if (scenario === 'after-observation') {
+      core.kernel.status.mockRejectedValueOnce(new AgentMuxError('Original status unavailable', 'CONTROL_UNAVAILABLE'))
+      const pending = await ensure({ ...input, policy: { recheckMaxAttempts: 0 } }, context)
+      expect(pending).toMatchObject({ kind: 'pending', reason: 'runtime-unverified' })
+      expect((await ensure(manual)).kind).toBe('resumed')
+      return ensure(input, context)
+    }
     const prior = await core.store.readMetadataForContinuity('primary', input.operationId)
     expect((await ensure(manual)).kind).toBe('resumed')
     if (scenario !== 'current') vi.spyOn(core.store, 'readMetadataForContinuity').mockResolvedValueOnce(prior)
@@ -896,7 +916,7 @@ it('explicit Focus recovery reconciles the original launch after the note format
     recovery: { operationId: 'original-focus-recovery' } }
   const ensure = f.client.ensureAgentContinuity.bind(f.client)
   vi.spyOn(f.client, 'ensureAgentContinuity').mockImplementationOnce((original, context) =>
-    ensure({ ...original, input: { ...original.input!, agentMuxNote: legacyFocusNote } }, context))
+    ensure({ ...original, policy: { recheckMaxAttempts: 0 }, input: { ...original.input!, agentMuxNote: legacyFocusNote } }, context))
   const unknown = await f.rpc.call('space.mote.dialogue.input.submit', request)
   expect(unknown.recovery?.launchInput).toMatchObject({ state: 'unknown', input: { agentMuxNote: legacyFocusNote } })
   expect(await f.rpc.call('space.mote.dialogue.input.submit', request)).toEqual(unknown)
@@ -1258,6 +1278,23 @@ it('Hosted Main input rejects an extra recovery context and a wire-supplied devi
   expect((await fixture.execution.client.readAgentSession(input.agentSessionId))?.continuityOperations?.[recovery.operationId]).toBeUndefined()
 })
 
+it('Hosted Main input refreshes a refused owner instance without replaying its forwarded recovery', async () => {
+  const { hosted, owner, phone, thread, runtime, ensure } = await hostedMainInputFixture()
+  const original = hosted.runtimeOwnerIdentity()!
+  expect(original.ownerInstanceId).toBe(owner.ownerInstanceId)
+  const claim = DurableAgentMuxMessageQueue.prototype.claimMoteMainInputRoute
+  vi.spyOn(DurableAgentMuxMessageQueue.prototype, 'claimMoteMainInputRoute').mockImplementationOnce(async function (this: DurableAgentMuxMessageQueue, route) {
+    const result = await claim.call(this, route)
+    owner.ownerInstanceId = 'replacement-instance'
+    return result
+  })
+  await expect(phone.call('space.mote.dialogue.input.submit', thread)).rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
+  expect(hosted.runtimeOwnerIdentity()?.availability).toBe('unverified')
+  expect((await hosted.readRuntimeOwnerIdentity()).ownerInstanceId).toBe(owner.ownerInstanceId)
+  expect(ensure).not.toHaveBeenCalled()
+  expect(runtime.started).toHaveLength(0)
+})
+
 it.each(['exact', 'thread'] as const)('Hosted Main input recovers the %s question once on the execution Host and reads its original route after a role change', async mode => {
   const fixture = await hostedMainInputFixture()
   const { resource, execution, runtime, exact, thread, rpc, phone } = fixture
@@ -1466,4 +1503,35 @@ it('Hosted Main input honors device revocation at the execution Host after prepa
   expect(runtime.started).toHaveLength(0)
   expect(execution.writes).toEqual([])
   expect(execution.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('Hosted Main input resumes the original unstarted request only after an explicit choice by its authorized device', async () => {
+  const { execution, phone, thread, rpc, inspect, sourceDevice, runtime, ensure, originalEnsure } = await hostedMainInputFixture()
+  const prepare = execution.store.prepareResume.bind(execution.store)
+  let prepared = false
+  vi.spyOn(execution.store, 'prepareResume').mockImplementationOnce(async (...args) => {
+    const result = await prepare(...args)
+    prepared = true
+    return result
+  })
+  ensure.mockImplementationOnce((intent, context) => originalEnsure(intent, { ...context, assertCurrent: async () => {
+    await context!.assertCurrent!()
+    if (prepared) throw new AgentMuxError('Original device authority temporarily unavailable', 'CONTROL_UNAVAILABLE')
+  } }))
+  const held = await phone.call('space.mote.dialogue.input.submit', thread)
+  expect(held.recovery).toMatchObject({ kind: 'pending', reason: 'input-before-start', errorCode: 'CONTROL_UNAVAILABLE',
+    launchInput: { state: 'prepared', input: { sourceDevice, submissionId: thread.thread.operationId } } })
+  const observation = { ...inspect, thread: true as const }, retry = { ...thread, retryRecovery: true as const }
+  expect((await phone.call('space.mote.dialogue.input.inspect', observation)).retryRecovery).toBe(true)
+  expect((await rpc.call('space.mote.dialogue.input.inspect', observation)).retryRecovery).toBeUndefined()
+  expect(await rpc.call('space.mote.dialogue.input.submit', retry)).toEqual(held)
+  expect(await phone.call('space.mote.dialogue.input.submit', thread)).toEqual(held)
+  expect(runtime.started).toHaveLength(0)
+  const accepted = await phone.call('space.mote.dialogue.input.submit', retry)
+  expect(accepted.route).toEqual(held.route)
+  expect(accepted.recovery?.operationId).toBe(held.recovery!.operationId)
+  expect(moteThreadLaunchReceipt(accepted, thread.thread.operationId, thread.thread.prompt)?.state).toBe('launch-carried')
+  expect(await phone.call('space.mote.dialogue.input.submit', retry)).toEqual(accepted)
+  expect(runtime.started).toHaveLength(1)
+  expect(execution.writes).toEqual([])
 })
