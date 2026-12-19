@@ -12,7 +12,9 @@ import { createAgentInformationRoot as createRoot } from './helpers/agent-inform
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
-import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import { agentContextForSession, createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import { sourceConversationPort } from '../src/renderer/src/lib/focus-source-conversation'
+import { focusSourceContextId, focusSourceHostId } from '../src/renderer/src/lib/focus-source-model'
 import { formatSessionAddress } from '../src/renderer/src/lib/agent-address'
 import { agentInformationPreview } from '../src/renderer/src/lib/agent-information-preview'
 import { agentBookmarks } from '../src/renderer/src/lib/agent-bookmarks'
@@ -266,6 +268,7 @@ it.each([second, first])('keeps the original temporary reading and selection aft
   await pressSpace()
   const panel = preview()!, reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
   const recap = panel.querySelector('.focus-context-hover__recap')!, range = document.createRange()
+  const paragraph = recap.querySelector('p')!
   expect(document.activeElement).toBe(reading)
   reading.scrollTop = 43
   const selection = document.getSelection()!
@@ -280,9 +283,11 @@ it.each([second, first])('keeps the original temporary reading and selection aft
   expect(panel.isConnected).toBe(true)
   expect(preview()).toBe(panel)
   expect(panel.querySelector('.focus-context-hover__recap')).toBe(recap)
+  expect(recap.querySelector('p')).toBe(paragraph)
   expect(recap.textContent).toContain(response)
   expect(recap.textContent).not.toContain(later)
   expect(selection.toString()).toBe(selected)
+  expect(panel.textContent?.includes('Card content changed · Reading kept')).toBe(subject === second)
   expect(document.activeElement).toBe(reading)
   expect(reading.scrollTop).toBe(43)
   expect(read).toHaveBeenCalledTimes(1)
@@ -293,6 +298,7 @@ it.each([second, first])('keeps the original temporary reading and selection aft
   expect(document.activeElement).toBe(card())
   await pressSpace()
   expect(preview()?.querySelector('.focus-context-hover__recap')?.textContent).toContain(subject === second ? later : response)
+  expect(preview()?.textContent).not.toContain('Card content changed')
 })
 
 it('cancels a pending peek on new content and still dismisses after pointer departure', async () => {
@@ -330,6 +336,7 @@ it('pins the held reading after a delivery and follows the new reply only on req
     expect(reading.textContent).not.toContain('Ready for review')
     await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__update button')!.click())
     expect(reading.textContent).toContain('Ready for review')
+    expect(panel.textContent).not.toContain('Card content changed')
     expect(select).not.toHaveBeenCalled()
   } finally {
     await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__close')?.click())
@@ -351,6 +358,7 @@ it.each(['Run', 'native source'] as const)('keeps the original text without read
   expect(panel.querySelector('.agent-information-reader__service[role="status"]')?.textContent).toContain('Run or source has changed')
   expect(panel.textContent).toContain(response)
   expect(panel.textContent).not.toContain('Replacement content')
+  expect(panel.textContent).not.toContain('Card content changed')
   expect(agentInformationPreview.get()?.control).toBe(original.control)
   expect(read).toHaveBeenCalledTimes(1)
   const open = () => act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__open')!.click())
@@ -362,6 +370,67 @@ it.each(['Run', 'native source'] as const)('keeps the original text without read
   await open()
   expect(select).toHaveBeenCalledExactlyOnceWith(second)
   expect(preview()).toBeNull()
+})
+
+it('shows a pending Source request and its clearance while retaining the original temporary reading', async () => {
+  const state = useAppStore.getState()
+  const session = state.sessions.filter(item => item.kind === 'agent').find(item => item.id === second)!
+  const identity = { runtimeId: 'source-runtime', agentSessionId: session.control.agentSessionId }
+  const id = focusSourceContextId(identity.runtimeId, identity.agentSessionId)
+  const read = vi.spyOn(api.conversation, 'readAgentConversation')
+  const call = vi.fn().mockRejectedValue(new Error('Original input reading unavailable'))
+  const access = { identity, locations: [], open: vi.fn(), select: vi.fn(), refresh: vi.fn(), observation: 'current' as const, isCurrent: () => true,
+    conversationReference: { hostId: 'local', agentSessionId: identity.agentSessionId },
+    conversationPort: sourceConversationPort({ call }, identity.agentSessionId, new Map(), new AbortController().signal) }
+  const render = (current: typeof session, timeline = state.timelines[second]) => {
+    const { control: _control, ...context } = agentContextForSession(current, timeline, undefined, undefined, null)
+    return act(async () => root.render(<FocusContextRow context={{ ...context, id, hostId: focusSourceHostId(identity.runtimeId),
+      access: { ...access, session: current } }} selected={false} onSelect={select} />))
+  }
+  const status = { state: 'working', source: 'native-hook', observedAt: Date.now(), stateEnteredAt: Date.now() } as const
+  const working = { ...session, status, semanticStatus: status }
+  await render(working)
+  expect(call).not.toHaveBeenCalled()
+  const trigger = container.querySelector<HTMLButtonElement>('button.focus-context')!
+  await act(async () => trigger.focus())
+  const panel = preview()!, paragraph = panel.querySelector('.focus-context-hover__recap p')!
+  const label = () => panel.querySelector('.agent-information-reader__status')?.getAttribute('aria-label')
+  expect(label()).toContain('Working')
+  expect(call.mock.calls.map(([method]) => method)).toEqual(['conversationRead'])
+  const selection = document.getSelection()!, range = document.createRange()
+  range.selectNodeContents(paragraph)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  expect(selection.toString()).toContain(response)
+  const waiting = { ...status, state: 'waiting' as const }
+  const title = 'Confirm original Source edit'
+  await render({ ...working, status: waiting, semanticStatus: waiting, pendingInteraction: {
+    id: 'source-request', kind: 'permission', agentSessionId: identity.agentSessionId, title, toolName: 'edit',
+    options: [{ id: 'once', kind: 'allow-once', label: 'Allow once' }, { id: 'deny', kind: 'reject-once', label: 'Deny' }],
+    evidence: { source: waiting.source, observedAt: waiting.observedAt, run: session.control.run }
+  } })
+  expect(trigger.textContent).toContain(title)
+  expect(label()).toContain('Request pending')
+  expect(panel.querySelector('.agent-information-reader__service')?.textContent ?? '').toContain(title)
+  expect(panel.textContent).not.toContain('Card content changed')
+  await render(working)
+  expect(label()).toContain('Working')
+  expect(panel.textContent).not.toContain(title)
+  const latest = 'Updated Source reply'
+  const timeline = state.timelines[second]!
+  await render(working, { ...timeline, revision: timeline.revision + 1,
+    items: [...timeline.items, { ...timeline.items.at(-1)!, id: 'source-reply', content: latest, createdAt: 3, updatedAt: 3 }] })
+  expect(trigger.textContent).toContain(latest)
+  expect(panel.textContent).toContain('Card content changed · Reading kept')
+  expect(panel.querySelector('.focus-context-hover__recap')?.textContent).not.toContain(latest)
+  expect(preview()).toBe(panel)
+  expect(panel.querySelector('.focus-context-hover__recap p')).toBe(paragraph)
+  expect(selection.toString()).toContain(response)
+  expect(call.mock.calls.map(([method]) => method)).toEqual(['conversationRead'])
+  expect(read).not.toHaveBeenCalled()
+  expect(access.open).not.toHaveBeenCalled()
+  expect(access.select).not.toHaveBeenCalled()
+  selection.removeAllRanges()
 })
 
 it('keeps the original Source reading through observation loss without adopting a different Run or Runtime', async () => {
@@ -386,6 +455,7 @@ it('keeps the original Source reading through observation loss without adopting 
   await render({ ...context, runId: replacement.control.run.runId, access: { ...access, session: replacement },
     recap: { ...context.recap!, reading: { text: 'Other Source content', truncated: false } } })
   expect(notice()).toContain('Run or source has changed')
+  expect(panel.textContent).not.toContain('Card content changed')
   expect(agentInformationPreview.get()?.context.access?.session).toBeUndefined()
   expect(panel.textContent).toContain(response)
   expect(panel.textContent).not.toContain('Other Source content')
