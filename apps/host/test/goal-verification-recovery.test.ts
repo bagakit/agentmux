@@ -2,7 +2,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentMuxError, AgentMuxRpcService, AgentMuxSpatialStateStore, agentPromptCondition, type AgentMuxHeadlessRuntime } from '@agentmux/core'
+import { AgentMuxError, AgentMuxRpcService, AgentMuxSpatialStateStore, agentPromptCondition, nativeInputObservationUnavailable,
+  type AgentMuxHeadlessRuntime, type AgentProvider } from '@agentmux/core'
 import { createWorkspaceLayout, createWorkbenchViewLayout } from '@agentmux/core/spatial-layout'
 import { openDemandStore } from '@agentmux/demand'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands.js'
@@ -258,6 +259,87 @@ it('leaves a legacy verification with no durable attempt evidence read-only afte
   await expect(fresh.rpc.call('goal.discuss', request, person)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
   expect(await read()).toEqual(before)
   expect(submit).not.toHaveBeenCalled()
+})
+
+async function nativeVerification() {
+  const original = await fixture(), { io, input } = original
+  const row = (await io.store.readMetadata(input.agentSessionId))!
+  await io.store.compareAndSwapMetadata(row, { ...row,
+    nativeBinding: { source: 'user-selected', run: row.run, observedAt: row.updatedAt },
+    nativeHandle: { kind: 'provider', providerId: row.providerId, sessionId: 'original-thread' } })
+  await (io.core as unknown as { registry: { load(host: string): Promise<void> } }).registry.load('local')
+  const send = vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'verification-turn' }))
+  const prepare = vi.fn<NonNullable<AgentProvider['prepareNativeInput']>>(async (_context, source) => ({
+    plan: { kind: 'native-rpc', protocolId: 'verification-protocol', actorId: 'verification-actor',
+      sourceId: JSON.stringify([source.providerId, source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' },
+    assertCurrent: async () => {}, send, dispose: async () => {}
+  }))
+  const connect = (client: typeof io.core) => {
+    const provider = client.providers.get(row.providerId), previous = provider.prepareNativeInput
+    provider.prepareNativeInput = prepare
+    cleanup.push(async () => { if (previous) provider.prepareNativeInput = previous; else delete provider.prepareNativeInput })
+  }
+  connect(io.core)
+  const key = { kind: 'prompt' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
+  return { ...original, prepare, send, key, connect }
+}
+
+it.each(['listener', 'queue-source', 'executable'] as const)('continues the original check after an unclaimed native %s observation recovers', async phase => {
+  const { io, rpc, request, target, prepare, send, key, connect, restart, read } = await nativeVerification()
+  const check = phase === 'listener' ? { ...request, verificationTarget: target } : request
+  const code = phase === 'executable' ? 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' : 'AGENT_NATIVE_INPUT_UNAVAILABLE'
+  const gap = nativeInputObservationUnavailable('Original source not observed', code, phase)
+  prepare.mockRejectedValueOnce(gap)
+  await expect(rpc.call('goal.discuss', check, device)).rejects.toMatchObject({
+    code, detail: gap.detail, controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
+  })
+  expect(await io.core.inspectAgentPromptSubmission(key)).toBeNull()
+  expect(send).not.toHaveBeenCalled()
+  const saved = await read(), fresh = await restart()
+  connect(fresh.client)
+  await expect(fresh.rpc.call('goal.discuss', check, person)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const status = await fresh.client.statusAgent(key.agentSessionId)
+  vi.spyOn(fresh.client, 'statusAgent').mockResolvedValueOnce({ ...status, session: { ...status.session, run: { runId: 'replacement' } } })
+  await expect(fresh.rpc.call('goal.discuss', check, device)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  expect(await read()).toEqual(saved)
+  expect(prepare).toHaveBeenCalledTimes(1)
+  const accepted = await fresh.rpc.call('goal.discuss', check, device)
+  expect(saved.demands.find(goal => goal.id === request.goalId)!.discussionInputs).toMatchObject([{ grounding: { state: 'not-applied' } }])
+  expect((await fresh.client.inspectAgentPromptSubmission(key))?.admission).toMatchObject({ inputKey: key, acknowledged: true })
+  expect((await fresh.rpc.call('goal.discuss', check, device)).receipt).toEqual(accepted.receipt)
+  expect(prepare).toHaveBeenCalledTimes(2)
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(io.writes).toEqual([])
+})
+
+it.each(['unknown', 'partial', 'unqualified'] as const)('does not replay a native observation with %s evidence after an empty read', async evidence => {
+  const { io, rpc, request, read, restart } = await fixture()
+  const gap = nativeInputObservationUnavailable('Original source not observed', 'AGENT_NATIVE_INPUT_UNAVAILABLE', 'listener')
+  const failure = new AgentMuxError(gap.message, gap.code, evidence === 'unqualified' ? undefined : gap.detail,
+    { disposition: evidence === 'unknown' ? 'unknown' : 'not_applied', confirmedInputBytes: evidence === 'partial' ? 1 : 0 })
+  vi.spyOn(io.core, 'submitAgentPrompt').mockRejectedValueOnce(failure)
+  await expect(rpc.call('goal.discuss', request, device)).rejects.toMatchObject({ code: gap.code })
+  const saved = await read(), fresh = await restart()
+  const submit = vi.spyOn(fresh.client, 'submitAgentPrompt')
+  await expect(fresh.rpc.call('goal.discuss', request, device)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  expect(submit).not.toHaveBeenCalled()
+  expect(await read()).toEqual(saved)
+})
+
+it('keeps a native listener failure after the input claim on the original receipt', async () => {
+  const { io, rpc, request, prepare, send, key, read, restart, connect } = await nativeVerification()
+  send.mockRejectedValueOnce(nativeInputObservationUnavailable('Original source not observed', 'AGENT_NATIVE_INPUT_UNAVAILABLE', 'listener'))
+  await expect(rpc.call('goal.discuss', request, device)).rejects.toMatchObject({
+    code: 'AGENT_PROMPT_INPUT_UNCONFIRMED', controlFailure: { disposition: 'unknown', confirmedInputBytes: null }
+  })
+  expect((await io.core.inspectAgentPromptSubmission(key))?.admission).toMatchObject({ inputKey: key, acknowledged: false })
+  const saved = await read(), fresh = await restart()
+  connect(fresh.client)
+  await expect(fresh.rpc.call('goal.discuss', request, device)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  expect(saved.demands.find(goal => goal.id === request.goalId)!.discussionInputs).toMatchObject([{ grounding: { state: 'attempted' } }])
+  expect(await read()).toEqual(saved)
+  expect(prepare).toHaveBeenCalledTimes(1)
+  expect(send).toHaveBeenCalledTimes(1)
 })
 
 it('keeps an explicitly unsubmitted input until the exact selected view and authorization return', async () => {
