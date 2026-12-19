@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { readContextContent } from '@agentmux/client-ui/agent-markdown'
-import { AgentMuxError, type ContextMessagePart, type ContextSignal, type ContextSource,
+import { AgentMuxError, parseContextSignal, parseUserContextResult, type ContextMessagePart, type ContextSignal, type ContextSource,
   type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
 import { personalSignal, savedTime, visibility } from './signals.js'
 import { sourceKey } from './sources.js'
@@ -50,26 +50,30 @@ function highlight(expression: RegExp, field: Hit['field'], value: string) {
 function matcher(input: Search, project: Project) {
   const text = literal(input.text)
   const sender = input.sender ? literal(input.sender) : undefined
-  return ({ channel, sequence }: Candidate, event: ContextSignal): Hit | undefined => {
+  return ({ channel, sequence }: Candidate, event: ContextSignal): Hit | null | undefined => {
     const { at, kind, senderId, senderName } = event
     if (event.deleted || event.retained || kind === 'document') return
     if (input.senderId !== undefined && senderId !== input.senderId) return
     if (sender && !sender.test(senderId) && !(senderName && sender.test(senderName))) return
     const source: ContextSource = JSON.parse(channel.source)
-    const content = readContextContent(event,project(source.adapterId,event))
-    if (!content) return
-    if (input.media === 'link' ? !content.links.length :
-      input.media && !content.media.some(item => item.kind === input.media)) return
-    let match = highlight(text,'body',content.text)
-    for (const link of content.links) {
+    if (sourceKey(source) !== channel.source) return null
+    let content: ReturnType<typeof readContextContent>
+    try { content = readContextContent(event,project(source.adapterId,event)) }
+    catch { content = undefined }
+    if (input.media) {
+      if (!content) return null
+      if (input.media === 'link' ? !content.links.length : !content.media.some(item => item.kind === input.media)) return
+    }
+    let match = content && highlight(text,'body',content.text)
+    for (const link of content?.links ?? []) {
       if (match) break
       match = highlight(text,'link',link)
     }
     if (!match && senderName) match = highlight(text,'sender',senderName)
     match ??= highlight(text,'sender',senderId)
-    if (!match) return
+    if (!match) return content ? undefined : null
     return { ref: { source,sequence }, at, kind, senderId, ...(senderName && { senderName }),
-      ...(channel.display_name && { displayName: channel.display_name }), ...match, mediaCount: content.media.length }
+      ...(channel.display_name && { displayName: channel.display_name }), ...match, mediaCount: content?.media.length ?? 0 }
   }
 }
 
@@ -126,19 +130,25 @@ function candidates(db: DatabaseSync, input: Search) {
 
 export function searchHistory(db: DatabaseSync, input: Search, project: Project): Result {
   const { heads, take, sourceCount, revision } = candidates(db,input)
-  const current = db.prepare(`SELECT data FROM ${visibility(undefined,true).table} WHERE source=? AND seq=?`)
+  const current = db.prepare(`SELECT native,data FROM ${visibility(undefined,true).table} WHERE source=? AND seq=?`)
   const match = matcher(input,project)
   const items: Hit[] = []
-  let checked = 0
+  let checked = 0, skipped = 0
   let next: Result['next'] = null
   while (heads.length && checked < scanLimit && items.length < (input.limit ?? 10)) {
     const candidate = take()
     const { channel, at, sequence } = candidate
     const row = current.get(channel.source,sequence)!
-    const hit = match(candidate,personalSignal(JSON.parse(String(row.data))))
-    if (hit) items.push(hit)
+    try {
+      const event = parseContextSignal(JSON.parse(String(row.data)))
+      const hit = event.id === row.native && event.at === at ? match(candidate,personalSignal(event)) : null
+      if (hit) {
+        parseUserContextResult('context.search',{ items: [hit], checked: 1, sourceCount, next: null },input)
+        items.push(hit)
+      } else if (hit === null) skipped++
+    } catch { skipped++ }
     checked++
     next = heads.length ? { at, sequence, revision } : null
   }
-  return { items, checked, sourceCount, next }
+  return { items, checked, ...(skipped && { skipped }), sourceCount, next }
 }

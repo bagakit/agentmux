@@ -34,6 +34,7 @@ export type ContextSearchResult = {
     mediaCount: number
   }[]
   checked: number
+  skipped?: number
   sourceCount: number
   next: NonNullable<ContextSearch['cursor']> | null
 }
@@ -142,11 +143,12 @@ function older(position: Position, previous: Position) {
 }
 
 export function parseSearchResult(value: unknown, input: ContextSearch): ContextSearchResult {
-  const page = rpcRecord(value, ['items', 'checked', 'sourceCount', 'next'], protocol)
+  const page = rpcRecord(value, ['items', 'checked', 'skipped', 'sourceCount', 'next'], protocol)
   const checked = integer(page.checked), sourceCount = integer(page.sourceCount)
+  const skipped = 'skipped' in page ? integer(page.skipped, protocol, 1) : 0
   const limit = input.limit ?? 10
   const items = entries(page.items, limit, protocol)
-  if (items.length > checked || checked > 100 || sourceCount === 0 && checked > 0 ||
+  if (items.length + skipped > checked || checked > 100 || sourceCount === 0 && checked > 0 ||
       input.sources !== 'all' && sourceCount !== input.sources.length) invalid()
 
   const text = literal(input.text), sender = input.sender ? literal(input.sender) : undefined
