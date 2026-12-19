@@ -1,0 +1,141 @@
+import { join } from 'node:path'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { createConnectionServices } from '@agentmux/connectors'
+import { AgentMuxControlServer, connectAgentMuxRpc, type UserContextChannel, type UserContextParamsMap,
+  type UserContextResultMap } from '@agentmux/core'
+import { AgentMuxNotesStorage } from '@agentmux/core/notebook-store'
+import { createMoteInputFixture } from '../../../packages/core/test/helpers/mote-input-owner.js'
+import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
+import { createHostContent } from '../src/content-owner.js'
+import { createHostContext } from '../src/context/index.js'
+import { deliverContinuousProgress } from '../src/continuous-progress-delivery.js'
+import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
+import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
+import { createGoalRuntime } from '../src/goal-runtime.js'
+import { createHostMoteChat } from '../src/mote-chat.js'
+import { createHostMoteMainReader } from '../src/mote-dialogue.js'
+import { createHostMotePresence } from '../src/mote-presence.js'
+
+const source = { adapterId: 'example', accountId: 'person', channelId: 'design' }
+const ref = { subscriptionId: 'design-review' }
+const loader = new URL('../../../packages/core/test/fixtures/agent-takeover-source-loader.mjs', import.meta.url)
+type ReadMethod = 'context.events' | 'context.resolve' | 'context.search'
+
+async function heartbeatFixture() {
+  const owner = await createMoteInputFixture()
+  onTestFinished(owner.close)
+  const { root, spatial, coreClients } = owner
+  const configurationPath = join(root, 'configuration.json')
+  const target = { ...owner.graph.bindings[0]!, expectedResource: {
+    hostId: 'local', workspaceId: '__scratch__', workspacePath: join(root, 'scratch')
+  } }
+  const content = createHostContent({ configurationPath, spatial,
+    storage: new AgentMuxNotesStorage(join(root, 'notes-location.json'), join(root, 'notes')) })
+  const files = content.files!
+  const main = createHostMoteMainReader({ configurationPath, spatial, files })
+  const unexpected = vi.fn((): never => { throw Error('Unexpected dispatch during context reading') })
+  const connections = await createConnectionServices({ directory: join(root, 'connections'), adapters: [],
+    bindings: { spatial, checkpoint: unexpected }, moteChat: createHostMoteChat({ configurationPath, spatial, runtime: unexpected }) })
+  onTestFinished(() => connections.close())
+  const collect = vi.fn<UserContextChannel['collect']>(async (_source, _cursor, current) => {
+    await current()
+    return { cursor: 'done', more: false, events: [
+      { id: 'proposal', at: 1, kind: 'text', senderId: 'artist', text: '海报用蓝色底图' },
+      { id: 'reply', at: 2, kind: 'text', senderId: 'editor', text: '同意', parentId: 'proposal' },
+      { id: 'other', at: 3, kind: 'text', senderId: 'writer', text: '新文案' }
+    ] }
+  })
+  const context = createHostContext({ path: join(root, 'context.sqlite'), configurationPath, main,
+    agentAudience: async () => connections, channels: [{ adapterId: source.adapterId, account: async () => source.accountId,
+      capabilities: ['history', 'automation'], collect, send: unexpected }] })
+  onTestFinished(() => context.close())
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'reading.sock'), coreClients,
+    userContext: context.owner, automationHooks: context.automationHooks })
+  await server.start()
+  onTestFinished(() => server.stop())
+  const endpoint = { transport: 'unix' as const, path: server.path }
+  const user = await connectAgentMuxRpc({ endpoint })
+  onTestFinished(() => user.dispose())
+  await user.call('context.source', { source, enabled: true, retention: 'full' })
+  await user.call('context.subscribe', { ...ref, target, source, userId: 'local' })
+  await user.call('automation.hook', { ...ref, target, enabled: true })
+  expect((await user.call('context.events', ref)).events).toEqual([])
+
+  owner.idle()
+  const provider = owner.client.providers.get('codex')
+  owner.client.providers.replace({ ...provider, observeSessionStatus: async observer => {
+    observer.onStatus({ recordId: 'prior', sequence: 1, nativeTurnId: 'prior', state: 'done',
+      endReason: 'completed', nativeObservedAt: Date.now() })
+    return { dispose() {} }
+  } })
+  await vi.waitFor(async () => expect((await owner.client.statusAgent('primary')).observation.semantic).toBe('idle'))
+  let now = 1
+  const runtime = createGoalRuntime({ clients: coreClients, checkIn: unexpected })
+  const schedules = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(root, 'loops.json')),
+    (...args) => deliverContinuousProgress(runtime, ...args), () => now, runtime.observeContinuousProgress, runtime)
+  onTestFinished(() => schedules.stop())
+  const presence = createHostMotePresence({ configurationPath, spatial, files, main, schedules,
+    clients: coreClients, contextHeartbeat: context.heartbeat })
+  onTestFinished(() => presence.dispose())
+  await presence.start()
+  await schedules.check(now)
+  const original = presence.read(target)
+  expect(original).toMatchObject({ status: 'active', schedule: { agentSessionId: 'primary' } })
+  now = original.schedule!.nextCheckAt
+  await schedules.check(now)
+  await schedules.check(now + 1)
+  const sent = schedules.inspectLoop(original.schedule!.loopId)!
+  expect(sent, sent.lastDecision).toMatchObject({ lastOutcome: 'sent', lastInputRef: { inputKey: { agentSessionId: 'primary' } } })
+  const { agentSessionId, submissionId } = sent.lastInputRef!.inputKey
+  await vi.waitFor(async () => {
+    const history = await user.call('automation.history', { target, ...ref, from: 0, to: Number.MAX_SAFE_INTEGER })
+    expect(history.events).toMatchObject([{ ...ref, scheduleId: sent.loopId, submissionId, through: 3 }])
+  })
+  const agent = await connectAgentMuxRpc({ endpoint, credentials: { agentSessionId, capability: owner.capability } })
+  onTestFinished(() => agent.dispose())
+
+  function run<Method extends ReadMethod>(method: Method, input: UserContextParamsMap[Method], session?: string) {
+    const env = objectCliEnvironment(root, { HOME: root, TMPDIR: root, NODE_OPTIONS: '--experimental-transform-types --no-warnings',
+      ...(session && { AGENTMUX_AGENT_SESSION_ID: session, AGENTMUX_AGENT_CAPABILITY: owner.capability }) })
+    return runSourceObjectCli(['--endpoint', 'unix:' + server.path, ...method.split('.'), '--input', '-'],
+      env, JSON.stringify(input), 30_000, loader)
+  }
+  async function cli<Method extends ReadMethod>(method: Method, input: UserContextParamsMap[Method], session?: string): Promise<UserContextResultMap[Method]> {
+    const reply = await run(method, input, session)
+    expect(reply.code, reply.stderr + reply.stdout).toBe(0)
+    const envelope = JSON.parse(reply.stdout)
+    expect(envelope).toMatchObject({ ok: true, operation: method })
+    return envelope.result
+  }
+  return { cli, run, agentSessionId, user, agent, collect, unexpected }
+}
+
+it('reads the delivered private Main heartbeat through the original Session CLI without reviewing the subscription', async () => {
+  const { cli, run, agentSessionId, user, agent, collect, unexpected } = await heartbeatFixture()
+  const request = { ...ref, after: 1, limit: 1 }
+  const page = await cli('context.events', { ...request, withContext: true }, agentSessionId)
+  expect(page.events).toMatchObject([{ sequence: 2, id: 'reply', text: '同意' }])
+  expect(page.next).toBe(2)
+  expect(page.contexts).toMatchObject([{ ...ref, sequence: 2, source, read: 'full', items: [
+    { relation: 'anchor', sequence: 2, text: '同意' },
+    { relation: 'parent', sequence: 1, text: '海报用蓝色底图' }
+  ] }])
+  const address = { subscriptionId: page.subscription.subscriptionId, sequence: page.events[0]!.sequence }
+  expect(await cli('context.resolve', address, agentSessionId)).toEqual(page.contexts![0])
+  const search = await cli('context.search', { sources: 'all', text: '蓝色' })
+  expect(search.items).toMatchObject([{ ref: { source, sequence: 1 }, field: 'body', snippet: '海报用蓝色底图' }])
+  const plain = await agent.call('context.events', request)
+  expect(plain).not.toHaveProperty('contexts')
+  expect(plain.events).toMatchObject([{ sequence: 2, parentId: 'proposal' }])
+  expect(await cli('context.events', request)).toEqual(plain)
+  const denied = await run('context.events', { ...request, withContext: true }, 'member')
+  expect(denied.code).toBe(1)
+  expect(denied.stdout).toBe('')
+  expect(JSON.parse(denied.stderr)).toMatchObject({ ok: false, error: { code: 'CONTROL_PERMISSION_DENIED' } })
+  expect(await user.call('context.events', ref)).toMatchObject({
+    subscription: { reviewed: 0, pending: true }, events: [{ sequence: 1 }, { sequence: 2 }, { sequence: 3 }]
+  })
+  expect(collect).toHaveBeenCalledOnce()
+  expect(unexpected).not.toHaveBeenCalled()
+})
