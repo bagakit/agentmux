@@ -1038,6 +1038,13 @@ export async function performAgentContinuity(
     { disposition: 'not_applied', confirmedInputBytes: null })
   const dependency = current && input.trigger === 'startup' && !input.input && !input.messageInputRef && isAutomaticStartupBackend(receipt)
     ? startupStartDependency(current) : undefined
+  const idle = admission?.kind === 'resume' && admission.reason === 'confirmed-idle' &&
+    !receipt.interruptedWorking && !receipt.timingOverride
+  const recheckAdmission = (session: AgentMuxStoredAgentSession) => agentContinuityAdmission({
+    session, policy, trigger: receipt.trigger, admittedAt: receipt.admittedAt, now: Date.now(),
+    ...(receipt.timingOverride === undefined ? {} : { timingOverride: receipt.timingOverride }),
+    ...(resumedIdleAt === undefined ? {} : { resumedIdleAt })
+  })
   const start = async (): Promise<AgentMuxAgentContinuityResult> => {
     signal.throwIfAborted()
     ports.connection.assertConnectionEpoch(epoch)
@@ -1062,11 +1069,8 @@ export async function performAgentContinuity(
       assertStartupObservation(value)
       if (dependency !== undefined) {
         assertStartupStartState(value)
-        if (startupObservation?.deferStart) {
-          const currentAdmission = receipt.intentOperationId ? undefined : agentContinuityAdmission({ session: value, policy, trigger: receipt.trigger,
-              admittedAt: receipt.admittedAt, now: Date.now(),
-              ...(receipt.timingOverride === undefined ? {} : { timingOverride: receipt.timingOverride }),
-              ...(resumedIdleAt === undefined ? {} : { resumedIdleAt }) })
+        if (startupObservation?.deferStart || idle) {
+          const currentAdmission = receipt.intentOperationId ? undefined : recheckAdmission(value)
           if (startupStartDependency(value) !== dependency || currentAdmission &&
               (currentAdmission.kind !== 'resume' || currentAdmission.reason !== admission?.reason)) {
             throw new AgentMuxError('The original queued startup must renew its recovery eligibility.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
@@ -1162,8 +1166,6 @@ export async function performAgentContinuity(
       return pending('operation-unconfirmed', evidence, policy.recheckMaxAttempts > 0 ? now + policy.recheckIntervalMs : undefined)
     }
   }
-  const idle = admission?.kind === 'resume' && admission.reason === 'confirmed-idle' &&
-    !receipt.interruptedWorking && !receipt.timingOverride
   if (dependency !== undefined && startupObservation?.deferStart) {
     if (startupObservation.receipt.reason !== 'start-capacity') return pending('start-capacity', evidence)
     startupObservation.deferStart(start, idle)
@@ -1171,7 +1173,12 @@ export async function performAgentContinuity(
       reason: 'start-capacity', evidence, continuity: structuredClone(startupObservation.receipt) }
   }
   if (dependency === undefined) return await start()
-  if (!startupObservation && idle && await supervisor.idleStartUnderPressure()) return pending('start-capacity', evidence)
+  if (!startupObservation && idle && current) {
+    const pressured = await supervisor.idleStartUnderPressure()
+    const checked = recheckAdmission(current)
+    if (checked.kind === 'pending') return pending(checked.reason, evidence, checked.nextActionAt)
+    if (pressured) return pending('start-capacity', evidence)
+  }
   const release = startupObservation ? undefined : supervisor.tryStartupStart(dependency, { key: receipt.agentSessionId, operation: receipt.intentOperationId ?? receipt.operationId })
   if (!release) return pending('start-capacity', evidence)
   let outcome: RecoveryCheck = 'finished'
