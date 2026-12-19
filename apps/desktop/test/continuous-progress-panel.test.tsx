@@ -85,6 +85,73 @@ describe('continuous progress panel', () => {
   const draftKey = 'progress-update:' + JSON.stringify(Object.values(target))
   const held = () => useLauncherState.getState().drafts[draftKey]
 
+  it('claims creation before reading the epoch across reopened editors and releases only that draft', async () => {
+    const first = deferred<string | null>()
+    const reader = vi.spyOn(api.sessions, 'readInputEpoch').mockReturnValueOnce(first.promise).mockResolvedValue('later')
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+    const create = vi.spyOn(api.continuousProgress, 'create').mockImplementation(async input =>
+      confirmed({ ...input.target, loopId: input.operationId, intervalMs: input.intervalMs, prompt: input.prompt,
+        status: 'active', nextCheckAt: 60_000, creationOperationId: input.operationId, inputEpoch: input.inputEpoch! }))
+    const open = async (id = target.agentSessionId) => {
+      await dom.render(null)
+      await dom.render(<ContinuousProgressControl session={composerSession(id)} />)
+      await showProgressEditor()
+    }
+    await open()
+    await edit('textarea', 'Shared text')
+    await submit()
+    await vi.waitFor(() => expect(reader).toHaveBeenCalledOnce())
+    await open()
+    await submit()
+    await open('independent')
+    await edit('textarea', 'Shared text')
+    await submit()
+    expect(create.mock.calls.map(([input]) => input.target.agentSessionId)).toEqual(['independent'])
+    await open()
+    await submit()
+    expect(reader).toHaveBeenCalledTimes(2)
+    expect(held()?.progressRequest).toBeUndefined()
+    await act(async () => first.resolve('first'))
+    expect(create.mock.calls.map(([input]) => [input.target.agentSessionId, input.inputEpoch])).toEqual([
+      ['independent', 'later'], [target.agentSessionId, 'first']
+    ])
+    expect(held()?.progressRequest).toBeUndefined()
+    expect(held()?.progressDraft).toBeUndefined()
+    await open()
+    await edit('textarea', 'Shared text')
+    await submit()
+    expect(reader).toHaveBeenCalledTimes(3)
+    expect(new Set(create.mock.calls.map(([input]) => input.operationId)).size).toBe(3)
+  })
+
+  it('releases the preparation after persistence so a kept unknown creation can coexist with a new intent', async () => {
+    vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue(null)
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+    const lost = deferred<never>()
+    const create = vi.spyOn(api.continuousProgress, 'create').mockReturnValueOnce(lost.promise)
+      .mockImplementation(async input => confirmed({ ...input.target, loopId: 'new-loop', intervalMs: input.intervalMs,
+        prompt: input.prompt, status: 'active', nextCheckAt: 60_000, creationOperationId: input.operationId }))
+    await dom.render(<ContinuousProgressControl session={composerSession()} />)
+    await edit('textarea', 'Earlier intent')
+    await submit()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce())
+    const original = held()!.progressRequest!
+    await dom.render(null)
+    await dom.render(<ContinuousProgressControl session={composerSession()} />)
+    await act(async () => [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Keep unknown request and edit')!.click())
+    await edit('textarea', 'Independent intent')
+    await submit()
+    await act(async () => { lost.reject(new Error('Earlier response missing')); await lost.promise.catch(() => {}) })
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create.mock.calls[1]![0].operationId).not.toBe(original.input.operationId)
+    expect(held()?.unconfirmedProgressRequests).toEqual([original])
+    expect(held()?.progressRequest).toBeUndefined()
+    expect(dom.container.textContent).toContain('Original result remains unconfirmed.')
+    expect(dom.container.textContent).toContain(original.input.operationId)
+    expect(dom.container.querySelector('[data-progress-state]')?.getAttribute('data-progress-state')).toBe('active')
+    expect(dom.container.querySelector('.continuous-progress-panel__summary')?.textContent).toContain('Next check')
+  })
+
   it.each(['saved', 'reverted'] as const)('keeps an unsubmitted task source after a second prompt update and reopening when %s', async mode => {
     const creation = deferred<void>(), updating = deferred<void>()
     vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue(null)
