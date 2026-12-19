@@ -292,10 +292,10 @@ export class ContextStore {
         (subscription=? OR id IN (SELECT operation FROM disclosures WHERE origin=?))`).run(id,id)
       return { removed: changes, cancelled: this.hooks.disable(id) }
     })
-    const { subscription } = this.get(id)
-    if (removed) this.changes.grant('subscription', subscription)
-    if (cancelled) this.changes.grant('activity', subscription)
-    return subscription
+    // The commit is final even if assembling the detailed receipt fails.
+    if (removed) this.changes.grant('subscription', id)
+    if (cancelled) this.changes.grant('activity', id)
+    return this.get(id).subscription
   }
   private subscriptionRecord(id: string) {
     const row = this.db.prepare(`SELECT s.grant_json,s.source,s.mote,s.active,s.reviewed,c.collected,c.more,c.issue,c.cursor,d.receiving,d.revision
