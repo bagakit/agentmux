@@ -29,7 +29,9 @@ async function fixture(providerId: 'codex' | 'claude' = 'codex') {
   await mkdir(runtimeDirectory); await mkdir(stateDirectory)
   vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', runtimeDirectory)
   vi.stubEnv('AGENTMUX_STATE_DIRECTORY', stateDirectory)
-  const provider = new AgentProviderRegistry().get(providerId), home = join(root, 'native-home')
+  const registered = new AgentProviderRegistry().get(providerId), home = join(root, 'native-home')
+  if (!registered.listNativeSessions) throw new Error('The native catalog fixture needs a Provider with persisted sessions')
+  const provider = { ...registered, listNativeSessions: registered.listNativeSessions }
   const env = providerId === 'codex' ? { CODEX_HOME: home } : { CLAUDE_CONFIG_DIR: home }
   const file = providerId === 'codex' ? join(home, 'sessions', ..._tail_fixtureIso(0).slice(0, 10).split('-'), 'rollout-private-native.jsonl')
     : join(home, 'projects', '-private-workspace', 'private-native.jsonl')
@@ -231,10 +233,10 @@ it.each(['codex', 'claude'] as const)('discovers persisted %s without Run contro
   await writeFile(child, JSON.stringify(providerId === 'codex' ? { type: 'session_meta', payload: { id: 'child', cwd: f.workspace,
     source: { subagent: { thread_spawn: { parent_thread_id: 'private-native' } } } } }
     : { ...f.record, sessionId: 'child', isSidechain: true }) + '\n')
-  const observed = await f.client.listNativeAgentSessions({ providerId, env: f.create.env })
+  const observed = await f.client.listNativeAgentSessions({ providerId, env: f.env })
   expect(observed.sessions.map(entry => entry.source.nativeHandle.sessionId)).toEqual(['private-native'])
   expect(observed.issues.length).toBeGreaterThan(0)
-  expect((await f.client.listNativeAgentSessions({ providerId, env: f.create.env, workspacePath: join(f.workspace, 'different') })).sessions).toEqual([])
+  expect((await f.client.listNativeAgentSessions({ providerId, env: f.env, workspacePath: join(f.workspace, 'different') })).sessions).toEqual([])
   expect(f.start).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
 })
 
@@ -251,7 +253,7 @@ it.each(['codex', 'claude'] as const)('uses exact %s native resume argv with no 
   expect(again.session.agentSessionId).toBe(receipt.session.agentSessionId); expect(again.session.run).toEqual(receipt.session.run)
   expect(f.start).toHaveBeenCalledOnce(); expect(f.input).not.toHaveBeenCalled()
   expect((await loadAgentSessions(f.store))[0]!.nativeHandle).toEqual(f.source.nativeHandle)
-  const managed = (await f.client.listNativeAgentSessions({ providerId, env: f.create.env })).sessions[0]!.managed
+  const managed = (await f.client.listNativeAgentSessions({ providerId, env: f.env })).sessions[0]!.managed
   expect(managed).toEqual({ agentSessionId: receipt.session.agentSessionId, executorId: 'private', run: receipt.session.run, state: 'active' })
   await expect(f.client.createAgent({ ...f.create, createOperationId: 'another-operation' })).rejects.toMatchObject({ code: 'AGENT_NATIVE_SESSION_ALREADY_MANAGED' })
   expect(f.start).toHaveBeenCalledOnce()
@@ -278,7 +280,7 @@ it('keeps lost start ACK and prepared nativeHandle, rejects changed intent, and 
     code: 'AGENT_CREATION_UNCONFIRMED', creationFailure: { disposition: 'unknown', operationId: expect.any(String) }
   })
   const seed = (await f.store.loadCreationCorrelation(await f.client.resolveAgentCreationSessionId(f.create.createOperationId!)))!.preparedCreation!
-  expect(seed.nativeHandle).toEqual(f.source.nativeHandle); expect(seed.run).toBeUndefined(); expect(f.close).not.toHaveBeenCalled()
+  expect(seed.nativeHandle).toEqual(f.source.nativeHandle); expect(seed).not.toHaveProperty('run'); expect(f.close).not.toHaveBeenCalled()
   await expect(f.client.createAgentWithDelivery({ ...f.create, args: ['--changed'] })).rejects.toMatchObject({ code: 'AGENT_FORK_OPERATION_CONFLICT' })
   await expect(f.client.createAgentWithDelivery({ ...f.create, createOperationId: 'different-operation' })).rejects.toMatchObject({ code: 'AGENT_NATIVE_SESSION_ALREADY_MANAGED' })
   const recovered = await f.client.createAgentWithDelivery(f.create)
@@ -353,7 +355,7 @@ it.each(['changed', 'ambiguous'] as const)('keeps a witnessed active native sour
     nativeSourceObservation: { state, run: { runId: 'original-core-run' }, observedAt: reshapeFixtureEpoch(0, 0, 2),
       ...(state === 'changed' ? { reason: 'current-main-differs' } : { reason: 'frontend-selection-unconfirmed', candidates: [f.source.nativeHandle] }) } }
   await f.store.compareAndSwap(null, original)
-  const catalog = await f.client.listNativeAgentSessions({ providerId: 'codex', env: f.create.env })
+  const catalog = await f.client.listNativeAgentSessions({ providerId: 'codex', env: f.env })
   expect(catalog.sessions).toHaveLength(1)
   expect(catalog.sessions[0]!.managed).toEqual({ agentSessionId: original.agentSessionId, executorId: 'private', run: original.run, state: 'active' })
   await expect(f.client.createAgentWithDelivery(f.create)).rejects.toMatchObject({ code: 'AGENT_NATIVE_SESSION_ALREADY_MANAGED' })
@@ -391,7 +393,9 @@ it.each(['codex', 'claude'] as const)('discovers, previews and imports %s only f
     bad, other, original, { ...original, id: 'copy', env: { ...original.env, OTHER: '1' } }
   ] }
   const options = { env: other.env, executorRotation }
+  const scan = vi.spyOn(f.provider, 'listNativeSessions')
   const catalog = await f.client.listNativeAgentSessions({ providerId, ...options })
+  expect(scan.mock.calls.map(([context]) => context.env[rootKey])).toEqual([f.file, other.env[rootKey], f.home])
   expect(catalog.sessions.map(entry => entry.source)).toEqual([f.source])
   const page = await f.client.readNativeAgentHistory({ source: f.source, ...options })
   expect(page.source.nativeSessionId).toBe(f.source.nativeHandle.sessionId)

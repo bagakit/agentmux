@@ -8,6 +8,7 @@ import { AgentMuxHostExecutorOwner } from '../src/executor-owner.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { decodeHostedValue } from '../src/hosted-value.js'
 import { AgentManagedHookInstaller } from '../src/managed-hook-installer.js'
+import { parseHostSettingsResult } from '../src/public-rpc-host-settings.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
@@ -208,3 +209,66 @@ writeFileSync(${JSON.stringify(marker)}, 'loaded');`)
     await fixture.close()
   }
 }, 20_000)
+
+it.each([['grok', 'GROK_HOME'], ['pi', 'PI_CODING_AGENT_DIR']] as const)(
+  'maintains only the selected enabled %s profile directory and groups identical native targets', async (providerId, variable) => {
+    const fixture = await rpcOwnerFixture()
+    const registry = new AgentProviderRegistry()
+    const installer = new AgentManagedHookInstaller(join(fixture.root, 'hook-state'))
+    const ensure = vi.spyOn(installer, 'ensure')
+    const hostId = 'target', runtimeId = hostedTestOwner(fixture.client).runtimeId, executorId = 'rotating'
+    const owner = new AgentMuxHostExecutorOwner({ path: join(fixture.root, 'profiles.json'), runtimeId, catalog: () => registry.catalog() })
+    Object.assign(fixture.client, { hostExecutorOwner: owner, hookInstaller: installer })
+    const server = new AgentMuxControlServer({ socketPath: join(fixture.root, 'profiles.sock'),
+      coreClients: () => [{ hostId, client: fixture.client }] })
+    const env = (name: string) => ({ [variable]: join(fixture.root, name) })
+    const path = (name: string) => registry.get(providerId).planManagedHooks!({ env: env(name) })!.mutations[0]!.path
+    const profile = (id: string, name = id) => ({ id, label: id, env: { ...env(name), PRIVATE_TEST: 'private-' + id } })
+    let client: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+    vi.stubEnv(variable, join(fixture.root, 'default'))
+    try {
+      await server.start()
+      const rpc = client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+      const register = async (profiles: (ReturnType<typeof profile> & { disabled?: true })[], expectedRevision?: string) => {
+        const { executor } = await rpc.call('settings.executors.register', { hostId, executorId, input: {
+          config: { label: executorId, providerId, command: process.execPath, args: [], env: env('base'), injectAgentMuxGuide: false,
+            rotation: { strategy: 'priority', fallback: true, profiles } },
+          ...(expectedRevision ? { expectedRevision } : {})
+        } })
+        return { hostId, executorId, runtimeId, configRevision: executor.configRevision }
+      }
+      const active = [profile('a'), profile('b', 'a')]
+      const multi = await register([...active, profile('c'), { ...profile('paused'), disabled: true }])
+      const listed = await rpc.call('settings.providers.hooks-list', { hostId, providerId })
+      const scopes = listed.scopes.filter(scope => scope.executors.some(e => e.executorId === executorId))
+      expect(scopes.map(scope => scope.paths)).toEqual([[path('a')], [path('c')]])
+      expect(scopes[0]!.executors.map(item => item.executorId)).toEqual([executorId])
+      expect(JSON.stringify(listed)).not.toContain('private-a')
+      const inconsistent = structuredClone(scopes)
+      inconsistent[1]!.executors[0]!.configRevision = '0'.repeat(64)
+      expect(() => parseHostSettingsResult('settings.providers.hooks-list', { ...listed, scopes: inconsistent }, { hostId, providerId }))
+        .toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+      await expect(rpc.call('settings.executors.hooks-update', multi)).rejects.toMatchObject({ code: 'HOOK_SCOPE_REQUIRED' })
+      expect(ensure).not.toHaveBeenCalled()
+      const chosen = { hostId, runtimeId, providerId, scopeId: scopes[1]!.scopeId, scopeRevision: scopes[1]!.scopeRevision! }
+      await expect(rpc.call('settings.providers.hooks-update', chosen)).resolves.toMatchObject({ scope: { update: { status: 'updated' } } })
+      await expect(readFile(path('c'), 'utf8')).resolves.toBeTruthy()
+      await expect(readFile(path('a'))).rejects.toMatchObject({ code: 'ENOENT' })
+      const same = await register(active, multi.configRevision)
+      await expect(rpc.call('settings.providers.hooks-update', chosen)).rejects.toMatchObject({ code: 'HOOK_SCOPE_CHANGED' })
+      await expect(rpc.call('settings.executors.hooks-update', same)).resolves.toMatchObject({ update: { status: 'updated' } })
+      await expect(readFile(path('a'), 'utf8')).resolves.toBeTruthy()
+      const single = await register([profile('one')], same.configRevision)
+      await expect(rpc.call('settings.executors.hooks-update', single)).resolves.toMatchObject({ update: { status: 'updated' } })
+      await expect(readFile(path('one'), 'utf8')).resolves.toBeTruthy()
+      const paused = await register([{ ...profile('paused'), disabled: true }], single.configRevision)
+      await expect(rpc.call('settings.executors.hooks-update', paused)).rejects.toMatchObject({ code: 'EXECUTOR_PROFILES_PAUSED' })
+      expect(ensure).toHaveBeenCalledTimes(3)
+      for (const name of ['base', 'paused', 'default']) await expect(readFile(path(name))).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      vi.unstubAllEnvs()
+      await client?.dispose()
+      await server.stop()
+      await fixture.close()
+    }
+  }, 20_000)

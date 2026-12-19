@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -10,7 +10,9 @@ import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore, type AgentMuxLifecycleReservation } from '../src/agent-session-store.js'
 import { defineAgentProvider } from '../src/agent-provider.js'
 import { AgentMuxHostExecutorOwner } from '../src/executor-owner.js'
-import { previewExecutorRotation, executorActivity } from '../src/executor-rotation.js'
+import { previewExecutorRotation, executorActivityReader, executorCreationSessionId } from '../src/executor-rotation.js'
+import { agentLifecycleOperationIdentity } from '../src/agent-session-identity.js'
+import { parseAgentExecutorRotationSummary } from '../src/executor-configuration.js'
 import { parseAgentCreationFact } from '../src/agent-session-codec.js'
 import type { AgentExecutorRotation } from '../src/types.js'
 
@@ -29,15 +31,22 @@ const rotation: AgentExecutorRotation = { strategy: 'round-robin', fallback: tru
   { id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta' }, { id: 'c', label: 'Gamma' }
 ] }
 
+function turnRequest(agentSessionId: string, createOperationId = 'create-' + agentSessionId) {
+  const reservation: AgentMuxLifecycleReservation = {
+    kind: 'create', operationId: agentLifecycleOperationIdentity('create', agentSessionId, createOperationId), agentSessionId,
+    ownerId: 'owner', ownerPid: process.pid, reservationId: 'reserve-' + agentSessionId, expiresAt: Date.now() + 60_000
+  }
+  return { ...scope, reservation, createOperationId, intentDigest: 'a'.repeat(64), rotation }
+}
+
 it.each(['memory', 'file'])('%s serializes concurrent reservations, replays by operation and counts only open assignments', async kind => {
   const path = join(await sandbox(), 'sessions.sqlite')
   const memory = new AgentMuxMemoryAgentSessionStore()
   const open = () => kind === 'memory' ? memory : new AgentMuxFileAgentSessionStore(path)
   const lease = async (sid: string) => {
-    const reservation: AgentMuxLifecycleReservation = { kind: 'create', operationId: 'create-' + sid, agentSessionId: sid,
-      ownerId: 'owner', ownerPid: process.pid, reservationId: 'reserve-' + sid, expiresAt: Date.now() + 60_000 }
-    await open().reserveLifecycle(reservation)
-    return { ...scope, reservation, intentDigest: 'a'.repeat(64), rotation }
+    const request = turnRequest(sid)
+    await open().reserveLifecycle(request.reservation, request)
+    return request
   }
   const requests = await Promise.all(['one', 'two', 'three'].map(lease))
   const result = await Promise.all(requests.map(request => open().assignExecutorTurn(request)))
@@ -54,8 +63,133 @@ it.each(['memory', 'file'])('%s serializes concurrent reservations, replays by o
   await open().releaseLifecycle(b.reservation)
   expect((await preview()).profiles.map(p => p.active)).toEqual([1, 1, 1])
   await expect(open().assignExecutorTurn(b)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  const retry = { ...b.reservation, reservationId: 'retry' }
+  await expect(open().reserveLifecycle(retry, { ...b, intentDigest: 'b'.repeat(64) })).rejects.toMatchObject({ code: 'AGENT_CREATION_OPERATION_CONFLICT' })
+  expect(await open().loadCreationCorrelation(retry.agentSessionId)).toBeNull()
+  await open().reserveLifecycle(retry, b)
+  expect(await open().assignExecutorTurn({ ...b, reservation: retry })).toEqual({ id: 'c', attempted: ['b', 'c'], replayed: true })
+  await open().releaseLifecycle(retry)
   expect(await open().executorActivity({ ...scope, executorId: 'other' })).toEqual({ active: new Map() })
 }, 60_000)
+
+it.each(['memory', 'file'])('%s admits only one of two SIDs racing for the same CID', async kind => {
+  const path = join(await sandbox(), 'sessions.sqlite'), memory = new AgentMuxMemoryAgentSessionStore()
+  const open = () => kind === 'memory' ? memory : new AgentMuxFileAgentSessionStore(path)
+  const requests = [turnRequest('one', 'shared'), turnRequest('two', 'shared')]
+  const results = await Promise.allSettled(requests.map(request => open().reserveLifecycle(request.reservation, request)))
+  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+  expect(results.find(result => result.status === 'rejected')).toMatchObject({ reason: { code: 'AGENT_CREATION_OPERATION_CONFLICT' } })
+  const winner = requests[results.findIndex(result => result.status === 'fulfilled')]!
+  expect(await open().assignExecutorTurn(winner)).toEqual({ id: 'a', attempted: ['a'] })
+  await open().releaseLifecycle(winner.reservation)
+  expect(await open().loadCreationSessionId('shared')).toBe(winner.reservation.agentSessionId)
+  const other = turnRequest('third', 'shared')
+  await expect(open().reserveLifecycle(other.reservation, other)).rejects.toMatchObject({ code: 'AGENT_CREATION_OPERATION_CONFLICT' })
+  expect(await open().loadCreationCorrelation('third')).toBeNull()
+  expect(await open().executorActivity(scope)).toEqual({ active: new Map(), cursor: 'a', last: { id: 'a', attempted: ['a'] } })
+}, 60_000)
+
+it.each(['memory', 'file'])('%s fences interleaved ordinary creation and rotation before either can replace the CID owner', async kind => {
+  const root = await sandbox(), path = join(root, 'sessions.sqlite'), memory = new AgentMuxMemoryAgentSessionStore()
+  const open = () => kind === 'memory' ? memory : new AgentMuxFileAgentSessionStore(path)
+  const plain = (agentSessionId: string, createOperationId: string) => ({
+    ...scope, kind: 'agent' as const, hostId: 'local', workspacePath: root, agentSessionId, createdAt: 1, updatedAt: 1,
+    hookBindingId: 'b'.repeat(43), hookToken: 't'.repeat(43), capabilityHash: 'c'.repeat(43),
+    creation: { createOperationId, initialPrompt: 'unknown' as const, agentMuxContext: 'unknown' as const, intentDigest: 'a'.repeat(64) }
+  })
+  const conflict = { code: 'AGENT_CREATION_OPERATION_CONFLICT' }
+  for (const phase of ['reserve', 'assign']) {
+    const request = turnRequest('rotate-' + phase, phase)
+    expect(await open().loadCreationSessionId(phase)).toBeNull()
+    if (phase === 'assign') await open().reserveLifecycle(request.reservation, request)
+    const original = plain('ordinary-' + phase, phase)
+    await open().compareAndSwap(null, { ...original, run: { runId: 'run-' + phase }, retiredRuns: [] })
+    if (phase === 'assign') {
+      await expect(open().assignExecutorTurn(request)).rejects.toMatchObject(conflict)
+      await open().releaseLifecycle(request.reservation)
+    } else await expect(open().reserveLifecycle(request.reservation, request)).rejects.toMatchObject(conflict)
+    expect(await open().loadCreationSessionId(phase)).toBe(original.agentSessionId)
+    expect(await open().executorActivity(scope)).toEqual({ active: new Map() })
+  }
+  // A caller that reserved without supplying an intent still cannot prepare a plain
+  // creation under a released rotating turn belonging to a different Session.
+  const request = turnRequest('rotating', 'reverse')
+  await open().reserveLifecycle(request.reservation, request)
+  await open().assignExecutorTurn(request)
+  await open().releaseLifecycle(request.reservation)
+  const { reservation } = turnRequest('ordinary', 'reverse')
+  await open().reserveLifecycle(reservation)
+  await expect(open().prepareCreate(reservation, plain('ordinary', 'reverse'))).rejects.toMatchObject(conflict)
+  await open().releaseLifecycle(reservation)
+  expect(await open().loadCreationSessionId('reverse')).toBe('rotating')
+}, 60_000)
+
+async function inventory() {
+  const root = await sandbox(), data = join(root, 'data')
+  await mkdir(data)
+  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', root)
+  vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', root)
+  vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
+  const path = join(data, 'sessions.sqlite'), store = new AgentMuxFileAgentSessionStore(path)
+  const base = { label: 'Test', providerId: scope.providerId, command: process.execPath, args: [], env: {}, injectAgentMuxGuide: false }
+  const owner = new AgentMuxHostExecutorOwner({ runtimeId: 'inventory', path: join(root, 'registry.json'), catalog: () => [],
+    configurations: async () => ({ original: { ...base, rotation }, other: { ...base, rotation }, plain: base }) })
+  const client = new AgentMuxClient({ store, hostExecutorOwner: owner })
+  cleanup.push(() => client.dispose())
+  const list = async () => (await client.listHostExecutors()).executors.map(executor => executor.rotation)
+  return { path, store, data, client, list }
+}
+
+it.each(['pristine', 'legacy', 'truncated'])('observes a %s store without initializing, converting or salvaging it', async kind => {
+  const { path, data, list } = await inventory()
+  const original = kind === 'truncated' ? '{"version":5,"sessions":[' :
+    JSON.stringify({ version: 5, sessions: [], reservations: [], retiredRuns: [], retiredAgentSessions: [] })
+  if (kind !== 'pristine') {
+    await writeFile(path, original)
+    // dispose() releases lifecycle ownership via the writer. Remove the fixture first.
+    cleanup.push(() => rm(path, { force: true }))
+  }
+  const files = await readdir(data)
+  const empty = { ...rotation, nextId: 'a', profiles: rotation.profiles.map(profile => ({ ...profile, active: 0 })) }
+  const expected = kind === 'pristine' ? empty : rotation
+  expect(await list()).toEqual([expected, expected, undefined])
+  expect(await readdir(data)).toEqual(files)
+  if (kind !== 'pristine') expect(await readFile(path, 'utf8')).toBe(original)
+})
+
+it('shares one committed inventory snapshot and omits optional activity during contention', async () => {
+  const { path, store, list, client } = await inventory()
+  const request = turnRequest('sid')
+  await store.reserveLifecycle(request.reservation, request)
+  await store.assignExecutorTurn(request)
+  const writer = new DatabaseSync(path)
+  cleanup.push(async () => writer.close())
+  const close = vi.spyOn(DatabaseSync.prototype, 'close')
+  const transaction = vi.spyOn(DatabaseSync.prototype, 'exec')
+  await client.listHostExecutors({ executorId: 'plain' })
+  expect(close).not.toHaveBeenCalled()
+  writer.exec('BEGIN IMMEDIATE')
+  try {
+    writer.exec('UPDATE executor_turns SET live = 0')
+    const [original, other, plain] = await list()
+    expect(original).toMatchObject({ nextId: 'b', profiles: [{ active: 1 }, { active: 0 }, { active: 0 }] })
+    expect(other).toMatchObject({ nextId: 'a', profiles: [{ active: 0 }, { active: 0 }, { active: 0 }] })
+    expect(plain).toBeUndefined()
+    expect(close).toHaveBeenCalledOnce()
+    expect(transaction.mock.calls.filter(([sql]) => sql === 'BEGIN')).toHaveLength(1)
+  } finally { writer.exec('ROLLBACK') }
+  close.mockClear()
+  writer.exec('BEGIN EXCLUSIVE')
+  try {
+    expect(await list()).toEqual([rotation, rotation, undefined])
+    expect(close).toHaveBeenCalledOnce()
+  } finally { writer.exec('ROLLBACK') }
+  expect((await list())[0]?.nextId).toBe('b')
+  writer.exec("UPDATE executor_turns SET attempted = '[]'")
+  const [damaged, healthy] = await list()
+  expect(parseAgentExecutorRotationSummary(damaged)).toEqual(rotation)
+  expect(parseAgentExecutorRotationSummary(healthy)).toMatchObject({ nextId: 'a', profiles: [{ active: 0 }, { active: 0 }, { active: 0 }] })
+})
 
 async function runtime() {
   const root = await sandbox()
@@ -152,19 +286,47 @@ it('excludes paused profiles, reports every unavailable choice, and never retrie
   expect(start).toHaveBeenCalledTimes(1)
 }, 90_000)
 
+it('rejects a switch to the base command on retry and keeps both the original and independent creations usable', async () => {
+  const { root, client, input, inner, store } = await runtime()
+  const command = join(root, 'repaired-node'), createOperationId = 'retry-profile'
+  const request = { ...input, createOperationId, executorRotation: { ...rotation, fallback: false,
+    profiles: [{ id: 'a', label: 'Alpha', command }, { id: 'b', label: 'Beta' }] } }
+  const start = vi.spyOn(inner.kernel, 'startPrepared')
+  const agentSessionId = 'original-explicit'
+  await expect(client.createAgentWithDelivery({ ...request, agentSessionId })).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' })
+  expect(await client.resolveAgentCreationSessionId(createOperationId)).toBe(agentSessionId)
+  await expect(client.createAgentWithDelivery(request)).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' })
+  await expect(client.createAgentWithDelivery({ ...request, agentSessionId: 'replacement' })).rejects.toMatchObject({
+    code: 'AGENT_CREATION_OPERATION_CONFLICT', controlFailure: { disposition: 'not_applied', confirmedInputBytes: null }
+  })
+  await expect(client.createAgentWithDelivery({ ...input, createOperationId })).rejects.toMatchObject({
+    code: 'AGENT_CREATION_OPERATION_CONFLICT', creationFailure: { disposition: 'not_applied' }
+  })
+  expect(start).not.toHaveBeenCalled()
+  expect(await store.executorActivity(scope)).toEqual({ active: new Map(), cursor: 'a', last: { id: 'a', attempted: ['a'] } })
+  const independent = await client.createAgentWithDelivery({ ...input, createOperationId: 'independent' })
+  expect(independent.creation.executorProfile).toBeUndefined()
+  await symlink(process.execPath, command)
+  const retry = await client.createAgentWithDelivery(request)
+  expect(retry.session.agentSessionId).toBe(agentSessionId)
+  expect(retry.creation.executorProfile).toEqual({ id: 'a', label: 'Alpha', strategy: 'round-robin', attempted: ['a'] })
+  expect(start).toHaveBeenCalledTimes(2)
+  expect((await store.executorActivity(scope)).active).toEqual(new Map([['a', 1]]))
+}, 90_000)
+
 it('keeps the original lookup indexed and its retained receipt constant as unrelated work and retired history grow', async () => {
   const file = join(await sandbox(), 'sessions.sqlite')
   const store = new AgentMuxFileAgentSessionStore(file)
-  const reservation = { kind: 'create' as const, agentSessionId: 'cost-test', operationId: 'cost-operation',
-    reservationId: 'cost-lease', ownerId: 'owner', ownerPid: process.pid, expiresAt: Date.now() + 60_000 }
-  await store.reserveLifecycle(reservation)
-  const request = { ...scope, rotation, reservation, intentDigest: 'b'.repeat(64) }
+  const request = turnRequest('cost-test')
+  const { reservation, createOperationId } = request
+  await store.reserveLifecycle(reservation, request)
   const choice = await store.assignExecutorTurn(request)
   const db = new DatabaseSync(file)
   cleanup.push(async () => db.close())
   const sample = () => {
     const queries = vi.spyOn(db, 'prepare')
-    const value = previewExecutorRotation(rotation, executorActivity(db, scope))
+    const value = previewExecutorRotation(rotation, executorActivityReader(db)(scope))
+    expect(executorCreationSessionId(db, createOperationId)).toBe(reservation.agentSessionId)
     const statements = queries.mock.results.map(r => r.value.expandedSQL as string)
     queries.mockRestore()
     const plans = statements.flatMap(sql => db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(r => String(r.detail)))
@@ -175,13 +337,19 @@ it('keeps the original lookup indexed and its retained receipt constant as unrel
   const before = sample()
   const original = db.prepare('SELECT * FROM executor_turns').get()!
   const add = db.prepare('INSERT INTO executor_turns VALUES (?,?,?,?,?,?,?,?)')
+  const index = db.prepare('INSERT INTO executor_turn_creations VALUES (?,?)')
   db.exec('BEGIN')
   for (let i = 1; i <= 2048; i++) {
     add.run(-i, 'old-' + i, i % 2 ? original.scope! : 'unrelated', 's-' + i, 'a'.repeat(64), 'z', '["z"]', i % 2 ? 0 : 1)
+    index.run('cid-' + i, 'old-' + i)
   }
   db.exec('COMMIT')
   expect(sample()).toEqual(before)
+  // A pre-index database still has its original lifecycle key. Replay adds the CID lookup in place.
+  db.exec('DROP TABLE executor_turn_creations')
+  expect(executorCreationSessionId(db, createOperationId)).toBeUndefined()
   expect(await store.assignExecutorTurn(request)).toEqual({ ...choice, replayed: true })
+  expect(executorCreationSessionId(db, createOperationId)).toBe(reservation.agentSessionId)
   expect(db.prepare('SELECT * FROM executor_turns WHERE operation=?').all(reservation.operationId)).toEqual([original])
   expect((await store.executorActivity(scope)).active).toEqual(new Map([['a', 1]]))
   await store.releaseLifecycle(reservation)
