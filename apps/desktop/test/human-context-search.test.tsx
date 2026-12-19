@@ -22,7 +22,7 @@ const year = new Date().getFullYear() - 1
 const at = new Date(year, 3, 7, 12).getTime()
 const cursor = { at, sequence: 18, revision: 'a'.repeat(64) }
 const hit: Page['items'][number] = {
-  ref: { source: second, sequence: 17 }, at, senderId: 'artist', senderName: '林晓', displayName: 'Design',
+  ref: { source: second, sequence: 17 }, version: 'b'.repeat(64), at, senderId: 'artist', senderName: '林晓', displayName: 'Design',
   kind: 'post', field: 'body', snippet: '📎 海报与海报', start: 3, length: 2, mediaCount: 2
 }
 const other = { ...hit, ref: { source: first, sequence: 16 }, field: 'link' as const, snippet: 'local/海报', start: 6 }
@@ -378,8 +378,8 @@ it('opens an unloaded namesake at the exact version once, then restores the sele
   results().scrollTop = 93
   await act(async () => { row.focus(); row.click() })
   expect(directory.mock.calls.map(([request]) => request.source)).toEqual([undefined, second])
-  expect(history.mock.calls).toEqual([[{ source: second, anchor: 17, order: 'sent', recent: true, bodies: true, rich: 'detailed', limit: 20 }]])
-  expect(item.mock.calls).toEqual([[{ source: second, sequence: 17, rich: 'detailed' }]])
+  expect(history.mock.calls).toEqual([[{ source: second, anchor: 17, expectedVersion: hit.version, order: 'sent', recent: true, bodies: true, rich: 'detailed', limit: 20 }]])
+  expect(item.mock.calls).toEqual([[{ source: second, sequence: 17, expectedVersion: hit.version, rich: 'detailed' }]])
   expect(region().querySelector('.hi-context-reader')?.textContent).toContain('team-b')
   expect(region().querySelector('[data-selected=true] [role=article]')?.textContent).toContain('海报完整正文')
   expect(region().querySelector('[data-selected=true] .hi-resource')).not.toBeNull()
@@ -597,6 +597,18 @@ it('focuses the next page and restores a recycled hit at its measured offset aft
   expect(matches().length).toBeLessThan(40)
   expect(search).toHaveBeenCalledTimes(10)
   expect(history).toHaveBeenCalledTimes(1)
+})
+
+it('retains a saved hit and its original when the sent time exceeds the calendar range', async () => {
+  const at = Number.MAX_SAFE_INTEGER
+  search.mockResolvedValue({ ...result, items: [{ ...hit, at }] })
+  history.mockResolvedValue({ source: second, next: null, events: [{ ...message, at }] })
+  await openSearch()
+  await submit()
+  expect(matches()[0]!.textContent).toContain('Time unknown')
+  await act(async () => matches()[0]!.click())
+  expect(region().querySelector('.hi-context-reader')?.textContent).toContain('Time unknown')
+  expect(region().querySelector('[data-selected=true]')?.textContent).toContain(message.text)
 })
 
 it('never opens a mismatched full message or follows a cancelled lookup into history', async () => {

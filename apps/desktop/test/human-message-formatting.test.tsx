@@ -6,7 +6,6 @@ import * as terminalLinks from '@agentmux/client-ui/terminal-path-link'
 import { feishuMessageParts } from '../../../packages/connectors/src/human/feishu-content'
 import { feishuReplyCard } from '../../../packages/connectors/src/adapters/feishu/reply-card'
 import { api } from '../src/renderer/src/lib/api'
-import { terminalHttpLinkText } from '../src/renderer/src/lib/terminal-http-link'
 import { HumanMessage, messageLabel } from '../src/renderer/src/components/human-context/HumanMessage'
 import { MatchTerm, messageLinks } from '../src/renderer/src/components/human-context/MessageContent'
 import type { Message } from '../src/renderer/src/components/human-context/inboxPages'
@@ -101,7 +100,7 @@ it('preserves fullwidth letters, digits and halfwidth kana in complete message t
 
 it('checks each complete target once across dense punctuation and split credentials', () => {
   const scan = vi.spyOn(terminalLinks, 'terminalUriTokens')
-  const check = vi.fn(terminalHttpLinkText)
+  const check = vi.fn(terminalLinks.terminalHttpLinkText)
   const read = createConversationReader(check, part => part.kind)
   for (const count of [4, 128]) {
     scan.mockClear()
