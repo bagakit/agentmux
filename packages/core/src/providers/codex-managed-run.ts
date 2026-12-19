@@ -185,8 +185,7 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
           // independent and may create the source this exact frontend needs.
           if (!nativeConnection?.isConnected()) {
             nativeConnection?.dispose()
-            nativeConnection = await connectCodexNativeActor(await locateEndpoint(), token, lifetime.signal, 'agentmux_managed_initialization',
-              { retainPendingInitialization: true, onNotification: observeNativeProgress, onUnavailable: () => configuration.unavailable() })
+            nativeConnection = await connectInitialization(await locateEndpoint())
           }
           const connection = nativeConnection
           await joinCodexNativeFrontend({ request: (method, params) => connection.request(method, params, { retainPending: true }) }, target, assertCurrent)
@@ -220,6 +219,20 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
       // cannot feed a polling loop.
       if (params.threadId === nativeSessionId && ['turn/started', 'turn/completed'].includes(method)) void continueInitialFrontend()
     }
+    let optOutNotificationMethods = plan.optOutNotificationMethods
+    const connectInitialization = async (address: string) => {
+      const connect = () => connectCodexNativeActor(address, token, lifetime.signal, 'agentmux_managed_initialization',
+        { retainPendingInitialization: true, onNotification: observeNativeProgress, onUnavailable: () => configuration.unavailable(),
+          ...(optOutNotificationMethods ? { optOutNotificationMethods } : {}) })
+      try { return await connect() } catch (error) {
+        // A launcher can change after discovery. Only a rejected initialize may
+        // retry without the optional filter, before any thread or input request.
+        if (!optOutNotificationMethods || !(error instanceof JSONRPCErrorException) ||
+            ![-32600, -32602].includes(error.code) || !live()) throw error
+        optOutNotificationMethods = undefined
+        return await connect()
+      }
+    }
     const beginInitialization = (): Promise<void> => {
       if (initializationPending) return initializationPending
       if (nativeSessionId) return continueInitialFrontend()
@@ -231,8 +244,7 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
           setInitialization({ lifecycleOperationId, phase: 'preparing', native: { state: plan.resume ? 'unknown' : 'not-created' } })
           const address = await locateEndpoint()
           nativeConnection?.dispose()
-          nativeConnection = await connectCodexNativeActor(address, token, lifetime.signal, 'agentmux_managed_initialization',
-            { retainPendingInitialization: true, onNotification: observeNativeProgress, onUnavailable: () => configuration.unavailable() })
+          nativeConnection = await connectInitialization(address)
           // Read-only preflight may be retried before any native creation request exists.
           initializationStep = 'preflight'
           if (initialization.phase === 'unknown' && initialization.failure?.code === 'AGENT_NATIVE_INITIALIZATION_OBSERVATION_UNCONFIRMED') {

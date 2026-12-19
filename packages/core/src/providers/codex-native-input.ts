@@ -40,6 +40,7 @@ export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManage
   if (!capabilities || !(prepared ? capabilities.resume : capabilities.create)) return { plan, managedLaunchRelease }
   if (!capabilities.steer) managed.steer = false
   if (capabilities.timing) managed.timing = true
+  if (capabilities.optOutNotificationMethods) managed.optOutNotificationMethods = capabilities.optOutNotificationMethods
   const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
     initializationControl: true as const, listenerControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   return { nativeActor, managedLaunchRelease, promptDelivery: 'post-launch', plan: { ...plan, command: process.execPath,

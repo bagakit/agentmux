@@ -2,7 +2,7 @@ import { codexTimingConfig } from './decode-timing.js'
 
 export type CodexManagedThreadConfiguration = { sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; approvalPolicy?: 'on-request' | 'never'; model?: string; cwd?: string }
 export type CodexManagedResume = CodexManagedThreadConfiguration & { threadId: string }
-export type CodexManagedRunPlan = { command: string; serverConfig: string[]; frontendArgs: string[]; steer?: false; timing?: true } &
+export type CodexManagedRunPlan = { command: string; serverConfig: string[]; frontendArgs: string[]; steer?: false; timing?: true; optOutNotificationMethods?: string[] } &
   ({ create: CodexManagedThreadConfiguration; historyMode?: 'legacy'; resume?: never } |
     { resume: CodexManagedResume; create?: never; historyMode?: never })
 
@@ -20,7 +20,7 @@ export function codexManagedThreadParams(plan: CodexManagedRunPlan, cwd: string,
 
 /** The launch contract is narrower than the whole app-server API. Optional
  * operations (images, queue, settings) still have their own live checks. */
-export type CodexLaunchCapabilities = { create: boolean; resume: boolean; steer: boolean; timing?: true }
+export type CodexLaunchCapabilities = { create: boolean; resume: boolean; steer: boolean; timing?: true; optOutNotificationMethods?: string[] }
 
 type Schema = {
   properties?: Record<string, Schema>
@@ -38,6 +38,25 @@ type Schema = {
 const refers = (schema: Schema | undefined, name: string) => schema?.$ref === '#/definitions/' + name
 const permits = (field: Schema | undefined, type: string) =>
   field?.type === type || Array.isArray(field?.type) && field.type.includes(type)
+
+// The retained initialization client consumes settings and turn boundaries only.
+// Suppress only known high-volume data on its own connection, never on the TUI.
+const outputMethods = [
+  'item/started', 'item/completed', 'item/agentMessage/delta', 'item/plan/delta',
+  'item/reasoning/summaryTextDelta', 'item/reasoning/summaryPartAdded', 'item/reasoning/textDelta',
+  'item/commandExecution/outputDelta', 'item/fileChange/outputDelta', 'item/fileChange/patchUpdated',
+  'item/mcpToolCall/progress', 'turn/diff/updated', 'turn/plan/updated', 'thread/tokenUsage/updated'
+]
+
+function declaredOutputMethods(defs: Record<string, Schema>): string[] {
+  const field = defs.InitializeParams?.properties?.capabilities
+  const optOut = defs.InitializeCapabilities?.properties?.optOutNotificationMethods
+  if (!(refers(field, 'InitializeCapabilities') || Array.isArray(field?.anyOf) && field.anyOf.some(item => refers(item, 'InitializeCapabilities'))) ||
+      !permits(optOut, 'array') || optOut?.items?.type !== 'string' || optOut.items.enum ||
+      !Array.isArray(defs.ServerNotification?.oneOf)) return []
+  const declared = new Set(defs.ServerNotification.oneOf.flatMap(item => item?.properties?.method?.enum ?? []))
+  return outputMethods.filter(method => declared.has(method))
+}
 
 /** Read generated v2 request/response declarations, never human help text.
  * New optional fields are harmless. A new mandatory parameter we do not send
@@ -106,5 +125,7 @@ export function codexLaunchCapabilities(document: unknown, plan?: CodexManagedRu
   }
   const create = configured(plan?.create ? plan : { ...base, create: {}, historyMode: 'legacy' }) &&
     accepts(start?.threadSource, 'user') && accepts(start?.historyMode, 'legacy') && accepts(thread.historyMode, 'legacy')
-  return { create, resume, steer, ...(timing ? { timing: true } : {}) }
+  const optOutNotificationMethods = plan ? declaredOutputMethods(defs) : []
+  return { create, resume, steer, ...(timing ? { timing: true } : {}),
+    ...(optOutNotificationMethods.length ? { optOutNotificationMethods } : {}) }
 }
