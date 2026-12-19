@@ -1,7 +1,8 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, expect, it, vi } from 'vitest'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { openDemandStore } from '../src/demand-store.js'
 import { goalTicketFindings, currentGoalGrounding, goalResultScope, goalClosureBasis, goalScopeReview } from '../src/goal-grounding.js'
@@ -190,7 +191,8 @@ it('requires a new independent submission after reopening even for the same crit
   const { root, store, pass, project, id } = await fixture([node('signed'), node('unused')])
   await pass('signed')
   const proposal = observed('Checked the original paragraph')
-  const submit = (operationId: string) => openDemandStore({ root }).update('goal', { grounding: proposal }, { operationId })
+  const submit = (operationId: string, expectedUpdatedAt?: number) =>
+    openDemandStore({ root }).update('goal', { grounding: proposal }, { operationId, expectedUpdatedAt })
   const before = (await submit('original-report')).demand
   const alias = await submit('same-body')
   expect(alias.demand.grounding).toEqual(before.grounding)
@@ -199,7 +201,10 @@ it('requires a new independent submission after reopening even for the same crit
   const revise = (retire: typeof original, expectedRevision: number) => store.revisePlan('goal',
     { operationId: 'retire', alignmentRevision: 1, expectedRevision, explanation, retire }, manager)
   expect(goalScopeReview(await read(), await project())).toEqual({ ...original, nodeIds: new Set(original.nodeIds) })
-  await store.update('goal', { status: 'done' })
+  const stopped = await store.update('goal', { status: 'done' })
+  await expect(store.update('goal', { status: 'in_progress', grounding: proposal },
+    { operationId: 'reopen-with-report', expectedUpdatedAt: stopped.demand.updatedAt })).rejects.toThrow(/Reopen the Goal first/)
+  expect(await read()).toEqual(stopped.demand)
   await store.update('goal', { status: 'in_progress' })
   await expect(revise(original, 1)).rejects.toThrow(/unused Tickets/)
   await store.revisePlan('goal', { operationId: 'append', alignmentRevision: 1, appendNodes: [node('new')] }, manager)
@@ -217,8 +222,12 @@ it('requires a new independent submission after reopening even for the same crit
   expect(goalScopeReview(reopened, await project())).toBeUndefined()
   const next = async () => (await openDemandStore({ root }).readActivePlans({ goalId: 'goal' }))[0]!.nodes.map(ticket => ticket.next)
   expect(await next()).toEqual(['dispatch', 'dispatch'])
-  const fresh = (await submit('new-report')).demand.grounding!
+  await expect(submit('unrecorded-report')).rejects.toThrow(/current Goal version/)
+  await expect(submit('unrecorded-report', before.updatedAt)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  expect(await read()).toEqual(reopened)
+  const fresh = (await submit('new-report', reopened.updatedAt)).demand.grounding!
   expect(fresh.submissionId).not.toBe(original.submissionId)
+  await expect(submit('new-report')).resolves.toMatchObject({ replayed: true })
   await expect(submit('original-report')).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   expect((await openDemandStore({ root }).proposeGrounding('goal', proposal)).demand.grounding).toEqual(fresh)
   expect(await next()).toEqual(['review-scope', 'review-scope'])
@@ -230,6 +239,59 @@ it('requires a new independent submission after reopening even for the same crit
   expect(saved.delegations).toEqual(before.delegations)
   expect(saved.plan!.history.at(-1)?.retiredFor).toEqual({ submissionId: fresh.submissionId, workRound: 1 })
   expect((await project()).nodes.map(ticket => ticket.state)).toEqual(['done', 'cancelled', 'cancelled'])
+})
+
+it('binds a compound rename to the original report while ignoring a renamed project label', async () => {
+  const { root, store } = await fixture([node('unused')])
+  const patch = { title: 'Checked', projectId: 'project', projectName: 'Original label', grounding: observed('First check') }
+  const options = { operationId: 'rename-and-report' }
+  const accepted = await store.update('goal', patch, options)
+  const current = openDemandStore({ root })
+  await expect(current.update('goal', patch, options)).resolves.toMatchObject({ replayed: true, revision: accepted.revision })
+  await expect(current.update('goal', { ...patch, projectName: 'New label' }, options))
+    .resolves.toMatchObject({ replayed: true, revision: accepted.revision })
+  await expect(current.update('goal', { ...patch, grounding: observed('Another check') }, options)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  await expect(current.update('goal', { title: patch.title }, options)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  expect(await current.get('goal')).toEqual(accepted.demand)
+  const { title, ...report } = patch
+  const rename = { operationId: 'rename-only' }
+  const original = await store.update('goal', { title }, rename)
+  await expect(current.update('goal', report, rename)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  await expect(current.update('goal', { title }, rename)).resolves.toMatchObject({ replayed: true, revision: original.revision })
+  await store.update('goal', report, { operationId: 'report-only' })
+  const renamed = await store.update('goal', { projectId: patch.projectId, projectName: 'New label' })
+  await expect(current.update('goal', patch, options)).resolves.toMatchObject({ replayed: true, demand: renamed.demand })
+  await expect(current.update('goal', { ...report, projectName: 'New label' }, { operationId: 'report-only' }))
+    .resolves.toMatchObject({ replayed: true })
+})
+
+it('refuses a rename that would consume an existing report operation without recording a failed rename', async () => {
+  const { store } = await fixture([node('unused')])
+  const patch = { grounding: observed('Checked before renaming') }, options = { operationId: 'original-report' }
+  const original = await store.update('goal', patch, options)
+  await expect(store.update('goal', { title: 'Conflicting rename' }, options)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  await expect(store.update('goal', patch, options)).resolves.toMatchObject({ replayed: true, revision: original.revision })
+  const another = await store.create({ title: 'Another Goal' })
+  await expect(store.update(another.demand.id, { title: 'Rejected change' }, { ...options, expectedRevision: original.revision }))
+    .rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  const before = await store.snapshot()
+  await expect(openDemandStore({ root: store.root }).update('goal', patch, options)).resolves.toMatchObject({ replayed: true })
+  expect(await store.snapshot()).toEqual(before)
+})
+
+it('rebuilds the obsolete scope index without changing the original Goal', async () => {
+  const { root, store } = await fixture([node('unused')])
+  const before = await store.snapshot()
+  const index = new DatabaseSync(join(root, 'active-goals.sqlite'))
+  try {
+    index.exec(`UPDATE active_generation SET snapshot = 'ticket-scope-review:' || substr(snapshot, instr(snapshot, ':') + 1);
+      UPDATE active_goal SET content = json_set(content, '$.nodes[0].next', 'review-scope')`)
+  } finally { index.close() }
+  const reopened = openDemandStore({ root })
+  const read = () => reopened.readActivePlans({ goalId: 'goal' })
+  await expect(read()).rejects.toMatchObject({ code: 'READ_FAILED' })
+  await vi.waitFor(async () => expect((await read())[0]?.nodes[0]?.next).toBe('dispatch'))
+  expect(await reopened.snapshot()).toEqual(before)
 })
 
 it('replays the exact original report without rolling back later evidence, edits or acceptance', async () => {
