@@ -272,10 +272,16 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       gap.code === 'RECOVERY_SQLITE_STALLED' || gap.code === 'RECOVERY_SPACE_UNAVAILABLE')
     if (!legacy && (!manifest.retainedProviderCoverage || unproven)) {
       if (!confirm) { keep(); continue }
-      // Check every original binding, including superseded peers.
       const original = originalBindings(manifest, provider.bindingDigests)
       const newerDatabase = sessionWitness && sessionWitness.createdAt > manifest.createdAt ? sessionWitness.database : undefined
-      const ids = [...groups.keys()]
+      // A Session can commit between the database snapshot and the native
+      // capture. Its absence from that database cannot invalidate an unrelated
+      // gap once a later cut covers its entire group under the same binding.
+      const ids = [...groups.keys()].filter(id => {
+        if (!needed || sources[0]!.latestComplete || needed.sessions.has(id)) return true
+        const digest = provider.bindingDigests?.[id]
+        return typeof digest !== 'string' || !/^[a-f0-9]{64}$/u.test(digest)
+      })
       if (!original || !newerDatabase || (original.database && original.database.target !== newerDatabase.target) ||
           !await confirm(original, newerDatabase, ids)) { keep(); continue }
     }
