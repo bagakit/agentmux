@@ -29,7 +29,7 @@ import type { SpaceMountMemberTarget } from '../../../shared/space-mount'
 import { SCRATCH_WORKSPACE_ID, isScratchTopicId, scratchTopicDirectoryName, scratchTopicIdFromWorkspacePath, scratchWorkspaceFilePath,
   workspaceOwnsSessionPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { sessionResourceContext } from '../lib/session-resource-context'
-import type { memberComposerProject } from '../lib/source-files-discovery'
+import { openMemberComposerFile, type memberComposerProject } from '../lib/source-files-discovery'
 import { api } from '../lib/api'
 import { useComposerAttachments, type ComposerImageRetention } from '../lib/use-composer-attachments'
 import { ComposerFileReferences } from './ComposerFileReferences'
@@ -639,6 +639,8 @@ export function AgentSessionComposer({
   const [fileReferencesOpen, setFileReferencesOpen] = useState(false)
   const onRemoteFiles = useMemo(() => setFileReferencesOpen.bind(null, true), [setFileReferencesOpen])
   const attachmentScope = JSON.stringify([...draftScope, resource.address, workspace?.id, resourceDirectory, ...(source ? [source.target, projectMount] : [])])
+  const currentProject = useRef(source?.project)
+  currentProject.current = source?.project
   useEffect(() => { setFileReferencesOpen(false) }, [attachmentScope, visible])
   const attachments = useComposerAttachments({ scope: attachmentScope, sessionControl: !source && session?.kind === 'agent' ? session.control : undefined, hostId: source ? undefined : session?.hostId,
     ...(source ? { retainImage: source.retainImage ?? originalImageRetentionUnavailable } : {}),
@@ -870,6 +872,12 @@ export function AgentSessionComposer({
         if (!target) { feedback.report(new Error(resource.issue ?? 'The original file Workspace is unconfirmed. Your draft and Agent are kept.')); return }
         const path = reference.reference.startsWith('@') ? reference.reference.slice(1) : reference.reference
         const filePath = reference.kind === 'file' && resourceDirectory && !path.startsWith('/') ? `${resourceDirectory}/${path}` : path
+        const project = source?.project
+        if (project) {
+          void feedback.run(() => openMemberComposerFile(project, filePath,
+            () => feedback.isCurrent() && configValuesEqual(currentProject.current, project)))
+          return
+        }
         const store = useAppStore.getState()
         void store.selectWorkspace(target.id).catch(reportError)
         void store.openFile(filePath, undefined, undefined, target.id).catch(reportError)

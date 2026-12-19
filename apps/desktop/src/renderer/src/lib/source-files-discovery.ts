@@ -1,12 +1,15 @@
 import type { FileDirectoryListing, FileNameListing } from '@agentmux/core/files'
-import { currentCoreSpatialGraph, type AppState } from '../store'
+import { currentCoreSpatialGraph, useAppStore, watchFileNavigation, type AppState } from '../store'
+import { mintObjectId } from '@agentmux/core/object-id'
+import { spaceSessionExecutionRuntime } from '@agentmux/core/space-sessions'
+import { fileExplorerContains } from './file-explorer-scope'
 import { api } from './api'
 import { sourceFilesQuery, sourceFilesMappingMatches } from '../../../shared/source-files'
 import { sourceFilesWorkspaceMatches } from './source-files-workbench'
 import type { SourceFilesInput, SourceFilesInputs } from './source-files-workbench'
 import { isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, originalSourceEntryByKey, originalSourceEntryForSelection, originalSourceWorkspaceId, originalSpaceResource, originalSpaceWorkspace } from './original-space-navigation'
 import { spaceMountKey, type SpaceMountMemberTarget, type SpaceMountRecord } from '../../../shared/space-mount'
-import { acceptsMountedSnapshot } from './space-mount-view'
+import { acceptsMountedSnapshot, mountedSpaceRegions } from './space-mount-view'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import type { SourceFilesResolution } from '../../../shared/source-files'
 
@@ -19,8 +22,9 @@ export function sourceFilesDiscoveryNamespace(workspaceId: string | null, worksp
 }
 const sourceUnavailable = () => new Error('The original Source directory is unconfirmed. Its files, editors and requests are kept; check that Source folder before discovering candidates.')
 
-export function memberComposerProject(state: State, member: SpaceMountMemberTarget, mount?: SpaceMountRecord) {
-  const { reference, regionId, agentSessionId } = member.target
+export function memberComposerProject(state: Pick<State, 'mountedSpaceInputs' | 'mountedSpaceObservations'>,
+  member: SpaceMountMemberTarget, mount?: SpaceMountRecord) {
+  const { reference, regionId, agentSessionId, expectedAdmission, runtimeId } = member.target
   if (!mount || member.hostId !== mount.hostId || reference.runtimeId !== mount.reference.runtimeId ||
       reference.spaceId !== mount.reference.spaceId) return
   const key = spaceMountKey(reference)
@@ -29,18 +33,21 @@ export function memberComposerProject(state: State, member: SpaceMountMemberTarg
     if (!acceptsMountedSnapshot(mount, snapshot)) return
     const region = snapshot.scope.regions.find(item => item.regionId === regionId)
     if (region?.kind !== 'agent' || region.agentSessionId !== agentSessionId ||
+        spaceSessionExecutionRuntime(reference.runtimeId, region.execution) !== runtimeId ||
+        expectedAdmission?.kind === 'creation' && region.creationOperationId !== expectedAdmission.operationId ||
+        expectedAdmission?.kind === 'association' && region.association?.operationId !== expectedAdmission.operationId ||
         !snapshot.scope.tabs.some(tab => tab.tabId === region.tabId && tab.regionIds.includes(regionId) &&
           tab.zoneId === mount.zoneId && tab.workspaceId === mount.workspaceId)) return
   }
   const entry = originalSourceEntryByKey(state, key)
   const saved = entry?.target.hostId === mount.hostId && entry.target.workspaceId === mount.workspaceId &&
     entry.target.zoneId === mount.zoneId ? state.mountedSpaceInputs : undefined
-  const resource = originalSpaceResource({ config: null, mountedSpaceInputs: saved, mountedSpaceObservations: state.mountedSpaceObservations },
+  const resource = originalSpaceResource({ config: null, mountedSpaceInputs: snapshot ? undefined : saved, mountedSpaceObservations: state.mountedSpaceObservations },
     mount, mount.workspaceId, snapshot ? undefined : currentCoreSpatialGraph())
   if (!resource) return
   const workspace: WorkspaceRecord = { ...resource, id: originalSourceWorkspaceId(mount), hostId: mount.hostId,
     kind: resource.kind === 'worktree' ? 'worktree' : 'folder' }
-  return { mount, workspace, resource }
+  return { mount, workspace, resource, member }
 }
 /** Called only for an explicit directory/name observation, never on document input. */
 function hasOriginalSource(state: State, workspaceId: string): boolean {
@@ -141,8 +148,7 @@ export async function listComposerFileNames(workspace: WorkspaceRecord, mount?: 
   return result
 }
 
-async function mountedComposerListing(workspace: WorkspaceRecord, path: string,
-  mount: SpaceMountRecord | null, mode: 'directory' | undefined, signal?: AbortSignal) {
+async function mountedComposerLocator(workspace: WorkspaceRecord, mount: SpaceMountRecord | null, signal?: AbortSignal) {
   if (!mount || mount.hostId !== workspace.hostId ||
       isOriginalSourceWorkspaceProjection(workspace.id) && workspace.id !== originalSourceWorkspaceId(mount)) throw sourceUnavailable()
   const target = { hostId: mount.hostId, reference: mount.reference }
@@ -156,12 +162,64 @@ async function mountedComposerListing(workspace: WorkspaceRecord, path: string,
       resource.zoneId !== mount.zoneId || resource.workspacePath !== workspace.path ||
       isOriginalSourceWorkspaceProjection(workspace.id) && resource.zonePath !== workspace.path) throw sourceUnavailable()
   signal?.throwIfAborted()
+  return { target, locator }
+}
+
+async function mountedComposerListing(workspace: WorkspaceRecord, path: string,
+  mount: SpaceMountRecord | null, mode: 'directory' | undefined, signal?: AbortSignal) {
+  const { target, locator } = await mountedComposerLocator(workspace, mount, signal)
   const listing = await api.sourceFiles.call(target, 'file.list', {
-    ...sourceFilesQuery(locator, path), spaceId: mount.reference.spaceId, ...(mode ? { mode } : {})
+    ...sourceFilesQuery(locator, path), spaceId: target.reference.spaceId, ...(mode ? { mode } : {})
   }, signal)
   if (!listing.carrierCurrent || !listing.result.resource ||
       !sourceFilesMappingMatches(locator, listing.result.resource, path)) throw sourceUnavailable()
   const result = listing.result.result
   if (result.status === 'unknown') throw new Error(result.message)
   return result
+}
+
+export async function openMemberComposerFile(project: NonNullable<ReturnType<typeof memberComposerProject>>,
+  path: string, current: () => boolean): Promise<void> {
+  const { mount, workspace, resource, member } = project
+  if (!path || !fileExplorerContains('', path, workspace.path)) throw sourceUnavailable()
+  const navigation = watchFileNavigation()
+  const active = () => navigation.current() && current()
+  try {
+    const { target, locator } = await mountedComposerLocator(workspace, mount)
+    if (locator.resource.hostId !== resource.hostId) throw sourceUnavailable()
+    const checked = await api.sourceFiles.call(target, 'file.stat', { ...sourceFilesQuery(locator, path), spaceId: mount.reference.spaceId })
+    if (!checked.carrierCurrent || !checked.result.resource || !sourceFilesMappingMatches(locator, checked.result.resource, path) ||
+        checked.result.result.status !== 'observed' || checked.result.result.observation.entry.kind !== 'file') throw sourceUnavailable()
+    const snapshot = await api.spaceMounts.call('snapshot', target)
+    if (!active()) return
+    const store = useAppStore.getState()
+    const verifyProject = (value: typeof snapshot) => {
+      const selected = memberComposerProject({ mountedSpaceInputs: undefined, mountedSpaceObservations: {
+        [spaceMountKey(mount.reference)]: { snapshot: value, reading: false }
+      } }, member, mount)
+      if (selected?.resource.hostId !== resource.hostId || selected.resource.path !== resource.path) throw sourceUnavailable()
+    }
+    verifyProject(snapshot)
+    const matches = (value: typeof snapshot) => mountedSpaceRegions(value).filter(({ region, tab }) =>
+      tab.workspaceId === mount.workspaceId && tab.zoneId === mount.zoneId && region.kind === 'file' &&
+      region.file?.workspaceId === mount.workspaceId && region.file.path === path && tab.regionIds.includes(region.regionId))
+    const found = matches(snapshot)
+    if (found.length > 1) throw new Error('This file is open in multiple original tabs. Select its original tab in the project.')
+    const tabId = found[0]?.tab.tabId ?? mintObjectId()
+    const regionId = found[0]?.region.regionId ?? mintObjectId()
+    if (!found.length) {
+      await api.spaceMounts.call('apply', { ...target, edit: { reference: mount.reference, expectedRevision: snapshot.revision, changes: {
+        tabs: [{ tabId, zoneId: mount.zoneId, workspaceId: mount.workspaceId, name: null, regionIds: [regionId] }],
+        regions: [{ regionId, tabId, kind: 'file', agentSessionId: null, runId: null, execution: null,
+          file: { workspaceId: mount.workspaceId, path, zoneRelativePath: path } }]
+      } } })
+    }
+    const confirmed = found.length ? snapshot : await api.spaceMounts.call('snapshot', target)
+    if (!active()) return
+    if (!found.length) verifyProject(confirmed)
+    if (!matches(confirmed).some(({ region }) => region.tabId === tabId && region.regionId === regionId))
+      throw new Error('The original file tab is unconfirmed. Refresh the original project and check its tabs.')
+    store.observeSpaceMount(mount, { snapshot: confirmed, reading: false })
+    store.openOriginalSpaceLocation({ target: mount, resource, occurrence: { tabId, regionId } })
+  } finally { navigation.release() }
 }
