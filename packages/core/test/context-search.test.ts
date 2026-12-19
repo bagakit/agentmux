@@ -206,14 +206,25 @@ it('counts originals separately from hits and enforces the default and explicit 
   rejectPage({ ...full, items: items.slice(0, 2) }, { ...input, limit: 1 })
 })
 
+it('counts unavailable originals within the checked budget separately from matches and misses', () => {
+  const partial = { ...page, checked: 3, skipped: 1 }
+  expect(result(partial)).toEqual(partial)
+  const unavailable = { ...empty, checked: 100, skipped: 100, next: cursor }
+  expect(result(unavailable)).toEqual(unavailable)
+  for (const skipped of [undefined, null, 0, -1, 1.5, '1', 3, 101]) rejectPage({ ...partial, skipped })
+  rejectPage({ ...empty, skipped: 1 })
+  rejectInput({ ...input, skipped: 1 })
+})
+
 it('allows only the local user to search over Unix RPC and reuses the returned reference for a point read', async () => {
   const { AgentMuxControlServer } = await import('../src/public-rpc-server.js')
   const { connectAgentMuxRpc } = await import('../src/public-rpc-client.js')
   const directory = await mkdtemp(join(tmpdir(), 'amx-search-'))
   const event = { id: 'original', kind: hit.kind, at: hit.at, senderId: hit.senderId, senderName: hit.senderName, text: hit.snippet }
   const original = { ...hit.ref, event }
+  const partial = { ...page, checked: 2, skipped: 1 }
   const call = vi.fn().mockResolvedValueOnce({ ...page, items: [{ ...hit, start: 0 }] })
-    .mockResolvedValueOnce(page).mockResolvedValueOnce(original)
+    .mockResolvedValueOnce(partial).mockResolvedValueOnce(original)
   const credentials = { agentSessionId: 'caller', capability: 'test-caller' }
   const authorizeRetainedAgentCaller = vi.fn(async (capability: string, agentSessionId: string) => {
     expect({ capability, agentSessionId }).toEqual(credentials)
@@ -241,7 +252,7 @@ it('allows only the local user to search over Unix RPC and reuses the returned r
       expect(call).not.toHaveBeenCalled()
       await expect(user.call(method, input)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
       const found = await user.call(method, input)
-      expect(found).toEqual(page)
+      expect(found).toEqual(partial)
       expect(call).toHaveBeenLastCalledWith(method, input, expect.objectContaining({ assertCurrent: expect.any(Function) }))
       await expect(user.call('context.item', found.items[0]!.ref)).resolves.toEqual(original)
       expect(call).toHaveBeenLastCalledWith('context.item', hit.ref, expect.anything())

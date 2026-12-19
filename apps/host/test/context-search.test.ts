@@ -131,6 +131,74 @@ test('highlights literal text in the original UTF-16 slice and searches only the
   expect(sample.channel.resource).not.toHaveBeenCalled()
 })
 
+test('isolates unreadable originals and connector failures while retaining healthy results from both sources', async () => {
+  const { sample, db } = persistent()
+  sample.configure(second)
+  sample.append(first, [
+    message('last',1), message('bad-shape',2), message('bad-text',3,{ text: '海报\ud800' }),
+    message('bad-author',4,{ senderName: 'A\u0085B' }), message('deleted',5,{ deleted: true, text: '' }),
+    message('metadata',6,{ retained: 'metadata', text: '' }), message('miss',7,{ text: '其他消息' })
+  ])
+  sample.share(second,'shared')([
+    message('broken',8), message('unreadable',9,{ kind: 'card', text: '{"callback":"海报"}' }), message('first',10)
+  ])
+  db.exec("UPDATE personal_signals SET data=json_remove(data,'$.senderId') WHERE native='bad-shape'")
+  sample.channel.messageParts.mockImplementation(event => {
+    if (event.id === 'broken') throw new Error('private connector error')
+    return undefined
+  })
+  const input = { sources: 'all', text: '海报' } as const
+  const page = await sample.search(input)
+  expect(page).toMatchObject({ checked: 10, skipped: 5, sourceCount: 2, next: null })
+  expect(page.items.map(item => item.ref)).toEqual([{ source: second, sequence: 10 }, { source: first, sequence: 1 }])
+  expect(JSON.stringify(page)).not.toMatch(/callback|private connector/)
+  sample.channel.messageParts.mockReset()
+  const retried = await sample.search(input)
+  expect(retried.skipped).toBe(4)
+  expect(retried.items.map(item => item.ref.sequence)).toEqual([10,8,1])
+})
+
+test('matches visible authors without a body projection but requires observed media for a media filter', async () => {
+  const sample = fixture()
+  sample.configure(first)
+  const author = { senderName: '李明', senderId: 'author-1', resources: ['private'] }
+  sample.append(first, [
+    message('card',1,{ ...author, kind: 'card', text: '{"callback":"hidden"}' }),
+    message('notice',2,{ ...author, kind: 'other', text: '' }),
+    message('failed',3,{ ...author, kind: 'image', text: 'hidden' })
+  ])
+  sample.channel.messageParts.mockImplementation(event => {
+    if (event.id === 'failed') throw new Error('projection failed')
+    return undefined
+  })
+  const input = { sources: [first], text: '李明', senderId: 'author-1' }
+  const byName = await sample.search(input)
+  expect(byName.items.map(item => [item.ref.sequence,item.field,item.snippet,item.mediaCount]))
+    .toEqual([3,2,1].map(sequence => [sequence,'sender','李明',0]))
+  expect(byName).not.toHaveProperty('skipped')
+  const byId = await sample.search({ sources: [first], text: 'AUTHOR-1', sender: '李' })
+  expect(byId.items.map(item => item.snippet)).toEqual(['author-1','author-1','author-1'])
+  for (const media of ['image','link'] as const) expect((await sample.search({ ...input, media })).items).toEqual([])
+  expect((await sample.search({ ...input, text: 'hidden' })).items).toEqual([])
+})
+
+test('resumes after an entire page of failed projections without rechecking or losing the next original', async () => {
+  const sample = fixture()
+  sample.configure(first)
+  sample.append(first,[message('healthy',1), ...Array.from({ length: 100 }, (_,index) => message(`bad-${index}`,1))])
+  sample.channel.messageParts.mockImplementation(event => {
+    if (event.id !== 'healthy') throw new Error('projection failed')
+    return undefined
+  })
+  const input = { sources: [first], text: '海报' }
+  const skipped = await sample.search(input)
+  expect(skipped).toMatchObject({ checked: 100, skipped: 100, items: [], next: { at: 1, sequence: 2 } })
+  const page = await sample.search({ ...input, cursor: skipped.next! })
+  expect(page).toMatchObject({ checked: 1, items: [{ ref: { sequence: 1 } }], next: null })
+  expect(page).not.toHaveProperty('skipped')
+  expect(sample.channel.messageParts).toHaveBeenCalledTimes(101)
+})
+
 test('continues after 100 misses through equal milliseconds and the inclusive lower bound', async () => {
   const sample = fixture()
   sample.configure(first)
