@@ -5,6 +5,7 @@ import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { defineAgentProvider } from '../../src/agent-provider.js'
 import { DurableAgentMuxMessageQueue } from '../../src/agent-global-message-queue.js'
 import { AgentMuxFileAgentSessionStore } from '../../src/agent-session-store.js'
+import { AgentMuxAgentSessionRegistry } from '../../src/agent-session-registry.js'
 import { startHeadlessAgentMux } from '../../src/headless-runtime.js'
 import { AgentMuxSpatialStateStore } from '../../src/spatial-state.js'
 import { CtxmuxRunAdapter } from '../../src/ctxmux-run-adapter.js'
@@ -29,6 +30,12 @@ async function hold(point, result) {
   await new Promise(() => {})
 }
 const journal = DurableAgentMuxMessageQueue.prototype
+const registry = AgentMuxAgentSessionRegistry.prototype
+const reserve = registry.reserveExisting
+registry.reserveExisting = async function (...args) {
+  if (args[0] === 'resume') await hold('admission', args[3])
+  return reserve.apply(this, args)
+}
 const claim = journal.claimMoteMainInputRoute, save = journal.savePromptInput, gate = journal.authorizeInputDispatch
 journal.claimMoteMainInputRoute = async function (...args) {
   const result = await claim.apply(this, args)
@@ -108,7 +115,7 @@ await client.connect()
 process.stderr.write('Checking original Main\n')
 if (phase) {
   assert(!existsSync(seed))
-  const ended = phase === 'start' || phase === 'route'
+  const ended = phase === 'start' || phase === 'route' || phase === 'admission'
   creating = true
   const session = await client.createAgent({ agentSessionId: 'primary', createOperationId: 'seed-main',
     providerId: provider.id, executorId: provider.id, workspacePath: state, injectAgentMuxGuide: false,

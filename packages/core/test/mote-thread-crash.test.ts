@@ -22,7 +22,7 @@ async function lines(path: string) {
   return value.split('\n').filter(Boolean).map(line => JSON.parse(line))
 }
 
-async function crash(phase: 'route' | 'live-route' | 'saved' | 'gate' | 'effect' | 'start') {
+async function crash(phase: 'route' | 'live-route' | 'admission' | 'saved' | 'gate' | 'effect' | 'start') {
   vi.stubEnv('MOTE_THREAD_CRASH', phase)
   const host = await headlessFixture({ ownerEntry: join(import.meta.dirname, 'fixtures/mote-thread-crash-owner.mjs'),
     ownerNodeArgs: ['--loader', join(import.meta.dirname, 'fixtures/a2a-resumed-inbox/source-loader.mjs')] })
@@ -54,7 +54,7 @@ async function crash(phase: 'route' | 'live-route' | 'saved' | 'gate' | 'effect'
   const inspect = (rpc: typeof first) => rpc.call('space.mote.dialogue.input.inspect', { target, operationId: thread.operationId, thread: true })
   const inputs = () => lines(terminal), starts = () => lines(terminal + '.starts'), effects = () => lines(join(state, 'effects.jsonl'))
   const ready = () => until(() => lines(terminal + '.ready'), rows => rows.length === 1, 'original Main PTY')
-  if (phase !== 'route' && phase !== 'start') await ready()
+  if (phase !== 'route' && phase !== 'admission' && phase !== 'start') await ready()
   let failure: unknown
   const pending = first.call('space.mote.dialogue.input.submit', request).catch(error => { failure = error })
   const [barrier] = await until(async () => {
@@ -181,11 +181,16 @@ it('carries the unclaimed question once on explicit retry after a route crash wi
   expect(await original.inputs()).toEqual([])
 })
 
-it('delivers the original question once when a separate Main recovery wins after a route claim crash', async () => {
-  const original = await crash('route')
+it.each(['route', 'admission'] as const)('delivers the original question once when a separate Main recovery wins after a %s crash', async phase => {
+  const original = await crash(phase)
   const { rpc, key, question, thread, read, effects, inputs } = original
   const route = original.before.route!
-  expect(original.barrier.result).toEqual(route)
+  if (phase === 'route') expect(original.barrier.result).toEqual(route)
+  else {
+    expect(original.barrier.result).toBe(agentLifecycleOperationIdentity('resume', key.agentSessionId, route.recoveryOperationId!))
+    expect(original.reopened.recovery).toMatchObject({ kind: 'pending', reason: 'input-before-start', launchInput: { state: 'prepared' } })
+    expect(original.reopened.retryRecovery).toBe(true)
+  }
   expect(original.reopened).toMatchObject({ route, input: null, record: null })
   expect(await effects()).toEqual([])
   const { operation } = await rpc.call('space.mote.dialogue.recovery.ensure', { target: question.target,
