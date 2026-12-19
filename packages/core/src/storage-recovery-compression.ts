@@ -14,6 +14,7 @@ export type NativeOriginal = { target: string; revision: string }
 type CloneSource = NativeOriginal & { handle: FileHandle; ino: bigint }
 const readOnly = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 const odcSizeDigits = 11
+export const archiveSizeLimit = 8 ** odcSizeDigits
 const octal = (value: number, width = 6) => value.toString(8).padStart(width, '0')
 
 function odcHeader(name: string, bytes: number): Buffer {
@@ -21,11 +22,12 @@ function odcHeader(name: string, bytes: number): Buffer {
   return Buffer.from(`070707${fields}${octal(0, 11)}${octal(name.length + 1)}${octal(bytes, odcSizeDigits)}${name}\0`)
 }
 
-async function* singleFileArchive(file: FileHandle, name: string, bytes: number, stage: string) {
+async function* singleFileArchive(file: FileHandle, name: string, bytes: number, stage: string, cost: CaptureCost) {
   yield odcHeader(name, bytes)
   let remaining = bytes
   for await (const chunk of file.createReadStream({ start: 0, end: bytes - 1, autoClose: false, highWaterMark: 1024 * 1024 })) {
     remaining -= chunk.length
+    cost.archiveReadBytes = (cost.archiveReadBytes ?? 0) + chunk.length
     yield chunk
     await requireRecoverySpace(stage, BigInt(remaining))
   }
@@ -33,7 +35,7 @@ async function* singleFileArchive(file: FileHandle, name: string, bytes: number,
   yield odcHeader('TRAILER!!!', 0)
 }
 
-async function compress(file: FileHandle, stage: DirectoryWriteParent, name: string, bytes: number, signal: AbortSignal): Promise<void> {
+async function compress(file: FileHandle, stage: DirectoryWriteParent, name: string, bytes: number, cost: CaptureCost, signal: AbortSignal): Promise<void> {
   await requireRecoverySpace(stage.realpath, BigInt(bytes))
   signal.throwIfAborted()
   const current = lstatSync(stage.realpath, { bigint: true })
@@ -50,7 +52,7 @@ async function compress(file: FileHandle, stage: DirectoryWriteParent, name: str
     child.once('close', resolve)
   })
   try {
-    await pipeline(singleFileArchive(file, name, bytes, stage.realpath), child.stdin, { signal })
+    await pipeline(singleFileArchive(file, name, bytes, stage.realpath, cost), child.stdin, { signal })
   } catch (error) {
     failure ??= error
     if (!child.killed) child.kill('SIGKILL')
@@ -62,6 +64,14 @@ async function compress(file: FileHandle, stage: DirectoryWriteParent, name: str
 
 function protectedObject(info: BigIntStats): boolean {
   return info.isFile() && info.nlink === 1n && (info.mode & 0o7777n) === 0o600n && Number(info.uid) === process.getuid?.()
+}
+
+export async function isPrivateRecoveryArchive(path: string, bytes: number): Promise<boolean> {
+  const file = await open(path, readOnly)
+  try {
+    const info = await file.stat({ bigint: true })
+    return protectedObject(info) && info.size === BigInt(bytes) && nativeFileAllocation(file)?.kind === 'private'
+  } finally { await file.close() }
 }
 
 async function privateDirectory(path: string, device: bigint): Promise<DirectoryWriteParent> {
@@ -120,8 +130,8 @@ export async function compactRecoveryObject(path: string, stage: string, expecte
     const live = original && await cloneOriginal(original, info, staging, name, signal, resources)
     if (live === 'retry') return 'retry'
     if (!live) {
-      if (!expected.bytes || expected.bytes >= 8 ** odcSizeDigits) return 'skip'
-      await compress(archive, staging, name, expected.bytes, signal)
+      if (!expected.bytes || expected.bytes >= archiveSizeLimit) return 'skip'
+      await compress(archive, staging, name, expected.bytes, cost, signal)
     }
     signal.throwIfAborted()
     const file = resources.use(await openDarwinFileAt(staging, name))

@@ -10,7 +10,7 @@ const digestBytesPerSecond = 1024 * 1024
 const largeDigestBytesPerSecond = 4 * digestBytesPerSecond
 const maximumDigestDelay = 30 * 60_000
 export const digestPacedSources: readonly string[] = [providerSource, sessionSource, 'core.message-intents']
-export type CaptureCost = { elapsedMs: number; hashedBytes: number }
+export type CaptureCost = { elapsedMs: number; hashedBytes: number; archiveReadBytes?: number }
 // A busy SQLite writer may rewind an entire online copy. After repeated
 // restarts, limit background full retries to two per hour per source.
 const stalledDatabaseDelay = 30 * 60_000
@@ -47,6 +47,7 @@ export class BackupScheduler {
   private readonly sourceSchedule = new Map<string, CaptureSchedule>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private maintenanceTimer: ReturnType<typeof setTimeout> | undefined
+  private maintenanceDue = false
   private timerDue = 0
   private ownerRetry: CaptureRetry | undefined
   private running = false
@@ -196,10 +197,13 @@ export class BackupScheduler {
 
   scheduleMaintenance(work: () => void, bytes: number): void {
     if (this.maintenanceTimer) return
-    const delay = Math.min(maximumRetryDelay, Math.max(captureDelay, bytes * 1000 / digestBytesPerSecond))
+    // Leave room before a fresh capture batch. A long digest may still
+    // overlap it. Preserve elapsed waiting time through that capture.
+    const delay = this.maintenanceDue ? 0 : Math.min(maximumRetryDelay, Math.max(captureDelay / 2, bytes * 1000 / digestBytesPerSecond))
     this.maintenanceTimer = setTimeout(() => {
       this.maintenanceTimer = undefined
-      if (!this.running && (!this.timer || this.timerDue > performance.now())) work()
+      this.maintenanceDue = this.running || (!!this.timer && this.timerDue <= performance.now())
+      if (!this.maintenanceDue) work()
     }, delay)
     this.maintenanceTimer.unref()
   }
