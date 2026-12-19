@@ -19,6 +19,12 @@ function creationTime(row: Record<string, unknown>, chat: string) {
   return Number.isSafeInteger(at) ? at : invalid()
 }
 
+function withResources(event: ContextSignal, body: unknown): ContextSignal {
+  if (body === undefined) return event
+  const resources = feishuResources(event.kind, body, event.mentionLabels)
+  return resources.size ? { ...event, resources: [...resources.keys()] } : event
+}
+
 function project(row: Record<string, unknown>, at: number): ContextSignal {
   if (typeof row.msg_type !== 'string' || row.deleted !== undefined && typeof row.deleted !== 'boolean') return invalid()
   // A native system event can have no individual actor. Keep that distinction
@@ -67,19 +73,18 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
   }
   // Structured posts and cards retain native JSON, including links, without reading any linked resources.
   event.text = event.kind === 'text' ? feishuTextBody(content) : content
+  let body: unknown
   if (event.kind !== 'text' && event.kind !== 'other') {
-    let body: unknown
     try { body = JSON.parse(content) }
     catch { throw new AgentMuxError('Invalid structured message content.', 'FEISHU_CONTENT_INVALID') }
-    const resources = feishuResources(event.kind, body)
-    if (resources.size) event.resources = [...resources.keys()]
   }
   // Optional names can exceed the remaining record budget. The original
   // body, IDs, resource references and page must still pass full validation.
   if (mentionLabels?.length) {
-    try { return parseContextSignal({ ...event, mentionLabels }) } catch { /* Retry without display hints only. */ }
+    const labeled = withResources({ ...event, mentionLabels }, body)
+    try { return parseContextSignal(labeled) } catch { /* Retry without display hints only. */ }
   }
-  return parseContextSignal(event)
+  return parseContextSignal(withResources(event, body))
 }
 
 // Both transports read one native page. Keep the raw rows for direct-only
