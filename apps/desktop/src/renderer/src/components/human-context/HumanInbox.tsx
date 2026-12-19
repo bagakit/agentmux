@@ -16,6 +16,7 @@ import { FindConversation, type OpenConversation } from './FindConversation'
 import { useConversationCollection } from './useConversationCollection'
 import { useEarlierPages } from './earlierPages'
 import { createReadingMemory, MessageTimeline } from './MessageTimeline'
+import { SavedChatSearch } from './SavedChatSearch'
 import { preview, readConversation, readSources, shortDate, useInboxPages, type Conversation } from './inboxPages'
 import './HumanInbox.css'
 
@@ -71,6 +72,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const key = selected && sourceKey(selected.source)
   const [manage, settings] = useState<string>()
   const [find, discover] = useState(false)
+  const [across, searchChats] = useState<{ query: string; origin: HTMLElement }>()
   const { receipts, remember, collectPage, pause, refresh } = useConversationCollection()
   const [refreshKey, recheck] = useState(0)
   const [stale, markStale] = useState<Conversation>()
@@ -224,9 +226,9 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
 
   const returnTo = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
-    if (!key) returnTo.current?.focus({ preventScroll: true })
+    returnTo.current?.focus({ preventScroll: true })
     returnTo.current = null
-  }, [key])
+  }, [key, across])
 
   function navigate(event: KeyboardEvent<HTMLElement>) {
     if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
@@ -250,6 +252,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     search('')
     filterBy('')
     settings(action === 'review-text' ? id : undefined)
+    searchChats(undefined)
     discover(false)
     choose(item)
     if (action === 'collect') void collectPage(item)
@@ -262,7 +265,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   // Keep the reader and its unsaved date edit mounted while browsing the directory.
   const finder = find && <FindConversation collecting={source => receipts.get(sourceKey(source))?.state === 'collecting'}
     onBack={() => discover(false)} onOpen={openSource} />
-  const inbox = <div className="human-inbox" data-reading={!!current} hidden={find}>
+  const inbox = <div className="human-inbox" data-reading={!!current || !!across} hidden={find}>
     <aside aria-label="Saved conversations" className="hi-rail" onKeyDown={navigate}>
       <header className="hi-tools hi-titlebar">
         <h2><SemanticIcon name="object.human-context" size={18} aria-hidden="true" />Human Context</h2>
@@ -284,9 +287,12 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       {list.legacy && <small>Older Host · previews by last change</small>}
       <div className="hi-rows">
         {visible.map(row => <ConversationRow key={sourceKey(row.source)} row={row} account={accountLabel(row.source.accountId)}
-          disambiguate={(titleCounts.get(conversationTitle(row)) ?? 0) > 1} selected={key === sourceKey(row.source)}
+          disambiguate={(titleCounts.get(conversationTitle(row)) ?? 0) > 1} selected={!across && key === sourceKey(row.source)}
           collecting={receipts.get(sourceKey(row.source))?.state === 'collecting'}
-          choose={() => { if (key !== sourceKey(row.source)) { settings(undefined); choose(row) } }} />)}
+          choose={() => {
+            searchChats(undefined)
+            if (key !== sourceKey(row.source)) { settings(undefined); choose(row) }
+          }} />)}
         {list.error && <p role="alert">{list.error} <Button onClick={list.retry}>Retry</Button></p>}
         {!list.busy && !list.error && !visible.length && <p>{needle || platform ? <>
           {list.next ? 'No matches in loaded conversations.' : 'No matching saved conversations.'}
@@ -298,6 +304,12 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
             ? <Button onClick={() => { tried.current = scope; scan.start() }}>Search more conversations</Button>
             : <Button onClick={list.more}>Load more conversations</Button>)}
       </div>
+      <button className="hi-link hi-search-all" aria-pressed={!!across} onClick={event => {
+        if (across) searchChats(undefined)
+        else searchChats({ query: filter, origin: event.currentTarget })
+      }}>
+        <SemanticIcon name="action.search" size={14} aria-hidden="true" />Search all saved messages
+      </button>
       <div className="hi-tools hi-rail-actions">
         <Button className="hi-find" onClick={() => discover(true)}>
           <SemanticIcon name="action.search" size={14} aria-hidden="true" />Find a conversation
@@ -308,7 +320,12 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         </Button>}
       </div>
     </aside>
-    {current && key ? <section className="hi-room" aria-label="Conversation" onKeyDown={event => {
+    {across && <SavedChatSearch initial={across.query} conversations={rows} active={active && !find}
+      backLabel={current ? 'Back to chat' : 'Back to conversations'} close={() => {
+        returnTo.current = across.origin
+        searchChats(undefined)
+      }} />}
+    {current && key ? <section className="hi-room" aria-label="Conversation" hidden={!!across} onKeyDown={event => {
       if (manage === key && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) settings(undefined)
     }}>
       <div className="hi-tools hi-room-head">
@@ -388,10 +405,11 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
         <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} liveKey={liveKey} progressKey={status?.progressKey}
+          searchAll={(query, origin) => searchChats({ query, origin })}
           collected={collected} collecting={collecting}
           onImport={canImport ? () => settings(key) : undefined} />
       </div>
-    </section> : <div className="hi-welcome">
+    </section> : <div className="hi-welcome" hidden={!!across}>
       <img src={reader} alt="" draggable={false} />
       <h3>{rows.length ? 'Select a conversation' : 'Read your saved chats here'}</h3>
       <p>{rows.length ? 'Reading saved messages here won’t mark them as read on the platform.'

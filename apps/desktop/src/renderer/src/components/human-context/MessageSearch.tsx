@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { SearchInput } from '@agentmux/client-ui/input'
+import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
 import { readingQuery } from '@agentmux/client-ui/reading-find'
 import { messageLinks } from './MessageContent'
 import { messageLabel } from './HumanMessage'
@@ -77,13 +77,14 @@ export function useMessageSearch(rows: Message[], saved?: { query: string; hooks
     messages: reveal ? rows : results, landing, reveal, open, back, change, earlier }
 }
 
-export function MessageSearchBar({ search, page, scan, threadOpen, filter, backToResults, children }: {
+export function MessageSearchBar({ search, page, scan, threadOpen, filter, backToResults, searchAll, children }: {
   search: ReturnType<typeof useMessageSearch>
   page: HistoryPage
   scan: ReturnType<typeof useEarlierPages>
   threadOpen: boolean
   filter(value: string, only: boolean): void
   backToResults(): void
+  searchAll?: ((query: string, origin: HTMLElement) => void) | undefined
   children: ReactNode
 }) {
   const { input, query, hooks, inResults, filtering, results, reveal } = search
@@ -105,6 +106,11 @@ export function MessageSearchBar({ search, page, scan, threadOpen, filter, backT
             scan.start()
           }
         }} />
+      {searchAll && <NativeSelect className="hi-search-scope" aria-label="Message search scope" value="chat"
+        onChange={event => { scan.stop(); searchAll(query, event.currentTarget) }}>
+        <option value="chat">This chat</option>
+        <option value="all">All saved chats</option>
+      </NativeSelect>}
       {children}
       <button aria-pressed={hooks} aria-label="Hook matches"
         aria-description={hooks ? results.length + ' of ' + search.rows.length + ' checked. Clear Hook filter.' : undefined}

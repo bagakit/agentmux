@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextHistoryFormat, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../lib/api'
+import { sourceKey } from '../../lib/context-source'
 
 export type Conversation = UserContextResultMap['context.sources']['sources'][number]
 type History = UserContextResultMap['context.history']
@@ -11,8 +12,20 @@ export function autoImages(item: Conversation) {
   return item.enabled && item.retention === 'full' && item.canPreviewImages === true
 }
 
+export async function readFullMessage(source: ContextSource, row: Message): Promise<Message> {
+  const full = await api.userContext.call('context.item', { source, sequence: row.sequence, ...(row.rich && { rich: row.rich }) })
+  if (sourceKey(full.source) !== sourceKey(source) || full.sequence !== row.sequence || full.event.id !== row.id) {
+    throw Error('Could not verify this saved version. Refresh the results.')
+  }
+  return { ...row, ...full.event, ...(full.parts && { parts: full.parts }), truncated: false }
+}
+
 export async function readHistory(request: UserContextParamsMap['context.history'], rich?: ContextHistoryFormat): Promise<{ events: Message[]; next: number | null }> {
   const page = await api.userContext.call('context.history', { ...request, ...(rich && { rich }) })
+  if (request.anchor !== undefined && (sourceKey(page.source) !== sourceKey(request.source) ||
+    !page.events.some(event => event.sequence === request.anchor))) {
+    throw Error('Could not verify this saved version. Refresh the results.')
+  }
   if (!rich) return page
   const people = new Map(page.people?.map(person => [person.senderId, person]))
   const events: Message[] = page.events.map(event => ({ ...event, rich,
@@ -69,13 +82,14 @@ export async function readMessages(source: ContextSource, after?: number, before
 
 // Each instance belongs to a single list. Switching conversations remounts its reader.
 // Retrying a page never appends it twice or discards a successfully loaded prefix.
-export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat) => Promise<Page<T, Cursor>>) {
+export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat) => Promise<Page<T, Cursor>>,
+  initial?: Page<T, Cursor>) {
   type Request = CursorOptions & { after?: Cursor; opened?: number }
-  const [request, setRequest] = useState<Request>({})
-  const [page, show] = useState<Page<T, Cursor>>({ items: [], next: null })
+  const [request, setRequest] = useState<Request | undefined>(initial ? undefined : {})
+  const [page, show] = useState<Page<T, Cursor>>(initial ?? { items: [], next: null })
   const [depth, setDepth] = useState(1)
   const [invalidated, invalidate] = useState(false)
-  const [busy, wait] = useState(true)
+  const [busy, wait] = useState(!initial)
   const [error, fail] = useState('')
   // Publish a retry and retire the old error in the same render. Consumers
   // must never treat the last request's failure as the new request's result.
@@ -92,8 +106,9 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
     start({ opened: depth })
   }, [busy, invalidated, depth, start])
   useEffect(() => {
+    if (!request) return
     let current = true
-    async function read() {
+    const read = async () => {
       let result = await load(request.after, request.beforeAt, request.legacy, request.directoryFormat)
       let opened = 1
       const items = [...result.items]
@@ -113,7 +128,7 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
   }, [request, load])
   const refresh = useCallback(() => start({}), [start])
   const recheck = useCallback(() => invalidate(true), [])
-  const background = busy && !!request.opened
+  const background = busy && !!request?.opened
   function more() {
     if (page.next === null || busy && !background) return
     // A click or search owns the current cursor. Retire the background reply

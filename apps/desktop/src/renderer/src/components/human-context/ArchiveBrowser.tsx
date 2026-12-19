@@ -4,12 +4,11 @@ import { SearchInput, TextInput } from '@agentmux/client-ui/input'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextRange, HumanSource } from '@agentmux/core'
-import { api } from '../../lib/api'
 import { isTransientContextError } from '../../lib/context-observation'
 import { HumanMessage } from './HumanMessage'
 import { matchesMessage, senderLabels } from './MessageSearch'
 import { MatchTerm, mediaRevision, MessageContent, MessageMediaScope, messageLinks } from './MessageContent'
-import { readHistory, type Message } from './inboxPages'
+import { readFullMessage, readHistory, type Message } from './inboxPages'
 import { useReadingPosition } from './readingPosition'
 import './ArchiveBrowser.css'
 
@@ -26,7 +25,7 @@ function midnight(date: string, next = false) {
   return value.getTime()
 }
 
-function dates({ from, until }: Filter): ContextRange | undefined {
+export function searchDates({ from, until }: Pick<Filter, 'from' | 'until'>): ContextRange | undefined {
   if (!from && !until) return
   return { from: from ? midnight(from) : 0, to: until ? midnight(until,true) : 8640000000000000 }
 }
@@ -80,7 +79,7 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
   const earlier = !result.pages || !!result.cursor
   const { source } = item
   const { adapterId, accountId, channelId } = source
-  const range = dates(filter)
+  const range = searchDates(filter)
   const invalid = range && !(range.from >= 0 && range.to > range.from)
   // A notification never starts or interrupts a search. Reconcile only its
   // completed prefix, combining changes while a read is already in progress.
@@ -103,7 +102,7 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
       // A partial search owns a sent-order interval. A newer message must
       // not evict the oldest hit or change the user's continuation cursor.
       const range = boundary && newest !== undefined
-        ? { from: boundary.beforeAt, to: newest + 1 } : dates(filter)
+        ? { from: boundary.beforeAt, to: newest + 1 } : searchDates(filter)
       for (let page = 0; page < limit && current; page++) {
         const { events: batch, next } = await readHistory({
           source, recent:true, bodies:true, order:'sent', limit:20, ...prior.cursor, ...(range && {range})
@@ -118,9 +117,9 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
           else {
             // A preview is not negative evidence. Fetch that exact version
             // before advancing, never fetch an attachment or a remote page.
-            const full = await api.userContext.call('context.item',{source,sequence:event.sequence,...(event.rich && {rich:event.rich})})
+            const full = await readFullMessage(source, event)
             if (!current) return
-            rows.push({...event,...full.event,...(full.parts && {parts:full.parts}),truncated:false})
+            rows.push(full)
           }
         }
         const tail = batch.at(-1)

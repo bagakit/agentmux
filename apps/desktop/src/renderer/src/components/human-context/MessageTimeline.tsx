@@ -74,6 +74,7 @@ type TimelineProps = {
   liveKey?: number | undefined
   hidden?: boolean
   refreshKey?: number
+  searchAll?(query: string, origin: HTMLElement): void
 }
 
 export function MessageTimeline(props: TimelineProps) {
@@ -100,22 +101,33 @@ export function MessageTimeline(props: TimelineProps) {
     </div>
     {archive && <ArchiveBrowser snapshot={snapshot} item={props.item} initial={archive} visible={!target}
       close={close} open={row => { origin.current = document.activeElement as HTMLElement; jump(row) }}/>}
-    {target && <div className="hi-reader hi-context-reader" onKeyDown={e=>{
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) { e.stopPropagation();backToArchive() }
-    }}>
-      <div className="hi-search-summary">
-        <button className="hi-link" autoFocus onClick={backToArchive}>
-          <SemanticIcon name="navigation.back" size={14}/>Back to saved results
-        </button>
-        <button className="hi-link" onClick={()=>{ restart(n => n + 1); jump(undefined); close() }}>Latest</button>
-      </div>
-      <Reader key={location} item={props.item} collected={props.collected} anchor={target} liveKey={props.liveKey}/>
-    </div>}
+    {target && <LocatedMessages key={location} item={props.item} collected={props.collected} anchor={target} liveKey={props.liveKey}
+      back={backToArchive} latest={() => { restart(n => n + 1); jump(undefined); close() }} />}
   </MessageMediaSession>
 }
 
-function Reader({ item, collected, onImport, collecting = false, memory, progressKey, liveKey, hidden, refreshKey = 0, anchor, fromLatest, browse, archiveButton }: TimelineProps & {
+type LocatedPage = Awaited<ReturnType<typeof readMessages>>
+
+export function LocatedMessages({ back, latest, heading, ...props }: TimelineProps & {
+  anchor: Message; initial?: LocatedPage; back(): void; latest?(): void; heading?: React.ReactNode
+}) {
+  return <div className="hi-reader hi-context-reader" onKeyDown={event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) { event.stopPropagation(); back() }
+  }}>
+    <div className="hi-search-summary">
+      <button className="hi-link" autoFocus onClick={back}>
+        <SemanticIcon name="navigation.back" size={14}/>Back to saved results
+      </button>
+      {heading}
+      {latest && <button className="hi-link" onClick={latest}>Latest</button>}
+    </div>
+    <Reader {...props} />
+  </div>
+}
+
+function Reader({ item, collected, onImport, collecting = false, memory, progressKey, liveKey, hidden, refreshKey = 0, anchor, initial, fromLatest, browse, archiveButton, searchAll }: TimelineProps & {
   anchor?: Message
+  initial?: LocatedPage
   fromLatest?: boolean
   archiveButton?: React.RefObject<HTMLButtonElement | null>
   browse?(value: ArchiveSearch): void
@@ -128,7 +140,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const load = useCallback((after?: number, beforeAt?: number, legacy?: boolean) =>
     readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory),
     [adapterId, accountId, channelId, anchor, item.canReadRichHistory])
-  const page = useInboxPages(load)
+  const page = useInboxPages(load, initial)
   const { refresh, recheck } = page
   const lastUpdate = useRef(liveKey)
   useEffect(() => {
@@ -256,7 +268,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
       }
     }}>
       <MessageSearchBar search={search} page={page} scan={scan} threadOpen={!!active}
-        filter={filter} backToResults={backToResults}>
+        filter={filter} backToResults={backToResults} searchAll={searchAll}>
         {browse && <button className="hi-open-archive" ref={archiveButton} aria-label="Search saved history"
           title="Search saved history by sender, date, media, files or links" onClick={() => { scan.stop(); browse({query,hooks}) }}>
           <SemanticIcon name="object.history" size={15} aria-hidden="true" /><span>History</span>
@@ -280,7 +292,8 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
           <MatchTerm.Provider value={term}><div ref={stream.entries} style={stream.window.style}>{!folded && stream.window.map((event, index, layout) => {
             const thread = byMessage.get(event.id)
             const prior = messages[index - 1]
-            return <div key={event.sequence} {...layout} data-selected={event.id === (selected ?? landing?.id ?? anchor?.id)} data-message-id={event.id}>
+            const focused = selected ?? landing?.id
+            return <div key={event.sequence} {...layout} data-selected={focused ? event.id === focused : event.sequence === anchor?.sequence} data-message-id={event.id}>
               {dateBreak(event, prior)}
               <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={savedTopic.parent(event)}
                 showInChat={inResults ? button => {
