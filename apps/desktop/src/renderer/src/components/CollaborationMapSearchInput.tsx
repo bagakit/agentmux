@@ -1,7 +1,7 @@
 import { TextInput, type TextInputProps } from '@agentmux/client-ui/input'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { isImeCompositionKeyDown } from '../lib/ime-composition-keyboard-event'
 import { WindowOverlayPortal } from './WindowOverlayHost'
 
@@ -19,17 +19,23 @@ export function CollaborationMapSearchInput({ choices, onLocate, preselect, inpu
   const local = useRef<HTMLInputElement>(null), input = inputRef ?? local
   const listId = useId()
   const [open, setOpen] = useState(false)
-  const [cursor, setCursor] = useState<{ id: string; index: number }>()
+  const [cursor, setCursor] = useState<{ id: string; index: number } | 'removed'>()
   const expanded = Boolean(open && choices && props.value.trim())
   let index = -1
-  if (expanded && choices) {
+  if (expanded && choices && cursor !== 'removed') {
     if (cursor) index = choices[cursor.index]?.id === cursor.id ? cursor.index : choices.findIndex(item => item.id === cursor.id)
     else if (preselect || choices.length === 1) index = 0
   }
   const selected = choices?.[index]
   const enterChoice = selected ?? (choices?.length === 1 && !cursor ? choices[0] : undefined)
   const dismiss = () => { setOpen(false); setCursor(undefined) }
-  useEffect(() => { if (!choices) dismiss() }, [choices])
+  useLayoutEffect(() => {
+    if (!choices) dismiss()
+    else if (expanded && cursor !== 'removed') {
+      if (cursor && !selected) setCursor('removed')
+      else if (!cursor && selected) setCursor({ id: selected.id, index })
+    }
+  }, [choices, expanded, cursor, selected, index])
   const highlight = (index: number) => {
     const option = choices?.[index]
     if (option) { setOpen(true); setCursor({ id: option.id, index }) }
@@ -50,8 +56,9 @@ export function CollaborationMapSearchInput({ choices, onLocate, preselect, inpu
           event.preventDefault()
           const step = event.key === 'ArrowDown' ? 1 : -1
           highlight(index < 0 ? (step > 0 ? 0 : choices.length - 1) : (index + step + choices.length) % choices.length)
-        } else if (enterChoice && event.key === 'Enter' && !event.metaKey && !event.ctrlKey) {
-          event.preventDefault(); locate(enterChoice.id)
+        } else if ((enterChoice || expanded && cursor) && event.key === 'Enter' && !event.metaKey && !event.ctrlKey) {
+          event.preventDefault()
+          if (enterChoice) locate(enterChoice.id)
         } else onKeyDown?.(event)
       }} />
     {expanded && choices ? <MapSearchResults input={input} id={listId} choices={choices} index={index} query={props.value}
