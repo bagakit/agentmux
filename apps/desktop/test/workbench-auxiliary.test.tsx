@@ -723,7 +723,7 @@ it('actual progress control waits for native Launcher ACK before updating the re
   const { ContinuousProgressControl } = await import('../src/renderer/src/components/ContinuousProgressControl')
   const loop: any = { hostId: 'local', agentSessionId: f.session.id, providerId: 'codex', workspacePath: f.root,
     loopId: 'original-loop', intervalMs: 60000, prompt: 'Original continuation', status: 'active', nextCheckAt: 60000, lastTickAt: null, lastDecision: null }
-  vi.spyOn(f.api.continuousProgress, 'list').mockResolvedValue([loop])
+  vi.spyOn(f.api.continuousProgress, 'list').mockResolvedValue({ loops: [loop] })
   vi.spyOn(f.api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
   const effect = vi.spyOn(f.api.continuousProgress, 'update').mockRejectedValue(new Error('Controlled original update reply'))
   const target = { hostId: 'local', agentSessionId: f.session.id, providerId: 'codex', workspacePath: f.root }
@@ -774,13 +774,72 @@ it('delayed Launcher read cannot overwrite or dispatch the original schedule fro
   expect(JSON.parse((await f.saved()).desktopFragments.launcher).state.drafts[key].schedule.pending).toEqual(original)
 })
 
+it.each(['minutes', 'clear prompt', 'source', 'early save'] as const)('merges only the early progress edit into the original Launcher document for %s', async field => {
+  const instance = await coldLauncher()
+  const key = 'progress-update:' + JSON.stringify(Object.values(instance.target))
+  const expectedLoop = { ...instance.target, loopId: 'original-loop', intervalMs: 60_000, prompt: 'Saved settings',
+    status: 'active', nextCheckAt: 60_000, revision: 2 }
+  const source = { enabled: false, id: 'f-original', root: instance.root, readerPath: join(instance.root, 'reader') }
+  const original = { expectedLoop, interval: '33', prompt: field === 'source' ? '' : 'Unsubmitted input', source }
+  await instance.seed({ [key]: { browser: '', note: '', progressDraft: original } })
+  vi.spyOn(instance.api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+  vi.spyOn(instance.api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  const create = vi.spyOn(instance.api.continuousProgress, 'create').mockRejectedValue(new Error('Missing receipt'))
+  const epoch = vi.spyOn(instance.api.sessions, 'readInputEpoch').mockResolvedValue(null)
+  const { ContinuousProgressControl } = await import('../src/renderer/src/components/ContinuousProgressControl')
+  const reading = instance.launcher.initializeLauncherState()
+  await instance.entered
+  const container = await render(h(ContinuousProgressControl, { session: instance.session }))
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'New automation')!.click())
+  await act(async () => container.querySelector<HTMLInputElement>('[aria-label="Automation type"] input[value="progress"]')!.click())
+  const form = container.querySelector<HTMLFormElement>('form[aria-label="Continuous progress setup"]')!
+  expect(form.closest('[hidden]')).toBeNull()
+  const edit = (selector: string, value: string) => act(async () => {
+    const input = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!
+    const prototype = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const submit = () => act(async () => form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+  if (field === 'early save') {
+    await edit('textarea', 'Early edit')
+    await submit()
+  } else if (field === 'minutes') await edit('input[type="number"]', '57')
+  else if (field === 'clear prompt') {
+    await edit('textarea', 'Temporary')
+    await edit('textarea', '')
+  } else {
+    await act(async () => form.querySelector('summary')!.click())
+    await act(async () => form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+    await edit('[aria-label="Feature ID"]', 'f-new')
+  }
+  await act(async () => { instance.release(); await reading })
+  const expected = { ...original, ...(field === 'early save' ? { prompt: 'Early edit' }
+    : field === 'minutes' ? { interval: '57' } : field === 'clear prompt' ? { prompt: '' }
+    : { source: { ...source, enabled: true, id: 'f-new' } }) }
+  expect(form.querySelector('textarea')!.value).toBe(expected.prompt)
+  expect(form.querySelector<HTMLInputElement>('input[type="number"]')!.value).toBe(expected.interval)
+  expect(instance.launcher.useLauncherState.getState().drafts[key]?.progressDraft).toEqual(expected)
+  await instance.launcher.checkpointLauncherState()
+  expect(JSON.parse((await instance.saved()).desktopFragments.launcher).state.drafts[key].progressDraft).toEqual(expected)
+  expect(epoch).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  if (field === 'early save') {
+    expect(form.textContent).toContain('Review the restored settings')
+    await submit()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      target: instance.target, prompt: expected.prompt, intervalMs: Number(expected.interval) * 60_000
+    })))
+  }
+})
+
 it('delayed Launcher read restores progress identity before deciding an early save and requires explicit original retry', async () => {
   const f = await coldLauncher(), key = 'progress-update:' + JSON.stringify(Object.values(f.target))
   const loop: any = { ...f.target, loopId: 'original-loop', intervalMs: 60000, prompt: 'Original loop', status: 'active', nextCheckAt: 60000, lastTickAt: null, lastDecision: null }
   const original = { target: f.target, loopId: loop.loopId, expectedLoop: loop, intervalMs: 120000,
     prompt: 'Original unconfirmed update', operationId: 'original-progress-intent' }
   await f.seed({ [key]: { browser: '', note: '', progressUpdate: original } })
-  vi.spyOn(f.api.continuousProgress, 'list').mockResolvedValue([loop])
+  vi.spyOn(f.api.continuousProgress, 'list').mockResolvedValue({ loops: [loop] })
   vi.spyOn(f.api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
   const effect = vi.spyOn(f.api.continuousProgress, 'update').mockRejectedValue(new Error('Controlled original reply'))
   const { ContinuousProgressControl } = await import('../src/renderer/src/components/ContinuousProgressControl')
