@@ -1,7 +1,6 @@
 .agent-surface:has(> [data-conversation-derive]) { isolation: isolate; }
 .material-derive .session-takeover__content { width: min(610px, 100%); container-type: inline-size; }
 .material-derive .session-takeover__content:has(.material-previous) { width: min(930px, 100%); }
-.derive-lines { align-self: center; flex: 0 1 165px; min-width: 0; max-width: 32%; color: var(--green); margin-inline-start: auto; }
 .material-layout, .material-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); color: var(--text); font-size: var(--fs-body); overflow-wrap: anywhere; }
 .material-layout { align-items: start; }
 .material-layout :is(h3, ol) { font-size: inherit; margin: 0; padding: 0; }
@@ -23,7 +22,8 @@
 .material-layout li summary { list-style: none; }
 .material-layout li summary small { margin-inline-start: var(--sp-2); }
 .material-layout li summary span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-2); margin-block-start: var(--sp-1); font-size: var(--fs-meta); }
-.material-layout li details[open] summary span { display: none; }
+.material-layout li summary span[role=alert] { color: var(--amber); white-space: normal; }
+.material-layout li details[open] summary span:not([role=alert]) { display: none; }
 .material-layout .material-order button { color: var(--text-2); font-size: var(--fs-body); width: 25px; height: 26px; }
 .material-order button:last-child { margin-inline-start: var(--sp-2); }
 .material-instruction { display: grid; gap: var(--sp-2); font-weight: 550; }
@@ -56,9 +56,6 @@
 .session-takeover:is(.query-compose, .material-derive, .focus-replies) .session-takeover__heading h2 { font-size: clamp(22px, 4cqi, 28px); line-height: 1.24; letter-spacing: -.035em; }
 .session-takeover:is(.query-compose, .material-derive, .focus-replies) .session-takeover__heading p { margin-top: var(--sp-2); }
 .session-takeover.focus-replies .session-takeover__content { container-type: inline-size; }
-@container (max-width: 490px) {
-  .session-takeover .derive-lines { display: none; }
-}
 .focus-digest .citation-missing small, .material-layout .citation-missing small { color: var(--amber); }
 .query-review { display: block; margin-inline-start: auto; margin-top: var(--sp-1); border: 0; background: transparent; color: var(--green); padding: var(--sp-1); font: inherit; cursor: pointer; }
 .query-review:hover { text-decoration: underline; }

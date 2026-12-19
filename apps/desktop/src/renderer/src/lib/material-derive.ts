@@ -1,10 +1,11 @@
 import { mintObjectId } from '@agentmux/core/object-id'
-import { AGENT_MATERIAL_PRESETS, evaluateAgentDeriveInputs, prepareAgentDeriveInputs,
+import { agentRelationKey, AGENT_MATERIAL_PRESETS, prepareAgentDeriveInputs,
   type AgentDerivedAction, type AgentDeriveInput } from '@agentmux/core/agent-derived-actions'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { parseFocusTaskReference } from '@agentmux/core/focus-control'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
-import { deriveRuntimeId, matchesDeriveRuntime } from './derive-source-identity'
+import { confirmDeriveInputs, deriveRuntimeId, matchesDeriveRuntime } from './derive-source-identity'
+import { reviewMaterialAction } from './material-review'
 import { handoffAgentTask } from './agent-task-handoff'
 import { type ExistingAgentTarget, selectedAgentSession } from './session-presentation'
 import { type Answer, originalAccess, readMaterialReplies } from './focus-replies'
@@ -14,6 +15,17 @@ import type { QuerySummary, StoredInput } from './focus-query-rounds'
 import { useAppStore } from '../store'
 
 export type MaterialInput = AgentDeriveInput & { origin: StoredInput; text?: string }
+/** Same author order in the reviewed inputs and the outbound packet, independent of display names. */
+export function materialAuthorNumbers(inputs: readonly StoredInput[]): number[] {
+  const authors = new Map<string, number>()
+  return inputs.map(({ agent }) => {
+    const key = agentRelationKey({ hostId: agent.hostId, agentSessionId: agent.sid! }, agent.source?.runtimeId ?? agent.runtimeId)
+    const number = authors.get(key) ?? authors.size + 1
+    authors.set(key, number)
+    return number
+  })
+}
+
 function inputSource(agent: SelectedFocusAgent) {
   const runtimeId = agent.source?.runtimeId ?? agent.runtimeId ?? deriveRuntimeId(useAppStore.getState(), agent.hostId)
   return { hostId: agent.hostId, agentSessionId: agent.sid!, ...(runtimeId ? { runtimeId } : {}) }
@@ -73,19 +85,10 @@ export async function sendMaterials(items: readonly MaterialInput[], sources: re
   const state = useAppStore.getState()
   if (recipientRuntime && recipientRuntime !== deriveRuntimeId(state, target.hostId))
     throw new Error('The selected Agent changed. Choose it again.')
-  for (const item of prepared.items) {
-    if (item.origin.agent.source) continue
-    const runtimeId = deriveRuntimeId(state, item.source.hostId)
-    if (item.source.runtimeId && runtimeId !== item.source.runtimeId) throw new Error('The original Host changed. Check your inputs.')
-    if (runtimeId && !item.source.runtimeId) item.source.runtimeId = runtimeId
-  }
-  const confirmed = prepareAgentDeriveInputs(prepared.items)
-  if (confirmed.itemCount !== prepared.itemCount || confirmed.sourceCount !== prepared.sourceCount)
-    throw new Error('Some inputs now identify the same source. Review your selection before sending.')
-  const current = materialActions(state.config?.agentDerivedActions?.actions).find(a => a.id === action.id)
-  if (!current || conversationRevision(current) !== conversationRevision(action)) throw new Error('Action changed. Review its conditions again.')
-  const eligibility = evaluateAgentDeriveInputs(current, prepared.items)
-  if (!eligibility.eligible || !instruction.trim()) throw new Error(eligibility.reason ?? 'Enter instructions.')
+  const confirmed = confirmDeriveInputs(state, prepared, item => !!item.origin.agent.source)
+  const live = materialActions(state.config?.agentDerivedActions?.actions).find(a => a.id === action.id)
+  const current = reviewMaterialAction(action, live, confirmed.items)
+  if (current.issue || !instruction.trim()) throw new Error(current.issue ?? 'Enter instructions.')
   const agent = agentFor(target)
   const inputs: StoredInput[] = confirmed.items.map(({ origin }) => ({ ...origin, agent: snapshotFocusAgent(origin.agent) }))
   const references = inputs.flatMap(input => {
@@ -96,7 +99,8 @@ export async function sendMaterials(items: readonly MaterialInput[], sources: re
     return [{ hostId: agent.hostId, contextId: agent.contextId }]
   })
   const citations = !!current.inputConditions?.citations
-  const replies = prepared.items.map(({ origin, text }, i) => ({ number: i + 1, author: origin.agent.name,
+  const authors = materialAuthorNumbers(inputs)
+  const replies = confirmed.items.map(({ origin, text }, i) => ({ number: i + 1, authorNumber: authors[i], author: origin.agent.name,
     ...(origin.kind === 'reference' ? { reference: { hostId: origin.agent.hostId, contextId: origin.agent.contextId } } : { text }) }))
   const material = JSON.stringify({ question, replies })
   const prompt = renderAmuxProtocol('focus-task', references.length ? 'referenced-material' : 'reply-material', {
@@ -105,11 +109,10 @@ export async function sendMaterials(items: readonly MaterialInput[], sources: re
     scope: { kind: 'selection' }, selection: { kind: 'members', references }
   }) } : { prompt }
   const delivery = handoffAgentTask(target, task, issue => state.reportError(new Error(issue.detail + ' ' + issue.reason)),
-    confirmed.sources, current.allowedExecutorIds)
+    confirmed.sources, current.allowedExecutorIds, 'focus')
   if (delivery.state !== 'queued') throw new Error(delivery.detail ?? 'Check the target conversation before retrying.')
-  const operationId = delivery.delivery?.operationId
-  const runId = operationId && useAppStore.getState().agentSteerQueues[target.presentationSessionId]
-    ?.find(row => row.operationId === operationId)?.directInputBinding?.expectedRun.runId
+  const { operationId, runId } = delivery.delivery ?? {}
   return { id: operationId ?? mintObjectId(), actionId: action.id, label: action.label, createdAt: Date.now(), citations, inputs,
-    recipient: { agent, receipt: runId ? 'Queued' : 'Check conversation', ...(runId && operationId ? { input: { operationId, runId } } : {}) } }
+    recipient: { agent, receipt: operationId ? 'Queued' : 'Check conversation',
+      ...(operationId ? { input: { operationId, ...(runId ? { runId } : {}) } } : {}) } }
 }

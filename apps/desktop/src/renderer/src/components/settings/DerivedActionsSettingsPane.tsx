@@ -71,6 +71,10 @@ function activeOptions(action: Draft): Draft {
   if (!configurableSources) {
     if (next.sourceCount !== 'single') delete next.sourceCount
     delete next.inputConditions
+  } else if (next.inputConditions && next.inputConditions.scope !== 'excerpts') {
+    const { citations: _, ...conditions } = next.inputConditions
+    if (conditions.scope === 'references' && Object.keys(conditions).length === 1) delete next.inputConditions
+    else next.inputConditions = conditions
   }
   return next
 }
@@ -260,7 +264,6 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   function update(id: string, patch: Partial<Draft>) {
     resource.setValue(current => {
       const next = { ...current[id]!, ...patch }
-      if (patch.inputConditions?.scope === 'references' && Object.keys(patch.inputConditions).length === 1) delete next.inputConditions
       if (!next.executorId) delete next.executorId
       if (next.allowedExecutorIds === undefined) delete next.allowedExecutorIds
       if (!next.executorId || !next.skipDerivePage) delete next.skipDerivePage
@@ -416,7 +419,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
               {custom.base === base.value ? <SelectedIcon size={13} className="derived-actions__base-check" /> : null}
             </label>
           })}</div></fieldset>
-          {definition.configurableSources ? <DerivedActionInputs action={custom} update={patch => update(custom.id, patch)} /> : null}
+          {definition.configurableSources ? <DerivedActionInputs action={custom}
+            conditions={resource.value[custom.id]?.inputConditions} update={patch => update(custom.id, patch)} /> : null}
           <label className="prompt-editor__instruction"><span>Instruction</span>
             <ComposerTextarea variant="compact" syntax="markdown" value={custom.instruction} aria-describedby={`${describedBy}-instruction`} placeholder="Review the changes and list concrete bugs. Do not edit files."
               onValueChange={value => update(custom.id, { instruction: value })} />

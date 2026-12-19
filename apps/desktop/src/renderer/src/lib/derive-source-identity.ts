@@ -1,4 +1,4 @@
-import { agentRelationKey, type AgentDeriveSource } from '@agentmux/core/agent-derived-actions'
+import { agentRelationKey, prepareAgentDeriveInputs, type AgentDeriveInput, type AgentDeriveSource } from '@agentmux/core/agent-derived-actions'
 import type { AppState } from '../store'
 import { focusAgentSourceRoutes } from './focus-agent-directory-sources'
 
@@ -39,4 +39,19 @@ export function deriveSourceMatcher(sources: readonly AgentDeriveSource[], runti
 
 export function isDeriveSource(state: AppState, sources: readonly AgentDeriveSource[], target: { hostId: string; sessionId: string }) {
   return sources.length > 0 && deriveSourceMatcher(sources, deriveRuntimeRoutes(state))(target.hostId, target.sessionId)
+}
+
+/** Resolve late Host observations on the reviewed inputs. Mounted inputs keep their own scoped identity. */
+export function confirmDeriveInputs<T extends AgentDeriveInput>(state: AppState,
+  prepared: ReturnType<typeof prepareAgentDeriveInputs<T>>, mounted: (item: T) => boolean) {
+  const confirmed = prepareAgentDeriveInputs(prepared.items.map(item => {
+    if (mounted(item)) return item
+    const source = item.source
+    const runtimeId = deriveRuntimeId(state, source.hostId)
+    if (source.runtimeId && runtimeId !== source.runtimeId) throw new Error('The original Host changed. Check your inputs.')
+    return !source.runtimeId && runtimeId ? { ...item, source: { ...source, runtimeId } } : item
+  }))
+  if (confirmed.itemCount !== prepared.itemCount || confirmed.sourceCount !== prepared.sourceCount)
+    throw new Error('Some inputs now identify the same source. Review your selection before sending.')
+  return confirmed
 }

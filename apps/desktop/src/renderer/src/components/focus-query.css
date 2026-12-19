@@ -5,14 +5,14 @@
 .query-recipients:is(:hover, :focus-visible) > span:last-child { color: var(--green); }
 .query-recipients__names { min-width: 0; display: flex; flex: 1; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }
 .query-recipients__names span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: var(--sp-1) var(--sp-3); background: var(--surface-2); color: var(--text); border-radius: var(--radius); font-size: var(--fs-meta); line-height: 1.65; }
-.query-recipients__names i { display: inline-block; width: 6px; height: 6px; background: var(--green); border-radius: 50%; margin-inline-end: var(--sp-2); vertical-align: middle; }
-.query-recipients__names span:nth-child(even) i { background: var(--text-2); }
+.query-recipients__names i { display: inline-block; width: 6px; height: 6px; background: var(--text-3); border-radius: 50%; margin-inline-end: var(--sp-2); vertical-align: middle; }
+.query-recipients__names [data-qualified] { white-space: normal; overflow-wrap: anywhere; }
 .query-paper { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-1); overflow: hidden; box-shadow: var(--elev-1); }
 .query-paper:not([data-sent]):focus-within { border-color: color-mix(in srgb, var(--green) 60%, var(--line)); }
 .query-paper textarea, .query-paper textarea:is(:hover, :focus) { display: block; width: 100%; resize: vertical; padding: var(--sp-5); outline: none; background: transparent; border: 0; border-radius: 0; box-shadow: none; color: var(--text); font: inherit; line-height: 1.7; }
 .query-paper textarea { height: clamp(125px, 18vh, 202px); min-height: 100px; }
 .query-paper[data-sent] textarea { height: 90px; min-height: 64px; color: var(--text-2); }
-.query-paper .derive-recipient__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; padding: var(--sp-3); gap: var(--sp-3); }
+.query-paper .derive-recipient__actions { margin-block-start: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; padding: var(--sp-3); gap: var(--sp-3); }
 .query-paper .derive-recipient__actions small { margin-inline: var(--sp-2) auto; color: var(--text-3); font-size: var(--fs-meta); }
 .query-paper[data-sent] .derive-recipient__actions button:last-child { order: -1; margin-inline-end: auto; }
 @container query (max-width: 380px) {

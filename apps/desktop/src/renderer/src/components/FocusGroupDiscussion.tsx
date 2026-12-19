@@ -1,10 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { agentRelationKey } from '@agentmux/core/agent-derived-actions'
-import { deriveRuntimeId } from '../lib/derive-source-identity'
+import { discussionInputs, type DiscussionMember } from '../lib/focus-discussion-inputs'
+import { selectFocusAgent } from '../lib/focus-selection'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { focusTaskTopics, type FocusTaskTopics } from '../lib/focus-task-topics'
 import { uniqueSessionPresentation } from '../lib/session-presentation'
-import { parseFocusTaskReference, type AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
+import { parseFocusTaskReference } from '@agentmux/core/focus-control'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusScanLane } from '../lib/focus-collection-lanes'
@@ -22,7 +22,7 @@ import { focusGroupTaskReference } from '../lib/focus-group-reference'
 export function FocusGroupDiscussion({ active, container, origin, ...input }: {
   active: boolean; container: HTMLElement | null; origin?: FocusDiscussionOrigin
 } & ({ lane: FocusScanLane; contexts: readonly FocusContext[]; selection?: Pick<ReadonlySet<string>, 'size' | 'has'> }
-  | { references: readonly AgentMuxFocusContextReference[] })) {
+  | { references: readonly DiscussionMember[] })) {
   const lane = 'lane' in input ? input.lane : undefined
   const laneMembers = lane?.contextRefs
   const [review, setReview] = useState<{ id: string; edit: boolean } | null>(null)
@@ -40,19 +40,19 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
     topics: FocusTaskTopics | undefined; collection?: boolean
     project: (NonNullable<typeof workspaces>)[number] | undefined;
     members: FocusScanLane['contextRefs']; sourceCount: number; reference: ReturnType<typeof focusGroupTaskReference> | Error;
-    actions: typeof customActions
+    actions: typeof customActions; witnessed: readonly DiscussionMember[]
   } | null>(null)
   const projects = available ? (workspaces ?? []).filter(project => project.id !== SCRATCH_WORKSPACE_ID && !project.closeout) : []
   if (active && (!original.current?.active || original.current.laneId !== lane?.id || original.current.hostId !== lane?.hostId)) {
     if ('references' in input) {
-      const task = { scope: { kind: 'selection' as const }, selection: { kind: 'members' as const, references: input.references } }
+      const task = { scope: { kind: 'selection' as const }, selection: { kind: 'members' as const, references: input.references.map(({ hostId, contextId }) => ({ hostId, contextId })) } }
       const { sessions } = useAppStore.getState()
       const members = input.references.flatMap(reference => {
         const session = uniqueSessionPresentation(sessions, reference.contextId)
         return session?.kind === 'agent' && session.hostId === reference.hostId && session.control.hostId === reference.hostId ? [session] : []
       })
       original.current = { active, name: 'Selected Agents', restricted: true, scopeKey: JSON.stringify(task), members: [],
-        sourceCount: input.references.length, reference: readReference(() => parseFocusTaskReference(task)), actions: customActions,
+        witnessed: input.references, sourceCount: input.references.length, reference: readReference(() => parseFocusTaskReference(task)), actions: customActions,
         topics: members.length === input.references.length ? focusTaskTopics(useAppStore.getState(), members) : undefined,
         project: members.length === input.references.length ? sharedTaskProject(projects, members) : undefined }
     } else {
@@ -61,9 +61,10 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
       const scoped = contextRefs === lane.contextRefs ? lane : { ...lane, contextRefs }
       const resources = [...workspaces ?? [], ...contexts.flatMap(context => context.workspace ? [context.workspace] : [])]
       const keys = new Set(contextRefs.map(ref => focusContextIdentityKey(ref.hostId, ref.id)))
-      const members = lane.collection && !lane.collection.confirmed ? contexts.filter(context => keys.has(focusContextIdentityKey(context.hostId, context.id))) : []
+      const displayed = contexts.filter(context => keys.has(focusContextIdentityKey(context.hostId, context.id)))
+      const members = lane.collection && !lane.collection.confirmed ? displayed : []
       original.current = { active, name: lane.name, restricted: Boolean(selection?.size), laneId: lane.id, hostId: lane.hostId,
-        scopeKey: focusGroupTaskScopeKey(scoped, resources), members: contextRefs, sourceCount: contextRefs.length,
+        scopeKey: focusGroupTaskScopeKey(scoped, resources), members: contextRefs, witnessed: displayed.map(selectFocusAgent), sourceCount: contextRefs.length,
         reference: readReference(() => focusGroupTaskReference(scoped, resources)), actions: customActions,
         topics: focusTaskTopics(useAppStore.getState(), members, scoped), collection: !!lane.collection?.confirmed,
         project: lane.collection ? (members.length === keys.size ? sharedTaskProject(projects, members) : undefined)
@@ -80,28 +81,13 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
   }, [available, source, laneMembers])
   const originals = useMemo(() => {
     const reference = source?.reference
-    if (!reference || reference instanceof Error || reference.selection.kind !== 'members') return undefined
-    const state = useAppStore.getState()
-    const { sessions, agentNames } = state
-    let confirmed = true
-    const sources = reference.selection.references.map(({ hostId, contextId }) => {
-      const member = uniqueSessionPresentation(sessions, contextId)
-      if (member?.kind === 'agent' && member.hostId === hostId && member.control.hostId === hostId)
-        return { hostId, agentSessionId: member.control.agentSessionId, runtimeId: deriveRuntimeId(state, hostId) }
-      confirmed = false
-      return { hostId, agentSessionId: contextId }
-    })
-    const only = reference.selection.references.length === 1 ? reference.selection.references[0] : undefined
-    const member = only && uniqueSessionPresentation(sessions, only.contextId)
-    const single = member?.kind === 'agent' && member.hostId === only?.hostId && member.control.hostId === only.hostId
-      ? { session: member, name: agentNames[member.id] ?? member.label } : undefined
-    const owners = new Set(sources.map(item => agentRelationKey(item, item.runtimeId)))
-    return { sources, single, distinct: confirmed && owners.size === sources.length }
+    if (source && reference && !(reference instanceof Error))
+      return discussionInputs(useAppStore.getState(), reference, source.witnessed)
   }, [source])
   if (!source) return null
   if (!active) source.active = false
   const { scopeKey, project: exactProject } = source
-  const { sourceCount } = source
+  const sourceCount = originals?.count ?? source.sourceCount
   const single = origin && originals?.single && { ...originals.single, origin }
   const { topics } = source
   const topic = topics?.topics.length === 1 ? topics.topics[0] : undefined
@@ -138,7 +124,7 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
   }
   const packet = (prompt: string) => {
     if (source.reference instanceof Error) throw source.reference
-    return { prompt, focusTask: source.reference }
+    return { prompt, focusTask: originals?.packet(useAppStore.getState()) ?? source.reference }
   }
   const close = () => setReview(null)
   return <>
@@ -149,7 +135,7 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
       open(id, edit = false) { setReview({ id, edit }); origin?.dismiss() },
       present: page => origin ? <FocusWorkspaceStage trigger={origin.trigger} onNavigateAway={close}>{page}</FocusWorkspaceStage> : page }} sourceCount={sourceCount} sourceChanged={sourceChanged}
     existingAgentSources={originals?.sources}
-    actions={!available || sourceChanged && !reviewing ? [] : deriveTaskActions((source.actions ?? []).filter(action => !action.inputConditions || originals?.distinct), sourceCount, packet, Boolean(single))}
+    actions={!available || sourceChanged && !reviewing ? [] : deriveTaskActions(source.actions ?? [], sourceCount, packet, Boolean(single))}
     newAgent={{ key: selectedKey || JSON.stringify(['unselected-project', scopeKey]), label: '新 Agent', ready: hasDestination,
       details: <div className="focus-group-discussion__project">{destination()}
         <small>{topics && !topic ? 'Prepare creates a Topic here and opens its Launcher.' : 'The task opens in the original Launcher.'} Choose an Executor there to start.</small></div>,

@@ -1,4 +1,4 @@
-import { selectFocusAgent, type SelectedFocusAgent } from '../lib/focus-selection'
+import { selectFocusAgent, snapshotFocusAgent, type SelectedFocusAgent } from '../lib/focus-selection'
 import { FocusReplyHistory } from './FocusReplyPage'
 import { FocusSelectionTools } from './FocusSelectionTools'
 import type { WorkfaceClickTiming } from '../lib/renderer-event-clock'
@@ -315,8 +315,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       if (!hasOriginalPosition) { aliases.select(); return }
     }
     if (click && onSelectCard) onSelectCard(id, click)
-    else if (onSelectContext) onSelectContext(id, reference)
-    else storedFocusExecutionSession(id, reference, { placeRunning: !directoryIssue })
+    else if (onSelectContext) return onSelectContext(id, reference)
+    else return storedFocusExecutionSession(id, reference, { placeRunning: !directoryIssue })
   }, [clearReveal, onSelectContext, onSelectCard, storedFocusExecutionSession, directoryIssue, dismissProjectLauncher])
   const selectCardExecutionSession = useCallback((id: string, click?: WorkfaceClickTiming) =>
     { setMapAddress(null); focusExecutionSession(id, undefined, click) }, [focusExecutionSession])
@@ -798,6 +798,23 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const revealScanId = separateReveal ? undefined : revealedLanes?.[0]?.id
   const [deriveSelection, setDeriveSelection] = useState<ReadonlyMap<string, SelectedFocusAgent>>(() => new Map())
   const clearSelection = useCallback(() => setDeriveSelection(new Map()), [])
+  // Pin each checked occurrence, including aliases. Never rebind a card unchecked and reselected during review.
+  const confirmSelection = useCallback((selection: typeof deriveSelection) => {
+    const frozen = new Map(selection)
+    let changed = false
+    for (const [key, agent] of selection) {
+      const snapshot = snapshotFocusAgent(agent)
+      if (snapshot !== agent) { frozen.set(key, snapshot); changed = true }
+    }
+    if (!changed) return selection
+    setDeriveSelection(current => {
+      if (current === selection) return frozen
+      const next = new Map(current)
+      for (const [key, agent] of frozen) if (current.get(key) === selection.get(key)) next.set(key, agent)
+      return next
+    })
+    return frozen
+  }, [])
   const toggleDeriveSelection = useCallback((context: FocusContext, range?: readonly FocusContext[]) => setDeriveSelection(selection => {
     const remove = selection.has(focusContextIdentityKey(context.hostId, context.id))
     const next = new Map(selection)
@@ -906,7 +923,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           {workfaceScan ? <FocusWorkfaceControls value={workfaceFilter} onChange={changeWorkfaceFilter} searchRef={workfaceSearchRef} /> : <>
           <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={taskSearchVisible} onClear={clearLocalFilters}
             onHistory={() => search.startHistory()} historyAvailable={Boolean(trimmedQuery)} search={search.field} options={filterOptions} />
-          {!mapMode ? <FocusReplyHistory active={taskScanVisible && documentActive} sources={sourceFacts.contexts} /> : null}
+          {!mapMode ? <FocusReplyHistory reveal={revealFocusRecord} active={taskScanVisible && documentActive} sources={sourceFacts.contexts} /> : null}
           {!mapMode ? <FocusScanActions active={taskScanVisible} {...orderControls} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} /> : null}
           </>}
         </div>
@@ -918,7 +935,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       cards={boardActive && !list && !!selectedCreationKey}>
     <div ref={focusLayoutRef} className="global-focus-layout" data-addressing-map={mapMode || undefined}>
       <div className="global-board-main global-focus-main" data-agent-reveal={!mapMode && !workfaceScan && agentReveal ? true : undefined}>
-      <FocusSelectionTools active={boardActive && !mapMode} selection={deriveSelection} clear={clearSelection} sources={sourceFacts.contexts}>
+      <FocusSelectionTools reveal={revealFocusRecord} confirm={confirmSelection} active={boardActive && !mapMode} selection={deriveSelection} clear={clearSelection} sources={sourceFacts.contexts}>
       {sourceFacts.readers}
       {!workfaceScan ? <FocusActiveFiltersBar value={filters} projectNames={projectNameById} onChange={changeFilters} onClearFilters={() => setAllTimelineProjects(false)} /> : null}
       {workfaceScan && visible && onOpenWorkface ? <FocusWorkfaces catalog={navigationCatalog} workspaces={config?.workspaces ?? NO_WORKFACE_WORKSPACES}

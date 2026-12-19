@@ -20,6 +20,11 @@ function Routes({ heading, routes, action, sourceCount }: {
   const excerpts = action && conditions && conditions.scope !== 'references'
     ? evaluateAgentDeriveCounts(action, { sourceCount, itemCount: Math.max(sourceCount, conditions.minItems ?? 1), kind: 'excerpt' }).routes
     : []
+  // A missing label does not alter the routes, but an impossible range admits no selection.
+  if (action && conditions && routes.length) {
+    const count = sourceCount === 1 ? 1 : Math.max(2, conditions.minItems ?? 1)
+    if (!evaluateAgentDeriveCounts(action, { sourceCount: count, itemCount: count, kind: 'reference' }).eligible) routes = []
+  }
   const groups = new Map<string, AgentDeriveRoute[]>()
   for (const route of routes) {
     const key = `${route.trigger}/${route.materialTrigger ?? ''}`
@@ -80,11 +85,10 @@ export function DerivedActionMatrix({ catalog, defaults, changed, problems }: {
             {item.handoffChoices.length ? <div className="derive-matrix__handoff">Optional handoff
               {item.handoffChoices.map(choice => <div key={choice.id}>{choice.label}{selected?.includes(choice.id) ? ' (default)' : ''}</div>)}
             </div> : null}
+            {item.kind === 'custom' && problems.has(item.id) ? <div className="derive-matrix__input">{problems.get(item.id)}</div> : null}
           </th>
-          {item.kind === 'custom' && problems.has(item.id) ? <td colSpan={2}>{problems.get(item.id)}</td> : <>
-            <Routes heading={SINGLE} routes={item.single} action={action} sourceCount={1} />
-            <Routes heading={MULTIPLE} routes={item.multiple} action={action} sourceCount={2} />
-          </>}
+          <Routes heading={SINGLE} routes={item.single} action={action} sourceCount={1} />
+          <Routes heading={MULTIPLE} routes={item.multiple} action={action} sourceCount={2} />
         </tr>
       })}</tbody>
     </table>

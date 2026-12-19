@@ -1,0 +1,4 @@
+.derive-lines { align-self: center; flex: 0 1 165px; min-width: 0; max-width: 32%; color: var(--green); margin-inline-start: auto; }
+@container (max-width: 490px) {
+  .session-takeover .derive-lines { display: none; }
+}

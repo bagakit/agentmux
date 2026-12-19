@@ -17,6 +17,7 @@ import { launcherSourceExecution } from './launcher-source'
 import { restoredMoteQuickDraft, type MoteQuickDraft } from './mote-quick-draft'
 import { moteChatDraftKey, restoredMoteChatDraft, type MoteChatDraft } from './mote-chat-draft'
 import { prepareAgentTask, type AgentTaskPacket, type PreparedAgentTask } from './agent-task-packet'
+import type { MaterialDraft } from './material-review'
 import type { MoteHandsonDraft } from './mote-handson'
 
 export type LauncherSection = 'agents' | 'terminal' | 'browser' | 'note'
@@ -54,6 +55,7 @@ export function observeProgressReceipts(launcherId: string, listener: ProgressRe
 }
 
 export type LauncherDraft = { topicRequest?: string | undefined; browser: string; note: string; noteCreation?: NoteCreationReceipt; moteIdea?: MoteIdeaDraft; schedule?: ScheduleDraft;
+  materials?: MaterialDraft | undefined;
   moteProfile?: MoteProfileDraft | undefined;
   moteQuick?: MoteQuickDraft | undefined;
   moteChat?: MoteChatDraft | undefined;
@@ -112,6 +114,15 @@ function afterProjectPlacement(draft: LauncherDraft, consumed: WorkbenchProjecti
   return Object.keys(preferences).length ? { ...remaining, focusProject: preferences } : remaining
 }
 
+type MaterialDraftTransfer = { key: string; field: 'materials' | 'prompt'; expected: LauncherDraft }
+
+function clearMaterialField(drafts: Record<string, LauncherDraft>, key: string, field: MaterialDraftTransfer['field']) {
+  const remaining = { ...drafts[key]! }
+  delete remaining[field]
+  if (dequal(remaining, EMPTY_LAUNCHER_DRAFT)) delete drafts[key]
+  else drafts[key] = remaining
+}
+
 type LauncherState = {
   persistenceIssue: string | null
   sections: Record<string, Partial<Record<LauncherSection, LauncherSectionMode>>>
@@ -120,6 +131,7 @@ type LauncherState = {
   moteTopicId: string | null
   setSection(workspaceId: string, section: LauncherSection, mode: LauncherSectionMode): boolean
   setDraft(launcherId: string, field: 'browser' | 'note' | 'prompt', value: string): boolean
+  setMaterialDraft(launcherId: string, value: MaterialDraft | undefined, expected?: MaterialDraft, transfer?: MaterialDraftTransfer): boolean
   setTaskDraft(launcherId: string, task: AgentTaskPacket, expected?: { draft: LauncherDraft | undefined; firstInputMove?: string }): boolean
   retainQueuedInputInDraft(launcherId: string, source: QueuedDraftMove): boolean
   clearQueuedInputMove(launcherId: string, source: QueuedDraftMove): boolean
@@ -348,6 +360,25 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
       return true
     }
     catch { reportStorageIssue('Launcher changes could not be saved. Current input remains available.'); return false }
+  },
+  setMaterialDraft(launcherId, value, expected, transfer) {
+    let matched = false
+    try { set(state => {
+      const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT
+      if (draft.materials !== expected) return state
+      const drafts = { ...state.drafts }
+      if (transfer && transfer.key !== launcherId) {
+        // A late Runtime can move only the exact unbound draft into an empty slot.
+        // A newer legacy prompt is independent and survives this submission.
+        if (drafts[transfer.key] === transfer.expected) clearMaterialField(drafts, transfer.key, transfer.field)
+        else if (transfer.field === 'materials') return state
+      }
+      if (value) drafts[launcherId] = { ...draft, materials: value }
+      else if (draft.materials) clearMaterialField(drafts, launcherId, 'materials')
+      matched = true
+      return { persistenceIssue: null, drafts }
+    }); return matched }
+    catch { reportStorageIssue('Your material draft could not be saved. Current input remains available.'); return false }
   },
   setTaskDraft(launcherId, value, expected) {
     try {

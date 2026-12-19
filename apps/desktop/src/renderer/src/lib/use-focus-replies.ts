@@ -1,71 +1,96 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { useAppStore, type AppState } from '../store'
 import type { FocusContext } from './focus-context'
-import type { FocusQueryRound, QueryRecipient } from './focus-query-rounds'
-import { type Reading, readQueryReply, updateQuery } from './focus-replies'
-
-function rememberReply(recipient: QueryRecipient, reading: Reading) {
-  return reading.state === 'reply' && recipient.reply?.revision !== reading.location.revision
-    ? { ...recipient, reply: reading.location } : recipient
-}
+import { updateQueryRecipient, type FocusQueryRound, type QueryRecipient } from './focus-query-rounds'
+import { type Reading, localQueryState, readQueryReply, updateQuery } from './focus-replies'
 
 const readingKey = (item: QueryRecipient) => item.input?.operationId ?? (item.reply && 'original:' + item.reply.revision)
+type LocalState = Map<QueryRecipient, NonNullable<ReturnType<typeof localQueryState>>>
 
-/** Only the open round has a reader. Bound concurrent reads and retire each resolved target. */
+// An unrelated Store notification must not traverse the open round. Only queue-only states affect scheduling.
+function queueView(targets: QueryRecipient[]) {
+  let last: AppState['agentSteerQueues'] | undefined, view: LocalState
+  return ({ agentSteerQueues }: AppState) => {
+    if (last === agentSteerQueues) return view
+    last = agentSteerQueues
+    view = new Map()
+    for (const item of targets) {
+      const state = localQueryState(item, agentSteerQueues)
+      if (state) view.set(item, state)
+    }
+    return view
+  }
+}
+
+type Job = { key: string; item: QueryRecipient; pinned: boolean; controller: AbortController; delay: number; timer?: ReturnType<typeof setTimeout> }
+
+/** Only the open round has a reader. New bindings join the same workers without restarting other reads. */
 export function useFocusReplies(round: FocusQueryRound, sources: readonly FocusContext[]) {
   const [attempt, refresh] = useState(0)
   const [values, setValues] = useState<ReadonlyMap<string, Reading>>(new Map())
-  const current = useRef({ round, sources })
-  const resolved = useRef(new Set<string>())
-  useLayoutEffect(() => { current.current = { round, sources } }, [round, sources])
-  const summaryId = round.summary?.id
+  const current = useRef(sources)
+  useLayoutEffect(() => { current.current = sources }, [sources])
+  const { id, recipients, summary } = round
+  const targets = useMemo(() => summary ? [...recipients, summary.recipient] : recipients, [recipients, summary])
+  const local = useAppStore(useShallow(useMemo(() => queueView(targets), [targets])))
+  const sync = useRef<(items: QueryRecipient[], local: LocalState, result?: QueryRecipient) => void>(() => {})
+
   useEffect(() => {
-    const controller = new AbortController(), signal = controller.signal
-    let timer: ReturnType<typeof setTimeout>, delay = 5000
-    const finished = resolved.current
-    async function read() {
-      const { recipients, summary } = current.current.round
-      const targets = summary ? [...recipients, summary.recipient] : recipients
-      const pending = targets.filter(item => readingKey(item) && !finished.has(readingKey(item)!))
-      const work = async () => {
-        while (pending.length && !signal.aborted) {
-          const item = pending.shift()!, key = readingKey(item)!
-          const pinned = item === summary?.recipient && item.reply
-          const reading = await readQueryReply(pinned ? { agent: item.agent, receipt: item.receipt, reply: pinned } : item, current.current.sources, signal)
-            .catch(() => ({ state: 'unavailable' } as const))
-          if (signal.aborted) return
-          setValues(previous => new Map(previous).set(key, reading))
-          if (['reply', 'interrupted', 'failed', 'ambiguous', 'no-answer'].includes(reading.state)) finished.add(key)
-          if (item.input && !pinned && reading.state === 'reply') updateQuery(round.id, latest => {
-            const i = latest.recipients.findIndex(r => r.input?.operationId === key)
-            if (i >= 0) {
-              const before = latest.recipients[i]!, after = rememberReply(before, reading)
-              if (before === after) return latest
-              const next = [...latest.recipients]; next[i] = after
-              return { ...latest, recipients: next }
-            }
-            if (latest.summary?.recipient.input?.operationId !== key) {
-              if (!latest.history?.some(step => step.recipient.input?.operationId === key)) return latest
-              return { ...latest, history: latest.history.map(step => step.recipient.input?.operationId !== key ? step :
-                { ...step, recipient: rememberReply(step.recipient, reading) }) }
-            }
-            const recipient = rememberReply(latest.summary.recipient, reading)
-            return latest.summary.recipient === recipient ? latest : { ...latest, summary: { ...latest.summary, recipient } }
-          })
-        }
-      }
-      await Promise.all(Array.from({ length: Math.min(3, pending.length) }, work))
-      if (!signal.aborted && targets.some(item => item.input && !finished.has(item.input.operationId))) {
-        timer = setTimeout(() => { void read() }, delay)
-        delay = Math.min(30000, delay * 2)
+    const jobs = new Map<string, Job>(), finished = new Set<string>(), pending: Job[] = []
+    let running = 0
+    function pump() {
+      while (pending.length && running < 3) {
+        const job = pending.shift()!
+        if (job.controller.signal.aborted) continue
+        running++
+        void read(job).finally(() => { running--; pump() })
       }
     }
-    void read()
-    return () => { controller.abort(); clearTimeout(timer) }
-  }, [round.id, summaryId, attempt])
+    async function read(job: Job) {
+      const { key, item, pinned, controller: { signal } } = job
+      const reading = await readQueryReply(pinned && item.reply ? { agent: item.agent, receipt: item.receipt, reply: item.reply } : item,
+        current.current, signal).catch(() => ({ state: 'unavailable' } as const))
+      if (signal.aborted) return
+      setValues(previous => new Map(previous).set(key, reading))
+      if (!item.input || ['reply', 'interrupted', 'failed', 'ambiguous', 'no-answer'].includes(reading.state)) {
+        finished.add(key)
+        jobs.delete(key)
+        if (item.input && !pinned && reading.state === 'reply') updateQuery(id, latest =>
+          updateQueryRecipient(latest, key, recipient => recipient.reply?.revision === reading.location.revision
+            ? recipient : { ...recipient, reply: reading.location }))
+        return
+      }
+      job.timer = setTimeout(() => { pending.push(job); pump() }, job.delay)
+      job.delay = Math.min(30000, job.delay * 2)
+    }
+    function stop(job: Job) {
+      job.controller.abort()
+      clearTimeout(job.timer)
+      jobs.delete(job.key)
+    }
+    sync.current = (items, local, result) => {
+      const keep = new Set<string>()
+      for (const item of items) {
+        const key = readingKey(item)
+        if (!key || local.has(item) || finished.has(key)) continue
+        keep.add(key)
+        if (jobs.has(key)) continue
+        const job = { key, item, pinned: item === result && !!item.reply, controller: new AbortController(), delay: 5000 }
+        jobs.set(key, job)
+        pending.push(job)
+      }
+      for (const job of jobs.values()) if (!keep.has(job.key)) stop(job)
+      pump()
+    }
+    return () => { jobs.forEach(stop); pending.length = 0 }
+  }, [id, attempt])
+  useEffect(() => { sync.current(targets, local, summary?.recipient) }, [id, attempt, targets, local, summary])
   function get(item: QueryRecipient): Reading {
+    const state = local.get(item)
+    if (state) return { state }
     const key = readingKey(item)
-    if (!key) return { state: item.receipt === 'Not queued' ? 'not-queued' : 'unknown' }
-    return values.get(key) ?? { state: 'checking' }
+    return key ? values.get(key) ?? { state: 'checking' } : { state: 'unknown' }
   }
-  return { get, refresh: () => { resolved.current = new Set(); setValues(new Map()); refresh(n => n + 1) } }
+  return { get, refresh: () => { setValues(new Map()); refresh(n => n + 1) } }
 }

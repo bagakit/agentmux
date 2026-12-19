@@ -63,8 +63,10 @@ export function DerivedInputExamples({ action }: { action: Rule }) {
   </div>
 }
 
-export function DerivedActionInputs({ action, update }: { action: AgentDerivedAction; update(patch: Partial<AgentDerivedAction>): void }) {
-  const conditions = action.inputConditions ?? { scope: 'references' }
+export function DerivedActionInputs({ action, conditions = { scope: 'references' }, update }: {
+  action: AgentDerivedAction; conditions: AgentDeriveInputConditions | undefined
+  update(patch: Partial<AgentDerivedAction>): void
+}) {
   function setCount(field: 'minItems' | 'maxItems', text: string) {
     const next = { ...conditions }
     if (text) next[field] = Number(text)
@@ -73,12 +75,11 @@ export function DerivedActionInputs({ action, update }: { action: AgentDerivedAc
   }
   return <fieldset className="derived-actions__base derive-inputs">
     <legend>Input conditions</legend>
-    <Choices label="Accept" values={INPUTS} selected={conditions.scope} change={scope => {
-      const next = { ...conditions, scope }
-      if (scope !== 'excerpts') delete next.citations
-      update({ inputConditions: next })
-    }} />
-    <small>{INPUTS.find(option => option.value === conditions.scope)?.hint}</small>
+    <Choices label="Accept" values={INPUTS} selected={conditions.scope}
+      change={scope => update({ inputConditions: { ...conditions, scope } })} />
+    <small>{conditions.scope === 'excerpts' && action.sourceCount === 'multiple'
+      ? 'Two replies from one Agent count as two items. Include at least two different Agents.'
+      : INPUTS.find(option => option.value === conditions.scope)?.hint}</small>
     <Choices label="Source Agents" values={SOURCES} selected={action.sourceCount ?? 'single'} change={sourceCount => update({ sourceCount })} />
     <div className="derive-inputs__row">
       <span>Items</span>

@@ -1,11 +1,14 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { Textarea } from '@agentmux/client-ui/input'
+import { QueryComposer, recipientIdentity, recipientNames } from './QueryComposer'
+import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { describeError } from '@agentmux/client-ui/error-presentation'
 import { useAppStore } from '../store'
+import { useLauncherState } from '../lib/launcher-state'
+import { validMaterialDraft } from '../lib/material-review'
 import type { FocusContext } from '../lib/focus-context'
 import { type Reading, openOriginalReply, sendQuery, updateQuery } from '../lib/focus-replies'
 import { sameLocation, type StoredInput, type FocusQueryRound, type QuerySummary } from '../lib/focus-query-rounds'
@@ -20,12 +23,13 @@ import './focus-replies.css'
 
 const labels: Record<Reading['state'], string> = {
   checking: 'Checking…', queued: 'Queued', waiting: 'Waiting', progress: 'In progress', reply: 'Replied',
+  manual: 'Review and send manually in the conversation', edited: 'Message edited · Check conversation',
   'not-queued': 'Not queued', ambiguous: 'Multiple possible inputs', unknown: 'Reply unconfirmed',
   unavailable: 'Source unavailable', 'no-answer': 'No final reply found', failed: 'Turn failed', interrupted: 'Interrupted'
 }
 const time = (round: FocusQueryRound) => new Date(round.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-type Sources = { sources: readonly FocusContext[] }
-export function FocusReplyHistory({ sources, active }: Sources & { active: boolean }) {
+type Sources = { sources: readonly FocusContext[]; reveal?: RevealConversationItem | undefined }
+export function FocusReplyHistory({ sources, active, reveal }: Sources & { active: boolean }) {
   const latest = useAppStore(state => state.focusQueryRounds?.[0]?.id)
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null)
   if (!latest || !active) return null
@@ -37,20 +41,45 @@ export function FocusReplyHistory({ sources, active }: Sources & { active: boole
     <button className="focus-workface-control" type="button" title="Query history" aria-label="Query history"
       onClick={event => setTrigger(event.currentTarget)}><SemanticIcon name="object.history" size={14} /></button>
     {trigger ? <FocusWorkspaceStage trigger={trigger} onNavigateAway={() => setTrigger(null)}>
-      <FocusReplyPage id={latest} sources={sources} close={close} />
+      <FocusReplyPage id={latest} sources={sources} reveal={reveal} close={close} />
     </FocusWorkspaceStage> : null}
   </>
 }
 
-export function FocusReplyPage({ id, sources, close }: Sources & { id: string; close(): void }) {
+export function FocusReplyPage({ id, sources, close, reveal }: Sources & { id: string; close(): void }) {
   const rounds = useAppStore(state => state.focusQueryRounds)
   const [current, setCurrent] = useState(id)
   const round = rounds.find(r => r.id === current) ?? rounds[0]
-  return round ? <Round key={round.id} round={round} rounds={rounds} sources={sources} visit={setCurrent} close={close} /> : null
+  return round ? <Round key={round.id} round={round} rounds={rounds} sources={sources} reveal={reveal} visit={setCurrent} close={close} /> : null
+}
+
+/** A lost or changed reply must not make the user's saved selection unreachable. */
+function RoundDrafts({ id, resume }: { id: string; resume(scope: string): void }) {
+  const drafts = useLauncherState(state => state.drafts)
+  const saved = useMemo(() => {
+    const prefix = 'focus-materials:[' + JSON.stringify(id) + ','
+    return Object.keys(drafts).flatMap(key => {
+      if (!key.startsWith(prefix)) return []
+      const draft = drafts[key]?.materials
+      if (!draft || !validMaterialDraft(draft)) return []
+      const instruction = draft.instructions[draft.action.id] ?? draft.action.instruction
+      return [{ scope: key.slice('focus-materials:'.length), label: draft.action.label,
+        count: draft.inputs.length, preview: instruction.slice(0, 64) }]
+    })
+  }, [drafts, id])
+  if (!saved.length) return null
+  const links = saved.map(({ scope, label, count, preview }, i) =>
+    <button key={scope} data-resume-material={i} className="reply-link" type="button" onClick={() => resume(scope)}>
+      Resume draft · {label} · {count} {count === 1 ? 'input' : 'inputs'}
+      {saved.length > 1 && <small>{preview}</small>}
+    </button>)
+  return saved.length === 1 ? links[0] : <details className="focus-replies__drafts">
+    <summary>Saved drafts · {saved.length}</summary>{links}
+  </details>
 }
 
 type Mode = 'list' | 'detail' | 'compare' | 'ask' | 'derive'
-function Round({ round, rounds, sources, close, visit }: Sources & {
+function Round({ round, rounds, sources, close, visit, reveal }: Sources & {
   round: FocusQueryRound; rounds: FocusQueryRound[]; close(): void; visit(id: string): void
 }) {
   const [stepId, setStep] = useState('')
@@ -64,15 +93,18 @@ function Round({ round, rounds, sources, close, visit }: Sources & {
   const [mode, setMode] = useState<Mode>('list')
   const [tab, setTab] = useState('All')
   const [selected, setSelected] = useState<number[]>([])
+  const [expanded, setExpanded] = useState(false)
   const [focus, setFocus] = useState<number[]>([])
+  const [resumed, setResumed] = useState<string>()
   const [summaryScope, setSummaryScope] = useState<string>()
   const [material, setMaterial] = useState<MaterialInput[]>([])
   const [issue, setIssue] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const draftKey = focus.join(',')
   const draft = drafts[draftKey] ?? ''
-  const sending = useRef(false)
   const { recipients } = round
+  const name = useMemo(() => recipientNames(recipients.map(item => item.agent)), [recipients])
+  const checked = new Set(selected)
   const rows = recipients.map((item, index) => {
     const reading = get(item)
     const fresh = reading.state === 'reply' && reading.location.revision !== item.seen
@@ -80,22 +112,29 @@ function Round({ round, rounds, sources, close, visit }: Sources & {
       ['checking', 'queued', 'waiting', 'progress'].includes(reading.state) ? 'Waiting' : 'Check' }
   })
   const answers = rows.flatMap(({ reading, index }) => reading.state === 'reply' ? [{ index, answer: reading }] : [])
-  const authors = (indices: number[]) => focusRecipients(new Map(indices.map(i => [String(i), recipients[i]!.agent])))
-  const followUp = authors(focus)
-  const picked = answers.filter(r => selected.includes(r.index))
+  const authors = useMemo(() => (indices: number[]) => focusRecipients(new Map(indices.map(i => [String(i), recipients[i]!.agent]))), [recipients])
+  const followUp = useMemo(() => authors(focus), [authors, focus])
+  const picked = answers.filter(r => checked.has(r.index))
   const missingSelection = picked.length !== selected.length
   const summaryReading = summary && get(summary.recipient)
   const originals = answers.map(row => excerpt(recipients[row.index]!.agent, row.answer))
   const outsideSummary = !round.materialOnly && summary && answers.filter(row =>
     !summary.inputs.some(s => s.kind === 'excerpt' && sameLocation(s.location, row.answer.location))).length
   const visible = (key: string) => rows.filter(row => key === 'All' || (key === 'New' ? row.fresh : key === row.group))
+  const filtered = visible(tab)
+  const hidden = selected.length - filtered.filter(row => checked.has(row.index)).length
+  const returnTo = useRef<{ selector: string; top: number } | null>(null)
+  function remember(selector: string) {
+    if (mode === 'list' && surface.current) returnTo.current = { selector, top: surface.current.scrollTop }
+  }
   const back = () => {
     checking.current?.abort(); setExternal(undefined)
     if (mode !== 'list') { setMode('list'); setIssue(''); return }
     if (stepId) { setStep(''); return }
     close()
   }
-  const see = (indices: number[], page: Mode) => {
+  const see = (indices: number[], page: 'detail' | 'ask' | 'compare', origin: string = page) => {
+    remember(`[data-reply-origin="${origin}"]`)
     checking.current?.abort()
     setIssue('')
     setFocus(indices)
@@ -108,10 +147,20 @@ function Round({ round, rounds, sources, close, visit }: Sources & {
   }
   useLayoutEffect(() => {
     const node = surface.current
-    node?.querySelector<HTMLElement>(mode === 'ask' ? 'textarea' : 'h2')?.focus({ preventScroll: true })
-    node?.querySelector('.focus-replies__body')?.scrollTo?.(0, 0)
-  }, [mode])
+    if (!node) return
+    const previous = mode === 'list' ? returnTo.current : null
+    node.scrollTop = previous?.top ?? 0
+    if (previous) {
+      returnTo.current = null
+      const target = node.querySelector<HTMLElement>(previous.selector)
+      if (target) { target.focus({ preventScroll: true }); return }
+      // Opening a new reply marks it read. Its row may now be outside the active filter.
+      node.querySelector<HTMLElement>('.focus-replies__tabs [aria-pressed=true]')?.focus()
+    } else if (mode !== 'ask') node.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
+  }, [mode, stepId])
   function derive(selection: MaterialInput[]) {
+    setResumed(undefined)
+    remember(selection[0]?.origin.kind === 'excerpt' && selection[0].origin.resultId ? '[data-derive-again]' : '[data-reply-origin="derive"]')
     checking.current?.abort()
     const original = selection.flatMap(input => input.origin.kind === 'excerpt' && !input.origin.resultId
       ? [{ index: localIndex(input.origin), location: input.origin.location }] : [])
@@ -125,19 +174,19 @@ function Round({ round, rounds, sources, close, visit }: Sources & {
       const previous = [...(active.history ?? []), ...(active.summary ? [active.summary] : [])]
       return previous.some(step => step.id === value.id) ? active : { ...active, history: previous, summary: value }
     })
+    returnTo.current = null
     setStep('')
     setMode('list'); setSelected([])
   }
   function send() {
-    if (sending.current || !draft.trim() || !focus.length) return
-    sending.current = true
     const next = sendQuery(followUp, draft, sources, round.id, (_, error) => useAppStore.getState().reportError(error))
     visit(next.round.id)
   }
   async function open({ item, reading }: Pick<typeof rows[number], 'item' | 'reading'>) {
     try {
-      const result = await openOriginalReply(item.agent, sources, reading.state === 'reply' ? reading.location.record : undefined)
+      const result = await openOriginalReply(item.agent, sources, reading.state === 'reply' ? reading.location.record : undefined, reveal)
       if (result?.kind === 'unavailable') setIssue(result.message)
+      else if (result?.kind === 'located' && surface.current) close()
     } catch (e) { setIssue(describeError(e).message) }
   }
   function localIndex(origin: StoredInput) {
@@ -155,7 +204,7 @@ function Round({ round, rounds, sources, close, visit }: Sources & {
       if (controller.signal.aborted) return
       const parent = origin.kind === 'excerpt' && origin.resultId && steps.find(step => step.id === origin.resultId)
       if (parent && origin.kind === 'excerpt' && sameLocation(parent.recipient.reply, origin.location)) {
-        setStep(parent.id); surface.current?.scrollTo?.(0, 0)
+        setStep(parent.id)
       } else { setExternal(input); see([], 'detail') }
     }).catch(error => { if (!controller.signal.aborted) setIssue(describeError(error).message) })
   }
@@ -163,11 +212,13 @@ function Round({ round, rounds, sources, close, visit }: Sources & {
     return origin.kind === 'excerpt' && (localIndex(origin) !== undefined || !!origin.resultId ||
       !recipients.some(r => sameLocation(r.reply, origin.location)))
   }
-  if (mode === 'derive') return <MaterialDerivePage initial={material} summaryScope={summaryScope} sources={sources} available={originals} citationAvailable={available} history={steps}
-    previous={material[0]?.origin.kind === 'excerpt' && material[0].origin.resultId ? summary : undefined}
-    question={round.materialOnly ? undefined : round.text} close={back} queued={queued} />
+  const parentId = material[0]?.origin.kind === 'excerpt' ? material[0].origin.resultId : undefined
+  if (mode === 'derive') return <MaterialDerivePage initial={material} summaryScope={summaryScope} sources={sources} reveal={reveal}
+    draftScope={resumed ?? JSON.stringify([round.id, parentId ?? (selected.length ? [...selected].sort((a, b) => a - b) : 'all')])}
+    available={originals} citationAvailable={available} history={steps} previous={parentId ? summary : undefined}
+    question={round.materialOnly ? undefined : round.text} close={back} onLocated={close} queued={queued} />
   const list = mode === 'list'
-  return <DerivedActionPage surfaceRef={surface} active className="session-takeover--handoff focus-replies" artwork={null}
+  return <DerivedActionPage surfaceRef={surface} active className={'session-takeover--handoff focus-replies' + (mode === 'ask' ? ' query-compose' : '')} artwork={null}
     onKeyDownCapture={event => {
       if (list && selected.length && event.key === 'Escape' && !event.defaultPrevented && !isImeOwnedKeyboardEvent(event)) {
         event.preventDefault()
@@ -192,25 +243,33 @@ function Round({ round, rounds, sources, close, visit }: Sources & {
       </div> : <button type="button" className="reply-link" onClick={back}>← Back to replies</button>}
       <p className="focus-replies__question">{round.text}</p>
       {list ? <>
+        <RoundDrafts id={round.id} resume={scope => {
+          remember('[data-resume-material]')
+          setResumed(scope)
+          setSummaryScope(undefined)
+          setMaterial(summary && summaryReading?.state === 'reply' && scope === JSON.stringify([round.id, summary.id])
+            ? [excerpt(summary.recipient.agent, summaryReading, summary.id)] : [])
+          setMode('derive')
+        }} />
         {summary && summaryReading ? <section className="focus-digest" aria-label="Cited summary">
           <strong>{summary.label} · {summary.inputs.length} {summary.inputs.length === 1 ? 'input' : 'inputs'}</strong>
           <small> · {summary.recipient.agent.name}</small>
-          {summaryReading.state === 'reply' ? <>
-            {summary.citations ? <CitedText text={summaryReading.text} summary={summary} show={follow}
-              available={available} /> : <p>{summaryReading.text}</p>}
-            <Button type="button" data-derive-again onClick={() => derive([excerpt(summary.recipient.agent, summaryReading, summary.id)])}>
-              <SemanticIcon name="object.derived-actions" size={14} />Derive again</Button>
-          </> : <p role="status">{labels[summaryReading.state]}</p>}
+          {summaryReading.state !== 'reply' ? <p role="status">{labels[summaryReading.state]}</p>
+            : summary.citations ? <CitedText text={summaryReading.text} summary={summary} show={follow} available={available} />
+            : <p>{summaryReading.text}</p>}
           <details className="result-sources"><summary>View inputs · {summary.inputs.length}</summary>
             {summary.inputs.map((origin, i) => <button key={i} type="button" className="reply-original" onClick={() => follow(origin)}>
               [{i + 1}] {origin.agent.name} · {origin.kind === 'reference' ? 'Conversation' : origin.resultId ? 'Previous result' : 'Reply'}
             </button>)}
           </details>
+          {outsideSummary && !stepId ? <small>{outsideSummary} {outsideSummary === 1 ? 'reply' : 'replies'} outside this result</small> : null}
           <div className="focus-digest__sources">
             <button type="button" className="reply-original" onClick={() => void open({ item: summary.recipient, reading: summaryReading })}>
               {summaryReading.state === 'reply' ? 'Show result in conversation' : 'Open result conversation'}
             </button>
-            {outsideSummary && !stepId ? <small>{outsideSummary} {outsideSummary === 1 ? 'reply' : 'replies'} outside this result</small> : null}
+            {summaryReading.state === 'reply' && <Button type="button" data-derive-again
+              onClick={() => derive([excerpt(summary.recipient.agent, summaryReading, summary.id)])}>
+              <SemanticIcon name="object.derived-actions" size={14} />Derive again</Button>}
           </div>
           {issue ? <p role="alert">{issue}</p> : null}
         </section> : null}
@@ -218,35 +277,39 @@ function Round({ round, rounds, sources, close, visit }: Sources & {
           {['All', 'New', 'Replies', 'Waiting', 'Check'].map(key =>
             <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}>{key} {visible(key).length}</button>)}
         </div>
-        <ul aria-label="Query recipients">
-          {visible(tab).map(({ item, reading, fresh, index }) => <li key={index} data-selected={selected.includes(index) || undefined}>
-            {reading.state === 'reply' ? <input type="checkbox" aria-label={'Select reply from ' + item.agent.name} checked={selected.includes(index)}
+        <ul className="focus-replies__list" aria-label="Query recipients">
+          {filtered.map(({ item, reading, fresh, index }) => <li key={index} data-selected={checked.has(index) || undefined}>
+            {reading.state === 'reply' ? <input type="checkbox" aria-label={'Select reply from ' + name(item.agent)} checked={checked.has(index)}
               onChange={event => setSelected(event.target.checked ? [...selected, index] : selected.filter(i => i !== index))} /> : <span />}
-            <button type="button" className="focus-replies__row" onClick={() => see([index], 'detail')}>
-              <span><strong>{item.agent.name}</strong>{fresh ? <em>New</em> : null}<small data-state={reading.state}>{labels[reading.state]}</small></span>
-              <span className="focus-replies__excerpt">{reading.state === 'reply' ? reading.text : (item.agent.source?.runtimeId ?? item.agent.hostId) + ' · ' + (item.agent.sid ?? 'Unconfirmed')}</span>
+            <button type="button" className="focus-replies__row" data-reply-origin={index} onClick={() => see([index], 'detail', String(index))}>
+              <span><strong>{name(item.agent)}</strong>{fresh ? <em>New</em> : null}<small data-state={reading.state}>{labels[reading.state]}</small></span>
+              <span className="focus-replies__excerpt">{reading.state === 'reply' ? reading.text : recipientIdentity(item.agent)}</span>
             </button>
           </li>)}
         </ul>
-        {!visible(tab).length ? <p className="focus-replies__empty">No matching recipients</p> : null}
+        {!filtered.length ? <p className="focus-replies__empty">No matching recipients</p> : null}
         <div className="focus-replies__actions">
-          {missingSelection ? <small role="status">Some selected replies are unavailable.</small> : null}
-          {selected.length ? <button className="reply-link" type="button" onClick={() => setSelected([])}>Clear {selected.length}</button> : null}
-          {!missingSelection && picked.length === 2 ? <Button type="button" onClick={() => see(picked.map(r => r.index), 'compare')}>Compare</Button> : null}
-          {!missingSelection && picked.length ? <Button type="button" onClick={() => see(picked.map(r => r.index), 'ask')}>Follow up · {authors(picked.map(item => item.index)).length}</Button> : null}
-          <Button type="button" variant="primary" disabled={missingSelection || !answers.length || !!summaryReading && ['checking','waiting','queued','progress'].includes(summaryReading.state)}
-            onClick={() => derive((picked.length ? picked : answers).map(row => excerpt(recipients[row.index]!.agent, row.answer)))}><SemanticIcon name="object.derived-actions" size={14} />
-            {selected.length ? 'Summarize selected · ' + selected.length : 'Summarize all · ' + answers.length}</Button>
+          {(hidden || missingSelection) ? <details className="focus-replies__selected" onToggle={event => setExpanded(event.currentTarget.open)}>
+            <summary><span role="status">{selected.length} selected{hidden ? ' · ' + hidden + ' outside ' + tab : ''}
+              {missingSelection ? ' · Some selected replies are unavailable.' : ''}</span></summary>
+            <div>{expanded && selected.map(index => {
+              const agent = recipients[index]!.agent
+              return <button type="button" key={index} aria-label={'Remove ' + name(agent)} onClick={() => setSelected(selected.filter(i => i !== index))}>
+                <span>{agent.name}<small>{recipientIdentity(agent)}</small></span><SemanticIcon name="action.close" size={14} />
+              </button>
+            })}</div>
+          </details> : null}
+          <div className="focus-replies__buttons">
+            {selected.length ? <button className="reply-link" type="button" onClick={() => setSelected([])}>Clear {selected.length}</button> : null}
+            {!missingSelection && picked.length === 2 ? <Button type="button" data-reply-origin="compare" onClick={() => see(picked.map(r => r.index), 'compare')}>Compare</Button> : null}
+            {!missingSelection && picked.length ? <Button type="button" data-reply-origin="ask" onClick={() => see(picked.map(r => r.index), 'ask')}>Follow up · {authors(picked.map(item => item.index)).length}</Button> : null}
+            <Button type="button" data-reply-origin="derive" variant="primary" disabled={missingSelection || !answers.length || !!summaryReading && ['checking','waiting','queued','progress'].includes(summaryReading.state)}
+              onClick={() => derive((picked.length ? picked : answers).map(row => excerpt(recipients[row.index]!.agent, row.answer)))}><SemanticIcon name="object.derived-actions" size={14} />
+              {selected.length ? 'Summarize selected · ' + selected.length : 'Summarize all replies · ' + answers.length}</Button>
+          </div>
         </div>
-      </> : mode === 'ask' ? <>
-        <p>{followUp.map(agent => agent.name).join(' · ')}</p>
-        <label>Only this message goes to each conversation.
-          <Textarea aria-label="Follow-up question" value={draft} onChange={e => setDrafts({ ...drafts, [draftKey]: e.currentTarget.value })} onKeyDown={e => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !isImeOwnedKeyboardEvent(e)) { e.preventDefault(); send() }
-          }} />
-        </label>
-        <div className="focus-replies__actions"><Button type="button" variant="primary" disabled={!draft.trim()} onClick={send}>Send to {followUp.length}</Button></div>
-      </> : <>
+      </> : mode === 'ask' ?
+        <QueryComposer agents={followUp} text={draft} followUp submit={send} onEdit={text => setDrafts({ ...drafts, [draftKey]: text })} /> : <>
         <div className="focus-replies__compare">
           {external && <section><strong>{external.origin.agent.name}</strong><p>{external.text ?? 'Conversation reference'}</p>
             <button type="button" className="reply-link" onClick={() => void open({ item: { agent: external.origin.agent, receipt: 'Check conversation' },
@@ -255,7 +318,7 @@ function Round({ round, rounds, sources, close, visit }: Sources & {
           {focus.map(i => {
             const { item, reading } = rows[i]!
             return <section key={i}><strong>{item.agent.name}</strong>
-              <small>{item.agent.source?.runtimeId ?? item.agent.hostId} · {item.agent.sid}</small>
+              <small>{recipientIdentity(item.agent)}</small>
               <p>{reading.state === 'reply' ? reading.text : labels[reading.state]}</p>
               <button className="reply-link" type="button" onClick={() => void open({ item, reading })}>{reading.state === 'reply' ? 'Show in conversation' : 'Open conversation'}</button>
             </section>

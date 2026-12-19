@@ -11,7 +11,7 @@ import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import { api } from './api'
 import { prepareAgentTask, taskMaterial, type AgentTaskPacket, type PreparedAgentTask } from './agent-task-packet'
 
-export type AgentTaskDelivery = { operationId: string; reference: MoteDefaultConversation | ExistingAgentTarget }
+export type AgentTaskDelivery = { operationId: string; runId?: string; reference: MoteDefaultConversation | ExistingAgentTarget }
 export type AgentTaskDeliveryIssue = { state: 'retained' | 'unconfirmed'; detail: string; reason: string; code?: string; delivery?: AgentTaskDelivery }
 export type AgentTaskHandoff = PreparedAgentTask & ({ state: 'queued' | 'not-queued' | 'superseded'; detail?: string; draftSaved?: boolean; delivery?: AgentTaskDelivery } | AgentTaskDeliveryIssue)
 
@@ -72,7 +72,7 @@ export async function handoffMoteTask(scope: MoteWorkfaceScope, createTask: (hos
 }
 
 export function handoffAgentTask(reference: ExistingAgentTarget, task: PreparedAgentTask,
-  onRejected: (issue: AgentTaskDeliveryIssue) => void, sources: readonly AgentDeriveSource[], allowedExecutorIds?: string[]): AgentTaskHandoff {
+  onRejected: (issue: AgentTaskDeliveryIssue) => void, sources: readonly AgentDeriveSource[], allowedExecutorIds?: string[], submission?: 'focus'): AgentTaskHandoff {
   const state = useAppStore.getState()
   const session = selectedAgentSession(state.sessions, reference)
   if (!session || !matchesDeriveRuntime(state, reference) ||
@@ -80,16 +80,17 @@ export function handoffAgentTask(reference: ExistingAgentTarget, task: PreparedA
     allowedExecutorIds && !allowsAgentDerivedExecutor({ allowedExecutorIds }, session.executorId)) {
     return { ...task, state: 'not-queued', detail: '无法确认原 Agent，任务未发送。请重新选择会话。' }
   }
-  return queueTask(session.id, reference, task, onRejected)
+  return queueTask(session.id, reference, task, onRejected, undefined, submission)
 }
 
 function queueTask(sessionId: string, reference: AgentTaskDelivery['reference'], task: PreparedAgentTask,
-  onRejected: (issue: AgentTaskDeliveryIssue) => void, moteMain?: MoteMainInputSelection): AgentTaskHandoff {
+  onRejected: (issue: AgentTaskDeliveryIssue) => void, moteMain?: MoteMainInputSelection, submission?: 'focus'): AgentTaskHandoff {
   const state = useAppStore.getState()
   // Re-enter the one unfinished packet for this exact role and selection after
   // the menu remounts. Text alone never identifies a queued task.
   const material = taskMaterial(task)
-  const retained = material && state.agentSteerQueues[sessionId]?.find(item => !item.archived && item.text === task.prompt &&
+  // Every confirmed Focus review is a new input. Only the queue can retry its operation.
+  const retained = !submission && material && state.agentSteerQueues[sessionId]?.find(item => item.taskDelivery !== 'focus' && !item.archived && item.text === task.prompt &&
     (moteMain || !item.directInputControl || item.directInputControl.hostId === reference.hostId && item.directInputControl.agentSessionId === reference.sessionId) &&
     JSON.stringify(taskMaterial(item)) === JSON.stringify(material) && JSON.stringify(item.moteMain) === JSON.stringify(moteMain))
   if (retained) {
@@ -97,8 +98,8 @@ function queueTask(sessionId: string, reference: AgentTaskDelivery['reference'],
     return { ...task, ...(retained.error ? deliveryIssue(sessionId, retained.error, delivery) : { state: 'queued', delivery }) }
   }
   let delivery: AgentTaskDelivery | undefined
-  const queued = state.send(sessionId, task.prompt, cause => onRejected(deliveryIssue(sessionId, cause, delivery)), 'manual', undefined, { moteMain, ...(!moteMain ? { taskDelivery: true as const } : {}),
-    ...material, onAdmitted: operationId => { delivery = { operationId, reference } } })
+  const queued = state.send(sessionId, task.prompt, cause => onRejected(deliveryIssue(sessionId, cause, delivery)), 'manual', undefined, { moteMain, ...(!moteMain ? { taskDelivery: submission ?? true as const } : {}),
+    ...material, onAdmitted: (operationId, _owner, runId) => { delivery = { operationId, reference, ...(runId ? { runId } : {}) } } })
   if (!queued) return { state: 'not-queued', ...task, detail: 'This task could not be queued. Your drafts are kept. Check the original conversation before retrying.' }
   return { state: 'queued', ...task, ...(delivery ? { delivery } : {}) }
 }

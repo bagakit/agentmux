@@ -1,7 +1,8 @@
 import { publicFinalReplyText, conversationItemRef, conversationPromptReply, rereadConversationReply, conversationRevision, projectConversationWindow, type ConversationItemRef } from '@agentmux/core/conversation'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { readTemporaryConversation } from '@agentmux/client-ui/read-conversation-frame'
-import { useAppStore } from '../store'
+import { useAppStore, type AppState } from '../store'
+import { findSteer } from './agent-steer-index'
 import { api } from './api'
 import type { FocusContext } from './focus-context'
 import { matchesDeriveRuntime } from './derive-source-identity'
@@ -36,7 +37,7 @@ export function sendQuery(selection: readonly SelectedFocusAgent[], text: string
 
 export type Answer = { state: 'reply'; text: string; location: ReplyLocation }
 export type Reading = Answer | { state: 'queued' | 'waiting' | 'progress' | 'ambiguous' | 'unknown' | 'no-answer' |
-  'failed' | 'interrupted' | 'unavailable' | 'not-queued' | 'checking' }
+  'failed' | 'interrupted' | 'unavailable' | 'not-queued' | 'checking' | 'manual' | 'edited' }
 
 export function originalAccess(agent: SelectedFocusAgent, sources: readonly FocusContext[]) {
   if (!agent.source?.runtimeId) return
@@ -45,27 +46,49 @@ export function originalAccess(agent: SelectedFocusAgent, sources: readonly Focu
     access.isCurrent?.() !== false) return access
 }
 
-export async function openOriginalReply(agent: SelectedFocusAgent, sources: readonly FocusContext[], record?: ConversationItemRef) {
+export async function openOriginalReply(agent: SelectedFocusAgent, sources: readonly FocusContext[], record?: ConversationItemRef,
+  reveal?: import('./mailbox-message-navigation').RevealConversationItem) {
   const state = useAppStore.getState()
+  if (record && record.agentSessionId !== agent.sid) return { kind: 'unavailable', message: 'This reply belongs to another Agent.' } as const
   if (agent.source) {
     const access = originalAccess(agent, sources)
     if (record && access?.reveal) return access.reveal(record)
     if (access && !record) { access.open(); return }
   } else if (agent.sid && matchesDeriveRuntime(state, agent)) {
-    if (record) return state.revealConversationItem(record, agent.hostId)
+    if (record) return reveal ? reveal(record, agent.hostId) : state.revealConversationItem(record, agent.hostId, state.focusExecutionSession)
     const original = selectedAgentSession(state.sessions, { hostId: agent.hostId, sessionId: agent.sid, presentationSessionId: agent.contextId })
     if (original && state.focusExecutionSession(original.id)) return
   }
   return { kind: 'unavailable', message: 'Open the original Agent to check this reply.' } as const
 }
 
+function queueState(item: QueryRecipient, queues: AppState['agentSteerQueues']) {
+  const { input, agent: { source, sid, contextId } } = item
+  if (!input || !sid) return item.receipt === 'Not queued' ? 'not-queued' : item.receipt === 'Edited in queue' ? 'edited' : 'unknown'
+  const owner = source?.runtimeId ? originalSourceInputOwnerKey(source.runtimeId, sid) : contextId
+  const entry = findSteer(queues[owner], input.operationId)
+  if (!entry || entry.archived || entry.error || entry.inputReceipt || entry.resumeInputReceipt) return 'unknown'
+  // A crash after intake can leave the local queue paused even though Core already accepted this operation.
+  if (entry.awaitingExplicitSend) return entry.inputIntakeStarted ? 'unknown' : 'manual'
+  return 'queued'
+}
+
+/** Queue-only facts need no history read. A pinned reply remains readable after restart. */
+export function localQueryState(item: QueryRecipient, queues: AppState['agentSteerQueues']) {
+  if (item.reply) return
+  const state = queueState(item, queues)
+  if (!item.input?.runId || state === 'manual') return state
+}
+
 /** Reads never drive the input queue. Mounted readers must keep their original scoped port. */
 export async function readQueryReply(item: QueryRecipient, sources: readonly FocusContext[], signal: AbortSignal): Promise<Reading> {
   const { input, agent } = item
   if (!input && item.reply) return (await readMaterialReplies(agent, sources, signal, item.reply))[0] ?? { state: 'unavailable' }
-  if (!input || !agent.sid) return { state: item.receipt === 'Not queued' ? 'not-queued' : 'unknown' }
-  const { sid, contextId, hostId, source } = agent
   const state = useAppStore.getState()
+  const local = localQueryState(item, state.agentSteerQueues)
+  if (local) return { state: local }
+  if (!input?.runId || !agent.sid) return { state: 'unknown' }
+  const { sid, contextId, hostId, source } = agent
   if (!source && !matchesDeriveRuntime(state, agent)) return { state: 'unavailable' }
   const access = originalAccess(agent, sources)
   const port = source ? access?.conversationPort : api.conversation
@@ -106,10 +129,7 @@ export async function readQueryReply(item: QueryRecipient, sources: readonly Foc
   const unavailable = snapshot.coverage.some(c => c.source.kind === 'native' && c.current === 'unavailable')
   if (unavailable && (reply.state === 'no-answer' || reply.state === 'unknown')) return { state: 'unavailable' }
   if (reply.state !== 'unknown') return reply
-  const owner = source?.runtimeId ? originalSourceInputOwnerKey(source.runtimeId, sid) : contextId
-  const entry = useAppStore.getState().agentSteerQueues[owner]?.find(e => e.operationId === input.operationId)
-  if (entry && !entry.archived && !entry.error && !entry.inputReceipt) return { state: 'queued' }
-  return { state: 'unknown' }
+  return { state: queueState(item, useAppStore.getState().agentSteerQueues) }
 }
 
 /** A user-initiated picker or a single version check. Neither installs a subscription. */

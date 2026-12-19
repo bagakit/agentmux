@@ -1,11 +1,12 @@
 import type { ConversationItemRef } from '@agentmux/core/conversation'
 import type { SelectedFocusAgent, QueryReceipt } from './focus-selection'
 
-export type QueryAddress = { operationId: string; runId: string }
+// An interrupted Agent can accept an operation before Core reports the delivery Run.
+export type QueryAddress = { operationId: string; runId?: string }
 export type ReplyLocation = { record: ConversationItemRef; revision: string }
 export type QueryRecipient = {
   agent: SelectedFocusAgent
-  receipt: QueryReceipt
+  receipt: QueryReceipt | 'Edited in queue'
   input?: QueryAddress
   seen?: string
   reply?: ReplyLocation
@@ -33,6 +34,26 @@ export type FocusQueryRound = {
   materialOnly?: boolean
 }
 
+/** The operation may now belong to an earlier result. Never silently move it to the latest step. */
+export function updateQueryRecipient(round: FocusQueryRound, operationId: string, change: (item: QueryRecipient) => QueryRecipient) {
+  const index = round.recipients.findIndex(r => r.input?.operationId === operationId)
+  if (index >= 0) {
+    const before = round.recipients[index]!, after = change(before)
+    if (after === before) return round
+    const recipients = round.recipients.slice()
+    recipients[index] = after
+    return { ...round, recipients }
+  }
+  if (round.summary?.recipient.input?.operationId === operationId) {
+    const recipient = change(round.summary.recipient)
+    return recipient === round.summary.recipient ? round : { ...round, summary: { ...round.summary, recipient } }
+  }
+  const step = round.history?.find(item => item.recipient.input?.operationId === operationId)
+  if (!step) return round
+  const recipient = change(step.recipient)
+  return recipient === step.recipient ? round : { ...round, history: round.history!.map(item => item === step ? { ...step, recipient } : item) }
+}
+
 // Only the authored question and original references survive reload. The conversation owns every answer.
 export const recentQueryLimit = 24
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -51,8 +72,9 @@ function recipient(value: unknown): value is QueryRecipient {
     (agent.sid === undefined || id(agent.sid)) &&
     (agent.source === undefined || object(agent.source) && (agent.source.runtimeId === null || id(agent.source.runtimeId)) &&
       id(agent.sid) && agent.source.agentSessionId === agent.sid) &&
-    (receipt === 'Queued' || receipt === 'Not queued' || receipt === 'Check conversation') &&
-    (input === undefined || id(agent.sid) && object(input) && id(input.operationId) && id(input.runId)) &&
+    (receipt === 'Queued' || receipt === 'Not queued' || receipt === 'Check conversation' ||
+      receipt === 'Edited in queue' && input === undefined && reply === undefined) &&
+    (input === undefined || id(agent.sid) && object(input) && id(input.operationId) && (input.runId === undefined || id(input.runId))) &&
     (seen === undefined || id(seen)) && (reply === undefined || location(reply, agent.sid))
 }
 
@@ -61,6 +83,20 @@ export function sameLocation(a: ReplyLocation | undefined, b: ReplyLocation) {
   return a?.revision === b.revision && x?.hostId === y.hostId && x?.agentSessionId === y.agentSessionId &&
     x?.source.kind === 'native' && y.source.kind === 'native' && x.source.providerId === y.source.providerId &&
     x.source.nativeSessionId === y.source.nativeSessionId && x.source.recordId === y.source.recordId
+}
+
+export function validStoredInput(input: unknown): input is StoredInput {
+  if (!object(input) || !object(input.agent) || !id(input.agent.sid) || !recipient({ agent: input.agent, receipt: 'Queued' })) return false
+  if (input.kind === 'reference') return input.resultId === undefined && !input.agent.source
+  return input.kind === 'excerpt' && location(input.location, input.agent.sid) &&
+    (input.resultId === undefined || id(input.resultId))
+}
+
+export function matchesMaterialResult(parent: QueryRecipient, origin: Extract<StoredInput, { kind: 'excerpt' }>) {
+  const { agent } = origin
+  return parent.agent.hostId === agent.hostId && parent.agent.sid === agent.sid &&
+    (parent.agent.runtimeId === undefined || parent.agent.runtimeId === agent.runtimeId) &&
+    parent.agent.source?.runtimeId === agent.source?.runtimeId && sameLocation(parent.reply, origin.location)
 }
 
 // Process oldest first. A result may cite a frozen output of an earlier step, never itself or a future step.
@@ -82,22 +118,18 @@ function restoreStep(value: unknown, earlier: Map<string, QuerySummary>, round: 
       !id(value.label) || typeof value.citations !== 'boolean' || !Array.isArray(value.inputs) || !value.inputs.length) return
   const inputs: StoredInput[] = []
   for (const input of value.inputs) {
-    if (!object(input) || !object(input.agent) || !id(input.agent.sid) || !recipient({ agent: input.agent, receipt: 'Queued' })) return
-    const agent = input.agent as SelectedFocusAgent
-    if (input.kind === 'reference' && !value.citations && !input.resultId && !agent.source) {
+    if (!validStoredInput(input)) return
+    const { agent } = input
+    if (input.kind === 'reference') {
+      if (value.citations) return
       inputs.push({ kind: 'reference', agent })
       continue
     }
-    if (input.kind !== 'excerpt' || !location(input.location, agent.sid)) return
-    const ref = input.location as ReplyLocation
     if (input.resultId !== undefined) {
-      if (!id(input.resultId)) return
       const parent = earlier.get(input.resultId)?.recipient
-      if (!parent || parent.agent.hostId !== agent.hostId || parent.agent.sid !== agent.sid ||
-          parent.agent.runtimeId !== undefined && parent.agent.runtimeId !== agent.runtimeId ||
-          parent.agent.source?.runtimeId !== agent.source?.runtimeId || !sameLocation(parent.reply, ref)) return
+      if (!parent || !matchesMaterialResult(parent, input)) return
     }
-    inputs.push({ kind: 'excerpt', agent, location: ref, ...(input.resultId ? { resultId: input.resultId } : {}) })
+    inputs.push({ kind: 'excerpt', agent, location: input.location, ...(input.resultId ? { resultId: input.resultId } : {}) })
   }
   return { id: value.id, actionId: value.actionId, label: value.label, createdAt: value.createdAt as number,
     citations: value.citations, recipient: value.recipient, inputs }

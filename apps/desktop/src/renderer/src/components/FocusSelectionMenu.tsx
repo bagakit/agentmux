@@ -1,7 +1,6 @@
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { useContext, useRef, useState, type ReactNode } from 'react'
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
-import { focusSelectionReferences } from '../lib/focus-selection'
 import { CopyAgentsIcon, FocusSelectionActions, QueryIcon } from './FocusSelectionTools'
 import { FocusGroupDiscussion } from './FocusGroupDiscussion'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
@@ -21,7 +20,7 @@ export function FocusSelectionMenu({ selection, open, onOpenChange, onRestoreFoc
     if (next) {
       escape.current = false
       setCommands(actions)
-      setReferences(focusSelectionReferences(selection))
+      setReferences(actions?.selected ?? [...selection.values()])
     }
     onOpenChange(next)
   }}>
@@ -35,7 +34,7 @@ export function FocusSelectionMenu({ selection, open, onOpenChange, onRestoreFoc
       }))
     }}>{children}</ContextMenu.Trigger>
     {open ? <DocumentOverlayPortal component={ContextMenu.Portal}>
-      <ContextMenu.Content role="dialog" aria-label={`Actions for ${references?.length ?? selection.size} selected Agents`}
+      <ContextMenu.Content role="dialog" aria-label={`Actions for ${references?.length ?? selection.size} selected ${references?.length === 1 ? 'Agent' : 'Agents'}`}
         className="tab-context-menu focus-derive-menu" data-focus-has-derive="" collisionPadding={8}
         onKeyDownCapture={event => { if (event.key === 'Tab') event.stopPropagation() }}
         onEscapeKeyDown={() => { escape.current = true }}
