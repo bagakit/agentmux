@@ -915,6 +915,46 @@ it('retires open results on leaving Sources without reopening a directory on ret
   expect(client.mock.calls.filter(([method]) => method === 'context.discover')).toEqual([['context.discover', directoryAccount]])
 })
 
+it('rechecks only the pinned off-page source that changed and retires its late reply', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  await openPicker()
+  await click('Enter ID')
+  await change(dom.container.querySelector('[aria-label="Conversation ID"]')!, source.channelId)
+  const client = vi.mocked(api.userContext.call)
+  const offPage = { sources: [], next: source }
+  const read = pendingContext<'context.sources'>()
+  let current = row()
+  client.mockResolvedValueOnce(current).mockImplementation(async (method, input) => {
+    if (method !== 'context.sources') throw new Error('Unexpected ' + method)
+    if (!('source' in input)) return offPage
+    return current.revision === 'pending' ? read.promise : { sources: [current], next: null }
+  })
+  await click('Save source')
+  const lookup = () => client.mock.calls.filter(([method, input]) => method === 'context.sources' && 'source' in input)
+  client.mockClear()
+  const notify = watch.mock.calls[0]![0]
+  const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(200) })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    notify({ kind: 'source', source: { ...source, accountId: 'other' } })
+    await settle()
+    expect(lookup()).toEqual([])
+    current = row({ revision: 'pending' })
+    notify({ kind: 'collection', source })
+    notify({ kind: 'collection', source })
+    await settle()
+    expect(lookup()).toEqual([['context.sources', { source }]])
+    current = row({ enabled: false, revision: 'paused', displayName: 'Design team' })
+    notify({ kind: 'source', source })
+    await act(async () => read.resolve({ sources: [row({ displayName: 'Old name' })], next: null }))
+    expect(dom.container.textContent).not.toContain('Old name')
+    await settle()
+    expect(lookup()).toHaveLength(2)
+    expect(dom.container.querySelector('[data-just-saved]')?.textContent).toContain('Design team')
+    expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+  } finally { vi.useRealTimers() }
+})
+
 it('retires an off-page save receipt after leaving, without restoring a stale revision or collection state', async () => {
   await openPicker()
   await click('Enter ID')
