@@ -73,8 +73,8 @@ const variants = [
   {
     "name": "unrelated-host-takes-sdk-source",
     "path": "packages/core/src/agent-session-recovery/continuity-attempt.ts",
-    "from": "if (current.creation?.executorRevision || executor.source === 'host') {",
-    "to": "if (current.creation?.executorRevision || executor.source === 'host' || receipt.intentOperationId && ports.executors.hostExecutorOwner) {",
+    "from": "if (executor.source === 'host') {",
+    "to": "if (executor.source === 'host' || receipt.intentOperationId && ports.executors.hostExecutorOwner) {",
     "target": "retains the exact SDK invocation for the context-only retry with Host owner true",
     "expected": "to be"
   },

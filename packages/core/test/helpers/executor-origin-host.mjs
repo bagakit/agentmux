@@ -13,6 +13,15 @@ async function witness(context){
 const provider=defineAgentProvider({catalog:{id:providerId,label:'Private origin protocol',executable,expectedProcess:'node',promptDelivery:'positional-argv',readySignal:{kind:'foreground-process',expectedProcess:'node'},hookStrategy:{kind:'none'},resumeStrategy:{kind:'provider-native',locator:'session-id'},acpStrategy:{kind:'none'},capabilities:{terminal:true,timeline:'complete-events',permission:'none',providerResume:true,replyCorrelation:'none'}},
   hook:{rules:[]},buildArgs:(prompt,args)=>[...args,...prompt?[prompt]:[]],buildResumeArgs:(id,_path,prompt,args)=>[...args,'resume',id,...prompt?[prompt]:[]],
   discoverNativeSession:async context=>{const {value,assertCurrent}=await witness(context);return {handle:{kind:'provider',providerId,sessionId:value.sid,transcriptPath:join(value.root,value.sid+'.json')},assertCurrent}},
+  readPromptExecutionEvidence:async context=>{
+    if(!context.nativeHandle || !context.processId) return null
+    const { value, assertCurrent } = await witness(context)
+    if(context.env?.ORIGIN_PROFILE_ROOT !== value.root) return null
+    const history = JSON.parse(await readFile(join(value.root, value.sid + '.json'), 'utf8'))
+    if(history.sid !== value.sid || history.secret !== context.env.ORIGIN_PRIVATE_SENTINEL) return null
+    await assertCurrent()
+    return { sourceId: value.sid, id: 'original-profile-' + value.pid, state: 'idle' }
+  },
   readSessionHistoryPage:async context=>{
     const root=context.env.ORIGIN_PROFILE_ROOT,secret=context.env.ORIGIN_PRIVATE_SENTINEL
     if(!root||!secret)throw new AgentMuxError('Original private reader invocation unavailable','PRIVATE_ORIGIN_ENV_MISSING')

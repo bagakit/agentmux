@@ -8,7 +8,6 @@ import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
-import { encodeHostedValue } from '../src/hosted-value.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -52,7 +51,20 @@ it('actual Unix RPC and compiled settings CLI can discover and register while Se
   const registered = await cli(['settings', 'executors', 'register', 'unresolved', '--host', 'remote', '--input', '-'],
     JSON.stringify({ config: { ...config, command: 'claude', env: { PATH: '.' } } }))
   expect(registered.code, registered.stderr).toBe(0)
+  const profile = { id: 'primary', label: 'Primary', command: '/profile-private-command', args: ['--profile-private'], env: { PROFILE_KEY: 'hidden-value' } }
+  const rotation = { strategy: 'priority', fallback: true, profiles: [profile] }
+  const register = (profiles: typeof profile[]) => cli(['settings', 'executors', 'register', 'rotating', '--host', 'remote', '--input', '-'],
+    JSON.stringify({ config: { ...config, rotation: { ...rotation, profiles } } }))
+  const accepted = await register([profile])
+  expect(accepted.code, accepted.stderr).toBe(0)
+  const summary = { ...rotation, profiles: [{ id: 'primary', label: 'Primary' }] }
+  expect(JSON.parse(accepted.stdout).result.executor.rotation).toEqual(summary)
+  const duplicate = await register([profile, profile])
+  expect(duplicate.code).not.toBe(0)
+  expect(JSON.parse(duplicate.stderr).error.code).toBe('INVALID_CONTROL_REQUEST')
   const checked = await rpc.call('settings.executors.discover', { hostId: 'remote' })
+  expect(checked.executors.find(e => e.executorId === 'rotating')).toMatchObject({ availability: 'unknown', rotation: summary })
+  expect(JSON.stringify([accepted, duplicate, checked])).not.toMatch(/profile-private|PROFILE_KEY|hidden-value|target-secret/)
   expect(checked.executors.find(e => e.executorId === 'unresolved')).toMatchObject({ availability: 'check-failed', cause: expect.any(Object) })
   const unchecked = await rpc.call('settings.executors.discover', { hostId: 'remote', refresh: false })
   expect(unchecked.executors.every(e => e.availability === 'unknown')).toBe(true)
@@ -64,7 +76,7 @@ it('the real Hosted SDK and public target route retain control identity/auth whe
   const f = await fixture(), owner = hostedTestOwner(f.client)
   const hostedService = new AgentMuxHostedRuntimeService(f.client, null, () => owner); cleanups.push(() => hostedService.dispose())
   // The durable registry is independent of opening a Session observation. No synthetic healthy snapshot is supplied.
-  vi.spyOn(f.client, 'agentSessions').mockImplementation(() => { throw observationFailure })
+  const directory = vi.spyOn(f.client, 'readAgentSessions').mockRejectedValue(observationFailure)
   const target = new AgentMuxControlServer({ socketPath: join(f.root, 'target.sock'), coreClients: f.coreClients, hostedRuntime: () => hostedService })
   await target.start(); cleanups.push(() => target.stop())
   const transport = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: target.path } }); cleanups.push(() => transport.dispose())
@@ -75,18 +87,23 @@ it('the real Hosted SDK and public target route retain control identity/auth whe
     finally { await forwarded.dispose() }
   } }); cleanups.push(() => hosted.dispose())
   await expect(hosted.connect()).rejects.toMatchObject({ code: 'RUNTIME_UNAVAILABLE' })
+  expect(directory).toHaveBeenCalled()
   const desktop = new AgentMuxControlServer({ socketPath: join(f.root, 'desktop.sock'), coreClients: () => [{ hostId: 'remote', client: hosted }] })
   await desktop.start(); cleanups.push(() => desktop.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: desktop.path } }); cleanups.push(() => rpc.dispose())
   expect(await rpc.call('settings.executors.discover', { hostId: 'remote' })).toMatchObject({ routeHostId: 'remote', runtimeId: owner.runtimeId })
   const saved = await rpc.call('settings.executors.register', { hostId: 'remote', executorId: 'hosted-wrapper', input: { config: {
-    label: 'Hosted target', providerId: 'claude', command: f.command, args: [], env: {}, injectAgentMuxGuide: false
+    label: 'Hosted target', providerId: 'claude', command: f.command, args: [], env: {}, injectAgentMuxGuide: false,
+    rotation: { strategy: 'least-active', fallback: false, profiles: [{ id: 'first', label: 'First', env: { PRIVATE: 'hosted-only' } }] }
   } } })
   expect(saved.executor).toMatchObject({ executorId: 'hosted-wrapper', command: f.command })
-  await expect(hosted.statusAgent('caller')).rejects.toMatchObject({ code: 'RUNTIME_UNAVAILABLE' })
+  expect(saved.executor.rotation).toEqual({ strategy: 'least-active', fallback: false, profiles: [{ id: 'first', label: 'First' }] })
+  // The catalog remains unavailable. An exact Session read still has its own healthy route.
+  expect(() => hosted.agentSessions()).toThrow(expect.objectContaining({ code: 'HOSTED_SESSION_OBSERVATION_UNCONFIRMED' }))
+  await expect(hosted.statusAgent('caller')).resolves.toMatchObject({ session: { agentSessionId: 'caller' } })
   const list = vi.spyOn(f.client, 'listHostExecutors'), configure = vi.spyOn(f.client, 'configureHostExecutor')
   await expect(transport.call('runtime.invoke', { consumerId: 'consumer-invalid', fence: { runtimeId: owner.runtimeId, ownerInstanceId: 'old-owner' },
-    invocation: encodeHostedValue({ method: 'listHostExecutors', args: [] }) })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
+    invocation: { method: 'listHostExecutors', args: [] } })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
   const forged = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: desktop.path }, credentials: { ...f.credentials, capability: 'forged' } })
   cleanups.push(() => forged.dispose())
   await expect(forged.call('settings.executors.discover', { hostId: 'remote' })).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
@@ -94,6 +111,7 @@ it('the real Hosted SDK and public target route retain control identity/auth whe
     label: 'Forbidden', providerId: 'claude', command: f.command, args: [], env: {}, injectAgentMuxGuide: false
   } } })).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
   expect(list).not.toHaveBeenCalled(); expect(configure).not.toHaveBeenCalled()
+  directory.mockRestore()
   expect(await f.client.readAgentSessions()).toHaveLength(2)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })

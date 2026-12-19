@@ -39,7 +39,7 @@ describe('typed Settings resources through the sole Main owner',()=>{
   expect(Object.keys(composerShortcutSchema.shape).length).toBeGreaterThan(0)
   await expect(execute(request({operation:'settings.resource.list',resource:'executors'}),f.owner)).resolves.toEqual({operation:'settings.resource.list',resource:'executors',partial:true,items:[{id:'first',value:template},{id:'second',value:template}]})
   await expect(execute(request({operation:'settings.resource.list',resource:'prompts'}),f.owner)).resolves.toEqual({operation:'settings.resource.list',resource:'prompts',partial:true,items:prompts.map(({id,...value})=>({id,value}))})
-  expect(Object.keys(await get(f,'executors','first')).sort()).toEqual(Object.keys(executorSchema.shape).filter(k=>k!=='avatar').sort())
+  expect(Object.keys(await get(f,'executors','first')).sort()).toEqual(Object.keys(executorSchema.shape).filter(k=>k!=='avatar'&&k!=='rotation').sort())
   expect(Object.keys(await get(f,'prompts','one')).sort()).toEqual(Object.entries(composerShortcutSchema.shape).filter(([key,schema])=>key!=='id'&&!schema.isOptional()).map(([key])=>key).sort())
   const args=['','--help','a b',"a'b",'$TOKEN','src/*.ts','>',_hygiene_win32.join("C:", _hygiene_win32.sep, "folder\\file")]
   const env=JSON.parse('{"__proto__":"own","constructor":"literal","A":"line1\\nB=line2","odd key":"= value"}')
@@ -47,6 +47,33 @@ describe('typed Settings resources through the sole Main owner',()=>{
   const actual=await get(f,'executors','first')
   expect(actual.args).toEqual(args);expect(actual.env).toEqual(env);expect(Object.hasOwn(actual.env as object,'__proto__')).toBe(true)
   expect(actual.avatar).toEqual({});expect((await f.disk()).executors.first!.env).toEqual(env)
+ })
+ it('commits ordered rotation as one change across Settings, private Host reads, restart and explicit removal',async()=>{
+  const { readConfiguredExecutor } = await import('@agentmux/host/mote-resources')
+  const f=await configOwnerFixture({executors:{first:template}})
+  const profile={id:'first',label:'First',command:'./private',args:[],env:{TOKEN:'private-value'}}
+  const rotation={strategy:'round-robin' as const,fallback:false,profiles:[profile,{id:'second',label:'Second',disabled:true as const}]}
+  const update=(value:AgentMuxControlSettingsResourceFields['rotation'],expected:AgentMuxControlSettingsResourceFields['rotation']) =>
+    execute(request({operation:'settings.resource.update',resource:'executors',id:'first',changes:{rotation:value},expected:{rotation:expected}}),f.owner)
+  await update(rotation,null)
+  expect((await get(f,'executors','first')).rotation).toEqual(rotation)
+  expect((await new ConfigStore(f.store.filePath).readSaved()).executors.first).toEqual({...template,rotation})
+  expect(await readConfiguredExecutor(f.store.filePath,'first')).toEqual({...template,rotation})
+  const original=structuredClone(f.owner.current),bytes=await f.bytes()
+  await expect(update(rotation,null)).resolves.toMatchObject({changed:false})
+  await expect(update({...rotation,profiles:[profile,profile]},rotation)).rejects.toMatchObject({code:'INVALID_SETTING_VALUE',message:expect.not.stringContaining('private-value')})
+  await expect(update({...rotation,profiles:[]},rotation)).rejects.toMatchObject({code:'INVALID_SETTING_VALUE'})
+  expect(await f.bytes()).toBe(bytes)
+  expect(f.save).toHaveBeenCalledTimes(1)
+  const reordered={...rotation,profiles:[...rotation.profiles].reverse()}
+  await update(reordered,rotation)
+  await expect(f.owner.edit(original,{...original,executors:{first:{...template,rotation:{...rotation,fallback:true}}}}))
+    .rejects.toMatchObject({code:'CONFIG_CONFLICT',field:'executors.first.rotation'})
+  await expect(update(null,rotation)).rejects.toMatchObject({code:'CONFIG_CONFLICT'})
+  expect((await readConfiguredExecutor(f.store.filePath,'first')).rotation).toEqual(reordered)
+  await update(null,reordered)
+  expect(await readConfiguredExecutor(f.store.filePath,'first')).toEqual(template)
+  expect((await new ConfigStore(f.store.filePath).readSaved()).executors.first).toEqual(template)
  })
  it('adds, reads, updates and removes both resources with no overwrite or upsert',async()=>{
   const f=await configOwnerFixture({executors:{first:template,second:template},composerShortcuts:prompts})

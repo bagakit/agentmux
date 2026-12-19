@@ -55,6 +55,18 @@ it.each([0, 1])('delivers only the exact human-reviewed candidate to original de
   expect((await f.store.readMetadata('neighbor'))!.run.runId).toBe('run-neighbor')
 })
 
+it('prepares learning through the saved rotation and keeps the profile environment private', async () => {
+  const f = await learningPublicFixture()
+  f.config.executors.saved.rotation = { strategy: 'priority', fallback: false, profiles: [
+    { id: 'pause', label: 'Paused', disabled: true }, { id: 'chosen', label: 'Chosen', env: { PROFILE_ONLY: 'private-profile-value' } }
+  ] }
+  await writeFile(f.configurationPath, JSON.stringify(f.config))
+  const prepared = await f.prepare()
+  expect(f.started[0]?.env.PROFILE_ONLY).toBe('private-profile-value')
+  expect((await f.core.readAgentSession(prepared.proposer.agentSessionId))?.creation?.executorProfile).toMatchObject({ id: 'chosen', attempted: ['chosen'] })
+  expect(JSON.stringify(prepared)).not.toContain('private-profile-value')
+})
+
 it.each(['category', 'zone', 'resource'] as const)('rejects an incorrect Topic %s without approving, dispatching or disturbing the original work', async fault => {
   const f = await learningPublicFixture(), proposed = await f.propose(await f.prepare())
   const created = (await f.client.call('topic.inspect', { topicId: f.targets[1]!.topicId })).topic

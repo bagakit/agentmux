@@ -1556,6 +1556,19 @@ describe('RuntimeController configuration transaction', () => {
     })
   })
 
+  it('passes the complete local Executor rotation to Core without choosing or flattening a profile', async () => {
+    const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
+    const rotation = { strategy: 'least-active' as const, fallback: true,
+      profiles: [{ id: 'one', label: 'One', args: [], env: { KEY: 'private' } }, { id: 'two', label: 'Two', disabled: true as const }] }
+    const config: AppConfig = { ...localConfig, executors: { pool: { label: 'Pool', providerId: 'codex', command: 'wrapper',
+      args: ['--base'], env: { BASE: 'original' }, injectAgentMuxGuide: false, terminalOnly: true, rotation } } }
+    await expect(controller.launchAgent({ executorId: 'pool', hostId: 'local', workspacePath: _hygiene_fixturePath("repo") }, config))
+      .rejects.toThrow('stopped after input capture')
+    expect(client.createAgent).toHaveBeenCalledWith(expect.objectContaining({
+      executorId: 'pool', commandOverride: 'wrapper', args: ['--base'], env: { BASE: 'original' }, terminalOnly: true, executorRotation: rotation
+    }))
+  })
+
   it.each([true, false])('passes the Executor guide setting and Provider identity to Core (%s)', async (injectAgentMuxGuide) => {
     const controller = await configuredController()
     const client = runtimeFixture.FakeClient.instances[0]!

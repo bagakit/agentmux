@@ -57,8 +57,11 @@ async function fixture(savedExecutor = true) {
   inner.kernel.status = async () => run()
   const start = vi.fn(async (_input: { args: string[] }) => run()), stop = vi.fn()
   inner.kernel.start = start; inner.kernel.stop = stop
+  inner.kernel.creationRuntimeIdentity = () => ({ runtimeId: 'mote-private', instanceId: 'private-adapter', protocolVersion: 18, buildIdentity: 'fixture' })
+  inner.kernel.startPrepared = start
+  inner.kernel.inspectPreparedStart = async () => null
   inner.hookServer.isRunning = () => true
-  inner.hookServer.createBinding = () => ({ bindingId: 'b'.repeat(43), endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
+  inner.hookServer.createBinding = (_sid: string, _provider: string, bindingId: string) => ({ bindingId, endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
   vi.spyOn(client as unknown as { probePreparedAgent: typeof client.probeAgent }, 'probePreparedAgent').mockImplementation(async id => ({ providerId: id, executable: id, installed: true, capabilities: new AgentProviderRegistry().get(id).catalog.capabilities }))
   inner.ensureManagedHooks = async () => {}
   inner.ensureTerminalHandshakeOrDegrade = async (session: AgentMuxAgentSession) => session
@@ -77,7 +80,7 @@ async function fixture(savedExecutor = true) {
   await connections.configure({ operationId: 'save-bot', expectedRevision: null, connection: { connectionId: 'original-bot', adapterId: 'sample', application, label: 'Same name', enabled: true, credentialRef: 'original-credential' } })
   const host = new MoteChatHost({ connections, agents, assertTarget: agents.assertTarget })
   await host.configure({ operationId: 'configure-chat', target, expectedRevision: null, expectedConnectionRevision: 1,
-    values: { enabled: true, connection: { connectionId: 'original-bot', application }, conversationIdleMs: 30 * 60_000, strangerMessageLimit: 0 } },
+    values: { enabled: true, connection: { connectionId: 'original-bot', application }, conversationIdleMs: 30 * 60_000, strangerMessageLimit: 1 } },
   { actor: { kind: 'user', id: 'original-device-user' } })
   const incoming = { conversationKind: 'direct' as const, ingressId: 'original-ingress', connectionId: 'original-bot', application,
     externalMessageId: 'original-message', externalConversationId: 'original-private-chat', actor }
@@ -108,6 +111,19 @@ it('lazily creates through the real Mote and Core owners without a Region or fab
   expect(await f.store.load()).toEqual([expect.objectContaining({ agentSessionId: binding!.agentSessionId })])
   await expect(f.host.prepareIncoming(f.incoming)).resolves.toMatchObject({ bindingId: binding!.bindingId })
   expect(f.start).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the complete saved Mote profile order until Core binds the effective creation', async () => {
+  const f = await fixture(), creation = vi.spyOn(f.client, 'createAgentWithDelivery')
+  const rotation = { strategy: 'priority' as const, fallback: false, profiles: [
+    { id: 'paused', label: 'Paused', disabled: true as const }, { id: 'selected', label: 'Selected', args: ['--profile-only'] }
+  ] }
+  f.config.executors.chosen!.rotation = rotation
+  const binding = await f.host.prepareIncoming(f.incoming)
+  expect(creation.mock.calls[0]![0]).toMatchObject({ executorId: 'chosen', args: ['--chosen'], executorRotation: rotation })
+  expect(f.start.mock.calls[0]![0].args).toContain('--profile-only')
+  expect(f.start.mock.calls[0]![0].args).not.toContain('--chosen')
+  expect((await f.client.readAgentSession(binding!.agentSessionId))?.creation?.executorProfile).toMatchObject({ id: 'selected', attempted: ['selected'] })
 })
 
 it('requires this exact Mote saved Executor and never chooses the first Provider or creates during validation', async () => {

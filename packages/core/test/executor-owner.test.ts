@@ -1,13 +1,16 @@
 import { execFile } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '../src/control-host.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { AgentMuxHostExecutorOwner } from '../src/executor-owner.js'
-import type { AgentExecutorConfig } from '../src/types.js'
+import { parseAgentExecutorRotation } from '../src/executor-configuration.js'
+import { parseHostExecutorDescriptor } from '../src/executor-contract.js'
+import * as durable from '../src/durable-write.js'
+import type { AgentExecutorConfig, AgentExecutorRotation } from '../src/types.js'
 
 const exec = promisify(execFile)
 const roots: string[] = []
@@ -28,6 +31,89 @@ function config(command: string, overrides: Partial<AgentExecutorConfig> = {}): 
 }
 
 describe('target Host Executor owner', () => {
+  it('validates original launch profiles, accepts suspended profiles and never writes an invalid override', async () => {
+    const f = await fixture()
+    const profile = { id: 'same', label: 'Saved', disabled: true as const }
+    const rotation: AgentExecutorRotation = { strategy: 'priority', fallback: false, profiles: [profile] }
+    expect(parseAgentExecutorRotation(rotation)).toEqual(rotation)
+    const saved = await f.owner.configure({ executorId: 'fixed', config: config('missing', { rotation }) })
+    const bytes = await readFile(f.path)
+    const getter = vi.fn(() => 'private')
+    const invalid = [null, {}, { ...rotation, unsupported: true }, { ...rotation, strategy: 'other' }, { ...rotation, fallback: 1 },
+      { ...rotation, profiles: [] }, { ...rotation, profiles: [profile, { ...profile, label: 'Another' }] },
+      { ...rotation, profiles: new Array(1) }, ...[
+        { id: ' ' }, { id: ' same' }, { label: '\n' }, { disabled: false }, { command: '' }, { args: [null] },
+        { args: ['bad\0value'] }, { args: new Array(1) }, { env: { BAD: 1 } }, { env: { 'a=b': 'private' } },
+        { env: Object.defineProperty({}, 'KEY', { enumerable: true, get: getter }) },
+        { env: { KEY: 'private\0value' } }, { providerId: 'another' }, { rotation }
+      ].map(patch => ({ ...rotation, profiles: [{ ...profile, ...patch }] }))]
+    for (const candidate of invalid) {
+      expect(() => parseAgentExecutorRotation(candidate)).toThrow()
+      await expect(f.owner.configure({ executorId: 'fixed', expectedRevision: saved.executor.configRevision,
+        config: config('missing', { rotation: candidate as AgentExecutorRotation }) })).rejects.toMatchObject({
+        code: 'INVALID_EXECUTOR_CONFIGURATION', message: expect.not.stringContaining('private')
+      })
+    }
+    const relative = { ...rotation, profiles: [{ ...profile, command: './wrapper' }] }
+    expect(parseAgentExecutorRotation(relative)).toEqual(relative)
+    await expect(f.owner.configure({ executorId: 'relative', config: config('missing', { rotation: relative }) }))
+      .rejects.toMatchObject({ code: 'INVALID_EXECUTOR_CONFIGURATION' })
+    expect(getter).not.toHaveBeenCalled()
+    expect(await readFile(f.path)).toEqual(bytes)
+  })
+
+  it('retains ordered private profiles over reopen, with one durable replacement per real change and no writes on reads or replay', async () => {
+    const f = await fixture(), executorId = 'rotation'
+    const base = config('missing', { args: ['--base'] })
+    const first = { id: 'one', label: 'Primary', command: join(f.bin, 'private-command'), args: [], env: { Z: 'secret', A: 'first' } }
+    const second = { id: 'two', label: 'Second', disabled: true as const, args: ['--sensitive'] }
+    const rotation: AgentExecutorRotation = { strategy: 'round-robin', fallback: true, profiles: [first, second] }
+    const launch = { ...base, rotation }
+    const writes = vi.spyOn(durable, 'durableWriteFile')
+    try {
+      const saved = await f.owner.configure({ executorId, config: launch })
+      expect(writes).toHaveBeenCalledTimes(1)
+      const size = (await stat(f.path)).size
+      expect(Buffer.byteLength(writes.mock.calls[0]![1])).toBe(size)
+      const reopened = new AgentMuxHostExecutorOwner({ path: f.path, runtimeId: 'target-runtime', catalog: () => catalog })
+      const read = await reopened.resolve(executorId)
+      expect(read.config).toEqual(launch)
+      expect(read.descriptor).toEqual(saved.executor)
+      expect(read.descriptor.rotation).toEqual({ strategy: 'round-robin', fallback: true,
+        profiles: [{ id: 'one', label: 'Primary' }, { id: 'two', label: 'Second', disabled: true }] })
+      const inventory = await reopened.list({ refresh: true })
+      expect(inventory.executors.find(item => item.executorId === executorId)?.availability).toBe('unknown')
+      expect(JSON.stringify([inventory, saved])).not.toMatch(/private|secret|sensitive|--base/)
+      expect(await reopened.configure({ executorId, config: { ...launch, rotation: { ...rotation,
+        profiles: [{ ...first, env: { A: 'first', Z: 'secret' } }, second] } } })).toEqual(saved)
+      expect(writes).toHaveBeenCalledTimes(1)
+      const changed = { ...launch, rotation: { ...rotation, profiles: [second, first] } }
+      const updated = await reopened.configure({ executorId, expectedRevision: saved.executor.configRevision, config: changed })
+      expect(updated.executor.configRevision).not.toBe(saved.executor.configRevision)
+      expect(updated.executor.registrationRevision).not.toBe(saved.executor.registrationRevision)
+      await expect(reopened.configure({ executorId, expectedRevision: saved.executor.configRevision, config: launch }))
+        .rejects.toMatchObject({ code: 'EXECUTOR_CONFIGURATION_CONFLICT' })
+      expect((await f.owner.readConfiguration(executorId)).config).toEqual(changed)
+      expect(writes).toHaveBeenCalledTimes(2)
+      expect(Buffer.byteLength(writes.mock.calls[1]![1])).toBe((await stat(f.path)).size)
+      expect((await readdir(f.root)).sort()).toEqual(['bin', 'host-executors.json'])
+    } finally { writes.mockRestore() }
+  })
+
+  it('accepts safe dynamic rotation facts and refuses private or contradictory fields in the public descriptor', async () => {
+    const f = await fixture()
+    const profile = { id: 'first', label: 'First' }
+    const rotation: AgentExecutorRotation = { strategy: 'least-active', fallback: true, profiles: [profile] }
+    const { executor } = await f.owner.configure({ executorId: 'one', config: config('missing', { rotation }) })
+    const facts = { ...rotation, nextId: profile.id, profiles: [{ ...profile, active: 1 }], last: { id: profile.id, attempted: [profile.id] } }
+    expect(parseHostExecutorDescriptor({ ...executor, rotation: facts }).rotation).toEqual(facts)
+    for (const change of [{ nextId: 'unknown' }, { last: { id: 'first', attempted: [] } }, { profiles: [profile, profile] },
+      ...[{ active: -1 }, { active: 1.2 }, { args: [] }, { command: '/private' }, { env: { TOKEN: 'secret' } }, { disabled: true }]
+        .map(patch => ({ profiles: [{ ...profile, ...patch }] }))]) {
+      expect(() => parseHostExecutorDescriptor({ ...executor, rotation: { ...facts, ...change } })).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+    }
+  })
+
   it('reads and probes only the exact selected descriptor while ordinary discovery remains complete', async () => {
     const f = await fixture()
     await executable(join(f.bin, 'selected-command'))

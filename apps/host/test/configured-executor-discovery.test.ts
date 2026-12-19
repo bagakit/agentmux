@@ -47,7 +47,11 @@ it('the original default Host publishes saved same-Provider Executors through RP
   finally { if (previous === undefined) delete process.env.AGENTMUX_TEST_OWNER_ENTRY; else process.env.AGENTMUX_TEST_OWNER_ENTRY = previous }
   closes.push(() => f.cleanup())
   const path = join(f.env.AGENTMUX_STATE_DIRECTORY!, 'original-configuration.json'), original = JSON.parse(await readFile(path, 'utf8'))
-  original.executors = { codex: configured('Saved default'), cck3: configured('My cck3'), second: configured('Other same Provider') }
+  const rotation = { strategy: 'priority', fallback: true, profiles: [
+    { id: 'initial', label: 'Initial', disabled: true },
+    { id: 'backup', label: 'Backup', command: '/private-profile-command', args: ['--private-profile-arg'], env: { PRIVATE_PROFILE: 'profile-value' } }
+  ] }
+  original.executors = { codex: configured('Saved default'), cck3: { ...configured('My cck3'), rotation }, second: configured('Other same Provider') }
   await writeFile(path, JSON.stringify(original))
   const bytes = await readFile(path, 'utf8')
   async function check() {
@@ -57,13 +61,18 @@ it('the original default Host publishes saved same-Provider Executors through RP
       expect(reading.executors.filter(value => value.source === 'configured').map(value => [value.executorId, value.label, value.providerId]))
         .toEqual([['codex', 'Saved default', 'codex'], ['cck3', 'My cck3', 'codex'], ['second', 'Other same Provider', 'codex']])
       expect(reading.executors.filter(value => value.source === 'configured').every(value => value.registrationRevision === undefined)).toBe(true)
-      expect(JSON.stringify(reading)).not.toMatch(/original-private-argument|original-private-value|PRIVATE_SETTING/)
+      expect(reading.executors.find(value => value.executorId === 'cck3')?.rotation).toMatchObject({
+        strategy: 'priority', fallback: true, profiles: [{ id: 'initial', disabled: true }, { id: 'backup', label: 'Backup' }]
+      })
+      expect(JSON.stringify(reading)).not.toMatch(/original-private-argument|original-private-value|PRIVATE_SETTING|private-profile|PRIVATE_PROFILE|profile-value/)
       const cli = await promisify(execFile)(process.execPath, ['--experimental-transform-types', '--import', loader,
         resolve(import.meta.dirname, '../../../packages/core/src/agentmux.ts'), '--endpoint', 'unix:' + f.socketPath,
         'settings', 'executors', 'discover', '--host', 'local', '--refresh', 'false'], { env: f.env, timeout: 20_000 })
       expect(JSON.parse(cli.stdout).result.executors).toEqual(reading.executors)
       const selected = await rpc.call('settings.executors.discover', { hostId: 'local', executorId: 'cck3', refresh: false })
       expect(selected.executors).toHaveLength(1); expect(selected.executors[0]).toMatchObject({ executorId: 'cck3', source: 'configured', launchOptions: expect.any(Array) })
+      expect(selected.executors[0]?.rotation).toEqual(reading.executors.find(value => value.executorId === 'cck3')?.rotation)
+      expect((await readConfiguredExecutors(path, 'cck3')).cck3?.rotation).toEqual(rotation)
       expect((await (await f.client()).readAgentSessions())).toEqual([])
     } finally { await rpc.dispose() }
   }
