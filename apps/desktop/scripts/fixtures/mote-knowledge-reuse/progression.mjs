@@ -243,7 +243,7 @@ async function scenario(item) {
   }
 }
 
-if (!live) {
+if (!live && !suite) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'amux-snapshot-')))
   try {
     const mote = join(dir, 'mote')

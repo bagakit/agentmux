@@ -254,8 +254,8 @@ function testTrialScore() {
   assert.ok(!result('ellipsis-change','蓝线｜31 件｜S4').pass)
 }
 
-if (!review && !live) {
-  testTrialScore()
+function testScores() {
+  if (dreaming) return testTrialScore()
   const answer = { type: 'agent_message' }
   const read = { type: 'command_execution', status: 'completed', exit_code: 0, aggregated_output: body(old) }
   const output = readerOutput([read,answer], body(old))
@@ -318,6 +318,7 @@ if (!review && !live) {
     const reader = { state: 'withdrawn', response: { answer: retired.fresh } }
     assert.ok(scoreImplicit('extension-correction', [withdrawn, reader]).strict)
     assert.ok(!scoreImplicit('extension-correction', [{ ...withdrawn, calls: writes }, reader]).strict)
+    return
   }
   const result = (calls, rule, answer) => score('change', [{ role: 'writer', calls },
     { state: 'current', after: ['', body(rule)], response: { answer } }])
@@ -370,6 +371,7 @@ if (!review && !live) {
   assert.ok(!restore({ ...forgotten, calls: [] }).verifiedWrite)
   assert.ok(!restore({ ...forgotten, after: [route, body(old)] }).verifiedWrite)
 }
+if (!review && !live) testScores()
 if (review) {
   const load = async file => JSON.parse(await readFile(join(executor, file + '.json'), 'utf8'))
   const plan = await load('plan')
@@ -467,7 +469,7 @@ if (review) {
 }
 const names = selected.length ? selected : Object.keys(cases)
 assert.ok(new Set(names).size === names.length && names.every(name => Object.hasOwn(cases, name)))
-const threads = new Set()
+const threads = new Set(), probes = new Set()
 let executable, output
 if (live) {
   // Check the same native process and isolated Files helpers before spending a model turn.
@@ -539,10 +541,15 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
         const help = await promisify(execFile)(wrapper, ['mote','--skill'], { env, cwd })
         assert.ok(help.stdout.includes('amux knowledge memory --help'))
       }
-      const probe = await promisify(execFile)(wrapper, query, { env, cwd })
-      const read = JSON.parse(probe.stdout).result.result
-      assert.equal(read.status, 'read', read.code ?? read.status)
-      assert.equal(read.document.content, before[0])
+      // Every fixture must reach its own prompt. The CLI adapter only varies by access mode.
+      assert.ok(text.includes(task) && text.includes(memoryIndexForLaunch(before[0]).trim()), name)
+      if (!probes.has(writable)) {
+        probes.add(writable)
+        const probe = await promisify(execFile)(wrapper, query, { env, cwd })
+        const read = JSON.parse(probe.stdout).result.result
+        assert.equal(read.status, 'read', read.code ?? read.status)
+        assert.equal(read.document.content, before[0])
+      }
       if (name === 'omitted') {
         const input = join(dir, 'scope.json')
         await writeFile(input, JSON.stringify(await address()))
@@ -702,4 +709,4 @@ const jobs = await Promise.allSettled(Array.from({ length: Math.min(3,names.leng
   }
 }))
 for (const job of jobs) if (job.status === 'rejected') throw job.reason
-console.log({ scenarios: names.length, threads: threads.size })
+console.log({ scenarios: names.length, threads: threads.size, cliReadProbes: probes.size })
