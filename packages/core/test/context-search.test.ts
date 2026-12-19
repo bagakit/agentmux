@@ -16,7 +16,7 @@ const revision = '0123456789abcdef'.repeat(4)
 const cursor = { at: 40, sequence: 7, revision }
 const input = { sources: [source], text: '查' } satisfies UserContextParamsMap[typeof method]
 const hit = {
-  ref: { source, sequence: 6 }, at: 40, kind: 'post', senderId: 'author-A', senderName: 'Στέλλα 李', displayName: 'Design',
+  ref: { source, sequence: 6 }, version: 'a'.repeat(64), at: 40, kind: 'post', senderId: 'author-A', senderName: 'Στέλλα 李', displayName: 'Design',
   field: 'body', snippet: '🙂查找', start: 2, length: 1, mediaCount: 0
 } satisfies ContextSearchResult['items'][number]
 const page = { items: [hit], checked: 1, sourceCount: 1, next: null } satisfies UserContextResultMap[typeof method]
@@ -140,7 +140,7 @@ it('rejects foreign references, invalid metadata and extra fields at every recei
   }
   for (const extra of [{ senderId: ' ' }, { senderId: 'a\0b' }, { senderName: undefined }, { senderName: 'x'.repeat(257) },
     { senderName: '\ud800' }, { displayName: '\n' }, { displayName: 'x'.repeat(4097) }, { kind: 'document' },
-    { kind: 'unknown' }, { field: 'metadata' }, { mediaCount: -1 }, { mediaCount: 0.5 }, { mediaCount: 2 ** 53 },
+    { kind: 'unknown' }, { field: 'metadata' }, { version: undefined }, { version: 'old' }, { mediaCount: -1 }, { mediaCount: 0.5 }, { mediaCount: 2 ** 53 },
     { mediaCount: '1' }, { event: {} }, { subscriptionId: 'grant' }, { deleted: true }]) {
     rejectPage({ ...page, items: [{ ...hit, ...extra }] })
   }
@@ -254,8 +254,12 @@ it('allows only the local user to search over Unix RPC and reuses the returned r
       const found = await user.call(method, input)
       expect(found).toEqual(partial)
       expect(call).toHaveBeenLastCalledWith(method, input, expect.objectContaining({ assertCurrent: expect.any(Function) }))
-      await expect(user.call('context.item', found.items[0]!.ref)).resolves.toEqual(original)
-      expect(call).toHaveBeenLastCalledWith('context.item', hit.ref, expect.anything())
+      const match = found.items[0]!
+      const point = { ...match.ref, expectedVersion: match.version }
+      await expect(user.call('context.item', point)).resolves.toEqual(original)
+      expect(call).toHaveBeenLastCalledWith('context.item', point, expect.anything())
+      await expect(user.call('context.item', { ...point, expectedVersion: '' })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+      await expect(user.call('context.history', { source, expectedVersion: match.version })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
       expect(call).toHaveBeenCalledTimes(3)
     } finally { user.dispose() }
   } finally {

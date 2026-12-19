@@ -40,7 +40,7 @@ const inputs = {
 } satisfies HumanSourceParamsMap
 const outputs = {
   'context.search': {
-    items: [{ ref: inputs['context.item'], at: event.at, kind: event.kind, senderId: event.senderId,
+    items: [{ ref: inputs['context.item'], version: 'a'.repeat(64), at: event.at, kind: event.kind, senderId: event.senderId,
       field: 'body', snippet: event.text, start: 0, length: 5, mediaCount: 0 }],
     checked: 1, sourceCount: 1, next: null
   },
