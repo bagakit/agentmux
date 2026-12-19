@@ -401,8 +401,7 @@ it('opens an unloaded namesake at the exact version once, then restores the sele
 
 it.each<[string, History]>([
   ['wrong source', { source: first, next: null, events: [message] }],
-  ['replacement', { source: second, next: null, events: [{ ...message, sequence: 19 }] }],
-  ['withdrawal', { source: second, next: null, events: [{ ...message, deleted: true as const }] }]
+  ['replacement', { source: second, next: null, events: [{ ...message, sequence: 19 }] }]
 ])('keeps the original result visible on %s and retries the same saved version', async (_, page) => {
   history.mockResolvedValueOnce(page)
   await openSearch()
@@ -414,6 +413,92 @@ it.each<[string, History]>([
   await click('Retry')
   expect(history.mock.calls.map(([request]) => [request.source, request.anchor])).toEqual([[second, 17], [second, 17]])
   expect(region().querySelector('.hi-context-reader')?.textContent).toContain(message.text)
+  expect(search).toHaveBeenCalledTimes(1)
+})
+
+it('offers a fresh search for a confirmed withdrawal instead of retrying a retired version', async () => {
+  history.mockResolvedValueOnce({ source: second, next: null, events: [{ ...message, deleted: true, text: '' }] })
+  await openSearch()
+  await submit()
+  await dom.click('.hi-hit')
+  expect(status()).toContain('Refresh needed')
+  expect(region().textContent).not.toMatch(/Try again|Retry|End of saved history/)
+  expect(matches()[0]?.textContent).toContain(hit.snippet)
+  await click('Refresh results')
+  expect(history).toHaveBeenCalledTimes(1)
+  expect(search).toHaveBeenCalledTimes(2)
+})
+
+it('rechecks the visible namesake only and returns to the same expired hit when its original is gone', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  directory.mockResolvedValue({ sources: [saved, elsewhere], next: null })
+  await dom.render(<HumanContextSurface />)
+  await dom.click('.hi-row')
+  await click('Search all saved messages')
+  await type(keywords, '海报')
+  await submit()
+  await dom.click('.hi-hit')
+  const notify = watch.mock.calls[0]![0]
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const changed = async (source: typeof first) => {
+      for (let count = 0; count < 4; count++) notify({ kind: 'collection', source })
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    }
+    await changed(first)
+    expect(history).toHaveBeenCalledTimes(2)
+    history.mockRejectedValueOnce(Error('Local read interrupted'))
+    await changed(second)
+    expect(region().querySelector('.hi-context-reader')?.textContent).toContain('Local read interrupted')
+    expect(region().querySelector('.hi-log')?.textContent).toContain(message.text)
+    history.mockResolvedValueOnce({ source: second, next: null, events: [{ ...message, truncated: true }] })
+    item.mockResolvedValueOnce({ source: second, sequence: 17, event: { ...message, text: '海报完整正文' } })
+    await dom.click('.hi-context-reader [role=alert] button')
+    expect(region().querySelector('.hi-log')?.textContent).toContain('海报完整正文')
+    history.mockRejectedValueOnce(Object.assign(Error('Original retired'), { code: 'INVALID_CONTROL_REQUEST' }))
+    await changed(second)
+    expect(history.mock.calls.slice(2).map(([request]) => [request.source, request.anchor])).toEqual(Array(3).fill([second, 17]))
+    expect(region().querySelector('.hi-context-reader')).toBeNull()
+    expect(status()).toContain('Refresh needed')
+    expect(region().querySelector('[role=alert]')?.textContent).toMatch(/refresh/i)
+    expect(region().textContent).not.toMatch(/End of saved history|Try again|Retry/)
+    expect(document.activeElement).toBe(matches()[0])
+    expect(input(keywords).value).toBe('海报')
+    expect(search).toHaveBeenCalledTimes(1)
+    await dom.click('.hi-across [aria-label="Back to chat"]')
+    expect(history).toHaveBeenLastCalledWith(expect.objectContaining({ source: first }))
+  } finally { vi.useRealTimers() }
+})
+
+it('rejects a replacement delivered by the thread even when the native message ID still matches', async () => {
+  const original = { ...message, threadId: 'topic', parentId: 'root' }
+  const newer = { ...message, id: 'next', sequence: 19, at: at + 1 }
+  const root = { ...message, id: 'root', sequence: 15 }
+  history.mockResolvedValueOnce({ source: second, next: null, events: [newer, original, root] })
+    .mockResolvedValueOnce({ source: second, next: null, events: [{ ...original, sequence: 23, text: 'replacement' }] })
+  await openSearch()
+  await submit()
+  await dom.click('.hi-hit')
+  await dom.click('.hi-context-reader .hi-quote')
+  expect(history.mock.calls[1]?.[0].topicId).toBe('topic')
+  expect(region().textContent).not.toContain('replacement')
+  expect(region().querySelector('.hi-context-reader')).toBeNull()
+  expect(status()).toContain('Refresh needed')
+  expect(matches()[0]?.textContent).toContain(hit.snippet)
+  await click('Refresh results')
+  expect(status()).toContain('End of saved history')
+})
+
+it('revalidates a located version on return without replaying the search', async () => {
+  await openSearch()
+  await submit()
+  await dom.click('.hi-hit')
+  await act(async () => { useAppStore.setState({ mainSurface: 'workbench' }) })
+  expect(history).toHaveBeenCalledTimes(1)
+  history.mockRejectedValueOnce(Object.assign(Error('Original retired'), { code: 'INVALID_CONTROL_REQUEST' }))
+  await act(async () => { useAppStore.setState({ mainSurface: 'human-context' }) })
+  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([17, 17])
+  expect(status()).toContain('Refresh needed')
   expect(search).toHaveBeenCalledTimes(1)
 })
 
