@@ -242,7 +242,7 @@ it('presents Toolkit under User Interface through the actual shell and preserves
   expect(groups.find(group => group.id === 'cluster')!.items.map(item => item.id)).toEqual(['remote-execution', 'hosts', 'devices', 'network-node'])
   const toolkit = groups.find(group => group.title === 'Toolkit')!
   expect([...new Set(toolkit.items.map(item => 'branch' in item ? item.branch : item.title))]).toEqual([
-    'Performance', 'Mobile connection', 'Agent observation', 'Automation', 'Custom'
+    'Performance', 'Mobile shortcut', 'Agent observation', 'Automation', 'Custom'
   ])
   expect(groups.find(group => group.title === 'Preferences')!.items.map(item => item.id)).not.toContain('toolkit-custom')
   await section('Custom')
@@ -251,7 +251,7 @@ it('presents Toolkit under User Interface through the actual shell and preserves
   await input('.toolkit-editor__name input', 'Keep my custom draft')
   const pane = connected('[data-settings-pane="toolkit-custom"]')
   expect(pane.querySelectorAll('[data-tool-id]')).toHaveLength(1)
-  for (const [name, id] of [['Performance', 'toolkit-performance'], ['Mobile connection', 'toolkit-mobile'],
+  for (const [name, id] of [['Performance', 'toolkit-performance'], ['Mobile shortcut', 'toolkit-mobile'],
     ['Agent observation', 'toolkit-observation']] as const) {
     await section(name)
     const page = connected<HTMLElement>(`[data-settings-pane="${id}"]`)
