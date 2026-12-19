@@ -146,7 +146,11 @@ function ProfileActions({ index, rotation, name, owner, registering, edit, move,
       <Menu.Portal><div className="window-overlay-host__entry" data-overlay-layer="popover">
         <Menu.Content className="tab-context-menu" aria-label={label} align="end" sideOffset={4} collisionPadding={8}
           onCloseAutoFocus={event => {
-            if (handoff.current) event.preventDefault()
+            // Radix restores focus after unmount. A fast second action may
+            // already own focus in another row or in its open menu.
+            const active = trigger.current?.ownerDocument.activeElement
+            if (handoff.current || (active?.isConnected && active !== active.ownerDocument.body &&
+              !(event.target as Node).contains(active))) event.preventDefault()
             handoff.current = false
           }}>
           <Menu.Item className="tab-context-menu__item" onSelect={() => { handoff.current = true; edit() }}><SemanticIcon name="action.edit" size={14} />Edit profile</Menu.Item>
