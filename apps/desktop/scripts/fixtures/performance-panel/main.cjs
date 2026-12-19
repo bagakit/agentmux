@@ -141,7 +141,7 @@ app.whenReady().then(async()=>{
     const point=async expression=>read('(()=>{const n='+expression+';if(!n?.isConnected||!n.checkVisibility())throw Error("原connected可见控制缺失");const r=n.getBoundingClientRect();for(const f of [.5,.15,.85]){const x=r.x+r.width*.5,y=r.y+r.height*f;if(n.contains(document.elementFromPoint(x,y)))return{x,y,label:n.getAttribute("aria-label")||n.textContent.trim()}}throw Error("原pointer目标不可达: "+n.className)})()')
     const click=async expression=>{let p;try{p=await point(expression)}catch{await read('('+expression+').scrollIntoView({block:"nearest"})');await settle();p=await point(expression)}
       win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...p});win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...p});raw.actions.push({type:'click',...p});await settle()}
-    const hover=async()=>{const p=await point(q('.performance-trigger'));win.webContents.sendInputEvent({type:'mouseMove',x:p.x,y:p.y});raw.actions.push({type:'hover',...p});await until('!!document.querySelector(".performance-popover")');await settle()}
+    const hover=async()=>{const p=await point(q('[data-toolkit-id=performance]'));win.webContents.sendInputEvent({type:'mouseMove',x:p.x,y:p.y});raw.actions.push({type:'hover',...p});await until('!!document.querySelector(".performance-popover")');await settle()}
     const key=async keyCode=>{win.webContents.sendInputEvent({type:'keyDown',keyCode});if(keyCode==='Return')win.webContents.sendInputEvent({type:'char',keyCode:'\r'});win.webContents.sendInputEvent({type:'keyUp',keyCode});await settle()}
     const close=async()=>{await click(q('[data-toolkit-close]'));await until('!document.querySelector(".performance-popover")');assert.equal(leases.size,0,'Close释放真实registeredIPC此lease')}
     const scene=async(width,theme)=>{win.setContentSize(width,900);await read('window.performanceScene.theme('+JSON.stringify(theme)+')');await until('innerWidth==='+width+'&&document.documentElement.dataset.appearance==='+JSON.stringify(theme));await settle()}
@@ -178,14 +178,14 @@ app.whenReady().then(async()=>{
     }
     const capture=async(file,description)=>{
       await settle()
-      const geometry=await read('(()=>{const p=document.querySelector(".performance-popover"),s=document.querySelector(".window-status-bar"),t=document.querySelector(".performance-trigger"),r=p?.getBoundingClientRect(),rect=q=>document.querySelector(q)?.getBoundingClientRect().toJSON();return{width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth,panel:r?.toJSON(),footer:s?.getBoundingClientRect().toJSON(),trigger:t?.getBoundingClientRect().toJSON(),settings:rect(".surface-navigation [aria-label=Settings]"),keyboard:rect("[aria-label=\\"Keyboard shortcuts\\"]"),navigation:rect(".surface-navigation__surfaces"),text:p?.textContent,role:p?.getAttribute("role"),focus:document.activeElement?.getAttribute("aria-label"),animationCount:p?[...p.querySelectorAll("*"),p].flatMap(n=>n.getAnimations()).filter(a=>a.playState==="running").length:0}})()')
+      const geometry=await read('(()=>{const p=document.querySelector(".performance-popover"),s=document.querySelector(".window-status-bar"),t=document.querySelector("[data-toolkit-id=performance]"),r=p?.getBoundingClientRect(),rect=q=>document.querySelector(q)?.getBoundingClientRect().toJSON();return{width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth,panel:r?.toJSON(),footer:s?.getBoundingClientRect().toJSON(),trigger:t?.getBoundingClientRect().toJSON(),settings:rect(".surface-navigation [aria-label=Settings]"),keyboard:rect("[aria-label=\\"Keyboard shortcuts\\"]"),navigation:rect(".surface-navigation__surfaces"),text:p?.textContent,role:p?.getAttribute("role"),focus:document.activeElement?.getAttribute("aria-label"),animationCount:p?[...p.querySelectorAll("*"),p].flatMap(n=>n.getAnimations()).filter(a=>a.playState==="running").length:0}})()')
       assert.equal(geometry.overflow,0,'实际App无横溢');assert.equal(geometry.role,'dialog')
       assert.ok(geometry.panel.width>0&&geometry.panel.x>=0&&geometry.panel.right<=geometry.width+1,'原浮窗位于实际viewport')
       assert.ok(geometry.panel.top>=0&&geometry.panel.bottom<=geometry.footer.top+1,'实际浮窗不遮状态栏入口')
       assert.ok(geometry.navigation.right<=geometry.settings.left&&geometry.settings.right<=geometry.keyboard.left&&geometry.keyboard.right<=geometry.trigger.left&&geometry.trigger.right<=geometry.footer.right,'实际Settings在左、Toolkit为右端工具位')
       const png=(await win.webContents.capturePage()).toPNG();fs.writeFileSync(path.join(evidence,file),png);raw.frames.push({file,sha256:createHash('sha256').update(png).digest('hex'),description,geometry})
     }
-    await until('window.performanceScene?.ready&&!!document.querySelector(".performance-trigger")&&!!document.querySelector(".xterm-helper-textarea")')
+    await until('window.performanceScene?.ready&&!!document.querySelector("[data-toolkit-id=performance]")&&!!document.querySelector(".xterm-helper-textarea")')
     stage('scene-ready')
     await settle()
     const surface=await read('window.performanceScene.surface()')
@@ -195,7 +195,7 @@ app.whenReady().then(async()=>{
       const before=JSON.parse(fs.readFileSync(path.join(evidence,'control-render.json'))).surface
       assert.deepEqual(surface,before,'Joined真实tool执行仍保原durable工作面')
       assert.equal((await performanceCurrent()).consumerCount,0,'真实Toolkit关闭无观察')
-      await click(q('.performance-trigger'))
+      await click(q('[data-toolkit-id=performance]'))
       await until('document.querySelector(".performance-status")?.textContent.includes("Observing")')
       const deadline=Date.now()+15000
       while((await performanceCurrent()).sequence<2&&Date.now()<deadline)await pause(50)
@@ -241,7 +241,7 @@ app.whenReady().then(async()=>{
       raw.qualificationScope='toolkit-agent-cards-only'
       raw.boundary='Actual App/Toolkit shared standard cards and all-observed-Run totals; controlled Metrics source, no user Run or install action.'
       assert.equal(leases.size,0)
-      await click(q('.performance-trigger'));await click(q('[data-settings-target="runs"]'))
+      await click(q('[data-toolkit-id=performance]'));await click(q('[data-settings-target="runs"]'))
       await until('!!document.querySelector("[data-toolkit-agent-card][data-agent-card-state=resolved]")')
       assert.equal(await read('document.querySelectorAll(".performance-contributor").length'),5)
       assert.ok((await read('document.querySelector("[data-run-total-values]").textContent')).includes('42.8%'))
@@ -283,7 +283,7 @@ app.whenReady().then(async()=>{
     } else if(phase==='epoch-peak') {
       raw.qualificationScope='epoch-peak-only'
       const originalWrites=await read('window.performanceScene.writes.length')
-      await click(q('.performance-trigger'))
+      await click(q('[data-toolkit-id=performance]'))
       const focusByKeyboard=async selector=>{
         for(let i=0;i<40;i++) {
           if(await read('document.activeElement===document.querySelector('+JSON.stringify(selector)+')'))return
@@ -328,7 +328,7 @@ app.whenReady().then(async()=>{
         const originalPid=r.process.pid,originalCreated=r.process.creationTime;o.window={windowId:target.windowId,webContentsId:target.webContentsId,generation:target.generation};r.window={...o.window};r.process={pid:target.pid,creationTime:target.creationTime};
         o.app.data.processes=o.app.data.processes.map(p=>p.pid===originalPid&&p.creationTime===originalCreated?{...p,pid:target.pid,creationTime:target.creationTime}:p);
         window.diagnosticSnapshot=snapshot;return window.performanceScene.publish(snapshot)}.toString()+')('+JSON.stringify(target)+')')
-      await click(q('.performance-trigger'))
+      await click(q('[data-toolkit-id=performance]'))
       const renderer='[data-performance-role="renderer"]'
       await click(q(renderer+' > summary'))
       await capture('normal-expanded.png','Actual App dense process details / original overlay and body')
@@ -427,7 +427,7 @@ app.whenReady().then(async()=>{
         const result={type:'native-wheel',channel:'CDP Input.dispatchMouseEvent',deltaY,before,after};raw.actions.push(result);return result
       }
       const publish=async state=>{await read('window.performanceScene.publishAttribution('+JSON.stringify(state)+')');await settle();raw.actions.push({type:'attribution-publish',state,at:Date.now()})}
-      await click(q('.performance-trigger'));await until('!!document.querySelector('+JSON.stringify(renderer)+')')
+      await click(q('[data-toolkit-id=performance]'));await until('!!document.querySelector('+JSON.stringify(renderer)+')')
       assert.equal(leases.size,1,'归因实际Toolkit一个观察consumer')
       await focusByKeyboard(summary)
       assert.equal(await read('document.querySelector('+JSON.stringify(renderer)+').open'),false,'真实details初始收拢')
@@ -503,7 +503,7 @@ app.whenReady().then(async()=>{
         }
         raw.buttonStates.push({state:'idle',styles})
         if(process.env.AGENTMUX_PERFORMANCE_BUTTON_MUTANT==='focus'){
-          await click(q('.performance-trigger'));await key('Escape')
+          await click(q('[data-toolkit-id=performance]'));await key('Escape')
           // 真实Tab经过合法通知邻接，只在本轮七入口检查owning focus。
           for(let i=0;i<8;i++){
             win.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab',modifiers:['shift']});win.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab',modifiers:['shift']});await settle()
@@ -517,7 +517,7 @@ app.whenReady().then(async()=>{
         let anchor, navigationAnchor, rightAnchor
         for(const variant of ['label','icon','disabled']) {
           await read('window.performanceScene.preferences('+JSON.stringify(variant!=='disabled')+','+JSON.stringify(variant==='icon'?'icon':'label')+')');await settle()
-          const geometry=await read('(()=>{const s=document.querySelector(".surface-navigation [aria-label=Settings]"),t=document.querySelector(".performance-trigger"),n=document.querySelector(".surface-navigation__surfaces"),k=document.querySelector("[data-shortcut-help-open]"),u=document.querySelector(".window-status-bar__utilities");return{width:innerWidth,overflow:document.documentElement.scrollWidth-innerWidth,settings:s?.getBoundingClientRect().toJSON(),navigation:n.getBoundingClientRect().toJSON(),navigationButtons:[...n.querySelectorAll("button")].map(b=>({label:b.getAttribute("aria-label"),bounds:b.getBoundingClientRect().toJSON()})),utilities:u.getBoundingClientRect().toJSON(),keyboard:k.getBoundingClientRect().toJSON(),trigger:t?.getBoundingClientRect().toJSON(),label:t?.getAttribute("aria-label"),text:t?.textContent,spanWidth:t?.querySelector("span")?.getBoundingClientRect().width,settingsConnected:!!s?.isConnected&&s.checkVisibility(),settingsCount:document.querySelectorAll(".window-status-bar [aria-label=Settings]").length,settingsAfterGroup:s?.previousElementSibling===n,settingsAriaCurrent:s?.hasAttribute("aria-current"),rightSettings:!!document.querySelector(".window-status-bar__right [aria-label=Settings]"),rightToolkit:!t||!!t.closest(".window-status-bar__right .window-status-bar__toolkits")}})()')
+          const geometry=await read('(()=>{const s=document.querySelector(".surface-navigation [aria-label=Settings]"),t=document.querySelector("[data-toolkit-id=performance]"),n=document.querySelector(".surface-navigation__surfaces"),k=document.querySelector("[data-shortcut-help-open]"),u=document.querySelector(".window-status-bar__utilities");return{width:innerWidth,overflow:document.documentElement.scrollWidth-innerWidth,settings:s?.getBoundingClientRect().toJSON(),navigation:n.getBoundingClientRect().toJSON(),navigationButtons:[...n.querySelectorAll("button")].map(b=>({label:b.getAttribute("aria-label"),bounds:b.getBoundingClientRect().toJSON()})),utilities:u.getBoundingClientRect().toJSON(),keyboard:k.getBoundingClientRect().toJSON(),trigger:t?.getBoundingClientRect().toJSON(),label:t?.getAttribute("aria-label"),text:t?.textContent,spanWidth:t?.querySelector("span")?.getBoundingClientRect().width,settingsConnected:!!s?.isConnected&&s.checkVisibility(),settingsCount:document.querySelectorAll(".window-status-bar [aria-label=Settings]").length,settingsAfterGroup:s?.previousElementSibling===n,settingsAriaCurrent:s?.hasAttribute("aria-current"),rightSettings:!!document.querySelector(".window-status-bar__right [aria-label=Settings]"),rightToolkit:!t||!!t.closest(".window-status-bar__right .window-status-bar__toolkits")}})()')
           assert.equal(geometry.overflow,0);assert.equal(geometry.settingsCount,1);assert.equal(geometry.settingsConnected,true);assert.equal(geometry.settingsAfterGroup,true);assert.equal(geometry.settingsAriaCurrent,false);assert.equal(geometry.rightSettings,false);assert.equal(geometry.rightToolkit,true)
           assert.equal(geometry.navigationButtons.length,4,'原Work surfaces四按钮不混入Settings')
           for(const bounds of [geometry.settings,geometry.keyboard,geometry.navigation,...geometry.navigationButtons.map(b=>b.bounds),...(geometry.trigger?[geometry.trigger]:[])])assert.ok(bounds.width>0&&bounds.height>0&&bounds.x>=0&&bounds.right<=width,'实际connected控件正面积且在viewport')
@@ -526,7 +526,7 @@ app.whenReady().then(async()=>{
           else {anchor=geometry.settings;navigationAnchor=geometry.navigationButtons;rightAnchor=geometry.utilities.right}
           await point(q('.surface-navigation [aria-label="Settings"]'));await point(q('[data-shortcut-help-open]'))
           if(variant==='disabled')assert.equal(geometry.trigger,undefined,'关闭配置移除Toolkit入口')
-          else {assert.equal(geometry.label,'Performance');assert.ok(geometry.keyboard.right<=geometry.trigger.left&&geometry.trigger.right<=geometry.utilities.right);await point(q('.performance-trigger'))
+          else {assert.equal(geometry.label,'Performance');assert.ok(geometry.keyboard.right<=geometry.trigger.left&&geometry.trigger.right<=geometry.utilities.right);await point(q('[data-toolkit-id=performance]'))
             if(variant==='label'){assert.equal(geometry.text,'Performance');assert.ok(geometry.spanWidth>=20,'窄窗label保可见文字与完整accessible name')}
             else {assert.equal(geometry.text,'');if(phase==='buttons')assert.ok(geometry.trigger.width<=geometry.keyboard.width+4,'icon-only Performance无独有40px空槽')}}
           raw.statusbarGeometry.push({variant,...geometry})
@@ -540,8 +540,8 @@ app.whenReady().then(async()=>{
       assert.ok(keyboardTargets.length>=7&&requiredTargets.every(label=>keyboardTargets.includes(label)),'原七入口都在真实Footer焦点序列中，保现System notifications邻接')
       raw.statusbarKeyboard=[]
       for(const width of [1480,640,320]) {
-        await scene(width,'dark');await click(q('.performance-trigger'));await key('Escape')
-        assert.equal(await read('document.activeElement===document.querySelector(".performance-trigger")'),true,'显式浮窗Escape真实回入口')
+        await scene(width,'dark');await click(q('[data-toolkit-id=performance]'));await key('Escape')
+        assert.equal(await read('document.activeElement===document.querySelector("[data-toolkit-id=performance]")'),true,'显式浮窗Escape真实回入口')
         const reached=new Set(['Performance']),nativeTab=[]
         for(const expected of keyboardTargets.slice(0,-1).reverse()) {
           win.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab',modifiers:['shift']});win.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab',modifiers:['shift']});await settle()
@@ -599,7 +599,7 @@ app.whenReady().then(async()=>{
           await click(q('.surface-navigation__surfaces [aria-current="page"]'));assert.equal(await read('window.performanceScene.mainSurface()'),mainSurface,'当前Space可信click保原工作面')
           for(const width of [1480,320]){
             await scene(width,'dark');await move(q('[data-shortcut-help-open]'));await captureButtons(width+'-dark-keyboard-hover.png','Light Keyboard hover / full App')
-            await click(q('.performance-trigger'));await key('Escape')
+            await click(q('[data-toolkit-id=performance]'));await key('Escape')
             do{win.webContents.sendInputEvent({type:'keyDown',keyCode:'Tab',modifiers:['shift']});win.webContents.sendInputEvent({type:'keyUp',keyCode:'Tab',modifiers:['shift']});await settle()}while(!await read('document.activeElement.matches('+JSON.stringify(buttonSelector)+')'))
             await focusStyle();await captureButtons(width+'-dark-native-focus.png','Real native Tab focus / complete visible outline')
           }
@@ -611,7 +611,7 @@ app.whenReady().then(async()=>{
           await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[]});await settle();assert.equal(await read('matchMedia("(prefers-reduced-motion: reduce)").matches'),false)
         }
         for(const [width,theme,file] of [[1480,'dark','1480-dark-placement.png'],[1480,'light','1480-light-placement.png'],[640,'dark','640-dark-placement.png'],[320,'dark','320-dark-placement.png'],[320,'light','320-light-placement.png']]) {
-          await scene(width,theme);await click(q('.performance-trigger'));await capture(file,'Settings left / Toolkit right / complete actual App Footer');await close()
+          await scene(width,theme);await click(q('[data-toolkit-id=performance]'));await capture(file,'Settings left / Toolkit right / complete actual App Footer');await close()
         }
         raw.surface=await read('window.performanceScene.surface()');assert.deepEqual(raw.surface,surface,'有限placement开合保原Tab/Region/Session/layout/focus/draft snapshot')
         raw.settings={unique:true,left:true,rightDuplicate:false,openClose:true,escape:true,sameMainSurface:mainSurface,sameTerminalInputNode:true}
@@ -620,7 +620,7 @@ app.whenReady().then(async()=>{
       } else {
       await scene(1480,'dark')
       // Fresh点击：不得只通过先hover再click规避hidden元素无法接焦点。
-      await click(q('.performance-trigger'))
+      await click(q('[data-toolkit-id=performance]'))
       await until('document.activeElement===document.querySelector("[data-toolkit-close]")')
       assert.equal(leases.size,1,'实际App观察consumer非空')
       const tabbed=[]
@@ -632,9 +632,9 @@ app.whenReady().then(async()=>{
       assert.equal(await read('document.activeElement===document.querySelector("[data-performance-observation-toggle]")'),true,'原生ShiftTab回真实Pause')
       raw.nativeTab=tabbed
       await capture('1480-dark-app.png','actual App dark / fresh explicit entry / native Tab')
-      await close();await scene(1480,'light');await click(q('.performance-trigger'));await capture('1480-light-app.png','actual App light / overview')
-      await close();await scene(320,'dark');await click(q('.performance-trigger'));await capture('320-dark-app.png','actual App narrow / complete header and actions')
-      await close();await scene(320,'light');await click(q('.performance-trigger'));await capture('320-light-app.png','actual App narrow light / complete header and actions')
+      await close();await scene(1480,'light');await click(q('[data-toolkit-id=performance]'));await capture('1480-light-app.png','actual App light / overview')
+      await close();await scene(320,'dark');await click(q('[data-toolkit-id=performance]'));await capture('320-dark-app.png','actual App narrow / complete header and actions')
+      await close();await scene(320,'light');await click(q('[data-toolkit-id=performance]'));await capture('320-light-app.png','actual App narrow light / complete header and actions')
       await close();await scene(1480,'dark')
       // 原TerminalView及其原subscribeTerminalInput/terminalInputSender收到可信Escape字节。
       await click(q('.xterm-screen'));await until('document.activeElement.matches(".xterm-helper-textarea")')
@@ -670,7 +670,7 @@ app.whenReady().then(async()=>{
       assert.equal(await read('document.querySelector("[data-prompt-editor] textarea")===window.originalPrompt&&window.originalPrompt.isConnected&&document.activeElement===window.originalPrompt'),true,'Tool Escape保持原Settings同节点与焦点')
       assert.equal(await read('window.originalPrompt.value'),draft,'Tool Escape保exact authored draft')
       raw.prompt={value:await read('window.originalPrompt.value'),sameNode:true,selection:await read('[window.originalPrompt.selectionStart,window.originalPrompt.selectionEnd]'),originalSelection:await read('window.promptSelection')}
-      await click(q('.performance-trigger'))
+      await click(q('[data-toolkit-id=performance]'))
       await click(q('[data-settings-target="runs"]'))
       await click(q('.performance-contributor summary'));await capture('1480-dark-runs.png','actual App Runs / compound identity / selected history')
       await scene(320,'dark');await capture('320-dark-run-details.png','actual narrow Run / complete long identity in expanded details')
