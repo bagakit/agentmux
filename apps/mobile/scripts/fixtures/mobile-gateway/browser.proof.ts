@@ -165,7 +165,14 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       await page.waitForFunction(() => performance.getEntriesByName('mobile-input-p95').length > 0)
       console.log('input → rAF p95 ms', await page.evaluate(() => performance.getEntriesByName('mobile-input-p95')[0]!.duration))
       await editor.fill('回到原来的草稿')
-      await page.waitForFunction(() => Object.keys(localStorage).some(k => k.startsWith('agentmux-mobile-workface-v1/') && localStorage.getItem(k)?.includes('回到原来的草稿')))
+      // A prepared page may exist before the write transaction commits. Only
+      // close the browser once the published draft slot references this text.
+      await page.waitForFunction(() => {
+        const key = 'agentmux-mobile-workface-v1'
+        const head = JSON.parse(localStorage.getItem(key) ?? 'null')
+        return head?.changes?.some(([bucket, , id]: string[]) => bucket === 'drafts' && id &&
+          localStorage.getItem(key + '/' + id) === JSON.stringify('回到原来的草稿'))
+      })
       await shot('conversation')
       await page.context().close()
       page = await launch()
