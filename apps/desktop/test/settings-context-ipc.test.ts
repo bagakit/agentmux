@@ -11,6 +11,8 @@ import type { AutomationHookExecution, AutomationHookReceipt, ContextSignal, Use
 import type { ContextObservations, ContextPoll } from './helpers/settings-context-host'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
+import { AgentMuxRpcDispatcher, rpcFailure, rpcRecord } from '../../../packages/core/src/public-rpc-wire'
+import { contextScopeId } from '@agentmux/core/mote-preferences'
 import { liveIntervalMs } from '../../host/src/automation-rules'
 import { ContextMux } from '../../host/src/context/amux/index'
 import { createHostContext } from '../../host/src/context/index'
@@ -561,7 +563,7 @@ it('shares one local Context reader per document, reconnects and releases it acr
     await vi.waitFor(() => expect(first.mock.calls).toEqual([[]]))
     expect(second.mock.calls).toEqual([[]])
     expect(watches).toHaveBeenCalledOnce()
-    expect(watches.mock.calls[0]?.slice(0, 3)).toEqual(['local', 'context.watch', {}])
+    expect(watches.mock.calls[0]?.slice(0, 3)).toEqual(['local', 'context.watch', { review: true }])
     const signal = watches.mock.calls[0]![4].signal!
     desktop.sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
     desktop.sender.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false })
@@ -595,6 +597,61 @@ it('shares one local Context reader per document, reconnects and releases it acr
   } finally {
     for (const release of releases) release()
     await Promise.all([ui.dispose(), peer.dispose()])
+    await server.stop()
+    owner.close()
+    await desktop.dispose()
+  }
+}, 30_000)
+
+it('reopens once on a legacy parameter refusal and keeps that reader live until cancellation', async () => {
+  const desktop = await owningBridge()
+  const source = { adapterId: 'fixture', accountId: 'person', channelId: 'room' }
+  const target = { spaceId: 'space', zoneId: 'home', expectedResource: {
+    hostId: 'local', workspaceId: '__scratch__', workspacePath: join(bridge.directory, 'scratch')
+  } }
+  const owner = new ContextMux({ path: join(bridge.directory, 'legacy.sqlite'), profile: vi.fn(), authorize: async () => 'mote',
+    channels: [{ adapterId: source.adapterId, capabilities: ['history'], account: async () => source.accountId,
+      collect: async () => ({ cursor: 'page', more: false, events: [{ id: 'one', senderId: 'member', at: 1, kind: 'text', text: 'private' }] }) }] })
+  const server = new AgentMuxControlServer({ socketPath: join(bridge.directory, 'legacy.sock'), userContext: owner })
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  let stop: (() => void) | undefined
+  try {
+    await server.start()
+    Object.assign(desktop.client, { subscribeRpc: rpc.subscribe.bind(rpc) })
+    const offers: unknown[] = []
+    const receive = AgentMuxRpcDispatcher.prototype.receive
+    let refusal: string | undefined
+    vi.spyOn(AgentMuxRpcDispatcher.prototype, 'receive').mockImplementation(async function (this: AgentMuxRpcDispatcher, frame, channel) {
+      const request = frame as { id: string; method: string; params: unknown }
+      if (request.method === 'context.watch') {
+        offers.push(request.params)
+        if (refusal) return rpcFailure(request.id, Object.assign(new Error('Reader refused'), { code: refusal }))
+        // The old dispatcher only accepts an empty object. Send its real
+        // invalid-parameters reply over Unix, before opening any reader.
+        try { rpcRecord(request.params, []) } catch (error) { return rpcFailure(request.id, error) }
+      }
+      return receive.call(this, frame, channel)
+    })
+    for (const code of ['CONTROL_PERMISSION_DENIED', 'CONTROL_UNAVAILABLE', 'INVALID_CONTROL_REQUEST']) {
+      refusal = code
+      await expect(bridge.invoke('userContext:watch', 'refused')).resolves.toMatchObject({ ok: false, error: { code } })
+      expect(offers.splice(0)).toEqual(code === 'INVALID_CONTROL_REQUEST' ? [{ review: true }, {}] : [{ review: true }])
+    }
+    refusal = undefined
+    const change = vi.fn(), status = vi.fn()
+    stop = bridge.api!.userContext.onChange(change, status)
+    await vi.waitFor(() => expect(status.mock.calls).toEqual([['ready']]))
+    const ref = { subscriptionId: 'legacy-grant' }
+    await rpc.call('context.subscribe', { ...ref, source, target, userId: 'local' })
+    await rpc.call('context.sync', ref)
+    await rpc.call('context.review', { ...ref, sequence: 1 })
+    const grant = { kind: 'subscription', ...ref, source, scopeId: contextScopeId(target) }
+    await vi.waitFor(() => expect(change.mock.calls).toEqual([[grant], [{ kind: 'collection', source }], [grant]]))
+    expect(status.mock.calls).toEqual([['ready']])
+    expect(offers).toEqual([{ review: true }, {}])
+  } finally {
+    stop?.()
+    await rpc.dispose()
     await server.stop()
     owner.close()
     await desktop.dispose()
