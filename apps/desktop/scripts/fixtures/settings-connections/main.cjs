@@ -69,11 +69,9 @@ app.whenReady().then(async()=>{
     for(const width of [320,640])for(const theme of ['light','dark']){
       win.setContentSize(width,980)
       await read('window.connectionsProof.reset()')
-      await read('window.connectionsProof.reopen("toolkit")')
+      await read('window.connectionsProof.reopen("toolkit-mobile")')
       await read(`window.connectionsProof.theme(${JSON.stringify(theme)})`)
-      await until(`!!document.querySelector('[data-tool-id="builtin:mobile-connection"]')`)
-      await click('[data-tool-id="builtin:mobile-connection"]')
-      await until(`document.querySelector('[aria-label="Phone connection tool"]')?.checkVisibility()`)
+      await until(`document.querySelector('[data-settings-pane="toolkit-mobile"] [aria-label="Phone connection tool"]')?.checkVisibility()`)
       const settings=await read(`(()=>{const tool=document.querySelector('[aria-label="Phone connection tool"]'),button=tool.querySelector('[data-phone-settings]'),r=button.getBoundingClientRect();return {label:button.textContent,visible:button.checkVisibility(),insideHeader:!!button.closest('.toolkit-settings__identity'),bounds:r.toJSON()}})()`)
       assert.ok(settings.visible&&settings.insideHeader&&settings.bounds.right<=width,'Direct phone settings action is visible in the actual tool identity header')
       await supplemental('phone-tool-settings',width,theme,settings)

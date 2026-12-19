@@ -16,7 +16,7 @@ const settings = 'apps/desktop/src/renderer/src/components/settings/'
 const panel = 'apps/desktop/src/renderer/src/components/SettingsPanel.tsx'
 const variants = [
   { name: 'derived-loses-editor-on-shrink', file: settings + 'DerivedActionsSettingsPane.tsx', before: "onFocusCapture={() => rememberFocus('editor')}", after: 'onFocusCapture={undefined}', hits: 2, failure: 'Derived actions keeps the focused switch visible when shrinking' },
-  { name: 'toolkit-loses-editor-on-shrink', file: settings + 'ToolkitSettingsPane.tsx', before: "onFocusCapture={() => rememberFocus('editor')}", after: 'onFocusCapture={undefined}', hits: 1, failure: 'Toolkit keeps the focused name visible when shrinking' },
+  { name: 'toolkit-loses-editor-on-shrink', file: settings + 'CustomToolkitSettingsPane.tsx', before: "onFocusCapture={() => rememberFocus('editor')}", after: 'onFocusCapture={undefined}', hits: 1, failure: 'Toolkit keeps the focused name visible when shrinking' },
   { name: 'search-focuses-label', file: panel, before: '? control : target', after: '? target : target', hits: 1, failure: 'Search focuses the native Display name input' },
   { name: 'search-return-loses-result', file: panel, before: 'result.focus({ preventScroll: true })', after: 'void result', hits: 1, failure: 'Returning to results focuses the exact chosen Display name result' },
   { name: 'proxy-loses-server-field-semantics', file: settings + 'BrowserProxyLibrary.tsx', before: 'invalid={Boolean(shownServerError)} error={shownServerError ?? null}', after: 'invalid={false} error={null}', hits: 1, failure: 'The invalid proxy address is explained by the Server field before saving' }

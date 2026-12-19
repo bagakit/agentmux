@@ -261,7 +261,7 @@ function Fixture() {
   }
   return <DesktopClientUiProvider><SettingsNavigation.Provider value={{
     open: id => { calls.push({ kind: 'settings-navigation-request', input: { section: id } }); probe.select(id); setOpened(true) },
-    openToolkit: toolId => { calls.push({ kind: 'settings-toolkit-navigation-request', input: { toolId } }); probe.select('toolkit') },
+    openToolkit: toolId => { calls.push({ kind: 'settings-toolkit-navigation-request', input: { toolId } }); probe.select('toolkit-custom') },
     openHost: hostId => { calls.push({ kind: 'settings-host-navigation-request', input: { hostId } }); probe.select('hosts') },
     openChannel: origin => { calls.push({ kind: 'settings-channel-navigation-request', input: origin }) },
     openMoteConnection: origin => { calls.push({ kind: 'settings-mote-navigation-request', input: origin }) },

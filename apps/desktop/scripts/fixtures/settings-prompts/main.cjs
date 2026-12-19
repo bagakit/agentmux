@@ -22,7 +22,7 @@ app.whenReady().then(async () => {
     const markdownInput = mode === 'settings-markdown-input'
     const editorDensity = mode === 'settings-editor-density' || markdownInput
     assert.equal(initial, editorDensity || ['settings-editor-navigation', 'control', 'materials', 'preview', 'liquid-settings', 'liquid-prompts', 'keyboard-shortcuts', 'message-tool-settings', 'settings-inputs-workflows', 'appearance-preview', 'appearance-preview-glyphs', 'session-continuity-settings', 'session-continuity-delivery'].includes(mode), 'Restart must reuse durable config, never seed again')
-    let current = initial ? await store.save({ ...structuredClone(DEFAULT_CONFIG), ...(editorNavigation ? {
+    let current = initial ? await store.save({ ...structuredClone(DEFAULT_CONFIG), ...(editorNavigation || mode === 'settings-inputs-workflows' ? {
       toolkit: { tools: [{ id: 'audit-tool', revision: 'audit-tool-revision', name: 'Audit tool', script: 'console.log(0)', workspacePath: privateRoot,
         enabled: false, args: [], actions: [], icon: 'terminal', statusBar: 'icon' }] }
     } : {}), composerShortcuts: [

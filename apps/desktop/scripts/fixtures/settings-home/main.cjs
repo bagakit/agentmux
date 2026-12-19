@@ -868,9 +868,11 @@ app.whenReady().then(async () => {
       await click(node('.prompt-editor__usage > summary'))
       await captureSegments('prompts-usage',id,'dark')
       await click(node('.prompt-editor__usage > summary'))
-    } else if (id==='toolkit') {
-      await click(node('[data-tool-id="performance"]'))
-      await capture('toolkit-performance',id,'dark','built-in detail')
+    } else if (id==='toolkit-custom') {
+      await nav('toolkit-performance')
+      await until(`document.querySelector('[data-settings-pane="toolkit-performance"] .toolkit-settings__toggle')?.checkVisibility()`)
+      await capture('toolkit-performance','toolkit-performance','dark','built-in detail')
+      await nav(id)
       await click(node('.toolkit-workbench__toolbar .toolkit-workbench__create'))
       await until(`!!${node(pane+' .toolkit-editor__script .monaco-editor :is(textarea.inputarea,.native-edit-context)')}&&${node(pane+' .toolkit-editor__script .monaco-editor .view-lines')}?.textContent.trim().length>0`,'The original Monaco model and rendered script are ready')
       assert.ok((await hit(node(pane+' .toolkit-editor__script .monaco-editor'))).hit,'The original script editor is visible and unobstructed')
@@ -942,8 +944,9 @@ app.whenReady().then(async () => {
       }
       const continuedDraft = shellDraft+"// draft retained\n"
       await editScript(continuedDraft); await inspectDraft('script',continuedDraft)
-      await click(node('[data-tool-id="performance"]'))
-      await click(node(`[data-tool-id="${originalToolId}"]`))
+      await nav('toolkit-performance')
+      await nav(id)
+      assert.equal(await read(`${node(pane+' .toolkit-library__item[aria-pressed=true]')}.dataset.toolId`),originalToolId)
       await until(`!!window.settingsHomeProbe.toolkitEditor.node()?.isConnected`)
       await inspectDraft('script',continuedDraft)
       await editScript(originalScript)
@@ -1021,20 +1024,20 @@ app.whenReady().then(async () => {
       await click(node('.window-status-bar [aria-label="Settings"]'))
       await until('!!document.querySelector("[data-settings-overview]")')
       await theme('dark')
-      const singleRows = () => read(`['capsule','toolkit','mobile'].map(id => {
-        const entry = document.querySelector('[data-settings-directory] [data-settings-section="' + id + '"]')
-        const group = entry.closest('[data-settings-group]')
-        const rect = group.getBoundingClientRect()
-        const arrow = entry.querySelector('svg:last-child').getBoundingClientRect()
-        return {top: rect.top, left: rect.left, height: rect.height, arrow: arrow.top + arrow.height / 2}
-      })`)
-      const desktop = await singleRows()
-      assert.ok(desktop.every(row => row.top === desktop[0].top) && desktop[0].left < desktop[1].left && desktop[1].left < desktop[2].left,
-        'Adjacent single-entry groups in User Interface share one row in catalog order')
-      assert.ok(desktop.every(row => Math.abs(row.arrow - desktop[0].arrow) <= 1), 'Single entry arrows share a baseline')
+      const checkToolGroups = async () => {
+        const rows = await read(`['capsule','toolkit','mobile'].map(id => {
+          const group = document.querySelector('[data-settings-directory] [data-settings-group="' + id + '"]')
+          const {top,bottom,height} = group.getBoundingClientRect()
+          return {top,bottom,height,single:group.hasAttribute('data-single'),
+            pages:Array.from(group.querySelectorAll('[data-settings-section]'), n=>n.dataset.settingsSection)}
+        })`)
+        assert.deepEqual(rows.map(row=>row.single), [true,false,true])
+        assert.deepEqual(rows[1].pages, catalog.filter(item=>item.group==='toolkit').map(item=>item.id))
+        assert.ok(rows.every((row,i) => row.height >= 44 && (!i || row.top >= rows[i-1].bottom)), 'Toolkit stays between Capsule and Mobile without overlapping')
+      }
+      await checkToolGroups()
       const checkCompact = async () => {
-        const rows = await singleRows()
-        assert.ok(rows.every((row,i) => row.height >= 44 && (!i || row.top >= rows[i-1].top + rows[i-1].height)), 'Single entries stack without overlapping')
+        await checkToolGroups()
         const mode = await read(`(() => {
           const fact = document.querySelector('[data-settings-shortcut="appearance"] .settings-overview__fact')
           const compact = fact.querySelector('[aria-hidden]')
@@ -1135,13 +1138,13 @@ app.whenReady().then(async () => {
       await click(recall)
       for (const { id } of catalog) {
         const pane = await editor(id)
-        if (id === 'toolkit') {
+        if (id === 'toolkit-custom') {
           const example = node(pane + ' [data-tool-starting-point="workspace-snapshot"]')
           assert.ok(await read(`${example}?.checkVisibility()`), 'Workspace snapshot remains available in the compact library')
           assert.equal(await read(`document.querySelectorAll('${pane} [data-tool-starting-point]').length`), 1)
         }
         await capture('compact-' + id,id,'light')
-        if (id === 'notes' || id === 'toolkit') {
+        if (id === 'notes' || id === 'toolkit-custom') {
           const target = id === 'notes' ? '[data-settings-field="notes-recovery-roots"]' : '[data-tool-starting-point]'
           await hit(node(pane + ' ' + target))
           await capture('compact-detail-' + id,id,'light',target)
@@ -1235,7 +1238,7 @@ app.whenReady().then(async () => {
       await previewRoundTrip(id,id==='focus'?'agent-reading':'fine-tuning',id==='focus'?'input[name="focus-recent-inputs"][value="6"]':'[data-settings-field="pointerDurationMs"] input')
       result.passed=true; return
     }
-    if (mode==='toolkit-model') { await nav('toolkit'); await theme('dark'); await pageInteractions('toolkit'); result.passed=true; return }
+    if (mode==='toolkit-model') { await nav('toolkit-custom'); await theme('dark'); await pageInteractions('toolkit-custom'); result.passed=true; return }
     if (mode==='focus-content') { await nav('focus'); await theme('dark'); await focusContentSize(); result.passed=true; return }
     if(selected.includes('agents')&&selected.includes('continuity')) {
       const initialSaves=await read('window.settingsHomeProbe.saves.length')
