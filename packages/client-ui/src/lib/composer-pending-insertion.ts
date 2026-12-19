@@ -3,9 +3,10 @@ import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/p
 import { DecorationSet } from '@tiptap/pm/view'
 import type { createImagePreviews } from './composer-image-preparation.js'
 
-type Pending = { from: number; to: number; previews: ReturnType<typeof createImagePreviews> }
-type Change = { add: Pending } | { remove: Pending['previews'] } | { reset: true }
+type Pending = { from: number; to: number; order: number; previews: ReturnType<typeof createImagePreviews> }
+type Change = { add: Pending } | { remove: Pending['previews']; order?: number | undefined } | { order: number } | { reset: true }
 const key = new PluginKey<readonly Pending[]>('composerPendingInsertions')
+let gestureOrder = 0
 
 // The gesture owns a left-affine insertion point and, only while untouched, a replacement
 // range. A later edit inside that range must never become part of a delayed deletion.
@@ -37,8 +38,8 @@ export const composerPendingInsertion = Extension.create({
           if (change && 'reset' in change) return []
           if (change && 'add' in change) return [...pending, change.add]
           if (!pending.length || !change && !tr.docChanged) return pending
-          const remaining = change ? pending.filter(item => item.previews !== change.remove) : pending
-          return tr.docChanged ? remaining.map(item => mapPending(item, tr, Boolean(change))) : remaining
+          const remaining = change && 'remove' in change ? pending.filter(item => item.previews !== change.remove) : pending
+          return tr.docChanged ? remaining.map(item => mapPending(item, tr, change?.order !== undefined && change.order < item.order)) : remaining
         }
       },
       props: {
@@ -57,13 +58,21 @@ export const composerPendingInsertion = Extension.create({
 export const pendingInsertion = {
   start(state: EditorState, previews: Pending['previews']) {
     const { from, to } = state.selection
-    return state.tr.setMeta(key, { add: { from, to, previews } } satisfies Change)
+    return state.tr.setMeta(key, { add: { from, to, previews, order: ++gestureOrder } } satisfies Change)
   },
   find(state: EditorState, previews: Pending['previews']) {
     return key.getState(state)?.find(item => item.previews === previews)
   },
-  finish(tr: Transaction, previews: Pending['previews']) {
-    return tr.setMeta(key, { remove: previews } satisfies Change)
+  finish(tr: Transaction, previews: Pending['previews'], order?: number) {
+    return tr.setMeta(key, { remove: previews, order } satisfies Change)
+  },
+  mapPeerEdit(source: Transaction, target: Transaction) {
+    const change = source.getMeta(key) as Change | undefined
+    if (change && 'order' in change && change.order !== undefined) target.setMeta(key, { order: change.order } satisfies Change)
+    return target
+  },
+  isReset(tr: Transaction) {
+    return tr.getMeta(key)?.reset === true
   },
   reset(tr: Transaction) {
     return tr.setMeta(key, { reset: true } satisfies Change)

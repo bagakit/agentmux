@@ -1,12 +1,14 @@
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { composerPendingInsertion, pendingInsertion } from '../lib/composer-pending-insertion.js'
-import { appendComposerSuffix, insertComposerContent, insertComposerLineBreak, pasteComposerText, replaceComposerDraft, replaceComposerChoice, type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
+import { appendComposerSuffix, composerCompositionEnd, insertComposerContent, insertComposerLineBreak, mapComposerEdit, observeComposerEdits,
+  pasteComposerText, publishComposerEdit, replaceComposerDraft, replaceComposerChoice,
+  type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
 import { useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import type { Editor, EditorOptions } from '@tiptap/core'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { EditorState, TextSelection } from '@tiptap/pm/state'
+import { EditorState, TextSelection, type Transaction } from '@tiptap/pm/state'
 import type { ReadPastedImage } from './ConversationImage.js'
 import { ComposerReferenceProvider, composerReferenceNodes } from './ComposerReferenceNodes.js'
 import { composerClipboardText, copyComposerImages, pastedComposerDraft } from '../lib/composer-image-clipboard.js'
@@ -107,7 +109,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
   latest.current = props
   const history = useMemo(() => ({
     state: () => historyOrigin.current?.state,
-    update(state: EditorState) {
+    update(state: EditorState, edit?: Transaction) {
       const origin = historyOrigin.current!
       if (origin.state.doc !== state.doc) {
         const draft = projectComposerDocument(state.doc).text
@@ -116,6 +118,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
         origin.draft = draft
       }
       origin.state = state
+      if (edit) publishComposerEdit(latest.current.onPasteImage?.insertionScope, origin.editor, edit)
     }
   }), [])
   const titleReader = usePersonalLinkTitleReader()
@@ -280,11 +283,13 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     },
     clipboardTextSerializer: composerClipboardText
   }), [props.placeholder, props['aria-label'], props['aria-description']])
-  const onUpdate = useMemo(() => ({ editor }: { editor: Editor }) => {
+  const onUpdate = useMemo<NonNullable<EditorOptions['onUpdate']>>(() => ({ editor, transaction, appendedTransactions }) => {
     const value = projectComposerDocument(editor.state.doc).text
     if (composition.current && !composition.current.publish(value)) return
     if (value === latest.current.value) return
     latest.current.onValueChange(value)
+    if (latest.current.historyNavigation !== 'browsing' && !pendingInsertion.isReset(transaction))
+      publishComposerEdit(latest.current.onPasteImage?.insertionScope, editor, transaction, appendedTransactions)
   }, [])
   const editor = useEditor({
     immediatelyRender: false,
@@ -304,6 +309,8 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     editable: !props.disabled,
     onUpdate,
     onTransaction: ({ editor, transaction }) => {
+      if (pendingInsertion.isReset(transaction) && !transaction.getMeta('preventUpdate'))
+        publishComposerEdit(latest.current.onPasteImage?.insertionScope, editor, transaction)
       if (transaction.docChanged) updateImages(editor)
       if (transaction.docChanged || transaction.selectionSet) reportSelection(editor)
     },
@@ -311,6 +318,20 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     editorProps
   })
   editorRef.current = editor
+  const insertionScope = props.onPasteImage?.insertionScope
+  useLayoutEffect(() => {
+    if (!editor || !insertionScope) return
+    return observeComposerEdits(insertionScope, editor, (transaction, appended) => {
+      if (editor.isDestroyed || composition.current) return
+      const origin = historyOrigin.current
+      const edit = mapComposerEdit(origin?.state ?? editor.state, transaction, appended)
+      if (!edit) return
+      if (origin) {
+        origin.state = origin.state.apply(edit)
+        origin.draft = projectComposerDocument(origin.state.doc).text
+      } else editor.view.dispatch(edit)
+    })
+  }, [editor, insertionScope])
   useLayoutEffect(() => () => {
     const interrupted = composition.current
     if (!interrupted) return
@@ -361,17 +382,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
   }, [editor, props.disabled, platform])
   useImperativeHandle(props.insertionRef, () => ({
     compositionEnd() {
-      if (!editor || editor.isDestroyed || !editor.view.composing) return
-      const input = editor.view.dom
-      return new Promise<void>(resolve => {
-        const finish = () => {
-          input.removeEventListener('compositionend', finish)
-          editor.off('destroy', finish)
-          resolve()
-        }
-        input.addEventListener('compositionend', finish)
-        editor.on('destroy', finish)
-      })
+      if (editor) return composerCompositionEnd(editor, latest.current.onPasteImage?.insertionScope)
     },
     atFirstVisualLine: () => {
       if (!editor || editor.isDestroyed) return false

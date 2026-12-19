@@ -1,6 +1,7 @@
 import { closeHistory } from '@tiptap/pm/history'
 import type { Slice } from '@tiptap/pm/model'
 import { Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
+import { Step } from '@tiptap/pm/transform'
 import { selectionToInsertionEnd, type Editor, type JSONContent } from '@tiptap/core'
 
 export type { ComposerImagePreparation } from './composer-image-preparation.js'
@@ -25,7 +26,56 @@ export type ComposerInsertionHandle = {
   replaceRange?(range: ComposerReplacement | null, value: string, separate?: boolean): boolean
 }
 type ComposerReplacement = { from: number; to: number; expected: string }
-export type ComposerPasteImage = (file: File, insert: ComposerInsert) => void
+export type ComposerPasteImage = ((file: File, insert: ComposerInsert) => void) & { insertionScope?: string }
+
+type PeerEdit = (transaction: Transaction, appended: readonly Transaction[]) => void
+const editors = new Map<string, Map<Editor, PeerEdit>>()
+
+export function observeComposerEdits(scope: string, editor: Editor, receive: PeerEdit) {
+  const peers = editors.get(scope) ?? new Map<Editor, PeerEdit>()
+  editors.set(scope, peers)
+  peers.set(editor, receive)
+  return () => {
+    peers.delete(editor)
+    if (!peers.size) editors.delete(scope)
+  }
+}
+
+export function publishComposerEdit(scope: string | undefined, editor: Editor, transaction: Transaction, appended: readonly Transaction[] = []) {
+  const peers = scope && editors.get(scope)
+  if (!peers || peers.size < 2 || !peers.has(editor)) return
+  for (const [peer, receive] of peers) if (peer !== editor) receive(transaction, appended)
+}
+
+export function composerCompositionEnd(editor: Editor, scope?: string): Promise<void> | undefined {
+  const peers = scope && editors.get(scope)
+  const views = peers && peers.has(editor) ? peers.keys() : [editor]
+  const pending: Promise<void>[] = []
+  for (const view of views) {
+    if (view.isDestroyed || !view.view.composing) continue
+    const input = view.view.dom
+    pending.push(new Promise<void>(resolve => {
+      const finish = () => {
+        input.removeEventListener('compositionend', finish)
+        view.off('destroy', finish)
+        resolve()
+      }
+      input.addEventListener('compositionend', finish)
+      view.on('destroy', finish)
+    }))
+  }
+  return pending.length ? Promise.all(pending).then(() => {}) : undefined
+}
+
+export function mapComposerEdit(state: EditorState, transaction: Transaction, appended: readonly Transaction[]) {
+  const edit = state.tr.setMeta('addToHistory', false).setMeta('preventUpdate', true)
+  if (pendingInsertion.isReset(transaction)) return pendingInsertion.reset(edit)
+  if (!state.doc.eq(state.schema.nodeFromJSON(transaction.before.toJSON()))) return
+  for (const source of [transaction, ...appended]) {
+    for (const step of source.steps) edit.step(Step.fromJSON(state.schema, step.toJSON()))
+  }
+  return pendingInsertion.mapPeerEdit(transaction, edit)
+}
 
 /** An open document slice joins its edge paragraphs to the surrounding text, like a native paste. */
 function replaceRange(state: EditorState, content: JSONContent, range: { from: number; to: number }, moveCaret = false) {
@@ -118,7 +168,7 @@ export async function insertComposerContent(
   resolve: () => string | null | Promise<string | null>,
   parse: (value: string) => JSONContent,
   options: ComposerInsertOptions = {},
-  history?: { state(): EditorState | undefined; update(state: EditorState): void }
+  history?: { state(): EditorState | undefined; update(state: EditorState, edit?: Transaction): void }
 ): Promise<void> {
   if (!editor.isEditable || editor.view.composing) throw new Error('The message editor is not accepting this attachment. Your draft was not changed.')
   const document = editor.view.dom.ownerDocument
@@ -146,13 +196,13 @@ export async function insertComposerContent(
     const reuseSpace = attachment && after === ' '
     const needsSpace = attachment ? !reuseSpace : options.separate && after && !/\s/u.test(after) && !/\s$/u.test(value)
     const content = parse(prefix + attachmentValue + (needsSpace ? ' ' : ''))
-    const edit = closeHistory(pendingInsertion.finish(replaceRange(state, content, range), previews))
+    const edit = closeHistory(pendingInsertion.finish(replaceRange(state, content, range), previews, pending.order))
     // Continuing to type before that space would extend a plain @path and break its image.
     if (reuseSpace && state.selection.from === from && state.selection.to === to)
       edit.setSelection(TextSelection.create(edit.doc, edit.selection.head + 1))
     if (parked) {
       const next = state.apply(edit)
-      history!.update(next.apply(closeHistory(next.tr)))
+      history!.update(next.apply(closeHistory(next.tr)), edit)
     } else {
       editor.view.dispatch(edit.scrollIntoView())
       editor.view.dispatch(closeHistory(editor.state.tr))

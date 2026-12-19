@@ -187,9 +187,9 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
       if (preparation) await preparation.finish()
     }
   }
-  const pasteImage = (file: File, insert: ComposerInsert) => {
+  const pasteImage = Object.assign((file: File, insert: ComposerInsert) => {
     void feedback.run(() => insertFiles([file], insert, true))
-  }
+  }, { insertionScope: scope })
   const dropFiles = (files: readonly File[], insert: ComposerInsert) => {
     feedback.dismiss()
     void insertFiles(files, insert, false).catch(error => { if (isCurrent()) feedback.report(error) })
