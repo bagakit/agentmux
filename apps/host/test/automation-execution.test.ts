@@ -169,6 +169,55 @@ it.each(['group','mention'] as const)('retains the %s batch mention restriction 
   expect((await sample.host.owner.call('context.events',ref,main)).events).toMatchObject([{sequence:3,text:'edited'}])
 })
 
+it('protects existing summaries and withdrawals before a Hook epoch read settles', async () => {
+  const { f:sample, threads, edit, advance, page, poll, message } = live()
+  const main = { ...person, agent: { hostId: 'local', agentSessionId: 'private' } }
+  const read = async () => (await sample.host.owner.call('context.events',ref,main)).events
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
+  await sample.host.owner.call('context.subscribe',{...ref,source,target,userId:'local',scope:{read:'summary'}},person)
+  await edit()
+  advance(10)
+  const shared = { id:'shared', at:Date.now(), kind:'text' as const, senderId:'writer', text:'shared text' }
+  const removed = { ...shared, id:'removed', text:'withdrawn text' }
+  const edited = { ...shared, id:'edited' }
+  page([shared,removed,edited])
+  await sample.sync()
+  expect((await read()).map(row => row.text)).toEqual([shared.text,removed.text,edited.text])
+  const entered = Promise.withResolvers<void>(), epoch = Promise.withResolvers<string>()
+  const readInputEpoch = vi.fn(async () => 'current').mockImplementationOnce(() => {
+    entered.resolve()
+    return epoch.promise
+  })
+  Object.assign(threads,{readInputEpoch})
+  const changes = vi.fn()
+  const stop = new AbortController()
+  sample.host.owner.watch(changes,() => {},stop.signal)
+  const events = [message('new'),{...shared,automationEvent:'mention' as const},
+    {...removed,text:'',deleted:true},{...edited,text:'corrected',edited:true,updatedAt:edited.at+1}]
+  page(events)
+  const collecting = poll()
+  try {
+    await Promise.race([entered.promise,collecting.then(() => { throw Error('Missing input epoch observation') })])
+    expect(await read()).toMatchObject([{id:'shared',text:''},{id:'removed',deleted:true,text:''},{id:'edited',text:'corrected'}])
+    expect(changes).toHaveBeenCalledExactlyOnceWith({kind:'collection',source})
+    expect((await sample.history()).events).toEqual([])
+  } finally {
+    epoch.reject(Error('Input store unavailable'))
+    await collecting
+    stop.abort()
+  }
+  expect(threads.dispatch).not.toHaveBeenCalled()
+  const prior = sample.collect.mock.calls.at(-1)![1]
+  page(events)
+  await poll(30_000)
+  expect(sample.collect.mock.calls.at(-1)![1]).toBe(prior)
+  expect(readInputEpoch).toHaveBeenCalledTimes(2)
+  expect((await sample.history()).events).toMatchObject([{execution:{count:2,status:'pending'}}])
+  await poll(30_000)
+  expect(threads.dispatch).toHaveBeenCalledOnce()
+  expect(threads.dispatch.mock.calls[0]![2].inputEpoch).toBe('current')
+})
+
 it('keeps existing originals when a metadata group check confirms mentions on both archives',async()=>{
   const {f:sample,edit,advance,page,poll}=live()
   await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
