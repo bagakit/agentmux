@@ -379,9 +379,13 @@ describe('Mobile recovery usability', () => {
     expect(f.launch).toHaveBeenCalledTimes(1)
   })
 
-  it('does not copy unrelated device drafts while the creation surface is hidden', async () => {
+  it.each([32, 2000])('reads only its own intents while opening creation and editing beside %i unrelated draft blocks', async blocks => {
     const f = setup(), owner = getDeviceWorkface()
-    await owner.updateConversation({ version: 1, drafts: [['unrelated-session', 'Unrelated retained draft'.repeat(2000)]], attempts: [], responses: [] })
+    await owner.updateConversation({ version: 1, drafts: [['unrelated-session', 'Unrelated retained draft'.repeat(blocks)]], attempts: [], responses: [] })
+    await owner.retainAgentCreate({ runtimeId: 'original-runtime', deviceHostId: null, phase: 'unknown', input: {
+      operationId: 'pending-original', content: { kind: 'new-agent', executorId: 'original' },
+      destination: { spaceId: f.target.spaceId, zoneId: f.target.zoneId, newTab: true }, focus: false
+    } }, owner.recordIdentity())
     const original = globalThis.structuredClone, copied: unknown[] = []
     vi.spyOn(globalThis, 'structuredClone').mockImplementation((value, options) => {
       if (value?.conversation?.drafts?.some(([key]: [string, string]) => key === 'unrelated-session')) copied.push(value)
@@ -392,8 +396,11 @@ describe('Mobile recovery usability', () => {
     expect(copied).toHaveLength(0)
     expect(f.rpc).not.toHaveBeenCalled()
     await view.render(<MobileAgentCreate {...f.props} />)
-    expect(copied.length).toBeGreaterThan(0)
-    expect(document.querySelector('.mobile-agent-create [name="prompt"]')).not.toBeNull()
+    expect(document.querySelector('.mobile-create-receipt')?.textContent).toContain('pending-original')
+    await instruction('Draft edited without launching')
+    expect(document.querySelector<HTMLTextAreaElement>('.mobile-agent-create [name="prompt"]')?.value).toBe('Draft edited without launching')
+    expect(f.launch).not.toHaveBeenCalled()
+    expect(copied, 'opening and typing must not clone unrelated conversation drafts').toHaveLength(0)
   })
 
   it('offers original inspection before another creation and never resends it on inspection', async () => {

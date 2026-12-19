@@ -2,7 +2,7 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { connectionLinkUrl, CONNECTION_METADATA_PATH, type ConnectionOffer } from '@agentmux/relay/offer'
-import { fixture, deferred } from './conversation-fixture'
+import { fixture, history as originalHistory, deferred } from './conversation-fixture'
 
 const ports = vi.hoisted(() => ({ connect: vi.fn(), pair: { publicKey: new Uint8Array(32).fill(7), secretKey: new Uint8Array(32).fill(9) }, roots: [] as Root[], beforeRender: null as null | (() => void) }))
 vi.mock('@agentmux/core/relay-hosted', async original => ({ ...await original<object>(), connectRelayHostedClient: ports.connect }))
@@ -32,7 +32,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await act(async () => { for (const root of ports.roots.splice(0)) root.unmount(); moduleGate.resolve(); await vi.dynamicImportSettled() })
-  document.body.replaceChildren(); vi.doUnmock('../src/MobileApp'); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  document.body.replaceChildren(); vi.doUnmock('../src/MobileApp'); vi.doUnmock('../src/conversation/conversation-content'); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 async function entry(url: string) {
   document.body.innerHTML = '<div id="root"></div><div id="mobile-overlays"></div>'
@@ -64,6 +64,41 @@ it('actual main starts its saved connection while the real product module is hel
   await act(async () => f.emit({ type: 'connection-state', state: 'lost', observationOrigin: { boundary: 'consumer-core', kind: 'runtime-connection' } } as never))
   expect(document.querySelector('.mobile-app')).toBe(app); expect(f.client.dispose).not.toHaveBeenCalled()
   expect(ports.connect).toHaveBeenCalledOnce(); expect(f.submit).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it('opens an unpaired device without loading the conversation editor or starting a connection', async () => {
+  const loaded = vi.fn()
+  vi.doMock('../src/conversation/conversation-content', async original => { loaded(); return original() })
+  await entry(location.origin + '/')
+  await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
+  await wait(() => expect(document.querySelector('.mobile-connect-page')?.getAttribute('data-connect-state')).toBe('unpaired'))
+  expect(loaded).not.toHaveBeenCalled()
+  expect(ports.connect).not.toHaveBeenCalled()
+})
+
+it('starts the saved conversation in parallel with the shell and mounts one reader and the original draft', async () => {
+  const owner = (await import('../src/recovery/device-workface')).getDeviceWorkface()
+  const f = connected(), read = vi.spyOn(f.client, 'readAgentConversation'), loaded = vi.fn()
+  f.setPage({ ...originalHistory(), changesCursor: 'original-native-cut' })
+  await owner.updateNavigation({ selectedSessionId: 'session-original', panel: 'conversation', hostUrl: '' })
+  await owner.updateConversation({ version: 1, drafts: [[JSON.stringify(['draft', 'session-original']), 'Saved on this device']], attempts: [], responses: [] })
+  const original = offer()
+  localStorage.setItem(OFFER, JSON.stringify(original))
+  vi.doMock('../src/conversation/conversation-content', async original => { loaded(); return original() })
+  await entry(location.origin + '/')
+  await wait(() => expect(ports.connect).toHaveBeenCalledOnce())
+  expect(moduleStarted).toHaveBeenCalledOnce()
+  expect(loaded, 'recovery must not wait for the shell to download').toHaveBeenCalledOnce()
+  expect(document.querySelector('.mobile-app')).toBeNull()
+  expect(read).not.toHaveBeenCalled()
+  await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
+  await wait(() => expect(document.body.textContent).toContain('原生回答'))
+  expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('Saved on this device')
+  expect(read).toHaveBeenCalledOnce()
+  expect(read.mock.calls[0]![0].agentSessionId).toBe('session-original')
+  expect(loaded).toHaveBeenCalledOnce()
+  expect(ports.connect).toHaveBeenCalledOnce()
+  expect(f.submit).not.toHaveBeenCalled()
 })
 
 it('actual main waits for the real product module before its first App read inside the original update transaction', async () => {

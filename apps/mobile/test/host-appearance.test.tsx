@@ -31,7 +31,7 @@ afterEach(async () => { await act(async () => root.unmount()); for (const close 
 function Harness({ client, connected = true }: { client: AgentMuxHostedClient | null; connected?: boolean }) {
   const appearance = useHostAppearance(client, connected ? 'connected' : 'disconnected')
   return <><textarea defaultValue="Original composer draft" aria-label="Composer" /><button aria-label="Copy"><SemanticIcon name="action.copy" /></button>
-    <p role="status">{appearance.issue}</p><output>{appearance.terminalPalette?.background}</output><BrandIcon icon={appearance.appIcon} /></>
+    <p role="status">{appearance.issue}</p><details>{appearance.diagnostic}</details><output>{appearance.terminalPalette?.background}</output><BrandIcon icon={appearance.appIcon} /></>
 }
 const until = async (ready: () => boolean) => { for (let i = 0; i < 100 && !ready(); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) }); expect(ready(), container.textContent ?? '').toBe(true) }
 async function actualHost() {
@@ -248,6 +248,7 @@ it('the actual MobileApp passes the committed non-default brand to its retained 
   const hosted = { ...client, agentSessions: () => [], onEvent: () => () => {} } as unknown as AgentMuxHostedClient
   await act(async () => root.render(<MobileApp client={hosted} connection={{ state: 'connected', message: 'Private original brand transport' }}
     platform={createBrowserPlatform({ overlayContainer: () => container })} restoreWorkface />))
+  await act(async () => { await vi.dynamicImportSettled() })
   await until(() => container.querySelector('.mote-start__brand-art [data-app-icon]')?.getAttribute('data-app-icon') === 'huihuan')
   const welcome = container.querySelector('.mote-start'), composer = container.querySelector('.mote-start [contenteditable=true]')
   expect(welcome).not.toBeNull(); expect(composer).not.toBeNull()
@@ -268,4 +269,24 @@ it('actual MobileApp keeps its workface usable while reporting an unavailable ap
   expect(appearanceNotice()?.textContent).toContain('暂用上次的主题和 App 图标')
   expect(container.querySelector('[aria-label="手机设置与连接"]')).not.toBeNull()
   expect(window.matchMedia).toHaveBeenCalledTimes(1)
+})
+
+it('backs off a missing Desktop while the active editor stays usable, then stops on disconnect', async () => {
+  vi.useFakeTimers()
+  try {
+    const subscribeRpc = vi.fn().mockRejectedValue(new Error('absent-desktop.sock'))
+    const client = { subscribeRpc } as unknown as AgentMuxHostedClient
+    await act(async () => root.render(<Harness client={client} />))
+    const editor = container.querySelector('textarea')!
+    editor.value = '保留原输入'
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(subscribeRpc).toHaveBeenCalledTimes(5)
+    expect(container.querySelector('[role=status]')?.textContent).not.toContain('absent-desktop.sock')
+    expect(container.querySelector('details')?.textContent).toContain('absent-desktop.sock')
+    await act(async () => root.render(<Harness client={client} connected={false} />))
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(subscribeRpc).toHaveBeenCalledTimes(5)
+    expect(container.querySelector('textarea')).toBe(editor)
+    expect(editor.value).toBe('保留原输入')
+  } finally { vi.useRealTimers() }
 })

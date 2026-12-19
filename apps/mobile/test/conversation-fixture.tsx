@@ -101,15 +101,24 @@ export async function acceptedPrompt(input: Parameters<AgentMuxHostedClient['sub
         message: { userContent: input.prompt, authorHuman: true } } } } }
 }
 export const mounted: Array<{ root: Root; element: HTMLElement }> = []
-export async function mount(content: ReactNode) {
+/** Wait only for an actually requested conversation, never unrelated lazy panels. */
+async function settleConversation(element: ParentNode) {
+  if (!element.querySelector('.mobile-conversation-panel [aria-busy="true"][aria-label="正在加载 对话"]')) return
+  await act(async () => { await import('../src/conversation/conversation-content') })
+}
+export async function mount(content: ReactNode, { waitForConversation = true } = {}) {
   const element = document.createElement('div'); document.body.appendChild(element)
   const root = createRoot(element); mounted.push({ root, element })
-  const render = async (next: ReactNode) => { await act(async () => { root.render(next) }) }
+  const render = async (next: ReactNode) => {
+    await act(async () => { root.render(next) })
+    if (waitForConversation) await settleConversation(element)
+  }
   await render(content)
   return { element, render }
 }
-export async function click(element: Element) {
+export async function click(element: Element, { waitForConversation = true } = {}) {
   await act(async () => { element.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+  if (waitForConversation) await settleConversation(element.ownerDocument)
 }
 /** Wait for the requested production surface, including its first module read. */
 export async function waitForElement<T extends Element = HTMLElement>(element: ParentNode, selector: string): Promise<T> {

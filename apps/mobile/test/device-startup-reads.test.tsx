@@ -8,7 +8,7 @@ import { createBrowserPlatform } from '../src/platform/browser'
 import { createAttachmentPageOwner } from '../src/conversation/attachment-page-owner'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
 import { DeviceWorkfaceStore, DEVICE_WORKFACE_KEY, emptyDeviceWorkface, getDeviceWorkface, type DeviceWorkface } from '../src/recovery/device-workface'
-import { editor, fixture, mount, mounted } from './conversation-fixture'
+import { button, click, editor, fixture, history as originalHistory, mount, mounted } from './conversation-fixture'
 
 const draftKey = JSON.stringify(['draft', 'session-original'])
 function original(): DeviceWorkface {
@@ -43,6 +43,9 @@ afterEach(async () => {
 
 it.each([20 * 1024, 1536 * 1024])('restores %i bytes through MobileApp with one full device snapshot', async bytes => {
   const record = padded(bytes), raw = JSON.stringify(record), f = fixture()
+  // A known native cut can continue through changes. An unqualified first
+  // page legitimately needs source recovery, covered separately below.
+  f.setPage({ ...originalHistory(), changesCursor: 'original-native-cut' })
   localStorage.setItem(DEVICE_WORKFACE_KEY, raw)
   const initialRead = vi.spyOn(f.client, 'readAgentConversation'), changes = vi.spyOn(f.client, 'readConversationChanges')
   f.client.forwardRpc = vi.fn().mockImplementation(async method => {
@@ -107,6 +110,25 @@ it.each([20 * 1024, 1536 * 1024])('restores %i bytes through MobileApp with one 
   expect(f.sessions.get('session-original')!.run.runId).toBe('run-original')
   expect(vi.mocked(f.client.forwardRpc!).mock.calls.map(([method]) => method)).toEqual(['space.ls'])
   expect(f.submit).not.toHaveBeenCalled(); expect(f.respond).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it('recovers the original native source exactly once when the first page supplies no checkpoint', async () => {
+  const f = fixture(), record = original(), read = vi.spyOn(f.client, 'readAgentConversation')
+  localStorage.setItem(DEVICE_WORKFACE_KEY, JSON.stringify(record))
+  const home = vi.spyOn(localStorage, 'getItem')
+  const view = await mount(<MobileApp client={f.client} connection={{ state: 'connected', message: 'original Host' }}
+    platform={createBrowserPlatform()} restoreWorkface />)
+  const originalEditor = editor(view.element)
+  expect(originalEditor.textContent).toBe('retained-original-draft')
+  expect(view.element.textContent).toContain('原生回答')
+  const actions = button(view.element, '当前对话操作')
+  await click(actions); await click(button(document.body, '关闭面板'))
+  expect(editor(view.element)).toBe(originalEditor)
+  expect(home.mock.calls.filter(([key]) => key === 'agentmux-mobile-home')).toHaveLength(1)
+  expect(read.mock.calls.map(([input]) => [input.agentSessionId, input.nativeSource])).toEqual([
+    ['session-original', undefined], ['session-original', originalHistory().source]
+  ])
+  expect(f.submit).not.toHaveBeenCalled()
 })
 
 it('keeps every saved presentation field and nested upload independent while full backup retains the original intents', () => {
