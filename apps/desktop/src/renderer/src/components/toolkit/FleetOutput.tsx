@@ -40,9 +40,6 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
     <p className="performance-note">{metric.detail}</p>
   </section>
   const { input, cache, decode, reports, samples, partial } = sample
-  const coverage = (n: number) => <span className="fleet-output__coverage">
-    {n.toLocaleString()} / {reports.toLocaleString()} {reports === 1 ? 'report' : 'reports'}
-  </span>
   const hit = cache?.inputTokens ? cache.readTokens * 100 / cache.inputTokens : null
   const inputPartial = partial || (input?.reports ?? 0) < reports
   const bucketRate = (tokens: number) => rate(tokens, OUTPUT_BUCKET_MS, partial)
@@ -64,7 +61,7 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
       <small>{input ? 'tok/s · separate scales' : 'tok/s'}</small>
     </div>
     <PerformanceTrend live color="var(--green)" unit="tok/s" label={input ? 'Output and input per second' : 'Output per second'}
-      bins={{ ticks, peakIndex, reference: sample.outputTokens * 1000 / sample.windowMs, ...(input && { barColor: 'var(--blue)' }) }}
+      bins={{ ticks, peakIndex, durationMs: OUTPUT_BUCKET_MS, reference: sample.outputTokens * 1000 / sample.windowMs, ...(input && { barColor: 'var(--blue)' }) }}
       points={samples.map(point => ({
         id: String(point.at), at: point.at, value: point.outputTokens / bucketSeconds,
         ...(point.input && { bar: point.input.tokens / bucketSeconds }),
@@ -75,22 +72,41 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
       <span><b>{sample.outputTokens.toLocaleString()}</b> output tokens</span>
       <span><b>{sample.activeSessions}</b> active · <b>{sample.sources}</b> {sample.sources === 1 ? 'source' : 'sources'}</span>
     </div>
-    <dl className="usage-rates">
-      <div><dt>Input</dt>
-        <dd>{input ? rate(input.tokens, sample.windowMs, inputPartial) : '—'}</dd>
-        <dd>{input ? input.tokens.toLocaleString() + ' tokens' : 'No input counts'}{coverage(input?.reports ?? 0)}</dd></div>
-      <div><dt>Cache hit</dt>
-        <dd>{hit !== null && <span className="fleet-output__cache" aria-hidden="true"><span style={{ width: hit + '%' }} /></span>}
-          {hit === null ? '—' : format.format(hit) + '%'}</dd>
-        <dd>{cache?.inputTokens ? cache.readTokens.toLocaleString() + ' / ' + cache.inputTokens.toLocaleString() + ' input tokens' :
-          cache ? 'No input tokens' : 'No cache counts'}{coverage(cache?.reports ?? 0)}</dd></div>
-      <div><dt>Server decode</dt>
-        <dd>{decode ? rate(decode.intervals, decode.generationMs) : '—'}</dd>
-        <dd>{decode ? format.format(decode.generationMs / 1000) + 's combined' : 'No matching engine timing'}
-          {coverage(decode?.reports ?? 0)}
-          {!decode && <span className="fleet-output__hint">Requires a backend started with timing and a single engine call per response. Existing runs keep their launch settings.</span>}</dd></div>
-    </dl>
+    <table className="usage-rates">
+      <thead><tr><th>Last {windowLabel}</th><th>Value</th><th>Report coverage</th></tr></thead>
+      <tbody>
+        <tr>
+          <th scope="row">Input<small>{input ? input.tokens.toLocaleString() + ' tokens' : 'No input counts'}</small></th>
+          <td>{input ? rate(input.tokens, sample.windowMs, inputPartial) : '—'}</td>
+          <Coverage label="Input" count={input?.reports ?? 0} reports={reports} />
+        </tr>
+        <tr>
+          <th scope="row">Cache hit<small>{cache?.inputTokens ? cache.readTokens.toLocaleString() + ' / ' +
+            cache.inputTokens.toLocaleString() + ' input tokens' : cache ? 'No input tokens' : 'No cache counts'}</small></th>
+          <td>{hit !== null && <svg className="fleet-output__cache" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" opacity=".18" />
+            <circle cx="10" cy="10" r="8" pathLength="100" strokeDasharray={hit + ' 100'} />
+          </svg>}{hit === null ? '—' : format.format(hit) + '%'}</td>
+          <Coverage label="Cache" count={cache?.reports ?? 0} reports={reports} />
+        </tr>
+        <tr>
+          <th scope="row">Server decode<small>{decode ? format.format(decode.generationMs / 1000) + 's combined' :
+            'No matching engine timing'}</small></th>
+          <td>{decode ? rate(decode.intervals, decode.generationMs) : '—'}</td>
+          <Coverage label="Server decode" count={decode?.reports ?? 0} reports={reports} />
+        </tr>
+      </tbody>
+    </table>
+    {!decode && <p className="performance-note">Decode needs a single engine call and a matching clock from a timing-enabled backend.</p>}
     <p className="performance-note">{sample.providers.join(' · ')} · {bucketSeconds}s buckets · Input and output include idle time.</p>
     {partial && <p className="performance-note">Partial coverage. Only confirmed usage is counted.</p>}
   </section>
+}
+
+function Coverage({ label, count, reports }: { label: string; count: number; reports: number }) {
+  const text = count.toLocaleString() + ' / ' + reports.toLocaleString() + (reports === 1 ? ' report' : ' reports')
+  return <td className="fleet-output__coverage">
+    {reports > 0 && <meter min={0} value={count} max={reports} aria-label={label + ' report coverage'} aria-valuetext={text} />}
+    {reports ? text : 'No reports'}
+  </td>
 }
