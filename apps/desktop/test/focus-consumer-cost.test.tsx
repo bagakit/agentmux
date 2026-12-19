@@ -1035,6 +1035,38 @@ async function leaveWorking(kind: 'permission' | 'connection') {
   }
 }
 
+it.each(['automatic', 'manual'])('keeps the active rename visible when only an original location still matches (%s)', async selection => {
+  vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), topics) })
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
+  await initializeSpatialControlFixture(topics)
+  await render()
+  await chooseFocusFilter(host, 'state', 'working')
+  const search = host.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'amux://tab/cost-original-tab')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const segment = (id: string) => host.querySelector<HTMLButtonElement>(`[data-focus-search-segment="${id}"]`)!
+  expect(segment('locations').textContent).toBe('Locations1')
+  expect(segment('contexts').textContent).toBe('Contexts1')
+  const input = await openRename(card('alpha')!)
+  await typeRename(input, 'Original name draft')
+  await leaveWorking('permission')
+  expect(segment('contexts').textContent).toBe('Contexts0')
+  expect(segment('contexts').getAttribute('aria-selected')).toBe('true')
+  expect(input.closest('[hidden], [inert]')).toBeNull()
+  expect([document.activeElement === input, input.value, input.selectionStart, input.selectionEnd]).toEqual([true, 'Original name draft', 2, 11])
+  if (selection === 'manual') {
+    await act(async () => segment('locations').click())
+    expect(segment('locations').getAttribute('aria-selected')).toBe('true')
+    await act(async () => segment('contexts').click())
+    expect(renameField('alpha')).toBe(input)
+  }
+  await renameKey(input, 'Escape')
+  expect(renameField('alpha')).toBeNull()
+  expect(segment(selection === 'manual' ? 'contexts' : 'locations').getAttribute('aria-selected')).toBe('true')
+})
+
 it.each((['list', 'cards'] as const).flatMap(focusTaskLayout =>
   (['permission', 'connection'] as const).map(kind => ({ focusTaskLayout, kind }))))
 ('filtered rename keeps the same input and only counts matches in $focusTaskLayout on $kind', async ({ focusTaskLayout, kind }) => {
