@@ -1093,7 +1093,9 @@
     "executor-removal": "apps/desktop/test/executor-launch.test.tsx",
     "executor-restart": "apps/desktop/scripts/verify-typed-native-restart.mjs",
     "executor-fork-route": "apps/desktop/test/space-agent-control.test.ts",
-    "launcher-availability-recovery": "apps/desktop/test/launcher-availability-recovery.test.tsx"
+    "launcher-availability-recovery": "apps/desktop/test/launcher-availability-recovery.test.tsx",
+    "saved-chat-search": "apps/desktop/test/human-context-search.test.tsx",
+    "terminal-http-boundaries": "apps/desktop/test/terminal-http-link-boundary.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1331,7 +1333,8 @@
       "goals-prompt-expansion",
       "message-tool-ordered-input",
       "queued-message-body",
-      "agent-observation-preferences"
+      "agent-observation-preferences",
+      "saved-chat-search"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1729,7 +1732,8 @@
       "executor-launch-profiles",
       "executor-removal",
       "executor-restart",
-      "launcher-availability-recovery"
+      "launcher-availability-recovery",
+      "saved-chat-search"
     ],
     "disk": {
       "gap": "focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1799,5 +1803,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "25e9e4227537e0b3f13a2abdd9e90e671bf62bb548860588306c2126835e6c50"
+  "revision": "fa41128b99f32aba947b2d0f965d85ae6f7af1429956f70260e120bb0cd5c9fc"
 }

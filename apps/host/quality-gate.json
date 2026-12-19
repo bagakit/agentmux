@@ -78,7 +78,11 @@
     "human-collection-retry": "apps/host/test/human-collection-retry.test.ts",
     "automation-batch-authority": "apps/host/test/automation-batch-authority.test.ts",
     "manual-automation-cost": "apps/host/test/manual-automation-cost.test.ts",
-    "configured-executor-discovery": "apps/host/test/configured-executor-discovery.test.ts"
+    "configured-executor-discovery": "apps/host/test/configured-executor-discovery.test.ts",
+    "saved-message-search": "apps/host/test/context-search.test.ts",
+    "subscription-context": "apps/host/test/context-resolve.test.ts",
+    "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
+    "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts"
   },
   "coverage": {
     "performance": [
@@ -138,7 +142,9 @@
       "project-search-budget",
       "topic-document-budget",
       "manual-automation-cost",
-      "configured-executor-discovery"
+      "configured-executor-discovery",
+      "saved-message-search",
+      "subscription-context"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -150,5 +156,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "8180b2bc4d0bb455e4065fa0516b62b1661fcd52a78f03d7c08cfc617703f7bc"
+  "revision": "b6127f419ee22a649a3e8c40897538f631feae46fa75666cba306f2dd4de7231"
 }

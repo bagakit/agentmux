@@ -506,7 +506,11 @@
     "executor-native-import": "packages/core/test/native-session-catalog-resume.test.ts",
     "executor-host-source": "packages/core/test/public-rpc-native-sessions.test.ts",
     "executor-hook-scopes": "packages/core/test/provider-hook-scopes.test.ts",
-    "executor-creation-identity": "packages/core/test/agent-creation-operation-identity.test.ts"
+    "executor-creation-identity": "packages/core/test/agent-creation-operation-identity.test.ts",
+    "context-search-contract": "packages/core/test/context-search.test.ts",
+    "context-resolution-contract": "packages/core/test/context-resolve.test.ts",
+    "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
+    "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts"
   },
   "coverage": {
     "performance": [
@@ -773,5 +777,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "063aa1814f07cbcd7bcf1c7e6d56b440ca99e695397dc4b5797da62e82b70579"
+  "revision": "eda7706f538653abfef5cae814297c57f2cb43ad1278ce1b03988c3197583b9c"
 }
