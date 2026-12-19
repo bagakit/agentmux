@@ -3,11 +3,13 @@ import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import type { DesktopContextMethod } from '../src/shared/contracts'
+import { HumanInbox } from '../src/renderer/src/components/human-context/HumanInbox'
 import { createReadingMemory, MessageTimeline } from '../src/renderer/src/components/human-context/MessageTimeline'
 import { messageTimeline } from '../src/renderer/src/components/human-context/messageThreads'
 import type { Message } from '../src/renderer/src/components/human-context/inboxPages'
 import { api } from '../src/renderer/src/lib/api'
 import { composerDOM } from './helpers/composer-dom-fixture'
+import { deferred } from './helpers/deferred'
 
 const dom = composerDOM()
 const source = { adapterId: 'slack', accountId: 'U00001', channelId: 'C00001' }
@@ -893,6 +895,292 @@ it('checks older saved links by sender, reads a truncated version, and returns t
   expect(field.value).toBe('JULES')
   expect(dom.container.querySelector('.hi-archive-results')?.textContent).toContain('example.org')
   expect(methods.every(method => method === 'context.history' || method === 'context.item')).toBe(true)
+})
+
+const styled = { ...item, canReadRichHistory: 'styled' } satisfies HumanSource
+const picture = row('picture', 36, { at: 2000, senderId: 'artist', kind: 'post', resources: ['sketch'], parts: [
+  { kind: 'text', text: 'Original draft', style: { marks: ['bold'] } },
+  { kind: 'image', resourceId: 'sketch', name: 'draft.png' }
+] })
+const referenceReads = () => history.mock.calls.map(([request]) => request).filter(request => request.referencesOf !== undefined)
+
+it('reads one styled parent across pages for an opened reply without a thread handle and keeps it out of chat', async () => {
+  const reply = row('reply', 9, { parentId: picture.id })
+  history.mockImplementation(async request => {
+    if (request.referencesOf) return { source, events: [reply, picture], next: null,
+      people: [{ senderId: picture.senderId, name: 'Casey', observedAt: 1 }] }
+    if (request.after) return { source, events: [row('gap', 5)], next: 5 }
+    return { source, events: [reply, row('nearby', 8)], next: 8 }
+  })
+  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  expect(history).toHaveBeenCalledTimes(1)
+  await dom.click('.hi-quote')
+  expect(referenceReads()).toEqual([{ source, recent: true, order: 'sent', bodies: true, rich: 'styled', referencesOf: 9 }])
+  expect(thread()?.querySelector('[aria-label="View profile · Casey"]')).not.toBeNull()
+  expect(thread()?.querySelector('[data-message-id="picture"]')?.textContent).toContain('Original draft')
+  expect(thread()?.querySelector('.hi-resource')?.textContent).toContain('draft.png')
+  expect(dom.container.querySelector('.hi-log .hi-quote')?.textContent).toContain('Casey')
+  expect(dom.container.querySelector('.hi-log')?.textContent).not.toContain('Original draft')
+  expect(messages()).toEqual(['message nearby', 'message reply'])
+  expect(resource).not.toHaveBeenCalled()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sketch')
+  resource.mockResolvedValue({ source, sequence: picture.sequence, resourceId: 'sketch', mimeType: 'image/png', base64: 'AQ==' })
+  await dom.click('.hi-thread .hi-resource [aria-expanded]')
+  expect(resource.mock.calls).toEqual([[{ source, sequence: picture.sequence, resourceId: 'sketch' }]])
+  expect(thread()?.querySelector('img')?.getAttribute('src')).toBe('blob:sketch')
+  await dom.click('.hi-log .hi-earlier')
+  expect(history.mock.calls.at(-1)?.[0]).toEqual({ source, recent: true, order: 'sent', bodies: true,
+    rich: 'styled', limit: 20, after: 8, beforeAt: 8000 })
+  expect(history).toHaveBeenCalledTimes(3)
+  expect(messages()).toEqual(['message gap', 'message nearby', 'message reply'])
+  await dom.click('[aria-label="Back to messages"]')
+  const quote = dom.container.querySelector('.hi-log .hi-quote')
+  expect(quote?.textContent).toContain('Casey')
+  expect(quote?.textContent).toContain('Original draft')
+  expect(dom.container.querySelector('.hi-log [data-message-id="picture"], .hi-log .hi-resource')).toBeNull()
+  expect(resource).toHaveBeenCalledTimes(1)
+  await dom.click('.hi-quote')
+  expect(thread()?.querySelector('.hi-resource')).not.toBeNull()
+  expect(referenceReads()).toHaveLength(1)
+})
+
+it('restores an exact parent position without spending the earlier chat cursor', async () => {
+  const memory = createReadingMemory()
+  const reply = row('reply', 9, { parentId: picture.id })
+  memory.remember(JSON.stringify([source.adapterId, source.accountId, source.channelId]), {
+    revision: styled.revision, query: '', hooks: false, expanded: false, selected: reply.id,
+    stream: undefined, thread: { id: picture.id, offset: 0 }, filteredHit: undefined
+  })
+  history.mockImplementation(async request => {
+    if (request.referencesOf) return { source, events: [reply, picture], next: null }
+    if (request.after) return { source, events: [row('gap', 5)], next: null }
+    return { source, events: [reply], next: 9 }
+  })
+  await dom.render(<MessageTimeline item={styled} collected={false} memory={memory} />)
+  expect(thread()?.querySelector('.hi-resource')).not.toBeNull()
+  expect(messages()).toEqual(['message reply'])
+  expect(history.mock.calls.map(([request]) => request.after)).toEqual([undefined, undefined])
+})
+
+it('keeps exact references separate from both cursors and the open topic import', async () => {
+  const reply = row('reply', 45, { parentId: 'direct', threadId: 'root' })
+  const direct = row('direct', 2, { threadId: 'root', parentId: 'root' })
+  const original = row('root', 1)
+  const topic = deferred<UserContextResultMap['context.history']>()
+  history.mockImplementation(async request => {
+    if (request.referencesOf) return { source, events: [reply, direct, original], next: null }
+    if (request.topicId) return request.after ? { source, events: [direct, original], next: null } : topic.promise
+    return { source, events: [reply, row('nearby', 44)], next: 44 }
+  })
+  await dom.render(<MessageTimeline item={{ ...styled, canCollectTopic: true }} collected={false} />)
+  await dom.click('.hi-quote')
+  expect(messages('.hi-thread')).toEqual(['message root', 'message direct', 'message reply'])
+  expect(dom.container.querySelector('.hi-log .hi-quote')?.textContent).toContain('message direct')
+  await act(async () => topic.resolve({ source, events: [reply, row('middle', 22, { threadId: 'root' })], next: 22 }))
+  expect(thread()?.textContent).toContain('Import replies')
+  await dom.click('.hi-topic-lookup button')
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ topicId: 'root', after: 22, beforeAt: 22000 })
+  expect(messages('.hi-thread')).toEqual(['message root', 'message direct', 'message middle', 'message reply'])
+  expect(messages()).toEqual(['message nearby', 'message reply'])
+  expect(referenceReads()).toHaveLength(1)
+  expect(methods).toEqual(Array(4).fill('context.history'))
+})
+
+it('keeps the exact root and the newest parent when a topic page overlaps the reference read', async () => {
+  const reply = row('reply', 45, { parentId: picture.id, threadId: 'root' })
+  const direct = { ...picture, threadId: 'root' }
+  const original = row('root', 1)
+  const topic = deferred<UserContextResultMap['context.history']>()
+  history.mockImplementation(async request => {
+    if (request.referencesOf) return { source, events: [reply, direct, original], next: null }
+    if (request.topicId) return topic.promise
+    return { source, events: [reply], next: 45 }
+  })
+  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.click('.hi-quote')
+  expect(thread()?.querySelector('.hi-resource')).not.toBeNull()
+  const removed = row(direct.id, 46, { at: direct.at, threadId: 'root', deleted: true, text: '' })
+  await act(async () => topic.resolve({ source, events: [reply, removed], next: 46 }))
+  expect(messages('.hi-thread')).toEqual(['message root', 'Deleted message', 'message reply'])
+  expect(thread()?.querySelector('.hi-resource')).toBeNull()
+  expect(messages()).toEqual(['message reply'])
+  await dom.click('[aria-label="Back to messages"]')
+  expect(dom.container.querySelector('.hi-log .hi-quote')?.textContent).toContain('Deleted message')
+  expect(dom.container.textContent).not.toContain('Original draft')
+  expect(history).toHaveBeenCalledTimes(3)
+})
+
+it('waits for the refreshed chat before looking up a new selected version', async () => {
+  const reply = row('reply', 9, { parentId: picture.id })
+  const changed = row(reply.id, 11, { parentId: 'another' })
+  let current = reply
+  history.mockImplementation(async request => ({ source, events: request.referencesOf
+    ? [current, current === reply ? picture : row('another', 3)] : [current], next: null }))
+  await dom.render(<MessageTimeline item={styled} collected={false} refreshKey={1} />)
+  await dom.click('.hi-quote')
+  current = changed
+  await dom.render(<MessageTimeline item={{ ...styled, revision: 'updated' }} collected={false} refreshKey={2} />)
+  expect(referenceReads().map(request => request.referencesOf)).toEqual([9, 11])
+  expect(messages('.hi-thread')).toEqual(['message another', 'message reply'])
+  expect(thread()?.querySelector('.hi-resource')).toBeNull()
+  await dom.click('[aria-label="Back to messages"]')
+  expect(dom.container.querySelector('.hi-log .hi-quote')?.textContent).toContain('message another')
+  expect(dom.container.textContent).not.toContain('Original draft')
+})
+
+it('stops at a missing parent and never probes a standalone thread handle or an already loaded parent', async () => {
+  const handle = 'opaque'
+  const reply = row('reply', 9, { parentId: 'missing', threadId: handle })
+  const head = row('head', 7, { threadId: handle })
+  const events = [reply, row('known', 8, { parentId: head.id, threadId: handle }), head]
+  history.mockImplementation(async request => ({ source, events: request.referencesOf ? [reply] : events, next: null }))
+  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.click('[data-message-id="head"] .hi-open-thread')
+  await dom.click('[data-message-id="known"] .hi-open-thread')
+  expect(history).toHaveBeenCalledTimes(2)
+  await dom.click('[data-message-id="reply"] .hi-open-thread')
+  await dom.render(<MessageTimeline item={{ ...styled }} collected={false} />)
+  expect(thread()?.textContent).toContain('Parent message not found in saved history')
+  expect(thread()?.textContent).toContain('Thread root not identified')
+  expect(referenceReads().map(request => request.referencesOf)).toEqual([reply.sequence])
+  expect(history).toHaveBeenCalledTimes(3)
+})
+
+it('keeps a verified root and the original chat cursor through a failed retry for a missing parent', async () => {
+  const reply = row('reply', 9, { parentId: 'missing', threadId: 'root' })
+  history.mockImplementation(async request => {
+    if (request.topicId) throw Error('Topic page unavailable')
+    if (!request.referencesOf) return { source, events: [reply], next: 9 }
+    if (referenceReads().length === 1) return { source, events: [reply, row('root', 2)], next: null }
+    throw Error('Parent read interrupted')
+  })
+  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.click('.hi-quote')
+  expect(messages('.hi-thread')).toEqual(['message root', 'message reply'])
+  await dom.click('.hi-thread [role=status] button')
+  expect(messages('.hi-thread')).toEqual(['message root', 'message reply'])
+  expect(thread()?.textContent).toContain('Parent read interrupted')
+  expect(thread()?.textContent).toContain('Retry thread')
+  expect(thread()?.textContent).toContain('Find earlier replies')
+  expect(history.mock.calls.every(([request]) => request.after === undefined)).toBe(true)
+})
+
+it('skips exact reads on older rich sources and when the selected reply was deleted', async () => {
+  const reply = row('reply', 8, { parentId: 'missing' })
+  history.mockResolvedValueOnce({ source, events: [reply], next: null })
+    .mockResolvedValueOnce({ source, events: [{ ...reply, deleted: true, text: '' }], next: null })
+  await dom.render(<MessageTimeline item={{ ...item, canReadRichHistory: true }} collected={false} />)
+  await dom.click('.hi-quote')
+  expect(messages('.hi-thread')).toEqual(['message reply'])
+  await dom.render(null)
+  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.click('.hi-quote')
+  expect(messages('.hi-thread')).toEqual(['Deleted message'])
+  expect(thread()?.querySelector('[role=status]')?.textContent).toContain('reply was deleted')
+  expect(history).toHaveBeenCalledTimes(2)
+})
+
+it('shows a failed parent read locally, preserves the healthy topic page and retries only the reference', async () => {
+  const reply = row('reply', 9, { parentId: 'direct', threadId: 'opaque' })
+  const sibling = row('sibling', 5, { threadId: 'opaque' })
+  const direct = row('direct', 2, { deleted: true, text: '' })
+  history.mockImplementation(async request => {
+    if (request.topicId) return { source, events: [reply, sibling], next: 5 }
+    if (!request.referencesOf) return { source, events: [reply], next: 9 }
+    if (referenceReads().length === 1) throw Error('Local archive unavailable')
+    return { source, events: [reply, direct], next: null }
+  })
+  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.click('.hi-quote')
+  expect(thread()?.querySelector('[role=alert]')?.textContent).toContain('Local archive unavailable')
+  expect(thread()?.textContent).toContain('Earlier thread messages')
+  expect(messages('.hi-thread')).toEqual(['message sibling', 'message reply'])
+  await dom.click('.hi-thread [role=alert] button')
+  expect(thread()?.querySelector('[role=alert]')).toBeNull()
+  expect(messages('.hi-thread')).toEqual(['Deleted message', 'message sibling', 'message reply'])
+  expect(thread()?.textContent).toContain('Earlier thread messages')
+  expect(referenceReads().map(request => request.referencesOf)).toEqual([9, 9])
+  expect(history).toHaveBeenCalledTimes(4)
+  expect(resource).not.toHaveBeenCalled()
+})
+
+it('refreshes an invalid reply by its current version and ignores a superseded picture', async () => {
+  const stale = deferred<UserContextResultMap['context.history']>()
+  const first = row('reply', 9, { parentId: picture.id })
+  const changed = row(first.id, 11, { parentId: 'new', text: 'Updated reply' })
+  let current = first
+  history.mockImplementation(async request => {
+    if (!request.referencesOf) return { source, events: [current], next: null }
+    if (request.referencesOf === first.sequence) return stale.promise
+    if (referenceReads().length === 2) throw Object.assign(Error('Version unavailable'), { code: 'INVALID_CONTROL_REQUEST' })
+    return { source, events: [changed, row('new', 3)], next: null }
+  })
+  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.click('.hi-quote')
+  current = changed
+  await dom.click('[aria-label="Refresh messages"]')
+  expect(thread()?.querySelector('[role=alert]')?.textContent).toMatch(/refresh messages/i)
+  expect(messages('.hi-thread')).toEqual(['Updated reply'])
+  await act(async () => stale.resolve({ source, events: [first, picture], next: null }))
+  expect(thread()?.querySelector('.hi-resource')).toBeNull()
+  await dom.click('.hi-thread [role=alert] button')
+  expect(referenceReads().map(request => request.referencesOf)).toEqual([9, 11, 11])
+  expect(messages('.hi-thread')).toEqual(['message new', 'Updated reply'])
+  expect(messages()).toEqual(['Updated reply'])
+  expect(thread()?.querySelector('[role=alert]')).toBeNull()
+})
+
+it('drops late references across a selection within the same topic and an account switch with matching IDs', async () => {
+  const prior = deferred<UserContextResultMap['context.history']>()
+  const pending = deferred<UserContextResultMap['context.history']>()
+  const first = row('first', 9, { parentId: picture.id, threadId: 'topic' })
+  const second = row('second', 10, { parentId: 'other', threadId: 'topic' })
+  const account = { ...source, accountId: 'another' }
+  history.mockImplementation(async request => {
+    if (!request.referencesOf) return { source: request.source, events: [second, first], next: null }
+    if (request.source.accountId === account.accountId) return { source: account, events: [second, row('other', 2)], next: null }
+    return request.referencesOf === first.sequence ? prior.promise : pending.promise
+  })
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ sources: [styled, { ...styled, source: account }], next: null })
+  await dom.render(<HumanInbox />)
+  const open = (index: number) => act(async () => dom.container.querySelectorAll<HTMLButtonElement>('.hi-row')[index]!.click())
+  await open(0)
+  await dom.click('[data-message-id="first"] .hi-quote')
+  await dom.click('[data-message-id="second"] .hi-quote')
+  await act(async () => prior.resolve({ source, events: [first, picture], next: null }))
+  expect(thread()?.querySelector('.hi-resource')).toBeNull()
+  await open(1)
+  await dom.click('[data-message-id="second"] .hi-quote')
+  await act(async () => pending.resolve({ source, events: [second, row('other', 3, { text: 'Private' })], next: null }))
+  expect(referenceReads().map(request => [request.source, request.referencesOf])).toEqual([[source, 9], [source, 10], [account, 10]])
+  expect(messages('.hi-thread')).toEqual(['message other', 'message first', 'message second'])
+  expect(dom.container.textContent).not.toContain('Private')
+})
+
+it('keeps located History references off the automatic image path while previewing the same parent in chat', async ({ onTestFinished }) => {
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private readonly notify: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
+    observe(target: Element) { this.notify([{ target, isIntersecting: true }]) }
+    unobserve() {}
+    disconnect() {}
+  })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:thumbnail')
+  const reply = row('reply', 9, { parentId: picture.id })
+  history.mockImplementation(async request => ({ source, events: request.referencesOf ? [reply, picture] : [reply], next: null }))
+  resource.mockImplementation(async request => ({ ...request, mimeType: 'image/png', base64: 'AQ==' }))
+  await dom.render(<MessageTimeline item={{ ...styled, canPreviewImages: true }} collected={false} />)
+  await dom.click('.hi-open-archive')
+  await dom.click('.hi-archive-results .hi-show-chat')
+  await dom.click('.hi-context-reader .hi-quote')
+  expect(dom.container.querySelector('.hi-context-reader .hi-thread .hi-resource')).not.toBeNull()
+  expect(resource).not.toHaveBeenCalled()
+  await dom.click('.hi-context-reader .hi-search-summary button')
+  await dom.click('.hi-archive .hi-toolbar button')
+  await dom.click('.hi-quote')
+  expect(resource.mock.calls).toEqual([[{ source, sequence: picture.sequence, resourceId: 'sketch', purpose: 'preview' }]])
+  expect(thread()?.querySelector('[data-thumbnail] img')?.getAttribute('src')).toBe('blob:thumbnail')
+  expect(messages()).toEqual(['message reply'])
 })
 
 it('reads independent thread pages without changing the room cursor or calling a platform', async () => {
