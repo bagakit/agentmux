@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react'
+import { contextScopeId } from '@agentmux/core/mote-preferences'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { ContextHomeProvider } from '../src/renderer/src/components/settings/context/ContextHome'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -130,11 +131,13 @@ beforeEach(() => {
     else if (method === 'context.subscribe' && 'userId' in input) result = granted = { ...row(input.target), ...input }
     else if (method === 'context.revoke' && granted) result = granted = { ...granted, active: false }
     else if (method === 'context.sync') result = row((calls[0]![1] as UserContextParamsMap['context.ls']).target)
-    else if (method === 'context.events') result = {
-      subscription: fixtures((calls[0]![1] as UserContextParamsMap['context.ls']).target)[1],
-      events: [{ ...original, text: 'Preview', sequence: 19, truncated: true },
+    else if (method === 'context.events' && 'subscriptionId' in input) {
+      const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+      const subscription = [...fixtures(target), ...fixtures(target, 'after-first')].find(item => item.subscriptionId === input.subscriptionId)
+      if (!subscription) throw new Error('No fixture for the requested subscription')
+      result = { subscription, events: [{ ...original, text: 'Preview', sequence: 19, truncated: true },
         { ...original, text: '', sequence: 20, truncated: false, deleted: true },
-        { ...original, text: '', sequence: 21, truncated: false, retained: 'metadata' }], next: null
+        { ...original, text: '', sequence: 21, truncated: false, retained: 'metadata' }], next: null }
     }
     else if (method === 'context.read') result = { ...input, source: slack, event: original }
     else if (method === 'context.disclose' || method === 'context.approve')
@@ -167,6 +170,47 @@ it('requires verified user and explicit chat, reads the original grant back and 
   await click('Revoke access')
   expect(calls.slice(8)).toEqual([['context.revoke', { subscriptionId: grant.subscriptionId }], ['context.ls', { target }]])
   expect(dom.container.textContent).toContain('No sources shared')
+})
+
+it('reviews the original grant and returns keyboard focus without revoking or closing Settings', async () => {
+  const onClose = vi.fn()
+  await dom.render(<SettingsPanel initialSection="context-access" onClose={onClose} />)
+  const first = dom.container.querySelector('[data-subscription=first]')!
+  const trigger = [...first.querySelectorAll('button')].find(button => button.textContent === 'Revoke…')!
+  trigger.focus()
+  await click('Revoke…', first)
+  const confirmation = first.querySelector('.grant-confirm')!
+  for (const fact of [source.channelId, source.accountId, 'Full messages', 'first', 'unused disclosures and approvals'])
+    expect(confirmation.textContent).toContain(fact)
+  const cancel = [...confirmation.querySelectorAll('button')].find(button => button.textContent === 'Cancel')!
+  cancel.focus()
+  await act(async () => { cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+  expect(first.querySelector('.grant-confirm')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+  expect(onClose).not.toHaveBeenCalled()
+  expect(calls.some(([method]) => method === 'context.revoke')).toBe(false)
+})
+
+it('names lookalike subscription switches with the same complete coordinates as the visible source', async () => {
+  const chats = ['alpha', 'beta'].map(label => ({
+    ...source, channelId: 'oc_' + label + '_same_suffix', accountId: 'ou_' + label + '_same_suffix'
+  }))
+  fixtures = target => chats.map((chat, index) => ({ ...row(target), source: chat, subscriptionId: 'grant-' + index }))
+  await render(<Subscriptions {...props} />)
+  const target = (calls[0]![1] as UserContextParamsMap['context.ls']).target
+  const inventory = fixtures(target)
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ subscriptions: inventory, next: null })
+    .mockResolvedValueOnce({ sources: chats.map(chat => ({ ...shared(target).personal!, source: chat, displayName: 'Planning' })), next: null })
+  await click('Refresh')
+  for (const [index, chat] of chats.entries()) {
+    const entry = dom.container.querySelector('[data-subscription=grant-' + index + ']')!
+    const toggle = entry.querySelector('[role=switch]')!
+    for (const coordinate of [chat.channelId, chat.accountId]) {
+      expect(entry.querySelector('summary')?.textContent).toContain(coordinate)
+      expect(toggle.getAttribute('aria-label')).toContain(coordinate)
+    }
+    expect(toggle.getAttribute('aria-label')).toContain('Planning')
+  }
 })
 
 it('starts Access & Permissions with the requested saved source and keeps the alternate account path', async () => {
@@ -554,7 +598,7 @@ it('retains an in-flight sync failure on its original source and can retry after
 it('keeps the original rows, focus and independent actions on a failed refresh', async () => {
   fixtures = target => [row(target), { ...row(target), subscriptionId: 'other', source: slack }]
   await render(<Subscriptions {...props} />)
-  const other = () => dom.container.querySelector<HTMLInputElement>('[aria-label="Receive messages for other"]')!
+  const other = () => dom.container.querySelector<HTMLInputElement>('[data-subscription=other] [role=switch]')!
   const original = other()
   original.focus()
   const client = vi.mocked(api.userContext.call)
@@ -1040,7 +1084,7 @@ it('changes receiving on one exact grant only after confirmation, preserves revi
   const pending = deferred<ContextSubscription>()
   const context = vi.mocked(api.userContext.call)
   context.mockReturnValueOnce(pending.promise)
-  const toggle = '[aria-label="Receive messages for first"]'
+  const toggle = '[data-subscription=first] [role=switch]'
   await dom.click(toggle)
   expect(context.mock.calls.at(-1)).toEqual(['context.delivery', { target, subscriptionId: 'first', receiving: false, expectedRevision: 7 }])
   expect(dom.container.querySelector<HTMLInputElement>(toggle)?.disabled).toBe(true)
@@ -1453,7 +1497,7 @@ it('requires a fresh observation of an unconfirmed pause before another delivery
   fixtures = target => [row(target), { ...row(target), subscriptionId: 'other', source: slack }]
   await render(<Subscriptions {...props} />)
   vi.mocked(api.userContext.call).mockRejectedValueOnce(new Error('Reply lost'))
-  const toggle = '[aria-label="Receive messages for first"]'
+  const toggle = '[data-subscription=first] [role=switch]'
   await dom.click(toggle)
   expect(dom.container.querySelector<HTMLInputElement>(toggle)?.disabled).toBe(true)
   expect(dom.container.querySelector('[data-subscription=first]')?.textContent).not.toContain('Sync next page')
@@ -1562,7 +1606,7 @@ it.each([false, true])('uses the same grant for rules, receipts, pause and revoc
     const { target, subscriptionId } = grant.input as UserContextParamsMap['context.subscribe']
     expect(grant.result).toMatchObject({ source, subscriptionId, active: true, receiving, deliveryRevision: 0 })
 
-    const toggle = `[aria-label="Receive messages for ${subscriptionId}"]`
+    const toggle = `[data-settings-pane=context-subscriptions]:not([hidden]) [data-subscription="${subscriptionId}"] [role=switch]`
     if (!receiving) {
       expect(access.textContent).not.toContain('Set up hooks')
       await click('Manage receiving', access)
@@ -2192,6 +2236,7 @@ it('keeps a previously shared CLI archive out of the new live grant and exposes 
 })
 
 it('uses the selected grants to enable new rules only, and checks the same Host receipt after a dropped reply', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
   const path = mkdtempSync(join(tmpdir(), 'agentmux-hook-setup-'))
   const { host, send, collect } = settingsContextHost(path)
   const person: UserContextCaller = { assertCurrent: async () => {} }
@@ -2239,6 +2284,20 @@ it('uses the selected grants to enable new rules only, and checks the same Host 
     expect(access.textContent).toContain('No new message text')
     expect(access.textContent).toContain('Existing rule paused')
     expect(writes).toHaveLength(0)
+    const first = grants[0]!
+    const event = { kind: 'subscription', scopeId: contextScopeId(target), source: first.source, subscriptionId: first.subscriptionId } as const
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      for (const receiving of [false, true]) {
+        await host.owner.call('context.delivery', { target, subscriptionId: first.subscriptionId, receiving,
+          expectedRevision: (first.deliveryRevision ?? 0) + Number(receiving) }, person)
+        watch.mock.calls.at(-1)![0](event)
+        await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+        expect(access.querySelector('.hook-batch')?.textContent).toContain(receiving ? 'Enable 2 hooks' : 'Enable 1 hook')
+        expect(access.querySelector<HTMLTextAreaElement>('[aria-label="Batch prompt"]')!.value).toBe('Watch release decisions')
+        expect(writes).toHaveLength(0)
+      }
+    } finally { vi.useRealTimers() }
     await click('Enable 2 hooks', access)
     expect(writes).toHaveLength(2)
     expect(writes.map(write => write.subscriptionId).sort()).toEqual(grants.slice(0, 2).map(sub => sub.subscriptionId).sort())
@@ -2618,6 +2677,13 @@ it('distinguishes lookalike shares before a switch and reveals full IDs only on 
   expect(rows[1]!.textContent).toContain('oc_1_common')
   expect(rows[1]!.textContent).toContain(items[1]!.subscription.subscriptionId)
   expect(pane.textContent).not.toContain('oc_0_common')
+  const disclosure = rows[1]!.querySelector<HTMLButtonElement>('button[aria-expanded=true]')!
+  disclosure.focus()
+  context.mockResolvedValueOnce({ items: items.map(item => ({ ...item })), next: null })
+  await click('Refresh', pane)
+  expect(disclosure.getAttribute('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(disclosure)
+  expect(rows[1]!.textContent).toContain('oc_1_common')
   await click('Hide IDs', rows[1]!)
   expect(pane.textContent).not.toContain(source.accountId)
   expect(context.mock.calls.some(([method]) => method === 'context.delivery')).toBe(false)
@@ -3024,8 +3090,10 @@ it('distinguishes same-name grants with matching suffixes both visually and by s
   expect(rows).toHaveLength(2)
   for (const [index, row] of rows.entries()) {
     const channel = items[index]!.subscription.source.channelId
-    expect(row.querySelector('.context-home')?.textContent).toContain(channel)
-    expect(row.querySelector('[role=switch]')?.getAttribute('aria-label')).toContain(channel)
+    for (const coordinate of [channel, source.accountId]) {
+      expect(row.querySelector('.context-home')?.textContent).toContain(coordinate)
+      expect(row.querySelector('[role=switch]')?.getAttribute('aria-label')).toContain(coordinate)
+    }
   }
 })
 
