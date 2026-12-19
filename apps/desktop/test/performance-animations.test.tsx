@@ -64,7 +64,7 @@ it('reads once through the mounted Performance, preload, registered handler and 
     downloads.push({ name: this.download, blob: create.mock.calls.at(-1)![0] as Blob })
   })
   await render(); expect(evaluate).not.toHaveBeenCalled()
-  await act(async () => container.querySelector<HTMLElement>('[data-performance-capture] > summary')!.click())
+  await act(async () => container.querySelector<HTMLElement>('[data-performance-section-tab="diagnostics"]')!.click())
   expect(evaluate).not.toHaveBeenCalled(); await click()
   expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('metrics:inspectAnimations', { target: current })
   expect(inspector.inspect).toHaveBeenCalledExactlyOnceWith({ target: current }, undefined)
@@ -107,7 +107,13 @@ it('does not evaluate stale or unconfirmed process targets', async () => {
   await render(samples.stale); expect(button().disabled).toBe(true); await click()
   expect(evaluate).not.toHaveBeenCalled()
   await render(); expect(button().disabled).toBe(false)
-  await render(samples.newInstance); expect(button().disabled).toBe(true); await click()
+  // The bounded hotspot list can omit this Renderer. Main owns the current identity.
+  const target = current!
+  const replaced = samples.newInstance.observation!.app.data!.processes.find(p => p.pid === target.pid)!
+  current = { ...target, creationTime: replaced.creationTime }
+  await render(samples.newInstance); await click()
+  expect(inspector.inspect).toHaveBeenCalledExactlyOnceWith({ target }, undefined)
+  expect(last?.status).toBe('unknown')
   expect(evaluate).not.toHaveBeenCalled()
 })
 

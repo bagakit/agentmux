@@ -130,7 +130,8 @@ it('actual App popover sends its exact target through product preload and regist
   useAppStore.setState({ ...initial, config: { ...composerConfig, toolkit: { performance: { enabled: true, statusBar: 'label' } } }, loading: false,
     initialize: async () => () => {}, detectExecutors: vi.fn(async () => {}), checkHost: vi.fn(async () => {}), sessions: [composerSession('capture-session')],
     providerCatalog: await api.providers.list(), mainSurface: 'workbench', toolsOpen: false, tabs: {}, layouts: {} }, true)
-  await act(async () => root.render(<App />)); await click('.performance-trigger')
+  await act(async () => root.render(<App />)); await click('[data-toolkit-id="performance"]')
+  await click('[data-performance-section-tab="diagnostics"]')
   expect(profilePort).not.toHaveBeenCalled(); await click(sampleButton)
   const expected = { target: currentPerformanceCaptureTarget(samples.fresh.observation), durationMs: 2000 }
   expect(bridge.invoke).toHaveBeenCalledWith('metrics:captureProfile', expected); expect(profilePort).toHaveBeenCalledExactlyOnceWith(expected)
