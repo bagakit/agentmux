@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
     const read = code => win.webContents.executeJavaScript(code)
     const frame = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))'
     const bounds = `(() => {
-      const controls = Array.from(document.querySelectorAll('.window-status-bar__surface-switch, .window-status-bar__utilities > button, .toolkit-statusbar > button'))
+      const controls = Array.from(document.querySelectorAll('.window-status-bar__surface-switch, .window-status-bar__utilities button'))
       const rectangles = controls.map(control => control.getBoundingClientRect()).sort((a, b) => a.left - b.left)
       return rectangles.every((rectangle, index) => rectangle.left >= 0 && rectangle.right <= innerWidth &&
         (!index || rectangles[index - 1].right <= rectangle.left + 1))
