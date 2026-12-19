@@ -484,6 +484,44 @@ it('rechecks a stale control revision and lets the user explicitly act on the ne
   expect(element(toggle).textContent).toBe('Resume')
 })
 
+it.each(['before back', 'after back', 'lost reply'])('refreshes only the schedule owner on confirmed pause %s', async order => {
+  const schedule = { ...saved({ target, everyMs: 300000, prompt: message, operationId: 'creation' }).schedule, targetAgentId: 'durable' }
+  const peer = { id: 'peer', kind: 'ssh' as const, hostname: 'remote', label: 'Remote' }
+  useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, peer] },
+    hostTransports: { peer: { state: 'connected', transport: 'ssh', fallback: false, observedAt: 2, establishedAt: 1, runtimeId: 'remote' } } })
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
+  vi.spyOn(api.schedule, 'inspect').mockResolvedValue(receipt(schedule))
+  const reply = deferred<void>()
+  let current = schedule
+  const pause = vi.spyOn(api.schedule, 'pause').mockImplementation(async ({ operationId, expectedRevision }) => {
+    await reply.promise
+    current = { ...schedule, revision: 2, status: 'paused', lastMutation: { operationId, action: 'pause', expectedRevision } }
+    return receipt(current)
+  })
+  const list = vi.spyOn(api.automation, 'workspace').mockImplementation((async host => ({
+    asOf: 1, coverage: [], rows: host === 'local' ? [{
+      ref: { kind: 'schedule', hostId: 'local', scheduleId: schedule.loopId },
+      target: { kind: 'agent', id: schedule.targetAgentId, label: 'Reviewer' }, title: 'Review',
+      ruleLabel: 'daily', origin: 'manual', state: current.status, basis: String(current.revision), actions: ['inspect', 'manage']
+    }] : []
+  })) as typeof api.automation.workspace)
+  await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await click('.aw-rule')
+  await click('.aw-detail section button')
+  await click('.schedule-arrangement__toggle')
+  expect(pause).toHaveBeenCalledOnce()
+  const back = () => click('.automation-window__target header button')
+  if (order !== 'before back') await back()
+  const key = 'schedule-operation:' + JSON.stringify([schedule.hostId, schedule.loopId])
+  const pending = () => useLauncherState.getState().drafts[key]?.schedule?.pending
+  await act(async () => { if (order === 'lost reply') reply.reject(Error('unconfirmed')); else reply.resolve() })
+  if (order === 'before back') await back()
+  expect(element('.aw-detail section').textContent).toContain(order === 'lost reply' ? 'Enabled' : 'Paused')
+  expect(list.mock.calls.map(([host]) => host)).toEqual(order === 'lost reply' ? ['local', 'peer'] : ['local', 'peer', 'local'])
+  if (order === 'lost reply') expect(pending()?.params.operationId).toBe(pause.mock.calls[0]![0].operationId)
+  else expect(pending()).toBeUndefined()
+})
+
 it.each(['switch', 'back', 'close', 'newer draft'])('settles a late success only at the original destination after %s', async mode => {
   let reply!: () => void
   const create = vi.spyOn(api.schedule, 'create').mockImplementation(request =>
