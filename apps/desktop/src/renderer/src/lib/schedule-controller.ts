@@ -407,7 +407,6 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     flight.current = token; setBusyKey(draftKey)
     try {
       const receipt = await api.schedule.inspect({ operationId: request.params.operationId })
-      if (flight.current !== token) return
       const sameIdentity = receipt.schedule && (request.action === 'create'
         ? scheduleMatchesCreation(receipt.schedule, request.params)
         : request.action === 'subscribe' ? scheduleMatchesSubscription(receipt.schedule, request.params)
@@ -415,6 +414,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       const matched = sameIdentity && (request.action === 'editOccurrence'
         ? scheduleMatchesOccurrenceEdit(receipt.occurrenceEdit, request.params) : requestMatches(request, receipt.schedule!))
       if (matched) notifyScheduleChange()
+      if (flight.current !== token) return
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
       if (matched && request.action === 'editOccurrence') {
         setError('The original edit was recorded. The current arrangement is shown. Retry to confirm the original save.')
