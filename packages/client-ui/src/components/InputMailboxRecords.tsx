@@ -11,7 +11,7 @@ import { ChannelProfileAvatar } from './ChannelProfileAvatar.js'
 import { InputChannelSummary } from './InputChannelSummary.js'
 import { MailboxRecordRow } from './MailboxRecordRow.js'
 import { MessageDeliveryDisclosure, MessageDeliveryFailure } from './MessageDeliveryFailure.js'
-import { presentMessageDeliveryFailure } from '../lib/message-delivery-presentation.js'
+import { presentMessageDeliveryFailure, type MessageDeliveryDiagnostic } from '../lib/message-delivery-presentation.js'
 import { useClientUiPlatform } from '../platform.js'
 import { inputMailboxItemKey, inputMailboxReadFailure, type useAgentInputMailbox } from '../lib/use-agent-input-mailbox.js'
 import { AGENTMUX_SYSTEM_SPEAKER_ID, speakerOfUserMessage, externalSpeakerLabel, type ConversationSpeaker } from '../lib/conversation-speaker.js'
@@ -41,8 +41,11 @@ export function inputMailboxPresentation(item: AgentInputMailboxItem, nativeAdmi
     ...(author.kind === 'system' ? { a2aNotificationId: message!.a2aNotificationId } : {}) }
 }
 
+type OriginalWait = Pick<MessageDeliveryDiagnostic, 'inputReceipt' | 'inputStopReceipt'>
+
 export type InputMailboxRecordProps = {
   item: AgentInputMailboxItem; hostId: string; failed?: AgentInputMailboxItem | undefined
+  wait?: OriginalWait | undefined
   copyDiagnostic?: ((text: string) => Promise<boolean>) | undefined
   reading?: ConversationReadingProps | undefined; onCopy?: ((text: string) => Promise<boolean>) | undefined
   compact?: boolean; expanded?: boolean; externalSelection?: boolean; detailOnly?: boolean
@@ -63,7 +66,7 @@ function OriginalInputFacts({ item, failed }: Pick<InputMailboxRecordProps, 'ite
 }
 
 /** One original journal row or its detail; source reads and selection stay with the containing surface. */
-export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, copyDiagnostic, compact = false, expanded = false,
+export function InputMailboxRecord({ item, hostId, failed, wait, reading, onCopy, copyDiagnostic, compact = false, expanded = false,
   externalSelection = false, detailOnly = false, group, local, related, receiptActions, actions, messageActions, onOpen, onExpand }: InputMailboxRecordProps) {
   const id = useId(), platform = useClientUiPlatform()
   const nativeAdmitted = group?.nativeAdmitted
@@ -87,14 +90,16 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, copy
   const readFailureMessage = failedTarget.failure?.message ?? (failedTarget.kind === 'controlled' ? failedTarget.receipt?.admissionFailure?.message : undefined)
   const retained = Boolean(failed && failed !== item)
   const originalReadFailure = readFailure ? { item: failedTarget, retained } : undefined
-  const receipt = item.kind === 'controlled' ? item.receipt ?? undefined : undefined
+  const receipt = item.kind === 'controlled' ? wait?.inputReceipt ?? item.receipt ?? undefined : undefined
+  const inputStopReceipt = wait?.inputStopReceipt
+  if (wait && receipt) view.state = presentMessageDeliveryFailure({ error: null, inputReceipt: receipt, inputStopReceipt, nativeAdmitted }).title
   const accepted = originalInputAcceptance(receipt, nativeAdmitted)
   const state = accepted === 'native-admitted' ? view.state : readFailure ? `${retained ? '此前已读 · ' : ''}${readFailureLabel}`
     : item.kind === 'controlled' ? accepted ? null : view.state
     : item.failure ? '原提交读取未确认' : !item.record ? view.state : null
   const unconfirmed = Boolean(!accepted && (readFailure || (item.kind === 'controlled' ? !receipt || receipt.status === 'unknown' : !item.record)))
   const deliveryKind = item.kind === 'controlled'
-    ? presentMessageDeliveryFailure({ error: item.failure ?? null, inputReceipt: receipt, nativeAdmitted, originalReadFailure }).kind
+    ? presentMessageDeliveryFailure({ error: item.failure ?? null, inputReceipt: receipt, inputStopReceipt, nativeAdmitted, originalReadFailure }).kind
     : undefined
   const originalFacts = <OriginalInputFacts item={item} failed={failed} />
   const recordId = agentPromptLogicalInputId(item.kind === 'controlled' ? item.intent.key : item.key)
@@ -113,11 +118,11 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, copy
     {local ? <div className="composer-mailbox__local-section" data-local-retained-actions>{local}</div> : null}
     {item.kind === 'controlled' ? compact
       ? <MessageDeliveryDisclosure summary={state ?? view.state} kind={deliveryKind} preserveOnClose={Boolean(receiptActions)}>
-          <MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} nativeAdmitted={nativeAdmitted}
+          <MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={receipt} inputStopReceipt={inputStopReceipt} nativeAdmitted={nativeAdmitted}
             originalReadFailure={originalReadFailure} originalActions={receiptActions} originalRecord={originalFacts}
             copyText={copyDiagnostic ?? onCopy ?? (text => platform.copyText(text, () => {}))} />
         </MessageDeliveryDisclosure>
-      : <MessageDeliveryFailure compact error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} nativeAdmitted={nativeAdmitted}
+      : <MessageDeliveryFailure compact error={item.failure ?? null} inputReceipt={receipt} inputStopReceipt={inputStopReceipt} nativeAdmitted={nativeAdmitted}
           originalReadFailure={originalReadFailure} copyText={copyDiagnostic ?? onCopy ?? (text => platform.copyText(text, () => {}))} /> : null}
     {item.kind === 'submission' && item.failure ? <p role="status">{item.failure.message}</p> : null}
     {related}
@@ -150,7 +155,7 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, copy
 export type InputMailboxDisplayRow = { key: string; time: number; node: ReactNode }
 
 /** A journal reader. Opening, copying and refreshing never dispatch an input or grant control. */
-export function InputMailboxRecords({ mailbox, hostId, reading, onCopy, renderLocal, renderRelated, inputGroup, renderRecords, refreshInParent = false, coverageInParent = false, compact = false, query = '', selection }: {
+export function InputMailboxRecords({ mailbox, hostId, reading, onCopy, renderLocal, renderRelated, inputGroup, originalWait, renderRecords, refreshInParent = false, coverageInParent = false, compact = false, query = '', selection }: {
   mailbox: ReturnType<typeof useAgentInputMailbox>; hostId: string; reading?: ConversationReadingProps | undefined
   onCopy?: ((text: string) => Promise<boolean>) | undefined
   /** The containing surface already owns one refresh action for this reader. */
@@ -168,6 +173,7 @@ export function InputMailboxRecords({ mailbox, hostId, reading, onCopy, renderLo
   renderRelated?(item: AgentInputMailboxItem): ReactNode
   /** Core owns author consensus and source membership; receipts and actions remain original. */
   inputGroup?(item: AgentInputMailboxItem): SessionInputGroup | undefined
+  originalWait?(item: AgentInputMailboxItem): OriginalWait | undefined
 }) {
   const [localSelected, setSelected] = useState<string | null>(null)
   const selected = selection ? selection.key : localSelected
@@ -176,7 +182,7 @@ export function InputMailboxRecords({ mailbox, hostId, reading, onCopy, renderLo
   const records = mailbox.items.filter(item => !query || inputMailboxPresentation(item).text?.includes(query)).map(item => {
     const key = inputMailboxItemKey(hostId, item), expanded = selected === key
     const props: InputMailboxRecordProps = { item, hostId, failed: failures.get(key), reading, onCopy, compact, expanded,
-      externalSelection: Boolean(selection),
+      externalSelection: Boolean(selection), wait: originalWait?.(item),
       onOpen: (key, event) => selection ? selection.onOpen(key, event) : setSelected(current => current === key ? null : key),
       onExpand: open => { if (open) setSelected(key); else if (expanded) setSelected(null) },
       local: expanded ? renderLocal?.(item) : null, related: expanded ? renderRelated?.(item) : null, group: inputGroup?.(item) }

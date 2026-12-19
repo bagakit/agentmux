@@ -11,7 +11,12 @@ export function pendingMainInputMessage(result: MoteDialogueInputInspection) {
   if (result.setup?.issue) return result.setup.issue
   if (result.retryRecovery) return '原消息还未送出，可以继续发送这条消息。'
   const recovery = result.recovery
-  if (recovery?.reason === 'input-before-start') return '恢复尚未启动。请在原设备核对授权后继续，正文已保留。'
+  if (recovery?.reason === 'input-before-start') {
+    if (recovery.errorCode === 'AGENT_SESSION_BUSY') return '会话正在处理另一项操作，完成后可核对原消息。'
+    if (recovery.errorCode === 'AGENT_INPUT_AUTHORIZATION_REQUIRED' || recovery.errorCode === 'CONTROL_PERMISSION_DENIED')
+      return '恢复尚未启动。请在原设备核对授权，正文已保留。'
+    return '恢复尚未启动，原消息已保留。请核对原操作。'
+  }
   if (recovery?.reason === 'session-run-changed' && recovery.launchInput?.state === 'not-applied')
     return '会话已由另一次操作恢复。这次启动没有携带原消息，仍需核对原输入。'
   if (recovery?.launchInput?.state === 'unknown') return '尚未确认恢复启动是否携带原消息，请先核对原对话，避免重复发送。'
