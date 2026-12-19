@@ -38,7 +38,7 @@ export class ContextChanges {
 
   // A batch can settle long after the original rule was disabled. Resolve only
   // its retained grant, once per committed change, regardless of reader count.
-  grant(kind: 'subscription' | 'hook' | 'activity', original: Grant | string | number) {
+  grant(kind: 'subscription' | 'review' | 'hook' | 'activity', original: Grant | string | number) {
     if (!this.readers.size) return
     try {
       let grant: Grant

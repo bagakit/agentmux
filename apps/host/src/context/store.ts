@@ -574,7 +574,7 @@ export class ContextStore {
   review(sub: ContextSubscription, sequence: number) {
     this.entry(sub,sequence)
     if (this.db.prepare('UPDATE subscriptions SET reviewed=? WHERE id=? AND active=1 AND reviewed<?').run(sequence,sub.subscriptionId,sequence).changes)
-      this.changes.grant('subscription', sub)
+      this.changes.grant('review', sub)
     return this.get(sub.subscriptionId).subscription
   }
   /** A disclosure identifies an exact current revision and a different audience of this same Mote. */
