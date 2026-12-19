@@ -179,6 +179,10 @@ it('mounted capture and scene consumers submit the exact Renderer even when the 
     expect(scenePort).toHaveBeenLastCalledWith({ target })
     expect(bridge.invoke).toHaveBeenCalledWith('metrics:captureScene', { target })
     expect(node('[aria-label="Performance scene"]').textContent).toContain('Controlled scene refusal from Main')
+    const stages = node('[aria-label="Planned sampling stages"]')
+    expect([...stages.querySelectorAll('span')].map(stage => stage.textContent)).toEqual(['JavaScript', 'Allocations', 'Rendering'])
+    expect([...stages.querySelectorAll('strong')].map(duration => duration.textContent)).toEqual(['2 s', '2 s', '2 s'])
+    expect(document.querySelector('[aria-label="Recorded sampling stages"]')).toBeNull()
     expect(node('.performance-metrics')).toBeDefined()
   }
   expect(profilePort).toHaveBeenCalledTimes(2); expect(tracePort).toHaveBeenCalledTimes(2)
@@ -386,6 +390,29 @@ async function waitForLocalProfile(name: string) {
     expect(node('[aria-label="Imported CPU profile"]').textContent).toContain(name)
   })
 }
+
+it('compares V8 self time against weighted samples even when the file interval is longer', async () => {
+  const profile = originalProfile()
+  const root = profile.nodes[0]!
+  root.children = [2, 4, 5]
+  profile.nodes.push(...['(idle)', '(garbage collector)'].map((functionName, index) => ({
+    id: index + 4, callFrame: { ...root.callFrame, functionName }
+  })))
+  profile.samples = [2, 4, 5, 1]
+  profile.timeDeltas = [4000, 3000, 1000, 2000]
+  profile.endTime = profile.startTime + 12500
+  await render(); await click('[data-performance-section-tab="artifacts"]')
+  await chooseLocalProfile(localProfileFile('weighted.cpuprofile', profile)); await waitForLocalProfile('weighted.cpuprofile')
+  const weights = node('[aria-label="V8 weighted sample time"]')
+  expect([...weights.querySelectorAll('meter')].map(meter => [
+    meter.getAttribute('aria-label'), meter.getAttribute('value'), meter.getAttribute('max')
+  ])).toEqual([
+    ['Script time in weighted samples', '4', '10'], ['Idle time in weighted samples', '3', '10'],
+    ['GC time in weighted samples', '1', '10'], ['Unattributed time in weighted samples', '2', '10']
+  ])
+  expect(node('[aria-label="V8 sample interpretation"]').textContent).toContain('unrepresented tail 2.5 ms')
+  expect(profilePort).not.toHaveBeenCalled()
+})
 
 it('imports through the real Tool and exports exact original bytes and the shared CLI technical report without capture', async () => {
   const downloads: { name: string; blob: Blob }[] = [], create = vi.fn((_blob: Blob) => 'blob:original-local-file')
