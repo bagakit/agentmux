@@ -52,10 +52,17 @@ export type UserContextResultMap = HumanSourceResultMap & {
   'context.inspect': ContextActionReceipt
 }
 export type UserContextMethod = keyof UserContextParamsMap
+export type ContextReplyCheck = {
+  target: string
+  scope: string
+  withRole(work: () => Promise<void>): Promise<void>
+  authorize(): Promise<void>
+  check(): void
+}
 export type UserContextCaller = {
   agent?: { hostId: string; agentSessionId: string; runId?: string; submissionId?:string }
   assertCurrent(): Promise<void>
-  beforeReply?(check: () => Promise<void>): void
+  beforeReply?(check: ContextReplyCheck): void
   signal?: AbortSignal
 }
 // A reader rechecks its own authorized page on opening and after a matching change.

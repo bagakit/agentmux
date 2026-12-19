@@ -3,6 +3,7 @@ import { mintObjectId } from './object-id.js'
 import { JSONRPCServer, createJSONRPCErrorResponse,
   type JSONRPCRequest, type JSONRPCResponse, type JSONRPCID } from 'json-rpc-2.0'
 import { AgentMuxError } from './errors.js'
+import type { ContextReplyCheck } from './context/amux.js'
 import { agentMuxControlTimeoutMs } from './control.js'
 import { rpcRecord } from './rpc-business-codec.js'
 import { AGENTMUX_RPC_CONTROL_METHODS, AGENTMUX_RPC_NATIVE_METHODS,
@@ -27,7 +28,7 @@ export type AgentMuxRpcConnection = {
   openingSignal?: AbortSignal
   /** Trusted original author restriction; JSON cannot supply a callback. */
   assertCurrent?(): void | Promise<void>
-  beforeReply?(check: () => Promise<void>): void
+  beforeReply?(check: ContextReplyCheck): void
   stream: boolean
   send(frame: AgentMuxRpcFrame): void | Promise<void>
   activate(subscriptionId: string, method: AgentMuxRpcStreamMethod, dispose: () => void | Promise<void>): void
@@ -146,19 +147,22 @@ export class AgentMuxRpcDispatcher {
     if (Array.isArray(value)) {
       if (!value.length) return createJSONRPCErrorResponse(null, -32600, 'Empty RPC batch.')
       // The library collapses a single batch response. Retain the spec's array shape.
-      const checks = new Map<number, () => Promise<void>>()
+      const checks = new Map<number, ContextReplyCheck>()
       const results = await Promise.all(value.map((item, index) => this.receiveOne(item, {
         ...channel, stream: false, beforeReply(check) { checks.set(index,check) }
       })))
-      if (checks.size) await Promise.all(Array.from(checks, async ([index, check]) => {
-        const reply = results[index]
-        if (!reply || !('result' in reply)) return
-        try { await check() } catch (error) { results[index] = rpcFailure(reply.id,error) }
-      }))
+      if (checks.size) await admitContextReplies(results,checks)
       const responses = results.filter((item): item is JSONRPCResponse => item !== null)
       return responses.length ? responses : null
     }
-    return await this.receiveOne(value, channel)
+    let guard: ContextReplyCheck | undefined
+    const response = await this.receiveOne(value, { ...channel, beforeReply(check) { guard = check } })
+    if (guard && response && 'result' in response) {
+      const results = [response]
+      await admitContextReplies(results, new Map([[0,guard]]))
+      return results[0]!
+    }
+    return response
   }
   private async receiveOne(value: unknown, channel: AgentMuxRpcConnection): Promise<JSONRPCResponse | null> {
     let request: JSONRPCRequest
@@ -192,4 +196,35 @@ export class AgentMuxRpcDispatcher {
     finally { clearTimeout(deadline); channel.signal.removeEventListener('abort', abort) }
 
   }
+}
+
+async function admitContextReplies(results: (JSONRPCResponse | null)[], checks: Map<number,ContextReplyCheck>) {
+  const roles = new Map<string,ContextReplyCheck>()
+  const targets = new Map<string,ContextReplyCheck>()
+  for (const [index, reader] of checks) {
+    const reply = results[index]
+    if (!reply || !('result' in reply)) continue
+    targets.set(reader.target,reader)
+    roles.set(reader.scope,reader)
+  }
+  if (!roles.size) return
+  // Acquire each Home once in a stable order, even across a role change.
+  // No subscription can be checked before a slower role has finished.
+  const admit = async () => {
+    const failures = new Map<string,unknown>()
+    await Promise.all([...roles].map(async ([scope,reader]) => {
+      try { await reader.authorize() } catch (error) { failures.set(scope,error) }
+    }))
+    for (const [index,reader] of checks) {
+      const reply = results[index]
+      if (!reply || !('result' in reply)) continue
+      try {
+        if (failures.has(reader.scope)) throw failures.get(reader.scope)
+        reader.check()
+      } catch (error) { results[index] = rpcFailure(reply.id,error) }
+    }
+  }
+  const locked = [...targets.keys()].sort().reduceRight<() => Promise<void>>(
+    (next,key) => () => targets.get(key)!.withRole(next), admit)
+  await locked()
 }

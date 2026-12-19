@@ -100,7 +100,7 @@ import { MOTE_GROUP_DISCUSSION_SCHEMA, isMoteGroupMethod, parseMoteGroupParams, 
   type MoteGroupCallContext, type MoteGroupPort, type MoteGroupMethod } from './mote/group.js'
 import { isAutomationMethod, parseAutomationParams, parseAutomationResult, type AutomationMethod, type AutomationPort } from './automation.js'
 import { isAutomationHookMethod, parseAutomationHookParams, parseAutomationHookResult, type AutomationHookMethod, type AutomationHookPort } from './automation-hooks.js'
-import { isUserContextMethod, parseUserContextChange, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext, type UserContextMethod, type UserContextPort } from './context/amux.js'
+import { isUserContextMethod, parseUserContextChange, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext, type ContextReplyCheck, type UserContextMethod, type UserContextPort } from './context/amux.js'
 import { isMoteChatMethod, parseMoteChatParams, parseMoteChatResult } from './mote/chat-codec.js'
 import { isAgentLearningMethod, parseAgentLearningParams, parseAgentLearningResult,
   type AgentLearningPort, type AgentLearningMethod } from './agent-learning.js'
@@ -452,7 +452,7 @@ export type AgentMuxRpcCallContext = {
   responseId?: JSONRPCID;
   /** Only the actual Host/transport supplies this current author restriction. */
   assertCurrent?(): void | Promise<void>;
-  beforeReply?(check: () => Promise<void>): void
+  beforeReply?(check: ContextReplyCheck): void
   /** Gateway-supplied in-process custody for this exact durable input; never wire data. */
   retainAcceptedInputAuthority?: import('./agent-input-wait.js').AgentInputCallContext['retainAcceptedInputAuthority'];
   /** In-process-only authority for one already verified creator intake's original Main setup. */
@@ -2223,17 +2223,21 @@ export class AgentMuxRpcService {
         }
       }
       await assertCurrent()
-      let checkReply: (() => Promise<void>) | undefined
+      let checkReply: ContextReplyCheck | undefined
       const result = await this.ports.userContext.call(method, input, { assertCurrent,
         beforeReply(check) { checkReply = check },
         ...(caller ? { agent: { hostId: caller.hostId, agentSessionId: caller.agentSessionId } } : {}),
         ...(context.signal ? { signal: context.signal } : {}) })
       await assertCurrent()
-      if (checkReply) {
-        if (context.beforeReply) context.beforeReply(checkReply)
-        else await checkReply()
+      const parsed = parseUserContextResult(method, result, input)
+      const guard = checkReply
+      if (guard) {
+        if (context.beforeReply) context.beforeReply({
+          ...guard, scope: JSON.stringify([guard.scope,context.runtimeFence?.runtimeId,context.runtimeFence?.ownerInstanceId])
+        })
+        else await guard.withRole(async () => { await guard.authorize(); guard.check() })
       }
-      return parseUserContextResult(method, result, input) as unknown as AgentMuxRpcResult<M>
+      return parsed as unknown as AgentMuxRpcResult<M>
     }
     if (isMoteChatMethod(method)) {
       const caller = await this.authenticated(context)

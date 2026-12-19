@@ -8,6 +8,7 @@ import { PersonalChecks } from '../human/checks.js'
 import { HumanContext, type HumanContextOptions } from '../human/index.js'
 import { humanChannels, supportsDiscovery } from '../connectors/human.js'
 import type { createMoteContext } from '../mote/index.js'
+import { moteTargetKey } from '../../mote-main-observation.js'
 import { denied, ContextStore } from '../store.js'
 
 type SharedMethod = Exclude<UserContextMethod,HumanSourceMethod | 'context.sharing'>
@@ -220,14 +221,16 @@ export class ContextMux implements UserContextPort {
     }
     if (method === 'context.revoke') return this.store.revoke(input.subscriptionId)
     if (requiresMoteContext(method,input)) {
+      if (!caller.agent || !this.options.qualify) denied()
       const { subscription: sub, mote } = this.store.subscriptionAccess(input.subscriptionId)
-      const apply = await this.bind(sub.target,caller)
-      caller.beforeReply?.(() => apply(original => {
-        if (original !== mote || !this.store.receiving(sub.subscriptionId,sub.deliveryRevision)) denied()
-      }))
+      const { apply, withRole, recheck, roleKey } = await this.options.qualify(sub.target,caller)
+      const beforeReply = caller.beforeReply
       return apply(original => {
         if (!sub.receiving || original !== mote) denied()
-        return this.store.subscribedContext(sub,input as UserContextParamsMap['context.resolve' | 'context.events'],this.project)
+        return this.store.subscribedContext(sub,input as UserContextParamsMap['context.resolve' | 'context.events'],this.project,
+          beforeReply && (check => beforeReply({
+            target: moteTargetKey(sub.target), scope: roleKey, withRole, authorize: recheck, check
+          })))
       })
     }
     const { subscription: sub, mote } = this.store.get(input.subscriptionId)

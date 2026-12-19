@@ -47,15 +47,18 @@ export function createMoteContext(options: MoteContextOptions) {
     const mote = original.identity.moteId
     // One request can yield for profile or platform I/O. Reuse its original
     // role generation, locking only the final recheck and synchronous action.
-    const apply = <T>(work: (mote: string) => T) => {
-      const commit = async () => {
-        await caller.assertCurrent()
-        await confirm()
-        return work(mote)
-      }
-      return caller.agent && options.main.withRole ? options.main.withRole(target, commit) : commit()
+    const withRole = <T>(work: () => Promise<T>) =>
+      caller.agent && options.main.withRole ? options.main.withRole(target, work) : work()
+    const recheck = async () => {
+      await caller.assertCurrent()
+      await confirm()
     }
-    return { confirm, mote, apply }
+    const apply = <T>(work: (mote: string) => T) => withRole(async () => {
+      await recheck()
+      return work(mote)
+    })
+    const roleKey = JSON.stringify([moteTargetKey(target), mote, original.resource?.zonePath, original.roleRevision, original.current])
+    return { confirm, mote, apply, withRole, recheck, roleKey }
   }
 
   async function authorize(target: MotePreferencesTarget, caller: UserContextCaller & { scheduledMain?: MoteMainSnapshot }) {

@@ -1,7 +1,7 @@
 import { ContextChanges } from './changes.js'
 import { query, around, type NativeAccount } from './human/query.js'
 import { checkSearchHit, searchHistory, searchSchema } from './human/search.js'
-import { contextPreview, resolveContext } from './mote/resolve.js'
+import { contextPreview, resolutionWitness, resolveContext } from './mote/resolve.js'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, lstatSync, statSync } from 'node:fs'
 import { beginContextSchema, identityPath, publishIdentity } from './storage-identity.js'
@@ -540,16 +540,22 @@ export class ContextStore {
   events(subscription: ContextSubscription, after = subscription.reviewed, limit = 10) {
     return { subscription, ...historyPage(this.db,sourceKey(subscription.source),after,limit,subscription.scope) }
   }
-  subscribedContext(original: Grant & { deliveryRevision: number }, input: UserContextParamsMap['context.resolve' | 'context.events'], project: Project) {
+  subscribedContext(original: Grant & { deliveryRevision: number }, input: UserContextParamsMap['context.resolve' | 'context.events'],
+    project: Project, beforeReply?: (check: () => void) => void) {
+    const witness = beforeReply && resolutionWitness(original)
+    if (witness) beforeReply?.(() => this.transaction(db => {
+      if (!this.receiving(original.subscriptionId,original.deliveryRevision)) denied()
+      witness.check(db)
+    }, 'read'))
     return this.transaction(db => {
       if ('sequence' in input) {
         if (!this.receiving(original.subscriptionId,original.deliveryRevision)) denied()
-        return resolveContext(db,original,input.sequence,project)
+        return resolveContext(db,original,input.sequence,project,witness)
       }
       const { subscription } = this.get(original.subscriptionId)
       if (!subscription.receiving || subscription.deliveryRevision !== original.deliveryRevision) denied()
       const page = this.events(subscription,input.after,input.limit)
-      const contexts = page.events.map(event => resolveContext(db,subscription,event.sequence,project))
+      const contexts = page.events.map(event => resolveContext(db,subscription,event.sequence,project,witness))
       return { ...page, contexts, events:page.events.map((event,index) => contextPreview(contexts[index]!,event)) }
     }, 'read')
   }
