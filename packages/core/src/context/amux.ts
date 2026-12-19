@@ -1,3 +1,4 @@
+import { isObjectId } from '../object-id.js'
 import { parseAutomationHookResult, type AutomationHook, type AutomationHookReceipt } from '../automation-hooks.js'
 import { parseHumanSource, type HumanSource, HUMAN_SOURCE_METHODS, isHumanSourceMethod, parseHumanSourceParams, parseHumanSourceResult,
   type HumanSourceMethod, type HumanSourceParamsMap, type HumanSourceResultMap } from './human-sources.js'
@@ -49,7 +50,26 @@ export type UserContextResultMap = HumanSourceResultMap & {
 }
 export type UserContextMethod = keyof UserContextParamsMap
 export type UserContextCaller = { agent?: { hostId: string; agentSessionId: string; runId?: string; submissionId?:string }; assertCurrent(): Promise<void>; signal?: AbortSignal }
+// A reader rechecks its own authorized page on opening and after a matching change.
+// The signal carries no message, resource path, rule, or authority to act.
+export type UserContextChange =
+  | { kind: 'source' | 'collection'; source: ContextSource }
+  | { kind: 'subscription' | 'hook' | 'activity'; source: ContextSource; scopeId: string; subscriptionId: string }
+
+export function parseUserContextChange(value: unknown): UserContextChange {
+  const row = rpcRecord(value, ['kind', 'source', 'scopeId', 'subscriptionId'], protocol)
+  const kind = row.kind, source = parseContextSource(row.source)
+  if (kind === 'source' || kind === 'collection') {
+    if ('scopeId' in row || 'subscriptionId' in row) invalid()
+    return { kind, source }
+  }
+  if (kind !== 'subscription' && kind !== 'hook' && kind !== 'activity') invalid()
+  if (!isObjectId(row.scopeId)) invalid()
+  return { kind, source, scopeId: row.scopeId, subscriptionId: id(row.subscriptionId) }
+}
+
 export type UserContextPort = {
+  watch?(changed: (change: UserContextChange) => void, ended: (error?: Error) => void, signal: AbortSignal): () => void
   call<M extends UserContextMethod>(method: M, input: UserContextParamsMap[M], caller: UserContextCaller): Promise<UserContextResultMap[M]>
 }
 export const USER_CONTEXT_METHODS = {

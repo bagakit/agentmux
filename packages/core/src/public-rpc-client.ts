@@ -13,6 +13,7 @@ import { parseHostRouteResult } from './host-route.js'
 import { parseSpaceStreamOpening } from './space-authority-stream.js'
 import { parseSpaceSessionsStreamOpening } from './space-session-codec.js'
 import type { SpaceWatch } from './space-authority.js'
+import { parseUserContextChange } from './context/amux.js'
 import { parseGoalChanges } from './goal-changes.js'
 import { parseChannelMetadataChange } from './channel-metadata-codec.js'
 import { mintObjectId } from './object-id.js'
@@ -251,7 +252,7 @@ function streamInitial(method: AgentMuxRpcStreamMethod, value: unknown, params: 
   if (method === 'space.sessions.watch') return parseSpaceSessionsStreamOpening(p, (params as import('./space-sessions.js').SpaceSessionsParams['space.sessions.watch']).reference)
   if (method === 'file.mutation.watch') return parseFileMutationWatchOpening(p, parseFileMutationWatchParams(params))
   if (method === 'goal.watch') return parseGoalChanges(p)
-  if (method === 'connection.metadata.watch') { rpcRecord(p, [], 'CONTROL_PROTOCOL_ERROR'); return {} }
+  if (method === 'context.watch' || method === 'connection.metadata.watch') { rpcRecord(p, [], 'CONTROL_PROTOCOL_ERROR'); return {} }
   if (method === 'settings.appearance.watch') { rpcRecord(p, ['observation'], 'CONTROL_PROTOCOL_ERROR'); return { observation: parseAppearanceObservation(p.observation) } }
   if (method === 'system.metrics.watch') return { observation: parseMetricsObservation(p.observation) }
   if (method === 'toolkit.watch') {
@@ -332,6 +333,7 @@ function streamEvent(method: AgentMuxRpcStreamMethod, value: unknown, initial: u
   if ((method === 'space.snapshot' || method === 'space.watch' || method === 'space.sessions.watch') && event.type === 'snapshot') return { type: 'snapshot', data: parseHostedTransferChunk(event.data) }
   if (method === 'agent.execution.watch' && event.type === 'snapshot') return { type: 'snapshot', data: parseAgentExecutionBindingObservation(event.data, (initial as import('./agent-execution-coordinator.js').AgentExecutionBindingObservation).bindingId) }
   if (method === 'file.mutation.watch' && event.type === 'effect') return { type: 'effect', data: parseFileMutationEffect(event.data, (initial as FileMutationWatchOpening).resource) }
+  if (method === 'context.watch' && event.type === 'change') return { type: 'change', data: parseUserContextChange(event.data) }
   if (method === 'goal.watch' && event.type === 'change') return { type: 'change', data: parseGoalChanges(event.data) }
   if (method === 'connection.metadata.watch' && event.type === 'change') return { type: 'change', data: parseChannelMetadataChange(event.data) }
   if (method === 'settings.appearance.watch' && event.type === 'snapshot') {

@@ -157,6 +157,12 @@ export function sameMoteQuickDefaults(a: MoteQuickDefaults, b: MoteQuickDefaults
   return dequal(moteExecutorPriority(a), moteExecutorPriority(b)) && a.recovery === b.recovery && a.conversationRevision === b.conversationRevision &&
     JSON.stringify(a.conversationRollover ?? {kind:'keep-current'}) === JSON.stringify(b.conversationRollover ?? {kind:'keep-current'}) && a.presence?.enabled === b.presence?.enabled && a.presence?.intervalMs === b.presence?.intervalMs && sameMoteDefaultConversation(a.conversation, b.conversation)
 }
+/** A routing hint only. Raw space and zone identities can embed local resource paths. */
+export function contextScopeId({ spaceId, zoneId, expectedResource }: MotePreferencesTarget): string {
+  const { hostId, workspaceId, workspacePath } = expectedResource
+  return deriveObjectId('context.home', JSON.stringify([hostId, workspaceId, workspacePath, spaceId, zoneId]))
+}
+
 export function sameMotePreferencesTarget(a: MotePreferencesTarget, b: MotePreferencesTarget): boolean {
   return a.spaceId === b.spaceId && a.zoneId === b.zoneId && (['hostId', 'workspaceId', 'workspacePath'] as const)
     .every(key => a.expectedResource[key] === b.expectedResource[key])

@@ -100,7 +100,7 @@ import { MOTE_GROUP_DISCUSSION_SCHEMA, isMoteGroupMethod, parseMoteGroupParams, 
   type MoteGroupCallContext, type MoteGroupPort, type MoteGroupMethod } from './mote/group.js'
 import { isAutomationMethod, parseAutomationParams, parseAutomationResult, type AutomationMethod, type AutomationPort } from './automation.js'
 import { isAutomationHookMethod, parseAutomationHookParams, parseAutomationHookResult, type AutomationHookMethod, type AutomationHookPort } from './automation-hooks.js'
-import { isUserContextMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, type UserContextMethod, type UserContextPort } from './context/amux.js'
+import { isUserContextMethod, parseUserContextChange, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, type UserContextMethod, type UserContextPort } from './context/amux.js'
 import { isMoteChatMethod, parseMoteChatParams, parseMoteChatResult } from './mote/chat-codec.js'
 import { isAgentLearningMethod, parseAgentLearningParams, parseAgentLearningResult,
   type AgentLearningPort, type AgentLearningMethod } from './agent-learning.js'
@@ -543,6 +543,7 @@ const NATIVE_FIELDS = {
   'goal.plan.review-request': ['hostId', 'expectedOwner', 'goalId', 'nodeId', 'delegationOperationId', 'deliveryHash', 'operationId', 'review'],
   'goal.plan.revise': ['goalId', 'revision', 'expectedOwner'], 'goal.plan.review': ['goalId', 'review'],
   'goal.participation.confirm': ['goalId','creationOperationId','hostId','agentSessionId','expectedRun','evidence','operationId'],
+  'context.watch': [],
   'goal.watch': [],
   'settings.appearance.watch': [],
   'notebook.scan': ['workspaceId','path','maxFiles','maxDirectories','maxBytes','query','limit'],
@@ -7263,6 +7264,28 @@ export class AgentMuxRpcService {
           { actor: caller ? { kind: 'agent', id: caller.agentSessionId } : context.principal,
             ...(caller ? { callerHostId: caller.hostId } : {}), assertCurrent: async () => { await context.assertCurrent?.(); await this.assertRuntimeFence(context) } })
         cleanup = () => sub.dispose(); initial = parseFileMutationWatchOpening(sub.initial, input); start = () => sub.start()
+      } else if (method === 'context.watch') {
+        rpcRecord(params, NATIVE_FIELDS['context.watch'])
+        if (caller || !isOriginalLocalUser(context))
+          throw new AgentMuxError('Only the original local user can watch User Context.', 'CONTROL_PERMISSION_DENIED')
+        const owner = this.ports.userContext
+        if (!owner?.watch) throw new AgentMuxError('User Context updates are unavailable. Refresh the original page to check saved settings.', 'CONTROL_UNAVAILABLE')
+        const assertCurrent = async () => {
+          controller.signal.throwIfAborted()
+          await context.assertCurrent?.()
+          await this.assertRuntimeFence(context)
+          controller.signal.throwIfAborted()
+        }
+        await assertCurrent()
+        const ended = (error?: Error) => {
+          if (closed) return
+          void Promise.resolve(emit(error ? { type: 'error', error: readerError(error) } : { type: 'end', data: {} })).catch(() => {})
+          void dispose()
+        }
+        cleanup = owner.watch(change => {
+          void assertCurrent().then(() => emit({ type: 'change', data: parseUserContextChange(change) })).catch(ended)
+        }, ended, controller.signal)
+        initial = {}
       } else if (method === 'goal.watch') {
         rpcRecord(params, [])
         if (!this.ports.goalChanges) throw new AgentMuxError('The original Goal change owner is unavailable. Keep the last confirmed Goal and reconnect this reader.', 'CONTROL_UNAVAILABLE')

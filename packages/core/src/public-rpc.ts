@@ -304,6 +304,7 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   [MOTE_GROUP_THREAD_CALL]: MoteGroupThreadCall
   'system.metrics.host-profile.capture': import('./runtime-v8-profile.js').HostV8ProfileInput
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationConfirm
+  'context.watch': Record<string, never>
   'goal.watch': Record<string, never>
   'settings.appearance.watch': Record<string, never>
   'notebook.ls': { withLibrary?: true }
@@ -465,6 +466,7 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   [MOTE_GROUP_THREAD_CALL]: MoteGroupThreadResult
   'system.metrics.host-profile.capture': import('./runtime-v8-profile.js').RuntimeV8ProfileResult
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationReceipt
+  'context.watch': never
   'goal.watch': never
   'settings.appearance.watch': never
   'notebook.ls': { state: import('./notebook-catalog.js').NotebookState; libraryId?: string | null }
@@ -687,6 +689,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   ...AGENTMUX_HOSTED_RPC_METHODS,
   'goal.input.epoch': 'short',
   'goal.participation.confirm': 'short',
+  'context.watch': 'long',
   'goal.watch': 'long',
   'settings.appearance.watch': 'long',
   'notebook.scan': 'long', 'notebook.ls': 'short', 'notebook.inspect': 'long', 'notebook.graph': 'long', 'notebook.resolve': 'long', 'notebook.apply': 'long',
@@ -716,7 +719,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   'system.endpoint': 'short', 'system.relay.inspect': 'short', 'system.subscription.cancel': 'short', 'terminal.recover': 'long', 'agent.information.inspect': 'short', 'agent.configuration.inspect': 'short', 'agent.configuration.set': 'long', 'agent.posture.inspect': 'short', 'agent.posture.set': 'long', 'terminal.input': 'long', 'terminal.interrupt': 'long', 'terminal.stop': 'long', 'terminal.operation.inspect': 'short', 'terminal.creation.retire': 'long', 'terminal.creation.inspect': 'short', 'terminal.ls': 'short', 'terminal.inspect': 'short', 'terminal.output': 'long'
 } as const satisfies Record<keyof NativeParams, 'short' | 'long'>
 
-export type AgentMuxRpcStreamMethod = 'file.mutation.watch' | 'space.member.watch' | import('./host-route.js').HostRouteStreamMethod | 'space.sessions.watch' | 'space.snapshot' | 'space.watch' | 'goal.watch' | 'agent.conversation.watch' | 'agent.output' | 'terminal.output' | 'browser.follow' | 'toolkit.watch' | 'system.metrics.watch' | 'settings.appearance.watch' | 'connection.metadata.watch' |
+export type AgentMuxRpcStreamMethod = 'file.mutation.watch' | 'space.member.watch' | import('./host-route.js').HostRouteStreamMethod | 'space.sessions.watch' | 'space.snapshot' | 'space.watch' | 'context.watch' | 'goal.watch' | 'agent.conversation.watch' | 'agent.output' | 'terminal.output' | 'browser.follow' | 'toolkit.watch' | 'system.metrics.watch' | 'settings.appearance.watch' | 'connection.metadata.watch' |
   'agent.execution.watch' | AgentMuxHostedStreamMethod
 export type AgentMuxRpcStreamParams<M extends AgentMuxRpcStreamMethod> = AgentMuxRpcParams<M> &
   (M extends 'agent.output' ? { follow?: boolean } : Record<never, never>)
@@ -735,6 +738,7 @@ type AgentMuxRpcStreamInitialMap = AgentMuxHostedStreamInitialMap & {
   'space.snapshot': import('./space-authority-stream.js').SpaceStreamOpening
   'space.watch': import('./space-authority-stream.js').SpaceStreamOpening
   'space.sessions.watch': import('./space-session-codec.js').SpaceSessionsStreamOpening
+  'context.watch': Record<string, never>
   'goal.watch': import('./goal-changes.js').GoalChanges
   'connection.metadata.watch': Record<string, never>
   'settings.appearance.watch': { observation: import('./public-rpc-settings-observation.js').AgentMuxAppearanceObservation }
@@ -751,6 +755,7 @@ export type AgentMuxRpcStreamEvent<M extends AgentMuxRpcStreamMethod> =
     : M extends 'agent.conversation.watch' ? { type: 'snapshot'; data: import('./conversation-changes.js').ConversationObservation }
     : M extends 'space.snapshot' | 'space.watch' | 'space.sessions.watch' ? { type: 'snapshot'; data: import('./hosted-client-contract.js').AgentMuxHostedTransferChunk }
     : M extends 'file.mutation.watch' ? { type: 'effect'; data: import('./public-rpc-file-mutations.js').FileMutationEffect }
+    : M extends 'context.watch' ? { type: 'change'; data: import('./context/amux.js').UserContextChange }
     : M extends 'goal.watch' ? { type: 'change'; data: import('./goal-changes.js').GoalChanges }
     : M extends 'connection.metadata.watch' ? { type: 'change'; data: import('./channel-metadata-contract.js').ChannelMetadataChange }
     : M extends 'agent.output' | 'terminal.output' ? { type: 'output'; data: AgentMuxRpcOutputBytes }
@@ -762,7 +767,7 @@ export function isAgentMuxRpcMethod(value: unknown): value is AgentMuxRpcMethod 
     Object.hasOwn(AGENTMUX_RPC_NATIVE_METHODS, value))
 }
 export function isAgentMuxRpcStream(method: AgentMuxRpcMethod, params: Record<string, unknown>): method is AgentMuxRpcStreamMethod {
-  return method === 'agent.execution.watch' || method === 'file.mutation.watch' || method === 'space.member.watch' || method === 'route.watch' || method === 'route.receive-watch' || method === 'space.sessions.watch' || method === 'space.snapshot' || method === 'space.watch' || method === 'goal.watch' || method === 'connection.metadata.watch' || method === 'agent.conversation.watch' || method === 'browser.follow' || method === 'toolkit.watch' || method === 'system.metrics.watch' || method === 'settings.appearance.watch' ||
+  return method === 'agent.execution.watch' || method === 'file.mutation.watch' || method === 'space.member.watch' || method === 'route.watch' || method === 'route.receive-watch' || method === 'space.sessions.watch' || method === 'space.snapshot' || method === 'space.watch' || method === 'context.watch' || method === 'goal.watch' || method === 'connection.metadata.watch' || method === 'agent.conversation.watch' || method === 'browser.follow' || method === 'toolkit.watch' || method === 'system.metrics.watch' || method === 'settings.appearance.watch' ||
     method === 'agent.output' || method === 'terminal.output' || method === 'runtime.events' || method === 'runtime.conversation-watch' || method === 'runtime.history-watch' ||
     method === 'runtime.attachment-watch' || method === 'runtime.replay-watch'
 }
