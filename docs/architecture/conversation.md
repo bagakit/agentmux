@@ -327,6 +327,8 @@ Focus 在指数缩放时按行更新片段位置。对具备共同坐标系、�
 
 **时间轴的内容投影。** [Focus 片段规则](../../apps/desktop/src/renderer/src/lib/focus-work-clips.ts) 分开处理原消息、工作区间和封面。`focusClipCues` 从已读记录提取有归属的短摘录和惰性图片引用，`focusMessageCues` 按原记录 ID 保留逐条入口。`matchFocusClipCues` 只接纳区间与 Run 可唯一匹配的材料。`focusClipStory` 分别选择摘要、封面和按时刻排列的预览帧。纯图消息不会遮掉说明任务的提问。图像只与各自来源绑定，不根据同段出现推断问答关系。
 
+[片段摘录](../../apps/desktop/src/renderer/src/components/FocusExcerpt.tsx) 只解析有 Markdown 特征的有界消息。静态排印和短标题共用解析结果，标尺宽度变化无需重新解析相同的可见摘录。原文和媒体资格由记录来源决定。
+
 [消息标记](../../apps/desktop/src/renderer/src/lib/focus-message-markers.ts) 沿真实时间布局，作者身份与消息角色分开解析。[头像](../../apps/desktop/src/renderer/src/components/FocusSpeakerAvatar.tsx) 复用原来源可用的身份资料。[相邻发言](../../apps/desktop/src/renderer/src/lib/focus-message-context.ts) 从已排序的可见标记向两侧有限查找，数量组只取组内节选。其他 Agent 的发言经 `focusPeerExcerpt` 单独提取，不进入工作摘要。[片段检视](../../apps/desktop/src/renderer/src/lib/focus-timeline-event-facts.ts) 分开提供摘要、对话节选和时间边界。
 
 [移入保护](../../apps/desktop/src/renderer/src/lib/focus-preview-transit.ts) 在指针离开标记时读取一次浮层边界，向浮层移动期间暂缓关闭和切换。[记录窗](../../apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx) 在同一已读列表上检索、筛选和虚拟化显示。大窗由视口确定尺寸和中心，虚拟列表首次测量即可取得可用空间。只有紧贴消息的预览需要持续追踪标记的位置。`Other agents` 和轨道角标共用 `focusMessageVoice`。选中后沿原记录与原读取端口呈现共同正文。阅读范围见[共同消息的有界阅读](../design/behavior/focus-context.md#共同消息的有界阅读)。
