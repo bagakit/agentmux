@@ -1,45 +1,86 @@
-import { useLayoutEffect } from 'react'
-import type { ContextSource, HumanSource } from '@agentmux/core'
+import { useSyncExternalStore } from 'react'
+import { presentError } from '@agentmux/client-ui/error-presentation'
+import type { ContextSource, ContextSubscription, HumanSource } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
 import { sourceKey } from '../../../lib/context-source'
 
-// A transient lock belongs to one request, including the time it spends in the
-// batch queue. Completion invalidates the other editor's observation, not its draft.
+type Operation = { kind: 'syncing' | 'revoking' } | { kind: 'failed'; error: string }
+type InventoryListener = (target: ContextSubscription['target'],
+  items: readonly Pick<ContextSubscription, 'source' | 'subscriptionId'>[], removed?: string) => void
+
+// Settings owns the locks (including queue time) and routes invalidations to
+// active readers. No grant or permission is inferred from a write receipt.
 export class GrantWrites {
-  private readonly waiting = new Map<string, Set<() => void>>()
+  private readonly waiting = new Set<string>()
+  private readonly readers = new Set<InventoryListener>()
+
+  // Subscription IDs are unique in this Host. Operations belong to the
+  // subscription, including when the person switches Settings pages.
+  private operations = new Map<string, Operation>()
+  private readonly observers = new Set<() => void>()
+  observe = (notify: () => void) => {
+    this.observers.add(notify)
+    return () => { this.observers.delete(notify) }
+  }
+  snapshot = (): ReadonlyMap<string, Operation> => this.operations
+
+  private publish(id: string, operation?: Operation) {
+    this.operations = new Map(this.operations)
+    if (operation) this.operations.set(id, operation)
+    else this.operations.delete(id)
+    for (const notify of this.observers) notify()
+  }
+
+  async update(item: ContextSubscription, method: 'context.sync' | 'context.revoke', restart = false) {
+    const { subscriptionId } = item
+    const revoke = method === 'context.revoke'
+    const pending = this.operations.get(subscriptionId)
+    if (pending?.kind === 'revoking' || !revoke && pending?.kind === 'syncing') return
+    const operation: Operation = { kind: revoke ? 'revoking' : 'syncing' }
+    this.publish(subscriptionId, operation)
+    try {
+      const result = revoke
+        ? await api.userContext.call(method, { subscriptionId })
+        : await api.userContext.call(method, { subscriptionId, ...(restart && { restartWindow: true as const }) })
+      // Revocation takes precedence over a slow sync. Its own read will settle the row.
+      if (this.operations.get(subscriptionId) !== operation) return
+      this.publish(subscriptionId)
+      this.invalidate(item.target, [item], revoke && result.active === false ? subscriptionId : undefined)
+    } catch (cause) {
+      if (this.operations.get(subscriptionId) !== operation) return
+      this.publish(subscriptionId, { kind: 'failed', error: revoke ? 'Revocation unconfirmed. Refresh to check access.' : presentError(cause) })
+      // A missing receipt can still mean a committed revoke or a resumable page.
+      this.invalidate(item.target, [item])
+    }
+  }
 
   pending(home: string, key: string) {
-    return this.waiting.get(JSON.stringify([home, key]))
+    return this.waiting.has(JSON.stringify([home, key]))
   }
 
   reserve(home: string, keys: string[]) {
     if (keys.some(key => this.pending(home, key))) return false
-    for (const key of keys) this.waiting.set(JSON.stringify([home, key]), new Set())
+    for (const key of keys) this.waiting.add(JSON.stringify([home, key]))
     return true
   }
 
   finish(home: string, key: string) {
-    const readers = this.pending(home, key)
     this.waiting.delete(JSON.stringify([home, key]))
-    readers?.forEach(reload => reload())
+  }
+
+  subscribe(listener: InventoryListener) {
+    this.readers.add(listener)
+    return () => { this.readers.delete(listener) }
+  }
+
+  invalidate(...change: Parameters<InventoryListener>) {
+    for (const read of this.readers) read(...change)
   }
 }
 
-export function useGrantWaiters(writes: GrantWrites, home: string, keys: string[], reload: () => void) {
-  const waiting = new Map<string, Set<() => void>>()
-  for (const key of keys) {
-    const readers = writes.pending(home, key)
-    if (readers) waiting.set(key, readers)
-  }
-  useLayoutEffect(() => {
-    for (const [key, readers] of waiting) {
-      if (writes.pending(home, key) !== readers) reload()
-      else readers.add(reload)
-    }
-    return () => { for (const readers of waiting.values()) readers.delete(reload) }
-  })
-  return waiting
+export function useSubscriptionOperations(writes: GrantWrites) {
+  return useSyncExternalStore(writes.observe, writes.snapshot)
 }
 
 export function grantSelection({ source, retention, displayName }: Pick<HumanSource, 'source' | 'retention' | 'displayName'>) {

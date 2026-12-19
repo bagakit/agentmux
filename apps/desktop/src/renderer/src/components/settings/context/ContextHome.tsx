@@ -1,6 +1,8 @@
+import { ApprovalSessionProvider } from './ApprovalSession'
 import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { BatchHookDraft } from '../automation/BatchHooks'
-import { createContext, useState, type ReactNode } from 'react'
+import { GrantWrites } from './grantReview'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 
 /** Related views in one Settings window share an exact Home, never a global preference. */
 export const ContextHome = createContext<readonly [string, (key: string) => void] | null>(null)
@@ -9,10 +11,18 @@ export const HookSetupSession = createContext<{
   drafts: Map<string, BatchHookDraft>
   pending: Map<string, Promise<void>>
 } | null>(null)
+export const GrantSession = createContext<GrantWrites | null>(null)
+export function useGrantWrites() { return useContext(GrantSession)! }
+
 export function ContextHomeProvider({ children }: { children: ReactNode }) {
+  const [writes] = useState(() => new GrantWrites())
   const [setup] = useState(() => ({ drafts: new Map<string, BatchHookDraft>(), pending: new Map<string, Promise<void>>() }))
   return <ContextHome.Provider value={useState('')}>
-    <HookSetupSession.Provider value={setup}>{children}</HookSetupSession.Provider>
+    <GrantSession.Provider value={writes}>
+      <HookSetupSession.Provider value={setup}>
+        <ApprovalSessionProvider>{children}</ApprovalSessionProvider>
+      </HookSetupSession.Provider>
+    </GrantSession.Provider>
   </ContextHome.Provider>
 }
 

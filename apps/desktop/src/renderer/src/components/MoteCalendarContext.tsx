@@ -14,7 +14,8 @@ import '../styles/mote-calendar-context.css'
 const ContextIcon = semanticIconComponent('object.human-context')
 const Close = semanticIconComponent('action.close')
 
-function Subscription({ item, archived, change }: {
+function Subscription({ item, archived, change, refresh }: {
+  refresh(): void
   item: ContextSubscription; archived: boolean; change: DeliveryChange | undefined
 }) {
   const { source, reviewed, pending, issue, more } = item
@@ -24,7 +25,7 @@ function Subscription({ item, archived, change }: {
         <h3>{source.channelId}</h3>
         <p>{source.adapterId} · {source.accountId}</p>
       </div>
-      <ContextDeliverySwitch subscription={item} disabled={archived && item.receiving === false} change={change} />
+      <ContextDeliverySwitch refresh={refresh} subscription={item} disabled={archived && item.receiving === false} change={change} />
     </div>
     <ReadingScope item={item} />
     <p>{reviewed ? 'Reviewed through #' + reviewed : 'No messages reviewed yet'}{pending && ' · Unread messages'}{more && ' · More to sync'}</p>
@@ -35,14 +36,14 @@ function Subscription({ item, archived, change }: {
 function Subscriptions({ target, archived, close }: { target: MotePreferencesTarget; archived: boolean; close(): void }) {
   const settings = useContext(SettingsNavigation)
   const [after, move] = useState<string | null>(null)
-  const { page, error, reload, change } = useDeliveryPage(true, 'context.ls', { target, ...(after && { after }) })
+  const { displayPage: page, error, reload, change } = useDeliveryPage(true, 'context.ls', { target, ...(after && { after }) })
   return <>
     <div className="mote-context__body">
       {archived && <p role="status">Restore this archived Mote to resume receiving messages.</p>}
-      {error ? <p role="alert">Subscriptions unavailable. {error}</p> :
-        !page ? <p role="status">Checking subscriptions…</p> :
-        !page.subscriptions.length ? <p role="status">{after ? 'No more conversations.' : 'No conversations shared with this Mote.'}</p> :
-        <ul>{page.subscriptions.map(item => <Subscription key={item.subscriptionId} item={item} change={change(item)} archived={archived} />)}</ul>}
+      {error && <p role="alert">{page ? 'Showing the last view. Refresh to check subscriptions.' : 'Subscriptions unavailable.'} {error}</p>}
+      {!page ? !error && <p role="status">Checking subscriptions…</p> :
+        !page.subscriptions.length ? !error && <p role="status">{after ? 'No more conversations.' : 'No conversations shared with this Mote.'}</p> :
+        <ul>{page.subscriptions.map(item => <Subscription refresh={reload} key={item.subscriptionId} item={item} change={change(item)} archived={archived} />)}</ul>}
     </div>
     <footer>
       <Button onClick={reload}>Refresh</Button>

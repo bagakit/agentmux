@@ -16,7 +16,7 @@ import './automation-hooks.css'
 
 type Event = AutomationHookRule['event']
 type Source = Pick<AutomationHook, 'source' | 'subscriptionId'> & { displayName?: string | undefined }
-type Check = { hook: AutomationHook; outcome?: string } | { issue: string }
+type Check = { hook: AutomationHook; outcome?: string } | { issue: string; missing?: boolean }
 const destinations = {
   main: 'Private Main · current subscription',
   hits: 'Dedicated Thread per source · read matches',
@@ -24,7 +24,7 @@ const destinations = {
   shared: 'Shared automation Thread · count only'
 }
 type Destination = keyof typeof destinations
-export type BatchHookDraft = { event: Event | ''; prompt: string; destination: Destination; excluded: Set<string> }
+export type BatchHookDraft = { sources: Source[]; event: Event | ''; prompt: string; destination: Destination; excluded: Set<string> }
 
 function unavailable(check: Check | undefined, event: Event | '') {
   if (!check) return 'Checking…'
@@ -47,52 +47,73 @@ function buildRule(event: Event, destination: Destination, prompt: string): Auto
   return { ...common, thread: 'reuse', ...(destination === 'hits' && { access: 'hits' as const }) }
 }
 
-type HookPage = AutomationHookResultMap['automation.hooks']
+export type HookReview = { order: number; hooks: Map<string, AutomationHook | null> }
+type HookPage = AutomationHookResultMap['automation.hooks'] & { order: number }
 type Props = {
   home: Home
   onSaved?(): void
+  startRead?(): number
+  onReviewed?(result: HookReview): void
   onInspect(subscriptionId: string, receiving: boolean): void
 }
 
-export function BatchHooks(props: Props & ({ sources: Source[] } | { page: HookPage })) {
+export function BatchHooks(props: Props & (
+  { sources: Source[]; selectionKey: string } | { page: HookPage | undefined; cursor: string | null; issue: boolean }
+)) {
   const { home } = props
-  const sources = 'page' in props ? props.page.hooks : props.sources
   const { drafts } = useContext(HookSetupSession)!
   const [editing, setEditing] = useState<string>()
-  if (home.archived || !sources.length) return null
-  const key = JSON.stringify([home.target, sources.map(row => JSON.stringify([row.subscriptionId, sourceKey(row.source)])).sort()])
+  const key = JSON.stringify([home.target, 'page' in props ? ['hooks', props.cursor] : ['access', props.selectionKey]])
+  const prior = drafts.get(key)
+  const sources = 'page' in props ? !props.issue && props.page && props.page.hooks.length > 1 ? props.page.hooks : [] : props.sources
+  if (home.archived || !prior && !sources.length && editing !== key) return null
   if (editing !== key) return <Button variant="primary" onClick={() => setEditing(key)}>
-    {drafts.has(key) ? 'Continue hook setup' : 'Set up multiple hooks'}
+    {prior ? 'Continue hook setup' : 'Set up multiple hooks'}
   </Button>
-  return <BatchEditor key={key} {...props} sources={sources} draftKey={key} close={() => setEditing(undefined)} />
+  return <BatchEditor key={key} {...props} initial={sources} draftKey={key} close={() => setEditing(undefined)} />
 }
 
-function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close }: Props & {
-  sources: Source[]; page?: HookPage
+function BatchEditor({ home, initial, page, startRead, onReviewed, onSaved, onInspect, draftKey, close }: Props & {
+  initial: Source[]; page?: HookPage | undefined
   draftKey: string; close(): void
 }) {
   const { drafts, pending } = useContext(HookSetupSession)!
   const mounted = useRef(false)
-  // A refreshed Hooks page already contains every reviewed row. A check started
-  // against an earlier page cannot supersede it, even if its reply arrives later.
-  const [review, setReview] = useState(() => ({ page, checks: new Map<string, Check>() }))
+  // Membership and exclusions belong to this edit, even when the page changes.
+  // Only the current eligibility of those exact grants follows newer reads.
+  const [draft, setDraft] = useState<BatchHookDraft>(() => drafts.get(draftKey) ?? {
+    sources: initial.map(({ subscriptionId, source, displayName }) => ({ subscriptionId, source, displayName })),
+    event: '', destination: 'main', prompt: '', excluded: new Set<string>()
+  })
+  const { event, destination, prompt, excluded, sources } = draft
+  const [review, setReview] = useState(() => ({ order: 0, checks: new Map<string, Check>() }))
   const checks = useMemo(() => {
-    if (!page || page === review.page) return review.checks
-    return new Map<string, Check>(page.hooks.map(hook => [hook.subscriptionId, { hook }]))
-  }, [page, review])
-  function update(checks: Map<string, Check>) { setReview({ page, checks }) }
+    if (!page || page.order <= review.order) return review.checks
+    const byId = new Map(page.hooks.map(hook => [hook.subscriptionId, hook]))
+    return new Map<string, Check>(sources.map(row => {
+      const hook = byId.get(row.subscriptionId)
+      return [row.subscriptionId, hook && sourceKey(row.source) === sourceKey(hook.source)
+        ? { hook } : { issue: 'Not on this page. Recheck access.' }]
+    }))
+  }, [page, review, sources])
+  function update(order: number, checks: Map<string, Check>) {
+    setReview({ order, checks })
+    if (!onReviewed) return
+    // Only a successful empty lookup can remove a row from an older list.
+    const hooks = new Map<string, AutomationHook | null>()
+    for (const [id, result] of checks) {
+      if ('hook' in result) hooks.set(id, result.hook)
+      else if (result.missing) hooks.set(id, null)
+    }
+    onReviewed({ order, hooks })
+  }
   const [busy, setBusy] = useState(false)
   const [revision, refresh] = useState(0)
   const [notice, report] = useState('')
-  const [draft, setDraft] = useState<BatchHookDraft>(() => drafts.get(draftKey) ??
-    { event: '', destination: 'main', prompt: '', excluded: new Set<string>() })
-  const { event, destination, prompt, excluded } = draft
+  const [discarding, discard] = useState(false)
   function edit(next: Partial<BatchHookDraft>) {
     const value = { ...draft, ...next }
-    if (notice) {
-      report('')
-      update(new Map([...checks].map(([id, result]) => [id, 'hook' in result ? { hook: result.hook } : result])))
-    }
+    if (notice) report('')
     drafts.set(draftKey, value)
     setDraft(value)
   }
@@ -101,13 +122,14 @@ function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close 
     try {
       const { hooks } = await api.automation.call('automation.hooks', { target: home.target, subscriptionId: row.subscriptionId })
       const hook = hooks.find(item => item.subscriptionId === row.subscriptionId && sourceKey(item.source) === sourceKey(row.source))
-      return hook ? { hook } : { issue: 'Grant unavailable' }
+      return hook ? { hook } : { issue: 'Grant unavailable', missing: !hooks.length }
     } catch (error) { return { issue: presentError(error) } }
   }
 
   useLayoutEffect(() => {
     mounted.current = true
-    update(new Map())
+    const order = startRead?.() ?? 0
+    setReview({ order, checks: new Map() })
     report('')
     let current = true, waited = false
     const results = new Map<string, Check>()
@@ -118,7 +140,7 @@ function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close 
       if (current) results.set(row.subscriptionId, await check(row))
     }).then(() => {
       if (!current) return
-      update(results)
+      update(order, results)
       setBusy(false)
       if (waited) onSaved?.()
     })
@@ -126,6 +148,7 @@ function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close 
   }, [revision])
 
   const options = new Set<Event>()
+  if (event) options.add(event)
   for (const result of checks.values()) if ('hook' in result && result.hook.executable)
     for (const item of result.hook.eventTypes ?? hookEvents) options.add(item)
   const countOnly = destination === 'count' || destination === 'shared'
@@ -137,7 +160,7 @@ function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close 
     const scope = result && 'hook' in result ? result.hook.context : undefined
     // The result of the last submission survives the subsequent inventory read.
     const attempt = review.checks.get(row.subscriptionId)
-    const outcome = attempt && 'hook' in attempt && attempt.outcome
+    const outcome = notice && attempt && 'hook' in attempt && attempt.outcome
     const limit = scope && event && !fixedReading ? messageTextLimit(scope, event) : undefined
     const label = reason ?? fixedReading ?? limit?.label ?? (scope?.read === 'full' ? 'Full matched text' : 'Plain text previews only')
     return { row, scope, reason, checked, outcome, label, limit }
@@ -150,6 +173,7 @@ function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close 
     if (!canSubmit || !event) return
     const rule = buildRule(event, destination, prompt)
     setBusy(true)
+    const order = startRead?.() ?? 0
     const next = new Map(checks)
     let enabled = 0
     if (ready.some(row => pending.has(row.subscriptionId))) {
@@ -190,7 +214,7 @@ function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close 
     }
     if (enabled === ready.length && drafts.get(draftKey) === draft) drafts.delete(draftKey)
     if (!mounted.current) return
-    update(next)
+    update(order, next)
     report(enabled + ' of ' + ready.length + ' changes confirmed.' +
       (enabled < ready.length ? ' Check the current rules below before retrying.' : ''))
     setBusy(false)
@@ -203,7 +227,7 @@ function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close 
       <h3>New hooks for {home.name}</h3>
       <Button disabled={busy} onClick={close}>Close</Button>
     </div>
-    <p>Use one prompt for several sources. Existing and paused rules stay unchanged.</p>
+    <p>Use one prompt for the original selection. New sources and existing rules stay unchanged.</p>
     <fieldset disabled={busy}>
       <label>When
         <NativeSelect aria-label="Batch event" value={event} onChange={e => edit({ event: e.target.value as Event })}>
@@ -272,6 +296,10 @@ function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close 
     <div className="context-actions">
       <Button variant="primary" disabled={!canSubmit} onClick={() => void submit()}>Enable {ready.length} {ready.length === 1 ? 'hook' : 'hooks'}</Button>
       <Button disabled={busy} onClick={() => refresh(n => n + 1)}>Recheck</Button>
+      {drafts.has(draftKey) && (discarding ? <>
+        <Button disabled={busy} onClick={() => discard(false)}>Keep draft</Button>
+        <Button variant="danger" disabled={busy} onClick={() => { drafts.delete(draftKey); close() }}>Discard hook draft</Button>
+      </> : <Button disabled={busy} onClick={() => discard(true)}>Discard draft…</Button>)}
     </div>
   </section>
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Switch } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -8,7 +8,7 @@ import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnecto
 import { GrantTarget } from '../context/ContextConversation'
 import { selectedSubscription } from '../context/ContextHome'
 import { AutomationFlow } from './AutomationFlow'
-import { BatchHooks } from './BatchHooks'
+import { BatchHooks, type HookReview } from './BatchHooks'
 import { HookPreview } from './HookPreview'
 import { HookActivity } from './HookActivity'
 import { HookRuleEditor, type HookDrafts } from './HookRuleEditor'
@@ -25,10 +25,28 @@ const observationOptions = {
   around: ['Thread · Matches and context', 'Main can let a dedicated Thread read matches and up to five shared records on each side.']
 } satisfies Record<NonNullable<AutomationHook['delegatedObservation']> | '', [string, string]>
 
+type HookInventory = {
+  inventory?: AutomationHookResultMap['automation.hooks'] & { order: number }
+  reviewed?: HookReview
+}
+
+function currentPage({ inventory, reviewed }: HookInventory) {
+  if (!inventory || !reviewed || reviewed.order <= inventory.order) return inventory
+  return { ...inventory, hooks: inventory.hooks.flatMap(item => {
+    const latest = reviewed.hooks.get(item.subscriptionId)
+    return latest === null ? [] : [latest ?? item]
+  }) }
+}
+
 function HookRules({ home, active, onNavigate, selected, drafts }: Pick<SettingsPaneProps, 'active' | 'onNavigate'> & {
   home: Home; selected: string | undefined; drafts: HookDrafts
 }) {
-  const [page, setPage] = useState<AutomationHookResultMap['automation.hooks']>()
+  // List and targeted reads share the same ordering for this Home. An
+  // inventory response includes members, but no delivery revision.
+  const serial = useRef(0)
+  const startRead = () => ++serial.current
+  const [reads, update] = useState<HookInventory>({})
+  const page = useMemo(() => currentPage(reads), [reads])
   const [after, setAfter] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [issue, setIssue] = useState('')
@@ -40,9 +58,16 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
   useEffect(() => {
     if (!active) return
     let current = true
+    const order = startRead()
     setReading(true)
     void api.automation.call('automation.hooks', { target: home.target, ...(selected ? { subscriptionId: selected } : after && { after }) }).then(
-      result => { if (current) { setPage(result); setIssue(''); setReading(false); setObserved(new Date().toLocaleTimeString()) } },
+      result => {
+        if (!current) return
+        update(previous => ({ ...previous, inventory: { ...result, order } }))
+        setIssue('')
+        setReading(false)
+        setObserved(new Date().toLocaleTimeString())
+      },
       error => { if (current) { setReading(false); setIssue(presentError(error)) } }
     )
     return () => { current = false }
@@ -50,7 +75,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
 
   function refresh(cursor: string | null) {
     save.resolve()
-    if (cursor !== after) setPage(undefined)
+    if (cursor !== after) update({})
     setAfter(cursor)
     setRevision(value => value + 1)
   }
@@ -61,7 +86,13 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
       const saved = await api.automation.call('automation.hook', {
         target: home.target, subscriptionId: hook.subscriptionId, ...patch
       })
-      setPage(previous => previous && { ...previous, hooks: previous.hooks.map(row => row.subscriptionId === saved.subscriptionId ? saved : row) })
+      const order = startRead()
+      update(previous => {
+        const latest = currentPage(previous)
+        if (!latest) return previous
+        const hooks = latest.hooks.map(row => row.subscriptionId === saved.subscriptionId ? saved : row)
+        return { inventory: { ...latest, order, hooks } }
+      })
       refresh(after)
     })
   }
@@ -75,7 +106,8 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
       </div>
     </div>
     <p>Rules run on new messages or document edits by others. Your messages, message edits and older history are excluded.</p>
-    {active && page && page.hooks.length > 1 && !issue && <BatchHooks key={after} home={home} page={page}
+    {active && !selected && <BatchHooks key={after} home={home} page={page} cursor={after} issue={!!issue}
+      startRead={startRead} onReviewed={reviewed => update(previous => ({ ...previous, reviewed }))}
       onSaved={() => refresh(after)} onInspect={(subscriptionId, receiving) => onNavigate(
         receiving ? 'automation-hooks' : 'context-subscriptions', JSON.stringify({ target: home.target, subscriptionId }))} />}
     {page && (reading || issue) && <p role="status">Last confirmed at {observed}. {reading ? 'Refreshing…' : 'Current rule status is unknown.'}</p>}

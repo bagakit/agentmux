@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import type { ContextSubscription, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { presentError } from '@agentmux/client-ui/error-presentation'
+import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { sourceKey } from '../../../lib/context-source'
+import { GrantSession } from './ContextHome'
 import { api } from '../../../lib/api'
 
 type Inventory = 'context.ls' | 'context.sharing'
@@ -49,73 +52,113 @@ function members(page: Page) {
 }
 
 type Observation<M extends Inventory> = {
-  key: string
+  scope: string
+  revision: number
   page?: UserContextResultMap[M]
   error?: string
   changes: Map<string, DeliveryChange>
 }
 
-export function useDeliveryPage<M extends Inventory>(active: boolean, method: M, input: UserContextParamsMap[M]) {
+export function useDeliveryPage<M extends Inventory>(active: boolean, method: M, input: UserContextParamsMap[M], review = 0) {
+  const writes = useContext(GrantSession)
   const [revision, refresh] = useState(0)
   const [result, show] = useState<Observation<M>>()
-  const key = JSON.stringify([method, input, revision])
+  const scope = JSON.stringify([method, input, review])
   const reload = () => refresh(n => n + 1)
+  const state = active && result?.scope === scope ? result : undefined
   useEffect(() => {
-    show(undefined)
-    if (!active) return
+    if (!active) { show(undefined); return }
+    // Only the same Home, filter and cursor can keep their last rows on a refresh.
+    // A previous observation can never establish a grant or its absence.
     let current = true
-    let page: UserContextResultMap[M] | undefined
-    const changes: Observation<M>['changes'] = new Map()
-    // While the read is outstanding a write can finish before rows mount.
+    let reading = true
+    let page = state?.page
+    let error: string | undefined
+    const changes = new Map(state?.changes)
     const early = new Map<string, Outcome>()
     const rows = new Map<string, ContextSubscription>()
-    const publish = () => show({ key, ...(page && { page }), changes: new Map(changes) })
-    function observe(id: string, outcome?: Outcome) {
-      if (!page) {
-        if (outcome) early.set(id, outcome)
-        return
+    function index() {
+      rows.clear()
+      if (!page) return
+      for (const item of members(page)) {
+        const id = identity(item)
+        rows.set(id, item)
+        if (pending.has(id)) changes.set(id, 'saving')
       }
+    }
+    function publish() {
+      show({ scope, revision: reading ? state?.revision ?? -1 : revision, ...(page && { page }),
+        ...(error && { error }), changes: new Map(changes) })
+    }
+    function observe(id: string, outcome?: Outcome) {
+      if (reading && outcome) early.set(id, outcome)
       const row = rows.get(id)
-      if (!row) return
+      if (!row || !page) return
       if (!outcome) changes.set(id, 'saving')
       else if ('error' in outcome) changes.set(id, outcome)
       else {
         changes.delete(id)
-        if ('items' in page) {
-          // Sharing also displays Hook activity affected by the change.
-          reload()
-          return
-        }
         const next = advance(row, outcome.received)
         if (next !== row) {
           rows.set(id, next)
-          page = { ...page, subscriptions: page.subscriptions.map(item => item === row ? next : item) }
+          page = 'items' in page
+            ? { ...page, items: page.items.map(item => item.subscription === row ? { ...item, subscription: next } : item) }
+            : { ...page, subscriptions: page.subscriptions.map(item => item === row ? next : item) }
         }
+        // Resolve the switch from its own receipt even if the activity read fails.
+        if ('items' in page) reload()
       }
       publish()
     }
+    index()
     readers.add(observe)
+    const unsubscribe = writes?.subscribe((target, items, removed) => {
+      if ('target' in input) {
+        if (!sameMotePreferencesTarget(target, input.target)) return
+        if (input.subscriptionId && !items.some(item => item.subscriptionId === input.subscriptionId)) return
+      } else if (input.source) {
+        const key = sourceKey(input.source)
+        if (!items.some(item => sourceKey(item.source) === key)) return
+      }
+      current = false
+      // A confirmed revocation stays removed even if the following read fails.
+      if (removed && page) {
+        page = 'items' in page
+          ? { ...page, items: page.items.filter(item => item.subscription.subscriptionId !== removed) }
+          : { ...page, subscriptions: page.subscriptions.filter(item => item.subscriptionId !== removed) }
+        index()
+        publish()
+      }
+      reload()
+    })
     void api.userContext.call(method, input).then(value => {
       if (!current) return
+      reading = false
       page = value
-      for (const item of members(value)) {
-        const id = identity(item)
-        rows.set(id, item)
-        const outcome = early.get(id)
-        if (outcome) observe(id, outcome)
-        if (pending.has(id)) changes.set(id, 'saving')
+      changes.clear()
+      index()
+      for (const [id, outcome] of early) {
+        observe(id, outcome)
+        if (rows.has(id) && pending.has(id)) changes.set(id, 'saving')
       }
       early.clear()
       publish()
     }, cause => {
-      readers.delete(observe)
-      if (current) show({ key, error: presentError(cause), changes })
+      if (!current) return
+      reading = false
+      early.clear()
+      error = presentError(cause) || 'Refresh failed.'
+      publish()
     })
-    return () => { current = false; readers.delete(observe) }
-  }, [active, key])
-  const state = active && result?.key === key ? result : undefined
+    return () => { current = false; readers.delete(observe); unsubscribe?.() }
+  }, [active, scope, revision, writes])
+  const settled = state?.revision === revision
   return {
-    page: state?.page, key: state?.key, error: state?.error, reload,
+    page: settled && !state.error ? state.page : undefined,
+    displayPage: state?.page,
+    key: state?.page ? JSON.stringify([scope, state.revision]) : undefined,
+    refreshing: !!state?.page && !settled,
+    error: settled ? state.error : undefined, reload,
     change: (item: ContextSubscription) => state?.changes.get(identity(item))
   }
 }

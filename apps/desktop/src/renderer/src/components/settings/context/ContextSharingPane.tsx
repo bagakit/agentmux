@@ -2,14 +2,13 @@ import { useContext, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { ContextSource, UserContextResultMap } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { api } from '../../../lib/api'
+import { useSubscriptionOperations } from './grantReview'
 import { hookLabels } from '../../../lib/mote-automation'
 import type { SettingsPaneProps } from '../settings-catalog'
-import { useSettingsSave } from '../SettingsSaveBar'
 import { HookActivity } from '../automation/HookActivity'
 import { repeatedNames } from './ContextConversation'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
-import { ContextHome } from './ContextHome'
+import { ContextHome, useGrantWrites } from './ContextHome'
 import { ReadingScope } from './GrantControls'
 import { HumanConnectorIcon, humanConnectorName } from './HumanConnectorCatalog'
 import { useLocalMoteHomes } from './LocalMotePane'
@@ -63,9 +62,9 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
   const [revealed, reveal] = useState<Sharing>()
   const { panel, trigger } = useInlinePanel()
   const [revoking, confirm] = useState<string>()
-  const action = useSettingsSave()
-  const [uncertain, setUncertain] = useState<Set<Sharing>>(new Set())
-  const { page, error, reload, change } = useDeliveryPage(active, 'context.sharing', {
+  const writes = useGrantWrites()
+  const operations = useSubscriptionOperations(writes)
+  const { displayPage: page, refreshing, error, reload, change } = useDeliveryPage(active, 'context.sharing', {
     ...(source && { source }), ...(after && { after })
   })
 
@@ -85,14 +84,12 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
 
   function show(chat?: ContextSource, cursor?: string) {
     confirm(undefined)
-    action.resolve()
-    setUncertain(new Set())
     filter(chat)
     move(cursor)
     if (source === chat && after === cursor) reload()
   }
 
-  const refresh = <Button disabled={action.saving} onClick={() => show(source, after)}>Refresh</Button>
+  const refresh = <Button onClick={() => show(source, after)}>Refresh</Button>
   return <div className="settings-pane-stack context-settings">
     <section>
       <div className="context-line">
@@ -101,18 +98,22 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
           {source && <Button onClick={() => show()}>All conversations</Button>}
           <Button onClick={() => onNavigate('context-sources')}>Grant access</Button>
           <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
+          {refreshing && <span role="status">Refreshing…</span>}
           {!error && refresh}
         </div>
       </div>
       {page && !error && <p>This snapshot shows saved settings and activity at last refresh. Live connection status is unknown.</p>}
       {directory.error && <p role="alert">Could not verify Mote homes. Check Mote availability in the directory.</p>}
-      {action.error && <p role="alert">Revocation unconfirmed. Refresh to check access.</p>}
-      {error ? <div role="alert" className="context-line context-notice"><p>Sharing status unknown. Refresh to check access.</p>{refresh}</div> :
-        !page ? <p role="status">Loading shared conversations…</p> :
-          !page.items.length ? <p>{after ? 'No more grants.' : source ? 'No grants for this conversation.' : 'No conversations shared yet.'}</p> :
+      {error && <div role="alert" className="context-line context-notice">
+        <p>Sharing status unknown. {page && 'Showing the last view. '}Refresh to check access.</p>{refresh}
+      </div>}
+      {!page ? !error && <p role="status">Loading shared conversations…</p> :
+          !page.items.length ? !error && <p>{after ? 'No more grants.' : source ? 'No grants for this conversation.' : 'No conversations shared yet.'}</p> :
             <ul>{rows.map(({ item, home, name, title, compact, channelKey, accountKey }) => {
               const { subscription: sub } = item
               const { target, subscriptionId, source: chat } = sub
+              const operation = operations.get(subscriptionId)
+              const busy = operation?.kind === 'revoking'
               const distinguish = collisions.has(compact)
               const channel = distinguish ? chat.channelId : suffix(chat.channelId)
               const account = sameChannel.has(channelKey) ? chat.accountId : suffix(chat.accountId)
@@ -133,11 +134,12 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                     </div>
                     {identified && <p>Source <code>{chat.channelId}</code><br />Account <code>{chat.accountId}</code><br />Grant <code>{subscriptionId}</code></p>}
                   </div>
-                  <ContextDeliverySwitch subscription={sub} disabled={action.saving || (!home || home.archived) && sub.receiving === false}
+                  <ContextDeliverySwitch refresh={reload} subscription={sub} disabled={busy || (!home || home.archived) && sub.receiving === false}
                     label={(sub.scope?.range ? 'Read archive ' : 'Receive ') + (title || humanConnectorName(chat.adapterId)) + ' for ' + name + ' · ' + channel + ' · ' + account + reference}
                     change={change(sub)} />
                 </div>
                 {(!home || home.archived) && sub.receiving === false && <p>Restore this Mote’s original home to resume.</p>}
+                {operation?.kind === 'failed' && <p role="alert">{operation.error}</p>}
                 <SharingDetails item={item} archived={home?.archived} />
                 {active && home && item.latest && <HookActivity name={name} target={target} source={chat} subscriptionId={subscriptionId} />}
                 <div className="context-actions sharing-tools">
@@ -150,8 +152,8 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                         <Button onClick={() => navigate('automation-hooks')}>Hooks</Button>
                         <Button onClick={() => navigate('context-access')}>Permissions</Button>
                       </> : <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
-                      <Button disabled={action.saving || uncertain.has(item)} aria-expanded={revoking === subscriptionId}
-                        onClick={event => { trigger.current = event.currentTarget; confirm(subscriptionId) }}>Revoke…</Button>
+                      <Button disabled={busy} aria-expanded={revoking === subscriptionId}
+                        onClick={event => { trigger.current = event.currentTarget; confirm(subscriptionId) }}>{busy ? 'Revoking…' : 'Revoke…'}</Button>
                     </div>
                   </details>
                 </div>
@@ -168,12 +170,11 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                   </details>
                   <p>This cancels unused approvals and disclosures and disables this grant’s hook.</p>
                   <div className="context-actions">
-                    <Button disabled={action.saving} onClick={() => confirm(undefined)}>Cancel</Button>
-                    <Button disabled={action.saving || uncertain.has(item)} variant="danger" onClick={() => void action.run(async () => {
-                      try { await api.userContext.call('context.revoke', { subscriptionId }) }
-                      catch (error) { setUncertain(current => new Set(current).add(item)); throw error }
-                      show(source, after)
-                    })}>Revoke access</Button>
+                    <Button disabled={busy} onClick={() => confirm(undefined)}>Cancel</Button>
+                    <Button disabled={busy} variant="danger" onClick={() => {
+                      confirm(undefined)
+                      void writes.update(sub, 'context.revoke')
+                    }}>Revoke access</Button>
                   </div>
                 </div>}
               </li>

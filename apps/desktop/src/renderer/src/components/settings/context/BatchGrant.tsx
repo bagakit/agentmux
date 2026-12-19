@@ -3,11 +3,11 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextSubscription, HumanSource } from '@agentmux/core'
 import { BatchHooks } from '../automation/BatchHooks'
-import { acceptRetention, grantSelection, useGrantWaiters, type GrantWrites } from './grantReview'
+import { acceptRetention, grantSelection, type GrantWrites } from './grantReview'
 import { forSelected, readSavedSource } from './selected-sources'
 import { GrantEffect, GrantLimits, GrantPolicy, ReadingScope, SourceRetention } from './GrantControls'
 import { grantDecision, levels } from './grantPolicy'
-import { grantRequest, subscribe } from './grantRequest'
+import { grantRequest } from './grantRequest'
 import { ConversationTitle, repeatedNames } from './ContextConversation'
 import { humanConnectorName, larkDocument } from './HumanConnectorCatalog'
 import { parseRange, RangeLabel } from './ContextRange'
@@ -26,7 +26,7 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   selection: readonly SavedSelection[]
   drafts: BatchDrafts
   writes: GrantWrites
-  previouslyShared: Set<string>
+  previouslyShared: Map<string, Set<string>>
   revisionKey: number
   connectors: ReturnType<typeof useHumanConnectors>['connectors']
   subscriptions: ContextSubscription[] | undefined
@@ -44,7 +44,6 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   const [checks, update] = useState(new Map<string, Check>())
   const [revision, refresh] = useState(0)
   const sources = useMemo(() => initial.entries.map(entry => entry.saved.source), [initial])
-  const waiting = useGrantWaiters(writes, home.id, entries.filter(entry => !entry.stage).map(entry => entry.key), reload)
   const access = useExistingGrants(home, sources, subscriptions, paginated, inventoryError)
   const capabilities = new Map(connectors?.map(item => [item.adapterId, item.capabilities]))
   const rows = entries.map(entry => {
@@ -52,21 +51,22 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
     const check = checks.get(key)
     const item = check && 'current' in check ? check.current : undefined
     // A receipt can supersede the pre-submit page, never a later observation.
-    const fresh = pending && pending.startedWith === subscriptions && pending.submitted.has(key)
+    const fresh = pending && subscriptions && pending.startedWith === subscriptions && pending.submitted.has(key)
     const decision = grantDecision(access(key), seen.has(key), fresh ? result?.item : undefined)
     const { action, shared, removed, issue } = decision
     const granted = shared && entry.request?.input.subscriptionId === shared.subscriptionId
     const supported = capabilities.has(saved.source.adapterId)
-    const editing = !waiting.has(key) && action !== 'manage' && action !== 'reselect'
+    const waiting = !stage && writes.pending(home.id, key)
+    const editing = !waiting && action !== 'manage' && action !== 'reselect'
     const eligible = editing && !stage && supported && item?.retention === saved.retention
     const operation = eligible && (action === 'grant' || action === 'verify') ? action : undefined
     const status = removed ? 'No longer shared'
-      : waiting.has(key) ? 'Another request is in progress'
+      : waiting ? 'Another request is in progress'
       : stage === 'sending' ? 'Granting…' : stage === 'queued' ? 'Queued'
       : issue ? 'Access unknown' : action === 'wait' || action === 'reselect' ? 'Checking access…'
       : result?.error ? 'Retry needed' : operation === 'grant' ? 'Ready' : ''
     const name = item ? item.displayName : saved.displayName
-    return { ...decision, name, entry, check, item, granted, supported, operation, status, editing }
+    return { ...decision, waiting, name, entry, check, item, granted, supported, operation, status, editing }
   })
   const duplicate = repeatedNames(rows.map(row => row.name || row.entry.saved.source.channelId))
   // Editors only apply to unsent sources. A retry shows the submitted limits
@@ -86,8 +86,9 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   const range = retryOnly ? remaining[0]?.request?.input.scope?.range : history ? parseRange(policy.draft) : undefined
 
   useLayoutEffect(() => {
+    previouslyShared.set(key, seen)
     if (!pending) remember(drafts, key, draft)
-  }, [draft])
+  }, [draft, drafts, key, pending, previouslyShared, seen])
 
   // Review the specific sources again on entry or after a failed grant. Never reuse a prior Home's observation.
   useLayoutEffect(() => {
@@ -106,9 +107,6 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
 
   useLayoutEffect(() => {
     if (!pending) return
-    // Refresh once at settlement, even after changing editor. A remounted
-    // Home replaces the original page callback while the batch is running.
-    pending.reload = reload
     pending.listeners.add(show)
     show(pending.current)
     return () => { pending.listeners.delete(show) }
@@ -144,14 +142,12 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
     const limits = { ...draft.policy, history }
     const selected = items.map(({ entry }) => {
       const { source, retention } = entry.saved
-      const request = entry.request
-        ? { ...entry.request, input: { ...entry.request.input, expectedRetention: retention } }
-        : { input: grantRequest(home.target, source, crypto.randomUUID(), limits, retention), policy: limits }
-      return { ...entry, request }
+      const policy = entry.request?.policy ?? limits
+      const input = grantRequest(home.target, source, policy, retention, entry.request?.input)
+      return { ...entry, request: { input, policy } }
     })
     if (!writes.reserve(home.id, selected.map(entry => entry.key))) return
-    show(startBatch(drafts, key, draft, selected, subscriptions, reload, (input, entryKey) =>
-      subscribe(input).finally(() => writes.finish(home.id, entryKey))))
+    show(startBatch(drafts, key, draft, selected, subscriptions, writes, home.id))
   }
 
   function sourceLabel(row: typeof rows[number]) {
@@ -180,7 +176,7 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
     if (!items.length) return null
     return <section className="grant-group" aria-label={label}>
       <h4>{label} · {items.length}</h4>
-      <ul>{items.map(({ name, entry, check, item, granted, shared, supported, operation, status, removed, issue, action }) => {
+      <ul>{items.map(({ name, entry, waiting, check, item, granted, shared, supported, operation, status, removed, issue, action }) => {
         const { key, saved, result } = entry
         const retention = item?.retention
         return <li key={key}>
@@ -201,7 +197,7 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
             {entry.request && !granted && <p role="alert">Existing access was kept. The requested settings were not applied.</p>}
             <ReadingScope item={shared} label="Read access" />
           </>
-            : waiting.has(key) ? <p>Access will refresh when it finishes.</p>
+            : waiting ? <p>Access will refresh when it finishes.</p>
             : removed ? <p>{result?.revoked && <>{result.error} </>}Choose this source again to grant new access.</p>
             : action === 'reselect' ? <p>Previously shared. Current access is unconfirmed.</p> : <>
             {capabilities.get(saved.source.adapterId)?.includes('on-demand') && <p>Archive only · Select dates or remove this source for live access.</p>}
@@ -255,9 +251,9 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
     {group('Already shared · unchanged', rows.filter(row => row.shared && !row.granted && !row.entry.stage))}
     {added > 0 && <p role="status">{confirmed} of {entries.length} grants confirmed for {home.name}. {added} new · {confirmed - added} already shared</p>}
     {complete && automationRows.length > 0 && (enabledCount
-      ? <><p>{enabledCount} {enabledCount === 1 ? 'source is' : 'sources are'} receiving and can be checked for hooks.</p>
-        <BatchHooks home={home} sources={subscriptionsToReview} onInspect={inspect} /></>
+      ? <p>{enabledCount} {enabledCount === 1 ? 'source is' : 'sources are'} receiving and can be checked for hooks.</p>
       : <p>Turn on receiving for a source to set up hooks.</p>)}
+    <BatchHooks home={home} selectionKey={key} sources={complete && enabledCount ? subscriptionsToReview : []} onInspect={inspect} />
     {showPolicy &&
       <div className="context-grant-review">
         <div>

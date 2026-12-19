@@ -1,12 +1,13 @@
-import type { ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
+import type { ContextSubscription, HumanSource } from '@agentmux/core'
 import { sourceKey } from '../../../lib/context-source'
 import { defaultPolicy } from './grantPolicy'
-import type { subscribe } from './grantRequest'
+import { subscribe, type Grant } from './grantRequest'
+import type { GrantWrites } from './grantReview'
 import { forSelected } from './selected-sources'
 
 export type SavedSelection = Pick<HumanSource, 'source' | 'retention' | 'displayName'>
 type Policy = ReturnType<typeof defaultPolicy>
-type Request = { input: UserContextParamsMap['context.subscribe']; policy: Policy }
+type Request = { input: Grant; policy: Policy }
 type Entry = {
   key: string
   saved: SavedSelection
@@ -18,7 +19,6 @@ type Progress = {
   current: Draft
   startedWith: ContextSubscription[] | undefined
   submitted: Set<string>
-  reload(): void
   listeners: Set<(value: Draft) => void>
 }
 export type Draft = {
@@ -35,12 +35,13 @@ function unresolved(draft: Draft, entry: Entry) {
   return entry.request && !draft.seen.has(entry.key)
 }
 
-export function restore(drafts: BatchDrafts, home: string, selection: readonly SavedSelection[], seen: Set<string>) {
+export function restore(drafts: BatchDrafts, home: string, selection: readonly SavedSelection[], reviewed: Map<string, Set<string>>) {
   const sources = new Map(selection.map(item => [sourceKey(item.source), item]))
   const key = JSON.stringify([home, [...sources.keys()].sort()])
   const previous = drafts.get(key)
   if (previous && (previous.pending || previous.selection === selection)) return { key, draft: previous }
   // Only an unresolved write follows the same source into a new selection.
+  const seen = reviewed.get(key) ?? new Set<string>()
   const prior = new Map(previous?.entries.filter(entry => unresolved(previous, entry)).map(entry => [entry.key, entry]))
   const entries = Array.from(sources, ([key, saved]) => ({ ...prior.get(key), key, saved }))
   return { key, draft: { selection, seen, entries, policy: previous?.policy ?? defaultPolicy() } }
@@ -51,8 +52,12 @@ export function remember(drafts: BatchDrafts, key: string, draft: Draft) {
   else drafts.set(key, draft)
 }
 
-export function clearUnsubmittedDrafts(drafts: BatchDrafts) {
-  for (const [key, draft] of drafts) {
+export function clearUnsubmittedDrafts(drafts: BatchDrafts, reviewed: Map<string, Set<string>>) {
+  // Edits keep their review until the next explicit selection. Only clear
+  // drafts for Homes visited in that review, never unrelated batches.
+  for (const key of reviewed.keys()) {
+    const draft = drafts.get(key)
+    if (!draft) continue
     if (!draft.pending && !draft.entries.some(entry => unresolved(draft, entry))) drafts.delete(key)
     else {
       const cleared = { ...draft, policy: defaultPolicy() }
@@ -65,9 +70,9 @@ export function clearUnsubmittedDrafts(drafts: BatchDrafts) {
 // Freeze each input before queueing. Completion must preserve any subsequent
 // clearing of the editable policy, including when the review is not mounted.
 export function startBatch(drafts: BatchDrafts, key: string, draft: Draft, selected: (Entry & { request: Request })[],
-  subscriptions: ContextSubscription[] | undefined, reload: () => void, send: (request: Request['input'], entryKey: string) => ReturnType<typeof subscribe>) {
+  subscriptions: ContextSubscription[] | undefined, writes: GrantWrites, home: string) {
   const queue = new Map(selected.map(entry => [entry.key, entry]))
-  const progress: Progress = { current: draft, reload, listeners: new Set(), startedWith: subscriptions, submitted: new Set(queue.keys()) }
+  const progress: Progress = { current: draft, listeners: new Set(), startedWith: subscriptions, submitted: new Set(queue.keys()) }
   const entries = draft.entries.map(entry => {
     const queued = queue.get(entry.key)
     return queued ? { ...queued, stage: 'queued' as const } : entry
@@ -84,12 +89,14 @@ export function startBatch(drafts: BatchDrafts, key: string, draft: Draft, selec
   }
   void forSelected(selected, async entry => {
     update({ ...entry, stage: 'sending' })
-    const result = await send(entry.request.input, entry.key)
+    const result = await subscribe(entry.request.input)
+    writes.finish(home, entry.key)
     if (result.item || result.revoked) draft.seen.add(entry.key)
     update({ ...entry, result })
   }).then(() => {
     publish({ ...draft, policy: progress.current.policy, entries })
-    progress.reload()
+    const inputs = selected.map(entry => entry.request.input)
+    writes.invalidate(inputs[0]!.target, inputs)
   })
   return progress.current
 }

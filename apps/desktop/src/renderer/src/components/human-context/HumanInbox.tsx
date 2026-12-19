@@ -171,6 +171,11 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const collecting = status?.state === 'collecting'
   const isDocument = current?.source.adapterId === larkDocument.id
   const failedPage = current?.enabled && current.issue
+  // An operation receipt can outlive its retention setting. Only the current
+  // source can describe what will be saved on the next check.
+  const policyNote = status?.policyConfirmed && current?.retention === 'full'
+    ? current.issue ? 'Saving message text is on. ' : 'Full messages enabled. '
+    : ''
   const pendingDates = current?.range && current.coverage === 'partial'
   const canImport = current?.enabled && !isDocument && (!failedPage || !current.more && !pendingDates)
   const needsText = canImport && current.retention === 'metadata'
@@ -314,13 +319,16 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       {stale === current && <p className="hi-receipt" role="alert">
         Could not refresh this conversation’s settings. <Button onClick={refreshLocal}>Retry</Button>
       </p>}
-      {collecting ? <p className="hi-receipt" role="status">Collecting… {status.message}</p> :
-        status?.state === 'failed' || current.issue
-          ? <div className="hi-collection-error">
-            <p className="hi-receipt" role="alert">{status?.state === 'failed' ? status.message : current.issue}</p>
-            {failedPage && manage !== key && <Button onClick={() => void collectPage(current)}>Retry page</Button>}
-          </div>
-          : status?.message && <p className="hi-receipt" data-saved={status.state === 'saved'} role="status">{status.message}</p>}
+      {collecting ? <p className="hi-receipt" role="status">Collecting… {status.message}</p> : <>
+        {status?.message && status.state !== 'failed' &&
+          <p className="hi-receipt" data-saved={status.state === 'saved'} role="status">{policyNote}{status.message}</p>}
+        {(status?.state === 'failed' || current.issue) && <div className="hi-collection-error">
+          <p className="hi-receipt" role="alert">{status?.state === 'failed'
+            ? policyNote + status.message
+            : <>{!current.range && <strong>Regular check · </strong>}{current.issue}</>}</p>
+          {failedPage && manage !== key && <Button onClick={() => void collectPage(current)}>Retry page</Button>}
+        </div>}
+      </>}
       {manage === key && <ConversationCollection key={key} item={current} busy={collecting}
         draft={drafts.current.get(key)} onEdit={draft => drafts.current.set(key, draft)}
         collect={choice => {

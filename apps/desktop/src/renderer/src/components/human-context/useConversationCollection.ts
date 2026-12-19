@@ -9,6 +9,7 @@ type Receipt = {
   item: Conversation
   message: string
   state: 'collecting' | 'failed' | 'saved' | 'opened'
+  policyConfirmed?: boolean
   refreshed?: Conversation
   progressKey?: number | undefined
 }
@@ -45,7 +46,6 @@ export function useConversationCollection() {
     let nextRefresh = 0
     const progress = () => pages ? pages + (pages === 1 ? ' page' : ' pages') + ' · ' + written + ' saved. ' : ''
     const enable = choice.keepText && item.retention === 'metadata'
-    const policyNote = enable ? 'Saving message text is on. ' : ''
     try {
       if (choice.cancelRange) {
         const result = await api.userContext.call('context.source', {
@@ -68,11 +68,11 @@ export function useConversationCollection() {
         })
         if (updated.issue) {
           const interrupted = updated.range || choice.range ? 'History import incomplete. ' : ''
-          remember({ item: updated, message: policyNote + interrupted + progress() + updated.issue, state: 'failed' })
+          remember({ item: updated, policyConfirmed: !!enable, message: interrupted + progress() + updated.issue, state: 'failed' })
           return
         }
         if (!page) {
-          remember({ item: updated, state: 'opened', message: policyNote + progress() + 'No page receipt. Showing the latest saved messages.' })
+          remember({ item: updated, state: 'opened', policyConfirmed: !!enable, message: progress() + 'No page receipt. Showing the latest saved messages.' })
           return
         }
         pages++
@@ -97,12 +97,13 @@ export function useConversationCollection() {
         remember({ item: updated, message: pages + (pages === 1 ? ' page · ' : ' pages · ') + counts, state: 'collecting', progressKey })
       }
       // Paused during the policy write. No first page owns the dates yet.
-      remember({ item: confirmed, message: policyNote + 'Import paused before collection started.', state: 'opened' })
+      remember({ item: confirmed, message: 'Import paused before collection started. Your dates are still available.', state: 'opened' })
       if (choice.range) return confirmed.revision
     } catch (error) {
       const reason = presentError(error) || 'Check the original source.'
-      const message = enable && confirmed !== item ? 'Full messages enabled. Import unconfirmed. ' + reason : reason
-      remember({ item: confirmed, message: progress() + message, state: 'failed' })
+      const policyConfirmed = !!enable && confirmed !== item
+      const message = policyConfirmed ? 'Import unconfirmed. ' + reason : reason
+      remember({ item: confirmed, policyConfirmed, message: progress() + message, state: 'failed' })
       // Return the acknowledged policy revision, never guess that dates arrived.
       if (choice.range && pages === 0) return confirmed.revision
     } finally {

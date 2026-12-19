@@ -4,19 +4,18 @@ import type { ContextSource, ContextSubscription, UserContextParamsMap } from '@
 import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
-import { useSettingsSave } from '../SettingsSaveBar'
-import { MessageApproval, ReceiptLookup } from './ContextApproval'
+import { MessageApproval, ReceiptLookup, UnsubmittedMessages } from './ContextApproval'
 import { ConversationTitle, GrantTarget, repeatedNames } from './ContextConversation'
 import { sourceKey } from '../../../lib/context-source'
 import { parseRange } from './ContextRange'
 import { BatchGrant } from './BatchGrant'
-import { acceptRetention, grantSelection, GrantWrites, useGrantWaiters } from './grantReview'
+import { useSubscriptionOperations, acceptRetention, grantSelection, type GrantWrites } from './grantReview'
 import { useExistingGrants } from './useExistingGrants'
 import { clearUnsubmittedDrafts, type BatchDrafts, type SavedSelection } from './batchGrantState'
 import { GrantEffect, GrantLimits, GrantPolicy, ReadingScope, SourceRetention } from './GrantControls'
 import { contextRetentionNotice, defaultPolicy, grantDecision, levels } from './grantPolicy'
-import { grantRequest, subscribe, type GrantFailure } from './grantRequest'
-import { selectedSubscription } from './ContextHome'
+import { grantRequest, subscribe, type Grant, type GrantFailure } from './grantRequest'
+import { selectedSubscription, useGrantWrites } from './ContextHome'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { conversationId, ConversationPicker, SavedSourcePicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
 import { ContextScene } from './ContextScene'
@@ -34,14 +33,19 @@ type ReceiptRef = UserContextParamsMap['context.inspect']
 function emptyGrant() {
   return { ...defaultPolicy(), observedGrant: false, saved: undefined as SavedSelection | undefined,
     account: undefined as Omit<ContextSource, 'channelId'> | undefined, fromFile: false, rechecking: false, chat: undefined as ConversationChoice,
-    request: crypto.randomUUID() }
+    request: undefined as Grant | undefined }
 }
 type Submission = ReturnType<typeof subscribe>
 type GrantDraft = ReturnType<typeof emptyGrant> & {
   pending?: Submission | undefined
   failure?: GrantFailure | undefined
 }
-type Drafts = Map<string, GrantDraft>
+type Drafts = {
+  forms: Map<string, GrantDraft>
+  // Keep the picker, including an explicit empty selection, independent of
+  // submission order. A late receipt must never select the source it updates.
+  current: Map<string, { savedMode: boolean; selected: string | undefined }>
+}
 
 function failedGrant(form: GrantDraft, failure: GrantFailure): GrantDraft {
   return { ...form, observedGrant: form.observedGrant || !!failure.revoked, pending: undefined, failure }
@@ -53,30 +57,31 @@ function draftKey(home: string, savedMode: boolean, source?: ContextSource) {
 }
 
 function restoreGrant(drafts: Drafts, home: string, savedMode: boolean, saved?: SavedSelection, reselected = false): GrantDraft {
-  const prior = drafts.get(draftKey(home, savedMode, saved?.source))
+  const prior = drafts.forms.get(draftKey(home, savedMode, saved?.source))
   if (!prior || (reselected && prior.observedGrant && !prior.pending)) return { ...emptyGrant(), saved }
-  if (prior.pending || prior.saved?.retention === saved?.retention) return prior
-  return { ...prior, saved, request: crypto.randomUUID(), failure: undefined }
+  return prior.pending || !saved ? prior : { ...prior, saved }
 }
 
-function latestSavedSource(drafts: Drafts, homeId: string) {
-  const prefix = homeId + '/saved:'
-  // The empty picker is itself the last selection after Change source.
-  return [...drafts].reverse().find(([key]) => key.startsWith(prefix))?.[1].saved
-}
-
-function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, connectors, initialSaved, reselected, inventory, writes, inspect }: {
+function GrantAccess({ home, active, drafts, onGranted, retire, connectors, initialSaved, inventory, writes, inspect }: {
   inventory: { subscriptions: ContextSubscription[] | undefined; paginated: boolean; error: string | undefined; revision: number; reload(): void }
   writes: GrantWrites
   inspect(item: ContextSubscription): void
   connectors: ReturnType<typeof useHumanConnectors>['connectors']
-  home: Home & { id: string }; active: boolean; savedMode: boolean; toggle(): void; drafts: Drafts
+  home: Home & { id: string }; active: boolean; drafts: Drafts
   onGranted(subscription: ContextSubscription): void
-  reselected: boolean
+  retire(): void
   initialSaved: SavedSelection | undefined
 }) {
+  const cursor = drafts.current.get(home.id)
+  const selected = cursor?.selected ? drafts.forms.get(cursor.selected)?.saved : undefined
+  const [savedMode, setSavedMode] = useState(!!initialSaved || !!cursor?.savedMode)
   const [form, setForm] = useState(() => restoreGrant(drafts, home.id, savedMode,
-    savedMode ? initialSaved ?? latestSavedSource(drafts, home.id) : undefined, reselected))
+    savedMode ? initialSaved ?? selected : undefined, !!initialSaved))
+  function toggle() {
+    retire()
+    setSavedMode(!savedMode)
+    setForm(restoreGrant(drafts, home.id, !savedMode, savedMode ? undefined : selected))
+  }
   const { saved, chat, read, draft, request, receiving } = form
   // Keep the original request across visits, but don't expose it until its identity is verified again.
   const account = form.rechecking ? undefined : form.account
@@ -87,17 +92,17 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const archiveOnly = !!connector?.capabilities.includes('on-demand')
   const history = archiveOnly || form.history
   useLayoutEffect(() => {
-    // submit owns the entry until settlement, including when this editor remounts.
-    if (form.pending) return
-    drafts.delete(key)
-    drafts.set(key, form)
-  }, [drafts, key, form])
+    if (form.pending && drafts.forms.get(key)?.pending !== form.pending) return
+    drafts.forms.set(key, form)
+    drafts.current.set(home.id, { savedMode, selected: savedMode ? key : drafts.current.get(home.id)?.selected })
+  }, [drafts, key, form, home.id, savedMode])
   const picker = useConversationPicker(active ? account : undefined, connector?.capabilities)
   const checking = active && !!saved
   const check = useContextRead(checking, 'context.sources', saved ? { source: saved.source } : {}, inventory.revision)
   // A draft survives leaving this Home. An observation must not survive leaving it.
   useLayoutEffect(() => { if (!checking && (check.page || check.error)) check.reload() }, [checking])
-  const current = checking ? check.page?.sources[0] : undefined
+  const candidate = check.page?.sources[0]
+  const current = checking && saved && candidate && sourceKey(candidate.source) === sourceKey(saved.source) ? candidate : undefined
   const displayName = saved ? (current ? current.displayName : saved.displayName) : typeof chat === 'object' ? chat.name : undefined
   const confirmed = !saved || current?.retention === saved.retention
   const channelId = savedMode ? saved?.source.channelId ?? '' : conversationId(chat)
@@ -106,12 +111,11 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const range = history ? parseRange(draft) : undefined
   const identity = source && sourceKey(source)
   const sources = useMemo(() => source ? [source] : [], [identity])
-  const waiting = useGrantWaiters(writes, home.id, active && identity && !form.pending ? [identity] : [], inventory.reload)
   const access = useExistingGrants(home, sources, inventory.subscriptions, active && !!source && inventory.paginated,
     inventory.error, !savedMode && typeof chat === 'string')
   const { action, shared, removed, issue } = grantDecision(identity ? access(identity) : undefined, form.observedGrant)
-  const unresolved = identity && waiting.has(identity)
-  const savedHere = shared && shared.subscriptionId === request
+  const unresolved = identity && !form.pending && writes.pending(home.id, identity)
+  const savedHere = shared && shared.subscriptionId === request?.subscriptionId
   // The review belongs to the draft, even while a different input or grant is open.
   useLayoutEffect(() => {
     if (shared && !form.observedGrant) setForm(current => ({ ...current, observedGrant: true }))
@@ -119,22 +123,26 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const canSubmit = (action === 'grant' || action === 'verify') && confirmed && !!connector && (!history || !!range)
 
   function edit(next: Partial<typeof form>) {
-    const request = crypto.randomUUID()
-    setForm(current => ({ ...current, ...next, request, failure: undefined }))
+    setForm(current => ({ ...current, ...next, request: undefined, failure: undefined }))
   }
 
   function submit() {
-    if (!source || !identity || !canSubmit || drafts.get(key)?.pending) return
-    const input = grantRequest(home.target, source, request, { ...form, history }, saved?.retention)
+    if (!source || !identity || !canSubmit || drafts.forms.get(key)?.pending) return
+    const input = grantRequest(home.target, source, { ...form, history }, saved?.retention, request)
     if (!writes.reserve(home.id, [identity])) return
-    const pending = subscribe(input).finally(() => writes.finish(home.id, identity))
-    const submitting = { ...form, pending, failure: undefined }
-    drafts.set(key, submitting)
-    // Settle the original draft even if its editor has gone away. A later visit reads current grants.
+    const pending = subscribe(input)
+    const submitting = { ...form, request: input, pending, failure: undefined }
+    drafts.forms.set(key, submitting)
+    // Use the latest draft: a read can confirm this grant while the response
+    // is outstanding. Settle that exact request even after leaving the editor.
     void pending.then(result => {
-      if (drafts.get(key) !== submitting) return
-      if (!result.item) drafts.set(key, failedGrant(form, result))
-      else drafts.delete(key)
+      const latest = drafts.forms.get(key)
+      if (latest?.pending === pending) {
+        if (result.item) drafts.forms.delete(key)
+        else drafts.forms.set(key, failedGrant(latest, result))
+      }
+      writes.finish(home.id, identity)
+      writes.invalidate(input.target, [input])
     })
     setForm(submitting)
   }
@@ -146,7 +154,6 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
       if (!mounted) return
       if (!result.item) {
         setForm(current => failedGrant(current, result))
-        inventory.reload()
         if (saved) check.reload()
       } else {
         setForm({ ...emptyGrant(), account, fromFile: form.fromFile })
@@ -173,7 +180,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
                 <SourceRetention item={current} />
                 {!document && current.retention === 'metadata' && <p>Saved history may include text.</p>}
                 {!confirmed && <p className="context-actions" role="alert">Retention changed from {levels[saved.retention].toLowerCase()} to {levels[current.retention].toLowerCase()}.
-                  <Button onClick={() => { acceptRetention(current); edit({ saved: grantSelection(current) }) }}>Use current retention</Button>
+                  <Button onClick={() => { acceptRetention(current); setForm({ ...form, saved: grantSelection(current) }) }}>Use current retention</Button>
                 </p>}
               </> : check.error || check.page ? <p role="alert">{check.error || 'Saved source unavailable.'}
                 <Button onClick={check.reload}>Retry source</Button>
@@ -226,7 +233,10 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
               </Button>
             </div>
             {action === 'verify' && <p role="alert">Access could not be checked. Existing access will stay unchanged. <Button onClick={inventory.reload}>Retry check</Button></p>}
-            {form.failure && <p role="alert">{form.failure.error}</p>}
+            {form.failure && <div role="alert" className="context-line context-notice">
+              <p><strong>Grant request</strong> · {form.failure.error}</p>
+              {action !== 'verify' && <Button onClick={inventory.reload}>Check access</Button>}
+            </div>}
           </>}
         </ConversationPicker>
       </fieldset>}
@@ -237,46 +247,34 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
 function SubscriptionPage({ home, view, active, remember, navigationRequest, drafts, batches, writes, selection, clearSelection, onNavigate }: Pick<SettingsPaneProps, 'navigationRequest' | 'onNavigate'> & {
   home: Home & { id: string }; drafts: Drafts; view: View; active: boolean; remember(ref: ReceiptRef): void
   batches: BatchDrafts; writes: GrantWrites
-  selection: { seen: Map<string, Set<string>>; linked: Set<string>; single: SavedSelection | undefined; sources: readonly SavedSelection[]; visit: number }; clearSelection(): void
+  selection: { seen: Map<string, Set<string>>; linked: Map<string, string>; single: SavedSelection | undefined; sources: readonly SavedSelection[]; visit: number }; clearSelection(): void
 }) {
   const access = view === 'access'
-  const requestedSaved = selection.single
   const [revision, refresh] = useState(0)
-  // A detour or a different Home unmounts the review. Only an explicit
-  // selection starts a new history of grants seen for this Home.
-  const seen = useMemo(() => selection.seen.get(home.id) ?? new Set<string>(), [selection.seen, home.id])
-  useLayoutEffect(() => { selection.seen.set(home.id, seen) }, [selection.seen, home.id, seen])
-  const [mode, setMode] = useState(() => ({
-    request: requestedSaved, visit: 0,
-    saved: !!requestedSaved || (!drafts.get(draftKey(home.id, false))?.chat && !!latestSavedSource(drafts, home.id)),
-    initial: requestedSaved
-  }))
-  if (mode.request !== requestedSaved) {
-    setMode({ request: requestedSaved, initial: requestedSaved, saved: !!requestedSaved || mode.saved,
-      visit: requestedSaved ? mode.visit + 1 : mode.visit })
-  }
+  // A Sources navigation initializes each Home once. Remounting, changing
+  // input mode and revisiting a Home resume its own picker instead.
+  const initialSaved = selection.linked.has(home.id) ? undefined : selection.single
   useLayoutEffect(() => {
-    if (requestedSaved) selection.linked.add(draftKey(home.id, true, requestedSaved.source))
-  }, [selection.linked, home.id, requestedSaved])
+    if (initialSaved) selection.linked.set(home.id, draftKey(home.id, true, initialSaved.source))
+  }, [selection.linked, home.id, initialSaved])
   const [after, move] = useState<string | null>(null)
   const [cleared, clear] = useState<SettingsPaneProps['navigationRequest']>()
   const focus = cleared === navigationRequest ? undefined : selectedSubscription(navigationRequest?.field, home.target)
-  const { page, key: pageKey, error, reload, change } = useDeliveryPage(active, 'context.ls', {
+  const { page, displayPage, refreshing, key: pageKey, error, reload, change } = useDeliveryPage(active, 'context.ls', {
     target: home.target, ...(focus ? { subscriptionId: focus } : after && { after })
   })
   const discovery = useHumanConnectors(active && access && !home.archived)
-  const action = useSettingsSave()
+  const operations = useSubscriptionOperations(writes)
   const [selected, setSelected] = useState<{ id: string; tool: 'approve' | 'revoke' }>()
-  const [subject, setSubject] = useState<ContextSubscription>()
   // A receipt identifies the write. Only the current Home inventory can offer follow-up actions.
   const [receipt, setReceipt] = useState<string>()
   const listed = receipt && page?.subscriptions.find(item => item.active && item.subscriptionId === receipt)
   const exact = useDeliveryPage(active && !!receipt && !listed && !!page?.next, 'context.ls',
     { target: home.target, ...(receipt && { subscriptionId: receipt }) })
   const grant = listed || exact.page?.subscriptions.find(item => item.active && item.subscriptionId === receipt)
-  const names = useSourceNames(active ? pageKey : undefined, page?.subscriptions)
+  const names = useSourceNames(active ? pageKey : undefined, displayPage?.subscriptions)
   const title = (source: ContextSource) => names.get(sourceKey(source))
-  const duplicate = repeatedNames(page?.subscriptions.map(({ source }) => title(source) || source.channelId) ?? [])
+  const duplicate = repeatedNames(displayPage?.subscriptions.map(({ source }) => title(source) || source.channelId) ?? [])
 
   useLayoutEffect(() => { if (!active) setReceipt(undefined) }, [active])
   function open(item: ContextSubscription, section: 'context-access' | 'context-subscriptions' | 'automation-hooks') {
@@ -286,58 +284,39 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   function go(cursor: string | null) {
     setReceipt(undefined)
     setSelected(undefined)
-    action.resolve()
     move(cursor)
     if (cursor === after) reload()
-  }
-
-  function update(item: ContextSubscription, method: 'context.sync' | 'context.revoke', restart = false) {
-    void action.run(async () => {
-      setSubject(item)
-      const { subscriptionId } = item
-      try {
-        if (method === 'context.revoke') {
-          await api.userContext.call(method, { subscriptionId })
-          setReceipt(undefined)
-        } else {
-          await api.userContext.call(method, { subscriptionId, ...(restart && { restartWindow: true as const }) })
-        }
-      } finally {
-        // A failed collection can leave a resumable window. Only the Host knows its position.
-        setSelected(undefined)
-        reload()
-      }
-    })
   }
 
   return <>
     {access && !home.archived && !focus && (selection.sources.length ? active && <BatchGrant
       inspect={(subscriptionId, receiving) => onNavigate(receiving ? 'automation-hooks' : 'context-subscriptions',
         JSON.stringify({ target: home.target, subscriptionId }))}
-      key={selection.visit} selection={selection.sources} home={home} writes={writes} previouslyShared={seen} revisionKey={revision} drafts={batches} connectors={discovery.connectors}
+      key={selection.visit} selection={selection.sources} home={home} writes={writes} previouslyShared={selection.seen} revisionKey={revision} drafts={batches} connectors={discovery.connectors}
       subscriptions={page?.subscriptions} inventoryError={error}
       paginated={!!after || !!page?.next} reload={reload} retryConnectors={discovery.reload}
       change={() => onNavigate({ section: 'context-sources', humanSources: selection.sources })} close={clearSelection} /> :
       <GrantAccess connectors={discovery.connectors}
-        key={selection.visit + '/' + mode.visit} home={home} active={active} writes={writes}
+        key={selection.visit} home={home} active={active} writes={writes}
         inventory={{ subscriptions: page?.subscriptions, paginated: !!after || !!page?.next, error, revision, reload }}
         inspect={item => open(item, 'context-access')}
-        savedMode={mode.saved} toggle={() => {
-          // A deliberate switch to manual entry also retires this navigation on the next Home.
-          if (requestedSaved) clearSelection()
-          setMode({ ...mode, initial: undefined, saved: !mode.saved, visit: mode.visit + 1 })
-        }}
-        drafts={drafts} initialSaved={mode.initial}
-        reselected={!!mode.initial && !selection.linked.has(draftKey(home.id, true, mode.initial.source))}
-        onGranted={item => { clear(navigationRequest); go(null); setReceipt(item.subscriptionId) }} />)}
-    <section>
+        drafts={drafts} initialSaved={initialSaved} retire={clearSelection}
+        onGranted={item => { clear(navigationRequest); move(null); setReceipt(item.subscriptionId) }} />)}
+    <section className="grant-inventory">
       <div className="context-line">
         <h3>{access ? 'Read access' : 'Subscribed sources'}</h3>
-        <Button disabled={action.saving} onClick={() => { refresh(n => n + 1); go(after) }}>Refresh</Button>
+        <div className="context-actions">
+          {refreshing && <span role="status">Refreshing…</span>}
+          <Button onClick={() => {
+            setSelected(current => current?.tool === 'approve' ? current : undefined)
+            refresh(n => n + 1)
+            reload()
+          }}>Refresh</Button>
+        </div>
       </div>
       {focus && <div className="context-line"><p>Showing the selected grant.</p>
         <Button onClick={() => { clear(navigationRequest); go(null) }}>Show all</Button></div>}
-      {access && !!page?.subscriptions.length && <details className="grant-explanation"><summary>Change a reading limit</summary><p>Revoke access and grant it again.</p></details>}
+      {access && !!displayPage?.subscriptions.length && <details className="grant-explanation"><summary>Change a reading limit</summary><p>Revoke access and grant it again.</p></details>}
       {receipt && page && !grant && <p role="status">{!page.next || exact.page
         ? 'The original grant is no longer shared.' : exact.error ? 'Current access could not be confirmed.' : 'Checking current access…'}</p>}
       {grant && <div className="context-detail">
@@ -349,77 +328,86 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
             <Button onClick={() => open(grant, 'automation-hooks')}>Set up hooks</Button>}
         </div>
       </div>}
-      {action.error && <p role="alert">{subject?.source.channelId} · {action.error}</p>}
       {discovery.error && <p role="alert">{discovery.error} <Button onClick={discovery.reload}>Retry connectors</Button></p>}
-      {error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading conversations…</p> :
-        !page.subscriptions.length ? <p>{focus ? 'This grant is no longer available.' : after ? 'No more sources.' : 'No sources shared with this Mote yet.'}</p> :
-        <ul>{page.subscriptions.map(item => {
+      {error && <p className="context-notice" role="alert">{displayPage && <strong>Showing the last view · </strong>}{error}</p>}
+      {!displayPage ? !error && <p role="status">Loading conversations…</p> :
+        !displayPage.subscriptions.length ? page && <p>{focus ? 'This grant is no longer available.' : after ? 'No more sources.' : 'No sources shared with this Mote yet.'}</p> :
+        <ul>{displayPage.subscriptions.map(item => {
           const { subscriptionId: id, source, pending, reviewed, issue, more, collectedAt } = item
           const tool = selected?.id === id ? selected.tool : undefined
           const canSend = !home.archived && discovery.connectors?.find(c => c.adapterId === source.adapterId)?.capabilities.includes('send')
-          const syncing = action.saving && subject?.subscriptionId === id
+          const operation = operations.get(id)
+          const syncing = operation?.kind === 'syncing'
+          const revoking = operation?.kind === 'revoking'
           const live = !item.scope?.range
           return <li className="subscription-row" key={id} data-subscription={id}>
             <div className="context-line">
               <div>
                 <ConversationTitle source={source} displayName={title(source)} distinguish={duplicate.has(title(source) || source.channelId)} />
                 <ReadingScope item={item} />
-                {access && <p>{item.receiving === false ? 'Paused' : live ? 'Receiving' : 'Archive reading on'}</p>}
               </div>
-              {access ? <div className="context-actions">
-                <Button onClick={() => open(item, 'context-subscriptions')}>Subscriptions</Button>
-                {canSend && <Button aria-expanded={tool === 'approve'} disabled={action.saving} onClick={() =>
-                  setSelected(tool === 'approve' ? undefined : { id, tool: 'approve' })}>Message approval</Button>}
-                <Button aria-expanded={tool === 'revoke'} disabled={action.saving} onClick={() => setSelected({ id, tool: 'revoke' })}>Revoke…</Button>
-              </div> : <ContextDeliverySwitch subscription={item} change={change(item)}
-                disabled={action.saving || home.archived && item.receiving === false} />}
+              <ContextDeliverySwitch refresh={reload} subscription={item} change={change(item)}
+                disabled={revoking || home.archived && item.receiving === false} />
             </div>
+            {operation?.kind === 'failed' && <p role="alert">{source.channelId} · {operation.error}</p>}
+            {access && <div className="context-actions grant-tools">
+              <Button onClick={() => open(item, 'context-subscriptions')}>Subscriptions</Button>
+              {canSend && <Button aria-expanded={tool === 'approve'} onClick={() =>
+                setSelected(tool === 'approve' ? undefined : { id, tool: 'approve' })}>Message approval</Button>}
+              <Button className="grant-remove" aria-expanded={tool === 'revoke'} disabled={revoking}
+                onClick={() => setSelected({ id, tool: 'revoke' })}>{revoking ? 'Revoking…' : 'Revoke…'}</Button>
+            </div>}
             {!access && <>
               <p><strong className="context-source-state" data-enabled={pending}>{pending ? 'Unread messages' : 'No unread messages'}</strong> · {reviewed ? 'Reviewed through #' + reviewed : 'No messages reviewed yet'}</p>
               {live && <div className="context-line">
                 <p>{collectedAt === null ? 'No confirmed shared sync' : 'Shared source last synced ' + new Date(collectedAt).toLocaleString()}
                   {more && ' · More available'}</p>
                 {!home.archived && !change(item) && item.receiving !== false && <div className="context-actions">
-                  <Button disabled={action.saving} onClick={() => update(item, 'context.sync')}>
+                  <Button disabled={syncing || revoking} onClick={() => void writes.update(item, 'context.sync')}>
                     {syncing ? 'Syncing…' : more ? 'Sync next page' : 'Sync now'}
                   </Button>
-                  {issue && more && <Button disabled={action.saving} onClick={() => update(item, 'context.sync', true)}>Restart this window</Button>}
+                  {issue && more && <Button disabled={syncing || revoking} onClick={() => void writes.update(item, 'context.sync', true)}>Restart this window</Button>}
                 </div>}
               </div>}
               {issue && <p role="alert">{issue}</p>}
-              <div className="context-actions">
+              <div className="context-actions grant-tools">
                 {live && <Button onClick={() => open(item, 'automation-hooks')}>Hooks &amp; activity</Button>}
                 <Button onClick={() => open(item, 'context-access')}>Permissions</Button>
               </div>
             </>}
-            {tool === 'revoke' && <div className="context-line">
+            {tool === 'revoke' && <div className="context-detail grant-confirm">
               <p>Remove <strong>{home.name}</strong>’s access to {title(source) && <><bdi>{title(source)}</bdi> · </>}<code>{source.channelId}</code> on <code>{source.accountId}</code>? This cancels unused disclosures and approvals involving this conversation and disables its event hook.</p>
               <div className="context-actions">
-                <Button disabled={action.saving} onClick={() => setSelected(undefined)}>Cancel</Button>
-                <Button disabled={action.saving} variant="danger" onClick={() => update(item, 'context.revoke')}>Revoke access</Button>
+                <Button disabled={revoking} onClick={() => setSelected(undefined)}>Cancel</Button>
+                <Button disabled={revoking} variant="danger" onClick={() => {
+                  setSelected(undefined)
+                  if (receipt === id) setReceipt(undefined)
+                  void writes.update(item, 'context.revoke')
+                }}>Revoke access</Button>
               </div>
             </div>}
-            {tool === 'approve' && canSend && <MessageApproval destination={item} home={home} page={page}
+            {active && tool === 'approve' && canSend && <MessageApproval destination={item} home={home} page={displayPage} review={revision} stale={!!error}
               after={after} focused={!!focus} remember={remember} />}
           </li>
         })}</ul>}
       <div className="context-actions">
-        {!focus && after && <Button disabled={action.saving} onClick={() => go(null)}>First page</Button>}
-        {page?.next && <Button disabled={action.saving} onClick={() => go(page.next)}>Next page</Button>}
+        {!focus && after && <Button onClick={() => go(null)}>First page</Button>}
+        {page?.next && <Button onClick={() => go(page.next)}>Next page</Button>}
       </div>
+      {active && access && <UnsubmittedMessages home={home} visible={displayPage?.subscriptions} />}
     </section>
   </>
 }
 
 export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }: SettingsPaneProps & { view: View }) {
-  const [drafts] = useState<Drafts>(() => new Map())
+  const [drafts] = useState<Drafts>(() => ({ forms: new Map(), current: new Map() }))
   const [batches] = useState<BatchDrafts>(() => new Map())
-  const [writes] = useState(() => new GrantWrites())
+  const writes = useGrantWrites()
   // Navigation metadata is transient. Keep the selection while visiting another Settings page.
   function fromRequest(request: typeof navigationRequest) {
     const single = request?.humanSource
     const marks = sourceSetupDraftSession(api.ui).get().draft?.selected
-    return { request, single, sources: request?.humanSources ?? [], linked: new Set<string>(), seen: new Map<string, Set<string>>(),
+    return { request, single, sources: request?.humanSources ?? [], linked: new Map<string, string>(), seen: new Map<string, Set<string>>(),
       checked: single && marks?.length === 1 && marks[0] === single ? sourceKey(single.source) : undefined }
   }
   const [selection, setSelection] = useState(() => ({ ...fromRequest(navigationRequest), visit: 0 }))
@@ -438,14 +426,20 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
       if (next === original || (next.length === original.length &&
         next.every((item, index) => sourceKey(item.source) === sourceKey(original[index]!.source)))) return
       original = next
-      if (!next.length) clearUnsubmittedDrafts(batches)
+      if (!next.length) clearUnsubmittedDrafts(batches, selection.seen)
       if (!selection.sources.length && !selection.checked) return
       if (selection.checked) {
-        for (const key of selection.linked) if (!drafts.get(key)?.pending) drafts.delete(key)
+        for (const [home, key] of selection.linked) {
+          const cursor = drafts.current.get(home)
+          if (cursor?.selected === key) drafts.current.set(home, { ...cursor, selected: undefined })
+          // Clearing checkboxes discards unsent limits only. A missing reply
+          // still needs the original request ID and exact submitted inputs.
+          if (!drafts.forms.get(key)?.request) drafts.forms.delete(key)
+        }
       }
       setSelection(previous => ({ ...previous, single: undefined, checked: undefined, sources: [], visit: previous.visit + 1 }))
     })
-  }, [selection.sources, selection.checked, selection.linked, batches, drafts])
+  }, [selection.sources, selection.checked, selection.linked, selection.seen, batches, drafts])
   // Keep only receipt identifiers, even if the original Home or draft is gone.
   const [receipts, setReceipts] = useState<ReceiptRef[]>([])
   function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }

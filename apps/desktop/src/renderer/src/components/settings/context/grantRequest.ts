@@ -5,14 +5,17 @@ import { parseRange } from './ContextRange'
 import { larkDocument } from './HumanConnectorCatalog'
 import type { defaultPolicy } from './grantPolicy'
 
-type Grant = UserContextParamsMap['context.subscribe']
+export type Grant = UserContextParamsMap['context.subscribe']
 
-export function grantRequest(target: Grant['target'], source: Grant['source'], subscriptionId: string,
-  policy: ReturnType<typeof defaultPolicy>, expectedRetention?: HumanSource['retention']): Grant {
+export function grantRequest(target: Grant['target'], source: Grant['source'], policy: ReturnType<typeof defaultPolicy>,
+  expectedRetention: HumanSource['retention'] | undefined, original?: Grant): Grant {
+  // A retry preserves the exact range (including the original UTC endpoints).
+  // Retention is the Host's precondition for creating a new row only.
+  if (original) return expectedRetention ? { ...original, expectedRetention } : original
   const range = policy.history ? parseRange(policy.draft) : undefined
   if (policy.history && !range) throw new Error('Choose valid dates before granting archive access.')
   return {
-    subscriptionId, target, userId: 'local', source, receiving: policy.receiving,
+    subscriptionId: crypto.randomUUID(), target, userId: 'local', source, receiving: policy.receiving,
     ...(expectedRetention && { expectedRetention }),
     scope: { read: source.adapterId === larkDocument.id ? 'metadata' : policy.read, ...(range && { range }) }
   }

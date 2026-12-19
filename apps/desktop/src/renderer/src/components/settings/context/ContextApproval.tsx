@@ -1,7 +1,11 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Textarea, TextInput } from '@agentmux/client-ui/input'
 import type { ContextActionReceipt, ContextSource, ContextSubscription, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { presentError } from '@agentmux/client-ui/error-presentation'
+import { sourceKey } from '../../../lib/context-source'
+import { destinationKey, draftKey, useApprovalSessions, useApprovals, type ApprovalDraft } from './ApprovalSession'
 import { api } from '../../../lib/api'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { humanConnectorName } from './HumanConnectorCatalog'
@@ -29,8 +33,8 @@ function address(source: ContextSource) {
 
 function Receipt({ request, result, error }: { request: Approval; result: ContextActionReceipt | undefined; error?: string }) {
   return <div className="context-receipt">
-    {error ? <p role="alert">{error}</p> :
-      <h3 role="status">{result ? statuses[result.status] : 'Confirmation pending · check the original receipt'}</h3>}
+    {error && <p role="alert">{error}</p>}
+    {(!error || result) && <h3 role="status">{result ? statuses[result.status] : 'Confirmation pending · check the original receipt'}</h3>}
     <p>To <code>{address(request.source)}</code></p>
     {request.origin && <p>From subscription <code>{request.origin.subscriptionId}</code> · #{request.origin.sequence}</p>}
     <p className="context-exact-message" dir="auto">{request.text}</p>
@@ -81,6 +85,11 @@ export function ReceiptLookup({ receipts }: { receipts: ReceiptRef[] }) {
 
 function Originals({ subscriptionId, onChoose }: { subscriptionId: string; onChoose(item: Original): void }) {
   const [after, move] = useState(0)
+  const active = useRef(false)
+  useLayoutEffect(() => {
+    active.current = true
+    return () => { active.current = false }
+  }, [])
   const { page, error, reload } = useContextRead(true, 'context.events', { subscriptionId, after })
   const action = useSettingsSave()
   if (error) return <p role="alert">{error} <Button onClick={reload}>Try again</Button></p>
@@ -94,7 +103,7 @@ function Originals({ subscriptionId, onChoose }: { subscriptionId: string; onCho
             {!event.deleted && !event.retained && <Button data-original={event.sequence} onClick={() => void action.run(async () => {
               const item = await api.userContext.call('context.read', { subscriptionId, sequence: event.sequence })
               if (item.event.deleted || item.event.retained) throw new Error('The original message is no longer available.')
-              onChoose(item)
+              if (active.current) onChoose(item)
             })}>Use original</Button>}
           </div>
           <MessageBody event={event} truncated={event.truncated} />
@@ -109,86 +118,168 @@ function Originals({ subscriptionId, onChoose }: { subscriptionId: string; onCho
 
 type DraftProps = { destination: ContextSubscription; home: Home; remember(ref: ReceiptRef): void }
 
-/** Freeze the exact request on first use. A missing reply must not create a second approval. */
-function Draft({ destination, home, remember, source }: DraftProps & { source: ContextSubscription | undefined }) {
+type Session = ReturnType<typeof useApprovals>
+
+function Discard({ draft, remove }: { draft: ApprovalDraft; remove(): void }) {
+  const [pending, confirm] = useState<ApprovalDraft>()
+  return pending === draft ? <>
+    <p>Remove this draft from this window?{draft.request && ' Permissions stay unchanged. You can still look up the receipt.'}</p>
+    <Button onClick={() => confirm(undefined)}>Keep draft</Button>
+    <Button variant="danger" onClick={remove}>Discard local draft</Button>
+  </> : <Button onClick={() => confirm(draft)}>Discard draft…</Button>
+}
+
+// If the destination leaves the list, the writer can still recover their own
+// text. Never offer approval or transfer the draft to a replacement grant.
+export function UnsubmittedMessages({ home, visible }: { home: Home; visible: ContextSubscription[] | undefined }) {
+  const sessions = useApprovalSessions()
+  const [, refresh] = useState(0)
+  if (!sessions.size) return null
+  const listed = new Set(visible?.map(destinationKey))
+  const messages = [...sessions].flatMap(([id, session]) => {
+    const { destination } = session
+    if (!sameMotePreferencesTarget(destination.target, home.target) || !home.archived && listed.has(id)) return []
+    return [...session.drafts].flatMap(([key, draft]) => draft.request ? [] : [
+      <details className="context-lookup" key={JSON.stringify([id, key])}>
+        <summary>Draft to {address(destination.source)}{draft.origin && ' · Original #' + draft.origin.sequence}</summary>
+        <p>Subscription <code>{destination.subscriptionId}</code></p>
+        {draft.origin && <p>From subscription <code>{draft.origin.subscriptionId}</code> · #{draft.origin.sequence}</p>}
+        <p className="context-exact-message" dir="auto">{draft.text}</p>
+        <div className="context-actions">
+          <Discard draft={draft} remove={() => { session.discard(draft); refresh(n => n + 1) }} />
+        </div>
+      </details>
+    ])
+  })
+  return messages.length ? <section aria-label="Unsubmitted messages">
+    <h3>Unsubmitted messages</h3>
+    <p>These destinations are outside the current list. Copy your text here before closing Settings.</p>
+    {messages}
+  </section> : null
+}
+
+/** A request stays frozen across dismissal, a lost reply and both explicit approvals. */
+function Draft({ destination, home, remember, session, source }: DraftProps & {
+  session: Session; source: ContextSubscription | undefined
+}) {
   const [browse, setBrowse] = useState(false)
   const [original, setOriginal] = useState<Original>()
-  const [text, setText] = useState('')
-  const [request, setRequest] = useState<Approval>()
-  const [result, setResult] = useState<ContextActionReceipt>()
-  const action = useSettingsSave()
+  const draft: ApprovalDraft = session.current ?? { text: '' }
+  const { text, request, result, origin, saving } = draft
   const { subscriptionId } = destination
+  const disclose = !!origin && !result
+  const unavailable = session.source && (!source || source.receiving === false)
 
-  function authorize() {
-    void action.run(async () => {
-      const input = request ?? {
-        subscriptionId, operationId: crypto.randomUUID(), source: destination.source, text,
-        ...(original && { origin: { subscriptionId: original.subscriptionId, sequence: original.sequence } })
-      }
-      if (!request) {
-        setRequest(input)
-        remember({ subscriptionId, operationId: input.operationId })
-      }
-      try {
-        setResult(input.origin && result?.status !== 'disclosed'
-          ? await api.userContext.call('context.disclose', { ...input, origin: input.origin })
-          : await api.userContext.call('context.approve', input))
-      } catch (cause) {
-        if (input.origin && cause instanceof Error && 'code' in cause && cause.code === 'CONTROL_PERMISSION_DENIED')
-          throw new Error('Permission denied. Check both grants. If the original conversation is paused, resume it in Subscriptions and retry this request.', { cause })
-        throw cause
-      }
-    })
+  useLayoutEffect(() => {
+    if (unavailable || original?.sequence !== origin?.sequence) setOriginal(undefined)
+  }, [unavailable, origin, original])
+
+  function choose(item: Original) {
+    const { subscriptionId, sequence, source } = item
+    setOriginal(item)
+    const reference = { subscriptionId, sequence, source }
+    session.choose(subscriptionId, session.drafts.get(draftKey(reference)) ?? { origin: reference, text: '' })
   }
 
-  const disclose = source && !result
-  return <fieldset disabled={action.saving}>
-    {source && <div>
-      <p>From <code>{address(source.source)}</code></p>
-      {original ? <>
-        <p>Original #{original.sequence} · <code>{original.event.id}</code></p>
-        <MessageBody event={original.event} />
-        {!request && <Button onClick={() => { setOriginal(undefined); setText('') }}>Choose another message</Button>}
-      </> : browse ? <Originals subscriptionId={source.subscriptionId} onChoose={setOriginal} />
-        : <Button onClick={() => setBrowse(true)}>Browse messages</Button>}
+  async function submit(inspect: boolean) {
+    if (draft.saving || !inspect && unavailable) return
+    const input = request ?? {
+      subscriptionId, operationId: crypto.randomUUID(), source: destination.source, text,
+      ...(origin && { origin: { subscriptionId: origin.subscriptionId, sequence: origin.sequence } })
+    }
+    if (!request) {
+      draft.request = input
+      remember({ subscriptionId, operationId: input.operationId })
+    }
+    draft.saving = true
+    delete draft.error
+    session.refresh()
+    try {
+      const receipt = inspect
+        ? await api.userContext.call('context.inspect', { subscriptionId, operationId: input.operationId })
+        : disclose && input.origin
+          ? await api.userContext.call('context.disclose', { ...input, origin: input.origin })
+          : await api.userContext.call('context.approve', input)
+      if (receipt.text !== input.text || sourceKey(receipt.source) !== sourceKey(input.source) ||
+          receipt.origin?.subscriptionId !== input.origin?.subscriptionId || receipt.origin?.sequence !== input.origin?.sequence)
+        throw new Error('The receipt does not match this message. Check the original operation.')
+      draft.result = receipt
+    } catch (cause) {
+      draft.error = !inspect && input.origin && cause instanceof Error && 'code' in cause && cause.code === 'CONTROL_PERMISSION_DENIED'
+        ? 'Permission denied. Check both grants and the original message. If the original conversation is paused, resume it in Subscriptions and retry this request.'
+        : presentError(cause)
+    } finally {
+      draft.saving = false
+      session.refresh()
+    }
+  }
+
+  return <fieldset disabled={saving}>
+    {session.source && <div>
+      {source && <p>From <code>{address(source.source)}</code></p>}
+      {unavailable && <p role="status">{source ? 'Receiving paused. Resume this source in Subscriptions.'
+        : 'Original access unconfirmed. Refresh access or choose another source.'}</p>}
+      {origin ? <>
+        <p>Original #{origin.sequence} · <code>{origin.subscriptionId}</code></p>
+        {!unavailable && original?.sequence === origin.sequence && <MessageBody event={original.event} />}
+        {!request && source && <Button onClick={() => { setOriginal(undefined); setBrowse(true); session.choose(session.source) }}>
+          Choose another message
+        </Button>}
+      </> : source && !unavailable && (browse ? <Originals subscriptionId={source.subscriptionId} onChoose={choose} />
+        : <Button onClick={() => setBrowse(true)}>Browse messages</Button>)}
     </div>}
-    {(!source || original) && <>
-      {request ? <Receipt request={request} result={result} error={action.error} /> : <>
+    {(!session.source || origin) && <>
+      {request ? <Receipt request={request} result={result} error={draft.error ?? ''} /> : <>
         <p>To <code>{address(destination.source)}</code></p>
         <label>Exact message
-          <Textarea aria-label="Exact message" value={text} rows={3} maxLength={4096} onChange={event => setText(event.target.value)} />
+          <Textarea aria-label="Exact message" value={text} rows={3} maxLength={4096} onChange={event => session.edit({ ...draft, text: event.target.value })} />
         </label>
       </>}
       {(!result || result.status === 'disclosed') && <div className="context-line">
         <p>{disclose ? 'Allow this exact text to be shared with the destination. Approve sending separately.'
           : <>Allow <strong>{home.name}</strong> to send this exact message once as you. Approval alone does not send it.</>}</p>
-        <Button variant="primary" disabled={source?.receiving === false || !text.trim() || text.includes('\0')} onClick={authorize}>
+        <Button variant="primary" disabled={!!unavailable || !text.trim() || text.includes('\0')} onClick={() => void submit(false)}>
           {disclose ? 'Allow disclosure' : 'Approve this message'}
         </Button>
       </div>}
-      {request && <div><Button onClick={() => void action.run(async () => {
-        setResult(await api.userContext.call('context.inspect', { subscriptionId, operationId: request.operationId }))
-      })}>Check receipt</Button></div>}
+      <div className="context-actions">
+        {request && <Button onClick={() => void submit(true)}>Check receipt</Button>}
+        {text && <Discard draft={draft} remove={() => session.discard(draft)} />}
+      </div>
     </>}
   </fieldset>
 }
 
-export function MessageApproval({ destination, home, page, after, focused, remember }: DraftProps & { page: Grants; after: string | null; focused: boolean }) {
-  const [origin, select] = useState('')
+type MessageProps = DraftProps & { page: Grants; after: string | null; focused: boolean; stale: boolean; review: number }
+
+export function MessageApproval(props: MessageProps) {
+  return <MessageEditor key={destinationKey(props.destination)} {...props} />
+}
+
+function MessageEditor({ destination, home, page, after, focused, stale, review, remember }: MessageProps) {
+  const session = useApprovals(destination)
+  const { source: origin, current } = session
   const [cursor, move] = useState(focused ? null : after)
-  const other = useDeliveryPage(focused || cursor !== after, 'context.ls', { target: home.target, ...(cursor && { after: cursor }) })
-  const grants = !focused && cursor === after ? page : other.page
+  const other = useDeliveryPage(focused || cursor !== after, 'context.ls', { target: home.target, ...(cursor && { after: cursor }) }, review)
+  const grants = focused || cursor !== after ? other.page : stale ? undefined : page
   const options = grants?.subscriptions.filter(item =>
     item.active && item.subscriptionId !== destination.subscriptionId && (!item.scope || item.scope.read === 'full'))
-  function go(next: string | null) {
-    select('')
-    move(next)
-  }
+  const listed = options?.find(item => item.subscriptionId === origin)
+  const needsCheck = !!origin && (stale || !listed)
+  const exact = useDeliveryPage(needsCheck, 'context.ls', { target: home.target, subscriptionId: origin }, review)
+  const candidate = needsCheck ? exact.page?.subscriptions.find(item => item.subscriptionId === origin &&
+    item.active && (!item.scope || item.scope.read === 'full')) : listed
+  const source = current?.origin && candidate && sourceKey(current.origin.source) !== sourceKey(candidate.source) ? undefined : candidate
+  const saved = [...session.drafts.values()].filter(draft => draft !== current && draft.origin)
   return <div className="context-detail context-approval">
     <h3>One message for {home.name}</h3>
+    {saved.map(draft => <Button key={JSON.stringify(draft.origin)} onClick={() => session.choose(draft.origin!.subscriptionId, draft)}>
+      Continue draft · {address(draft.origin!.source)} · #{draft.origin!.sequence}
+    </Button>)}
     <label>Message source
-      <NativeSelect aria-label="Message source" value={origin} onChange={e => select(e.target.value)}>
+      <NativeSelect aria-label="Message source" value={origin} onChange={e => session.choose(e.target.value)}>
         <option value="">New message · no shared content</option>
+        {origin && !listed && <option disabled value={origin}>{source ? address(source.source) : origin}</option>}
         {options?.map(item => <option key={item.subscriptionId} value={item.subscriptionId} disabled={item.receiving === false}>
           {address(item.source)}{item.receiving === false && ' · Paused'}
         </option>)}
@@ -197,11 +288,12 @@ export function MessageApproval({ destination, home, page, after, focused, remem
     <p>Only other conversations with full reading access can supply an original.
       {options?.some(item => item.receiving === false) && ' Resume paused conversations in Subscriptions.'}</p>
     {other.error && <p role="alert">{other.error} <Button onClick={other.reload}>Try again</Button></p>}
+    {exact.error && <p role="alert">{exact.error}</p>}
+    {needsCheck && <Button onClick={exact.reload}>Check original access</Button>}
     <div className="context-actions">
-      {cursor && <Button onClick={() => go(null)}>First sources</Button>}
-      {grants?.next && <Button onClick={() => go(grants.next)}>More sources</Button>}
+      {cursor && <Button onClick={() => move(null)}>First sources</Button>}
+      {grants?.next && <Button onClick={() => move(grants.next)}>More sources</Button>}
     </div>
-    <Draft key={origin} destination={destination} home={home} remember={remember}
-      source={options?.find(item => item.subscriptionId === origin)} />
+    <Draft key={origin} destination={destination} home={home} remember={remember} session={session} source={source} />
   </div>
 }
