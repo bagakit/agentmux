@@ -42,15 +42,26 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
   }, [target, disabled])
   const [images, setImages] = useState<{ target: typeof target; pending: number } | null>(null)
   const isCurrent = () => latest.current === target && !target.disabled && feedback.isCurrent()
-  function beginImageInsertion() {
+  function beginImageInsertion(onlyImages?: readonly ComposerImagePreparation[]) {
     const editor = insertion.current
+    const pending = editor?.pendingReplacement?.()
+    // Cancelling every image releases this gesture even if the overlapping upload is stalled.
+    const replacement = pending && onlyImages ? Promise.race([
+      pending,
+      Promise.all(onlyImages.map(({ cancel }) => new Promise<void>(resolve => {
+        cancel.signal.addEventListener('abort', () => resolve(), { once: true })
+      })))
+    ]) : pending
     const prior = target.imageInsertions
     let release!: () => void
     target.imageInsertions = new Promise<void>(resolve => { release = resolve })
     setImages(current => ({ target, pending: current?.target === target ? current.pending + 1 : 1 }))
     return {
+      settled: target.imageInsertions,
       async ready() {
         await prior
+        if (replacement) await replacement
+        if (onlyImages?.every(image => image.cancel.signal.aborted)) return
         const composition = editor?.compositionEnd?.()
         if (composition) await composition
       },
@@ -75,14 +86,17 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
   function requireLocal() {
     if (hostId !== 'local') throw new Error('This resource has not been transferred to the selected machine. Your draft is kept; use Files to reference a resource in that project.')
   }
-  async function insertResolved(resolve: () => string | null | Promise<string | null>, insert?: ComposerInsert, images?: ComposerImagePreparation[]) {
+  async function insertResolved(
+    resolve: () => string | null | Promise<string | null>, preparation?: ReturnType<typeof beginImageInsertion>,
+    insert?: ComposerInsert, images?: ComposerImagePreparation[]
+  ) {
     if (!isCurrent()) return
     const editor = insertion.current
     if (!editor) throw new Error('The original message editor is unavailable. Your draft is kept.')
     await (insert ?? editor.insert)(async () => {
       const value = await resolve()
       return isCurrent() && insertion.current === editor ? value : null
-    }, { separate: 'attachment', ...(images ? { images } : {}) })
+    }, { separate: 'attachment', ...(images ? { images } : {}), ...(preparation ? { imageSettlement: preparation.settled } : {}) })
   }
   async function selectedImage(savedPath: string, bytes: Uint8Array, mimeType: string): Promise<string> {
     if (retainImage) {
@@ -154,7 +168,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
       })
       return image
     })
-    const preparation = images.length ? beginImageInsertion() : undefined
+    const preparation = images.length ? beginImageInsertion(images.length === files.length ? images : undefined) : undefined
     try {
       await insertResolved(async () => {
         // A pair of readers can make independent progress without allocating the entire batch at once.
@@ -173,7 +187,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
           const reference = references[index]!
           return value && (!('cancel' in reference) || !reference.cancel.signal.aborted)
         }).join(' ')
-      }, insert, images)
+      }, preparation, insert, images)
       if (failures.length > 1 && isCurrent()) {
         const last = failures[failures.length - 1]!
         feedback.report(Object.assign(new Error(last.message, { cause: last }), { detail: failures.map(error => error.message).join('\n') }))
@@ -234,7 +248,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
         await preparation.ready()
         assertTarget()
         return text
-      })
+      }, preparation)
     } catch (cause) {
       if (savedPath) throw new Error(`Screenshot insertion into the original draft was not confirmed. The image is saved at ${savedPath}. ${presentError(cause)} Check the original draft and reference this image there if needed.`, { cause })
       throw cause

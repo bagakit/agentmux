@@ -10,13 +10,18 @@ import type { ComposerSuggestion } from './composer-completion.js'
 import { pendingInsertion } from './composer-pending-insertion.js'
 import { createImagePreviews, type ComposerImagePreparation } from './composer-image-preparation.js'
 
-type ComposerInsertOptions = { separate?: boolean | 'attachment'; append?: boolean; focus?: boolean; images?: readonly ComposerImagePreparation[] }
+type ComposerInsertOptions = {
+  separate?: boolean | 'attachment'; append?: boolean; focus?: boolean
+  images?: readonly ComposerImagePreparation[]; imageSettlement?: Promise<void>
+}
 export type ComposerInsert = (
   resolve: () => string | null | Promise<string | null>,
   options?: ComposerInsertOptions
 ) => Promise<void>
 export type ComposerInsertionHandle = {
   atFirstVisualLine?(): boolean
+  /** Capture overlapping edits at the gesture's current selection before starting the upload. */
+  pendingReplacement?(): Promise<void> | undefined
   /** A previous paste can finish saving while the user is composing new text. */
   compositionEnd?(): Promise<void> | undefined
   insert: ComposerInsert
@@ -30,12 +35,13 @@ export type ComposerPasteImage = ((file: File, insert: ComposerInsert) => void) 
 
 type EditTarget = 'draft' | 'preview'
 type PeerEdit = (transaction: Transaction, appended: readonly Transaction[], target: EditTarget) => void
-const editors = new Map<string, Map<Editor, PeerEdit>>()
+type Peer = { receive: PeerEdit; preview: () => boolean }
+const editors = new Map<string, Map<Editor, Peer>>()
 
-export function observeComposerEdits(scope: string, editor: Editor, receive: PeerEdit) {
-  const peers = editors.get(scope) ?? new Map<Editor, PeerEdit>()
+export function observeComposerEdits(scope: string, editor: Editor, receive: PeerEdit, preview: () => boolean) {
+  const peers = editors.get(scope) ?? new Map<Editor, Peer>()
   editors.set(scope, peers)
-  peers.set(editor, receive)
+  peers.set(editor, { receive, preview })
   return () => {
     peers.delete(editor)
     if (!peers.size) editors.delete(scope)
@@ -48,7 +54,27 @@ export function publishComposerEdit(
 ) {
   const peers = scope && editors.get(scope)
   if (!peers || peers.size < 2 || !peers.has(editor)) return
-  for (const [peer, receive] of peers) if (peer !== editor) receive(transaction, appended, target)
+  for (const [peer, { receive }] of peers) if (peer !== editor) receive(transaction, appended, target)
+}
+
+function sameDocument(state: EditorState, doc: EditorState['doc']) {
+  return state.doc.eq(state.schema.nodeFromJSON(doc.toJSON()))
+}
+
+// Reserve the order before starting IO. Two insertions can settle independently unless
+// one would replace text needed to locate the other.
+export function pendingComposerReplacement(editor: Editor, scope?: string): Promise<void> | undefined {
+  const peers = scope && editors.get(scope)
+  if (!peers || peers.size < 2) return
+  const preview = peers.get(editor)?.preview()
+  if (preview === undefined) return
+  const prior: Promise<void>[] = []
+  for (const [peer, view] of peers) {
+    if (peer === editor || peer.isDestroyed || view.preview() !== preview) continue
+    const replacements = pendingInsertion.overlapping(peer.state, editor.state.selection)
+    if (replacements.length && sameDocument(peer.state, editor.state.doc)) prior.push(...replacements)
+  }
+  return prior.length ? Promise.all(prior).then(() => {}) : undefined
 }
 
 export function composerCompositionEnd(editor: Editor, scope?: string): Promise<void> | undefined {
@@ -74,7 +100,7 @@ export function composerCompositionEnd(editor: Editor, scope?: string): Promise<
 export function mapComposerEdit(state: EditorState, transaction: Transaction, appended: readonly Transaction[]) {
   const edit = state.tr.setMeta('addToHistory', false).setMeta('preventUpdate', true)
   if (pendingInsertion.isReset(transaction)) return pendingInsertion.reset(edit)
-  if (!state.doc.eq(state.schema.nodeFromJSON(transaction.before.toJSON()))) return
+  if (!sameDocument(state, transaction.before)) return
   for (const source of [transaction, ...appended]) {
     for (const step of source.steps) edit.step(Step.fromJSON(state.schema, step.toJSON()))
   }
@@ -178,7 +204,7 @@ export async function insertComposerContent(
   const document = editor.view.dom.ownerDocument
   const focusOwner = document.activeElement
   const previews = createImagePreviews(editor, options.images ?? [])
-  editor.view.dispatch(pendingInsertion.start(editor.state, previews))
+  editor.view.dispatch(pendingInsertion.start(editor.state, previews, options.imageSettlement))
   try {
     const value = await resolve()
     if (!value) return

@@ -3,7 +3,7 @@ import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/p
 import { DecorationSet } from '@tiptap/pm/view'
 import type { createImagePreviews } from './composer-image-preparation.js'
 
-type Pending = { from: number; to: number; order: number; previews: ReturnType<typeof createImagePreviews> }
+type Pending = { from: number; to: number; order: number; settled: Promise<void> | undefined; previews: ReturnType<typeof createImagePreviews> }
 type Change = { add: Pending } | { remove: Pending['previews']; order?: number | undefined } | { order: number } | { reset: true }
 const key = new PluginKey<readonly Pending[]>('composerPendingInsertions')
 let gestureOrder = 0
@@ -17,7 +17,7 @@ function mapPending(pending: Pending, tr: Transaction, settling: boolean): Pendi
     let committedEnd: number | undefined
     step.forEach((start, end, _newStart, newEnd) => {
       if (start < to && (end > from || start === from)) touched = true
-      if (settling && start === from) committedEnd = newEnd
+      if (settling && start <= from && from <= end) committedEnd = newEnd
     })
     const anchor = committedEnd ?? step.map(from, -1)
     to = from === to || touched ? anchor : step.map(to, -1)
@@ -56,9 +56,17 @@ export const composerPendingInsertion = Extension.create({
 })
 
 export const pendingInsertion = {
-  start(state: EditorState, previews: Pending['previews']) {
+  overlapping(state: EditorState, { from, to }: EditorState['selection']) {
+    const prior: Promise<void>[] = []
+    for (const item of key.getState(state) ?? []) {
+      if (!item.settled) continue
+      if ((item.from <= from && from < item.to) || (from <= item.from && item.from < to)) prior.push(item.settled)
+    }
+    return prior
+  },
+  start(state: EditorState, previews: Pending['previews'], settled?: Promise<void>) {
     const { from, to } = state.selection
-    return state.tr.setMeta(key, { add: { from, to, previews, order: ++gestureOrder } } satisfies Change)
+    return state.tr.setMeta(key, { add: { from, to, previews, settled, order: ++gestureOrder } } satisfies Change)
   },
   find(state: EditorState, previews: Pending['previews']) {
     return key.getState(state)?.find(item => item.previews === previews)

@@ -1,7 +1,7 @@
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { composerPendingInsertion, pendingInsertion } from '../lib/composer-pending-insertion.js'
-import { appendComposerSuffix, composerCompositionEnd, insertComposerContent, insertComposerLineBreak, mapComposerEdit, observeComposerEdits,
+import { appendComposerSuffix, composerCompositionEnd, insertComposerContent, insertComposerLineBreak, mapComposerEdit, observeComposerEdits, pendingComposerReplacement,
   pasteComposerText, publishComposerEdit, replaceComposerDraft, replaceComposerChoice,
   type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
 import { useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
@@ -334,7 +334,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
         origin.state = origin.state.apply(edit)
         origin.draft = projectComposerDocument(origin.state.doc).text
       } else editor.view.dispatch(edit)
-    })
+    }, () => !!historyOrigin.current)
   }, [editor, insertionScope])
   useLayoutEffect(() => () => {
     const interrupted = composition.current
@@ -385,6 +385,9 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     })
   }, [editor, props.disabled, platform])
   useImperativeHandle(props.insertionRef, () => ({
+    pendingReplacement() {
+      if (editor) return pendingComposerReplacement(editor, latest.current.onPasteImage?.insertionScope)
+    },
     compositionEnd() {
       if (editor) return composerCompositionEnd(editor, latest.current.onPasteImage?.insertionScope)
     },
