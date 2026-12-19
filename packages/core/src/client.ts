@@ -132,6 +132,7 @@ import {
   splitLaunchPromptByDelivery,
   type AgentProvider,
   type AgentManagedHookPlanContext,
+  type AgentProviderHookActivation,
   type AgentProviderHookNormalizationContext,
   type AgentProviderPromptExecutionContext
 } from './agent-provider.js'
@@ -1601,6 +1602,7 @@ export class AgentMuxClient {
   private reopensDisposed = false
   private readonly agentInputLanes = new Map<string, AgentInputLane>()
   private readonly rawInputAdmissions = new Map<string, Promise<void>>()
+  private readonly launchHookReads = new Map<string, { signal: AbortSignal; result: Promise<AgentProviderHookActivation> }>()
   private readonly providerReads = new Set<AbortController>()
   private interactiveProviderRead: AbortController | undefined
   private readonly providerReadWaiters = new Map<AbortController, { priority: ProviderReadPriority; admit(): void }>()
@@ -3135,27 +3137,47 @@ export class AgentMuxClient {
       }
       if (this.providerReadsDisposed) return { ...disk, workspacePath, status: 'error', code: 'AGENT_HOOK_READ_CANCELLED',
         action: 'The inspection client was disposed. Inspect with an active client.' }
-      if (!this.providerReadAvailable()) return { ...disk, workspacePath, status: 'error', code: 'AGENT_HOOK_READ_BUSY',
-        action: 'Native reading is busy. Retry after a current read finishes.' }
-      const lifetime = this.providerReadLifetime('hooks')
-      const { controller } = lifetime
-      let activation
+      let activation: AgentProviderHookActivation
+      let signal: AbortSignal | undefined
       try {
         const launch = launchCarried ? provider.buildLaunch({ workspacePath, prompt: '',
           args: options.args ?? [], env: Object.fromEntries(Object.entries(planEnv ?? {}).filter((entry): entry is [string, string] => entry[1] !== undefined)), commandOverride: resolveAgentExecutable(options.command, provider.executable) }) : null
-        activation = await lifetime.read(provider.inspectHookActivation({
+        const context = {
           plan: plan ?? { providerId, mutations: [] }, workspacePath,
           command: launch?.command ?? resolveAgentExecutable(options.command, provider.executable), args: launch?.args ?? options.args ?? [],
-          env: launch ? { ...launch.env, ...options.env } : options.env ?? {}, signal: controller.signal
-        }))
-        controller.signal.throwIfAborted()
+          env: launch ? { ...launch.env, ...options.env } : options.env ?? {}
+        }
+        // Coalesce one synchronous batch of identical launch checks before charging another
+        // reader slot. Inherited values and explicit unsets qualify the launch independently.
+        const key = launch && createHash('sha256').update(JSON.stringify([providerId, workspacePath, context.command,
+          context.args, context.plan, Object.keys(context.env).sort().map(name => [name, context.env[name]]), process.env])).digest('hex')
+        const shared = key && this.launchHookReads.get(key)
+        if (shared && !shared.signal.aborted) {
+          signal = shared.signal
+          activation = await shared.result
+        } else {
+          if (!this.providerReadAvailable()) return { ...disk, workspacePath, status: 'error', code: 'AGENT_HOOK_READ_BUSY',
+            action: 'Native reading is busy. Retry after a current read finishes.' }
+          const lifetime = this.providerReadLifetime('hooks')
+          signal = lifetime.controller.signal
+          try {
+            const result = lifetime.read(provider.inspectHookActivation({ ...context, signal }))
+            if (key) {
+              const batch = { signal, result }
+              this.launchHookReads.set(key, batch)
+              // A helper can wait for exit after reading old settings. A later check must
+              // start fresh even when that process still occupies its physical slot.
+              queueMicrotask(() => { if (this.launchHookReads.get(key) === batch) this.launchHookReads.delete(key) })
+            }
+            activation = await result
+          } finally { lifetime.close() }
+        }
+        signal.throwIfAborted()
       } catch {
         return { ...disk, workspacePath, checkedAt: Date.now(), status: 'error',
-          code: controller.signal.aborted ? controller.signal.reason?.code === 'AGENT_HOOK_READ_TIMEOUT'
+          code: signal?.aborted ? signal.reason?.code === 'AGENT_HOOK_READ_TIMEOUT'
             ? 'AGENT_HOOK_READ_TIMEOUT' : 'AGENT_HOOK_READ_CANCELLED' : 'HOOK_ACTIVATION_CHECK_FAILED',
           action: 'The scoped native Hook check did not complete. Check the Provider configuration and native reader, then inspect again.' }
-      } finally {
-        lifetime.close()
       }
       return { ...disk, workspacePath, checkedAt: Date.now(), status: activation.active ? 'installed' : 'partial',
         code: activation.code, action: activation.action }
