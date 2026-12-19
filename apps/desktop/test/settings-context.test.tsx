@@ -3733,6 +3733,50 @@ it('keeps the lookup bound to a remounted editor and validates the entire frozen
   expect(lookup.textContent).not.toContain('Disclosure allowed')
 })
 
+it('keeps rejected text recoverable when revocation leaves no receipt to look up', async () => {
+  await withApprovalDraft(async ({ form, requests, pause, revoke }) => {
+    await pause()
+    await click('Allow disclosure', form())
+    expect(form().textContent).toContain('Permission denied')
+    const request = requests('context.disclose')[0] as UserContextParamsMap['context.disclose']
+    await revoke('destination')
+    await click('Refresh', accessPanel())
+    await dom.click('[aria-label="Unsubmitted messages"] summary')
+    const draft = accessPanel().querySelector('[aria-label="Unsubmitted messages"]')!
+    expect(draft.querySelector('.context-exact-message')?.textContent).toBe(exact)
+    expect(draft.textContent).toContain(request.operationId)
+    expect(draft.textContent).not.toContain(original.text)
+    expect(draft.textContent).not.toMatch(/Approve this message|Allow disclosure/)
+    await dom.click('.context-settings > section > .context-lookup summary')
+    await click('Look up receipt', accessPanel())
+    expect(requests('context.inspect')).toEqual([{ subscriptionId: 'destination', operationId: request.operationId }])
+    expect(draft.querySelector('.context-exact-message')?.textContent).toBe(exact)
+    expect(requests('context.disclose')).toEqual([request])
+    expect(requests('context.approve')).toEqual([])
+  })
+})
+
+it('recovers the local message when the destination is listed but its connector cannot be confirmed', async () => {
+  await render(<Access {...props} />)
+  await click('Message approval')
+  await enterDraft()
+  await render(<Access {...props} active={false} />)
+  const pending = deferred<UserContextResultMap['context.connectors']>()
+  pendingCatalog = pending.promise
+  await render(<Access {...props} />)
+  await act(async () => pending.reject(new Error('Connector unavailable')))
+  expect(dom.container.querySelector('[data-subscription="first"]')).not.toBeNull()
+  expect(dom.container.textContent).toContain('Connector unavailable')
+  await dom.click('[aria-label="Unsubmitted messages"] summary')
+  expect(dom.container.querySelector('[aria-label="Unsubmitted messages"] .context-exact-message')?.textContent).toBe(exact)
+  expect(dom.container.textContent).not.toContain('Approve this message')
+  pendingCatalog = undefined
+  await click('Retry connectors')
+  expect(dom.container.querySelector('[aria-label="Unsubmitted messages"]')).toBeNull()
+  expect(dom.container.querySelector('textarea')?.value).toBe(exact)
+  expect(calls.filter(([name]) => name === 'context.approve')).toEqual([])
+})
+
 it('ignores review and unrelated collection while reading an explicit approval page and editing its original', async () => {
   fixtures = twoConversations
   const watch = vi.spyOn(api.userContext, 'onChange')
@@ -3839,6 +3883,35 @@ it.each(['before', 'after'])('preserves an approval error when disclosure is rec
     expect(form().textContent).not.toContain('Approval offline')
     expect(form().textContent).toContain('Approved for one send')
     expect(requests('context.approve')).toEqual([request, request])
+  })
+})
+
+it('recovers a confirmed disclosure while approval is unconfirmed and the editor is offline', async () => {
+  await withApprovalDraft(async ({ form, requests, revoke }) => {
+    await click('Allow disclosure', form())
+    const request = requests('context.disclose')[0] as UserContextParamsMap['context.disclose']
+    const approval = deferred<UserContextResultMap['context.approve']>()
+    const bridge = vi.mocked(api.userContext.call)
+    bridge.mockReturnValueOnce(approval.promise)
+    await click('Approve this message', form())
+    await act(async () => approval.reject(new Error('Approval offline')))
+    await revoke('destination')
+    await click('Refresh', accessPanel())
+    await dom.click('[aria-label="Unsubmitted messages"] summary')
+    const draft = accessPanel().querySelector('[aria-label="Unsubmitted messages"]')!
+    expect(draft.querySelector('.context-exact-message')?.textContent).toBe(exact)
+    expect(draft.textContent).toContain('Disclosure confirmed · Approval unconfirmed')
+    expect(draft.textContent).toContain(request.operationId)
+    expect(draft.textContent).not.toContain(original.text)
+    expect(draft.textContent).not.toMatch(/Approve this message|Allow disclosure/)
+    await dom.click('.context-settings > section > .context-lookup summary')
+    bridge.mockRejectedValueOnce(new Error('Receipt unavailable'))
+    await click('Look up receipt', accessPanel())
+    expect(draft.querySelector('.context-exact-message')?.textContent).toBe(exact)
+    await click('Look up receipt', accessPanel())
+    expect(accessPanel().textContent).toContain('Permission revoked')
+    expect(accessPanel().querySelector('[aria-label="Unsubmitted messages"]')).toBeNull()
+    expect(requests('context.approve')).toEqual([request])
   })
 })
 
