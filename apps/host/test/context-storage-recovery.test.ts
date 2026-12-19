@@ -297,6 +297,59 @@ it('never republishes raw grants if an existing target vanishes during restore',
   } finally { disappear.mockRestore() }
 })
 
+it.each([false,true])('expires search cursors after a formal restore reuses a sequence and policy generation (searched before capture %s)', async searched => {
+  const directory = root(), path = join(directory, 'user-context.sqlite')
+  const recovery = new AgentMuxStorageRecovery(join(root(),'recovery'), 'local', [createHostContextStorageRecoverySource(directory)])
+  const policy = { source, enabled: true, retention: 'full' } as const
+  const input = { sources: [source], text: 'new', limit: 1 }
+  const project = () => undefined
+  const operationId = 'restore-search'
+  let store = new ContextStore(path)
+  try {
+    store.sources.configure(policy)
+    store.append(store.sources.access(source),null,{ cursor: 'start', more: false, events: [{ ...live('center'), at: 20 }] })
+    if (searched) expect(store.search(input,project).checked).toBe(1)
+    store.close()
+    if (!searched) {
+      const legacy = new DatabaseSync(path)
+      try {
+        legacy.exec(`DROP TRIGGER IF EXISTS search_signals_completion;
+          DROP TRIGGER IF EXISTS search_personal_signals_completion;
+          DROP TABLE IF EXISTS personal_search_updates;
+          DROP TABLE IF EXISTS personal_search_epoch`)
+      } finally { legacy.close() }
+    }
+    const { generationId, manifestHash } = await recovery.capture()
+    store = new ContextStore(path)
+    store.sources.configure({ ...policy, enabled: false })
+    store.sources.configure(policy)
+    const access = store.sources.access(source)
+    store.append(access,'start',{ cursor: 'page', more: false, events: [{ ...live('older'), at: 10 }] })
+    const cursor = store.search(input,project).next!
+    expect(cursor).toMatchObject({ at: 20, sequence: 1 })
+    expect(store.search({ ...input, cursor },project).items[0]?.ref.sequence).toBe(2)
+    store.close()
+    rmSync(path)
+    expect((await recovery.restorePreflight({ operationId, generationId, manifestHash })).state).toBe('prepared')
+    expect((await recovery.restoreApply(operationId)).state).toBe('complete')
+    const recovered = new ContextStore(path)
+    try {
+      expect(recovered.sources.info(source).enabled).toBe(false)
+      recovered.sources.configure(policy)
+      const restoredAccess = recovered.sources.access(source)
+      expect(restoredAccess.generation).toBe(access.generation)
+      recovered.append(restoredAccess,'start',{ cursor: 'page', more: false, events: [{ ...live('newer'), at: 30 }] })
+      expect(() => recovered.search({ ...input, cursor },project)).toThrow(/refresh/i)
+      const fresh = recovered.search(input,project)
+      expect(fresh.items).toMatchObject([{ at: 30, ref: { sequence: 2 } }])
+      expect(recovered.search({ ...input, cursor: fresh.next! },project).items).toMatchObject([{ at: 20, ref: { sequence: 1 } }])
+    } finally { recovered.close() }
+  } finally {
+    if (!store.signal.aborted) store.close()
+    await recovery.dispose()
+  }
+})
+
 it('finishes the same restore after losing the database publication receipt without reviving grants', async () => {
   const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
   const store = initialize(path)
