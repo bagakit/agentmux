@@ -1,7 +1,7 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { OUTPUT_BUCKET_MS, OUTPUT_WINDOW_MS, type MachineOutputSnapshot } from '@agentmux/core/output-throughput'
 import type { ToolkitStatusMetric } from './ToolkitStatusMetrics'
-import { PerformanceTrend } from '../performance/PerformanceTrend'
+import { PerformanceTrend, type TrendSelection } from '../performance/PerformanceTrend'
 
 const format = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 })
 const speed = (tokens: number, ms: number, partial: boolean) =>
@@ -10,7 +10,7 @@ const rate = (tokens: number, ms: number, partial = false) => speed(tokens, ms, 
 const bucketSeconds = OUTPUT_BUCKET_MS / 1000
 const minutes = OUTPUT_WINDOW_MS / 60000
 const windowLabel = minutes + ' min'
-const ticks = Array.from({ length: minutes + 1 }, (_, i) => i === minutes ? 'Now' : '−' + (minutes - i) + 'm')
+const ticks = Array.from({ length: minutes }, (_, i) => '−' + (minutes - i) + 'm')
 
 export function fleetMetric(scope: string, sample?: MachineOutputSnapshot, error?: string): ToolkitStatusMetric {
   return {
@@ -47,6 +47,15 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
   if (!sample?.sources) return <section className="fleet-output" aria-label="Fleet throughput">
     <p className="performance-note">{metric.detail}</p>
   </section>
+  return <FleetWindow current={sample} />
+}
+
+function FleetWindow({ current }: { current: MachineOutputSnapshot }) {
+  // Every read anchors new buckets to its own clock. Keep one original window
+  // while inspecting it, without changing the observation or the status bar.
+  const [inspection, setInspection] = useState<{ point: TrendSelection; window: MachineOutputSnapshot } | null>(null)
+  const pinned = inspection && inspection.point.at > current.observedAt - current.windowMs
+  const sample = pinned ? inspection.window : current
   const { input, cache, decode, reports, samples, partial } = sample
   const hit = cache?.inputTokens ? cache.readTokens * 100 / cache.inputTokens : null
   const inputPartial = partial || (input?.reports ?? 0) < reports
@@ -59,7 +68,7 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
     <div className="fleet-output__headline">
       {!partial && peak > 0 && <PeakDial latest={latest} peak={peak} />}
       <dl className="fleet-output__rates" aria-label="Output speed">
-        <div><dt>Latest · {bucketSeconds}s</dt><dd>{speed(latest, OUTPUT_BUCKET_MS, partial)} <small>tok/s</small></dd></div>
+        <div><dt>{pinned ? 'As of ' + new Date(sample.observedAt).toLocaleTimeString('en-GB') : 'Latest · ' + bucketSeconds + 's'}</dt><dd>{speed(latest, OUTPUT_BUCKET_MS, partial)} <small>tok/s</small></dd></div>
         <div><dt>Fleet · {windowLabel} avg</dt><dd>{speed(sample.outputTokens, sample.windowMs, partial)} <small>tok/s</small></dd></div>
         <div><dt>Peak · {bucketSeconds}s</dt><dd>{speed(peak, OUTPUT_BUCKET_MS, partial)} <small>tok/s</small></dd></div>
       </dl>
@@ -69,8 +78,13 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
       <span className="fleet-output__reports">Reports</span>
       <small>{input ? 'tok/s · separate scales' : 'tok/s'}</small>
     </div>
-    <PerformanceTrend live color="var(--green)" unit="tok/s" label={input ? 'Output and input per second' : 'Output per second'}
-      bins={{ ticks, peakIndex, durationMs: OUTPUT_BUCKET_MS, reference: sample.outputTokens * 1000 / sample.windowMs, ...(input && { barColor: 'var(--blue)' }) }}
+    <PerformanceTrend live={!pinned} color="var(--green)" unit="tok/s" label={input ? 'Output and input per second' : 'Output per second'}
+      bins={{
+        ticks: [...ticks, pinned ? 'Pinned' : 'Now'], peakIndex, durationMs: OUTPUT_BUCKET_MS,
+        reference: sample.outputTokens * 1000 / sample.windowMs, ...(input && { barColor: 'var(--blue)' }),
+        selected: inspection?.point ?? null,
+        onSelect: point => setInspection(point ? { point, window: sample } : null)
+      }}
       points={samples.map(point => ({
         id: String(point.at), at: point.at, reports: point.reports, value: point.outputTokens / bucketSeconds,
         ...(point.input && { bar: point.input.tokens / bucketSeconds }),
@@ -82,7 +96,7 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
       <span><b>{sample.activeSessions}</b> active · <b>{sample.sources}</b> {sample.sources === 1 ? 'source' : 'sources'}</span>
     </div>
     <table className="usage-rates">
-      <thead><tr><th>Last {windowLabel}</th><th>Value</th><th>Report coverage</th></tr></thead>
+      <thead><tr><th>{pinned ? 'Pinned' : 'Last'} {windowLabel}</th><th>Value</th><th>Report coverage</th></tr></thead>
       <tbody>
         <tr>
           <th scope="row">Input<small>{input ? input.tokens.toLocaleString() + ' tokens' : 'No input counts'}</small></th>

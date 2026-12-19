@@ -5,8 +5,11 @@ const Previous = semanticIconComponent('navigation.back')
 const Next = semanticIconComponent('navigation.forward')
 
 type Point = { id: string; at: number; value: number | null; bar?: number; reports?: number; detail?: ReactNode }
-type Bins = { ticks: string[]; reference: number; peakIndex: number; durationMs: number; barColor?: string }
-type Selection = Pick<Point, 'id' | 'at'>
+export type TrendSelection = Pick<Point, 'id' | 'at'>
+type Bins = {
+  ticks: string[]; reference: number; peakIndex: number; durationMs: number; barColor?: string
+  selected: TrendSelection | null; onSelect(point: TrendSelection | null): void
+}
 const scale = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 })
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const available = (value: number | null): value is number => value !== null && Number.isFinite(value)
@@ -20,8 +23,10 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
   const detailId = useId()
   const gradientId = useId().replace(/:/g, '')
   const chart = useRef<SVGSVGElement>(null)
-  const [selected, setSelected] = useState<Selection | null>(null)
-  const [hover, setHover] = useState<Selection | null>(null)
+  const [local, setLocal] = useState<TrendSelection | null>(null)
+  const selected = bins ? bins.selected : local
+  const setSelected = bins?.onSelect ?? setLocal
+  const [hover, setHover] = useState<TrendSelection | null>(null)
   const reading = selected ?? hover
   const at = reading?.at ?? null
   const index = reading === null ? -1 : points.findIndex(point => point.id === reading.id)
@@ -166,7 +171,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
         <button type="button" aria-label="Previous sample" disabled={index === 0} onClick={() => inspect(index - 1)}><Previous size={14} /></button>
         <button type="button" aria-label="Next sample" disabled={index === points.length - 1} onClick={() => inspect(index + 1)}><Next size={14} /></button>
       </div>}
-      {selected !== null ? <button type="button" aria-label={`Clear ${label} sample selection`} onClick={event => {
+      {selected !== null ? <button type="button" aria-label={bins ? `Latest ${label} readings` : `Clear ${label} sample selection`} onClick={event => {
         const restore = document.activeElement === event.currentTarget
         clear()
         if (restore && event.currentTarget.isConnected && chart.current?.isConnected) chart.current.focus({ preventScroll: true })
