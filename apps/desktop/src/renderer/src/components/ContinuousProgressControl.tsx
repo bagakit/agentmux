@@ -7,6 +7,7 @@ import { dequal } from 'dequal'
 import { continuousProgressRequestDigest, isAgentSchedule, matchesAutomationTarget, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
+import { claimAutomationPreparation } from '../lib/automation-preparation'
 import { ContinuousProgressPanel } from './ContinuousProgressPanel'
 import { GoalAutomationCard } from './GoalLoopPresentation'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
@@ -175,7 +176,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     setInterval(String(defaults.progressIntervalMs / 60_000)); setPrompt(defaults.progressPrompt)
     editBasis.current = undefined
   }, [target, loop?.loopId, observedTarget])
-  const status: ContinuousProgressStatus = pendingRequest || previousRequests?.some(request => request.dispatch !== 'prepared') || error || observationError || displayed?.lastOutcome === 'unknown'
+  const status: ContinuousProgressStatus = pendingRequest || error || observationError || displayed?.lastOutcome === 'unknown'
     ? 'unconfirmed' : observedTarget !== target ? 'checking' : loop?.status === 'active' ? 'active' : loop?.status === 'paused' ? 'paused' : displayed ? 'inactive' : 'not-configured'
   const sources = [status, calendarStatus]
   const combinedStatus = original ? (status === 'not-configured' ? 'inactive' : status) : calendarStatus === 'save-unconfirmed' ? calendarStatus
@@ -183,7 +184,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     : sources.includes('active') ? 'active' : sources.includes('paused') ? 'paused'
     : sources.includes('inactive') ? 'inactive' : 'not-configured'
   useEffect(() => { onStatusChange?.(combinedStatus) }, [onStatusChange, combinedStatus])
-  async function performRequest(request: ProgressRequest) {
+  async function performRequest(request: ProgressRequest, releasePreparation?: () => void) {
     const captured = target
     try { await initializeLauncherState() }
     catch (failure) { setSaveNotice(presentError(failure)); return }
@@ -204,6 +205,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       useLauncherState.getState().setProgressRequestDispatch(draftKey, request.input.operationId, 'prepared')
       setSaveNotice('The original request could not be retained. No action was dispatched. ' + presentError(failure)); return
     }
+    releasePreparation?.()
     if (useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId !== request.input.operationId) return
     return run(async () => {
       const result = await (request.kind === 'create' ? progressApi.create(request.input) : progressApi.action(request.input.target,
@@ -225,6 +227,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     if (busy || !request) return
     const captured = target
     useLauncherState.getState().retainProgressRequest(draftKey, request.input.operationId)
+    setError(undefined)
     try { await checkpointLauncherState(); if (current.current === captured) setSaveNotice(request.dispatch === 'prepared' ? 'The original request was not dispatched and is kept below. Edit, then explicitly save a new request.' : 'The original request remains unconfirmed and is kept below. Edit, then explicitly save a new independent request.') }
     catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
   }
@@ -282,12 +285,18 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   function editConfiguration(patch: ProgressDraft) {
     useLauncherState.getState().setProgressDraft(draftKey, patch, editBasis.current)
   }
-  const configurationSave = useRef(false)
+  const configurationSave = useRef<string | undefined>(undefined)
   async function saveConfiguration() {
-    if (busy || configurationSave.current) return
-    configurationSave.current = true
-    try {
+    if (busy || configurationSave.current === draftKey) return
     if (useLauncherState.getState().drafts[draftKey]?.progressRequest) { if (pendingRequest?.dispatch === 'prepared') await returnToEditing(); else await checkOriginalRequest(); return }
+    const creating = !loop && !pendingUpdate
+    const release = creating ? claimAutomationPreparation(draftKey) : undefined
+    if (creating && !release) {
+      setSaveNotice('Another view started saving this draft. Your edits are kept.')
+      return
+    }
+    configurationSave.current = draftKey
+    try {
     setSaveNotice(undefined)
     try { await initializeLauncherState() }
     catch (error) { setSaveNotice(presentError(error)); return }
@@ -312,7 +321,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       try{inputEpoch=await (original ? original.readInputEpoch() : api.sessions.readInputEpoch(target.hostId))??undefined}catch{/* Preserve the original request without guessing a storage cut. The final owner decides input. */}
       if(current.current!==captured)return
       const created = await performRequest({ kind: 'create', input: { target, intervalMs: Math.round(Number(interval) * 60_000), prompt, operationId: mintObjectId(),
-        ...(bindSource ? { taskSource: { root: sourceRoot, ownerId: sourceId, readerPath } } : {}), ...(inputEpoch ? { inputEpoch } : {}) } })
+        ...(bindSource ? { taskSource: { root: sourceRoot, ownerId: sourceId, readerPath } } : {}), ...(inputEpoch ? { inputEpoch } : {}) } }, release)
       if (created && current.current === captured) {
         editBasis.current = created
         setPrompt(created.prompt); setInterval(String(created.intervalMs / 60_000))
@@ -348,7 +357,10 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     editBasis.current = saved; setConflict(false)
     setPrompt(saved.prompt); setInterval(String(saved.intervalMs / 60_000))
     setSaveNotice('Changes saved. ' + (saved.status === 'paused' ? 'Continuous progress remains paused.' : 'The current check keeps its original settings.'))
-    } finally { configurationSave.current = false }
+    } finally {
+      release?.()
+      if (configurationSave.current === draftKey) configurationSave.current = undefined
+    }
   }
   async function reviewLatest() {
     const captured = target
