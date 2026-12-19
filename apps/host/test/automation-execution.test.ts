@@ -135,6 +135,32 @@ it.each(['live','sync','personal'])('does not fire a native message twice when %
   expect(threads.dispatch).toHaveBeenCalledTimes(3)
 })
 
+it('retains the mention restriction when the same native version regains its body but releases a plain edit', async()=>{
+  const {f:sample,edit,advance,message,page,poll}=live()
+  const main={...person,agent:{hostId:'local',agentSessionId:'private'}}
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'metadata'},person)
+  await sample.host.owner.call('context.subscribe',{...ref,source,target,userId:'local',scope:{read:'summary'}},person)
+  await edit({...group,event:'mention'})
+  advance(10)
+  const original=message('restored',{automationEvent:'mention'})
+  page([original])
+  await poll()
+  const seen=await sample.host.owner.call('context.events',ref,main)
+  expect(seen.events[0]).toMatchObject({sequence:1,retained:'metadata',text:''})
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
+  const plain={...original}
+  delete plain.automationEvent
+  page([plain])
+  await sample.sync()
+  sample.reopen()
+  const restored=await sample.host.owner.call('context.events',ref,main)
+  expect.soft(restored.events[0]).toMatchObject({sequence:2,text:''})
+  expect((await sample.host.owner.call('context.item',{source,sequence:2},person)).event.text).toBe(original.text)
+  page([{...plain,text:'edited',edited:true,updatedAt:original.at+1}])
+  await sample.sync()
+  expect((await sample.host.owner.call('context.events',ref,main)).events).toMatchObject([{sequence:3,text:'edited'}])
+})
+
 it('checks retired versions by native identity even after unrelated history grows', async()=>{
   const {f,edit,advance,message,page,poll} = live()
   await f.grant()

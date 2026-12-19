@@ -529,6 +529,72 @@ it('allows explicit local inspection, never gives default, shared or delegated a
   await expect(hooks().call('automation.hits',request,main)).rejects.toMatchObject(deny)
 })
 
+it('keeps native mentions out of group summaries on first capture and same-version reread',async()=>{
+  vi.useFakeTimers()
+  const sample=fixture(true)
+  const main={...person,agent:{hostId:'local',agentSessionId:'private'}}
+  const threads={dispatch:vi.fn(),isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
+  sample.host.runner.start({threads,resource:async()=>({path:'/homes'})})
+  await sample.host.owner.call('context.subscribe',{...ref,target,source,userId:'local',scope:{read:'summary'}},person)
+  await sample.host.automationHooks.call('automation.hook',{...ref,target,enabled:true,rule:{...rule,event:'group'}},person)
+  const original={kind:'text' as const,senderId:'author',at:Date.now(),id:'existing',text:'existing body'}
+  sample.collect.mockResolvedValueOnce({cursor:'sync',more:false,events:[original]})
+  await sample.sync()
+  const mention={...original,automationEvent:'mention' as const}
+  sample.collect.mockResolvedValueOnce({cursor:'live',more:false,events:[
+    mention,{...mention,id:'new',text:'new body'},{...original,id:'plain',text:'ordinary',automationEvent:'group'}]})
+  await sample.host.runner.poll()
+  const receipt=(await sample.history()).events[0]!
+  expect(receipt.execution).toMatchObject({event:'group',count:3})
+  const hits=await sample.host.automationHooks.call('automation.hits',{target,receiptId:receipt.id},person)
+  expect.soft(hits.items.map(item=>item.preview)).toEqual([undefined,undefined,'ordinary'])
+  sample.reopen()
+  const page=await sample.host.owner.call('context.events',ref,main)
+  expect.soft(page.events.map(item=>[item.sequence,item.text])).toEqual([[1,''],[2,''],[3,'ordinary']])
+  expect(page.subscription.reviewed).toBe(0)
+  await expect(sample.host.owner.call('context.read',{...ref,sequence:1},main)).rejects.toMatchObject(deny)
+  const full={subscriptionId:'full'}
+  await sample.grant(full.subscriptionId,source.channelId,other)
+  for (const sequence of [1,2]) {
+    const {event}=await sample.host.owner.call('context.read',{...full,sequence},person)
+    expect(event.text).toBe(sequence===1 ? 'existing body' : 'new body')
+    expect(event.mentions ?? []).toEqual([])
+    expect(event).not.toHaveProperty('automationEvent')
+  }
+  expect(threads.dispatch).not.toHaveBeenCalled()
+})
+
+it('protects legacy batch-only mentions in Main and dated summaries after the original grant is revoked',async()=>{
+  const {f:sample,events,hit,worker,hooks,start}=await batch('around','summary')
+  const main={...person,agent:{hostId:'local',agentSessionId:'private'}}
+  const {at,id,text,kind,senderId}=events[2]!
+  const database=new DatabaseSync(sample.path)
+  try {
+    database.prepare('UPDATE signals SET data=? WHERE seq=?').run(JSON.stringify({at,id,text,kind,senderId}),hit.sequence)
+  } finally { database.close() }
+  sample.reopen()
+  start()
+  const detail=await hooks().call('automation.hit',{...hit,sequence:1,after:2},worker)
+  expect(detail.neighbors?.[1]?.issue).toMatch(/withheld/i)
+  const expected=['','body-b','']
+  expect.soft((await sample.host.owner.call('context.events',ref,main)).events.map(item=>item.text)).toEqual(expected)
+  await sample.host.owner.call('context.revoke',ref,person)
+  const archive={subscriptionId:'archive'}
+  await sample.host.owner.call('context.subscribe',{...archive,target,source,userId:'local',scope:{read:'summary',range:{from:at,to:at+1}}},person)
+  sample.reopen()
+  await expect(sample.host.owner.call('context.events',ref,main)).rejects.toMatchObject(deny)
+  expect.soft((await sample.host.owner.call('context.events',archive,main)).events.map(item=>item.text)).toEqual(expected)
+  const root=dirname(sample.path)
+  const server=new AgentMuxControlServer({socketPath:join(root,'archive.sock'),coreClients:()=>[],userContext:sample.host.owner})
+  await server.start()
+  try {
+    const reply=await runCompiledObjectCli(['--endpoint','unix:'+server.path,'context','events','--input','-'],
+      objectCliEnvironment(root),JSON.stringify(archive))
+    expect(reply.code,reply.stdout+reply.stderr).toBe(0)
+    expect(JSON.parse(reply.stdout).result.events.map((item:{text:string})=>item.text)).toEqual(expected)
+  } finally { await server.stop() }
+})
+
 it('explains both recorded and batch-only mentions as neighbors without hiding the intervening text',async()=>{
   const {worker,hooks,hit,f:sample}=await batch('around','summary')
   const left={...hit,sequence:1,after:2}
