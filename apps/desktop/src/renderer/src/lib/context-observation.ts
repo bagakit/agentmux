@@ -3,6 +3,14 @@ import { useSyncExternalStore } from 'react'
 import type { UserContextChange } from '@agentmux/core'
 import { api } from './api'
 
+// Only retain the same local reading on transport or unclassified read failures.
+// An explicit rejection of the request, target or access must replace it.
+export function isTransientContextError(error: unknown) {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  return !code || code === 'CONTROL_FAILED' || code === 'CONTROL_UNAVAILABLE' ||
+    code === 'CONTROL_CONNECTION_FAILED' || code === 'CONTROL_TIMEOUT'
+}
+
 // One live connection per renderer, with no cached permissions, rows or messages.
 // Ready also covers changes between the initial read and attaching the watch.
 type Reader = (change?: UserContextChange) => void

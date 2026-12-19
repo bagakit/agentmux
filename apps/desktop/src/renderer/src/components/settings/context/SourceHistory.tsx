@@ -36,7 +36,7 @@ export function SourceHistory({ source }: { source: ContextSource }) {
       <h3>Saved history</h3>
       <div className="context-actions">
         <Button aria-expanded={filter} onClick={() => showFilter(!filter)}>Filter by date</Button>
-        <Button onClick={() => { open(undefined); reload() }}>Refresh history</Button>
+        <Button onClick={reload}>Refresh history</Button>
       </div>
     </div>
     {filter && <>
@@ -47,7 +47,8 @@ export function SourceHistory({ source }: { source: ContextSource }) {
       <p><RangeLabel range={query.range} /></p>
       <Button onClick={() => { showFilter(false); search({}) }}>Clear dates</Button>
     </div>}
-    {error ? <p role="alert">{error}</p> : !page ? <p role="status">Loading history…</p> :
+    {error && <p role="alert">{error}</p>}
+    {!page ? !error && <p role="status">Loading history…</p> :
       page.events.length === 0 ? <p>No saved messages here.</p> :
         <ol className="context-history">{page.events.map(event => {
           const selected = opened === event.sequence
