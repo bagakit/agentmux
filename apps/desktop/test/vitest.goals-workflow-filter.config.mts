@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import base from './vitest.goal-current-work.config.mts'
-import source from './vitest.mote-context.config.mts'
 
 const surface = 'components/GlobalBoardSurface.tsx'
 const row = 'components/GoalsCollection.tsx'
@@ -25,7 +24,6 @@ const mutations: Record<string, [string, string, string]> = {
 }
 export default {
   ...base,
-  resolve: source.resolve,
   plugins: [...base.plugins ?? [], {
     name: 'goals-workflow-board-consumer-mutation',
     enforce: 'pre' as const,
