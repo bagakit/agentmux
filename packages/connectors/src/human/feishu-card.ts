@@ -1,10 +1,10 @@
-import { hasVisibleContent, line, localized, nativeMarks, nonblank, object,
+import { hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey,
   type FeishuNode as Node, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
 import { cardEntities, cardTone, projectFeishuMarkdown } from './feishu-markdown.js'
 
 const array = (value: unknown): value is unknown[] => Array.isArray(value) && value.length > 0
 const fields = (node: Node): Node => object(node.property) ? { ...node.property, ...node } : node
-const controls = new Set<unknown>(['select_static','multi_select_static','input','overflow'])
+const controls = new Set<unknown>(['select_static','multi_select_static','input','overflow','select_img'])
 const markdownTags = new Set<unknown>(['markdown_v1','markdown','lark_md','md'])
 const readable = (value: unknown): value is string => nonblank(value) && nonblank(cardEntities(value))
 const readableMarkdown = (value: unknown): value is string => nonblank(value) &&
@@ -38,6 +38,13 @@ function label(value: unknown, depth = 0): string {
 function displayLabel(field: unknown) {
   const value = label(field)
   return readable(value) ? value : ''
+}
+
+function image(node: Node, out: FeishuProjection, style?: FeishuStyle, separate = false) {
+  const key = node.img_key ?? node.image_key
+  const alt = out.collecting ? '' : displayLabel(node.alt)
+  if (separate && !out.collecting && (alt || resourceKey(key))) out.separate()
+  if (!out.media(key, 'image', line(alt))) out.text(alt, style)
 }
 
 function cell(value: unknown, depth = 0): string {
@@ -207,11 +214,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
         return
       }
       case 'local_datetime': out.text(label(node.fallbackText), style); return
-      case 'img': case 'image': {
-        const alt = out.collecting ? '' : displayLabel(node.alt)
-        if (!out.media(node.img_key ?? node.image_key, 'image', line(alt))) out.text(alt, style)
-        return
-      }
+      case 'img': case 'image': image(node, out, style); return
       case 'file': case 'video': case 'audio': case 'media': {
         const name = out.collecting ? '' : displayLabel(line(node.file_name ?? node.name)) || displayLabel(node)
         if (!out.media(node.file_key ?? node.media_key ?? node.audio_key, tag === 'media' ? 'video' : tag, line(name)))
@@ -257,19 +260,25 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     }
 
     if (controls.has(tag)) {
-      if (out.collecting) return
+      if (out.collecting && tag !== 'select_img') return
+      const action: FeishuStyle = { ...style, role:'action' }
       const caption = (value: string) => {
         if (!value) return
         out.separate()
-        out.text(value, { ...style, role:'action' })
+        out.text(value, action)
       }
-      caption(displayLabel(node.label))
-      caption(displayLabel(node.placeholder) || displayLabel(node.text ?? content(node)))
+      if (!out.collecting) {
+        caption(displayLabel(node.label))
+        if (!out.done) caption(displayLabel(node.placeholder) || displayLabel(node.text ?? content(node)))
+      }
       if (tag !== 'input' && array(node.options)) for (const option of node.options) {
         if (out.done) break
-        if (object(option)) caption(displayLabel(fields(option).text))
+        if (!object(option)) continue
+        const item = fields(option)
+        if (!out.collecting) caption(displayLabel(item.text))
+        if (tag === 'select_img' && !out.done) image(item, out, action, true)
       }
-      caption(displayLabel(node.description))
+      if (!out.collecting && !out.done) caption(displayLabel(node.description))
       return
     }
 
