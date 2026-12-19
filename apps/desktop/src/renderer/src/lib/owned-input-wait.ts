@@ -1,12 +1,5 @@
 import type { AgentInputSubmissionReceipt } from '@agentmux/core'
 
-/** A live observer can still be parked. Only an explicit action may wake it.
- * Keep this narrower than resubmission, stop reversal or opening a new generation. */
-export function canWakeOwnedInput(value: AgentInputSubmissionReceipt | undefined): boolean {
-  return value?.status === 'waiting' && value.persistence === 'confirmed' && value.observation === 'owned' &&
-    value.control.state === 'enabled' && !value.admission && !value.admissionFailure && value.nativeAdoption?.state !== 'observed'
-}
-
 /** A subsequent claim may not yet have its ACK. Keep reading this exact key,
  * even when it is no longer safe to request a wake. */
 export function needsInputReceipt(value: AgentInputSubmissionReceipt | undefined): boolean {

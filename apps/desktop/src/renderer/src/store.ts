@@ -108,8 +108,8 @@ import { restoredMoteConnectionSaveIntents, type MoteConnectionSaveIntent } from
 import { moteChatHostingKey, restoredMoteChatHosting, restoredMoteChatIntents, type MoteChatIntent } from './lib/mote-chat-intent'
 import { defaultNoteCanvasLayout, mergeNoteCanvasLayout, noteCanvasScopeKey, restoreNoteCanvasLayouts, type NoteCanvasLayout, type NoteCanvasScope } from './lib/note-canvas-state'
 import { moteThreadLaunchReceipt } from '@agentmux/core/mote-dialogue'
-import { canWakeOwnedInput, needsInputReceipt, noteRecipientAdmission, observeInputReceipts } from './lib/owned-input-wait'
-import { originalInputCanRejoin, originalInputDeliveryConfirmed, originalInputIsInspectionOnly, originalInputUnavailableImage, projectInputReceipt as retainInputReceipt } from '@agentmux/core/input-receipt-projection'
+import { needsInputReceipt, noteRecipientAdmission, observeInputReceipts } from './lib/owned-input-wait'
+import { canWakeOwnedInput, isOriginalInputWaitStopped, originalInputCanRejoin, originalInputDeliveryConfirmed, originalInputIsInspectionOnly, originalInputUnavailableImage, projectInputReceipt as retainInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { restoredCapsuleQuestionEditors, type CapsuleQuestionEditor } from './lib/capsule-question-editors'
 import { rejectedQuestionReply, restoredQuestionReplies, type DesktopQuestionReplies, type DesktopQuestionReplyAttempt, type DesktopQuestionDrafts } from './lib/conversation-question-intent'
 import { fileWorkbenchIdentity } from './lib/file-workbench-state'
@@ -1213,8 +1213,8 @@ export function agentSteerImageDraftRef(control: AgentSessionControl | undefined
 
 function hasOriginalStopAck(entry: AgentSteerQueueEntry) {
   const stop = entry.inputStopReceipt
-  return stop?.outcome === 'stopped-before-dispatch' && stop.cancelOperationId === entry.inputStopIntent?.cancelOperationId &&
-    dequal(stop.ref, entry.inputStopIntent.ref) && dequal(stop.ref, entry.inputReceipt?.ref)
+  return !!stop && stop.cancelOperationId === entry.inputStopIntent?.cancelOperationId &&
+    dequal(stop.ref, entry.inputStopIntent.ref) && isOriginalInputWaitStopped(entry.inputReceipt, stop)
 }
 
 // A fresh Send can select a new Run of the original Agent. An already
