@@ -6,6 +6,7 @@ export type FeishuStyle = ContextMessageStyle
 export type FeishuProjection = {
   rich: boolean | 'styled'
   collecting?: true
+  probe?: { mode: 'any' | 'text'; found(): void }
   readonly done?: boolean
   labels: ReadonlyMap<string, string>
   text(value: string, style?: FeishuStyle): void
@@ -39,19 +40,21 @@ export function webLink(href: unknown): href is string {
   return !!url && !url.username && !url.password
 }
 
-export function hasVisibleContent(project: (out: FeishuProjection) => void) {
+export function hasVisibleContent(project: (out: FeishuProjection) => void, mode: 'any' | 'text' = 'any') {
   let visible = false
   const text = (value: string) => { visible ||= nonblank(value) }
   project({
     rich:false, labels:new Map(), get done() { return visible },
+    probe:{mode, found() { visible = true }},
     text, code:text, markdown:text, separate() {},
-    link(href, label) { visible ||= nonblank(label) || webLink(href) },
+    link(href, label) { visible ||= nonblank(label) || mode === 'any' && webLink(href) },
     media(key) {
+      if (mode === 'text') return true
       if (!resourceKey(key)) return false
       visible = true
       return true
     },
-    table() { visible = true }
+    table() { visible ||= mode === 'any' }
   })
   return visible
 }

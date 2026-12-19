@@ -100,7 +100,7 @@ function codeText(node: Node) {
  * A callback, form value or attached metadata cannot become a message link
  * or media reference. Collection uses this same traversal for native keys. */
 export function projectFeishuCard(body: Node, target: FeishuProjection) {
-  const visibility = new WeakMap<object, boolean>()
+  const visibility = {any:new WeakMap<object, boolean>(), text:new WeakMap<object, boolean>()}
   function listName(person: Node, out: FeishuProjection) {
     const name = displayLabel(person.user_name ?? person.name) || displayLabel(content(person) ?? person.text)
     if (name) return line(name)
@@ -111,12 +111,13 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     const entry = object(people) && Object.hasOwn(people, key) && people[key]
     return object(entry) && line(displayLabel(entry.content)) || out.labels.get(key)
   }
-  function visible(value: unknown, depth: number, markdown = false): value is Node | string | unknown[] {
+  function visible(value: unknown, depth: number, markdown = false, mode: 'any' | 'text' = 'any'): value is Node | string | unknown[] {
     if (!object(value) && !array(value)) return readable(value)
-    const known = visibility.get(value)
+    const known = visibility[mode].get(value)
     if (known !== undefined) return known
-    const result = hasVisibleContent(out => visit(value, depth, out, undefined, false, markdown))
-    visibility.set(value, result)
+    const result = hasVisibleContent(out => visit(value, depth, out, undefined, false, markdown), mode)
+    visibility[mode].set(value, result)
+    if (result && mode === 'text') visibility.any.set(value, true)
     return result
   }
   function visit(value: unknown, depth: number, out: FeishuProjection, parent?: FeishuStyle, inline = false, markdown = false) {
@@ -124,6 +125,13 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     if (typeof value === 'string') {
       if (out === target || readable(value)) out.text(value, parent)
       return
+    }
+    if (out.probe && value && typeof value === 'object') {
+      const known = visibility[out.probe.mode].get(value)
+      if (known !== undefined) {
+        if (known) out.probe.found()
+        return
+      }
     }
     if (Array.isArray(value)) {
       for (const item of value) {
@@ -136,7 +144,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     if (!object(value)) return
     const node = fields(value)
     const { tag } = node
-    const style = out.rich && !out.collecting ? styleOf(node, parent) : undefined
+    const style = out.collecting ? undefined : styleOf(node, parent)
     const next = (child: unknown, nested = style, flow = inline, md = markdown) => visit(child, depth + 1, out, nested, flow, md)
     const usable = (child: unknown) => visible(child, depth + 1, markdown)
     const block = (child: unknown, role?: FeishuStyle['role']) => {
@@ -235,7 +243,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     if (markdownTags.has(tag)) {
       const children = elements(node, candidate => visible(candidate, depth + 1, true))
       if (tag === 'markdown_v1' && object(node.fallback) && !hasNamedPeople(children) &&
-          displayLabel(node.fallback) && usable(node.fallback)) next(node.fallback)
+          visible(node.fallback, depth + 1, markdown, 'text')) next(node.fallback)
       else if (array(children) && (!readableMarkdown(content(node) ?? node.text) || visible(children, depth + 1, true)))
         next(children, style, true, true)
       else if (!out.collecting) projectFeishuMarkdown(label(node), out, style)
