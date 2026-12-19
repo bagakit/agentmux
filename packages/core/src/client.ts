@@ -24,6 +24,7 @@ import { parseAgentConfigurationInspect, parseAgentConfigurationSet, parseAgentC
 import { parsePostureSet, parsePostureInspect, postureControlDigest, type PostureInspect, type PostureInspection, type PostureReceipt } from './agent-posture.js'
 import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTerminalCreateInput, AgentMuxAgentPromptInput, AgentMuxSessionQuestionReplyInput, AgentMuxAgentMessageInput, AgentMuxAgentInteractionInput, AgentMuxAgentPostureInput, AgentMuxAgentRespawnInput, AgentMuxAgentAttachment, AgentMuxClientOptions, AgentMuxAgentRuntimeStatus } from './client-contract.js'
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
+import { refusedRecoveryInput, type PromptRecoverySource } from './agent-session-recovery/continuity-contract.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
 import { readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata } from './captured-history-contract.js'
 import type { AgentCapturedTimelineStream } from './types.js'
@@ -231,7 +232,7 @@ import {
 import { CTXMUX_COMMIT, CTXMUX_VERSION, CtxmuxRunAdapter, type CtxmuxAdapterAttachment, type CtxmuxAdapterEvent, type CtxmuxAdapterRun, type CtxmuxAdapterStopOperation, type CtxmuxEndpointObservation, type CtxmuxAdapterInputChannel } from './ctxmux-run-adapter.js'
 import { supportedCtxmuxArtifactPlatform } from './runtime-paths.js'
 import { AgentMuxError } from './errors.js'
-import { rpcRecord } from './rpc-data.js'
+import { rpcRecord, rpcString } from './rpc-data.js'
 import { createInputIntakeRetry, type InputIntakeRead, isInputStorageFailure, canWaitForInputStorage, inputStorageRetryDelay } from './agent-input-storage.js'
 import { parseAgentStopIdentity, type AgentMuxAgentStopAdmission, type AgentMuxAgentStopIdentity, type AgentMuxAgentStopInspection, type AgentMuxAgentStopReceipt,
   type AgentMuxAgentStopRecord, type AgentMuxAgentStopRuntime, type AgentMuxAgentStopStage, type AgentMuxAgentStopStageName,
@@ -8698,6 +8699,37 @@ export class AgentMuxClient {
       return observationId ? receipt ? {...receipt,moteObservationId:observationId} : {moteObservationId:observationId,inputKey:origin.key} : receipt
     }
     finally { if (input.moteSource) this.moteInputs.changed(input.agentSessionId) }
+  }
+
+  async promptRecoveryWasUnclaimed(value: PromptRecoverySource & { currentRun: AgentMuxRunRef }, options: { signal?: AbortSignal } = {}): Promise<boolean> {
+    rpcRecord(value, ['key', 'recoveryOperationId', 'inputEpoch', 'currentRun'])
+    const key = validateAgentPromptInputKey(value.key)
+    if (key.kind !== 'prompt' || key.attemptId !== undefined) return false
+    const recoveryOperationId = value.recoveryOperationId === undefined ? undefined : safeId(value.recoveryOperationId, 'Original recovery operation')
+    const currentRun = runRef(rpcString(rpcRecord(value.currentRun, ['runId']).runId, 'Current recovery Run'))
+    const source = { key, ...(recoveryOperationId ? { recoveryOperationId } : {}), ...optionalInputEpoch(value.inputEpoch) }
+    options.signal?.throwIfAborted()
+    const session = await this.currentStoredAgentSession(key.agentSessionId)
+    if (!sameRun(session.run, currentRun) || session.inputEpoch !== source.inputEpoch) return false
+    const changed = !sameRun(session.run, key.expectedRun)
+    const chain = changed ? originalInputResumeEnvironment(session, key.expectedRun.runId) : undefined
+    if (changed && !chain) return false
+    const recovery = recoveryOperationId && session.continuityOperations?.[recoveryOperationId]
+    if (recovery) {
+      if (!changed || !refusedRecoveryInput(recovery, source)) return false
+    } else if (recoveryOperationId) {
+      const lifecycle = agentLifecycleOperationIdentity('resume', key.agentSessionId, recoveryOperationId)
+      if (await this.store.agentCreationKeyRole?.(lifecycle, key.agentSessionId) !== 'unclaimed') return false
+    } else if (!await this.messageQueue.promptSlotUnclaimed(key, options.signal)) return false
+    if (await this.store.readLifecycleReservation(key.agentSessionId)) return false
+    for (const runId of chain?.runs ?? [currentRun.runId]) {
+      options.signal?.throwIfAborted()
+      if (await this.inspectAgentPromptSubmission({ ...key, expectedRun: { runId } })) return false
+    }
+    const confirmed = await this.currentStoredAgentSession(key.agentSessionId)
+    return sameRun(confirmed.run, session.run) && confirmed.inputEpoch === source.inputEpoch &&
+      (!recoveryOperationId || isDeepStrictEqual(confirmed.continuityOperations?.[recoveryOperationId], recovery)) &&
+      (!changed || isDeepStrictEqual(originalInputResumeEnvironment(confirmed, key.expectedRun.runId), chain))
   }
 
   /** Only a committed cut may confirm that the superseded Run never claimed a scheduled input. */

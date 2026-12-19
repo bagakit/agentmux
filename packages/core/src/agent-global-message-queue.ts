@@ -1649,6 +1649,18 @@ export class DurableAgentMuxMessageQueue {
     return this.readInputSnapshot(async () => this.selectedInput(selector))
   }
 
+  async promptSlotUnclaimed(key: Extract<AgentPromptInputKey, { kind: 'prompt' }>, signal?: AbortSignal): Promise<boolean> {
+    return await this.readInputSnapshot(async () => !this.inputSlotOccupied(key), signal) === true
+  }
+
+  private inputSlotOccupied(key: AgentPromptInputKey, pending?: AgentInputWaitRef) {
+    const slot = agentInputJournalKey(key)
+    return Boolean(this.db.prepare(`SELECT 1 FROM input_intents WHERE input_id=?
+      UNION ALL SELECT 1 FROM input_delivery_bindings WHERE delivery_id=?
+      UNION ALL SELECT 1 FROM input_retry_slots WHERE delivery_id=? AND (input_id IS NOT ? OR generation IS NOT ?) LIMIT 1`)
+      .get(slot, slot, slot, pending ? agentInputJournalKey(pending.key) : null, pending?.waitGeneration ?? null))
+  }
+
   /** A stop after dispatch leaves the gate itself unchanged. Both speculative
    * preparation and the serialized claim must respect the original observer cut. */
   private handoffCurrent(entry: AgentInputJournalEntry, since: AgentInputJournalCut): boolean {
@@ -1742,13 +1754,7 @@ export class DurableAgentMuxMessageQueue {
       now: Date.now, newId: mintObjectId,
       transaction: body => this.withLock(() => body({
         read: key => this.input(key),
-        occupied: (key, pending) => {
-          const slot = agentInputJournalKey(key)
-          return Boolean(this.db.prepare(`SELECT 1 FROM input_intents WHERE input_id=?
-            UNION ALL SELECT 1 FROM input_delivery_bindings WHERE delivery_id=?
-            UNION ALL SELECT 1 FROM input_retry_slots WHERE delivery_id=? AND (input_id IS NOT ? OR generation IS NOT ?) LIMIT 1`)
-            .get(slot, slot, slot, pending ? agentInputJournalKey(pending.key) : null, pending?.waitGeneration ?? null))
-        },
+        occupied: (key, pending) => this.inputSlotOccupied(key, pending),
         readStop: (ref, operationId) => {
           const prior = this.db.prepare('SELECT r.json FROM input_stops s JOIN records r ON r.sequence=s.sequence WHERE s.input_id=? AND s.generation=? AND s.cancel_operation_id=?')
             .get(agentInputJournalKey(ref.key), ref.waitGeneration, operationId)

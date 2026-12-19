@@ -286,9 +286,10 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         prompt = hostedPromptOpening(observationSignal(signal), () => epoch === controlEpoch)
       }
     }
-    const scheduledInputRead = method === 'readScheduledPromptHistory' || method === 'supersededScheduledInputWasUnclaimed'
+    const inputProof = method === 'supersededScheduledInputWasUnclaimed' || method === 'promptRecoveryWasUnclaimed'
+    const inputRead = method === 'readScheduledPromptHistory' || inputProof
     const conversationRead = method === 'readAgentConversation' || method === 'readConversationChanges'
-    const sourceSignal = scheduledInputRead || conversationRead || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
+    const sourceSignal = inputRead || conversationRead || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
       : method === 'sessionHistorySources' || method === 'agentCreationAuthority' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot'
         ? (args[0] as { signal?: AbortSignal } | undefined)?.signal : undefined
     if (sourceSignal !== undefined && !isAbortSignal(sourceSignal)) throw new AgentMuxError('Source observation requires an AbortSignal.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
@@ -325,7 +326,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       }
     }
     let wireArgs = args
-    if (scheduledInputRead) { signal = sourceSignal; wireArgs = args.slice(0, 1) }
+    if (inputRead) { signal = sourceSignal; wireArgs = args.slice(0, 1) }
     let hostEnvironmentSelector: AgentMuxHostEnvironmentSelector | undefined
     if (method === 'hostEnvironment') {
       if (args.length > 1) throw new AgentMuxError('Host environment reads accept zero arguments or one exact Agent Session selector.', 'INVALID_CONTROL_REQUEST')
@@ -399,7 +400,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     const response = await pending
     if (method === 'connectRuntime') await connectControl(true)
     const decoded = decodeHostedValue(response.value)
-    if (method === 'supersededScheduledInputWasUnclaimed' && typeof decoded !== 'boolean')
+    if (inputProof && typeof decoded !== 'boolean')
       throw new AgentMuxError('The original committed input observation is unconfirmed.', 'CONTROL_PROTOCOL_ERROR')
     if (method === 'hostEnvironment') return hostEnvironmentSelector
       ? parseSelectedHostEnvironment(decoded, hostEnvironmentSelector, invocationOwner!.runtimeId)

@@ -330,6 +330,22 @@ export function continuityLaunchInputRun(operation: AgentMuxContinuityOperation)
     ? original.run : undefined
 }
 
+export type PromptRecoverySource = {
+  key: Extract<AgentPromptInputKey, { kind: 'prompt' }>
+  recoveryOperationId?: string
+  inputEpoch?: string
+}
+
+export function refusedRecoveryInput(recovery: AgentMuxContinuityOperation, source: PromptRecoverySource): boolean {
+  const launch = recovery.launchInput
+  return recovery.kind === 'conflict' && recovery.reason === 'session-run-changed' && recovery.trigger === 'input' &&
+    recovery.operationId === source.recoveryOperationId && recovery.agentSessionId === source.key.agentSessionId &&
+    recovery.previousRun.runId === source.key.expectedRun.runId && !recovery.newRun && recovery.inputEpoch === source.inputEpoch &&
+    launch?.state === 'not-applied' && launch.inputEpoch === source.inputEpoch && !launch.key && !launch.receipt && !launch.launchPlan &&
+    launch.input.submissionId === source.key.submissionId && launch.input.authorHuman === true &&
+    !launch.input.inputContext && !launch.input.inputContextCapture
+}
+
 export function normalizeAgentContinuityOperation(value: unknown): AgentMuxContinuityOperation {
   return decodeContinuityOperation(value, structuredClone)
 }
