@@ -90,9 +90,13 @@ export function readProse(parts: TextPart[], httpLinkText: (token: string) => st
     tokens.push({ link, fragments })
   }
   if (/https?:\/\//iu.test(text)) {
-    for (const token of terminalUriTokens(text)) {
-      const href = httpLinkText(token.text)
-      if (!href || !conversationLinkTarget(href)) continue
+    const scanText = text.replace(/[\u3000-\u303f\uff00-\uffef]/gu, character =>
+      /[\s、。，；：！？（）「」『』《》〈〉【】〔〕｡｢｣､]/u.test(character) ? ' ' : '~')
+    for (const token of terminalUriTokens(scanText)) {
+      const boundary = httpLinkText(token.text)
+      if (!boundary) continue
+      const href = text.slice(token.index, token.index + boundary.length)
+      if (!conversationLinkTarget(href)) continue
       const link: Link = { kind: 'link', text: href, href }
       links.push(link)
       take(token.index)
