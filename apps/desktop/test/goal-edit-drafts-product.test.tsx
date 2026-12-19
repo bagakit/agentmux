@@ -113,6 +113,12 @@ async function returnToGoals() {
   await act(async () => { state().setMainSurface('board'); root.render(<Board />) })
   expect(originalDetail()).not.toBeNull()
 }
+async function addOtherGoal(title: string) {
+  await act(async () => {
+    await seedStoredDemand(fixture.host.demands, { id: 'other', title, status: 'backlog', sessionIds: [] })
+    await vi.waitFor(() => expect(state().demands.other?.title).toBe(title))
+  })
+}
 async function openGoal(id: string) {
   const row = container.querySelector<HTMLElement>(`[data-demand-id="${id}"]`)
   expect(row).not.toBeNull()
@@ -264,6 +270,168 @@ it('keeps the original detail and draft after a rejected deletion and permits a 
   expect(originalDetail()).toBeNull()
   expect(state().selectedDemandId).toBeNull()
   expect(state().goalEditDrafts.original).toBeUndefined()
+})
+
+it('does not submit deletion to a replacement owner while confirmation is open', async () => {
+  const confirm = await requestDelete()
+  cleanup.defer(fixture.host.failAll('demand.show', new Error('Original owner temporarily disconnected')))
+  await settle()
+  const original = state().demands.original!
+  const replacement = { ...original, address: { ...original.address!, namespace: 'replacement' } }
+  expect(original.address?.runtimeId).toBeTruthy()
+  await act(async () => {
+    store.useAppStore.setState({ demands: { original: replacement } })
+    expect(state().demands.original?.address?.namespace).toBe('replacement')
+    confirm.click()
+  })
+  await settle()
+  expect(fixture.host.executed('demand.delete'), 'A changed owner invalidates only the open confirmation').toHaveLength(0)
+  expect((await fixture.host.demands.get('original'))?.title).toBe('Saved title')
+  expect(state().selectedDemandId).toBe('original')
+  expect(state().demands.original?.address?.namespace).toBe('replacement')
+  expect(deletion()).toContain('The selected goal changed')
+})
+
+it('does not settle a newer deletion reference with an older receipt for the same goal', async () => {
+  await fill('Goal title', 'Do not discard with the old receipt')
+  cleanup.defer(fixture.host.failAll('demand.show', new Error('Goal observation unavailable')))
+  const held = fixture.host.once('demand.delete', { kind: 'hold-receipt' })
+  cleanup.defer(held.release)
+  await confirmDelete()
+  await held.committed
+  await leaveGoals()
+  await store.prepareRendererUpdate()
+  const saved = JSON.parse((await user.read())!).state.goalDeletions
+  const [key] = Object.keys(saved)
+  expect(saved[key!]).toEqual({ requestId: fixture.host.executed('demand.delete')[0]!.requestId })
+  const next = { requestId: 'later-confirmation', phase: 'unknown' as const }
+  store.useAppStore.setState({ goalDeletions: { [key!]: next } })
+  held.release()
+  await settle()
+  expect(state().goalDeletions[key!], 'A late receipt cannot settle a later request').toBe(next)
+  await returnToGoals()
+  expect(deletion()).toContain('Check deletion')
+  expect(field('Goal title').value).toBe('Do not discard with the old receipt')
+  expect(fixture.host.executed('demand.delete')).toHaveLength(1)
+})
+
+it.each(['confirmed', 'lost'])('retires the pending check when the owner reports absence before a %s receipt', async receipt => {
+  await fill('Goal title', 'Keep until the original receipt')
+  const held = fixture.host.once('demand.delete', { kind: 'hold-receipt' })
+  cleanup.defer(held.release)
+  const execute = fixture.host.execute.getMockImplementation()!
+  fixture.host.execute.mockImplementation(async request => {
+    const result = await execute(request)
+    if (request.operation === 'demand.delete' && receipt === 'lost') throw new Error('Lost after the owner read')
+    return result
+  })
+  await confirmDelete()
+  await act(async () => {
+    await held.committed
+    await vi.waitFor(() => expect(state().demands.original).toBeUndefined())
+  })
+  expect(state().selectedDemandId).toBeNull()
+  expect(fixture.host.executed('demand.show').at(-1)).toMatchObject({ demandId: 'original' })
+  expect(state().goalEditDrafts.original?.title?.value).toBe('Keep until the original receipt')
+  await store.prepareRendererUpdate()
+  expect(JSON.parse((await user.read())!).state.goalDeletions, 'Confirmed absence retires the saved deletion check').toEqual({})
+  await act(async () => { held.release(); await fixture.host.settle() })
+  expect(state().goalDeletions).toEqual({})
+  if (receipt === 'lost') expect(state().goalEditDrafts.original?.title?.value).toBe('Keep until the original receipt')
+  else expect(state().goalEditDrafts.original).toBeUndefined()
+  expect(fixture.host.executed('demand.delete')).toHaveLength(1)
+})
+
+it('settles only the checked operation when two same-name goals have missing replies', async () => {
+  await addOtherGoal('Saved title')
+  for (const id of ['original', 'other']) {
+    if (id === 'other') {
+      await click('Back to goals')
+      await openGoal(id)
+      expect(container.querySelector('[data-goal-deletion]')).toBeNull()
+    }
+    fixture.host.once('demand.delete', { kind: 'reject' })
+    await confirmDelete()
+    await settle()
+    expect(container.querySelector(`[data-goal-detail-id="${id}"] [data-goal-deletion="unknown"]`)).not.toBeNull()
+  }
+  const requests = fixture.host.executed('demand.delete')
+  expect(requests.map(request => request.demandId)).toEqual(['original', 'other'])
+  await click('Back to goals')
+  await openGoal('original')
+  await click('Check deletion')
+  await settle()
+  expect(deletion()).toContain('This goal still exists')
+  await leaveGoals()
+  await store.prepareRendererUpdate()
+  const persisted = JSON.parse((await user.read())!).state.goalDeletions
+  expect(Object.values(persisted), 'Checking one goal retains only the other outstanding request').toEqual([{ requestId: requests[1]!.requestId }])
+  await act(async () => store.useAppStore.persist.rehydrate())
+  await returnToGoals()
+  expect(container.querySelector('[data-goal-deletion]')).toBeNull()
+  await click('Back to goals')
+  await openGoal('other')
+  expect(container.querySelector('[data-goal-deletion]')?.textContent).toContain('Check deletion')
+  expect(fixture.host.executed('demand.delete')).toHaveLength(2)
+})
+
+it('keeps a newer edit and the next Goal focused across a late deletion receipt', async () => {
+  await addOtherGoal('Other saved goal')
+  await fill('Goal title', 'Keep until explicit delete')
+  const resumeReads = fixture.host.failAll('demand.show', new Error('Goal observation unavailable'))
+  cleanup.defer(resumeReads)
+  const held = fixture.host.once('demand.delete', { kind: 'hold-receipt' })
+  cleanup.defer(held.release)
+  await confirmDelete()
+  await held.committed
+  expect(state().selectedDemandId, 'An outstanding receipt must keep the workface').toBe('original')
+  expect(deletion()).toContain('Deleting')
+  await leaveGoals()
+  await returnToGoals()
+  expect(deletion(), 'An in-flight deletion survives a real unmount').toContain('Deleting')
+  await fill('Goal title', 'A later original edit')
+  await click('Back to goals')
+  await openGoal('other')
+  const otherTitle = await fill('Goal title', 'Other original text')
+  await act(async () => otherTitle.focus())
+  await act(async () => { held.release(); await fixture.host.settle() })
+  expect(state().selectedDemandId, 'The original receipt must not close the new detail').toBe('other')
+  expect(document.activeElement).toBe(otherTitle)
+  expect(state().demands.original).toBeUndefined()
+  expect(state().goalDeletions).toEqual({})
+  expect(container.querySelector('[data-goal-deletion]')).toBeNull()
+  expect(state().goalEditDrafts.original?.title?.value).toBe('A later original edit')
+  expect(state().goalEditDrafts.other?.title?.value).toBe('Other original text')
+  expect(fixture.host.executed('demand.delete')).toHaveLength(1)
+  expect((await fixture.host.demands.get('other'))?.title).toBe('Other saved goal')
+})
+
+it.each(['receipt', 'goal', 'owner'] as const)('retains the original detail on a mismatched deletion %s', async mismatch => {
+  const owner = state().demands.original!.address!
+  expect(owner.runtimeId).toBeTruthy()
+  await fill('Goal title', 'Inspect the original before leaving')
+  const resumeReads = fixture.host.failAll('demand.show', new Error('Goal observation unavailable'))
+  cleanup.defer(resumeReads)
+  const execute = fixture.host.execute.getMockImplementation()!
+  fixture.host.execute.mockImplementation(async request => {
+    const result = await execute(request)
+    if (result.operation !== 'demand.delete') return result
+    if (mismatch === 'receipt') return { ...result, receipt: { ...result.receipt, demandId: 'other' } }
+    if (mismatch === 'goal') return { ...result, demand: { ...result.demand, id: 'other' } }
+    return { ...result, demand: { ...result.demand, address: { ...owner, namespace: 'other' } } }
+  })
+  await confirmDelete()
+  await settle()
+  expect(await fixture.host.demands.get('original')).toBeNull()
+  expect(state().selectedDemandId, `A mismatched ${mismatch} cannot remove the original projection`).toBe('original')
+  expect(field('Goal title').value).toBe('Inspect the original before leaving')
+  expect(deletion()).toContain('Check deletion')
+  resumeReads()
+  await click('Check deletion')
+  await settle()
+  expect(fixture.host.executed('demand.delete')).toHaveLength(1)
+  expect(state().selectedDemandId).toBeNull()
+  expect(state().goalEditDrafts.original?.title?.value).toBe('Inspect the original before leaving')
 })
 
 it.each(['lost', 'confirmed'])('only a matching confirmed deletion clears its original drafts with a %s receipt', async receipt => {
