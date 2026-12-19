@@ -215,7 +215,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   let unconfirmedFullRevision: number | undefined
   // Edit identity only: a late whole-save callback cannot replace newer text,
   // including an edit back to the same string. Durable data remains in the original baselines.
-  const textEdits = new Map<string, { bucket: TextBucket; key: string; intent: object; acknowledged: number }>()
+  const textEdits = new Map<string, { bucket: TextBucket; key: string; revision: number; acknowledged: number }>()
   try {
     if (snapshot.issue) {
       state.canSave = owner.canRetrySave()
@@ -320,7 +320,6 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   }
   function save(requirement?: 'durable'): Promise<boolean> {
     const captured = serialize(), revision = ++saveRevision, expectedRecordId = recordId
-    const capturedTextEdits = new Map([...textEdits].map(([key, value]) => [key, value.intent]))
     const edits = changesSince(baseline, captured)
     const retry = edits.length > 0 || pendingSaves === 0 || failed.size > 0
     baseline = captured
@@ -337,7 +336,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
           if (isTextBucket(bucket)) {
             const text = textEdits.get(bucket + ':' + key)
             if (text && text.acknowledged <= revision) text.acknowledged = revision
-            if (text?.intent !== capturedTextEdits.get(bucket + ':' + key)) continue
+            if (text && text.revision > revision) continue
           }
           const local = current[bucket]?.find(([id]) => id === key)?.[1]
           if (!sameConversationValue(local, expected)) continue
@@ -365,8 +364,17 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       }
       if (durable.attempts !== durableBaseline.attempts) stopNotice = conversationStopNotice(durable)
       durableBaseline = durable
-      if (revision === unconfirmedFullRevision || revision === saveRevision) baseline = durable
+      if (revision === unconfirmedFullRevision || revision === saveRevision) adoptFullBaseline(revision)
     }, requirement)
+  }
+  function adoptFullBaseline(revision: number) {
+    // A newer queued edit already owns its delta. An older full ACK must not
+    // make a subsequent save capture that delta again, even on a failed retry.
+    let next = durableBaseline
+    for (const text of textEdits.values()) if (text.revision > revision && text.acknowledged < text.revision) {
+      next = withText(next, text.bucket, text.key, baseline[text.bucket]?.find(([key]) => key === text.key)?.[1])
+    }
+    baseline = next
   }
   /** A text edit owns these exact keys, not a snapshot of other input intents. */
   function saveText(key: string, expected: string | undefined, source?: { key: string; expected: string | undefined; next: string }): Promise<boolean> {
@@ -379,12 +387,12 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     return saveTextEdits([{ bucket: 'attachmentDrafts', key, expected, next }], 'durable')
   }
   function saveTextEdits(edits: { bucket: TextBucket; key: string; expected: string | undefined; next: string | undefined }[], requirement?: 'durable') {
-    const revision = ++saveRevision, expectedRecordId = recordId, token = {}
+    const revision = ++saveRevision, expectedRecordId = recordId
     for (const edit of edits) {
       baseline = withText(baseline, edit.bucket, edit.key, edit.next)
       const address = edit.bucket + ':' + edit.key, previous = textEdits.get(address)
-      if (previous) previous.intent = token
-      else textEdits.set(address, { bucket: edit.bucket, key: edit.key, intent: token, acknowledged: 0 })
+      if (previous) previous.revision = revision
+      else textEdits.set(address, { bucket: edit.bucket, key: edit.key, revision, acknowledged: 0 })
     }
     let operation: Promise<ConversationCommit>
     try { operation = owner.editConversation(edits, recordId, true, { failed, retry: true, baseline: durableBaseline }) } catch (error) { operation = Promise.reject(error) }
@@ -396,7 +404,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
         const value = saved[edit.bucket]?.find(([key]) => key === edit.key)?.[1]
         text.acknowledged = revision
         durableBaseline = withText(durableBaseline, edit.bucket, edit.key, value)
-        if (text.intent !== token || values.get(edit.key) !== edit.next) continue
+        if (text.revision !== revision || values.get(edit.key) !== edit.next) continue
         baseline = withText(baseline, edit.bucket, edit.key, value)
         if (value === undefined) values.delete(edit.key); else values.set(edit.key, value)
       }
@@ -437,7 +445,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       }
       const issue = owner.snapshotIssue()
       if (revision < fullReceipt) return requirement !== 'durable' && !(error instanceof DeviceWorkfaceRecordChangedError)
-      if (revision === unconfirmedFullRevision && !failed.size) baseline = durableBaseline
+      if (revision === unconfirmedFullRevision && !failed.size) adoptFullBaseline(revision)
       state.recordChanged = error instanceof DeviceWorkfaceRecordChangedError
       state.canSave = !state.recordChanged && owner.canRetrySave()
       state.notice = error instanceof DeviceWorkfaceRecordChangedError ? error.message : issue ?? '草稿暂时存不到这台手机上，先前记录仍保留。可以继续编辑和发送，但新草稿只留在当前页面。请恢复设备存储后重试保存。'
