@@ -2,6 +2,7 @@ import type {
   AgentActivityCommit, AgentActivityObservation, AgentMuxRunRef, AgentStatus, AgentTimelineItem
 } from './types.js'
 import { agentTaskCompletionTime, agentTaskStateTime } from './agent-time.js'
+import { startsNewTaskState } from './agent-semantic-state.js'
 
 /** Compact accepted facts independently of delivery to the history writer. */
 export function priorTaskObservations(observations: Iterable<AgentActivityObservation | undefined>, now = Date.now()) {
@@ -41,11 +42,11 @@ export function advanceAgentActivityCommit(
 
 /** A submission consumes idle evidence. The next task can enter done without an intervening working event. */
 export function acceptsAgentActivityState(
-  previous: AgentActivityCommit | undefined, run: AgentMuxRunRef, status: AgentStatus
+  previous: AgentActivityCommit | undefined, run: AgentMuxRunRef, status: AgentStatus, previousStatus: AgentStatus | undefined
 ): boolean {
   const latest = previous?.latest.activityState
   return !latest || latest.run.runId !== run.runId || !('state' in latest) || latest.state !== status.state ||
-    (status.state === 'done' && status.stateEnteredAt !== undefined && status.stateEnteredAt !== latest.stateEnteredAt)
+    (status.state === 'done' && startsNewTaskState(previousStatus, status))
 }
 
 export function agentActivityTimelineItem(

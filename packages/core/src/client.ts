@@ -274,6 +274,7 @@ import {
 } from './runtime.js'
 import { agentTimelineMutationFromAcpEvent } from './session-timeline.js'
 import { acceptsAgentActivityState, advanceAgentActivityCommit, agentActivityTimelineItem } from './agent-activity-state.js'
+import { isKnownAgentTime } from './agent-time.js'
 import type { AgentActivityObservation, AgentSemanticState, AgentActivityState, AgentCapabilitySnapshot, AgentCatalogEntry, AgentExecutorId, AgentProviderId, AgentMuxAgentPasteInput, AgentMuxAgentWriteInput, AgentMuxAgentSession, AgentMuxAgentCreationInspection, AgentNativeActivityEvent, AgentCurrentActivity, AgentMuxNativeSessionConfirmationInput, AgentMuxNativeSessionConfirmation, AgentPromptMessageContent, AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxObservationOrigin, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationReceipt, AgentMuxRun, AgentMuxRunAppliedSize, AgentMuxRunAttachment, AgentMuxRunAttachmentRequest, AgentMuxRunDataEvent, AgentMuxRunInputAck, AgentMuxRunInputData, AgentMuxRunInputOperation, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentMuxRuntimeDiagnostics, AgentMuxRuntimeIdentity, AgentMuxRuntimeResourceSnapshot, AgentNativeSessionHandle, AgentNativeResumeSource, AgentNativeSessionCatalog, AgentNativeSessionCandidate, AgentNativeHistoryReadOptions, AgentProviderSessionHistoryPage, AgentNativeHistoryResourceReadOptions, AgentProviderSessionHistoryResourceReadResult, AgentSessionHistoryMetadata, AgentSessionHistoryPage, AgentSessionHistoryPageOptions, AgentSessionHistoryResourceReadOptions, AgentSessionHistoryResourceReadResult, AgentSessionQuestionReplyReceipt, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentSessionHistoryObservation, AgentSessionHistoryObservationOptions, AgentSessionHistoryObservationHandle, AgentTerminalCapabilityState, AgentTerminalOutputChannelState, AgentTimelineItem, AgentTimelineMutation, AgentTimelinePreview, AgentTimelineSnapshot, AgentStatus, NativeHookEnvelope } from './types.js';
 import { normalizeSessionHistoryPage, SESSION_HISTORY_TIMEOUT_MS, watchSessionHistoryProgress } from './session-history.js'
 import type { GoalTicketSigner } from '@agentmux/demand/types'
@@ -13971,7 +13972,9 @@ export class AgentMuxClient {
         },
         onSubagentActivity,
         onSubagentCompletion: completion => onSubagentActivity([{ ...completion, status: 'completed' }]),
-        onStatus: observation => {
+        onStatus: ({ nativeObservedAt, ...record }) => {
+          const observation = { ...record, nativeObservedAt: isKnownAgentTime(nativeObservedAt, Date.now()) ? nativeObservedAt : undefined }
+          const previouslyConfirmed = watch.unconfirmed === false
           const latestSequence = watch.ingressSequence ?? watch.sequence
           if (currentWatch() && observation.recordId !== (watch.ingressRecordId ?? watch.recordId) &&
               (latestSequence === undefined || observation.sequence === undefined || observation.sequence > latestSequence)) {
@@ -14000,9 +14003,9 @@ export class AgentMuxClient {
               return
             }
             let publishedState: AgentSemanticState = observation.state
-            let displayAccepted = false, unattributedInitialSnapshot = false
+            let displayAccepted = false, unattributedInitialSnapshot = false, priorTurn = false
             const next = await this.updateExactAgentSession(current.agentSessionId, current.run, saved => {
-              displayAccepted = false; unattributedInitialSnapshot = false
+              displayAccepted = false; unattributedInitialSnapshot = false; priorTurn = false
               if (watch.controller.signal.aborted || saved.providerId !== session.providerId || !sameNativeHandle(saved.nativeHandle, session.nativeHandle)) return saved
               const resume = observation.initialSnapshot && [...Object.values(saved.continuityOperations ?? {}), saved.continuity].find(operation =>
                 operation?.kind === 'resumed' && operation.agentSessionId === saved.agentSessionId && operation.newRun?.runId === saved.run.runId)
@@ -14019,14 +14022,15 @@ export class AgentMuxClient {
                   if (!currentTurnEnded) { unattributedInitialSnapshot = true; return saved }
                 }
               }
+              const previousEnd = agentNativeTurnEnd(saved, observation.nativeTurnId)
               if (ended) {
                 const previous = nativeTurnEndScopeMatches(saved) ? saved.nativeTurnEnds!.turns : {}
-                const end = Object.hasOwn(previous, observation.nativeTurnId) ? previous[observation.nativeTurnId]! : {
+                const end = previousEnd ?? {
                   recordId: observation.recordId, observedAt: Date.now(),
                   ...(observation.sequence === undefined || observation.sequence < 1 ? {} : { sequence: observation.sequence }),
                   ...(observation.endReason === undefined ? {} : { endReason: observation.endReason }),
                   ...(observation.nativeObservedAt === undefined ? {} : { nativeObservedAt: observation.nativeObservedAt }) }
-                saved = { ...saved, nativeTurnEnds: { run: { ...saved.run }, providerId: saved.providerId,
+                if (!previousEnd) saved = { ...saved, nativeTurnEnds: { run: { ...saved.run }, providerId: saved.providerId,
                   nativeHandle: structuredClone(saved.nativeHandle!), turns: { ...previous, [observation.nativeTurnId]: end } } }
                 const pending = saved.pendingInteraction
                 const finishPermission = (request: AgentMuxInteractionRequest): AgentMuxInteractionRequest => {
@@ -14041,6 +14045,14 @@ export class AgentMuxClient {
               // A retained transcript can settle its original request without proving current activity.
               if (nativeTargetSourceUnconfirmed(saved)) return saved
               // Suppress a prior turn's current display, without discarding its exact historical end.
+              const previousStatus = saved.semanticStatus
+              if (previousStatus?.nativeTurnId && previousStatus.nativeTurnId !== observation.nativeTurnId) {
+                const previousAt = previousStatus.state === 'working' ? previousStatus.observedAt :
+                  agentNativeTurnEnd(saved, previousStatus.nativeTurnId)?.nativeObservedAt
+                priorTurn = !!previousEnd || previousStatus.source === 'native-transcript' && observation.sequence === undefined &&
+                  previousAt !== undefined && observation.nativeObservedAt !== undefined && observation.nativeObservedAt < previousAt
+                if (priorTurn) return saved
+              }
               const savedHook = saved.hookReceipt
               if (this.hookTurnPhases.get(session.run.runId) === 'in-turn' && savedHook?.nativeTurnId && savedHook.nativeTurnId !== observation.nativeTurnId &&
                 (observation.nativeObservedAt === undefined || observation.nativeObservedAt <= savedHook.observedAt)) return saved
@@ -14060,19 +14072,19 @@ export class AgentMuxClient {
                 state: publishedState === 'unknown' ? 'running' : publishedState,
                 source: 'native-transcript', observedAt: observation.initialSnapshot || observation.state === 'working' ? observation.nativeObservedAt ?? 0 :
                   Math.max(Date.now(), (saved.semanticStatus?.observedAt ?? 0) + 1),
+                ...(observation.nativeObservedAt === undefined ? {} : { stateEnteredAt: observation.nativeObservedAt }),
                 nativeTurnId: observation.nativeTurnId,
                 ...(observation.failure ? { failure: structuredClone(observation.failure),
                   detail: `[${observation.failure.code}] ${observation.failure.message}` } : {})
               }, revision)
               status.currentActivityRevision = revision
-              if (observation.state === 'working' && observation.nativeObservedAt === undefined) delete status.stateEnteredAt
               displayAccepted = true
               return { ...saved, semanticStatus: status,
                 ...(saved.recoveryActivity ? { recoveryActivity: { ...saved.recoveryActivity, evidenceRevision: saved.recoveryActivity.evidenceRevision ?? 1 } } : {}), updatedAt: Math.max(saved.updatedAt, status.observedAt),
-                ...(acceptsAgentActivityState(saved.activityCommit, saved.run, status) ? {
+                ...(acceptsAgentActivityState(saved.activityCommit, saved.run, status, saved.semanticStatus) ? {
                   activityCommit: advanceAgentActivityCommit(saved.activityCommit, {
                     id: JSON.stringify(['activity-state', 'native-transcript', saved.run.runId, observation.recordId]),
-                    source: 'native-transcript', createdAt: status.observedAt,
+                    source: 'native-transcript', createdAt: observation.nativeObservedAt ?? status.observedAt,
                     activityState: { run: { ...saved.run }, state: status.state,
                       ...(status.stateEnteredAt === undefined ? {} : { stateEnteredAt: status.stateEnteredAt }) }
                   })
@@ -14097,7 +14109,7 @@ export class AgentMuxClient {
               if (nativeMemberActivityMatches(next, work)) watch.memberActivity = work
             }
             // The observation stays on this exact live reader. It grants no setting operation.
-            watch.turnModel = observation.turnModelId && next.nativeHandle?.kind === 'provider'
+            if (!priorTurn) watch.turnModel = observation.turnModelId && next.nativeHandle?.kind === 'provider'
               ? { nativeSessionId: next.nativeHandle.sessionId, nativeTurnId: observation.nativeTurnId, id: observation.turnModelId }
               : undefined
             // Preserve the original failure even when a newer turn owns current activity.
@@ -14117,6 +14129,7 @@ export class AgentMuxClient {
               } }, { source: 'native-transcript', run: { ...next.run }, observedAt }, next.hostId)
             }
             if (!displayAccepted) {
+              if (priorTurn && previouslyConfirmed && watch.ingressRecordId === observation.recordId) watch.unconfirmed = false
               if (!nativeTargetSourceUnconfirmed(next) && next.semanticStatus?.source === 'native-transcript' &&
                   next.semanticStatus.state === observation.state && next.semanticStatus.nativeTurnId === observation.nativeTurnId && watch.ingressRecordId === observation.recordId) watch.unconfirmed = false
               this.publishSession(next); return
@@ -14167,7 +14180,7 @@ export class AgentMuxClient {
         ...current,
         semanticStatus,
         ...(current.recoveryActivity ? { recoveryActivity: { ...current.recoveryActivity, evidenceRevision: current.recoveryActivity.evidenceRevision ?? 1 } } : {}),
-        ...(acceptsAgentActivityState(current.activityCommit, expectedRun, semanticStatus) ? {
+        ...(acceptsAgentActivityState(current.activityCommit, expectedRun, semanticStatus, current.semanticStatus) ? {
           activityCommit: advanceAgentActivityCommit(current.activityCommit, {
             id: JSON.stringify(['activity-state', status.source, expectedRun.runId, mintObjectId()]),
             source: status.source, createdAt: status.observedAt,
@@ -15344,7 +15357,7 @@ export class AgentMuxClient {
     // native idle, live or durable. Only a start can; a late end still settles its exact request.
     const retiresNativeIdle = normalized.lifecycleEvent !== 'tool-use-end'
     if (updatesSemanticStatus && acceptsAgentActivityState(session.activityCommit, session.run,
-      transitionAgentSemanticStatus(session.semanticStatus, normalized.status))) {
+      transitionAgentSemanticStatus(session.semanticStatus, normalized.status), session.semanticStatus)) {
       // A replay can outlive the recent display window. Only inspect its original activity.
       try {
         if (await this.store.hasCapturedActivity(session.agentSessionId, activityId)) {
@@ -15473,7 +15486,7 @@ export class AgentMuxClient {
           : (() => {
               const semanticStatus = transitionAgentSemanticStatus(current.semanticStatus, normalized.status)
               return { semanticStatus,
-                ...(acceptsAgentActivityState(current.activityCommit, current.run, semanticStatus) ? {
+                ...(acceptsAgentActivityState(current.activityCommit, current.run, semanticStatus, current.semanticStatus) ? {
                   activityCommit: advanceAgentActivityCommit(current.activityCommit, {
                     id: activityId, source: 'native-hook', createdAt: normalized.status.observedAt,
                     activityState: { run: { ...current.run }, state: semanticStatus.state,

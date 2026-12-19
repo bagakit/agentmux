@@ -1,14 +1,20 @@
 import type { AgentMuxStoredAgentSession, AgentStatus } from './types.js'
 
+export function startsNewTaskState(previous: AgentStatus | undefined, status: AgentStatus): boolean {
+  return previous?.state !== status.state || !!previous.idleEvidenceConsumed ||
+    status.state === 'done' && !!previous.nativeTurnId && !!status.nativeTurnId && previous.nativeTurnId !== status.nativeTurnId
+}
+
 /** Repeated observations cannot move, or backfill, the entry time of the same state. */
 export function transitionAgentSemanticStatus(
   previous: AgentStatus | undefined,
   observation: AgentStatus,
   evidenceRevision?: number
 ): AgentStatus {
-  const { stateEnteredAt: _suppliedEntryTime, ...status } = observation
-  const stateEnteredAt = previous?.state === status.state && !previous.idleEvidenceConsumed
-    ? previous.stateEnteredAt
+  const { stateEnteredAt: nativeEventAt, ...status } = observation
+  const stateEnteredAt = !startsNewTaskState(previous, status)
+    ? previous?.stateEnteredAt
+    : status.source === 'native-transcript' ? nativeEventAt
     // Equal or backwards observation clocks cannot identify a new epoch. Keep it unknown
     // rather than inventing a later timestamp or confusing a delayed input ACK with this state.
     : previous && status.observedAt <= previous.observedAt ? undefined : status.observedAt
