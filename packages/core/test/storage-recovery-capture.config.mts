@@ -6,9 +6,13 @@ import { resolve } from 'node:path'
 const core = resolve(import.meta.dirname, '..'), mutation = process.env.AGENTMUX_BACKUP_MUTATION ?? ''
 type Edits = { file: string; edits: [string, string][] }
 const changes: Record<string, Edits | Edits[]> = {
+  'lose-cold-history': { file: 'storage-recovery.ts', edits: [['if (archives) collectArchive(archives, source.id, member)', '']] },
+  'ignore-older-database': { file: 'storage-recovery.ts', edits: [['if (history || olderDatabase)', 'if (history)']] },
+  'starve-history': { file: 'storage-backup-scheduler.ts', edits: [['captureDelay / 2', 'captureDelay']] },
+  'forget-overdue-history': { file: 'storage-backup-scheduler.ts', edits: [['this.maintenanceDue ? 0 :', '']] },
   'skip-history-sharing': { file: 'storage-recovery.ts', edits: [['work.original, cost, controller.signal', 'undefined, cost, controller.signal']] },
   'trust-cached-history-path': { file: 'storage-recovery.ts', edits: [['reused?.has(prior) && member.revision', 'reused && member.revision']] },
-  'leave-history-backlog': { file: 'storage-recovery.ts', edits: [['this.scheduleNativeWork(costs.get(providerSource)?.hashedBytes ?? 0)', '']] },
+  'leave-history-backlog': { file: 'storage-recovery.ts', edits: [['this.scheduleNativeWork((nativeCost?.hashedBytes ?? 0) + (nativeCost?.archiveReadBytes ?? 0))', '']] },
   'reject-replaced-object': { file: 'storage-recovery.ts', edits: [['retry && before.ino !== after.ino', 'false']] },
   'capture-after-disposal': { file: 'storage-recovery.ts', edits: [["if (this.disposed) throw new AgentMuxError('The recovery owner has closed.", "if (false) throw new AgentMuxError('The recovery owner has closed."]] },
   'reread-native-identities': { file: 'providers/native-session-catalog-files.ts', edits: [['const scope = context[nativeIdentityObservation]', 'const scope = undefined']] },

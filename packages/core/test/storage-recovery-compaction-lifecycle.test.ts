@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { AgentMuxStorageRecovery, recoveryDirectorySource, recoveryDigest } from '../src/storage-recovery.js'
+import { BackupScheduler } from '../src/storage-backup-scheduler.js'
 import * as snapshot from '../src/storage-snapshot.js'
 
 async function fixture() {
@@ -85,4 +86,25 @@ it.each([true, false])('runs a queued full capture only while the owner remains 
   const { manifest, hash } = await owner.readManifest(latest.generationId, true)
   expect(hash).toBe(latest.manifestHash)
   expect(manifest.sources[0]!.members[0]!.sha256).toBe(recoveryDigest(dispose ? 'saved' : 'later'))
+})
+
+it('keeps an expired maintenance deadline across a busy capture and charges the next batch independently', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const scheduler = new BackupScheduler(new Map(), () => {})
+  onTestFinished(() => { scheduler.dispose(); vi.useRealTimers() })
+  const work = vi.fn()
+  scheduler.scheduleMaintenance(work, 40 * 1024 * 1024)
+  vi.advanceTimersByTime(30_000)
+  scheduler.begin(false, true)
+  vi.advanceTimersByTime(15_000)
+  expect(work).not.toHaveBeenCalled()
+  scheduler.finish()
+  scheduler.scheduleMaintenance(work, 0)
+  vi.advanceTimersByTime(1)
+  expect(work).toHaveBeenCalledTimes(1)
+  scheduler.scheduleMaintenance(work, 20 * 1024 * 1024)
+  vi.advanceTimersByTime(19_999)
+  expect(work).toHaveBeenCalledTimes(1)
+  vi.advanceTimersByTime(1)
+  expect(work).toHaveBeenCalledTimes(2)
 })

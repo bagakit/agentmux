@@ -357,6 +357,115 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     await fixture.reopen()
   })
 
+  it.each(['private', 'shared', 'corrupt'] as const)('rediscovers older %s history on an unchanged restart without scanning its contents on startup', async mode => {
+    const fixture = await physicalStorageFixture([history], mode === 'shared')
+    const { path, before } = fixture.objects[0]!
+    await fixture.owner.dispose()
+    const directory = fixture.owner.directory
+    const source = { id: 'provider.native', capture: async () => ({ members: [], revision: 'retired', gaps: [] }) }
+    const writer = new AgentMuxStorageRecovery(directory, fixture.owner.namespace, [source])
+    vi.advanceTimersByTime(1)
+    const latest = await writer.capture()
+    await writer.dispose()
+    if (mode === 'corrupt') await writeFile(path, Buffer.alloc(history.length, 42))
+    const cold = new AgentMuxStorageRecovery(directory, fixture.owner.namespace, [source])
+    cleanups.push(() => cold.dispose())
+    const reads = vi.spyOn(await import('../src/storage-snapshot.js'), 'hashRecoveryFile')
+    cleanups.push(async () => { reads.mockRestore() })
+    cold.start({ automatic: false })
+    await vi.waitFor(() => expect(cold.status().lastGeneration?.generationId).toBe(latest.generationId))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(reads).not.toHaveBeenCalledWith(path)
+    expect(fixture.attempts).not.toHaveBeenCalled()
+    cold.start()
+    vi.advanceTimersByTime(30_000)
+    expect(cold.status().state).toBe('capturing')
+    expect((await cold.capture({ changedOnly: true })).generationId).toBe(latest.generationId)
+    expect(reads).not.toHaveBeenCalledWith(path)
+    const probed: string[] = []
+    fault.beforeOpen = candidate => { if (candidate === path) probed.push(candidate) }
+    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.waitFor(() => expect(probed).toContain(path))
+    await vi.waitFor(async () => expect(await readdir(join(directory, 'pending'))).toEqual([]))
+    if (mode === 'private') {
+      expect(fileFlags(path)).toContain('compressed')
+      expect((await objectStorage(path)).allocated).toBeLessThan(before.allocated)
+    } else {
+      expect(fixture.attempts).not.toHaveBeenCalled()
+      if (mode === 'shared') {
+        expect(reads).not.toHaveBeenCalledWith(path)
+        await fixture.unchanged()
+      } else {
+        expect((await readFile(path)).equals(Buffer.alloc(history.length, 42))).toBe(true)
+        await expect(cold.inspect(fixture.first.generationId)).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+      }
+    }
+    expect(await cold.list()).toHaveLength(2)
+    if (mode !== 'corrupt') await fixture.reopen()
+  })
+
+  it('advances retained history before another unchanged notification can take the next capture slot', async () => {
+    const f = await physicalStorageFixture([history, Buffer.alloc(history.length, 'second')])
+    const point = await f.publish('retire')
+    f.owner.changed('provider.native')
+    const due = Date.now() + 30_000
+    await vi.advanceTimersByTimeAsync(20_000)
+    await vi.waitFor(() => expect(fileFlags(f.objects[1]!.path)).toContain('compressed'))
+    await vi.waitFor(async () => expect(await readdir(join(f.owner.directory, 'pending'))).toEqual([]))
+    expect(f.owner.status().pending).toBe(true)
+    vi.advanceTimersByTime(due - Date.now())
+    expect(f.owner.status().state).toBe('capturing')
+    expect((await f.owner.capture({ changedOnly: true })).generationId).toBe(point.generationId)
+    await f.reopen()
+  })
+
+  it('compresses only a superseded private Session database and reopens both SQLite cuts', async () => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-old-database-')))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const target = join(root, 'live.sqlite')
+    const live = new DatabaseSync(target)
+    try { live.exec('CREATE TABLE saved(id INTEGER PRIMARY KEY, body BLOB); INSERT INTO saved VALUES(1,zeroblob(2097152))') }
+    finally { live.close() }
+    const archive = async (output: string) => {
+      const file = join(output, 'session.sqlite')
+      await writeFile(file, await readFile(target), { mode: 0o600 })
+      const revision = recoveryDigest(await readFile(file))
+      return { members: [{ id: 'database', target, file, revision, kind: 'session-database' as const, capturedAt: Date.now() }], revision, gaps: [] }
+    }
+    const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'session-owner', [{ id: 'core.sessions', capture: archive }])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+    cleanups.push(async () => { await owner.dispose(); vi.useRealTimers() })
+    const cut = async () => {
+      owner.changed()
+      vi.advanceTimersByTime(30_000)
+      expect(owner.status().state).toBe('capturing')
+      const point = await owner.capture({ changedOnly: true })
+      expect(point.gaps).toEqual([])
+      return { point, path: owner.blobPath(recoveryDigest(await readFile(target))) }
+    }
+    const first = await cut()
+    expect(fileFlags(first.path)).not.toContain('compressed')
+    const changed = new DatabaseSync(target)
+    try { changed.exec('UPDATE saved SET id=2') } finally { changed.close() }
+    const second = await cut()
+    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.waitFor(() => expect(fileFlags(first.path)).toContain('compressed'))
+    await vi.waitFor(async () => expect(await readdir(join(owner.directory, 'pending'))).toEqual([]))
+    expect(fileFlags(second.path)).not.toContain('compressed')
+    await owner.dispose()
+    const cold = new AgentMuxStorageRecovery(owner.directory, owner.namespace, [])
+    cleanups.push(() => cold.dispose())
+    for (const [i, item] of [first, second].entries()) {
+      expect((await cold.inspect(item.point.generationId)).manifestHash).toBe(item.point.manifestHash)
+      const db = new DatabaseSync(item.path, { readOnly: true })
+      try {
+        expect(db.prepare('PRAGMA quick_check').get()?.quick_check).toBe('ok')
+        expect(db.prepare('SELECT id, length(body) AS bytes FROM saved').get()).toMatchObject({ id: i + 1, bytes: 2097152 })
+      } finally { db.close() }
+    }
+  })
+
   it('drains retained objects without new captures and keeps the next idle observation quiet', async () => {
     const fixture = await physicalStorageFixture([history, Buffer.alloc(history.length, 'second')])
     const published = await fixture.publish('reuse')

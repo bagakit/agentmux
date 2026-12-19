@@ -165,9 +165,13 @@ try {
   }
   if (mode === '--capture') {
     const coverage = 'storage-recovery-coverage.config.mts'
-    variants.push(['reject-replaced-object', 'rechecks the replacement inode once', coverage],
+    variants.push(['forget-overdue-history', 'keeps an expired maintenance deadline', coverage],
+      ['reject-replaced-object', 'rechecks the replacement inode once', coverage],
       ['capture-after-disposal', 'runs a queued full capture only', coverage])
     if (process.platform === 'darwin') variants.push(
+      ['lose-cold-history', 'rediscovers older private history', coverage],
+      ['ignore-older-database', 'superseded private Session database', coverage],
+      ['starve-history', 'advances retained history before', coverage],
       ['skip-history-sharing', 'shares a reused original on APFS', coverage],
       ['trust-cached-history-path', 'without reopening a previously reused Provider path', coverage],
       ['leave-history-backlog', 'drains retained objects without new captures', coverage])
