@@ -43,7 +43,7 @@ import {
 } from '../lib/composer-history'
 import { ComposerResubmitGuard } from '../lib/composer-resubmit-guard'
 import { needsInputReceipt } from '../lib/owned-input-wait'
-import { observeVisibleInputReceipts, editedThreadDraftOperation, useAppStore, agentSteerCanCancel, agentSteerCanEdit, agentSteerImageDraftRef, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
+import { observeMemberQueue, observeVisibleInputReceipts, editedThreadDraftOperation, useAppStore, agentSteerCanCancel, agentSteerCanEdit, agentSteerImageDraftRef, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
 import { originalInputDeliveryConfirmed, originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanEverDrain } from '../lib/agent-steer-queue-drain'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
@@ -311,7 +311,7 @@ export function AgentSessionComposer({
   mailboxOrigin?: OpenHttpLinkOrigin | undefined
   resultReview?: ((onNavigate: () => void) => ReactNode) | undefined
   /** Foreign execution facts and locator; drafts and queues still use sessionId as their canonical owner. */
-  source?: { target: SpaceMountMemberTarget; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; inputReading?: ComposerInputReading | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
+  source?: { target: SpaceMountMemberTarget; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; refresh?: () => Promise<SessionSnapshot>; inputReading?: ComposerInputReading | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
   visible?: boolean
   /** Activity's reader visibility for a projected Pane. A selected Mote Composer lives outside that reader. */
   projectedReaderVisible?: boolean | undefined
@@ -403,6 +403,20 @@ export function AgentSessionComposer({
   const session = source ? source.session : observedSession
   const currentSourceSession = useRef(source?.session)
   currentSourceSession.current = source?.session
+  const memberSession = source?.session?.kind === 'agent' ? source.session : undefined
+  const memberKey = source && JSON.stringify(source.target)
+  useEffect(() => {
+    if (!source || !visible) return
+    return observeMemberQueue(ownerKey, { target: source.target, current: () => currentSourceSession.current,
+      ...(source.refresh ? { refresh: source.refresh } : {}) })
+  }, [ownerKey, memberKey, visible, source?.refresh])
+  const memberCompletion = memberSession?.status.state === 'done' ? memberSession.status.observedAt : undefined
+  useEffect(() => {
+    if (!visible || memberSession?.processState !== 'running' || memberSession.pendingInteraction) return
+    const store = useAppStore.getState()
+    if (store.agentSteerQueues[ownerKey]?.some(entry => entry.originalMember && steerEntryWakesItself(entry, memberSession.control.run.runId)))
+      void store.flushAgentSteerQueue(ownerKey)
+  }, [ownerKey, memberKey, visible, memberSession?.processState, memberSession?.status.state, memberCompletion, Boolean(memberSession?.pendingInteraction)])
   const moteMain = !memberInput && moteDialogue?.target && main?.roleRevision && main.current && session?.kind === 'agent' &&
     main.current.sessionId === session.control.agentSessionId && main.current.hostId === session.control.hostId
     ? { target: moteDialogue.target, expectedRoleRevision: main.roleRevision } : undefined

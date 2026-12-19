@@ -1261,6 +1261,53 @@ function originalInputRoute(entry: Pick<AgentSteerQueueEntry, 'originalMember' |
   return { kind: 'space-member-target', target: { hostId: member.hostId, target: { ...member.target, expectedAdmission } } }
 }
 
+type MemberQueueReader = {
+  target: SpaceMountMemberTarget
+  current(): SessionSnapshot | undefined
+  refresh?(): Promise<SessionSnapshot>
+}
+const memberQueueReaders = new Map<string, Set<MemberQueueReader>>()
+
+export function observeMemberQueue(owner: string, reader: MemberQueueReader): () => void {
+  const readers = memberQueueReaders.get(owner) ?? new Set<MemberQueueReader>()
+  readers.add(reader)
+  memberQueueReaders.set(owner, readers)
+  return () => {
+    readers.delete(reader)
+    if (!readers.size) memberQueueReaders.delete(owner)
+  }
+}
+
+function memberQueueReader(owner: string, member: SpaceMountMemberTarget) {
+  for (const reader of memberQueueReaders.get(owner) ?? []) {
+    if (dequal(reader.target, member) && reader.current()?.kind === 'agent') return reader
+  }
+}
+
+function memberSessionMatches(owner: string, member: SpaceMountMemberTarget, session: AgentSteerSession) {
+  const target = member.target
+  return target.expectedAdmission && owner === originalSourceInputOwnerKey(target.runtimeId, target.agentSessionId) &&
+    session.hostId === session.control.hostId && session.control.agentSessionId === target.agentSessionId &&
+    session.control.run.runId === target.expectedRun.runId
+}
+
+function steerSession(state: Pick<AppState, 'sessions'>, owner: string, entry?: AgentSteerQueueEntry) {
+  if (!entry?.originalMember) return uniqueSessionPresentation(state.sessions, owner)
+  const session = memberQueueReader(owner, entry.originalMember)?.current()
+  return session?.kind === 'agent' && memberSessionMatches(owner, entry.originalMember, session) &&
+    entry.directInputControl && sessionOwnsControl(session, entry.directInputControl) ? session : undefined
+}
+
+async function refreshSteerSession(owner: string, entry: AgentSteerQueueEntry, control: AgentSessionControl) {
+  const member = entry.originalMember
+  if (!member) return api.sessions.refresh(control)
+  const reader = memberQueueReader(owner, member)
+  if (reader?.refresh) return reader.refresh()
+  const surface = await api.spaceMounts.member(member, () => {})
+  try { return await surface.call('read', {}) }
+  finally { await surface.dispose() }
+}
+
 function matchesResumeInputReceipt(control: AgentSessionControl, entry: AgentSteerQueueEntry, receipt: NonNullable<AgentSteerQueueEntry['resumeInputReceipt']>) {
   const original = entry.resumeInputIntent
   if (!original || control.hostId !== original.control.hostId || control.agentSessionId !== original.control.agentSessionId ||
@@ -7752,6 +7799,10 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
   const session = options?.originalSession ?? useAppStore.getState().sessions.find((item) => item.id === sessionId)
   if (!session || session.kind !== 'agent') return false
   const mainThread = options?.mainThread && options.moteMain && origin === 'manual'
+  if (options?.originalMember && (!options.originalSession || !memberSessionMatches(sessionId, options.originalMember, session))) {
+    (onRejected ?? useAppStore.getState().reportError)(new Error('The original membership, Session or Run is unconfirmed. Refresh the original member. Your draft is kept.'))
+    return false
+  }
   if (options?.originalMember && options.inputImages?.length) {
     (onRejected ?? useAppStore.getState().reportError)(new Error('Image input through this original member connection is unavailable. The original draft and attachments are retained.'))
     return false
@@ -16442,7 +16493,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async sendQueuedAgentSteer(sessionId, operationId) {
     let entry = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
-    const session = uniqueSessionPresentation(get().sessions, sessionId)
+    const session = steerSession(get(), sessionId, entry)
     if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && session?.kind === 'agent') {
       const delivery = originalResumeInputDelivery(originalResumeInputOperation(session.control, session.continuityOperations, entry))
       if (delivery) {
@@ -16481,9 +16532,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (session?.kind === 'agent' && !session.pendingInteraction && entry?.freshComposerIntent && !entry.mainThread && !entry.resumeInputIntent &&
         !entry.directInputBinding && !entry.inputIntakeStarted && entry.promptCondition === null &&
         !entry.reaction && !entry.goalContinuation && !entry.goalPmo && !entry.goalDispatch) {
-      const binding = manualComposerBinding(sessionId, entry.text, 'manual', { ...(entry.taskDelivery ? { taskDelivery: entry.taskDelivery } : {}), ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.execution === undefined ? {} : { execution: entry.execution }), ...(entry.browserInput ? { browserInput: entry.browserInput } : {}), ...(entry.browserRecipient ? { browserRecipient: entry.browserRecipient } : {}), ...(entry.inputImages ? { inputImages: entry.inputImages } : {}) })
+      const binding = manualComposerBinding(sessionId, entry.text, 'manual', {
+        ...(entry.originalMember ? { originalSession: session } : {}),
+        ...(entry.taskDelivery ? { taskDelivery: entry.taskDelivery } : {}),
+        ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.execution === undefined ? {} : { execution: entry.execution }), ...(entry.browserInput ? { browserInput: entry.browserInput } : {}), ...(entry.browserRecipient ? { browserRecipient: entry.browserRecipient } : {}), ...(entry.inputImages ? { inputImages: entry.inputImages } : {}) })
       if (binding) {
-        entry = { ...entry, directInputBinding: binding, directInputControl: structuredClone(entry.browserRecipient ?? entry.browserInput?.control ?? session.control), runId: binding.expectedRun.runId, execution: 'immediate' }
+        const { inputEpoch: _epoch, ...intent } = binding
+        const directInputBinding = entry.originalMember ? { ...intent, ...(entry.inputEpoch === undefined ? {} : { inputEpoch: entry.inputEpoch }) } : binding
+        entry = { ...entry, directInputBinding, directInputControl: structuredClone(entry.browserRecipient ?? entry.browserInput?.control ?? session.control), runId: binding.expectedRun.runId, execution: 'immediate' }
         const selected = entry
         set(current => ({ focusQueryRounds: bindFocusRun(current.focusQueryRounds, sessionId, selected, binding.expectedRun.runId),
           agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], operationId, item =>
@@ -16684,8 +16740,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   flushAgentSteerQueue(sessionId, explicitOperationId) {
     set((state) => reconcileDeliveredSteers(state, sessionId))
     const current = get()
-    const target = uniqueSessionPresentation(current.sessions, sessionId)
     const selected = current.agentSteerQueues[sessionId]?.find(entry => entry.operationId === explicitOperationId)
+    const target = steerSession(current, sessionId, selected)
     // Controlled input keeps its original Core route even when its presentation is absent.
     const requested = explicitOperationId !== undefined && selected && !selected.archived && steerOwnerMatches(selected, target) &&
       (selected.mainThread || selected.directInputBinding || target?.kind === 'agent' && (selected.runId === undefined || steerEntryTargetsRun(selected, target.control.run.runId)))
@@ -16754,12 +16810,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             }
           }
           if (endpointIssue && drain.explicitSteers.size === 0) { refuseSelections('CONTROL_UNAVAILABLE', `Original Host ${sessionHostId} endpoint is ${endpointIssue.availability}: ${endpointIssue.message}`); return }
-          const pendingEntries = state.agentSteerQueues[sessionId]?.filter(item =>
-            (!item.directInputBinding || drain.explicitSteers.has(item.operationId) || item.freshComposerIntent && !item.inputIntakeStarted && !item.inputReceipt) &&
-            !item.archived && !item.awaitingExplicitSend && steerOwnerMatches(item, session) &&
-            (!item.mainThread || drain.explicitSteers.has(item.operationId)) &&
-            (!item.reaction || item.inputIntakeStarted || currentRunId !== undefined && steerEntryTargetsRun(item, currentRunId)) &&
-            ((item.mainThread || item.directInputBinding) && drain.explicitSteers.has(item.operationId) || currentRunId !== undefined && (item.runId === undefined || steerEntryTargetsRun(item, currentRunId))))
+          const pendingEntries = state.agentSteerQueues[sessionId]?.filter(item => {
+            if (item.archived || item.awaitingExplicitSend) return false
+            const source = item.originalMember ? steerSession(state, sessionId, item) : session
+            const runId = source?.kind === 'agent' ? source.control.run.runId : undefined
+            const explicit = drain.explicitSteers.has(item.operationId)
+            return (!item.directInputBinding || explicit || item.freshComposerIntent && !item.inputIntakeStarted && !item.inputReceipt) &&
+              steerOwnerMatches(item, source) && (!item.mainThread || explicit) &&
+              (!item.reaction || item.inputIntakeStarted || runId !== undefined && steerEntryTargetsRun(item, runId)) &&
+              ((item.mainThread || item.directInputBinding) && explicit || runId !== undefined && (item.runId === undefined || steerEntryTargetsRun(item, runId)))
+          })
           // Explicit steer selects its exact intent, leaving queue-only work untouched. Multiple
           // explicit requests retain their author order in this one queue, including across awaits.
           const selected = retryEntry ?? pendingEntries?.find(item => drain.explicitSteers.has(item.operationId)) ??
@@ -16769,6 +16829,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             else refuseSelections('CONTROL_REQUEST_CONFLICT', 'The selected original message is archived, paused or belongs to a different Run before dispatch.')
             return
           }
+          if (selected.originalMember) session = steerSession(state, sessionId, selected) ?? undefined
           // Once the interaction clears, choose the usual controlled input on the already selected Run.
           const reactionBinding = session?.kind === 'agent' && !session.pendingInteraction && selected.reaction &&
             !selected.directInputBinding && !selected.inputIntakeStarted && selected.promptCondition === null
@@ -16911,7 +16972,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             return
           }
           // Capture before recovery: a newly restored binding grants no save bypass.
-          const explicitlyBound = explicitAttempt && currentRunId !== undefined && entry.runId === currentRunId
+          const explicitlyBound = explicitAttempt && session?.kind === 'agent' && entry.runId === session.control.run.runId
           let preparedHere = false
           let dispatchStarted = false
           let savingOriginalInput = false
@@ -16965,7 +17026,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               if (observed) assertOriginal(observed)
               const liveInput = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
               if (!liveInput || !matchesAttempt(liveInput) || !dequal(liveInput.inputReceipt?.ref, saved?.ref)) return
-              if (!observed && !saved && entry.recoveredSourceInput !== undefined && entry.inputIntakeStarted) throw controlFailure(
+              if (!observed && entry.recoveredSourceInput !== undefined && entry.inputIntakeStarted) throw controlFailure(
                 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original saved request may already have been submitted. Its receipt is still unconfirmed; no input was sent again. Keep this request and check its original Core.')
               // An observation attempt is not intake. Freeze effect custody only after
               // the read, immediately before the original submit/rejoin or known receipt.
@@ -17018,6 +17079,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               continue
             }
             if (session?.kind !== 'agent') throw controlFailure('UNKNOWN_AGENT_SESSION', 'The original Agent Session disappeared before queue dispatch. No replacement or input was created.')
+            if (entry.originalMember && (!entry.runId || entry.resumeInputIntent)) throw controlFailure('STALE_AGENT_SESSION',
+              'The original member Run is unconfirmed. Refresh the original member before sending. The message is kept.')
             if (entry.runId === undefined || entry.resumeInputIntent) {
               set((current) => ({ agentSteerQueues: { ...current.agentSteerQueues,
                 [sessionId]: projectSteer(current.agentSteerQueues[sessionId]!, entry.operationId, item => {
@@ -17104,7 +17167,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               })
             }
             pending = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
-            session = uniqueSessionPresentation(get().sessions, sessionId) ?? undefined
+            session = steerSession(get(), sessionId, entry) ?? undefined
             if (!pending || !matchesAttempt(pending) || session?.kind !== 'agent') { if (explicitAttempt) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message or Agent Session changed during preparation.'); return }
             if (!steerEntryTargetsRun(pending, session.control.run.runId)) throw new Error(
               'The bound Run changed before dispatch. The delivery result is unknown; this message will not be sent to another Run.')
@@ -17115,12 +17178,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               // Queue tails bind only as they reach dispatch. The public refresh reads Core's
               // admission identity; activity status and timeline receipts cannot replace it.
               deliveryAttempt.stage = 'condition-refresh'
-              const fresh = await api.sessions.refresh(session.control)
+              const fresh = await refreshSteerSession(sessionId, entry, session.control)
               if (fresh.kind !== 'agent' || fresh.hostId !== attemptHostId || fresh.control.hostId !== attemptHostId ||
                 fresh.control.agentSessionId !== attemptSessionId || fresh.control.run.runId !== pending.runId) throw new Error(
                 'The original Session binding changed before message preparation. Your message is kept without dispatch.')
               const latest = get()
-              const live = uniqueSessionPresentation(latest.sessions, sessionId)
+              const live = steerSession(latest, sessionId, entry)
               const selected = latest.agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
               if (live?.kind !== 'agent' || !sessionOwnsControl(live, fresh.control)) {
                 if (explicitAttempt) throw controlFailure('STALE_AGENT_SESSION', 'The original Session binding changed before dispatch. Your message is kept without dispatch.')
@@ -17153,7 +17216,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             deliveryAttempt.stage = 'queue-persistence'
             await flushMessageWorkbench(explicitlyBound)
             pending = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
-            session = uniqueSessionPresentation(get().sessions, sessionId) ?? undefined
+            session = steerSession(get(), sessionId, entry) ?? undefined
             if (!pending || !matchesAttempt(pending) || session?.kind !== 'agent') { if (explicitAttempt) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message or Agent Session changed during preparation.'); return }
             const condition = validateAgentPromptCondition(pending.promptCondition)
             if (session.hostId !== attemptHostId || session.control.hostId !== attemptHostId ||
@@ -17166,7 +17229,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             // Both the checkpoint and synchronous phase subscribers may change
             // eligibility. Only this call's never-submitted condition can be released.
             const snapshot = get()
-            const target = uniqueSessionPresentation(snapshot.sessions, sessionId)
+            const target = steerSession(snapshot, sessionId, entry)
             const selected = snapshot.agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
             if (!selected || !matchesAttempt(selected) || target?.kind !== 'agent' || !sessionOwnsControl(target, session.control)) return
             if (!canPrepare(selected, target)) {
@@ -17185,7 +17248,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             preparationRetryCalls.set(retryKey, retryCall)
             const retryTarget = session, retryMessage = pending
             const currentRetryIntent = () => {
-              const current = get(), target = uniqueSessionPresentation(current.sessions, sessionId)
+              const current = get(), target = steerSession(current, sessionId, entry)
               const original = current.agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
               return target?.kind === 'agent' && target.processState === 'running' && !target.pendingInteraction &&
                 target.hostId === attemptHostId && target.control.hostId === attemptHostId && target.control.agentSessionId === attemptSessionId &&
@@ -17196,14 +17259,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               await submitWithPreparationRetry({ agentSessionId: attemptSessionId, runId: attemptRunId!, operationId: entry.operationId,
                 explicit: explicitAttempt && pending.execution === 'immediate', signal: retryCall.signal, current: currentRetryIntent,
                 refresh: async () => {
-                  const fresh = await api.sessions.refresh(retryTarget.control)
+                  const fresh = await refreshSteerSession(sessionId, entry, retryTarget.control)
                   return fresh.kind === 'agent' && fresh.processState === 'running' && !fresh.pendingInteraction &&
                     fresh.hostId === attemptHostId && fresh.control.hostId === attemptHostId && fresh.control.agentSessionId === attemptSessionId &&
                     fresh.control.run.runId === condition.expectedRun.runId && fresh.promptSubmissionPredecessor === condition.afterSubmissionId
                 },
                 progress: preparationWait => set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
                   [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], entry.operationId, item => matchesAttempt(item) ? { ...item, preparationWait } : item) } })),
-                submit: async preparationRetry => { const receipt = await api.sessions.submitPrompt(retryTarget.control, retryMessage.text, retryMessage.operationId, condition,
+                submit: async preparationRetry => { const receipt = await api.sessions.submitPrompt(retryMessage.originalMember ? originalInputRoute(retryMessage) : retryTarget.control, retryMessage.text, retryMessage.operationId, condition,
                   explicitAttempt ? { allowUncertainTurn: true, ...(retryMessage.focusTask ? { focusTask: retryMessage.focusTask } : {}), ...(retryMessage.moteSource ? { moteSource: retryMessage.moteSource } : {}), ...(retryMessage.moteMain ? { moteMain: retryMessage.moteMain } : {}),
                     ...(retryMessage.execution === 'immediate' ? { execution: 'immediate' as const } : {}), ...(preparationRetry ? { preparationRetry } : {}) }
                     : { ...(retryMessage.focusTask ? { focusTask: retryMessage.focusTask } : {}), ...(retryMessage.execution === 'immediate' ? { execution: 'immediate' as const } : {}), ...(retryMessage.moteSource ? { moteSource: retryMessage.moteSource } : {}), ...(retryMessage.moteMain ? { moteMain: retryMessage.moteMain } : {}) },
@@ -17218,8 +17281,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             drain.submitted.add(entry.operationId)
             set((current) => {
               const target = uniqueSessionPresentation(current.sessions, sessionId)
-              if (target?.kind !== 'agent' || target.hostId !== attemptHostId || target.control.hostId !== attemptHostId ||
-                target.control.agentSessionId !== attemptSessionId) return current
+              if (!entry.originalMember && (target?.kind !== 'agent' || target.hostId !== attemptHostId || target.control.hostId !== attemptHostId ||
+                target.control.agentSessionId !== attemptSessionId)) return current
               const next = filterSteers(current.agentSteerQueues[sessionId] ?? [], item => !matchesAttempt(item))
               const agentSteerQueues = { ...current.agentSteerQueues }
               if (next.length) agentSteerQueues[sessionId] = next
@@ -17280,7 +17343,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             set((current) => {
               const pending = current.agentSteerQueues[sessionId]
               const target = uniqueSessionPresentation(current.sessions, sessionId)
-              if (!pending || !entry.directInputBinding && (target?.kind !== 'agent' || target.hostId !== attemptHostId || target.control.hostId !== attemptHostId ||
+              if (!pending || !entry.directInputBinding && !entry.originalMember && (target?.kind !== 'agent' || target.hostId !== attemptHostId || target.control.hostId !== attemptHostId ||
                 target.control.agentSessionId !== attemptSessionId)) return current
               return {
                 agentSteerQueues: {
@@ -17304,10 +17367,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             // A readiness/reconnect wake arriving during the attempt must not be lost.
             const stillPending = get().agentSteerQueues[sessionId]?.some((item) => item.operationId === entry.operationId)
             const fresh = get()
-            const freshSession = fresh.sessions.find(item => item.id === sessionId)
-            const explicitPending = fresh.agentSteerQueues[sessionId]?.some(item =>
-              drain.explicitSteers.has(item.operationId) && !item.archived && !item.awaitingExplicitSend &&
-              (item.directInputBinding || freshSession?.kind === 'agent' && (item.runId === undefined || steerEntryTargetsRun(item, freshSession.control.run.runId))))
+            const explicitPending = fresh.agentSteerQueues[sessionId]?.some(item => {
+              if (!drain.explicitSteers.has(item.operationId) || item.archived || item.awaitingExplicitSend) return false
+              const freshSession = steerSession(fresh, sessionId, item)
+              return item.directInputBinding || freshSession?.kind === 'agent' && (item.runId === undefined || steerEntryTargetsRun(item, freshSession.control.run.runId))
+            })
             if (!explicitPending && (explicitAttempt || stillPending && !drain.wake)) return
           } finally {
             // A disappearing projection or new execution choice can end the attempt

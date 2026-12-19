@@ -377,7 +377,8 @@ export function SpaceMemberWorkface({
       {...(original && session?.kind === 'agent' && session.processState === 'running' ? {
         onOpenTerminal: () => useAppStore.getState().setViewMode(ownerKey, 'terminal', { focus: false })
       } : {})}
-      source={{ target, viewMode: mode, ...(session ? { session } : {}), ...(inputReading ? { inputReading } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} resourceWorkspaceId={privateInput?.workspaceId} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
+      source={{ target, viewMode: mode, ...(session ? { session } : {}), ...(original ? { refresh: () => original.surface.call('read', {}) } : {}),
+        ...(inputReading ? { inputReading } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} resourceWorkspaceId={privateInput?.workspaceId} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
   </div></LoadedConversationProseScope>
 }
 export { SpaceMemberWorkface as MountedSpaceAgent }
