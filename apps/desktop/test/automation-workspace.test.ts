@@ -110,8 +110,8 @@ it.each(['ready', 'expired', 'revoked'])('lets the original Hosts decide eligibi
     rows.push({ ...row, ref: { ...row.ref, hostId: id } })
   }
   let revoked = false
-  const call: Call = (host, method, input) => hosts.get(host)!.automation.call(method, input,
-    revoked && host === 'ahead' ? { ...user, principal: { kind: 'device', id: 'viewer' } } : user)
+  const call = ((host, method, input) => hosts.get(host)!.automation.call(method, input,
+    revoked && host === 'ahead' ? { ...user, principal: { kind: 'device', id: 'viewer' } } : user)) as Call
   const { controller } = createAutomationBatches(call, { load: async () => [], save: vi.fn() }, vi.fn(), routes)
   const plan = await controller.preview('pause', rows)
   expect(plan.items.every(item => item.ready)).toBe(true)
