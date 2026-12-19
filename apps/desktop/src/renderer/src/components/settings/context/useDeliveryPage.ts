@@ -169,6 +169,12 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
       }
       early.clear()
       publish()
+    }, () => {
+      // Leave the last rows available for reading and independent actions.
+      // Only a fresh inventory may confirm access or absence for a new grant.
+      if (confirmed !== revision) return
+      confirmed = -1
+      publish()
     })
     return () => { release(); readers.delete(observe); unsubscribe?.() }
   }, [active, scope, revision, writes])
@@ -176,7 +182,7 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
   return {
     page: settled && !state.error ? state.page : undefined,
     displayPage: state?.page,
-    key: state?.page ? JSON.stringify([scope, state.revision]) : undefined,
+    key: state?.page ? JSON.stringify([scope, revision]) : undefined,
     refreshing: !!state?.page && !settled,
     error: settled ? state.error : undefined, reload,
     change: (item: ContextSubscription) => state?.changes.get(identity(item))

@@ -17,16 +17,18 @@ export function useContextRead<M extends 'context.events' | 'context.connectors'
     if (!active) return
     setResult(undefined)
     const saved = method === 'context.sources' || method === 'context.history' || method === 'context.item'
+    const directory = method === 'context.sources' && !('source' in input && input.source)
     let source = 'source' in input && input.source ? sourceKey(input.source) : undefined
     return readContext(saved || method === 'context.events' ? change => {
       if (change.kind === 'subscription' && 'subscriptionId' in input) return input.subscriptionId === change.subscriptionId
+      if (directory && change.kind === 'collection') return sourceKey(change.source)
       if (source && source !== sourceKey(change.source)) return false
       return change.kind === 'collection' || (change.kind === 'source' && saved) ||
-        (change.kind === 'activity' && method === 'context.history')
+        (change.kind === 'activity' && method === 'context.history' && 'recent' in input && input.recent === true)
     } : undefined, async current => {
       try {
         const page = await api.userContext.call(method, input)
-        if (!current()) return
+        if (!current(directory && 'sources' in page ? page.sources.map(row => sourceKey(row.source)) : undefined)) return
         if ('subscription' in page) source = sourceKey(page.subscription.source)
         setResult({ key, page })
       } catch (error) {

@@ -59,51 +59,66 @@ export function forGrant(target: MotePreferencesTarget, subscriptionId?: string)
 type Match = (change: UserContextChange) => boolean | string
 type Read = (current: (members?: string[]) => boolean, full: boolean) => Promise<void>
 
-// Invalidate immediately, but combine a burst into a single trailing read. A slow
-// reply cannot establish access or an error after a newer change or a route exit.
-export function readContext(matches: Match | undefined, load: Read) {
+// Progress can make the next read necessary without disqualifying this one.
+// A changed grant, source policy or connection cannot certify an older reply.
+export function readContext(matches: Match | undefined, load: Read, onInvalidate?: () => void) {
   let active = true
-  let dirty = false
+  let reading = false
   let full = true
+  let invalid = false
+  let pending = false
   let members: Set<string> | undefined
-  const changed = new Set<string>()
-  let reading = true
+  const changed = new Map<string, boolean>()
   let timer: ReturnType<typeof setTimeout> | undefined
   function schedule() {
-    if (reading || timer) return
-    timer = setTimeout(run, 80)
+    if (active && !reading && pending && !timer) timer = setTimeout(run, 80)
+  }
+  function request(replace: boolean) {
+    pending = true
+    if (replace && !invalid) {
+      invalid = true
+      onInvalidate?.()
+    }
+    schedule()
   }
   async function run() {
     timer = undefined
-    dirty = false
+    pending = invalid = false
     reading = true
     try {
       await load(keys => {
-        if (!active || dirty) return false
-        if (keys) {
-          if (keys.some(key => changed.has(key))) { dirty = true; return false }
-          members = new Set(keys)
+        if (!active || invalid) return false
+        if (keys) members = new Set(keys)
+        for (const [key, replace] of changed) {
+          if (!members || members.has(key)) request(replace)
         }
-        return true
+        changed.clear()
+        return !invalid
       }, full)
-      if (!dirty) full = false
+      if (!invalid) full = false
     } finally {
       reading = false
       changed.clear()
-      if (active && dirty) schedule()
+      schedule()
     }
   }
   const release = matches && observeContext(change => {
-    if (!change) full = true
-    const match = change ? matches(change) : true
-    if (match === false) return
-    if (typeof match === 'string' && !members?.has(match)) {
-      // Only the reply can tell us whether this new member is on its page.
-      if (reading) changed.add(match)
-      if (reading || members) return
+    if (!change) {
+      full = true
+      return request(true)
     }
-    dirty = true
-    schedule()
+    const match = matches(change)
+    if (match === false) return
+    const replace = change.kind !== 'collection' && change.kind !== 'activity'
+    if (typeof match === 'string') {
+      // The incoming page decides membership, even if the old page was empty.
+      if (reading) {
+        changed.set(match, replace || !!changed.get(match))
+        return
+      }
+      if (members && !members.has(match)) return
+    }
+    request(replace)
   })
   void run()
   return () => {
