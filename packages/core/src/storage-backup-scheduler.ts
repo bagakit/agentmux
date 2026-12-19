@@ -56,7 +56,7 @@ export class BackupScheduler {
 
   get pending(): boolean { return this.dirtySources.size > 0 }
   pendingSource(id: string): boolean { return this.dirtySources.has(id) }
-  deferred(id: string): boolean { return this.sourceSchedule.has(id) }
+  deferred(id: string): boolean { return this.pendingSource(id) || this.sourceDue(id) > performance.now() }
 
   watch(): void {
     for (const source of this.sources.values()) this.attachSource(source)
@@ -190,7 +190,19 @@ export class BackupScheduler {
     this.ownerRetry = deferCaptureRetry(this.ownerRetry, maximumRetryDelay, ownerCost)
   }
 
-  finish(): void {
+  finish(verification?: { selected: ReadonlySet<string>; costs: ReadonlyMap<string, CaptureCost> }): void {
+    // Publication can recheck an unselected source's retained bytes even
+    // if the capture eventually fails. Pace its next change without making
+    // it dirty or moving a pending capture or retry repeatedly into the future.
+    if (verification) for (const [id, cost] of verification.costs) {
+      if (verification.selected.has(id) || !this.sources.has(id)) continue
+      const cooldown = digestDelay(id, cost.hashedBytes)
+      if (cooldown <= captureDelay) continue
+      const previous = this.sourceSchedule.get(id)
+      const due = performance.now() + cooldown
+      if (previous && ('delay' in previous || this.dirtySources.has(id) || previous.due >= due)) continue
+      this.sourceSchedule.set(id, { cooldown, due })
+    }
     this.running = false
     this.scheduleCapture()
   }

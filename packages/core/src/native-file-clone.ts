@@ -61,6 +61,24 @@ export function nativeFileAllocation(file: FileHandle): { kind: 'private' | 'com
   }
   return { kind: 'ineligible' }
 }
+// A truncated clone may have its own clone ID. Compare one complete data
+// block on the same volume for a lower bound on sharing, never for identity.
+const F_LOG2PHYS_EXT = 65
+let darwinFcntl: ((fd: number, command: number, type: string, data: Buffer) => number) | undefined
+export function sharesFirstDarwinBlock(file: FileHandle, source: FileHandle): boolean {
+  if (process.platform !== 'darwin') return false
+  darwinFcntl ??= darwinLibrary().func('int fcntl(int fd, int command, ...)')
+  const firstBlock = (fd: number) => {
+    const extent = Buffer.alloc(20)
+    extent.writeBigInt64LE(4096n, 4)
+    if (darwinFcntl!(fd, F_LOG2PHYS_EXT, 'void *', extent) !== 0 || extent.readBigInt64LE(4) < 4096n) return
+    const offset = extent.readBigInt64LE(12)
+    if (offset > 0n && offset % 4096n === 0n) return offset
+  }
+  const block = firstBlock(file.fd)
+  return block !== undefined && block === firstBlock(source.fd)
+}
+
 /** Darwin getattrlist(2): a nonzero ATTR_CMN_GEN_COUNT is a monotonic data
  * generation, unchanged iff data is unchanged. Zero (including mmap writers)
  * means unknown. mtime/ctime and matching samples cannot substitute for it. */
@@ -89,9 +107,9 @@ export function canCloneDarwinData(file: FileHandle, flags = darwinFileFlags(fil
 
 const darwinReadOnly = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW | 0x1000000
 
-export async function openDarwinFileAt(parent: DirectoryWriteParent, name: string): Promise<FileHandle> {
-  const fd = directoryOpenAt(parent, name, darwinReadOnly, 0)
-  try { return await open(`/dev/fd/${fd}`, 'r') } finally { closeSync(fd) }
+export async function openDarwinFileAt(parent: DirectoryWriteParent, name: string, writable = false): Promise<FileHandle> {
+  const fd = directoryOpenAt(parent, name, writable ? darwinReadOnly | constants.O_RDWR : darwinReadOnly, 0)
+  try { return await open(`/dev/fd/${fd}`, writable ? 'r+' : 'r') } finally { closeSync(fd) }
 }
 
 export function statDarwinFileAt(parent: DirectoryWriteParent, name: string): BigIntStats {

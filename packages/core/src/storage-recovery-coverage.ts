@@ -118,7 +118,7 @@ function latestSourceGaps(ordered: readonly Pick<Entry, 'manifest'>[]) {
 
 /** Several partial captures cannot replace one coherent set of files. */
 function uncoveredGroups(groups: Map<string, RecoveryMember[]>, newer: Map<string, ProviderGroup[]>,
-  replacements: Set<RecoveryMember[]>, bindings?: Record<string, string>) {
+  replacements: Map<RecoveryMember[], string>, bindings?: Record<string, string>) {
   const sessions = new Set<string>()
   let memberCount = 0
   for (const [session, members] of groups) {
@@ -134,7 +134,7 @@ function uncoveredGroups(groups: Map<string, RecoveryMember[]>, newer: Map<strin
     const digest = bindings?.[session]
     const replacement = candidates?.find(cut => (digest === undefined || digest === cut.digest) && group.every(id => cut.files.has(id)))
     if (replacement) {
-      replacements.add(replacement.members)
+      replacements.set(replacement.members, providerSource)
       continue
     }
     const cut = { digest, files: new Set(group), members }
@@ -156,7 +156,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   // Keep the original observation of a projected source, including its real gaps.
   const incompleteSources = latestSourceGaps(entries)
   const gapDependents = new Set<string>()
-  const replacementsByGeneration = new Map<string, Set<RecoveryMember[]>>()
+  const replacementsByGeneration = new Map<string, Map<RecoveryMember[], string>>()
   let sessionWitness: { createdAt: number; database: RecoveryMember } | undefined
   const byId = new Map(entries.map(entry => [entry.manifest.generationId, entry]))
   // Process an interrupted publication after its exact parent, even when both
@@ -178,7 +178,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   for (const { manifest, hash } of ordered) {
     const sources: RecoveryRetentionSource[] = []
     const reasons = new Set<RecoveryRetentionReason>()
-    const witnesses = new Set<RecoveryMember[]>()
+    const witnesses = new Map<RecoveryMember[], string>()
     let groups: Map<string, RecoveryMember[]> | null = null
     let needed: ReturnType<typeof uncoveredGroups> | undefined
     for (const source of manifest.sources) {
@@ -196,7 +196,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
         const before = seen.size
         for (const member of source.members) {
           const replacement = seen.get(member.id)
-          if (replacement) witnesses.add(replacement)
+          if (replacement) witnesses.set(replacement, source.id)
           else seen.set(member.id, source.members)
         }
         coveredMembers.set(source.id, seen)
@@ -322,9 +322,9 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   }
   // Ordinary sources can have cross-file restore dependencies. Verify the
   // whole contributing source once, even if it replaced many earlier members.
-  const replacementGroups = new Set<RecoveryMember[]>()
+  const replacementGroups = new Map<RecoveryMember[], string>()
   for (const [id, groups] of replacementsByGeneration) {
-    if (!retained.has(id)) for (const group of groups) replacementGroups.add(group)
+    if (!retained.has(id)) for (const [members, sourceId] of groups) replacementGroups.set(members, sourceId)
   }
   return { publications, reasonsByGeneration, sourcesByGeneration, replacementGroups, incompleteSources }
 }
