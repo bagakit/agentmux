@@ -525,3 +525,74 @@ it('rejects foreign frames, extra credentials and non-settings methods before ro
     expect(route).not.toHaveBeenCalled()
   } finally { await desktop.dispose() }
 })
+
+it('shares one local Context reader per document, reconnects and releases it across navigation', async () => {
+  const desktop = await owningBridge()
+  const source = { adapterId: 'fixture', accountId: 'original', channelId: 'shared' }
+  const socketPath = join(bridge.directory, 'updates.sock')
+  const owner = new ContextMux({ path: join(bridge.directory, 'updates.sqlite'), profile: vi.fn(),
+    authorize: vi.fn(async () => { throw Error('Personal source does not require a Mote') }),
+    channels: [{ adapterId: source.adapterId, capabilities: ['account', 'history'], account: async () => source.accountId,
+      collect: async () => { throw Error('Observation cannot collect messages') } }] })
+  let server = new AgentMuxControlServer({ socketPath, userContext: owner })
+  const endpoint = { transport: 'unix', path: socketPath } as const
+  const ui = await connectAgentMuxRpc({ endpoint })
+  const peer = await connectAgentMuxRpc({ endpoint })
+  const releases: Array<() => void> = []
+  try {
+    await server.start()
+    Object.assign(desktop.client, { forwardRpc: ui.call.bind(ui), subscribeRpc: ui.subscribe.bind(ui) })
+    const watches = vi.spyOn(desktop.runtime, 'subscribeOriginalCore')
+    vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+    const { api } = await import('../src/renderer/src/lib/api')
+    for (const method of ['userContext:watch', 'userContext:cancel']) {
+      expect(() => bridge.handlers.get(method)!({ sender: desktop.sender, senderFrame: {} }, 'foreign')).toThrow('Untrusted application')
+    }
+    await expect(bridge.invoke('userContext:call', 'context.watch', {})).resolves.toMatchObject({ ok: false })
+    expect(watches).not.toHaveBeenCalled()
+    const { observeContext } = await import('../src/renderer/src/lib/context-observation')
+    const first = vi.fn(), second = vi.fn(), status = vi.fn()
+    const stop = observeContext(first)
+    releases.push(stop, observeContext(second))
+    await vi.waitFor(() => expect(first.mock.calls).toEqual([[]]))
+    expect(second.mock.calls).toEqual([[]])
+    expect(watches).toHaveBeenCalledOnce()
+    expect(watches.mock.calls[0]?.slice(0, 3)).toEqual(['local', 'context.watch', {}])
+    const signal = watches.mock.calls[0]![4].signal!
+    desktop.sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+    desktop.sender.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false })
+    expect(signal.aborted).toBe(false)
+    const entry = await peer.call('context.source', { source, enabled: true, retention: 'metadata' })
+    const change = { kind: 'source', source }
+    await vi.waitFor(() => expect(first.mock.calls).toEqual([[], [change]]))
+    expect(second.mock.calls).toEqual(first.mock.calls)
+    stop()
+    expect(signal.aborted).toBe(false)
+    desktop.sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    expect(signal.aborted).toBe(true)
+    releases.pop()!()
+    await Promise.resolve()
+    const close = api.userContext.onChange(second, status)
+    releases.push(close)
+    await vi.waitFor(() => expect(status.mock.calls).toEqual([['ready']]))
+    await server.stop()
+    await vi.waitFor(() => expect(status.mock.calls).toEqual([['ready'], ['unavailable']]))
+    server = new AgentMuxControlServer({ socketPath, userContext: owner })
+    await server.start()
+    expect(await api.userContext.call('context.sources', { source })).toMatchObject({ sources: [entry] })
+    await vi.waitFor(() => expect(status.mock.calls).toEqual([['ready'], ['unavailable'], ['ready']]), { timeout: 5000 })
+    await peer.call('context.source', { source, enabled: false, retention: 'metadata', expectedRevision: entry.revision })
+    await vi.waitFor(() => expect(second.mock.calls).toEqual([[], [change], [change]]))
+    expect(first.mock.calls).toEqual([[], [change]])
+    const active = watches.mock.calls.at(-1)![4].signal!
+    expect(active.aborted).toBe(false)
+    close()
+    expect(active.aborted).toBe(true)
+  } finally {
+    for (const release of releases) release()
+    await Promise.all([ui.dispose(), peer.dispose()])
+    await server.stop()
+    owner.close()
+    await desktop.dispose()
+  }
+}, 30_000)
