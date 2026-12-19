@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
 import { AutomationQueue } from '@agentmux/cadence'
-import { AgentMuxControlServer, AgentMuxError, ContinuousProgressScheduler, connectAgentMuxRpc } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxError, ContinuousProgressScheduler, connectAgentMuxRpc, observeAgent } from '@agentmux/core'
 import { moteScheduleInputOperationId, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import { withAgentInputClaimLease } from '../../../packages/core/src/agent-input-claim-lease.js'
 import { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-global-message-queue.js'
@@ -169,7 +169,7 @@ it.each(['confirmed', 'unobserved', 'rolled-back', 'missing-key'] as const)('rec
 })
 
 it.each(['worker', 'successor'].flatMap(agentSessionId =>
-  ['continuity', 'inspection'].map(stage => ({ agentSessionId, stage }))))('yields only to manual input on the actual scheduled recipient ($agentSessionId during $stage)', async ({ agentSessionId, stage }) => {
+  ['identity', 'creation', 'continuity', 'inspection'].map(stage => ({ agentSessionId, stage }))))('yields only to manual input on the actual scheduled recipient ($agentSessionId during $stage)', async ({ agentSessionId, stage }) => {
   const owner = await scheduledAgent()
   try {
     const { fixture, manager, create } = owner
@@ -182,7 +182,20 @@ it.each(['worker', 'successor'].flatMap(agentSessionId =>
         operationId: 'manual', ownerInstanceId: 'original' }, { principal: { kind: 'user', id: 'person' } })
       return result.receipt?.status
     })
-    if (stage === 'continuity') {
+    if (stage === 'identity') {
+      const identity = fixture.client.readAgentIdentity.bind(fixture.client)
+      vi.spyOn(fixture.client, 'readAgentIdentity').mockImplementationOnce(async id => {
+        const binding = await identity(id)
+        await interrupt()
+        return binding
+      })
+    } else if (stage === 'creation') {
+      const inspect = fixture.client.inspectAgentCreation.bind(fixture.client)
+      vi.spyOn(fixture.client, 'inspectAgentCreation').mockImplementationOnce(async id => {
+        await interrupt()
+        return inspect(id)
+      })
+    } else if (stage === 'continuity') {
       const resume = fixture.client.ensureAgentContinuity.bind(fixture.client)
       vi.spyOn(fixture.client, 'ensureAgentContinuity').mockImplementationOnce(async (...args) => {
         await interrupt()
@@ -1036,6 +1049,70 @@ it('manages ordinary Progress by its Agent before the successor runs a tick', as
     await f.close()
   }
 })
+
+it.each(['worker', 'successor', 'other-run'].flatMap(recipient =>
+  ['identity', 'creation', 'bound'].map(stage => ({ recipient, stage }))))(
+  'yields ordinary Progress only on its receiving Run ($recipient during $stage)', async ({ recipient, stage }) => {
+    const fixture = await rpcOwnerFixture(['worker', 'successor'])
+    const store = new ContinuousProgressLoopStore(join(fixture.root, 'progress.json'))
+    const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: fixture.root }
+    const tick = vi.fn(async () => 'sent' as const)
+    const manager = new ContinuousProgressLoopManager(store, tick, () => 1, async (loop, tickId, now) => {
+      const session = fixture.client.agentSession(loop.agentSessionId)
+      const status = { state: 'done' as const, source: 'native-hook' as const, observedAt: 1 }
+      if (stage === 'bound' && !interrupt.mock.calls.length) await interrupt()
+      return { session: { ...session, semanticStatus: status }, tickId, now, inputByte: 0, inputOccupied: false,
+        observation: observeAgent({ process: 'running', status, timelineCapability: 'complete-events', awaitingRequest: false,
+          terminalCapabilityUnverified: false }, now) }
+    })
+    manager.setAutomationAgentOwner(createAutomationAgentOwner(() => fixture.client))
+    const pause = createGoalAutomationPause({ ownerInstanceId: () => 'owner', client: fixture.client, progress: manager, cancel: vi.fn() })
+    const interrupt = vi.fn(async () => {
+      if (recipient === 'other-run') {
+        manager.cancelTarget({ hostId: 'local', agentSessionId: 'successor' }, { runId: 'unrelated' })
+        return
+      }
+      const result = await pause.pause({ agentSessionId: recipient, expectedRun: { runId: 'run-' + recipient },
+        operationId: 'manual', ownerInstanceId: 'owner' }, { principal: { kind: 'user', id: 'human' } })
+      expect(result.receipt?.status).toBe('confirmed')
+    })
+    try {
+      const { agentId } = await fixture.client.retainAgentIdentity('worker')
+      const record = new ContinuousProgressScheduler({ now: () => 1 }).create({ ...target, prompt: 'Follow through',
+        targetAgentId: agentId, intervalMs: 60_000, operationId: 'ordinary' })
+      await store.claimWriter()
+      try { await store.save([record]) } finally { await store.releaseWriter() }
+      const successor = (await fixture.store.readMetadata('successor'))!
+      const creationOperationId = 'same-agent'
+      await fixture.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+      await fixture.client.adoptAgentIdentitySession({ agentId, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId })
+      await fixture.inner.registry.load('local')
+      await manager.start()
+      if (stage === 'creation') {
+        const inspect = fixture.client.inspectAgentCreation.bind(fixture.client)
+        vi.spyOn(fixture.client, 'inspectAgentCreation').mockImplementationOnce(async sessionId => {
+          await interrupt()
+          return inspect(sessionId)
+        })
+      } else if (stage === 'identity') {
+        const identity = fixture.client.readAgentIdentity.bind(fixture.client)
+        vi.spyOn(fixture.client, 'readAgentIdentity').mockImplementationOnce(async id => {
+          const binding = await identity(id)
+          await interrupt()
+          return binding
+        })
+      }
+      await manager.check(record.nextCheckAt, record.loopId)
+      expect(interrupt).toHaveBeenCalledOnce()
+      if (recipient === 'successor') {
+        expect(tick).not.toHaveBeenCalled()
+        expect(manager.inspectLoop(record.loopId)?.status).toBe('active')
+        await manager.check(record.nextCheckAt + record.intervalMs, record.loopId)
+      }
+      expect(tick).toHaveBeenCalledOnce()
+      expect(tick.mock.calls[0]?.at(0)).toMatchObject({ agentSessionId: 'successor', targetAgentId: agentId })
+    } finally { await manager.stop(); await fixture.close() }
+  })
 
 it.each(['current', 'successor'] as const)('converges an old ordinary Progress for its %s Agent Session', async mode => {
   const f = await rpcOwnerFixture(['worker', 'successor'])

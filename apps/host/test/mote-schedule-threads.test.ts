@@ -1157,6 +1157,43 @@ it.each(['absent', 'changed', 'same', 'submitted'] as const)('preserves the orig
   } finally { await instance.close() }
 })
 
+it.each(['original', 'successor', 'other-run'] as const)('checks manual input on %s during a retained Hook recipient lookup', async recipient => {
+  const instance = await fixture()
+  const threads = instance.open('stable', {
+    readCurrentMoteMain: async () => { throw Error('Unexpected Main lookup') },
+    assertCurrent: current
+  })
+  try {
+    const { agentId } = await instance.client.retainAgentIdentity('original')
+    const work = { kind: 'internal', mote: instance.shared.mote, destination: { kind: 'agent', agentId } } as const
+    const tick = occurrence('manual-handoff', 10)
+    const marker = vi.fn().mockImplementationOnce(() => { throw Error('Interrupted before marker') })
+    const attempt = () => threads.dispatch(work, 'Read changes', tick, current, false, instance.root,
+      undefined, undefined, undefined, current, marker)
+    const submit = vi.spyOn(instance.client, 'submitAgentPrompt')
+    await expect(attempt()).rejects.toThrow('Interrupted before marker')
+    const successor = (await instance.store.readMetadata('successor'))!
+    const creationOperationId = 'successor-adoption'
+    await instance.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+    await instance.client.adoptAgentIdentitySession({ agentId, previousSessionId: 'original', successorSessionId: 'successor', creationOperationId })
+    await instance.inner.registry.load('local')
+    const inspect = instance.client.inspectAgentCreation.bind(instance.client)
+    const read = vi.spyOn(instance.client, 'inspectAgentCreation').mockImplementationOnce(async id => {
+      threads.yieldToInput(recipient === 'original' ? recipient : 'successor', { runId: 'run-' + recipient })
+      return inspect(id)
+    })
+    if (recipient === 'successor') {
+      await expect(attempt()).rejects.toThrow('Manual input took priority')
+      expect(submit).not.toHaveBeenCalled()
+      expect(marker).toHaveBeenCalledOnce()
+    }
+    await delivered(threads, work, 'Read changes', tick, current, false, instance.root, undefined, undefined, undefined, current, marker)
+    expect(read.mock.calls[0]?.[0]).toBe('successor')
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: 'successor', operationId: tick.operationId }), expect.anything())
+    expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
+  } finally { await instance.close() }
+})
+
 it.each(['mote','agent'] as const)('follows a private %s across Sessions without relaunching or reassigning a receipt',async kind=>{
   const f = await fixture()
   let sessionId:string | undefined = 'original'

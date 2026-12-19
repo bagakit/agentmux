@@ -638,7 +638,7 @@ it.each(['Progress','Schedule'])('defers only Hooks for the Agent holding a real
   manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(root, 'threads.sqlite'),
     resource: hold, client: () => { throw new Error('No client') }, launch: async () => { throw new Error('No launch') } }))
   manager.setAutomationAgentOwner({
-    async resolve() { return { target: loop, agentId: loop.targetAgentId! } },
+    async resolve() { return { target: loop, agentId: loop.targetAgentId!, retired: false as const, run: { runId: 'active' } } },
     async readScope() { return { target: loop, agentId: loop.targetAgentId! } },
     async readIdentity() { throw new Error('No live identity lookup') }
   })
