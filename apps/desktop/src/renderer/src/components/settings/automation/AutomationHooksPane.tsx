@@ -46,7 +46,6 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
 }) {
   // List and targeted reads share the same ordering for this Home. An
   // inventory response includes members, but no delivery revision.
-  const sources = useRef(new Set<string>())
   const serial = useRef(0)
   const startRead = () => ++serial.current
   const [reads, update] = useState<HookInventory>({})
@@ -65,13 +64,12 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
     const matches = forGrant(home.target, selected)
     return readContext(change => {
       if (change.kind === 'subscription' || change.kind === 'hook') return matches(change)
-      return change.kind === 'source' && sources.current.has(sourceKey(change.source))
+      return change.kind === 'source' && sourceKey(change.source)
     }, async current => {
       const order = startRead()
       try {
         const result = await api.automation.call('automation.hooks', { target: home.target, ...(selected ? { subscriptionId: selected } : after && { after }) })
-        if (!current()) return
-        sources.current = new Set(result.hooks.map(item => sourceKey(item.source)))
+        if (!current(result.hooks.map(item => sourceKey(item.source)))) return
         update(previous => ({ ...previous, inventory: { ...result, order } }))
         setIssue('')
         setReading(false)

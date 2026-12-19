@@ -54,13 +54,19 @@ export function forGrant(target: MotePreferencesTarget, subscriptionId?: string)
     (!subscriptionId || change.subscriptionId === subscriptionId)
 }
 
-type Read = (current: () => boolean) => Promise<void>
+// A string matches a member of the returned page. Changes to membership itself
+// use a boolean, since they can bring an entirely new row onto the page.
+type Match = (change: UserContextChange) => boolean | string
+type Read = (current: (members?: string[]) => boolean, full: boolean) => Promise<void>
 
 // Invalidate immediately, but combine a burst into a single trailing read. A slow
 // reply cannot establish access or an error after a newer change or a route exit.
-export function readContext(matches: ((change: UserContextChange) => boolean) | undefined, load: Read) {
+export function readContext(matches: Match | undefined, load: Read) {
   let active = true
   let dirty = false
+  let full = true
+  let members: Set<string> | undefined
+  const changed = new Set<string>()
   let reading = true
   let timer: ReturnType<typeof setTimeout> | undefined
   function schedule() {
@@ -72,14 +78,30 @@ export function readContext(matches: ((change: UserContextChange) => boolean) | 
     dirty = false
     reading = true
     try {
-      await load(() => active && !dirty)
+      await load(keys => {
+        if (!active || dirty) return false
+        if (keys) {
+          if (keys.some(key => changed.has(key))) { dirty = true; return false }
+          members = new Set(keys)
+        }
+        return true
+      }, full)
+      if (!dirty) full = false
     } finally {
       reading = false
+      changed.clear()
       if (active && dirty) schedule()
     }
   }
   const release = matches && observeContext(change => {
-    if (change && !matches(change)) return
+    if (!change) full = true
+    const match = change ? matches(change) : true
+    if (match === false) return
+    if (typeof match === 'string' && !members?.has(match)) {
+      // Only the reply can tell us whether this new member is on its page.
+      if (reading) changed.add(match)
+      if (reading || members) return
+    }
     dirty = true
     schedule()
   })

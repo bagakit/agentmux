@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import type { ContextSubscription, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { contextScopeId, sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { forGrant, readContext } from '../../../lib/context-observation'
 import { sourceKey } from '../../../lib/context-source'
 import { GrantSession } from './ContextHome'
@@ -133,23 +133,25 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
       reload()
     })
     const matches = 'target' in input ? forGrant(input.target, input.subscriptionId) : undefined
+    const source = 'source' in input && input.source ? sourceKey(input.source) : undefined
     const release = readContext(change => {
-      if (change.kind === 'subscription') return matches
-        ? matches(change)
-        : !('source' in input && input.source) || sourceKey(input.source) === sourceKey(change.source)
+      if (source && sourceKey(change.source) !== source) return false
+      if (change.kind === 'subscription') return !matches || matches(change)
       // A collection is shared by every Home reading the same source. Other
       // fields on a sharing row belong to that exact subscription or source.
       if (method === 'context.ls' && change.kind !== 'collection') return false
-      const key = sourceKey(change.source)
-      if (!page) return !('source' in input && input.source) || sourceKey(input.source) === key
-      return members(page).some(row => 'subscriptionId' in change
-        ? change.subscriptionId === row.subscriptionId : key === sourceKey(row.source))
+      return 'subscriptionId' in change
+        ? JSON.stringify([change.scopeId, change.subscriptionId]) : sourceKey(change.source)
     }, async current => {
       reading = true
       early.clear()
       try {
         const value = await api.userContext.call(method, input)
-        if (!current()) return
+        const keys = members(value).map(row => sourceKey(row.source))
+        if ('items' in value) for (const { subscription } of value.items) {
+          keys.push(JSON.stringify([contextScopeId(subscription.target), subscription.subscriptionId]))
+        }
+        if (!current(keys)) return
         page = value
         error = undefined
         changes.clear()
