@@ -145,9 +145,9 @@ function completeDetails(saved: ContextSignal, item: ContextSignal, personal: bo
 }
 
 /** One current version per native item. A change retires the old position in the same transaction. */
-export function appendSignals(db: DatabaseSync, key: string, access: Collection, events: ContextSignal[], resourceKeys?: ResourceKeys) {
+export function appendSignals(db: DatabaseSync, key: string, access: Collection | 'existing', events: ContextSignal[], resourceKeys?: ResourceKeys) {
   if (!events.length) return 0
-  const personal = 'generation' in access
+  const personal = access !== 'existing' && 'generation' in access
   // Every writer uses this exact source's ceiling in the write transaction. Grants only
   // narrow reading. Disabling personal checks does not lift a configured retention limit.
   const limited = personal ? access.retention==='metadata' :
@@ -156,6 +156,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
     UNION ALL SELECT seq,data,1 AS personal FROM personal_signals WHERE source=? AND native=?`)
   const table = personal ? 'personal_signals' : 'signals'
   const insert = db.prepare(`INSERT INTO ${table}(seq,source,native,data) VALUES (?,?,?,?)`)
+  let privateInsert: StatementSync | undefined
   const archive = db.prepare('INSERT INTO past_signals(seq,source,data) VALUES (?,?,?)')
   const remove = [db.prepare('DELETE FROM signals WHERE seq=?'), db.prepare('DELETE FROM personal_signals WHERE seq=?')]
   const head = db.prepare(`SELECT MAX(IFNULL((SELECT MAX(seq) FROM signals),0),
@@ -172,12 +173,15 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
     const item = capturedSignal(original)
     let event = limited ? metadata(item) : personal ? item : withoutLabels(item)
     const prior = current.get(key,event.id,key,event.id)
+    // Corrections must retire an existing version in its own archive. Only
+    // a subsequently admitted shared page can make a private item live.
+    if (access === 'existing' && !prior) continue
     if (prior) {
       const saved: ContextSignal = JSON.parse(String(prior.data))
       // The first verified creation time is the immutable boundary of an archive grant.
       if (saved.at !== event.at) event = { ...event, at: saved.at }
       // Only the shared adapter's own observation may promote a private version.
-      const share = !personal && prior.personal && !!saved.deleted === !!event.deleted
+      const share = access !== 'existing' && !personal && prior.personal && !!saved.deleted === !!event.deleted
       // Relocating an unchanged, already retained original is not a new capture.
       if (share && limited && isDeepStrictEqual(withoutLabels(saved),withoutLabels(item))) event=withoutLabels(saved)
       if (saved.deleted) {
@@ -214,7 +218,10 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
       if (allowsSummaryText(saved)) forget.run(prior.seq!)
       remove[Number(prior.personal)]!.run(prior.seq!)
     }
-    insert.run(++next,key,event.id,JSON.stringify(event))
+    const writer = access === 'existing' && prior?.personal
+      ? privateInsert ??= db.prepare('INSERT INTO personal_signals(seq,source,native,data) VALUES (?,?,?,?)')
+      : insert
+    writer.run(++next,key,event.id,JSON.stringify(event))
     if (withheld && !event.deleted && allowsSummaryText(event)) withhold.run(next)
   }
   return next - initial + completed

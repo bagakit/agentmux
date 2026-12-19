@@ -76,7 +76,8 @@ export class ContextStore {
   get sources() { return this.personal ??= new PersonalSources(this.db, this.transaction.bind(this), this.changes) }
   private journal?: AutomationJournal
   get hooks() {
-    return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this), this.changes, this.runContextPage.bind(this))
+    return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this), this.changes,
+      this.quotaBytes === undefined ? undefined : this.runContextPage.bind(this))
   }
   constructor(private readonly path: string, private readonly quotaBytes?: number) {}
   get signal() { return this.stop.signal }

@@ -388,19 +388,30 @@ export class AutomationRules {
       {seq:number;id:string;at:number;sender:string}[]
   }
 
-  // A failed classification or a version check may retire a shared original.
-  // Neither admits new messages, advances a cursor, nor promotes personal history.
-  changes(sub:ContextSubscription,events:ContextSignal[]) {
-    const changed = events.filter(e=>e.deleted || e.edited || e.updatedAtUs!==undefined || (e.updatedAt ?? e.at)>e.at)
+  // Retire originals without admitting new messages or advancing a cursor.
+  // A quota-bound live page must commit its ordinary edits and hits together.
+  changes(sub:ContextSubscription,events:ContextSignal[],beforePage=false) {
+    const deferEdits = beforePage && !!this.quotaAdmission
+    const changed = events.filter(e=>e.deleted || !deferEdits && (e.edited || e.updatedAtUs!==undefined || (e.updatedAt ?? e.at)>e.at))
     const restricted = events.filter(event => !event.deleted && !allowsSummaryText(event))
     if (!changed.length && !restricted.length) return
+    let issue: string | undefined
     const updated = this.transaction(db=>{
       const source = sourceKey(sub.source)
-      const known = db.prepare('SELECT 1 FROM signals WHERE source=? AND native=?')
-      return appendSignals(db,source,sub,changed.filter(event=>known.get(source,event.id))) +
-        restrictExistingSummaries(db,source,restricted)
+      let written = 0, withdrawn = 0
+      const write = (items:ContextSignal[]) => appendSignals(db,source,'existing',items)
+      if (this.quotaAdmission && changed.some(event => !event.deleted)) {
+        const saved = this.quotaAdmission(db,changed,items => { written = write(items) },
+          items => { withdrawn = write(items) })
+        if (!saved.advance) {
+          written = withdrawn
+          issue = saved.issue
+        }
+      } else written = write(changed)
+      return written + restrictExistingSummaries(db,source,restricted)
     })
     if (updated) this.notifications.publish({ kind: 'collection', source: sub.source })
+    return issue
   }
 
   // Membership is closed to new hits. Only a first preparation without an

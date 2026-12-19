@@ -255,7 +255,7 @@ export class HookRunner {
       }
       let inputEpoch: string | undefined
       if (events.some(event => event.automationEvent && !event.deleted && !event.edited)) {
-        rules.changes(sub,events)
+        rules.changes(sub,events,true)
         inputEpoch = await this.destination!.threads.readInputEpoch?.()
         await check()
       }
@@ -322,12 +322,13 @@ export class HookRunner {
       await current()
       const page = verifiedPage(result,window.cursor,range)
       // Apply confirmed edits and tombstones even if the continuation loops.
-      rules.changes(sub,page.events.filter(event=>{
+      const issue = rules.changes(sub,page.events.filter(event=>{
         const hit = window.expected.get(event.id)
         if (!hit || event.at!==hit.at || event.senderId!==hit.sender) return false
         window.missing.delete(event.id)
         return true
       }))
+      if (issue) throw new AgentMuxError(issue,'CONTEXT_STORAGE_QUOTA_EXCEEDED')
       if (page.more) {
         // Brent's cycle check. Compare against one cursor for successively
         // longer runs. Long healthy chains need neither a Set nor a page cap.
@@ -414,7 +415,8 @@ export class HookRunner {
         // Only a negative due value still authorizes preparation of this input.
         const retryAt = error instanceof Error && 'retryAt' in error && typeof error.retryAt === 'number'
           ? error.retryAt : undefined
-        const explain = error instanceof ManualInputYield || error instanceof AgentMuxError && error.code === 'AGENT_PROMPT_INPUT_UNCONFIRMED'
+        const explain = error instanceof ManualInputYield || error instanceof AgentMuxError &&
+          (error.code === 'AGENT_PROMPT_INPUT_UNCONFIRMED' || error.code === 'CONTEXT_STORAGE_QUOTA_EXCEEDED')
         rules.settlePreparation(id,revoked,explain ? error.message : checkingVersions ? versionIssue : undefined,retryAt)
       } else rules.retry(batch)
     } finally { if (admitted) this.delivering.delete(id) }
