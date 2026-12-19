@@ -36,7 +36,7 @@ export default defineConfig({ ...original, root, cacheDir: resolve(evidence, 'ca
     if (costProof) {
       const markers: Record<string,[string,string]> = {
         'apps/desktop/src/renderer/src/components/toolkit/ToolkitStatusBar.tsx':['function ToolkitStatusBar() {','ToolkitStatusBar'],
-        'apps/desktop/src/renderer/src/components/toolkit/UserToolkitResult.tsx':['export function UserToolkitResult({ definition, active, close }: { definition: ToolkitToolDefinition; active: boolean; close(): void }) {','UserToolkitResult']
+        'apps/desktop/src/renderer/src/components/toolkit/UserToolkitResult.tsx':['export function UserToolkitResult(props: UserToolkitResultProps) {','UserToolkitResult']
       }
       const marker=markers[path]
       if(marker) { assert.equal(input.split(marker[0]).length-1,1,'Nonempty actual UI cost observation anchor');code=code.replace(marker[0],marker[0]+`;(globalThis as any).__ToolkitCostProof?.push('${marker[1]}')`) }

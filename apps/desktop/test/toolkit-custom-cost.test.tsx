@@ -29,7 +29,7 @@ beforeEach(()=> {
   vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>setTimeout(()=>callback(1),0));vi.stubGlobal('cancelAnimationFrame',clearTimeout)
   vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockImplementation(function(this:HTMLElement){return this.classList.contains('window-status-bar')?640:0})
   vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){const width=this.hasAttribute('data-measure-tool')||this.matches('button')?22:this.classList.contains('window-status-bar__surface-switch')?150:0;return new DOMRect(0,0,width,26)})
-  useAppStore.setState({config:{...composerConfig,hosts,toolkit:{performance:{enabled:false,statusBar:'icon'},tools}},sessions})
+  useAppStore.setState({config:{...composerConfig,hosts,toolkit:{performance:{enabled:false,statusBar:'icon'},mobileConnection:{enabled:false},agentObservation:{enabled:false},tools}},sessions})
 })
 describe('Toolkit related consumer cost under a real mounted parent and Store',()=> {
   for(const path of ['direct','overflow'] as const) it(`${path} chosen result does not redraw or renew its lease for 128 unrelated Sessions and 8 Hosts`,async()=> {
