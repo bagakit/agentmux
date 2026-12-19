@@ -4,7 +4,7 @@ import { cardEntities, cardTone, projectFeishuMarkdown } from './feishu-markdown
 
 const array = (value: unknown): value is unknown[] => Array.isArray(value) && value.length > 0
 const fields = (node: Node): Node => object(node.property) ? { ...node.property, ...node } : node
-const formField = (tag: unknown) => tag === 'select_static' || tag === 'multi_select_static' || tag === 'input'
+const controls = new Set<unknown>(['select_static','multi_select_static','input','overflow'])
 const markdownTags = new Set<unknown>(['markdown_v1','markdown','lark_md','md'])
 const readable = (value: unknown): value is string => nonblank(value) && nonblank(cardEntities(value))
 const readableMarkdown = (value: unknown): value is string => nonblank(value) &&
@@ -242,7 +242,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
         return
       }
       case 'action':
-        if (array(node.actions)) next(node.actions.filter(child => object(child) && (child.tag === 'button' || formField(child.tag))))
+        if (array(node.actions)) next(node.actions.filter(child => object(child) && (child.tag === 'button' || controls.has(child.tag))))
         return
     }
 
@@ -256,7 +256,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       return
     }
 
-    if (formField(tag)) {
+    if (controls.has(tag)) {
       if (out.collecting) return
       const caption = (value: string) => {
         if (!value) return
