@@ -24,7 +24,6 @@ import type { AgentMuxClient } from '../../../packages/core/src/client'
 import type { AgentMuxAcpBinding } from '../../../packages/core/src/acp-adapter'
 import { connectedClient, permission, completeNativeRequest, AGENT_SESSION_ID as sid, RUN_ID } from '../../../packages/core/test/fixtures/interaction-client'
 import { hostedTestOwner } from '../../../packages/core/test/helpers/hosted-runtime-port'
-import { MobileConversationHeaderFixture as MobileConversationSurface } from './conversation-header-fixture'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
 import { createBrowserPlatform } from '../src/platform/browser'
@@ -37,9 +36,11 @@ import { fixtureEpoch as _historyTailFixtureEpoch } from '../../../test/fixture-
 const browser = new Window({ url: 'http://mobile.test/' })
 for (const name of ['window', 'document', 'navigator', 'localStorage', 'HTMLElement', 'Element', 'Node', 'Text', 'HTMLInputElement',
   'HTMLTextAreaElement', 'HTMLButtonElement', 'HTMLDivElement', 'HTMLImageElement', 'Event', 'CustomEvent', 'MouseEvent', 'KeyboardEvent',
-  'FocusEvent', 'PointerEvent', 'MutationObserver', 'ResizeObserver', 'DOMRect', 'Range', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+  'FocusEvent', 'PointerEvent', 'NodeFilter', 'MutationObserver', 'ResizeObserver', 'DOMRect', 'Range', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   vi.stubGlobal(name, name === 'window' ? browser : (browser as unknown as Record<string, unknown>)[name])
 }
+// The shared menu binds its document-aware layout effect at module evaluation.
+const { MobileConversationHeaderFixture: MobileConversationSurface } = await import('./conversation-header-fixture')
 afterAll(() => { browser.close(); vi.unstubAllGlobals() })
 
 const closes: Array<() => Promise<void>> = []
@@ -1097,3 +1098,48 @@ it('authenticated Mobile shows submission activity only for the original exact s
   expect(view.element.querySelector('[data-native-record-id="canonical-input"] [data-icon-animation]')).toBeNull()
   expect(native.controls.slice(0, 5).map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0]); expect(f.openTerminal).not.toHaveBeenCalled()
 })
+
+it('authenticated Mobile changes only the original native model and resolves a lost HTTP reply through the original Core receipt', async () => {
+  const f = await authenticatedFixture()
+  f.state.kernel.creationRuntimeIdentity = () => ({ runtimeId: 'model-native-runtime', instanceId: 'model-native-instance', protocolVersion: 1, buildIdentity: 'fixture' })
+  let model = 'model-small'
+  const configuration = () => ({ revision: 'revision-' + model, options: [{ id: 'engine', name: 'Engine', type: 'select' as const,
+    category: 'model', currentValue: model, choices: [{ value: 'model-small', name: 'Small model' }, { value: 'model-large', name: 'Large model' }] }] })
+  const provider = f.core.providers.get(source.providerId)
+  provider.observeConfiguration = async () => ({ dispose() {} })
+  const read = vi.fn(async () => configuration())
+  provider.readConfiguration = read
+  const write = vi.fn<NonNullable<AgentProvider['setConfiguration']>>(async (_context, nativeId, input) => {
+    expect(nativeId).toBe(source.nativeSessionId)
+    expect(input).toMatchObject({ expectedRevision: 'revision-model-small', configId: 'engine', value: 'model-large' })
+    model = String(input.value)
+    return configuration()
+  })
+  provider.setConfiguration = write
+  const client = await connectHostedAgentMux({ rpc: f.rpc, sessions: 'summary',
+    forwardRpc: async (method, params, context) => {
+      const result = await f.rpc.call(method, params, { ...(context?.signal ? { signal: context.signal } : {}),
+        ...(context?.runtimeFence ? { runtimeFence: context.runtimeFence } : {}) })
+      if (method === 'agent.configuration.set') throw new Error('回执在原操作完成后丢失。')
+      return result
+    } })
+  closes.push(() => client.dispose())
+  const view = await mount(<MobileConversationSurface client={client} agentSessionId={sid} connection={{ state: 'connected', message: '原 Mac' }} platform={createBrowserPlatform()} />)
+  const trigger = await waitForElement(view.element, '.mobile-model-picker')
+  expect(read).not.toHaveBeenCalled()
+  await click(trigger)
+  const menu = await waitForElement(document, '.mobile-model-menu')
+  await waitForElement(menu, '[data-choice]:not(:disabled)')
+  await click(button(menu, 'Large model'))
+  await vi.waitFor(() => expect(menu.textContent).toContain('回执在原操作完成后丢失'))
+  const intent = getDeviceWorkface().modelIntent('original-runtime', sid)!
+  expect(intent.request.target).toMatchObject({ runtimeId: 'model-native-runtime', agentSessionId: sid, expectedRun: { runId: RUN_ID } })
+  const receipt = await f.core.inspectAgentConfiguration({ hostId: 'local', agentSessionId: sid, operationId: intent.request.operationId })
+  expect(receipt).toMatchObject({ kind: 'operation', operation: { actor: { kind: 'device', id: f.device.deviceId }, outcome: 'applied', value: 'model-large' } })
+  await click(button(menu, '核对原回执'))
+  await vi.waitFor(() => expect(menu.textContent).toContain('原切换请求已生效'))
+  expect(getDeviceWorkface().modelIntent('original-runtime', sid)).toBeUndefined()
+  expect(write).toHaveBeenCalledOnce()
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.writes).toEqual([])
+}, 20000)
