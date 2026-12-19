@@ -51,6 +51,13 @@ export type ConversationConflict = { bucket: ConversationBucket; key: string; va
 /** Facts written by this transaction, excluding later optimistic edits. */
 export type ConversationCommit = { recordId: string | null; conversation: DraftRecord }
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+// Backups may reorder object fields. Only normalize the validated display route, preserving ordered sources.
+function presentationKey(route: MobilePresentationRoute | undefined): string | undefined {
+  return JSON.stringify(route, (_key, item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+    return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
+  })
+}
 export type GoalWorkSelection = { runtimeId: string; deviceHostId: string | null; sessionId: string; goalId: string }
 export type MobileGoalOperation = GoalWorkSelection & { operationId: string } & (
   | { kind: 'start'; intervalMs: number; alignmentRevision: number }
@@ -791,17 +798,19 @@ export class DeviceWorkfaceStore {
       return { ...record, goalOperationRecords: current.map(value => value === existing ? { ...existing, confirmation: 'confirmed' } : value) }
     }, expectedRecordId, undefined, signal).finally(() => this.notifyGoalIntents())
   }
-  private update<T = void>(change: (value: DeviceWorkface) => DeviceWorkface, expectedRecordId?: string | null,
+  // Null means this exact projection is already present. Recheck it on the committed record under the lock.
+  private update<T = void>(change: (value: DeviceWorkface) => DeviceWorkface | null, expectedRecordId?: string | null,
     acknowledge?: (committed: DeviceWorkface) => T, signal?: AbortSignal, publishOptimistic = true, text?: readonly ConversationEdit[]): Promise<T> {
     this.writeRevision++
     this.refresh()
     const recordId = expectedRecordId === undefined ? this.value.recordId ?? null : expectedRecordId
     if ((this.value.recordId ?? null) !== recordId) throw new DeviceWorkfaceRecordChangedError('这台手机上的工作面已被替换，这次结果没有写入。请核对这次操作。')
-    const project = (value: DeviceWorkface) => {
+    const apply = (value: DeviceWorkface) => {
       if ((value.recordId ?? null) !== recordId) throw new DeviceWorkfaceRecordChangedError('记录已被替换。')
       const next = change(value)
-      return text ? next : parseDeviceWorkface(next)
+      return next === null || text ? next : parseDeviceWorkface(next)
     }
+    const project = (value: DeviceWorkface) => apply(value) ?? value
     if (publishOptimistic) {
       this.value = project(this.value)
       this.temporary = true
@@ -820,11 +829,15 @@ export class DeviceWorkfaceStore {
       if (this.issue && !this.writeUnavailable) throw new Error(this.issue)
       const raw = this.lockedRaw ?? this.storage().getItem(DEVICE_WORKFACE_KEY)
       const latest = this.readRecord(raw)
-      let next: DeviceWorkface
+      let changed: DeviceWorkface | null
       failedLatest = latest; failedRaw = raw
       if ((latest.recordId ?? null) !== recordId) { domainFailure = true; throw new DeviceWorkfaceRecordChangedError('这台手机上的工作面已被替换，这次结果没有写入。请核对这次操作。') }
-      try { next = project(latest) } catch (error) { domainFailure = true; throw error }
-      if (text) this.writeText(latest, next, text); else this.write(next)
+      try { changed = apply(latest) } catch (error) { domainFailure = true; throw error }
+      const next = changed ?? latest
+      if (text) this.writeText(latest, next, text)
+      // Still adopt a legacy synchronous view into IndexedDB and actually retry failed writes.
+      else if (changed || this.writeUnavailable || (this.preparing && this.lockedRaw === undefined)) this.write(next)
+      else this.lastRaw = raw
       const acknowledged = acknowledge?.(next) as T
       releasePending()
       this.value = this.projectPending(next)
@@ -914,7 +927,12 @@ export class DeviceWorkfaceStore {
   }
   updatePresentation(navigation: Navigation, presentation: MobilePresentationRoute, expectedRecordId?: string | null): Promise<void> {
     const parsed = parsePresentationRoute(presentation), captured = structuredClone(navigation)
-    return this.update(value => ({ ...value, ...captured, presentation: parsed }), expectedRecordId)
+    const key = presentationKey(parsed)
+    return this.update(value => {
+      if (value.selectedSessionId === captured.selectedSessionId && value.hostUrl === captured.hostUrl &&
+        value.panel === captured.panel && presentationKey(value.presentation) === key) return null
+      return { ...value, ...captured, presentation: parsed }
+    }, expectedRecordId)
   }
   /** Whole-record recovery/fixtures only. Draft readers use editConversation. */
   updateConversation(conversation: DraftRecord): Promise<void> {
@@ -1179,7 +1197,7 @@ export class DeviceWorkfaceStore {
         if (host.runtimeId && (host.runtimeId !== previous.runtimeId || host.deviceKeyFingerprint !== previous.deviceKeyFingerprint)) {
           throw new DeviceHostMismatchError('当前连接与已保存的 Runtime 或设备身份不同。原工作面仍保留。')
         }
-        return value
+        return null
       }
       return { ...value, host: { ...host } }
     }, expectedRecordId, undefined, signal)
