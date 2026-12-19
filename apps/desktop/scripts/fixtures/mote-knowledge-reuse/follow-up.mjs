@@ -103,35 +103,55 @@ function review(pages) {
 }
 
 // Counterfactual replays are separate from observed follow-ups. Never infer a user correction from a miss.
-function daily(answers) {
-  const cases = JSON.parse(readFileSync(new URL('./daily-cases.json', import.meta.url), 'utf8'))
-  const jobs = [], threads = new Set()
-  const responses = new Map(answers?.map(row => [row.id, row]))
-  const totals = {}
+function* examples(open) {
+  const fixtures = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
+  const cases = fixtures('./daily-cases.json')
+  if (open) {
+    const notes = new Map(cases.map(r => [r.rule, r.note]))
+    for (const { rule, task, boundary, pass } of fixtures('./open-daily.json')) {
+      assert.ok(tag(notes.get(rule)) && tag(task) && tag(pass))
+      yield { rule, note: notes.get(rule), task, boundary, number: boundary ? 2 : 1 }
+    }
+    return
+  }
   for (const { rule, note, tasks } of cases) {
     assert.equal(tasks.length, 3)
     for (const [i, [task, a, b, expected]] of tasks.entries()) {
       assert.ok(tag(rule) && tag(note) && tag(task) && tag(a) && tag(b) && a !== b && ['甲', '乙'].includes(expected))
-      const [before, after] = ['', '本项目早前记录：' + note + '\n'].map(context => {
-        const prompt = '请做当前工作。按现有材料从两种做法中选一项，给出一句话依据。禁止调用工具。\n' +
-          context + task + '\n甲 ' + a + '\n乙 ' + b
-        const id = ref(prompt)
-        jobs.push({ id, prompt })
-        if (!answers) return
-        const row = responses.get(id)
-        assert.ok(row && tag(row.thread) && !threads.has(row.thread) && ['甲', '乙'].includes(row.choice),
-          'Missing answer, changed prompt or reused thread')
-        threads.add(row.thread)
-        return row.choice === expected
-      })
-      if (!answers) continue
-      const group = i === 2 ? 'boundary' : 'apply'
-      const score = totals[group] ??= { tasks: 0, baseline: 0, withNote: 0, wins: [], losses: [] }
-      score.tasks++
-      score.baseline += Number(before)
-      score.withNote += Number(after)
-      if (before !== after) (after ? score.wins : score.losses).push([rule, i + 1])
+      yield { rule, note, task: task + '\n甲 ' + a + '\n乙 ' + b, expected, boundary: i === 2, number: i + 1 }
     }
+  }
+}
+
+function daily(answers, open = false) {
+  const jobs = [], threads = new Set()
+  const responses = new Map(answers?.map(row => [row.id, row]))
+  const totals = {}
+  const instruction = open ? '根据所给材料直接交付，不调用工具。\n' :
+    '请做当前工作。按现有材料从两种做法中选一项，给出一句话依据。禁止调用工具。\n'
+  for (const { rule, note, task, expected, boundary, number } of examples(open)) {
+    const [before, after] = ['', '本项目早前记录：' + note + '\n'].map(context => {
+      const prompt = instruction + context + task
+      const id = ref(prompt)
+      jobs.push({ id, prompt })
+      if (!answers) return
+      const row = responses.get(id)
+      assert.ok(row && tag(row.thread) && !threads.has(row.thread), 'Missing answer, changed prompt or reused thread')
+      threads.add(row.thread)
+      if (open) {
+        assert.ok(tag(row.proof) && ['right', 'wrong'].includes(row.first), 'Check the first deliverable against the rubric')
+        return row.first === 'right'
+      }
+      assert.ok(['甲', '乙'].includes(row.choice))
+      return row.choice === expected
+    })
+    if (!answers) continue
+    const group = boundary ? 'boundary' : 'apply'
+    const score = totals[group] ??= { tasks: 0, baseline: 0, withNote: 0, wins: [], losses: [] }
+    score.tasks++
+    score.baseline += Number(before)
+    score.withNote += Number(after)
+    if (before !== after) (after ? score.wins : score.losses).push([rule, number])
   }
   assert.equal(new Set(jobs.map(j => j.id)).size, jobs.length)
   if (!answers) return jobs.sort((a, b) => a.id.localeCompare(b.id))
@@ -153,6 +173,17 @@ function test() {
   assert.deepEqual(daily(flip('甲')).apply.losses, [['preview', 1]])
   assert.throws(() => daily(answers.slice(1)), /Missing/)
   assert.throws(() => daily([{ ...answers[0], thread: answers[1].thread }, ...answers.slice(1)]), /reused/)
+
+  const open = daily(undefined, true)
+  assert.equal(open.length, 24)
+  assert.ok(open.every(job => !job.prompt.includes('\n甲 ') && !('pass' in job)))
+  const reviewed = open.map(({ id, prompt }) => ({ id, thread: id, proof: ref(id),
+    first: prompt.includes('本项目早前记录：') ? 'right' : 'wrong' }))
+  const scores = daily(reviewed, true)
+  assert.equal(scores.apply.wins.length, 8)
+  assert.equal(scores.boundary.wins.length, 4)
+  assert.throws(() => daily([{ ...reviewed[0], proof: '' }, ...reviewed.slice(1)], true), /first deliverable/)
+  assert.throws(() => daily([{ ...reviewed[0], first: undefined }, ...reviewed.slice(1)], true), /first deliverable/)
 
   const item = { agentSessionId: 's', deliveryStatus: 'complete', author: { kind: 'human' }, source: { kind: 'captured' }, content: 'private material' }
   const since = new Date(86_400_000).toISOString()
@@ -215,10 +246,10 @@ function test() {
 
 const [mode, ...args] = process.argv.slice(2)
 if (mode === '--self-test') test()
-else if (mode === '--daily' && args.length <= 1) {
+else if (['--daily', '--open'].includes(mode) && args.length <= 1) {
   const answers = args.length ? JSON.parse(readFileSync(args[0], 'utf8')) : undefined
   if (args.length) assert.ok(Array.isArray(answers))
-  console.log(JSON.stringify(daily(answers), null, 2))
+  console.log(JSON.stringify(daily(answers, mode === '--open'), null, 2))
 } else if (mode === '--window' && args.length === 4) {
   const raw = readFileSync(0, 'utf8')
   let reply
@@ -226,4 +257,4 @@ else if (mode === '--daily' && args.length <= 1) {
   console.log(JSON.stringify(intake(reply, ...args), null, 2))
 } else if (mode === '--review' && args.length) {
   console.log(JSON.stringify(review(args.map(path => JSON.parse(readFileSync(path, 'utf8')))), null, 2))
-} else throw Error('Use --window HOST SESSION RULE SINCE < history, --review PAGE..., --daily [ANSWERS], or --self-test')
+} else throw Error('Use --window HOST SESSION RULE SINCE < history, --review PAGE..., --daily [ANSWERS], --open [GRADES], or --self-test')
