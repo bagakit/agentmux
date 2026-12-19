@@ -9,7 +9,7 @@ export const savedTime = "coalesce(CASE WHEN json_valid(data) THEN json_extract(
 
 // Standalone messages already have a unique (source,native) lookup. Only
 // index actual relationships, and never infer a root from message text.
-const topic = "CASE WHEN json_valid(data) THEN coalesce(json_extract(data,'$.threadId'),json_extract(data,'$.parentId')) END"
+export const topic = "CASE WHEN json_valid(data) THEN coalesce(json_extract(data,'$.threadId'),json_extract(data,'$.parentId')) END"
 
 /** Keep shared lookups on the original index even when a personal archive grows by millions of items. */
 export const signalSchema = `
