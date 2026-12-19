@@ -1,0 +1,37 @@
+import { agentRelationKey, type AgentDeriveSource } from '@agentmux/core/agent-derived-actions'
+import type { AppState } from '../store'
+import { focusAgentSourceRoutes } from './focus-agent-directory-sources'
+
+// Use the same accepted routes as the Agent directory. No session, member content or timeline scan.
+let inputs: readonly unknown[] = []
+let routes: ReadonlyMap<string, string>
+export function deriveRuntimeRoutes(state: AppState) {
+  const next = [state.config?.hosts, state.hostTransports, state.mountedSpaceInputs, state.mountedSpaceObservations]
+  if (!inputs.length || !next.every((value, index) => value === inputs[index])) {
+    routes = focusAgentSourceRoutes(state).runtimeByHost
+    inputs = next
+  }
+  return routes
+}
+
+export function deriveRuntimeId(state: AppState, hostId: string) {
+  return deriveRuntimeRoutes(state).get(hostId)
+}
+
+/** Always protect the original Host/SID. A confirmed Runtime also identifies its other routes. */
+export function deriveSourceMatcher(sources: readonly AgentDeriveSource[], runtimeByHost?: ReadonlyMap<string, string>) {
+  const excluded = new Set<string>()
+  for (const source of sources) {
+    excluded.add(agentRelationKey(source))
+    const runtime = source.runtimeId ?? runtimeByHost?.get(source.hostId)
+    if (runtime) excluded.add(agentRelationKey(source, runtime))
+  }
+  return (hostId: string, agentSessionId: string, runtimeId = runtimeByHost?.get(hostId)) => {
+    const target = { hostId, agentSessionId }
+    return excluded.has(agentRelationKey(target)) || !!runtimeId && excluded.has(agentRelationKey(target, runtimeId))
+  }
+}
+
+export function isDeriveSource(state: AppState, sources: readonly AgentDeriveSource[], target: { hostId: string; sessionId: string }) {
+  return sources.length > 0 && deriveSourceMatcher(sources, deriveRuntimeRoutes(state))(target.hostId, target.sessionId)
+}

@@ -3,6 +3,7 @@ import { allowsAgentDerivedExecutor, type AgentDeriveSource } from '@agentmux/co
 import { useAppStore, type AppState } from '../store'
 import { createAgentDirectorySelector, filterAgentDirectory } from '../lib/agent-directory'
 import { createConversationSpeakerMetadataReader } from '../lib/conversation-sender-details'
+import { deriveRuntimeRoutes, deriveSourceMatcher } from '../lib/derive-source-identity'
 import { originalSessionNameMetadata } from '../lib/session-name-metadata'
 import { selectedAgentSession, type ExistingAgentTarget } from '../lib/session-presentation'
 import { SelectionField } from './SelectionField'
@@ -56,14 +57,15 @@ export function ExistingAgentField({ sources, target, onSelect, container, busy,
   const sessions = useAppStore(state => open ? state.sessions : null)
   const readLabel = useMemo(() => !open && target ? currentLabel(target) : null, [open, target])
   const label = useAppStore(state => readLabel?.(state))
-  const excluded = useMemo(() => new Set(sources.map(source => key(source.hostId, source.agentSessionId))), [sources])
+  const routes = useAppStore(state => sources.length && (open || target) ? deriveRuntimeRoutes(state) : undefined)
+  const excluded = useMemo(() => deriveSourceMatcher(sources, routes), [sources, routes])
   const options = useMemo(() => {
     if (!sessions || !entries) return []
     const action = { allowedExecutorIds: allowedExecutorIds && [...allowedExecutorIds] }
     return entries.flatMap(entry => {
       const { hostId, agentSessionId, presentationSessionId, name, searchText, hostLabel, workspacePath } = entry
       const value = key(hostId, agentSessionId)
-      if (excluded.has(value)) return []
+      if (excluded(hostId, agentSessionId, entry.runtimeId ?? undefined)) return []
       const target = { hostId, sessionId: agentSessionId, presentationSessionId }
       const agent = selectedAgentSession(sessions, target)
       // A published reference grants no input capability. Sending still requires the owner's validation.
@@ -76,7 +78,7 @@ export function ExistingAgentField({ sources, target, onSelect, container, busy,
   }, [entries, sessions, excluded, allowedExecutorIds, text])
   const value = target && key(target.hostId, target.sessionId)
   const selected = options.find(option => option.value === value && option.target.presentationSessionId === target?.presentationSessionId)
-  const closed = label && value && !excluded.has(value) ? [{ value, label }] : []
+  const closed = label && target && value && !excluded(target.hostId, target.sessionId) ? [{ value, label }] : []
   const warning = selected?.reason ?? (selected || closed.length ? null : text.unavailable)
   return <div className="existing-agent-field">
     <SelectionField label="Existing Agent" searchable disabled={busy} menuContainer={container ?? null} open={open} onOpenChange={setOpen}

@@ -5,6 +5,7 @@ import { conversationRevision, publicFinalReplyText, type AgentConversationRecor
 import { nativeSourceUnconfirmed } from '../../../shared/agent-native-source'
 import type { Answer } from '../lib/focus-replies'
 import type { SelectedFocusAgent } from '../lib/focus-selection'
+import { deriveRuntimeId } from '../lib/derive-source-identity'
 import { selectedAgentSession } from '../lib/session-presentation'
 import { useAppStore } from '../store'
 import { ConversationDeriveStage } from './ConversationDeriveStage'
@@ -61,7 +62,9 @@ export function ConversationDeriveAction({ agent, reference, record }: {
     if (!text) return null
     return <ConversationMenuCommand icon="object.derived-actions" label="从整条回复派生" next onSelect={trigger => {
       const region = trigger.closest<HTMLElement>('.agent-surface')
-      if (region && currentSource(agent, reference)) select({ region, trigger, agent, answer: { state: 'reply', text,
+      if (!region || !currentSource(agent, reference)) return
+      const runtimeId = deriveRuntimeId(useAppStore.getState(), agent.hostId)
+      select({ region, trigger, agent: { ...agent, runtimeId }, answer: { state: 'reply', text,
         location: { record: reference, revision: conversationRevision([reference, text]) } } })
     }} />
   }}</ConversationMenuContribution>

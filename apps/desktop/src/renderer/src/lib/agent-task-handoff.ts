@@ -1,4 +1,5 @@
 import { allowsAgentDerivedExecutor, type AgentDeriveSource } from '@agentmux/core/agent-derived-actions'
+import { isDeriveSource } from './derive-source-identity'
 import { moteConnectionTarget } from './mote-connection-default'
 import { moteEntryDraftKey } from './mote-entry-hold'
 import type { MoteWorkfaceScope } from './mote-workface'
@@ -28,7 +29,7 @@ function deliveryIssue(sessionId: string, cause: unknown, delivery?: AgentTaskDe
 }
 
 function isTaskSource(sources: readonly AgentDeriveSource[], reference: { hostId: string; sessionId: string }) {
-  return sources.some(source => source.hostId === reference.hostId && source.agentSessionId === reference.sessionId)
+  return isDeriveSource(useAppStore.getState(), sources, reference)
 }
 
 /** This is ordinary Main input; Core's role revision and the existing durable queue own delivery. */
