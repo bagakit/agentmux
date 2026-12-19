@@ -49,10 +49,11 @@ it('starts with a scoped overview and exposes the original resource owners only 
   expect(overview.textContent).toContain('23.5%'); expect(overview.textContent).toContain('19.0 GiB')
   expect(overview.textContent).toContain('Home volume'); expect(overview.textContent).toContain('18.4%')
   expect(overview.textContent).toContain('not a whole-computer total')
-  const hostMeters = overview.querySelectorAll<HTMLElement>('.performance-host-load .performance-resource-meter > span')
-  expect(hostMeters).toHaveLength(2)
-  expect(hostMeters[0]!.style.transform).toBe('scaleX(0.235)')
-  expect(hostMeters[1]!.style.transform).toBe('scaleX(0.9375)')
+  for (const [label, value] of [['System CPU', '23.5'], ['Memory used', '93.75']]) {
+    const gauge = node(`.performance-host-load [role="meter"][aria-label="${label}"]`)
+    expect(gauge.getAttribute('aria-valuenow')).toBe(value)
+    expect(gauge.querySelector(`path[stroke-dasharray="${value} 100"]`)).not.toBeNull()
+  }
   const series = overview.querySelector('.performance-trend__series')!
   const previousPath = series.querySelector('.performance-trend__line')!.getAttribute('d')
   const next = snapshot()
@@ -75,6 +76,29 @@ it('starts with a scoped overview and exposes the original resource owners only 
   await click(tab('artifacts')); expect(node('[data-performance-profile-import]').isConnected).toBe(true)
   expect(api.performance.captureProfile).not.toHaveBeenCalled(); expect(api.performance.captureTrace).not.toHaveBeenCalled()
   expect(api.performance.captureScene).not.toHaveBeenCalled(); expect(api.performance.captureHeapSnapshot).not.toHaveBeenCalled()
+})
+
+it('names independent CPU and memory leaders only from positive, current app samples', async () => {
+  const value = snapshot(), source = value.observation!.app, app = source.data!
+  const leaders = () => Array.from(document.querySelectorAll('.performance-live-metric .performance-metric__leader'), item => item.textContent)
+  app.groups.find(group => group.role === 'main')!.cpuPercent = 154
+  app.cpuPercent = 162
+  await render(value)
+  expect(leaders()).toEqual(['Top · Main 154.0%', 'Top · Renderer 320 MiB'])
+  const cpu = node('.performance-live-metric .performance-metric__value')
+  expect(cpu.textContent).toBe('162.0%')
+  await dom.render(<PerformanceOverview snapshot={value} paused close={() => {}} onConfigure={() => {}} onViewScript={() => {}} />)
+  expect(leaders()).toEqual([])
+  source.state = 'stale'
+  await render(value)
+  expect(leaders()).toEqual([])
+  source.state = 'available'
+  app.cpuPercent = 0
+  for (const group of app.groups) group.cpuPercent = 0
+  await render(value)
+  expect(leaders()).toEqual(['Top · Renderer 320 MiB'])
+  expect(node('.performance-live-metric .performance-metric__value')).toBe(cpu)
+  expect(cpu.textContent).toBe('0.0%')
 })
 
 it('keeps each selected status metric and its own reading time behind one disclosure without another observer', async () => {
@@ -162,6 +186,10 @@ it('keeps separate Host source times and does not use free memory to invent pres
   host.pressure.observedAt! -= 120000; host.swap.observedAt! -= 60000
   await render(value)
   expect(node('[data-memory-pressure]').textContent).toBe('Warning')
+  host.cpu.data!.percent = 0
+  await render(value)
+  expect(node('.performance-host-load [aria-label="System CPU"]').getAttribute('aria-valuenow')).toBe('0')
+  expect(node('.performance-host-load [aria-label="System CPU"]').querySelector('circle')).not.toBeNull()
   expect(node('.performance-host-sources').textContent).toContain('2m old')
   expect(node('.performance-host-sources').textContent).toContain('1m old')
   host.pressure = { observedAt: null, data: null, unavailable: 'Pressure is not supported on this source' }
@@ -169,7 +197,8 @@ it('keeps separate Host source times and does not use free memory to invent pres
   await render(value)
   expect(node('[data-memory-pressure]').textContent).toBe('Unavailable')
   expect(node('.performance-host-sources').textContent).toContain('Pressure is not supported')
-  expect(node('.performance-host-load').textContent).not.toContain('23.5%')
+  expect(node('.performance-host-load [aria-label="System CPU unavailable"]').querySelector('circle')).toBeNull()
+  expect(document.querySelectorAll('.performance-host-load [role="meter"]')).toHaveLength(1)
   expect(node('[data-host-volume]').textContent).toContain('19.0 GiB')
 })
 
