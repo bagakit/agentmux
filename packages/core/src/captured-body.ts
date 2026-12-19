@@ -26,6 +26,9 @@ function checksum(bytes: Uint8Array, revision: string) {
 export function encodeCapturedBody(item: AgentTimelineItem, json: string, revision: string): string | Buffer {
   const message = item.kind === 'assistant_message' || item.kind === 'system_message'
   if (item.inputOrigin || (!message && item.kind !== 'tool_call')) return json
+  // Older readers rebuild order through json_array(REAL created_at), which
+  // can round to 15 significant digits. Keep larger integer times in JSON.
+  if (item.createdAt >= 1_000_000_000_000_000) return json
   const bytes = Buffer.byteLength(json)
   // Don't spend an extra index entry and compression work on a small inline value.
   if (bytes < 2048 || bytes > maxFrameBytes) return json
