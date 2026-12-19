@@ -5,7 +5,7 @@ import { type RecoveryManifest, type RecoveryMember, type RecoveryRetentionSourc
 
 const partialCoverage = { sourceId: 'recovery.coverage', code: 'RECOVERY_RETAINED_PARTIAL_COVERAGE' }
 
-export type RetainedProviderCoverageOrigin = { generationId: string; manifestHash: string }
+export type RetainedCoverageOrigin = { generationId: string; manifestHash: string }
 type Entry = { manifest: RecoveryManifest; hash: string }
 
 function supplementalGenerationId(manifestHash: string): string {
@@ -16,7 +16,25 @@ export function retainedProviderCoverageGap(gap: RecoveryManifest['gaps'][number
   return gap.sourceId === partialCoverage.sourceId && gap.code === partialCoverage.code
 }
 
-export function validRetainedProviderCoverage(manifest: RecoveryManifest): boolean {
+export function coverageOrigin(manifest: RecoveryManifest) {
+  return manifest.retainedProviderCoverage ?? manifest.retainedSourceCoverage
+}
+
+function sourceGenerationId(hash: string) {
+  return deriveObjectId('storage-recovery-source-coverage', hash)
+}
+
+export function validRetainedCoverage(manifest: RecoveryManifest): boolean {
+  if (manifest.retainedSourceCoverage !== undefined) {
+    const origin = manifest.retainedSourceCoverage, [source] = manifest.sources
+    return !!origin && manifest.retainedProviderCoverage === undefined &&
+      typeof origin.generationId === 'string' && /^[A-Za-z0-9_-]{1,100}$/u.test(origin.generationId) &&
+      typeof origin.manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(origin.manifestHash) &&
+      manifest.generationId === sourceGenerationId(origin.manifestHash) && manifest.generationId !== origin.generationId &&
+      manifest.sources.length === 1 && !!source?.id && source.id !== providerSource && source.id !== sessionSource &&
+      source.members.length > 0 && source.members.every(member => member.kind === 'file') &&
+      manifest.gaps.length > 0 && !manifest.gaps.some(retainedProviderCoverageGap)
+  }
   const origin = manifest.retainedProviderCoverage
   if (origin === undefined) return !manifest.gaps.some(retainedProviderCoverageGap)
   return !!origin && typeof origin.generationId === 'string' && /^[A-Za-z0-9_-]{1,100}$/u.test(origin.generationId) &&
@@ -79,10 +97,15 @@ type ProviderGroup = { files: Set<string>; digest: string | undefined }
 function latestSourceGaps(ordinary: readonly Entry[]) {
   // Provider supplements may outlive every ordinary observation of that source.
   const incomplete = new Set<string>([providerSource])
-  for (let i = ordinary.length - 1; i >= 0; i--) {
-    const { manifest } = ordinary[i]!
-    for (const source of manifest.sources) incomplete.delete(source.id)
-    for (const gap of manifest.gaps) incomplete.add(gap.sourceId)
+  for (let i = ordinary.length - 1; i >= 0;) {
+    const end = i, timestamp = ordinary[i]!.manifest.createdAt
+    // Random generation IDs cannot prove that a complete capture happened
+    // after a failed or deferred capture at the same instant.
+    do {
+      for (const source of ordinary[i]!.manifest.sources) incomplete.delete(source.id)
+      i--
+    } while (i >= 0 && ordinary[i]!.manifest.createdAt === timestamp)
+    for (let j = end; j > i; j--) for (const gap of ordinary[j]!.manifest.gaps) incomplete.add(gap.sourceId)
   }
   return incomplete
 }
@@ -116,7 +139,9 @@ function uncoveredGroups(groups: Map<string, string[]>, newer: Map<string, Provi
 
 /** Preserve complete file groups from the original cut without copying content objects. */
 export async function planRecoveryCoverage(entries: readonly Entry[], retained: Set<string>,
-  confirm?: (original: ProviderBindingEvidence<RecoveryMember>, newer: RecoveryMember, sessionIds: readonly string[]) => Promise<boolean>) {
+  confirm?: (original: ProviderBindingEvidence<RecoveryMember>, newer: RecoveryMember, sessionIds: readonly string[]) => Promise<boolean>,
+  independent: ReadonlySet<string> = new Set(), unbound: ReadonlySet<string> = new Set()) {
+  // Keep the original observation of a projected source, including its real gaps.
   const ordinary = entries.filter(({ manifest }) => !manifest.retainedProviderCoverage)
   const incompleteSources = latestSourceGaps(ordinary)
   let sessionWitness: { createdAt: number; database: RecoveryMember } | undefined
@@ -125,7 +150,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   // are supplements. Their shared timestamp denotes just one capture.
   const replacements = new Set<RecoveryManifest>(), dateCounts = new Map<number, number>()
   for (const { manifest } of entries) {
-    const origin = manifest.retainedProviderCoverage
+    const origin = coverageOrigin(manifest)
     const parent = origin && byId.get(origin.generationId)
     if (parent && parent.hash === origin.manifestHash && parent.manifest.createdAt === manifest.createdAt) replacements.add(manifest)
     else dateCounts.set(manifest.createdAt, (dateCounts.get(manifest.createdAt) ?? 0) + 1)
@@ -136,7 +161,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   const sourcesByGeneration = new Map<string, RecoveryRetentionSource[]>()
   const ordered = [...entries].sort((a, b) => b.manifest.createdAt - a.manifest.createdAt ||
     Number(replacements.has(a.manifest)) - Number(replacements.has(b.manifest)) ||
-    Number(Boolean(a.manifest.retainedProviderCoverage)) - Number(Boolean(b.manifest.retainedProviderCoverage)))
+    Number(Boolean(coverageOrigin(a.manifest))) - Number(Boolean(coverageOrigin(b.manifest))))
   for (const { manifest, hash } of ordered) {
     const sources: RecoveryRetentionSource[] = []
     const reasons = new Set<RecoveryRetentionReason>()
@@ -163,6 +188,40 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       if (memberCount) reasons.add('member-coverage')
       if (latestComplete || memberCount) sources.push({ sourceId: source.id, latestComplete, memberCount })
     }
+    if (sources.length) sourcesByGeneration.set(manifest.generationId, sources)
+    const keep = () => {
+      retained.add(manifest.generationId)
+      reasonsByGeneration.set(manifest.generationId, reasons)
+    }
+    const publish = (supplemental: RecoveryManifest) => {
+      const { generationId } = supplemental
+      const existing = byId.get(generationId)
+      if (existing) {
+        if (existing.hash !== recoveryDigest(JSON.stringify(supplemental) + '\n')) {
+          throw new AgentMuxError('The retained source coverage point conflicts with its original cut.', 'RECOVERY_RETAINED_GENERATION_UNAVAILABLE')
+        }
+        retained.add(generationId)
+      }
+      sourcesByGeneration.set(generationId, sources)
+      reasonsByGeneration.set(generationId, reasons)
+      publications.push(supplemental)
+    }
+    const replaceable = !retained.has(manifest.generationId) && sources.length === 1 &&
+      dateCounts.get(manifest.createdAt) === 1 && !replacements.has(manifest)
+    const id = sources[0]?.sourceId
+    // Never split a source or infer independence from the file format. Keep
+    // real gaps so v1 readers see a partial cut, without inventing a new owner.
+    if (replaceable && !coverageOrigin(manifest) && manifest.gaps.length && manifest.sources.length > 1 &&
+        id && id !== providerSource && id !== sessionSource && independent.has(id)) {
+      const cuts = manifest.sources.filter(source => source.id === id)
+      const cut = cuts[0]
+      if (cuts.length === 1 && cut?.members.length && cut.members.every(member => member.kind === 'file')) {
+        publish({ schema: manifest.schema, namespace: manifest.namespace, generationId: sourceGenerationId(hash),
+          createdAt: manifest.createdAt, sources: [cut], gaps: manifest.gaps,
+          retainedSourceCoverage: { generationId: manifest.generationId, manifestHash: hash } })
+        continue
+      }
+    }
     // A cut kept for ordinary retention, a restore pin, or another required source
     // survives independently of whether any Provider-only cut can be reduced.
     if (!sessionWitness && (retained.has(manifest.generationId) || sources.some(source => source.sourceId !== providerSource))) {
@@ -170,22 +229,23 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       if (database) sessionWitness = { createdAt: manifest.createdAt, database }
     }
     if (!sources.length) continue
-    sourcesByGeneration.set(manifest.generationId, sources)
-    const keep = () => {
-      retained.add(manifest.generationId)
-      reasonsByGeneration.set(manifest.generationId, reasons)
-    }
     const providerCuts = manifest.sources.filter(source => source.id === providerSource)
     const provider = providerCuts.length === 1 ? providerCuts[0] : undefined
     // Old v1 readers order ties by generation ID. Replacing a tied point could move its cut.
-    if (retained.has(manifest.generationId) || !confirm || !provider || !groups?.size ||
-        sources.length !== 1 || sources[0]!.sourceId !== providerSource ||
-        dateCounts.get(manifest.createdAt) !== 1 || replacements.has(manifest)) { keep(); continue }
+    if (!replaceable || (!confirm && !unbound.has(manifest.generationId)) || !provider || !groups?.size || id !== providerSource) { keep(); continue }
     // A Provider-only cut with no superseded group has nothing to release.
     if (manifest.sources.length === 1 && (sources[0]!.latestComplete || !needed || needed.memberCount === provider.members.length)) {
       keep(); continue
     }
-    if (!manifest.retainedProviderCoverage) {
+    // Explicit, single-plan retirement of legacy file versions. This never
+    // proves a Session binding, removes a database or overrides a failed check.
+    const missingSnapshot = manifest.gaps.filter(gap => gap.sourceId === sessionSource)
+    const legacy = unbound.has(manifest.generationId) && !coverageOrigin(manifest) && !sources[0]!.latestComplete &&
+      !manifest.sources.some(source => source.id === sessionSource || source.members.some(member => member.kind !== 'file')) &&
+      provider.bindingDigests === undefined && missingSnapshot.length === 1 && missingSnapshot[0]!.memberId === undefined &&
+      ['RECOVERY_SQLITE_STALLED', 'RECOVERY_SPACE_UNAVAILABLE'].includes(missingSnapshot[0]!.code)
+    if (!legacy && !manifest.retainedProviderCoverage) {
+      if (!confirm) { keep(); continue }
       // Check every original binding, including superseded peers.
       const original = originalBindings(manifest, provider.bindingDigests)
       const newerDatabase = sessionWitness && sessionWitness.createdAt > manifest.createdAt ? sessionWitness.database : undefined
@@ -207,15 +267,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     const supplemental: RecoveryManifest = { schema: manifest.schema, namespace: manifest.namespace, generationId, createdAt: manifest.createdAt,
       sources: [source], gaps: manifest.retainedProviderCoverage ? manifest.gaps : [...manifest.gaps, partialCoverage],
       retainedProviderCoverage: { generationId: manifest.generationId, manifestHash: hash } }
-    if (existing) {
-      if (existing.hash !== recoveryDigest(JSON.stringify(supplemental) + '\n')) {
-        throw new AgentMuxError('The retained Provider coverage point conflicts with its original cut.', 'RECOVERY_RETAINED_GENERATION_UNAVAILABLE')
-      }
-      retained.add(generationId)
-    }
-    sourcesByGeneration.set(generationId, sources)
-    reasonsByGeneration.set(generationId, reasons)
-    publications.push(supplemental)
+    publish(supplemental)
   }
   return { publications, reasonsByGeneration, sourcesByGeneration }
 }

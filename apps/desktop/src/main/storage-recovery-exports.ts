@@ -138,7 +138,7 @@ export class DesktopStorageRecoveryExports implements StorageRecoveryExportsPort
 
   /** The same three original data owners, usable before UI/default initialization. */
   recoverySource(): RecoverySource {
-    return { id: 'desktop.workbench', ownedPaths: this.sources().flatMap(source => source.ownedPaths ?? []),
+    return { id: 'desktop.workbench', independentCoverage: true, ownedPaths: this.sources().flatMap(source => source.ownedPaths ?? []),
       capture: async directory => {
         const cut = await this.captureSources(directory)
         return { ...cut, gaps: cut.gaps.map(gap => gap.sourceId === 'desktop.workbench' ? gap : {

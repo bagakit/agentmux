@@ -22,7 +22,7 @@ async function finishExport(client: AgentMuxRpcClient, lease?: StorageRecoveryLe
 export function createDesktopStorageRecoverySource(connect: () => Promise<AgentMuxRpcClient>): RecoverySource {
   const id = 'desktop.workbench'
   let revision: string | undefined
-  return { id,
+  return { id, independentCoverage: true,
     async capture(directory) {
       const captureId = mintObjectId(), client = await connect()
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 30_000)

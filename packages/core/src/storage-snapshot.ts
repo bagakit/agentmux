@@ -31,6 +31,8 @@ type RecoverySourceCapture<Member = RecoverySourceMember> = {
 /** Private composition port. Neither source paths nor bytes are accepted as an RPC snapshot. */
 export type RecoverySource = {
   id: string
+  /** All members of this source form one independently restorable cut. Opt in at the owner only. */
+  readonly independentCoverage?: true
   /** Exact owner roots for composition; never a public registration or restore grant. */
   readonly ownedPaths?: readonly string[]
   capture(directory: string, automatic?: boolean): Promise<RecoverySourceCapture>

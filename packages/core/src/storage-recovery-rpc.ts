@@ -25,8 +25,8 @@ export type StorageRecoveryParamsMap = {
   'storage.signing.inspect': { operationId?: string }
   'storage.signing.replace': SigningReplacementRequest
   'storage.retention.inspect': Record<string, never>
-  'storage.retention.preview': { ordinaryGenerations: number }
-  'storage.retention.apply': { ordinaryGenerations: number; planHash: string }
+  'storage.retention.preview': Parameters<AgentMuxStorageRecovery['retentionPreview']>[0]
+  'storage.retention.apply': Parameters<AgentMuxStorageRecovery['retentionApply']>[0]
   'storage.source.capture': { captureId: string }
   'storage.source.release': StorageRecoveryLease
   'storage.source.inspect': Record<string, never>
@@ -110,8 +110,17 @@ export function parseStorageRecoveryParams<M extends StorageRecoveryMethod>(meth
     return (p.requireIdle ? { requireIdle: true } : {}) as StorageRecoveryParamsMap[M]
   }
   if (method === 'storage.retention.preview' || method === 'storage.retention.apply') {
-    const p = rpcRecord(value, method === 'storage.retention.apply' ? ['ordinaryGenerations', 'planHash'] : ['ordinaryGenerations'])
-    const input = { ordinaryGenerations: retentionCount(p.ordinaryGenerations, 'INVALID_CONTROL_REQUEST') }
+    const fields = ['ordinaryGenerations', 'compactUnboundGenerations']
+    const p = rpcRecord(value, method === 'storage.retention.apply' ? [...fields, 'planHash'] : fields)
+    const input: StorageRecoveryParamsMap['storage.retention.preview'] = {
+      ordinaryGenerations: retentionCount(p.ordinaryGenerations, 'INVALID_CONTROL_REQUEST')
+    }
+    if (Object.hasOwn(p, 'compactUnboundGenerations')) {
+      const ids = p.compactUnboundGenerations
+      if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length)
+        throw new AgentMuxError('Select one or more distinct original recovery generation IDs.', 'INVALID_CONTROL_REQUEST')
+      input.compactUnboundGenerations = Array.from(ids, id => identifier(id, 'INVALID_CONTROL_REQUEST'))
+    }
     return (method === 'storage.retention.apply' ? { ...input, planHash: retentionHash(p.planHash, 'INVALID_CONTROL_REQUEST') } : input) as StorageRecoveryParamsMap[M]
   }
   if (method === 'storage.source.release') return lease(rpcRecord(value, ['captureId', 'leaseId']), 'INVALID_CONTROL_REQUEST') as StorageRecoveryParamsMap[M]

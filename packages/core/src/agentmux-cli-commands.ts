@@ -193,6 +193,12 @@ function id(f: Flags, name: string, exact = false): string {
   if (exact && result === 'self') invalid(`${name} requires an exact ID, not self.`)
   return result
 }
+function storageRetention(f: Flags) {
+  const selection = value(f, '--compact-unbound-generations')
+  return { ordinaryGenerations: Number(id(f, '--keep')),
+    ...(selection === undefined ? {} : { compactUnboundGenerations: selection.split(',') }) }
+}
+const unboundRetentionHelp = 'Only select older points missing both the Session database capture and native binding digests. A later single capture covering a complete group by Session ID, file ID and target path may replace its old native history. Older versions can be lost. Repeat the same selection and count with the preview digest on apply.'
 function authoritySource(f: Flags) {
   if (!f.values.has('--hosting-runtime') && !f.values.has('--execution-runtime')) return {}
   return { authoritySource: parseAgentExternalAuthoritySource({ hostingRuntimeId: id(f, '--hosting-runtime', true), executionRuntimeId: id(f, '--execution-runtime', true) }) }
@@ -468,12 +474,13 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
     { '--data': 'data' }, async f => parseStorageRecoveryParams('storage.signing.replace', await readControlJsonInput(id(f, '--data', true), 'Signing replacement')),
     'Use storage signing inspect first. Input is {operationId,runtimeId,expectedFingerprint}, using the observed fingerprint (including null). If unconfirmed, inspect that operation or repeat its exact request. Peers approve the new fingerprint independently.'),
   empty('storage.retention.inspect', 'Read the effective and built-in ordinary recovery point windows from the original local Unix owner.'),
-  command('storage.retention.preview', '--keep N', 'Preview the exact recovery points that would be removed, the backup bytes eligible for reclamation, and why points are kept outside the proposed window. Requires the original local Unix user.',
-    { '--keep': 'data' }, f => parseStorageRecoveryParams('storage.retention.preview', { ordinaryGenerations: Number(id(f, '--keep')) })),
-  command('storage.retention.apply', '--keep N --confirm-plan SHA256', 'Apply the reviewed retention plan as the original local Unix user. Copy the digest returned by preview after reviewing its impact. A stale plan requires a fresh preview.',
-    { '--keep': 'data', '--confirm-plan': 'data' }, f => parseStorageRecoveryParams('storage.retention.apply',
-      { ordinaryGenerations: Number(id(f, '--keep')), planHash: id(f, '--confirm-plan', true) }),
-    'If the result is unconfirmed, inspect retention and list the original backups before requesting another change.'),
+  command('storage.retention.preview', '--keep N [--compact-unbound-generations ID,ID]', 'Preview the exact recovery points that would be removed, the backup bytes eligible for reclamation, and why points are kept outside the proposed window. Requires the original local Unix user.',
+    { '--keep': 'data', '--compact-unbound-generations': 'data' }, f => parseStorageRecoveryParams('storage.retention.preview', storageRetention(f)),
+    unboundRetentionHelp),
+  command('storage.retention.apply', '--keep N --confirm-plan SHA256 [--compact-unbound-generations ID,ID]', 'Apply the reviewed retention plan as the original local Unix user. Copy the digest returned by preview after reviewing its impact. A stale plan requires a fresh preview.',
+    { '--keep': 'data', '--confirm-plan': 'data', '--compact-unbound-generations': 'data' }, f => parseStorageRecoveryParams('storage.retention.apply',
+      { ...storageRetention(f), planHash: id(f, '--confirm-plan', true) }),
+    unboundRetentionHelp + ' If the result is unconfirmed, inspect retention and list the original backups before requesting another change.'),
   ...(['storage.restore.preflight', 'storage.backup.import'] as const).map(method => ({ method, usage: '--data FILE|-',
     details: method === 'storage.backup.import'
       ? 'JSON {sourcePath,sha256}. Use the absolute path of the protected offline database and its 64 lowercase hex SHA256. Only the original local Unix user can import it.'
