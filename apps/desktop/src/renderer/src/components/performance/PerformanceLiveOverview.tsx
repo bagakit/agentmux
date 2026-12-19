@@ -1,11 +1,24 @@
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
-import { cpuCoreLabel } from './PerformanceAttribution'
+import type { AppUsage } from '@agentmux/core/control'
+import { cpuCoreLabel, processRoles } from './PerformanceAttribution'
 import { PerformanceHostResources } from './PerformanceHostResources'
 import { PerformanceMetric } from './PerformanceMetric'
 import { PerformanceSourceNote } from './PerformanceSourceNote'
 import { performanceCPU as cpu, performanceMemory as memory, performanceReadingTime as readingTime } from './performance-format'
 import { usePerformanceAppTrend } from './use-performance-app-trend'
+
+// CPU peaks need not occur at the same instant. Compare groups, never stack them.
+function leadingGroups(app: AppUsage | null | undefined) {
+  let processor: AppUsage['groups'][number] | undefined
+  let resident: AppUsage['groups'][number] | undefined
+  for (const group of app?.groups ?? []) {
+    if (!group.processCount) continue
+    if ((group.cpuPercent ?? 0) > (processor?.cpuPercent ?? 0)) processor = group
+    if (group.rssKib > (resident?.rssKib ?? 0)) resident = group
+  }
+  return { processor, resident }
+}
 
 export function PerformanceLiveOverview({ snapshot, paused, waiting, onInspectResources, onDiagnose, onArtifacts }: {
   snapshot: ToolkitMetricsSnapshot | null; paused: boolean; waiting: boolean
@@ -16,6 +29,7 @@ export function PerformanceLiveOverview({ snapshot, paused, waiting, onInspectRe
   const trend = usePerformanceAppTrend(snapshot, paused, observationKey)
   const observing = !paused && !waiting && snapshot?.state === 'observing'
   const live = observing && source?.state === 'available'
+  const { processor, resident } = leadingGroups(live ? app : null)
   const coverage = totals?.coverage
   return <>
     <section className="performance-live" aria-label="AgentMux load" data-performance-live>
@@ -25,9 +39,11 @@ export function PerformanceLiveOverview({ snapshot, paused, waiting, onInspectRe
       </div>
       <div className="performance-live-metrics">
         <PerformanceMetric compact live={live && app?.cpuPercent != null} emptyLabel={live && app?.cpuPercent != null ? 'Collecting history' : 'History unavailable'}
+          leader={processor && app?.cpuPercent != null ? { name: processRoles[processor.role], value: cpu(processor.cpuPercent) } : undefined}
           label="App CPU" value={cpu(app?.cpuPercent)} hint={`${cpuCoreLabel(app?.cpuPercent, observation?.units.cpuBasis)} · 10s peak`}
           points={trend.map(point => ({ id: JSON.stringify(point), at: point.observedAt, value: point.appCpuPercent }))} sourceKey={observationKey} color="var(--green)" />
         <PerformanceMetric compact live={live && app?.rssKib != null} emptyLabel={live && app?.rssKib != null ? 'Collecting history' : 'History unavailable'}
+          leader={resident && app?.rssKib != null ? { name: processRoles[resident.role], value: memory(resident.rssKib) } : undefined}
           label="Resident memory" value={memory(app?.rssKib)} hint={`Latest RSS · ${app?.processCount ?? '—'} ${app?.processCount === 1 ? 'process' : 'processes'}`}
           points={trend.map(point => ({ id: JSON.stringify(point), at: point.observedAt, value: point.appRssKib }))} sourceKey={observationKey} unit="KiB" color="var(--blue)" />
       </div>

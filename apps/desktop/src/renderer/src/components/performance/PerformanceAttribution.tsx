@@ -12,7 +12,7 @@ export const cpuCoreLabel = (value: number | null | undefined, basis: string | u
 const resident = (value: number | null | undefined) => value == null ? '—' : value >= 1048576
   ? `${(value / 1048576).toFixed(2)} GiB` : value >= 1024 ? `${Math.round(value / 1024)} MiB` : `${Math.round(value)} KiB`
 const percent = (value: number | null | undefined) => value == null ? '—' : `${value.toFixed(1)}%`
-const roles = { main: 'Main', renderer: 'Renderer', browser: 'Browser', gpu: 'GPU', utility: 'Utility', other: 'Other' } as const
+export const processRoles = { main: 'Main', renderer: 'Renderer', browser: 'Browser', gpu: 'GPU', utility: 'Utility', other: 'Other' } as const
 const roleOrder = ['main', 'renderer', 'browser', 'gpu', 'utility', 'other'] as const
 // Independent intensity, never an additive CPU/memory allocation chart.
 const heat = (value: number | null, scale: number, available: boolean, color: string): CSSProperties => ({
@@ -160,7 +160,7 @@ export function PerformanceAttribution({ observation, paused = false }: { observ
         renderer.window.generation === observation.window.generation && renderer.process.creationTime !== null && processes.some(value =>
         value.pid === renderer.process.pid && value.creationTime === renderer.process.creationTime)
       return [<details className="performance-resource-group" data-performance-role={role} key={role}>
-        <summary className="performance-resource-row"><span className="performance-process-name"><ThemeNavigationDownIcon size={12} /><strong>{roles[role]}</strong><small>{group.processCount}</small></span>
+        <summary className="performance-resource-row"><span className="performance-process-name"><ThemeNavigationDownIcon size={12} /><strong>{processRoles[role]}</strong><small>{group.processCount}</small></span>
           <CpuCell value={group.cpuPercent} basis={basis} available={available} /><span className="performance-heat-cell" style={heat(group.rssKib, maximumRss, available, '--blue')}>{resident(group.rssKib)}</span></summary>
         <div className="performance-processes">
           <p className="performance-note">Process CPU is the latest interval average, not the group’s 10s peak. Values use independent intensity; do not add peaks.</p>
