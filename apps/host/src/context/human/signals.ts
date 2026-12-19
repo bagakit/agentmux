@@ -151,12 +151,14 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
 }
 
 const allSignals = '(SELECT source,seq,native,data FROM signals UNION ALL SELECT source,seq,native,data FROM personal_signals)'
+const datedSignals = `(SELECT source,seq,data FROM signals INDEXED BY by_channel_at
+  UNION ALL SELECT source,seq,data FROM personal_signals INDEXED BY by_personal_at)`
 
 /** A bounded archive grant explicitly includes personal history. Live grants never touch that table. */
 export function visibility(scope?: ContextReadScope, personal = false) {
   const range = scope?.range
   const table = personal || range ? allSignals : 'signals'
-  return { table, condition: range ? " AND json_extract(data,'$.at')>=? AND json_extract(data,'$.at')<?" : '',
+  return { table, positions: range ? datedSignals : table, condition: range ? ` AND ${savedTime}>=? AND ${savedTime}<?` : '',
     args: range ? [range.from,range.to] : [] }
 }
 
@@ -229,14 +231,22 @@ export function signalReader(db: DatabaseSync, key: string, read: ContextReadSco
   }
 }
 
+function arrivalRows(db: DatabaseSync, key: string, after: number | undefined, count: number, scope?: ContextReadScope,
+  personal?: PersonalHistory) {
+  const { table,positions,condition,args } = visibility(scope,!!personal)
+  const cursor = after === undefined ? '' : personal?.recent ? ' AND seq<?' : ' AND seq>?'
+  const order = personal?.recent ? 'DESC' : 'ASC'
+  const page = `FROM ${positions} WHERE source=?${cursor}${condition} ORDER BY seq ${order} LIMIT ?`
+  const values = [key,...(after === undefined ? [] : [after]),...args,count]
+  if (!scope?.range) return db.prepare(`SELECT seq,data ${page}`).all(...values)
+  return db.prepare(`SELECT seq,data FROM ${table} WHERE source=? AND seq IN (SELECT seq ${page}) ORDER BY seq ${order}`)
+    .all(key,...values)
+}
+
 export function historyPage(db: DatabaseSync, key: string, after: number | undefined, limit: number, scope?: ContextReadScope,
   personal?: PersonalHistory) {
-  const { table,condition,args } = visibility(scope,!!personal)
-  const cursor = after === undefined ? '' : personal?.recent ? ' AND seq<?' : ' AND seq>?'
   const rows = personal?.order === 'sent' ? sentRows(db,key,personal,limit+1) :
-    db.prepare(`SELECT seq,data FROM ${table} WHERE source=?${cursor}${condition}
-      ORDER BY seq ${personal?.recent ? 'DESC' : 'ASC'} LIMIT ?`)
-      .all(key,...(after === undefined ? [] : [after]),...args,limit+1)
+    arrivalRows(db,key,after,limit+1,scope,personal)
   let remaining = 512 * 1024
   const read = scope?.read ?? 'full'
   const decode = signalReader(db,key,read)

@@ -301,18 +301,20 @@ export class ContextStore {
   }
   delivery({target,subscriptionId,receiving,expectedRevision}: UserContextParamsMap['context.delivery'], mote?: string) {
     return this.transaction(db => {
-      const {subscription: sub, mote: original} = this.get(subscriptionId)
+      const {subscription: sub, row} = this.subscriptionRecord(subscriptionId)
+      const original = String(row.mote)
       // A user can always turn off an exact grant, even if the Home is offline.
       if (!sub.active || !sameMotePreferencesTarget(sub.target,target) || receiving && original !== mote) denied()
       if (sub.deliveryRevision !== expectedRevision) {
-        if (sub.deliveryRevision === expectedRevision+1 && sub.receiving === receiving) return sub
+        if (sub.deliveryRevision === expectedRevision+1 && sub.receiving === receiving) return this.get(subscriptionId).subscription
         throw new AgentMuxError('Subscription changed. Refresh and check the original conversation before editing.', 'INVALID_CONTROL_REQUEST')
       }
-      if (sub.receiving === receiving) return sub
+      if (sub.receiving === receiving) return this.get(subscriptionId).subscription
       db.prepare(`INSERT INTO context_delivery VALUES (?,?,?) ON CONFLICT(subscription) DO UPDATE SET
         receiving=excluded.receiving,revision=excluded.revision`).run(subscriptionId,Number(receiving),expectedRevision+1)
-      this.hooks.delivery(sub,original,receiving)
-      return this.get(subscriptionId).subscription
+      const saved = this.get(subscriptionId).subscription
+      this.hooks.delivery(saved,original,receiving)
+      return saved
     })
   }
 
@@ -363,8 +365,8 @@ export class ContextStore {
   }
   get(id: string) {
     const { row, subscription: grant } = this.subscriptionRecord(id)
-    const { table,condition,args } = visibility(grant.scope)
-    const pending = this.db.prepare(`SELECT 1 FROM ${table} AS available WHERE source=? AND seq>?${condition} LIMIT 1`)
+    const { positions,condition,args } = visibility(grant.scope)
+    const pending = this.db.prepare(`SELECT 1 FROM ${positions} AS available WHERE source=? AND seq>?${condition} LIMIT 1`)
       .get(row.source!,row.reviewed!,...args)
     const archive = !!grant.scope?.range
     const subscription: ContextSubscription = { ...grant, reviewed: Number(row.reviewed), pending: !!pending,
@@ -386,8 +388,8 @@ export class ContextStore {
   private position(target: MotePreferencesTarget, mote: string, id: string) {
     const { subscription, mote: original } = this.get(id)
     if (!subscription.active || mote !== original || !sameMotePreferencesTarget(subscription.target, target)) denied()
-    const { table,condition,args } = visibility(subscription.scope)
-    const row = this.db.prepare(`SELECT seq AS last FROM ${table} WHERE source=?${condition} ORDER BY seq DESC LIMIT 1`)
+    const { positions,condition,args } = visibility(subscription.scope)
+    const row = this.db.prepare(`SELECT seq AS last FROM ${positions} WHERE source=?${condition} ORDER BY seq DESC LIMIT 1`)
       .get(sourceKey(subscription.source),...args)
     return { subscription, through: Number(row?.last ?? 0) }
   }
