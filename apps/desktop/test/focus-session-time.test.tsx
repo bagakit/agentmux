@@ -2,10 +2,14 @@
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as agentTime from '@agentmux/core/agent-time'
+import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
+import { resumeAfterDelivery } from '../../host/test/helpers/resumed-task-time.js'
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
 import type { DesktopAgentSessionDisplay } from '../src/shared/contracts'
 import { createAgentDirectorySelector } from '../src/renderer/src/lib/agent-directory'
 import { api } from '../src/renderer/src/lib/api'
 import { createFocusProjectionSelector, type FocusContext } from '../src/renderer/src/lib/focus-context'
+import { readFocusAgents } from '../src/renderer/src/lib/focus-read-projection'
 import { focusSourceMembers, focusSourceReadingKey, mergeFocusSourceReadings } from '../src/renderer/src/lib/focus-source-model'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
 import { useFocusSources } from '../src/renderer/src/lib/use-focus-sources'
@@ -65,6 +69,75 @@ it('keeps a delivered turn through Working and a late directory, then honors Cor
   publish({ semanticStatus: next.semanticStatus }, working + 3)
   expect(read().entry).toMatchObject({ lastActivityAt: working, lastCompletedAt: null })
   expect(history).not.toHaveBeenCalled()
+})
+
+it.each(['ambiguous', 'unknown'] as const)('qualifies a loaded delivery after resume from an %s source', async source => {
+  const fixture = await rpcOwnerFixture([agentSessionId], undefined, () => ({ nativeHandle }))
+  try {
+    const { completed, timeline, advance, resumeAgain } = await resumeAfterDelivery(fixture.client, agentSessionId, source)
+    const expected = source === 'ambiguous' ? null : completed
+    expect(timeline.items).toContainEqual(expect.objectContaining({ activityState: { run, state: 'done', stateEnteredAt: completed } }))
+    expect((await fixture.client.sessionDirectory(hostId))[0]?.retainedTaskCompletedAt ?? null).toBe(expected)
+    const read = readers()
+    useAppStore.setState({ sessions: [subject], timelines: { [subject.id]: timeline }, sessionNameMetadata: {}, loading: false })
+    expect(read().entry.lastCompletedAt).toBe(completed)
+    const publish = () => useAppStore.getState().applyEvent({ type: 'core', hostId,
+      event: projectDesktopRuntimeEvent({ type: 'agent-session', session: fixture.client.agentSession(agentSessionId) }) })
+    const check = (activity: number | null, delivery: number | null) => {
+      const { row, entry } = read()
+      expect.soft(row.lastCompletedAt ?? null).toBe(delivery)
+      expect.soft(entry).toMatchObject({ lastActivityAt: activity, lastCompletedAt: delivery })
+      const page = readFocusAgents(useAppStore.getState(), {}, { rendererId: 'renderer', clientId: 'client', documentGeneration: 1 })
+      expect.soft(page.items[0]).toMatchObject({ agentSessionId, lastActivityAt: activity, lastCompletedAt: delivery })
+    }
+    publish()
+    check(expected, expected)
+    useAppStore.setState({ sessionNameMetadata: metadata(completed) })
+    check(expected, expected)
+    await advance('working', completed + 3)
+    publish()
+    check(completed + 3, expected)
+    expect(useAppStore.getState().timelines[subject.id]?.items).toEqual(timeline.items)
+    await resumeAgain()
+    publish()
+    check(completed + 3, expected)
+    await advance('done', completed + 5)
+    const fresh = await fixture.client.sessionTimeline(agentSessionId)
+    useAppStore.setState({ timelines: { [subject.id]: fresh } })
+    check(completed + 5, completed + 5)
+    publish()
+    check(completed + 5, completed + 5)
+  } finally { await fixture.close() }
+})
+
+it.each(['ambiguous', 'unknown'] as const)('keeps original Timeline evidence scoped across stop and reopen after an %s source', async source => {
+  const fixture = await rpcOwnerFixture([agentSessionId], undefined, () => ({ nativeHandle }))
+  try {
+    const { completed, advance, reopen } = await resumeAfterDelivery(fixture.client, agentSessionId, source)
+    await advance('working', completed + 3)
+    const previous = fixture.client.agentSession(agentSessionId)
+    if (source === 'unknown') await fixture.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+      agentSessionId, id: 'timeline-only', kind: 'lifecycle', title: 'Agent state', status: 'complete',
+      source: 'native-hook', createdAt: completed + 4, updatedAt: completed + 4,
+      activityState: { run: previous.run, state: 'done', stateEnteredAt: completed + 4 }
+    } })
+    await fixture.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+      agentSessionId, id: 'original-input', kind: 'user_message', title: 'Original input', content: 'Keep this history',
+      source: 'user', authorHuman: true, status: 'complete', createdAt: completed + 5, updatedAt: completed + 5
+    } })
+    await reopen()
+    const session = await fixture.client.readAgentSession(agentSessionId)
+    const timeline = await fixture.client.sessionTimeline(agentSessionId)
+    expect(session?.retainedTaskActivityAt).toBe(completed + 3)
+    expect(session?.retainedTaskCompletedAt).toBe(source === 'unknown' ? completed : undefined)
+    useAppStore.setState({ sessions: [{ ...subject, control: { ...subject.control, run: previous.run } }],
+      timelines: { [subject.id]: timeline }, sessionNameMetadata: {}, loading: false })
+    useAppStore.getState().applyEvent({ type: 'core', hostId, event: projectDesktopRuntimeEvent({ type: 'agent-session', session: session! }) })
+    const { row, entry } = readers()()
+    expect(row.lastHumanInputAt).toBe(completed + 5)
+    expect(entry.recap).toBe('Keep this history')
+    expect(entry.lastCompletedAt).toBe(source === 'unknown' ? completed + 4 : null)
+  } finally { await fixture.close() }
 })
 
 it.each([1, 64])('changes only completion with %i unrelated loaded histories and reuses their facts', count => {

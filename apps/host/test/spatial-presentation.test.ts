@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spatialCatalog, nameTargetKey, AGENTMUX_DISPLAY_LABEL_RESOURCE, type AgentMuxSpatialGraph } from '../../../packages/core/src/spatial-graph.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
+import { resumeAfterDelivery } from './helpers/resumed-task-time.js'
 import { parseSpaceControlSuccessReceipt } from '../../../packages/core/src/space-control-parser.js'
 import { createHostSpatialPresentation } from '../src/spatial-presentation.js'
 import { configuredAgentFallbackLabel } from '../src/presentation-configuration.js'
@@ -104,6 +105,27 @@ it('scopes remote task times, Results and recap to the same original Core Host',
       expect(await read()).toMatchObject({ lastActivityAt: 8, group: 'results' })
     }
   }
+})
+
+it.each(['ambiguous', 'unknown'] as const)('qualifies a captured delivery after resume from an %s source', async source => {
+  const agentSessionId = 'selected-agent', target = { tabId: 'selected-tab' }
+  const owner = await rpcOwnerFixture([agentSessionId], undefined, () => ({
+    nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'original-native' }
+  }))
+  cleanup.push(owner.close)
+  const { completed, timeline } = await resumeAfterDelivery(owner.client, agentSessionId, source)
+  const graph = directoryGraph(owner.root)
+  const present = createHostSpatialPresentation({ clients: owner.coreClients })
+  const read = async (presentation: true | 'status') => (await present({
+    graph, catalog: spatialCatalog(graph, target), target, presentation
+  }, {})).agentPresentation![0]!
+  const history = vi.spyOn(owner.client, 'sessionTimeline')
+  const expected = source === 'ambiguous' ? null : completed
+  expect((await read('status')).lastActivityAt).toBe(expected)
+  expect(history).not.toHaveBeenCalled()
+  expect((await read(true)).lastActivityAt).toBe(expected)
+  expect(history).toHaveBeenCalledTimes(1)
+  expect((await owner.client.sessionTimeline(agentSessionId)).items).toEqual(timeline.items)
 })
 
 it('keeps the inventory identity unconfirmed across a Run replacement until the next complete read', async () => {
