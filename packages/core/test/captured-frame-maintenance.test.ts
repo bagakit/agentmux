@@ -1,0 +1,258 @@
+import type { BigIntStatsFs } from 'node:fs'
+import { statfs } from 'node:fs/promises'
+import { CapturedFrameMaintenance } from '../src/captured-frame-maintenance.js'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { expect, it, vi } from 'vitest'
+import { retainedFileBytes } from '../../../test/helpers/retained-file-bytes.mjs'
+import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { commitCapturedMutation, readCapturedProcessHistory } from '../src/captured-history.js'
+import { rebuildCapturedOrder } from '../src/captured-history-order.js'
+import { decodeCapturedFrame } from '../src/captured-body.js'
+import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
+import { messageJournalIo } from './helpers/message-journal-io.js'
+
+vi.mock('node:fs/promises', async original => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, statfs: vi.fn(fs.statfs) }
+})
+
+async function fixture(cleanup: (dispose: () => Promise<void>) => void, count = 3) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-old-tools-')))
+  const session = capturedStorageSession(root), id = session.agentSessionId
+  const path = join(root, 'sessions.sqlite')
+  const store = new AgentMuxFileAgentSessionStore(path)
+  cleanup(() => rm(root, { recursive: true, force: true }))
+  await store.compareAndSwap(null, session)
+  await store.readCapturedHistory(id)
+  const db = new DatabaseSync(path)
+  cleanup(async () => { db.close() })
+  const records = capturedStorageRecords(count)
+  const tools = records.filter(item => item.kind === 'tool_call')
+    .map(item => ({ ...item, toolOutput: mixedToolOutput(item.id, 123) }))
+  // Real versions, original order and revisions. Model a pre-frame writer
+  // whose JSON whitespace differs from the current serializer's.
+  db.exec('BEGIN')
+  const commits = tools.map(item => commitCapturedMutation(db, { type: 'append', agentSessionId: id, item }))
+  const json = tools.map(item => JSON.stringify(item) + '  \n')
+  const put = db.prepare('UPDATE captured_record_versions SET item_json=? WHERE sequence=?')
+  json.forEach((value, i) => put.run(value, i + 1))
+  db.exec('DELETE FROM captured_tool_frames; UPDATE captured_retirement_cuts SET after_sequence=1; COMMIT')
+  rebuildCapturedOrder(db, id)
+  const work = vi.spyOn(CapturedFrameMaintenance.prototype, 'prepare')
+  const prepared = async () => {
+    // Keep the test loop running while production's unref'ed turns yield.
+    const tick = setInterval(() => {}, 5)
+    try { await work.mock.results.at(-1)?.value } finally { clearInterval(tick) }
+  }
+  cleanup(async () => { try { await prepared() } finally { work.mockRestore() } })
+  const trigger = (key: string, target = store) => target.applyTimelineMutation({
+    type: 'append', agentSessionId: id, item: { ...tools[0]!, id: key }
+  })
+  const body = (sequence: number) => db.prepare('SELECT item_json FROM captured_record_versions WHERE sequence=?').get(sequence)!.item_json
+  return { prepared, path, root, store, db, session, id, trigger, commits, json, body, tools, user: records[0]! }
+}
+
+it('keeps the protected prefix, input and prior cuts readable through exact, ordered and summary reads', async ({ onTestFinished }) => {
+  const { prepared, path, store, db, session, id, trigger, commits, json, body, tools, user } = await fixture(onTestFinished)
+  const original = commits.at(-1)!.stream
+  const cut = { epoch: original.epoch, throughSequence: original.sequence, order: { through: original.sequence, before: [] } }
+  const frozen = await store.readCapturedHistory(id, cut)
+  const input = { ...user, content: 'input '.repeat(1500) }
+  const submitted = await store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: input })
+  const unsupported = { ...tools[0]!, id: 'small', toolOutput: 'small' }
+  await store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: unsupported })
+  await prepared()
+  expect(body(2)).toBe(json[1])
+  const writer = new AgentMuxFileAgentSessionStore(path)
+  let notifications = 0
+  const release = writer.observeDurableChanges(() => { notifications++ })
+  const appended = await trigger('new frame', writer)
+  await prepared()
+  expect(body(2)).toBe(json[1])
+  await trigger('publish', writer)
+  release()
+  expect(notifications).toBe(2)
+  expect(body(1)).toBe(json[0])
+  expect(typeof body(submitted.position.sequence)).toBe('string')
+  const reader = new AgentMuxFileAgentSessionStore(path)
+  expect(await reader.readMetadata(id)).toEqual(session)
+  expect(await reader.readCapturedHistory(id, cut)).toEqual(frozen)
+  expect((await reader.readCapturedHistory(id, { recordId: input.id })).records[0]!.item).toEqual(input)
+  const { sequence, revision, id: recordId } = commits[1]!.position
+  expect(body(sequence)).toBeInstanceOf(Uint8Array)
+  expect(decodeCapturedFrame(body(sequence) as Uint8Array, revision)).toEqual(Buffer.from(json[1]!))
+  const exact = { epoch: original.epoch, throughSequence: original.sequence, recordId, recordRevision: revision }
+  expect((await reader.readCapturedHistory(id, exact)).records[0]!.item).toEqual(tools[1])
+  const usage = await reader.readCapturedUsage(id, { limit: json.length })
+  expect(usage).toMatchObject({ logicalBytes: json.reduce((sum, value) => sum + Buffer.byteLength(value), 0) })
+  expect((await reader[readCapturedProcessHistory](id, exact, 1)).records).toMatchObject([{ bodyBytes: Buffer.byteLength(json[1]!) }])
+  const head = db.prepare('SELECT raw_bytes,created_at FROM captured_tool_frames WHERE sequence=?').get(sequence)
+  expect(head).toEqual({ raw_bytes: Buffer.byteLength(json[1]!), created_at: tools[1]!.createdAt })
+  expect(appended.stream.epoch).toBe(original.epoch)
+  expect(db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
+  expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+})
+
+it.for(['ABORT', 'ROLLBACK'])('retries after %s during indexing without losing either projection or the commit', async (action, { onTestFinished }) => {
+  const { prepared, path, id, db, trigger, body, json } = await fixture(onTestFinished)
+  db.exec(`CREATE TRIGGER block_frame BEFORE INSERT ON captured_tool_frames WHEN NEW.sequence=3
+    BEGIN SELECT RAISE(${action},'blocked frame'); END`)
+  const warn = vi.spyOn(process, 'emitWarning')
+  onTestFinished(() => { warn.mockRestore() })
+  const first = await trigger('prepare')
+  await prepared()
+  const result = await trigger('original')
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('blocked frame'), { code: 'AGENT_CAPTURE_COMPRESSION_FAILED' })
+  expect(body(2)).toBe(json[1])
+  expect(body(3)).toBe(json[2])
+  expect(db.prepare('SELECT sequence FROM captured_tool_frames').all()).toEqual([{ sequence: first.position.sequence }, { sequence: result.position.sequence }])
+  expect(db.prepare('SELECT sequence FROM captured_process_headers').all()).toEqual([{ sequence: first.position.sequence }, { sequence: result.position.sequence }])
+  const reopened = new AgentMuxFileAgentSessionStore(path)
+  const page = await reopened.readCapturedHistory(id, { order: { through: result.stream.sequence, before: [] } })
+  expect(page.records.map(r => r.item?.id)).toContain('original')
+  db.exec('DROP TRIGGER block_frame')
+  await trigger('new attempt', reopened)
+  await prepared()
+  await trigger('retry', reopened)
+  expect(body(2)).toBeInstanceOf(Uint8Array)
+  expect(body(3)).toBeInstanceOf(Uint8Array)
+})
+
+it('leaves the original available on low space and resumes with the next committed tool write', async ({ onTestFinished }) => {
+  const { prepared, trigger, path, body, json, store, id } = await fixture(onTestFinished)
+  await trigger('prepare')
+  await prepared()
+  const pressure = vi.mocked(statfs).mockClear().mockResolvedValue({ bavail: 20n, bsize: 4096n } as BigIntStatsFs)
+  try {
+    const result = await trigger('low')
+    expect(pressure).toHaveBeenCalled()
+    expect(body(2)).toBe(json[1])
+    expect((await store.readCapturedHistory(id, { recordId: 'low' })).stream).toEqual(result.stream)
+  } finally { pressure.mockReset() }
+  const reader = new AgentMuxFileAgentSessionStore(path)
+  expect((await reader.readCapturedHistory(id, { recordId: 'low' })).records).toHaveLength(1)
+  expect(body(2)).toBe(json[1])
+  await trigger('free', reader)
+  await prepared()
+  await trigger('retry', reader)
+  expect(body(2)).toBeInstanceOf(Uint8Array)
+})
+
+it('keeps one stalled space probe across replays and other healthy writes', async ({ onTestFinished }) => {
+  const { prepared, trigger, store, id, user, body, json } = await fixture(onTestFinished)
+  const first = await trigger('prepare')
+  await prepared()
+  const suspended = Promise.withResolvers<BigIntStatsFs>()
+  const volume = vi.mocked(statfs).mockClear().mockReturnValue(suspended.promise)
+  try {
+    for (let i = 0; i < 4; i++)
+      expect(await trigger('prepare')).toMatchObject({ changed: false, position: first.position })
+    expect((await store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: user })).changed).toBe(true)
+    expect((await trigger('publish')).changed).toBe(true)
+    expect(volume).toHaveBeenCalledTimes(1)
+    expect(body(2)).toBe(json[1])
+  } finally {
+    volume.mockReset()
+    suspended.resolve({ bavail: 20n, bsize: 4096n } as BigIntStatsFs)
+  }
+})
+
+it('limits the packed bytes per commit and resumes at the original upper bound across writers', async ({ onTestFinished }) => {
+  const { prepared, path, db, trigger, body, json } = await fixture(onTestFinished, 6)
+  let now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  onTestFinished(() => { clock.mockRestore() })
+  db.exec("UPDATE captured_record_versions SET revision='wrong' WHERE sequence=2; UPDATE captured_record_versions SET item_json='null' WHERE sequence=3")
+  await trigger('one')
+  await prepared()
+  await trigger('publish')
+  expect(body(2)).toBe(json[1])
+  expect(body(3)).toBe('null')
+  expect(body(4)).toBeInstanceOf(Uint8Array)
+  const charged = db.prepare('SELECT sum(raw_bytes) AS bytes FROM captured_tool_frames WHERE sequence<=6').get()!
+  expect(Number(charged.bytes)).toBeLessThanOrEqual(32 * 1024)
+  expect(body(6)).toBe(json[5])
+  await trigger('two', new AgentMuxFileAgentSessionStore(path))
+  await prepared()
+  expect(body(6)).toBe(json[5])
+  const old = db.prepare('SELECT through_id FROM captured_frame_progress').get()
+  now += 1000
+  const resumed = new AgentMuxFileAgentSessionStore(path)
+  await trigger('three', resumed)
+  await prepared()
+  await trigger('final', resumed)
+  expect(body(6)).toBeInstanceOf(Uint8Array)
+  expect(db.prepare('SELECT through_id FROM captured_frame_progress').get()).toEqual(old)
+  expect(db.prepare('SELECT through_id=after_id AS done FROM captured_frame_progress').get()!.done).toBe(1)
+})
+
+it('does not overwrite a later change to the exact bytes or cut', async ({ onTestFinished }) => {
+  const { prepared, trigger, body, db, json } = await fixture(onTestFinished)
+  await trigger('prepare')
+  await prepared()
+  const changed = json[1]!.replace('  \n', ' \n ')
+  db.prepare('UPDATE captured_record_versions SET item_json=? WHERE sequence=2').run(changed)
+  await trigger('publish')
+  expect(body(2)).toBe(changed)
+  expect(body(3)).toBeInstanceOf(Uint8Array)
+})
+
+it('discards an obsolete batch when another writer advances the stream protection', async ({ onTestFinished }) => {
+  const { prepared, trigger, body, db, json } = await fixture(onTestFinished)
+  await trigger('prepare')
+  await prepared()
+  db.exec('UPDATE captured_retirement_cuts SET after_sequence=3')
+  await trigger('publish')
+  expect(body(2)).toBe(json[1])
+  expect(body(3)).toBe(json[2])
+})
+
+it('releases overflow pages with a fixed metadata window and no repeated write or extra saved copy', async ({ task, onTestFinished }) => {
+  const probe = await messageJournalIo()
+  onTestFinished(() => probe.close())
+  const observations = []
+  for (const extra of [512, 0]) {
+    const { prepared, root, path, db, trigger, id } = await fixture(onTestFinished)
+    const used = () => Number(db.prepare('SELECT page_size*(page_count-freelist_count) AS bytes FROM pragma_page_size,pragma_page_count,pragma_freelist_count').get()!.bytes)
+    const initial = used()
+    // An ineligible prefix after these tools must not expand the window.
+    db.exec(`WITH RECURSIVE filler(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM filler WHERE n<${64 + extra})
+      INSERT INTO captured_record_versions
+      SELECT 'other','old',n,'unrelated','old',n,CAST(zeroblob(3000) AS TEXT) FROM filler`)
+    probe.target(path)
+    await trigger('prepare')
+    probe.reset()
+    await prepared()
+    const read = probe.stats()
+    expect(read.writeBytes).toBe(0)
+    expect(read.readBytes).toBeGreaterThan(0)
+    expect(read.readBytes).toBeLessThan(768 * 1024)
+    const before = used()
+    const retained = await retainedFileBytes(root)
+    probe.reset()
+    const start = performance.now()
+    const added = await trigger('valid')
+    const elapsedMs = performance.now() - start
+    const written = probe.stats()
+    const after = used()
+    const retainedBytes = await retainedFileBytes(root)
+    expect(Number(db.prepare('PRAGMA freelist_count').get()!.freelist_count)).toBeGreaterThan(0)
+    expect(retainedBytes - retained).toBeLessThanOrEqual(16 * 1024)
+    expect(written.failures).toBe(0)
+    expect(written.writeBytes).toBeGreaterThan(0)
+    expect(written.readBytes).toBeLessThan(1024 * 1024)
+    expect(written.writeBytes).toBeLessThan(1024 * 1024)
+    expect(db.prepare('SELECT after_id FROM captured_frame_progress').get()!.after_id).toBe(64)
+    probe.reset()
+    expect(await trigger('valid')).toMatchObject({ changed: false, position: added.position })
+    const replay = probe.stats()
+    expect(replay).toMatchObject({ failures: 0, writeBytes: 0 })
+    expect(await retainedFileBytes(root)).toBe(retainedBytes)
+    expect((await new AgentMuxFileAgentSessionStore(path).readCapturedHistory(id)).records).toHaveLength(5)
+    observations.push({ extra, initial, before, after, read, retainedBytes, elapsedMs, replayWriteBytes: replay.writeBytes, ...written })
+  }
+  Object.assign(task.meta, { observations })
+})
