@@ -19,6 +19,14 @@
 .launch-profiles__header,
 .launch-profiles__controls { flex-wrap: wrap; }
 .launch-profiles__header strong { color: var(--text); font-weight: 600; }
+.launch-profiles__notes { display: grid; gap: var(--sp-2); }
+.launch-profiles .launch-profiles__caption {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-2);
+}
+.launch-profiles__caption > svg { flex: none; }
 .launch-profiles__header > span,
 .launch-profiles__row > span,
 .launch-profiles__toggle > span:last-child,

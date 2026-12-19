@@ -32,6 +32,35 @@ const INSET_AGENT_FACE = {
 /** AgentMux drawings on the original 24-unit grid. Keep the theme pen, complete
  * still silhouette and negative space at 12–14px. Only declared parts can move. */
 export const AUTHORED_ICON_DEFINITIONS = {
+  "launch-deck": {
+    shapes: [
+      ["path",{"d":"M3 15V7A3 3 0 0 1 6 4H17M10 8H19Q22 8 22 11V18Q22 21 19 21H10Q7 21 7 18V11Q7 8 10 8Z"}],
+      ["path",{"d":"M11 12L14 14.5L11 17M17 17H18"}]
+    ],
+    design: {
+      rest: "A stack of launch cards with one command prompt on the front.",
+      motion: {"kind": "still", "animation": "none", "description": "Static configuration symbol.", "trigger": "Shown beside the launch setting."}
+    }
+  },
+  "launch-least-active": {
+    shapes: [
+      ["path",{"d":"M2.5 7Q2.5 5.5 4 5.5Q5.5 5.5 5.5 7V21H2.5ZM10.5 17Q10.5 15.5 12 15.5Q13.5 15.5 13.5 17V21H10.5ZM18.5 11Q18.5 9.5 20 9.5Q21.5 9.5 21.5 11V21H18.5Z","fill":"currentColor","stroke":"none"}],
+      ["path",{"d":"M12 2V11.5L8.5 8M12 11.5L15.5 8"}]
+    ],
+    design: {
+      rest: "The down arrow points to the shortest of three load indicators.",
+      motion: {"kind": "still", "animation": "none", "description": "Static configuration symbol.", "trigger": "Shown beside the launch setting."}
+    }
+  },
+  "launch-fallback": {
+    shapes: [
+      ["path",{"d":"M2 6H19M19 3V9M5 6C10 6 6 17 12 17H21M17 13L21 17L17 21"}]
+    ],
+    design: {
+      rest: "The upper path ends at a stop. A branch continues to the next eligible profile.",
+      motion: {"kind": "still", "animation": "none", "description": "Static configuration symbol.", "trigger": "Shown beside the launch setting."}
+    }
+  },
   "coiled-dragon-pin": {
     shapes: [
       // The upright tack reappears below the coil. Its cap and point share an axis.

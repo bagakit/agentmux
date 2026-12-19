@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentMuxHostExecutorDescriptor } from '@agentmux/core/executor-contract'
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import type { HostConfig } from '../../../../shared/contracts'
 import { hostExecutorInventoryMatches } from '../../lib/executors'
 import { useAppStore } from '../../store'
-import { SelectionField } from '../SelectionField'
+import { SelectionField, type SelectionOption } from '../SelectionField'
 import type { ProfileDraft, ProfileFieldError, RotationDraft } from './executor-profile-draft'
 import './executor-launch-profiles.css'
 
@@ -19,10 +19,13 @@ const Remove = semanticIconComponent('action.remove')
 const Expand = semanticIconComponent('navigation.disclosure')
 const Collapse = semanticIconComponent('navigation.down')
 const strategies = [
-  { value: 'round-robin', label: 'Round robin', description: 'Take turns in list order.' },
-  { value: 'least-active', label: 'Fewest active sessions', description: 'Prefer the lightest load. Rotate on ties.' },
-  { value: 'priority', label: 'In order', description: 'Start at the top of the list each time.' }
-] satisfies { value: RotationDraft['strategy']; label: string; description: string }[]
+  { value: 'round-robin', icon: <SemanticIcon name="object.executor-round-robin" size={16} />,
+    label: 'Round robin', description: 'Take turns in list order.' },
+  { value: 'least-active', icon: <SemanticIcon name="object.executor-least-active" size={16} />,
+    label: 'Fewest active sessions', description: 'Prefer the lightest load. Rotate on ties.' },
+  { value: 'priority', icon: <SemanticIcon name="object.executor-priority" size={16} />,
+    label: 'In order', description: 'Start at the top of the list each time.' }
+] satisfies (SelectionOption & { value: RotationDraft['strategy'] })[]
 
 function newProfile(label: string): ProfileDraft {
   return { id: mintObjectId(), label, command: '', args: undefined, env: '' }
@@ -56,8 +59,15 @@ function ProfileLoad({ snapshot, index }: { snapshot: Summary; index: number }) 
   </span>
 }
 
+function ProfilesHeading() {
+  return <strong className="launch-profiles__caption"><SemanticIcon name="object.executor-profiles" size={16} />Launch profiles</strong>
+}
+
 function FallbackNote({ enabled }: { enabled: boolean }) {
-  return <p>{enabled && 'Try the next profile if the executable is missing before launch. Invalid keys, rate limits and process exits never trigger a resend. '}Existing sessions keep their profile.</p>
+  return <div className="launch-profiles__notes">
+    {enabled && <p>Try the next profile if the executable is missing before launch. Invalid keys, rate limits and process exits never trigger a resend.</p>}
+    <p className="launch-profiles__caption"><SemanticIcon name="status.executor-profile-bound" size={14} />Existing sessions keep their profile.</p>
+  </div>
 }
 
 function ProfileLegend({ snapshot }: { snapshot: Summary }) {
@@ -87,7 +97,7 @@ function useProfileSnapshot(target: SnapshotTarget | undefined, draft: RotationD
 
 export function HostLaunchProfiles({ rotation }: { rotation: Summary }) {
   return <section className="launch-profiles" aria-label="Host launch profiles">
-    <div className="launch-profiles__header"><strong>Launch profiles</strong>
+    <div className="launch-profiles__header"><ProfilesHeading />
       <span>{strategies.find(option => option.value === rotation.strategy)?.label} · Fallback {rotation.fallback ? 'on' : 'off'}</span>
     </div>
     <ol>{rotation.profiles.map((profile, index) => <li key={profile.id}>
@@ -161,7 +171,7 @@ export function ExecutorLaunchProfiles({ value, onChange, problem, target }: {
 
   return <section className="launch-profiles" aria-label="Launch profiles">
     <div className="launch-profiles__header">
-      <strong>Launch profiles</strong>
+      <ProfilesHeading />
       <span>{value ? `${enabled} of ${profiles.length} enabled` : 'Base only'}</span>
       <Button ref={add} onClick={addProfile}><Add size={13} />Add profile</Button>
     </div>
@@ -171,7 +181,8 @@ export function ExecutorLaunchProfiles({ value, onChange, problem, target }: {
           <SelectionField label="New session strategy" options={strategies} value={value.strategy} searchable={false}
             onValueChange={strategy => onChange({ ...value, strategy: strategy as RotationDraft['strategy'] })} />
         </label>
-        <label><span>Automatic fallback</span><Switch checked={value.fallback} onChange={event => onChange({ ...value, fallback: event.target.checked })} />
+        <label><span className="launch-profiles__caption"><SemanticIcon name="object.executor-fallback" size={14} />Automatic fallback</span>
+          <Switch checked={value.fallback} onChange={event => onChange({ ...value, fallback: event.target.checked })} />
         </label>
       </div>
       <ol>{profiles.map((profile, index) => {
