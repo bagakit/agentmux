@@ -539,6 +539,13 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-compact-notice .ui-notice-diagnostics { flex-direction: row-reverse; justify-content: flex-end; }
 
 .mobile-conversation-slot[hidden], .mobile-session-tool-slot[hidden] { display: none; }
+.mobile-mote-recent { display: contents; }
+.mobile-mote-recent:has(+ .mobile-conversation-slot:not([hidden]) .mobile-composer-feedback:not(:empty)) {
+  display: block; max-height: max(var(--mobile-row), calc(100% - 60dvh)); overflow-y: auto; scrollbar-width: thin;
+}
+.mobile-mote-recent + .mobile-conversation-slot.is-active:has(.mobile-composer-feedback:not(:empty)) {
+  container: mote-discussion / size; min-height: calc(var(--mobile-row) + 44px); overflow-y: auto;
+}
 .mobile-mote-composer { flex: none; padding: 0 6px max(4px, env(safe-area-inset-bottom)); }
 .mobile-mote-composer .composer { width: 100%; box-sizing: border-box; }
 .mobile-mote-composer[hidden] { display: none; }

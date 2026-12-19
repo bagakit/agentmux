@@ -906,9 +906,11 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         {!welcomeVisible && !historyVisible && moteConversation && !moteDirectAgent && moteTarget && objectIdentity && <MobileMoteStartRecovery client={client} target={moteTarget} visible={exposed && conversationVisible}
           onConfigure={() => openProfile(objectIdentity)} onBound={() => { teamReading.refresh(); moteDialogue.refresh() }} onOpenMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId, { reference })} />}
         {!historyVisible && moteConversation && !moteDirectAgent && moteTarget &&
-          <MoteDirectThreads
-            key={JSON.stringify([client?.runtimeOwnerIdentity?.()?.runtimeId, moteTarget])}
-            mote={moteTarget} active={exposed && conversationVisible} read={readMoteConversation} readGroup={readMoteConversation} />}
+          <div className="mobile-mote-recent">
+            <MoteDirectThreads
+              key={JSON.stringify([client?.runtimeOwnerIdentity?.()?.runtimeId, moteTarget])}
+              mote={moteTarget} active={exposed && conversationVisible} read={readMoteConversation} readGroup={readMoteConversation} />
+          </div>}
         <div hidden={welcomeVisible || historyVisible} className={`mobile-conversation-slot${workface.selectedSessionId ? ' is-active' : ''}`}>
 
           {workface.selectedSessionId && <MobileConversationSurface client={conversationClient} peerNames={conversationClient === client ? attention.names : undefined} focusRequest={home === 'focus' ? focusRequest : null} onShowCurrentRequest={() => setFocusRequest(null)} onReturnFocus={() => openPrimaryWorkface('focus')} draftScope={memberSelection ? mobileMemberDraftScope(memberSelection, workface.selectedSessionId, objectIdentity?.context) : undefined} memberIssue={memberSelection ? member.issue : undefined} onRetryMember={member.issue ? member.retry : undefined} attachmentOwner={attachmentOwner} agentSessionId={workface.selectedSessionId} onStatusChange={reportConversationStatus} moteMemberName={moteMemberName} moteTarget={moteTarget} moteDialogue={moteDialogue} moteDirectAgent={moteConversation ? moteDirectAgent : home === 'focus' && moteDirectAgent ? true : undefined} moteName={moteTitle} moteAppearance={team?.appearance ?? objectIdentity?.mote?.appearance}
