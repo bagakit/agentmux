@@ -9,7 +9,11 @@ import { priorTaskObservations } from './agent-activity-state.js'
 import { MAX_TIMELINE_ITEMS_PER_WINDOW } from './session-timeline-reducer.js'
 import { normalizeAgentActivityState } from './session-timeline.js'
 
-export type StoredActivityCommit = AgentActivityCommit & { legacyPredecessorId?: string; retiredTaskKeys?: string[] }
+export type StoredActivityCommit = AgentActivityCommit & {
+  legacyPredecessorId?: string
+  retiredTaskKeys?: string[]
+  sourceConflict?: 'commit' | 'pending'
+}
 type ActivityEvidence = Pick<AgentMuxStoredAgentSession, 'hostId' | 'agentSessionId' | 'run' | 'reopenedFrom' | 'semanticStatus' |
   'nativeHandle' | 'nativeBinding' | 'nativeSourceObservation'> & {
     retiredRuns?: AgentMuxStoredAgentSession['retiredRuns']
@@ -46,15 +50,17 @@ function accepted(session: ActivityEvidence, observation: AgentActivityObservati
     !Number.isSafeInteger(observation.createdAt) || observation.createdAt < 0) return false
   const activity = observation.activityState
   if (!activity || typeof activity !== 'object' || ('state' in activity) === ('boundary' in activity)) return false
+  const commit = session.activityCommit
+  if (commit?.sourceConflict === 'pending' && observation.id === commit.pending?.id) return false
   try {
     const id = runRef(activity.run).runId
     const current = runRef(session.run).runId
     if (session.retiredRuns && id === current) return true
-    const keys = session.activityCommit?.retiredTaskKeys
+    const keys = commit?.retiredTaskKeys
+    if (Array.isArray(keys) && !keys.length) return false
     const closed = session.retiredRuns ? session.reopenedFrom?.run : session.run
     if (closed && Array.isArray(keys) && keys.length <= 2) {
       if (keys.includes(taskKey(session, runRef(closed).runId, observation))) return true
-      if (!keys.length) return false
     }
     return id === current || !!session.retiredRuns?.some(prior => runRef(prior).runId === id)
   } catch { return false }
@@ -73,7 +79,7 @@ function predecessorId(current: AgentActivityObservation, now: number) {
 function legacyPredecessors(session: ActivityEvidence, lookup: ActivityLookup, limit: number, now: number) {
   const observations: AgentActivityObservation[] = []
   const commit = session.activityCommit
-  if (!commit || commit.priorTasks !== undefined && !commit.legacyPredecessorId) return { observations }
+  if (!commit || commit.retiredTaskKeys?.length === 0 || commit.priorTasks !== undefined && !commit.legacyPredecessorId) return { observations }
   try {
     const start = commit.legacyPredecessorId ?? (accepted(session, commit.latest) ? predecessorId(commit.latest, now) : undefined)
     if (!start) return { observations }
@@ -118,18 +124,22 @@ function compactTasks(previous: ActivityEvidence, commit: AgentActivityCommit, l
   const { observations, retry } = legacyPredecessors(previous, lookup, MAX_TIMELINE_ITEMS_PER_WINDOW, now)
   const task = replaced ? semanticTask(previous, now) : undefined
   const prior = previous.activityCommit
-  if (!observations.length && !task && !retry && !prior?.legacyPredecessorId && !prior?.retiredTaskKeys) return commit
-  const candidates = [...commit.priorTasks ?? [], ...prior?.priorTasks ?? [], ...observations, task]
+  if (!observations.length && !task && !retry && !prior?.legacyPredecessorId && !prior?.retiredTaskKeys && !prior?.sourceConflict) return commit
+  const candidates = [...commit.priorTasks ?? [], ...prior?.priorTasks ?? [], ...observations, task,
+    prior?.sourceConflict === 'pending' && prior.latest.id !== commit.latest.id ? prior.latest : undefined]
   const priorTasks = priorTaskObservations(candidates.filter(item => accepted(previous, item)), now)
   const activityCommit: StoredActivityCommit = { ...commit, priorTasks }
   if (retry) activityCommit.legacyPredecessorId = retry
   else delete activityCommit.legacyPredecessorId
-  if (prior?.retiredTaskKeys && previous.reopenedFrom) {
+  if (commit.pending && !accepted(previous, commit.pending)) activityCommit.sourceConflict = 'pending'
+  if (prior?.retiredTaskKeys?.length === 0) {
+    if (!accepted(previous, commit.latest)) activityCommit.retiredTaskKeys = []
+    else delete activityCommit.retiredTaskKeys
+  } else if (prior?.retiredTaskKeys && previous.reopenedFrom) {
     const closed = previous.reopenedFrom.run.runId
     const retained = [commit.latest, commit.pending, ...priorTasks]
     const keys = prior.retiredTaskKeys.filter(key => retained.some(item => item && taskKey(previous, closed, item) === key))
-    if (keys.length || !prior.retiredTaskKeys.length && retained.some(item => item && item.activityState.run.runId === closed))
-      activityCommit.retiredTaskKeys = keys
+    if (keys.length) activityCommit.retiredTaskKeys = keys
     else delete activityCommit.retiredTaskKeys
   }
   return activityCommit
@@ -137,8 +147,11 @@ function compactTasks(previous: ActivityEvidence, commit: AgentActivityCommit, l
 
 export function retainTaskEvidence(previous: ActivityEvidence | null | undefined, next: AgentMuxStoredAgentSession, lookup: ActivityLookup) {
   const prior = previous?.activityCommit, commit = next.activityCommit
-  if (!previous || previous.hostId !== next.hostId || previous.agentSessionId !== next.agentSessionId ||
-    nativeActivitySourceConflicted(previous)) return next
+  if (!previous || previous.hostId !== next.hostId || previous.agentSessionId !== next.agentSessionId) return next
+  if (nativeActivitySourceConflicted(previous)) {
+    if (!commit || previous.run.runId === next.run.runId) return next
+    return { ...next, activityCommit: { ...commit, retiredTaskKeys: [] } }
+  }
   const status = previous.semanticStatus
   const replaced = status?.stateEnteredAt !== undefined && (status.stateEnteredAt !== next.semanticStatus?.stateEnteredAt ||
     status.state !== next.semanticStatus.state || status.source !== next.semanticStatus.source)
@@ -148,7 +161,7 @@ export function retainTaskEvidence(previous: ActivityEvidence | null | undefined
   }
   const advanced = commit.latest.id !== prior?.latest.id
   if (advanced && commit.latest.activityState.previousObservationId !== prior?.latest.id) return next
-  const carry = advanced && prior && (prior.priorTasks === undefined || prior.legacyPredecessorId || prior.retiredTaskKeys)
+  const carry = advanced && prior && (prior.priorTasks === undefined || prior.legacyPredecessorId || prior.retiredTaskKeys || prior.sourceConflict)
   const retry = prior?.legacyPredecessorId && !prior.latestCommitted && commit.latestCommitted
   if (!replaced && !carry && !retry) return next
   const activityCommit = compactTasks(previous, commit, lookup, replaced)
@@ -168,13 +181,13 @@ export function retiredActivity(session: AgentMuxStoredAgentSession, lookup: Act
   const keys = tasks.filter(item => item.activityState.run.runId !== session.run.runId)
     .map(item => taskKey(session, session.run.runId, item))
   if (keys.length) activityCommit.retiredTaskKeys = keys
-  else delete activityCommit.retiredTaskKeys
+  else if (activityCommit.retiredTaskKeys?.length) delete activityCommit.retiredTaskKeys
   return { activityCommit }
 }
 
 /** A prior Run contributes only original task times, never a current task status. */
 export function retainedTime(session: ActivityEvidence, now: number, lookup?: ActivityLookup): DirectoryTime {
-  if (nativeActivitySourceConflicted(session)) return {}
+  if (nativeActivitySourceConflicted(session) || session.activityCommit?.sourceConflict === 'commit') return {}
   runRef(session.run)
   let at = 0, completed = 0
   const include = (activity: Parameters<typeof agentTaskStateTime>[0]) => {

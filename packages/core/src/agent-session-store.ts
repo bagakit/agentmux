@@ -1,6 +1,7 @@
 import { assertExecutorTurnIntent, assignExecutorTurn, executorActivityReader, executorCreationSessionId, MemoryExecutorTurns,
   type ExecutorActivity, type ExecutorCreationIntent, type ExecutorScope, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
 import { activityLookup, retainTaskEvidence, retiredActivity, type StoredActivityCommit } from './session-directory-time.js'
+import { nativeActivitySourceConflicted } from './agent-native-source.js'
 import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { CapturedFrameMaintenance } from './captured-frame-maintenance.js'
@@ -1101,7 +1102,7 @@ function activityObservation(value: unknown, agentSessionId: string): AgentActiv
   return { id: item.item.id, source: item.item.source, createdAt: item.item.createdAt, activityState: item.item.activityState }
 }
 
-function activityCommit(value: unknown, agentSessionId: string): AgentActivityCommit {
+function activityCommit(value: unknown, agentSessionId: string, sourceConflicted = false): AgentActivityCommit {
   const source = record(value, 'activity commit')
   if (typeof source.latestCommitted !== 'boolean') {
     throw new AgentMuxError('Activity commit acknowledgement is invalid.', 'INVALID_AGENT_SESSION_STORE')
@@ -1112,6 +1113,8 @@ function activityCommit(value: unknown, agentSessionId: string): AgentActivityCo
     throw new AgentMuxError('Activity commit duplicates its pending observation.', 'INVALID_AGENT_SESSION_STORE')
   }
   const commit: StoredActivityCommit = { latest, latestCommitted: source.latestCommitted, ...(pending ? { pending } : {}) }
+  if (sourceConflicted) commit.sourceConflict = 'commit'
+  else if (pending && source.sourceConflict === 'pending') commit.sourceConflict = 'pending'
   if (Array.isArray(source.priorTasks) && source.priorTasks.length <= 2) {
     try { commit.priorTasks = source.priorTasks.map(value => activityObservation(value, agentSessionId)) }
     catch { /* A damaged display fact must not prevent recovery of the original Session. */ }
@@ -1589,7 +1592,8 @@ function decodeStoredAgentSession(value: unknown, own: <T>(value: T) => T): Agen
     hookToken: string(source.hookToken, 'hookToken'),
     ...storedHookMode(source.managedHooks),
     ...(source.capabilityHash === undefined ? {} : { capabilityHash: string(source.capabilityHash, 'capabilityHash') }),
-    ...(source.activityCommit === undefined ? {} : { activityCommit: activityCommit(source.activityCommit, string(source.agentSessionId, 'agentSessionId')) }) }
+    ...(source.activityCommit === undefined ? {} : { activityCommit: activityCommit(source.activityCommit, session.agentSessionId,
+      nativeActivitySourceConflicted(session)) }) }
 }
 
 function normalizeAgentSessions(values: readonly unknown[]): AgentMuxStoredAgentSession[] {
