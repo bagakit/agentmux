@@ -203,3 +203,20 @@ it.each([true, false])('publishes a frozen personal window before a stalled read
   }
   expect(hints).toHaveLength(1)
 })
+
+it('announces the committed revoke even when its detailed receipt fails to load', () => {
+  const store = new ContextStore(':memory:')
+  try {
+    const { subscriptionId } = store.grant({ ...ref, source, target, userId: 'local' }, 'mote')
+    const seen: UserContextChange[] = []
+    const ended = vi.fn()
+    store.changes.watch(event => seen.push(event), ended, new AbortController().signal)
+    vi.spyOn(store, 'get').mockImplementationOnce(() => { throw new Error('Read interrupted') })
+    expect(() => store.revoke(subscriptionId)).toThrow('Read interrupted')
+    expect(store.get(subscriptionId).subscription.active).toBe(false)
+    expect(seen).toEqual([change])
+    expect(store.revoke(subscriptionId).active).toBe(false)
+    expect(seen).toEqual([change])
+    expect(ended).not.toHaveBeenCalled()
+  } finally { store.close() }
+})
