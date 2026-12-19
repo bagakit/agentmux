@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { OUTPUT_BUCKET_MS, OUTPUT_WINDOW_MS, type MachineOutputSnapshot } from '@agentmux/core/output-throughput'
 import type { ToolkitStatusMetric } from './ToolkitStatusMetrics'
+import { ToolkitDial } from './ToolkitDial'
 import { PerformanceTrend, type TrendSelection } from '../performance/PerformanceTrend'
 
 const format = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 })
@@ -26,19 +27,14 @@ function PeakDial({ latest, peak }: { latest: number; peak: number }) {
   const gradient = useId()
   const share = latest * 100 / peak
   const label = share > 0 && share < 1 ? '<1%' : share > 99 && share < 100 ? '>99%' : Math.round(share) + '%'
-  const arc = 'M-24 24 A34 34 0 1 1 24 24'
   return <div className="fleet-output__dial" role="img" aria-label={label + ' of ' + windowLabel + ' peak'}>
-    <svg viewBox="-44 -44 88 76" aria-hidden="true" fill="none" stroke="currentColor">
+    <ToolkitDial percent={share} stroke={`url(#${gradient})`}>
       <defs>
         <linearGradient id={gradient} x1="0" y1="1" x2="1" y2="0">
           <stop stopColor="var(--blue)" /><stop offset=".55" stopColor="currentColor" /><stop offset="1" stopColor="var(--green-text)" />
         </linearGradient>
       </defs>
-      <path d={arc} transform="scale(1.17)" pathLength="100" strokeWidth="4" strokeDasharray=".55 1.95" opacity=".56" />
-      <path d={arc} pathLength="100" strokeWidth="5" strokeLinecap="round" opacity=".14" />
-      {share > 0 && <path d={arc} pathLength="100" stroke={`url(#${gradient})`} strokeWidth="5" strokeLinecap="round" strokeDasharray={share + ' 100'} />}
-      <circle transform={`rotate(${share * 2.7})`} cx="-24" cy="24" r="3" fill="var(--text)" stroke="var(--surface-2)" />
-    </svg>
+    </ToolkitDial>
     <span>{label}<small>of peak</small></span>
   </div>
 }
