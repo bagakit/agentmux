@@ -258,6 +258,27 @@ describe('actual mobile Goal panel consumer', () => {
     expect(f.calls.some(call => call.method === 'goal.focus')).toBe(false)
     expect(view.element.textContent).toContain('不能在当前 Mac 上打开这个目标')
   })
+  it('keeps the accepted report and current question separate in the conversation Goal reader', async () => {
+    const session = goalFixture()
+    const current = session.state.goal
+    current.grounding = { alignmentRevision: 1, summary: '已核对的报告', checks: [{ criterionId: 'criterion', outcome: 'met', evidence: ['report.md'], note: '' }], submissionId: 'original', acceptedAt: 4 }
+    current.decisionRequests = [{ id: 'share', question: '是否发布报告？', context: '实验已结束。', basis: 'basis', askedAt: 5,
+      askedBy: { agentSessionId: 'session-original', hostId: 'host-original', runtimeId: 'original-runtime' },
+      recommendedId: 'keep', options: [{ id: 'keep', label: '保留', consequence: '仅自己能看。' }, { id: 'publish', label: '发布', consequence: '所有人可见。' }] }]
+    const view = await mount(renderPanel(session))
+    await click(button(view.element, `查看目标 ${goal.title}`))
+    expect(view.element.textContent).toContain('待你决定')
+    expect(view.element.textContent).toContain('是否发布报告？')
+    expect(view.element.textContent).toContain('结果已接受，Goal 仍开放')
+    expect(view.element.querySelector('.mobile-goal-meta')?.textContent).toContain('已验收')
+    expect(button(view.element, '在 Mac 查看目标').disabled).toBe(false)
+    current.decisionRequests[0]!.resolution = { kind: 'stale', at: 6 }
+    await click(button(view.element, '刷新目标状态'))
+    expect(view.element.textContent).not.toContain('待你决定')
+    expect(view.element.textContent).not.toContain('是否发布报告？')
+    expect(view.element.textContent).toContain('结果已接受，Goal 仍开放')
+    expect(session.calls.filter(call => call.method !== 'goal.ls' && call.method !== 'goal.inspect')).toEqual([])
+  })
   it('uses only current report provenance and never assumes a human accepted the result', async () => {
     const f = goalFixture(), item = f.state.goal
     item.status = 'in_review'

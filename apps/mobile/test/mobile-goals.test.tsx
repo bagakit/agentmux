@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDeviceWorkface, emptyDeviceWorkface } from '../src/recovery/device-workface'
 import { MobileGoalsSurface } from '../src/goals/MobileGoalsSurface'
-import type { AgentMuxRpcGoal } from '@agentmux/core'
+import type { AgentMuxRpcGoal, AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 const mounts: { root: Root; element: HTMLDivElement }[] = []
@@ -59,6 +59,56 @@ async function mount(initial = [original], onBackChange?: (back: (() => void) | 
 }
 
 describe('Mobile Goals original owner slice', () => {
+  it('keeps proposal questions and the decision log distinct from the current request, even with a stale or withdrawn question', async () => {
+    const previous = { id: 'previous', question: '上次是否要分享？', context: '原有背景', basis: 'original', askedAt: 1,
+      askedBy: { agentSessionId: 'session-exact', hostId: 'local', runtimeId: goalOwner.runtimeId },
+      options: [{ id: 'yes', label: '分享', consequence: '公开摘要' }, { id: 'no', label: '不分享', consequence: '仅保留原稿' }], recommendedId: 'yes' }
+    const view = await mount([{ ...original, status: 'in_progress', decisionRequests: [
+      { ...previous, resolution: { kind: 'withdraw', at: 2, operationId: 'withdraw' } },
+      { ...previous, id: 'stale', resolution: { kind: 'stale', at: 3 } }
+    ] }])
+    await view.openGoal()
+    expect(view.element.textContent).toContain('重要未决问题')
+    expect(view.element.textContent).toContain('原决策')
+    expect(view.element.textContent).not.toContain('待你决定')
+    expect(view.element.textContent).not.toContain('提交决定')
+    expect(view.element.querySelector('[role=radiogroup]')).toBeNull()
+  })
+  it('retains the original question across disconnects and rejects a different owner and a mismatched answer receipt', async () => {
+    const request = { id: 'original-question', question: '保留哪份结果？', context: '两份结果均可用。', basis: 'basis', askedAt: 5,
+      askedBy: { agentSessionId: 'session-exact', hostId: 'local', runtimeId: goalOwner.runtimeId },
+      options: [{ id: 'draft', label: '原稿', consequence: '能继续修改。' }, { id: 'copy', label: '副本', consequence: '保留批注。' }], recommendedId: 'copy' }
+    const goal = { ...original, status: 'in_progress' as const, decisionRequests: [request] }
+    const view = await mount([goal])
+    await view.openGoal()
+    const radio = view.element.querySelector<HTMLInputElement>('input[type=radio][value="draft"]')!
+    await act(async () => radio.click())
+    await view.render(true, false)
+    expect(view.element.textContent).toContain(request.question)
+    expect(view.element.textContent).toContain('已保留你的选择')
+    expect(view.element.textContent).toContain('重新读取目标')
+    expect(radio.disabled).toBe(true)
+    await view.render()
+    expect(radio.checked).toBe(true)
+    const identity = view.client.runtimeOwnerIdentity
+    view.client.runtimeOwnerIdentity = () => ({ ...identity(), runtimeId: 'foreign-runtime' })
+    await view.click('提交决定')
+    expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')).toEqual([])
+    view.client.runtimeOwnerIdentity = identity
+    await view.click('重新读取目标')
+    const forward = view.forwardRpc.getMockImplementation()!
+    const answer = vi.fn(async (params: AgentMuxRpcParams<'goal.decision'>): Promise<AgentMuxRpcResult<'goal.decision'>> => ({
+      goal: { ...goal, decisionRequests: [{ ...request, resolution: { kind: 'answer', operationId: params.operationId, optionId: 'copy', at: 6, by: { kind: 'device', id: 'phone' } } }] },
+      receipt: { goalId: goal.id, decisionId: request.id, operationId: params.operationId }
+    }))
+    view.client.forwardRpc = (method: string, params: AgentMuxRpcParams<'goal.decision'>) => method === 'goal.decision' ? answer(params) : forward(method, params)
+    await view.click('提交决定')
+    await vi.waitFor(() => expect(view.element.textContent).toContain('保存结果与原目标、问题或选择不一致'))
+    expect(view.element.textContent).not.toContain('已记录选择')
+    expect(radio.checked).toBe(true)
+    expect(answer).toHaveBeenCalledExactlyOnceWith({ goalId: goal.id, operationId: expect.any(String),
+      action: { kind: 'answer', decisionId: request.id, optionId: 'draft' } })
+  })
   it('keeps a historical Done with an older report separate from an accepted result', async () => {
     const view = await mount()
     await view.click('原目标原项目 · 已标记完成，结果待核验原用户意图')
