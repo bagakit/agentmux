@@ -28,6 +28,31 @@ it.each(['current',undefined])('first calendar gesture freezes %s exactly once, 
  expect(useLauncherState.getState().drafts['test-original']?.schedule?.pending).toBeUndefined()
  expect(dom.draft()).toBe('Keep my draft')
 })
+it.each(['create', 'subscribe'] as const)('freezes the original Mote resource input epoch for %s and retry', async action => {
+  const mote = { target: { spaceId: 'home', zoneId: 'zone',
+    expectedResource: { hostId: 'resource-owner', workspaceId: 'project', workspacePath: target.workspacePath } } }
+  const definition = { pluginId: 'source', scheduleId: 'work', version: '1', digest: 'a'.repeat(64) }
+  const operationId = 'mote-' + action
+  const original = action === 'create'
+    ? { action, params: { operationId, mote, afterMs: 60000, prompt: 'Original Mote message' } } as const
+    : { action, params: { operationId, mote, definition } } as const
+  const reader = vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValueOnce('original-cut').mockResolvedValue('next-cut')
+  const write = vi.spyOn(api.schedule, action).mockRejectedValue(Error('Reply missing'))
+  let operation!: ReturnType<typeof useScheduleOperation>
+  function Form() {
+    operation = useScheduleOperation('mote-target', () => {})
+    return null
+  }
+  await dom.render(<Form />)
+  await act(async () => { await operation.perform(original) })
+  expect(reader).toHaveBeenCalledExactlyOnceWith('resource-owner')
+  const frozen = { ...original.params, inputEpoch: 'original-cut' }
+  expect(operation.pending?.params).toEqual(frozen)
+  await act(async () => { await operation.perform(original) })
+  expect(write.mock.calls).toEqual([[frozen], [frozen]])
+  expect(reader).toHaveBeenCalledOnce()
+})
+
 it('retained pre-epoch calendar request is never freshened after reload',async()=>{
  useLauncherState.getState().setScheduleDraft('old-original',{pending:request})
  const reader=vi.spyOn(api.sessions,'readInputEpoch').mockResolvedValue('restored-now')
