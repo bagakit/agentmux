@@ -47,7 +47,7 @@ it.each(['inspect', 'decision', 'delete'] as const)('checks the owner before goa
       : other.rpc.call('goal.delete', { ...target, confirmation: 'delete' }, context)
     const failure = await result.catch(error => error)
     expect(await other.store.snapshot()).toEqual(before)
-    expect(failure).toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+    expect(failure).toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT', controlFailure: { disposition: 'not_applied' } })
   }
 })
 
