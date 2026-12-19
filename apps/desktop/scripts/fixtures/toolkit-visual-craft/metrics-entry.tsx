@@ -117,7 +117,7 @@ const root = createRoot(document.body.appendChild(document.createElement('div'))
     statusMetrics: { ...performance.statusMetrics, appMemory: showRSS, runMemory: showRSS } } } } })
   updateThemeSelection({ appAppearance: theme })
   root.render(<div style={{ height: '100vh', background: 'var(--surface-0)', display: 'flex', flexDirection: 'column' }}>
-    <main className={showUsage || scene === 'observation' ? 'settings-content__scroll' : undefined} data-settings-pane={showUsage ? 'agents' : scene === 'observation' ? 'toolkit' : undefined} style={{ flex: 1, height: 0, minHeight: 0, padding: scene === 'footer' ? 0 : 18, overflowY: 'auto' }}>{showUsage ?
+    <main className={showUsage || scene === 'observation' ? 'settings-content__scroll' : undefined} data-settings-pane={showUsage ? 'agents' : scene === 'observation' ? 'toolkit-observation' : scene === 'settings' ? 'toolkit-performance' : undefined} style={{ flex: 1, height: 0, minHeight: 0, padding: scene === 'footer' ? 0 : 18, overflowY: 'auto' }}>{showUsage ?
       <AgentSettingsPane config={config} executorId="codex" onSave={async () => {}} /> : scene === 'observation' ?
       <BuiltinAgentObservationSettings preferences={DEFAULT_AGENT_OBSERVATION_PREFERENCES} active onSave={async () => {}} /> : scene === 'settings' ?
       <BuiltinPerformanceSettings active performance={performance} onSave={async () => {}} /> : null}</main>
