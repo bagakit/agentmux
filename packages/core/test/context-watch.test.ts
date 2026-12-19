@@ -64,10 +64,11 @@ it('rejects nonlocal readers before opening, and retires a changed transport bef
   expect(dispose).toHaveBeenCalledOnce()
 })
 
-it('closes a default reader before delivering an unrequested review event', async () => {
+it.each([true, false])('validates review events against the original offer when the caller reuses its options (review=%s)', async offered => {
+  const options: { review?: true } = offered ? { review: true } : {}
+  const event = { type: 'change', data: { kind: 'review', source, scopeId, subscriptionId: 'grant' } }
   const probe = new ObjectCliProbe(({ id, method }, socket) => {
     const reader = { method, subscriptionId: 'reader' }
-    const event = { type: 'change', data: { kind: 'review', source, scopeId, subscriptionId: 'grant' } }
     socket.write(JSON.stringify({ jsonrpc: '2.0', id, result: { ...reader, initial: {} } }) + '\n')
     socket.write(JSON.stringify({ jsonrpc: '2.0', method: 'system.subscription.event', params: { ...reader, sequence: 1, event } }) + '\n')
   })
@@ -76,9 +77,22 @@ it('closes a default reader before delivering an unrequested review event', asyn
     const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: probe.socketPath } })
     const onEvent = vi.fn(), onEnd = vi.fn()
     try {
-      await client.subscribe('context.watch', {}, { onInitial() {}, onEvent, onEnd })
-      await vi.waitFor(() => expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' })))
-      expect(onEvent).not.toHaveBeenCalled()
+      await client.subscribe('context.watch', options, {
+        onInitial() {
+          if (offered) delete options.review
+          else options.review = true
+        },
+        onEvent, onEnd
+      })
+      expect(probe.requests[0]?.params).toEqual(offered ? { review: true } : {})
+      expect(options).toEqual(offered ? {} : { review: true })
+      if (offered) {
+        await vi.waitFor(() => expect(onEvent).toHaveBeenCalledExactlyOnceWith(event))
+        expect(onEnd).not.toHaveBeenCalled()
+      } else {
+        await vi.waitFor(() => expect(onEnd).toHaveBeenCalledWith(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' })))
+        expect(onEvent).not.toHaveBeenCalled()
+      }
     } finally { await client.dispose() }
   } finally { await probe.stop() }
 })
