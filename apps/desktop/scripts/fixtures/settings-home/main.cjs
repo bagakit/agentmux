@@ -727,6 +727,10 @@ app.whenReady().then(async () => {
       await capture('a2a-silent-preview',id,'dark','same message with no system banner')
       await choose(radio)
       await capture('a2a-notify-draft',id,'dark','retained notification policy draft')
+    } else if (id==='automation') {
+      const field = pane+' [data-settings-field="calendarTimezone"] input'
+      await fill(field,'Europe/Paris')
+      await until(`${node(pane+' .continuity-hint strong')}?.textContent === 'Europe/Paris'`)
     } else if (id==='automation-continuation') {
       await fill('[aria-label="Search settings"]','Use active state when interruption detection is unsupported')
       await click(node(`[data-settings-search-result="${id}:activeInterruptionFallback"]`))
@@ -868,6 +872,15 @@ app.whenReady().then(async () => {
       await click(node('.prompt-editor__usage > summary'))
       await captureSegments('prompts-usage',id,'dark')
       await click(node('.prompt-editor__usage > summary'))
+    } else if (['toolkit-performance','toolkit-mobile','toolkit-observation'].includes(id)) {
+      const toggle = pane+' .toolkit-settings__toggle input'
+      const preview = node(pane+' .toolkit-settings__preview-tool')
+      const enabled = await read(`${node(toggle)}.checked`)
+      for (const expected of [!enabled,enabled]) {
+        await choose(toggle)
+        assert.equal(await read(`${node(toggle)}.checked`),expected)
+        assert.equal(await read(`${preview}.dataset.enabled`),String(expected),'Preview follows the unsaved visibility choice')
+      }
     } else if (id==='toolkit-custom') {
       await nav('toolkit-performance')
       await until(`document.querySelector('[data-settings-pane="toolkit-performance"] .toolkit-settings__toggle')?.checkVisibility()`)
@@ -916,7 +929,8 @@ app.whenReady().then(async () => {
       assert.equal(await read(`${node(pane+' .toolkit-editor__run')}===null`),true,'An unsaved TUI draft cannot run from the script action')
       assert.equal(await read(`${node(pane+' .toolkit-editor__result-actions')}===null&&${node(pane+' .toolkit-editor__display')}===null`),true,'TUI uses its own command rather than script result/display actions')
       assert.match(await read(`${node(pane+' .toolkit-editor')}.textContent`),/Saving changes does not restart the current terminal/)
-      await until(`${node(scriptOwner+' .view-lines')}?.textContent.replace(/\\u00a0/g,' ').replace(/\\u200b/g,'').trim()==='exec /bin/sh'`,'The original new-tool TUI conversion supplies its shell default')
+      await inspectDraft('tui','')
+      assert.equal(await scriptText(),'','A blank TUI command selects the Host default shell')
       const shellDraft = "printf 'Settings preview\\n'\n"
       await editScript(shellDraft)
       if(mode!=='toolkit-model') await inspectDraft('tui',shellDraft)
@@ -968,7 +982,11 @@ app.whenReady().then(async () => {
     for (const state of ['collapsed','expanded']) {
       await click(node('[data-settings-group-toggle="preferences"]'))
       await settle()
-      const geometry = await read(`(() => {const target=document.querySelector('nav [data-settings-target="agents:executors"]').getBoundingClientRect(),surface=document.querySelector('nav [data-liquid-selection="agents:executors"]').getBoundingClientRect();return {target:target.toJSON(),surface:surface.toJSON()}})()`)
+      // An expanded directory can move the selected row outside the scrollport.
+      // The selection surface only paints visible rows. Reveal without reselecting.
+      const selected = node('nav [data-settings-target="agents:executors"]')
+      if (!(await hit(selected, false)).hit) assert.ok((await hit(selected)).hit, 'Selected row is reachable after disclosure')
+      const geometry = await read(`(() => {const target=${selected}.getBoundingClientRect(),surface=document.querySelector('nav [data-liquid-selection="agents:executors"]').getBoundingClientRect();return {target:target.toJSON(),surface:surface.toJSON()}})()`)
       for (const key of ['x','y','width','height']) assert.ok(Math.abs(geometry.target[key]-geometry.surface[key])<1,'Current selection surface follows disclosure geometry: '+key)
       result.interactions.push({kind:'disclosure-selection-geometry',state,geometry})
       await capture('sidebar-'+state,'agents','dark')
