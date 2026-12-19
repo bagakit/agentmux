@@ -607,7 +607,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     lane => !filters.projects.length || !!projectFilters.byLane.get(lane.id)?.some(key => focusMatchesProject(key, filters.projects)), filteredIds),
   [filters.projects, filteredIds, projectFilters])
   const { ordered: boardLanes, refreshable } = useFocusProjectOrder({
-    lanes: collectedLanes, visible: taskScanVisible, retainVisit: addressingVisible, layout: focusLayoutRef, pointer: scanInteraction,
+    lanes: collectedLanes, visible: taskScanVisible, retainVisit: surfaceVisible, layout: focusLayoutRef, pointer: scanInteraction,
     preferences: config?.focus?.projects, choice: projectOrder, contexts: executionRows, interactions: observedTimes, filter: visibleMembers
   })
   const scansByContext = useMemo(() => focusLanesByContext(boardLanes), [boardLanes])
