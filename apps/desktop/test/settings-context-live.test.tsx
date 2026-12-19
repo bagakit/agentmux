@@ -212,7 +212,8 @@ it('finishes an off-page access check across progress and discards it as soon as
   function Check() {
     const read = useDeliveryPage(true, 'context.ls', { target })
     const lookup = useExistingGrants(home, selected, read.page?.subscriptions, !!read.page?.next, read.error)
-    return <output>{lookup(key)?.item === null ? 'absent' : 'checking'}</output>
+    const result = lookup(key)
+    return <output>{result && 'item' in result && result.item === null ? 'absent' : 'checking'}</output>
   }
   const pending = Promise.withResolvers<{ items: []; next: null }>()
   const call = vi.spyOn(api.userContext, 'call').mockImplementation(async method =>
