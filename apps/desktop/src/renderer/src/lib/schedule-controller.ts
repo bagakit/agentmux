@@ -7,6 +7,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from './api'
 import { useLauncherState, checkpointLauncherState, initializeLauncherState } from './launcher-state'
 import { scheduleDraftFor, type ScheduleRequest } from './schedule-draft'
+import { claimAutomationPreparation } from './automation-preparation'
 
 export type ScheduleQuery = Exclude<ScheduleParamsMap['schedule.list'], { self: true }>
 const noSchedules: readonly ContinuousProgressLoop[] = []
@@ -169,10 +170,6 @@ function refusedBeforeWrite(action: ScheduleRequest['action'], code: unknown) {
   }
 }
 
-// The launcher draft is shared by Calendar, Session and Automation. Until the
-// first checkpoint resolves, no other view may dispatch the pending operation.
-const preparing = new Set<string>()
-
 async function expiredCreationRefused(request: ScheduleRequest, code: unknown) {
   if (request.action !== 'create' || request.params.calendar?.kind !== 'once' || code !== 'SCHEDULE_NO_FUTURE_OCCURRENCE') return false
   // The connected Host serializes creates and checks the operation before
@@ -190,11 +187,15 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
   const pending = useLauncherState(state => scheduleDraftFor(state.drafts[draftKey]?.schedule, entryKey)?.pending)
   const persistenceIssue = useLauncherState(state => !showPersistenceIssue || entryKey ? undefined : state.persistenceIssue)
   const [busyKey, setBusyKey] = useState<string>(), [issue, setIssue] = useState<{ key: string; message: string; rejectedEdit?: ScheduleOccurrenceEdit | undefined }>()
-  const alive = useRef(true), flight = useRef<{ key: string } | null>(null), current = useRef(draftKey)
+  const alive = useRef(true), flight = useRef<{ key: string; cancelPreparation?: () => void } | null>(null), current = useRef(draftKey)
   useLayoutEffect(() => {
     current.current = draftKey
     alive.current = true
-    return () => { alive.current = false }
+    return () => {
+      alive.current = false
+      flight.current?.cancelPreparation?.()
+      flight.current = null
+    }
   }, [draftKey])
   const isCurrent = () => alive.current && current.current === draftKey
   const setError = (message: string | undefined, rejectedEdit?: ScheduleOccurrenceEdit) => {
@@ -214,17 +215,24 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     return true
   }
   async function perform(request: ScheduleRequest): Promise<ContinuousProgressLoop | null> {
-    const submitted = request.action === 'create' ? useLauncherState.getState().drafts[draftKey]?.schedule?.form : undefined
-    try { await initializeLauncherState() } catch (error) { setError(presentError(error)); return null }
-    if (!isCurrent()) return null
-    const original = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
     if (flight.current?.key === draftKey) return null
-    if (pending && !sameRequest(original, pending)) return null
-    if (original && preparing.has(original.params.operationId)) return null
-    if (original && !sameRequest(original, request)) { setError('An original arrangement request remains unconfirmed. Inspect that request before submitting another.'); return null }
-    const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey); setError(undefined)
-    if (original) request = original
+    const release = claimAutomationPreparation(entryKey ? JSON.stringify([draftKey, entryKey]) : draftKey)
+    if (!release) {
+      setError('This request is already being prepared in another view. Check the original before saving again.')
+      return null
+    }
+    const token: NonNullable<typeof flight.current> = { key: draftKey, cancelPreparation: release }
+    flight.current = token
+    setBusyKey(draftKey)
+    setError(undefined)
     try {
+      const submitted = request.action === 'create' ? useLauncherState.getState().drafts[draftKey]?.schedule?.form : undefined
+      await initializeLauncherState()
+      if (!isCurrent() || flight.current !== token) return null
+      const original = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
+      if (pending && !sameRequest(original, pending)) return null
+      if (original && !sameRequest(original, request)) { setError('An original arrangement request remains unconfirmed. Inspect that request before submitting another.'); return null }
+      if (original) request = original
       if (!original && (request.action === 'create' || request.action === 'subscribe') && request.params.target && request.params.inputEpoch === undefined) {
         let inputEpoch: string | undefined
         try { inputEpoch = await api.sessions.readInputEpoch(request.params.target.hostId) ?? undefined }
@@ -233,9 +241,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
           ? { action: 'create', params: { ...request.params, inputEpoch } }
           : { action: 'subscribe', params: { ...request.params, inputEpoch } }
       }
-      if (!isCurrent()) return null
-      // The same target may also be open in Calendar or a Session. Recheck after
-      // the asynchronous input-epoch read before claiming the shared draft.
+      if (!isCurrent() || flight.current !== token) return null
       const state = useLauncherState.getState()
       const draft = state.drafts[draftKey]?.schedule
       const held = scheduleDraftFor(draft, entryKey)?.pending
@@ -245,7 +251,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       }
       const firstSave = !original
       const operationId = request.params.operationId
-      if (firstSave) preparing.add(operationId)
+      delete token.cancelPreparation
       try {
         const claim = firstSave && submitted && draft?.form === submitted
         if (!state.setScheduleDraft(draftKey, { pending: request, ...(claim && { formOperationId: operationId }) }, entryKey)) {
@@ -259,9 +265,8 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
           return null
         }
         throw failure
-      } finally {
-        if (firstSave) preparing.delete(operationId)
       }
+      release()
       let receipt
       try {
         receipt = request.action === 'create' ? await api.schedule.create(request.params)
@@ -305,7 +310,10 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       setError(presentError(failure))
       return null
     }
-    finally { if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) } }
+    finally {
+      release()
+      if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) }
+    }
   }
   async function inspect() {
     const request = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
