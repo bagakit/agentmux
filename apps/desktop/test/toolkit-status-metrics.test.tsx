@@ -613,12 +613,18 @@ it('keeps input, paired cache hit rate and server decode separate in the same ob
   ]
   const sample = outputThroughput(events, 300000, 2, ['codex'], false)
   await dom.render(<FleetOutput sample={sample} metric={fleetMetric('AgentMux', sample)} />)
-  const rates = () => Array.from(document.querySelectorAll('.usage-rates dd:first-of-type'), el => el.textContent)
+  const rates = () => Array.from(document.querySelectorAll('.usage-rates td:first-of-type'), el => el.textContent)
+  const coverage = () => Array.from(document.querySelectorAll<HTMLMeterElement>('.usage-rates meter'), el =>
+    [el.getAttribute('aria-label'), Number(el.getAttribute('value')), Number(el.getAttribute('max'))])
   expect(rates()).toEqual(['10 tok/s', '75%', '50 tok/s'])
+  expect(coverage()).toEqual([['Input report coverage', 2, 2], ['Cache report coverage', 1, 2], ['Server decode report coverage', 1, 2]])
   expect(document.querySelector('.usage-rates')?.textContent).toContain('1 / 2 reports')
   const missing = outputThroughput(events.slice(1), 300000, 1, ['codex'], false)
   await dom.render(<FleetOutput sample={missing} metric={fleetMetric('AgentMux', missing)} />)
   expect(rates()).toEqual(['6 tok/s', '—', '—'])
+  expect(coverage().at(-1)).toEqual(['Server decode report coverage', 0, 1])
+  await dom.render(<FleetOutput sample={outputThroughput([], 300000, 1, ['codex'], false)} metric={fleetMetric('AgentMux')} />)
+  expect(coverage()).toEqual([])
 })
 
 it('separates rolling average, latest and peak output and inspects both series at the same bucket', async () => {
@@ -633,15 +639,20 @@ it('separates rolling average, latest and peak output and inspects both series a
   await show(outputThroughput(events, 300000, 2, ['codex'], false))
   expect(rates()).toEqual(['20 tok/s', '3 tok/s', '60 tok/s'])
   const chart = document.querySelector('[aria-label="Output and input per second history"]')!
+  expect(document.querySelector('.performance-trend-detail > span')?.textContent).toBe('Output 20 tok/s · Input 42 tok/s')
+  expect(Array.from(document.querySelectorAll('.performance-trend-scales span'), el => el.textContent)).toEqual(['60', '30', '0', '42', '0'])
   const read = async (key: string) => {
     await act(async () => { chart.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
     return document.querySelector('.performance-trend-detail > span')?.textContent
   }
+  await act(async () => { document.querySelector<HTMLButtonElement>('.performance-trend-inspect')!.click() })
+  expect(document.activeElement).toBe(chart)
+  expect(document.querySelector('[data-sample-state=selected] > span')?.textContent).toBe('Output 60 tok/s · Input 0 tok/s')
   expect(await read('Home')).toBe('Output 60 tok/s · Input 0 tok/s')
   expect(await read('ArrowLeft')).toBe('Output 60 tok/s · Input 0 tok/s')
   expect(await read('End')).toBe('Output 20 tok/s · Input 42 tok/s')
   expect(await read('ArrowLeft')).toBe('Output 10 tok/s · Input —')
-  expect(await read('Escape')).toBe('Explore samples')
+  expect(await read('Escape')).toBe('Output 20 tok/s · Input 42 tok/s')
   await show(outputThroughput([...events, { at: 299999, source: 'second', outputTokens: 10 }], 300000, 2, ['codex'], false))
   expect(await read('End')).toBe('Output 21 tok/s · Input ≥42 tok/s')
   await show(outputThroughput(events.slice(0, 2), 300000, 2, ['codex'], true))
@@ -655,6 +666,20 @@ it('separates rolling average, latest and peak output and inspects both series a
   await show(outputThroughput([], 300000, 0, [], true))
   expect(rates()).toEqual([])
   expect(document.querySelector('.fleet-output')?.textContent).toContain('Partial coverage')
+})
+
+it('keeps fractional rates to scale and never draws a positive bar for a measured zero', async () => {
+  const sample = outputThroughput([
+    { at: 1, source: 'only', outputTokens: 1, inputTokens: 3 },
+    { at: 300000, source: 'only', outputTokens: 0, inputTokens: 0 }
+  ], 300000, 1, ['codex'], false)
+  await dom.render(<FleetOutput sample={sample} metric={fleetMetric('AgentMux', sample)} />)
+  expect(Array.from(document.querySelectorAll('.performance-trend-scales span'), el => el.textContent))
+    .toEqual(['0.1', '0.05', '0', '0.3', '0'])
+  const bars = document.querySelectorAll('.performance-trend g rect')
+  expect(bars).toHaveLength(1)
+  expect(bars[0]?.getAttribute('height')).toBe('16')
+  expect(document.querySelector('.performance-trend-detail > span')?.textContent).toBe('Output 0 tok/s · Input 0 tok/s')
 })
 
 it('shows latest output relative to the observed peak only when the ratio is meaningful', async () => {

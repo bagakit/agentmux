@@ -63,11 +63,15 @@ app.whenReady().then(async () => {
     await openAndCheckFocus('Agent observation')
     await waitUntil("document.querySelector('[aria-label=\"Fleet throughput\"] .performance-trend-reader')")
     await capture('toolkit-fleet.png', 1800, 720, 'light', 'fleet')
+    assert.deepEqual(await read("Array.from(document.querySelectorAll('.usage-rates meter'), m => [m.value, m.max])"),
+      [[30, 30], [30, 30], [20, 30]], 'Native meters retain the report denominator')
     const chart = await read("document.querySelector('.fleet-output .performance-trend').getBoundingClientRect().toJSON()")
     win.webContents.sendInputEvent({ type:'mouseMove', x: Math.round(chart.left + chart.width / 60), y: Math.round(chart.bottom - 8) })
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=preview]')?.textContent.includes('Output 475 tok/s · Input 5,400 tok/s')`)
     win.webContents.sendInputEvent({ type:'mouseMove', x: 1, y: 1 })
     await capture('toolkit-fleet-narrow.png', 420, 680, 'light', 'fleet')
+    assert.ok(await read("document.querySelector('.performance-trend-scales')?.textContent.includes('23.9K')"),
+      'The compact scale uses the same language as the legend')
     assert.equal(await read(`(() => {
       const values = [...document.querySelectorAll('.fleet-output__rates dd small')].map(el => el.getBoundingClientRect().bottom)
       return values.length === 3 && Math.max(...values) - Math.min(...values) <= 1
@@ -91,6 +95,10 @@ app.whenReady().then(async () => {
       const cursor = plot.querySelector('.performance-trend__cursor circle').getBoundingClientRect()
       return Math.abs(cursor.width - cursor.height) < 1 && Math.floor((peak.left + peak.width / 2 - left) / width * 30) === 12
     })()`), true, 'Round cursor and peak at the highest output bucket')
+    await read("document.querySelector('.fleet-output .performance-trend-detail button').click()")
+    await waitUntil("document.querySelector('.performance-trend-inspect')")
+    await read("document.querySelector('.performance-trend-inspect').click()")
+    await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Output 517 tok/s')`)
     for (const [sample, expected] of [['untimed', 'No matching engine timing'], ['partial', 'Partial coverage']]) {
       await read(`window.metricsScene('dark', 'footer', '${sample}')`)
       await read("document.querySelector('.performance-actions button').click()")
