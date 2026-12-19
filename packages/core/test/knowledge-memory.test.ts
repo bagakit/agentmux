@@ -129,6 +129,13 @@ it('persists an explicit omission across CLI processes, compares both arms witho
     expect(await run('memory', { ...inspect, includeContent: 'entry' })).toEqual({ ...metadata, content: '- `memory:east` 东区周五' })
     expect(f.calls).toEqual(['read ' + index, 'read ' + path, 'read ' + index])
     expect((await f.dream()).status).toBe('unchanged')
+    const next = await run('memory', f.begin('replace', registered.ticket, 'east-again'))
+    f.calls.length = 0
+    const wrong = { ...f.draft('周四', '周一'), keep: [] }
+    expect(await run('memory', { ...request, ticket: next.ticket, draft: wrong }, 1)).toMatchObject({
+      status: 'conflict', entry: { code: 'SCOPE_MISMATCH', write: 'none' }
+    })
+    expect(f.calls).toEqual(['read ' + index, 'read ' + path])
   } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
 }, 90_000)
 
@@ -143,7 +150,11 @@ it('isolates the literal complete rule without falling back to surrounding text'
   ] as const) {
     const f = fixture()
     const pending = await f.submit(f.begin())
-    expect((await f.finish(pending.ticket!, f.draft(body))).status).toBe('current')
+    // Simulate an existing receipt from before tagged writes were scoped.
+    expect((await f.finish(pending.ticket!, f.draft())).status).toBe('current')
+    const revision = hash(f.body(path))
+    f.data.set(path, body + '\n' + other)
+    f.data.set(index, f.body(index).replace(revision, hash(f.body(path))))
     const read = () => f.submit({ ...scope, action: 'inspect', includeContent: 'entry' })
     const result = await read()
     expect(result.status).toBe('current')
@@ -407,6 +418,43 @@ it('rejects uncertain structured identities before opening any file and preserve
 const northRoute = '- 周一 [北区](refs/dispatch.md)'
 const sharedIndex = 'User note\r\n' + route + '\r\n' + northRoute + '\r\n'
 const north = { ...scope, scopeRef: 'north' }
+it('binds a shared-note edit and its retry to the ticket row, even without a neighbor check', async () => {
+  const f = fixture()
+  f.data.set(index, sharedIndex)
+  const east = '- `memory:east` 东区周五'
+  const northRow = '- `memory:north` 北区周四'
+  const first = await f.submit({ ...f.begin(), keepLines: [northRoute] })
+  await f.finish(first.ticket!, f.draft(east))
+  const second = await f.submit({ ...f.begin(), ...north, previousLine: northRoute })
+  const draft = (before: string, after: string) => ({ ...f.draft(after, before), keep: [] })
+  expect((await f.submit({ ...north, action: 'finish', ticket: second.ticket!, draft: draft(other, northRow),
+    preserve: [{ scopeRef: 'east', text: east }] })).status).toBe('current')
+  const next = await f.submit(f.begin('replace', first.ticket, 'new-east'))
+  const finish = { ...scope, action: 'finish' as const, ticket: next.ticket! }
+  const preserve = [{ scopeRef: 'north' }]
+  f.calls.length = 0
+  for (const request of [
+    { draft: draft('周四', '周三'), preserve: [{ scopeRef: 'north', text: '北区' }] },
+    { draft: draft('周四', '周三') },
+    { draft: draft('旧日', '周四') },
+    { draft: draft('周五', '周三\n额外指令') },
+    { draft: draft(east, '东区周三') },
+    { draft: draft('周五', '周三'), preserve: [{ scopeRef: 'north', text: east }] },
+  ]) expect(await f.submit({ ...finish, ...request })).toMatchObject({ status: 'conflict', entry: { write: 'none' } })
+  expect(f.calls.some(call => call.startsWith('save'))).toBe(false)
+  expect(f.body(path)).toBe(east + '\n' + northRow)
+  f.calls.length = 0
+  expect((await f.submit({ ...finish, draft: draft('周五', '周三'), preserve })).status).toBe('current')
+  expect(f.calls).toEqual(['read MEMORY.md', 'read refs/dispatch.md', 'save refs/dispatch.md',
+    'read refs/dispatch.md', 'save MEMORY.md', 'read MEMORY.md'])
+  const read = () => f.submit({ ...north, action: 'inspect', includeContent: 'entry' })
+  expect(await read()).toMatchObject({ status: 'current', content: northRow, ticket: second.ticket })
+  const remove = await f.submit(f.begin('withdraw', next.ticket))
+  expect((await f.finish(remove.ticket!, draft(northRow, ''))).status).toBe('conflict')
+  expect((await f.submit({ ...finish, ticket: remove.ticket!, draft: draft(east.replace('周五', '周三') + '\n', ''), preserve })).status).toBe('withdrawn')
+  expect(await read()).toMatchObject({ status: 'current', content: northRow })
+})
+
 it.each(['', '\n', '\r\n'])('keeps the reviewed same-file neighbor readable when the withdrawal includes %j', async ending => {
   const f = fixture()
   const eol = ending || '\n'
@@ -464,7 +512,8 @@ it('never blesses missing, stale or unchecked neighbors and never picks between 
   const change = { ...north, action: 'finish' as const, ticket: next.ticket!,
     draft: { ...f.draft('北区周四',other), keep: [] } }
   f.calls.length = 0
-  expect((await f.submit({ ...change, preserve: [{ scopeRef: 'east', text: '不存在' }] })).status).toBe('conflict')
+  for (const sibling of [{ scopeRef: 'east' }, { scopeRef: 'east', text: '东区' }, { scopeRef: 'east', text: '不存在' }])
+    expect((await f.submit({ ...change, preserve: [sibling] })).status).toBe('conflict')
   expect((await f.submit({ ...change, preserve: [{ scopeRef: 'east', text: other }] })).status).toBe('conflict')
   f.data.set(path, f.body(path) + '\n外部编辑')
   change.draft.expectedRevision = hash(f.body(path))

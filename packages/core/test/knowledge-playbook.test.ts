@@ -39,6 +39,12 @@ it('discovers only the requested knowledge procedure and returns its exact order
   expect(guide.stdout).toContain('link directly to its current owner')
   expect(guide.stdout.split(getAmuxProtocolTemplate('knowledge-consolidation', 'lookup'))).toHaveLength(2)
   expect(guide.stdout).toContain('Never substitute a superseded draft')
+  const fragments = Object.entries(steps).map(([step, requirements]) => {
+    const fragment = getAmuxProtocolTemplate('knowledge-consolidation', step)
+    expect(guide.stdout).not.toContain(fragment)
+    for (const requirement of requirements) expect(fragment).toContain(requirement)
+    return { step, fragment }
+  })
   for (const [name, expected] of Object.entries(stages)) {
     for (const text of [guide.stdout, help.stdout]) expect(text).toContain('amux knowledge playbook ' + name)
     const response = await run('knowledge', 'playbook', name)
@@ -47,12 +53,9 @@ it('discovers only the requested knowledge procedure and returns its exact order
     expect(receipt).toMatchObject({ ok: true, operation: 'knowledge.playbook.' + name, result: { readOnly: true, format: 'markdown' } })
     const document = receipt.result.document as string
     let previous = -1
-    for (const step of Object.keys(steps) as (keyof typeof steps)[]) {
-      const fragment = getAmuxProtocolTemplate('knowledge-consolidation', step)
-      expect(guide.stdout).not.toContain(fragment)
+    for (const { step, fragment } of fragments) {
       const active = expected.includes(step)
       expect(document.split(fragment).length - 1, name + '/' + step).toBe(active ? 1 : 0)
-      for (const requirement of steps[step]) expect(document.includes(requirement)).toBe(active)
       if (active) {
         expect(document.indexOf(fragment)).toBeGreaterThan(previous)
         previous = document.indexOf(fragment)
@@ -61,6 +64,7 @@ it('discovers only the requested knowledge procedure and returns its exact order
     expect(document.includes('Approval of an older draft cannot reverse a withdrawal')).toBe(name === 'learn')
     expect(document.includes('Never change live notes for a trial')).toBe(name === 'dream')
     if (name === 'dream') {
+      expect(document).toContain('first delivery')
       expect(document).toContain('a nearby exception and a later correction under both methods')
       expect(document).toContain('finish without a draft')
       expect(document).toContain('Never invent a ticket')
