@@ -1316,6 +1316,26 @@ it('requires an explicit import for a verified thread, preserves the original pa
   expect(collect).toHaveBeenCalledTimes(2)
 })
 
+it('replaces the opened topic after import, including direct replies without a thread handle', async () => {
+  const known = row('known', 60, { threadId: 'root' })
+  const direct = row('direct', 41, { parentId: 'root' })
+  history.mockResolvedValueOnce({ source, events: [known], next: 60 })
+    .mockResolvedValueOnce({ source, events: [known, direct], next: 41 })
+    .mockResolvedValueOnce({ source, events: [row('retired', 21, { threadId: 'root' })], next: 21 })
+    .mockResolvedValueOnce({ source, events: [known, row('replacement', 50, { threadId: 'root' })], next: 50 })
+    .mockResolvedValueOnce({ source, events: [row('middle', 31, { parentId: 'root' })], next: 31 })
+  await dom.render(<MessageTimeline item={{ ...detailed, canCollectTopic: true }} collected={false} />)
+  await dom.click('.hi-open-thread')
+  await dom.click('.hi-topic-lookup button')
+  expect(messages('.hi-thread')).toEqual(['message retired', 'message direct', 'message known'])
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({
+    ...item, canCollectTopic: true, topicPage: { anchor: 60, received: 2, written: 2, more: false }
+  })
+  await dom.click('.hi-topic-lookup button:last-child')
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ topicId: 'root', after: 50, beforeAt: 50000 })
+  expect(messages('.hi-thread')).toEqual(['message middle', 'message replacement', 'message known'])
+})
+
 it('opens saved history from a profile by exact sender across name changes and clears the identity', async () => {
   history.mockResolvedValue({ source, next: null,
     people: [{ senderId: 'reader', name: 'Maya', observedAt: 100 }],
@@ -1621,4 +1641,117 @@ it.each([false, true])('keeps a failed archive check retryable after explicit co
   expect(messages(archiveResults)[0]).toBe('message updated')
   expect(messages(archiveResults).at(-1)).toBe('message earlier')
   expect(history.mock.calls.map(([request]) => request.after)).toEqual([undefined, undefined, undefined, 21, ...(retry ? [21] : []), undefined, 21])
+})
+
+const topicButton = '.hi-context-reader .hi-topic-lookup button'
+const topicReads = () => history.mock.calls.flatMap(([input]) => input.topicId ? [input.after] : [])
+
+async function openLocatedTopic() {
+  const reply = (id: number) => row('reply-' + id, id, { threadId: 'opaque' })
+  let changed = false
+  history.mockImplementation(async request => {
+    if (!request.topicId) {
+      if (request.anchor === undefined) return { source, events: [reply(60)], next: null }
+      const events = [reply(60), row('neighbor', 61, { at: 59500 })]
+      if (changed) events.unshift(row('unrelated', 62))
+      return { source, events, next: 61 }
+    }
+    const end = request.beforeAt === undefined ? 60 : request.beforeAt / 1000 - 1
+    const events = Array.from({ length: 20 }, (_, offset) => reply(end - offset))
+    const tail = events.at(-1)!
+    if (changed && end > 20) {
+      tail.sequence += 100
+      tail.text = 'edited ' + tail.id
+    }
+    return { source, events, next: end > 20 ? tail.sequence : null }
+  })
+  const render = (liveKey: number, hidden = false) => dom.render(
+    <MessageTimeline item={detailed} liveKey={liveKey} collected={false} hidden={hidden} />)
+  await render(0)
+  await dom.click('.hi-open-archive')
+  await dom.click('.hi-archive-results .hi-show-chat')
+  await dom.click('.hi-context-reader .hi-open-thread')
+  await dom.click(topicButton)
+  expect(topicReads()).toEqual([undefined, 41])
+  expect(messages('.hi-thread')).toHaveLength(40)
+  changed = true
+  return render
+}
+
+it('rechecks a located thread to its opened depth with fresh objects and cursors without scanning chat', async () => {
+  const { scroll } = laidOutLog()
+  const render = await openLocatedTopic()
+  const view = thread()!.querySelector<HTMLElement>('.hi-thread-log')!
+  await scroll(85, view)
+  await render(1)
+  await render(1)
+  expect(messages('.hi-context-reader .hi-log')).toContain('message unrelated')
+  expect(thread()?.querySelector('.hi-thread-log')).toBe(view)
+  expect(view.scrollTop).toBe(85)
+  expect(messages('.hi-thread')).toHaveLength(40)
+  expect(messages('.hi-thread')[0]).toBe('edited reply-21')
+  expect(topicReads()).toEqual([undefined, 41, undefined, 141])
+  await dom.click(topicButton)
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ source, topicId: 'opaque', after: 121, beforeAt: 21000 })
+  expect(messages('.hi-thread')).toHaveLength(60)
+  expect(history.mock.calls.some(([input]) => !input.topicId && input.after !== undefined)).toBe(false)
+})
+
+it('reopens the full indexed thread in the same chat and continues at its third page', async () => {
+  await openLocatedTopic()
+  await dom.click('.hi-thread [aria-label="Back to messages"]')
+  await dom.click('.hi-context-reader .hi-open-thread')
+  expect(messages('.hi-thread')).toHaveLength(40)
+  expect(topicReads()).toEqual([undefined, 41, undefined, 141])
+  await dom.click(topicButton)
+  expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ topicId: 'opaque', after: 121, beforeAt: 21000 })
+  expect(messages('.hi-thread')).toHaveLength(60)
+})
+
+it('honors an earlier thread page overtaken by a chat update and ignores its late response', async () => {
+  const render = await openLocatedTopic()
+  const pending = deferred<UserContextResultMap['context.history']>()
+  history.mockReturnValueOnce(pending.promise)
+  await dom.click(topicButton)
+  await render(1)
+  expect(topicReads()).toEqual([undefined, 41, 21, undefined, 141, 121])
+  expect(messages('.hi-thread')).toHaveLength(60)
+  await act(async () => pending.resolve({ source, events: [row('stale', 17, { threadId: 'opaque' })], next: null }))
+  expect(messages('.hi-thread')).toHaveLength(60)
+  expect(messages('.hi-thread')).not.toContain('message stale')
+})
+
+it('keeps the complete thread through a failed check and retries a failed earlier page separately', async () => {
+  const render = await openLocatedTopic()
+  history.mockRejectedValueOnce(Error('Earlier page unavailable'))
+  await dom.click(topicButton)
+  expect(thread()?.textContent).toContain('Earlier page unavailable')
+  const read = history.getMockImplementation()!
+  history.mockImplementationOnce(read).mockImplementationOnce(read).mockRejectedValueOnce(Error('Check interrupted'))
+  await render(1)
+  expect(thread()?.textContent).toContain('Check interrupted')
+  expect(messages('.hi-thread')).toHaveLength(40)
+  expect(messages('.hi-thread')).toContain('message reply-41')
+  await dom.click(topicButton)
+  expect(thread()?.textContent).toContain('Earlier page unavailable')
+  expect(messages('.hi-thread')).toContain('edited reply-21')
+  await dom.click(topicButton)
+  expect(thread()?.querySelector('[role=alert]')).toBeNull()
+  expect(messages('.hi-thread')).toHaveLength(60)
+  expect(topicReads()).toEqual([undefined, 41, 21, undefined, 141, undefined, 141, 121])
+})
+
+it('stops an unfinished topic check while hidden and reconciles once on return', async () => {
+  const render = await openLocatedTopic()
+  const pending = deferred<UserContextResultMap['context.history']>()
+  const read = history.getMockImplementation()!
+  history.mockImplementationOnce(read).mockReturnValueOnce(pending.promise)
+  await render(1)
+  await render(1, true)
+  const first = await read({ source, topicId: 'opaque', recent: true, order: 'sent', bodies: true, limit: 20 })
+  await act(async () => pending.resolve(first))
+  expect(topicReads()).toEqual([undefined, 41, undefined])
+  await render(1)
+  expect(topicReads()).toEqual([undefined, 41, undefined, undefined, 141])
+  expect(messages('.hi-thread')[0]).toBe('edited reply-21')
 })
