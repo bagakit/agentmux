@@ -117,6 +117,16 @@ function object(value: unknown, message: string, code: string): Record<string, u
   return value as Record<string, unknown>
 }
 
+function goalOwnerCondition(value: unknown) {
+  if (value === undefined) return {}
+  const message = 'Expected the original Goal Runtime and storage namespace.'
+  const owner = object(value, message, 'INVALID_CONTROL_REQUEST')
+  if (Object.keys(owner).some(key => key !== 'runtimeId' && key !== 'namespace'))
+    throw new AgentMuxError(message, 'INVALID_CONTROL_REQUEST')
+  return { expectedOwner: { runtimeId: id(owner.runtimeId, message, 'INVALID_CONTROL_REQUEST'),
+    namespace: id(owner.namespace, message, 'INVALID_CONTROL_REQUEST') } }
+}
+
 function id(value: unknown, message: string, code: string): string {
   // 纯空白与空串同罪，且判在**这一处**而不是某一条解析臂里：这个 helper 是全部 id 的必经之路
   // （requestId、regionId、browserId、operationId……），在一条臂上补判等于给别的臂留同一个洞。
@@ -609,7 +619,7 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
   if (source.operation === 'demand.show') {
     const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation } as const
     if (source.link !== undefined) {
-      if (source.demandId !== undefined || source.creationOperationId !== undefined || source.dispatchOperationId !== undefined || source.access !== undefined || source.activity !== undefined)
+      if (source.demandId !== undefined || source.creationOperationId !== undefined || source.dispatchOperationId !== undefined || source.access !== undefined || source.activity !== undefined || source.expectedOwner !== undefined)
         throw new AgentMuxError('Use the exact Goal link on its own.', 'INVALID_CONTROL_REQUEST')
       const link = id(source.link, 'Goal link is invalid.', 'INVALID_CONTROL_REQUEST')
       try { parseGoalLink(link) } catch { throw new AgentMuxError('Supply the exact original Goal, plan or Ticket link.', 'INVALID_CONTROL_REQUEST') }
@@ -618,11 +628,12 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
     if (source.activity !== undefined && (source.activity !== 'latest' || source.creationOperationId !== undefined || source.dispatchOperationId !== undefined))
       throw new AgentMuxError('Latest activity applies to reading a Goal by ID.', 'INVALID_CONTROL_REQUEST')
     if (source.creationOperationId !== undefined) {
-      if (source.demandId !== undefined || source.dispatchOperationId !== undefined || source.access !== undefined)
+      if (source.demandId !== undefined || source.dispatchOperationId !== undefined || source.access !== undefined || source.expectedOwner !== undefined)
         throw new AgentMuxError('Choose the original creation operation or a Goal ID and optional Start receipt.', 'INVALID_CONTROL_REQUEST')
       return { ...base, creationOperationId: id(source.creationOperationId, 'Original Goal creation operation is invalid.', 'INVALID_CONTROL_REQUEST') }
     }
     return { ...base, demandId: id(source.demandId, 'Demand id is invalid.', 'INVALID_CONTROL_REQUEST'),
+      ...goalOwnerCondition(source.expectedOwner),
       ...(source.activity ? { activity: source.activity } : {}),
       ...(source.dispatchOperationId === undefined ? {} : { dispatchOperationId: id(source.dispatchOperationId, 'Original Goal dispatch operation is invalid.', 'INVALID_CONTROL_REQUEST') }),
       ...(source.access === undefined ? {} : { access: parseGoalInspectionAccess(source.access) }) }
@@ -712,12 +723,12 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
       ...(owner ? { caller: owner } : {}), ...(source.executorId === undefined ? {} : { executorId: id(source.executorId, 'The explicit Agent choice is invalid.', 'INVALID_CONTROL_REQUEST') }) }
   }
   if (source.operation === 'demand.decision') {
-    if (Object.keys(source).some(key => !['schemaVersion', 'requestId', 'operation', 'demandId', 'action'].includes(key))) {
+    if (Object.keys(source).some(key => !['schemaVersion', 'requestId', 'operation', 'demandId', 'action', 'expectedOwner'].includes(key))) {
       throw new AgentMuxError('Unexpected Goal decision parameters.', 'INVALID_CONTROL_REQUEST')
     }
     try {
       return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: source.operation, requestId,
-        demandId: id(source.demandId, 'Goal id is invalid.', 'INVALID_CONTROL_REQUEST'), action: parseGoalDecisionAction(source.action) }
+        demandId: id(source.demandId, 'Goal id is invalid.', 'INVALID_CONTROL_REQUEST'), ...goalOwnerCondition(source.expectedOwner), action: parseGoalDecisionAction(source.action) }
     } catch (error) {
       throw new AgentMuxError(error instanceof Error ? error.message : 'Invalid Goal decision.', 'INVALID_CONTROL_REQUEST')
     }
@@ -821,7 +832,8 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
   }
   if (source.operation === 'demand.delete') {
     if (source.confirmation !== 'delete') throw new AgentMuxError('Demand deletion requires explicit confirmation.', 'INVALID_CONTROL_REQUEST')
-    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, demandId: id(source.demandId, 'Demand id is invalid.', 'INVALID_CONTROL_REQUEST'), confirmation: 'delete' }
+    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, demandId: id(source.demandId, 'Demand id is invalid.', 'INVALID_CONTROL_REQUEST'),
+      ...goalOwnerCondition(source.expectedOwner), confirmation: 'delete' }
   }
   if (source.operation === 'arrange') {
     const target = tabAnchor(source.target)

@@ -527,7 +527,7 @@ export type AgentMuxDemandDecision = {
 }
 export type AgentMuxControlDemandListRequest = RequestBase & { operation: 'demand.list'; activity?: 'latest' }
 export type AgentMuxControlDemandShowRequest = RequestBase & { operation: 'demand.show'; activity?: 'latest' } & (
-  | { demandId: string; dispatchOperationId?: string; access?: GoalInspectionAccess; creationOperationId?: never; link?: never }
+  | { demandId: string; expectedOwner?: import('@agentmux/demand/goal-plan').GoalPlanOwner; dispatchOperationId?: string; access?: GoalInspectionAccess; creationOperationId?: never; link?: never }
   | { creationOperationId: string; demandId?: never; dispatchOperationId?: never; access?: never; link?: never }
   | { link: string; demandId?: never; dispatchOperationId?: never; access?: never; creationOperationId?: never; activity?: never }
 )
@@ -572,6 +572,7 @@ export type AgentMuxControlGoalConfirmRequest = RequestBase & { operation: 'dema
 export type AgentMuxControlGoalDecisionRequest = RequestBase & {
   operation: 'demand.decision'
   demandId: string
+  expectedOwner?: import('@agentmux/demand/goal-plan').GoalPlanOwner
   action: import('@agentmux/demand/goals').GoalDecisionAction
 }
 export type AgentMuxControlGoalCloseRequest = RequestBase & { operation: 'demand.close'; demandId: string } & Omit<import('@agentmux/demand/goals').GoalClosureRequest, 'operationId'>
@@ -617,6 +618,7 @@ export type AgentMuxControlDemandHandoffRequest = RequestBase & {
 export type AgentMuxControlDemandDeleteRequest = RequestBase & {
   operation: 'demand.delete'
   demandId: string
+  expectedOwner?: import('@agentmux/demand/goal-plan').GoalPlanOwner
   confirmation: 'delete'
 }
 export type AgentMuxControlDemandLinkSessionRequest = RequestBase & { operation: 'demand.link-session'; demandId: string; sessionId: string }

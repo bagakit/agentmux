@@ -188,6 +188,11 @@ export async function callPublicGoalControl(request: AgentMuxControlRequest,
 /** The original DTO owns identities. Validate a result against that same admitted request. */
 export function assertControlResultTarget(request: AgentMuxControlRequest, result: AgentMuxControlResult): void {
   const fail = () => { throw new AgentMuxError('Business result belongs to another target.', 'CONTROL_PROTOCOL_ERROR') }
+  if ((request.operation === 'demand.show' || request.operation === 'demand.delete' || request.operation === 'demand.decision') &&
+      'expectedOwner' in request && request.expectedOwner && 'demand' in result && result.demand) {
+    const { address } = result.demand
+    if (address?.runtimeId !== request.expectedOwner.runtimeId || address.namespace !== request.expectedOwner.namespace) return fail()
+  }
   const sessionMatches = (selector: string, actual: unknown) => {
     if (typeof actual !== 'string') return false
     try { return resolveAgentSessionId(selector, [actual]) === actual } catch { return false }
