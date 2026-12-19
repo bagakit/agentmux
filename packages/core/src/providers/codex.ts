@@ -7,7 +7,7 @@ import { readCodexResumedTurnInterruption } from './codex-resumed-turn-interrupt
 import { readCodexInformation } from './codex-information.js'
 import { readCodexConfiguration, setCodexConfiguration } from './codex-configuration.js'
 import { observeCodexConfiguration } from './codex-configuration-observer.js'
-import { createCodexNativeCatalog } from '@agentmux/providers/codex/native-catalog'
+import { codexHome, createCodexNativeCatalog } from '@agentmux/providers/codex/native-catalog'
 import { assertNativeCatalogPath, nativeCatalogFiles, nativeCatalogIssue, readNativeCatalogFile } from './native-session-catalog-files.js'
 import { AgentMuxError } from '../errors.js'
 import { createCodexPromptTransportPreparation } from './codex-prompt-transport-preparation.js'
@@ -62,6 +62,7 @@ export function createCodexProvider(defineAgentProvider: ProviderFactory): Agent
     readResumedTurnInterruption: readCodexResumedTurnInterruption,
     observeSessionStatus: observeCodexSessionStatus,
     discoverNativeSession: context => discoverAppServerNativeSession(context, 'codex', codexMainNativeRecord),
+    nativeCatalogSource: codexHome,
     listNativeSessions: listCodexNativeSessions,
     assertNativeResumeSource: assertCodexNativeResumeSource,
     readConversationChanges: readCodexSavedConversationChanges,

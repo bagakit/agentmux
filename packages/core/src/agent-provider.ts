@@ -275,6 +275,8 @@ export type AgentProvider = {
   observeConfiguration?(context: AgentProviderConfigurationObservationContext, nativeSessionId: string): Promise<{ dispose(): void }>
   /** This contribution is the native history capability; its absence is explicitly unsupported. */
   discoverNativeSession?(context: AgentProviderNativeSessionDiscoveryContext): Promise<AgentProviderNativeSessionDiscovery | null>
+  /** Equal keys guarantee the same catalog for this Provider and workspace within one read. Never used for import. */
+  nativeCatalogSource?(env: Readonly<Record<string, string | undefined>>): string
   /** Persisted conversation discovery is independent of a currently managed Run. */
   listNativeSessions?(context: AgentProviderNativeSessionListContext): Promise<Omit<AgentNativeSessionCatalog, 'capabilities'>>
   /** Recheck only this exact selected source before starting its native resume. */
@@ -369,6 +371,7 @@ export type AgentProviderDefinition = {
   readConfiguration?: AgentProvider['readConfiguration']
   setConfiguration?: AgentProvider['setConfiguration']
   discoverNativeSession?: (context: AgentProviderNativeSessionDiscoveryContext) => Promise<AgentProviderNativeSessionDiscovery | null>
+  nativeCatalogSource?: AgentProvider['nativeCatalogSource']
   listNativeSessions?: AgentProvider['listNativeSessions']
   assertNativeResumeSource?: AgentProvider['assertNativeResumeSource']
   recoveryFiles?: AgentProvider['recoveryFiles']
@@ -620,6 +623,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.reconnectTerminalFrontend ? { reconnectTerminalFrontend: definition.reconnectTerminalFrontend } : {}),
     ...(definition.observeSessionStatus ? { observeSessionStatus: definition.observeSessionStatus } : {}),
     ...(definition.discoverNativeSession ? { discoverNativeSession: definition.discoverNativeSession } : {}),
+    ...(definition.nativeCatalogSource ? { nativeCatalogSource: definition.nativeCatalogSource } : {}),
     ...(definition.listNativeSessions ? { listNativeSessions: definition.listNativeSessions } : {}),
     ...(definition.assertNativeResumeSource ? { assertNativeResumeSource: definition.assertNativeResumeSource } : {}),
     ...(definition.recoveryFiles ? { recoveryFiles: definition.recoveryFiles } : {}),

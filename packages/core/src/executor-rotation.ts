@@ -1,19 +1,26 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { AgentExecutorRotationSummary } from './executor-configuration.js'
+import { parseExecutorSelection, type AgentExecutorRotationSummary } from './executor-configuration.js'
+import { agentLifecycleOperationIdentity } from './agent-session-identity.js'
 import type { AgentMuxLifecycleReservation } from './agent-session-store.js'
 import { AgentMuxError } from './errors.js'
 
-type Scope = { providerId: string; executorId: string }
-export type ExecutorTurnRequest = Scope & {
+export type ExecutorScope = { providerId: string; executorId: string }
+export type ExecutorCreationIntent = { createOperationId: string; intentDigest: string }
+export type ExecutorTurnRequest = ExecutorScope & ExecutorCreationIntent & {
   reservation: AgentMuxLifecycleReservation
-  intentDigest: string
   rotation: AgentExecutorRotationSummary
   afterMissing?: string
 }
 export type ExecutorTurn = { id: string; attempted: string[]; replayed?: true }
 export type ExecutorActivity = { cursor?: string; last?: ExecutorTurn; active: Map<string, number> }
 type RecordedTurn = ExecutorTurn & { scope: string; sid: string; digest: string; operation: string }
-const partition = ({ providerId, executorId }: Scope) => JSON.stringify([providerId, executorId])
+const partition = ({ providerId, executorId }: ExecutorScope) => JSON.stringify([providerId, executorId])
+
+function assignmentConflict() {
+  return new AgentMuxError(
+    'This creation already has a different Executor assignment. Retry the original request or use a new operation for the changed configuration.',
+    'AGENT_CREATION_OPERATION_CONFLICT')
+}
 
 function order(rotation: AgentExecutorRotationSummary, activity: ExecutorActivity, prior?: ExecutorTurn): string[] {
   const ids = rotation.profiles.map(p => p.id)
@@ -40,8 +47,9 @@ function select(request: ExecutorTurnRequest, current: AgentMuxLifecycleReservat
   if (current?.kind !== 'create' || current.operationId !== operation || current.reservationId !== reservation.reservationId ||
       current.ownerId !== reservation.ownerId || current.preparedCreation || current.preparedDispatch || current.ownerReleased)
     throw new AgentMuxError('Keep the original creation and inspect its current reservation.', 'STALE_AGENT_SESSION')
-  if (previous && (previous.scope !== scope || previous.sid !== sid || previous.digest !== intentDigest))
-    throw new AgentMuxError('This creation already has a different Executor assignment.', 'AGENT_CREATION_OPERATION_CONFLICT')
+  if (operation !== agentLifecycleOperationIdentity('create', sid, request.createOperationId) ||
+      previous && (previous.scope !== scope || previous.sid !== sid || previous.digest !== intentDigest))
+    throw assignmentConflict()
   if (previous && afterMissing === undefined) return previous
   if (afterMissing !== undefined && (!previous || previous.id !== afterMissing || !rotation.fallback))
     throw new AgentMuxError('The original Executor choice has changed.', 'AGENT_CREATION_OPERATION_CONFLICT')
@@ -69,6 +77,7 @@ const publicTurn = ({ id, attempted }: ExecutorTurn): ExecutorTurn => ({ id, att
 
 export class MemoryExecutorTurns {
   private readonly turns = new Map<string, RecordedTurn>()
+  private readonly owners = new Map<string, string>()
   private readonly last = new Map<string, string>()
   private readonly bindings = new Map<string, Map<string, string>>()
   private readonly bySession = new Map<string, RecordedTurn>()
@@ -87,7 +96,12 @@ export class MemoryExecutorTurns {
     active.set(turn.sid, turn.id)
     this.bySession.set(turn.sid, turn)
   }
-  activity(scope: Scope): ExecutorActivity {
+  creationSessionId(createOperationId: string) { return this.owners.get(createOperationId) }
+  assertIntent(operation: string, intentDigest: string) {
+    const original = this.turns.get(operation)
+    if (original && original.digest !== intentDigest) throw assignmentConflict()
+  }
+  activity(scope: ExecutorScope): ExecutorActivity {
     const key = partition(scope), active = new Map<string, number>()
     const operation = this.last.get(key), last = operation && this.turns.get(operation)
     if (!last) return { active }
@@ -99,6 +113,7 @@ export class MemoryExecutorTurns {
     const previous = this.turns.get(op)
     const turn = select(request, current, previous, () => this.activity(request))
     if (!previous) this.last.set(turn.scope, op)
+    this.owners.set(request.createOperationId, turn.sid)
     this.turns.set(op, turn)
     this.bind(op)
     return assignment(turn, previous)
@@ -112,6 +127,8 @@ const schema = `
   CREATE TABLE IF NOT EXISTS executor_turns (
     sequence INTEGER PRIMARY KEY, operation TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, sid TEXT NOT NULL,
     digest TEXT NOT NULL, profile TEXT NOT NULL, attempted TEXT NOT NULL, live INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS executor_turn_creations (
+    creation_operation TEXT PRIMARY KEY, operation TEXT NOT NULL UNIQUE) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS executor_turn_order ON executor_turns(scope, sequence);
   CREATE INDEX IF NOT EXISTS executor_turn_live ON executor_turns(scope, profile) WHERE live = 1;
   CREATE INDEX IF NOT EXISTS executor_turn_session ON executor_turns(sid);
@@ -124,15 +141,43 @@ const schema = `
     WHEN EXISTS (SELECT 1 FROM executor_turns WHERE sid = NEW.id AND live = 0)
     BEGIN UPDATE executor_turns SET live = 1 WHERE sid = NEW.id AND digest = json_extract(NEW.json,'$.creation.intentDigest'); END;`
 
-export function executorActivity(db: DatabaseSync, scope: Scope): ExecutorActivity {
-  const key = partition(scope), active = new Map<string, number>()
-  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='executor_turns'").get()) return { active }
-  const last = db.prepare('SELECT profile, attempted FROM executor_turns WHERE scope=? ORDER BY sequence DESC LIMIT 1').get(key)
-  if (!last) return { active }
-  const attempted: string[] = JSON.parse(String(last.attempted))
-  for (const row of db.prepare('SELECT profile, COUNT(*) AS n FROM executor_turns WHERE scope=? AND live=1 GROUP BY profile').all(key))
-    active.set(String(row.profile), Number(row.n))
-  return { active, cursor: attempted[0]!, last: { id: String(last.profile), attempted } }
+function hasTable(db: DatabaseSync, table: string) {
+  return !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)
+}
+
+// The original lifecycle operation is derived from both SID and CID. Keep the reverse
+// lookup with the turn so a released pre-Start reservation cannot lose its explicit SID.
+export function executorCreationSessionId(db: DatabaseSync, createOperationId: string): string | undefined {
+  if (!hasTable(db, 'executor_turn_creations')) return
+  const row = db.prepare(`SELECT c.operation, t.sid FROM executor_turn_creations c
+    LEFT JOIN executor_turns t ON t.operation=c.operation WHERE c.creation_operation=?`).get(createOperationId)
+  if (!row) return
+  if (typeof row.sid !== 'string' || row.operation !== agentLifecycleOperationIdentity('create', row.sid, createOperationId))
+    throw assignmentConflict()
+  return row.sid
+}
+
+/** The exact turn survives release, even when a new configuration no longer enables rotation. */
+export function assertExecutorTurnIntent(db: DatabaseSync, operation: string, intentDigest: string) {
+  if (!hasTable(db, 'executor_turns')) return
+  // Turns predating the CID index are still fenced by their exact lifecycle key.
+  const original = db.prepare('SELECT digest FROM executor_turns WHERE operation=?').get(operation)
+  if (original && original.digest !== intentDigest) throw assignmentConflict()
+}
+
+/** Reuse indexed statements across the requested scopes in one committed inventory snapshot. */
+export function executorActivityReader(db: DatabaseSync): (scope: ExecutorScope) => ExecutorActivity {
+  if (!hasTable(db, 'executor_turns')) return () => ({ active: new Map() })
+  const latest = db.prepare('SELECT profile, attempted FROM executor_turns WHERE scope=? ORDER BY sequence DESC LIMIT 1')
+  const counts = db.prepare('SELECT profile, COUNT(*) AS n FROM executor_turns WHERE scope=? AND live=1 GROUP BY profile')
+  return scope => {
+    const key = partition(scope), active = new Map<string, number>()
+    const last = latest.get(key)
+    if (!last) return { active }
+    const selection = parseExecutorSelection({ id: last.profile, attempted: JSON.parse(String(last.attempted)) })
+    for (const row of counts.all(key)) active.set(String(row.profile), Number(row.n))
+    return { active, cursor: selection.attempted[0]!, last: selection }
+  }
 }
 
 export function assignExecutorTurn(db: DatabaseSync, request: ExecutorTurnRequest, current: AgentMuxLifecycleReservation | null): ExecutorTurn {
@@ -140,10 +185,12 @@ export function assignExecutorTurn(db: DatabaseSync, request: ExecutorTurnReques
   const operation = request.reservation.operationId
   const row = db.prepare('SELECT * FROM executor_turns WHERE operation=?').get(operation)
   const previous = row ? { operation, scope: String(row.scope), sid: String(row.sid), digest: String(row.digest),
-    id: String(row.profile), attempted: JSON.parse(String(row.attempted)) as string[] } : undefined
-  const turn = select(request, current, previous, () => executorActivity(db, request))
+    ...parseExecutorSelection({ id: row.profile, attempted: JSON.parse(String(row.attempted)) }) } : undefined
+  const turn = select(request, current, previous, () => executorActivityReader(db)(request))
   db.prepare(`INSERT INTO executor_turns (operation,scope,sid,digest,profile,attempted,live) VALUES (?,?,?,?,?,?,1)
     ON CONFLICT(operation) DO UPDATE SET profile=excluded.profile, attempted=excluded.attempted, live=1`)
     .run(operation, turn.scope, turn.sid, turn.digest, turn.id, JSON.stringify(turn.attempted))
+  if (!previous || !executorCreationSessionId(db, request.createOperationId))
+    db.prepare('INSERT INTO executor_turn_creations (creation_operation,operation) VALUES (?,?)').run(request.createOperationId, operation)
   return assignment(turn, previous)
 }

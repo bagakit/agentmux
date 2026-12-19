@@ -1,4 +1,5 @@
-import { assignExecutorTurn, executorActivity, MemoryExecutorTurns, type ExecutorActivity, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
+import { assertExecutorTurnIntent, assignExecutorTurn, executorActivityReader, executorCreationSessionId, MemoryExecutorTurns,
+  type ExecutorActivity, type ExecutorCreationIntent, type ExecutorScope, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
 import { activityLookup, retainLegacyTasks } from './session-directory-time.js'
 import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
@@ -475,10 +476,12 @@ export type AgentMuxAgentSessionStore = {
    * A restart reservation and its initial typed operation receipt must commit
    * atomically; a Store must never expose just one as a completed admission.
    */
-  reserveLifecycle(reservation: AgentMuxLifecycleReservation): Promise<void>
+  reserveLifecycle(reservation: AgentMuxLifecycleReservation, creationIntent?: ExecutorCreationIntent): Promise<void>
   /** Optional for stores without multi-profile Executors. Only valid under the exact new creation lease. */
   assignExecutorTurn?(request: ExecutorTurnRequest): Promise<ExecutorTurn>
-  executorActivity?(scope: { providerId: string; executorId: string }): Promise<ExecutorActivity>
+  executorActivity?(scope: ExecutorScope): Promise<ExecutorActivity>
+  /** One Host inventory has unique Executor IDs. Absent entries have no confirmed observation. */
+  executorActivities?(scopes: readonly ExecutorScope[]): Promise<ReadonlyMap<string, ExecutorActivity>>
   /**
    * Restore or reassert the original restart receipt in one transaction fenced
    * by the same reservation, owner, Run and frozen request/native target. Keep
@@ -1749,15 +1752,25 @@ export async function loadAgentSessionMetadata(store: AgentMuxAgentSessionStore,
 }
 
 function creationSessionId(sessions: readonly AgentMuxStoredAgentSession[], reservations: readonly AgentMuxLifecycleReservation[],
-  retired: readonly AgentMuxRetiredAgentSession[], createOperationId: string): string | null {
+  retired: readonly AgentMuxRetiredAgentSession[], createOperationId: string, assignedSessionId?: string): string | null {
   const ids = new Set(sessions.filter(session => session.creation?.createOperationId === createOperationId).map(session => session.agentSessionId))
   for (const session of retired) if (session.history?.creation?.createOperationId === createOperationId) ids.add(session.agentSessionId)
+  return resolveCreationOwner(ids, reservations, createOperationId, assignedSessionId)
+}
+
+function resolveCreationOwner(ids: Set<string>, reservations: Iterable<AgentMuxLifecycleReservation>,
+  createOperationId: string, assignedSessionId?: string): string | null {
+  if (assignedSessionId !== undefined) ids.add(assignedSessionId)
   for (const reservation of reservations) {
     if (reservation.kind === 'create' && (reservation.preparedCreation?.creation?.createOperationId === createOperationId ||
       agentLifecycleOperationIdentity('create', reservation.agentSessionId, createOperationId) === reservation.operationId)) ids.add(reservation.agentSessionId)
   }
   if (ids.size > 1) throw new AgentMuxError('This creation operation names multiple original Sessions. Keep their identities and inspect the original operation.', 'AGENT_CREATION_OPERATION_CONFLICT')
   return ids.values().next().value ?? null
+}
+
+function assertCreationOwner(owner: string | null, agentSessionId: string) {
+  if (owner && owner !== agentSessionId) throw new AgentMuxError('This original creation CID already belongs to another Session.', 'AGENT_CREATION_OPERATION_CONFLICT')
 }
 
 function reopenCorrelations(reservations: readonly AgentMuxLifecycleReservation[]) {
@@ -2295,6 +2308,22 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     return 'unconfirmed' as const
   }
   private readonly closedCreations = new Map<string, AgentMuxClosedCreation>()
+  // Mirror the file Store's active, retired and closed creation indexes, retaining
+  // conflicting imports for the same explicit error as a durable lookup.
+  private readonly creationOwners = new Map<string, Set<string>>()
+  private updateCreationOwner(id: string, previous?: string, next?: string) {
+    if (previous === next) return
+    if (previous) {
+      const owners = this.creationOwners.get(previous)
+      owners?.delete(id)
+      if (!owners?.size) this.creationOwners.delete(previous)
+    }
+    if (next) {
+      const owners = this.creationOwners.get(next) ?? new Set<string>()
+      owners.add(id)
+      this.creationOwners.set(next, owners)
+    }
+  }
   private readonly sessionRunIds = new Map<string, string>()
   private retiredRunIds = new Set<string>()
 
@@ -2401,6 +2430,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
       for (const run of sessionRuns(this.sessions.get(id) ?? null)) this.sessionRunIds.delete(run.runId)
       if (next) this.sessions.set(id, next)
       else this.sessions.delete(id)
+      this.updateCreationOwner(id, previous?.creation?.createOperationId, next?.creation?.createOperationId)
       if (!next && previous?.creation?.executorProfile) this.executorTurns.unbind(id)
       if (!previous && next?.creation?.executorProfile)
         this.executorTurns.bind(agentLifecycleOperationIdentity('create', id, next.creation.createOperationId))
@@ -2718,7 +2748,12 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   }
 
   async loadCreationSessionId(createOperationId: string): Promise<string | null> {
-    return creationSessionId([...this.sessions.values()], [...this.reservations.values(), ...this.closedCreations.values()], this.retiredAgentSessions, createOperationId)
+    return this.creationOwner(createOperationId)
+  }
+
+  private creationOwner(createOperationId: string) {
+    return resolveCreationOwner(new Set(this.creationOwners.get(createOperationId)), this.reservations.values(),
+      createOperationId, this.executorTurns.creationSessionId(createOperationId))
   }
 
   async loadCreationCorrelation(agentSessionId: string) {
@@ -2763,11 +2798,15 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
 
   private readonly executorTurns = new MemoryExecutorTurns()
   async assignExecutorTurn(request: ExecutorTurnRequest) {
+    assertCreationOwner(this.creationOwner(request.createOperationId), request.reservation.agentSessionId)
     return this.executorTurns.assign(request, this.reservations.get(request.reservation.agentSessionId))
   }
-  async executorActivity(scope: { providerId: string; executorId: string }) { return this.executorTurns.activity(scope) }
+  async executorActivity(scope: ExecutorScope) { return this.executorTurns.activity(scope) }
+  async executorActivities(scopes: readonly ExecutorScope[]) {
+    return new Map(scopes.map(scope => [scope.executorId, this.executorTurns.activity(scope)]))
+  }
 
-  async reserveLifecycle(value: AgentMuxLifecycleReservation): Promise<void> {
+  async reserveLifecycle(value: AgentMuxLifecycleReservation, creationIntent?: ExecutorCreationIntent): Promise<void> {
     const parsed=lifecycleReservation(value),reservation={...parsed,nativeCreationKeys:reservationNativeCreationKeys(parsed,this.sessions.get(parsed.agentSessionId),this.reservations.get(parsed.agentSessionId))}
     if (reservation.kind === 'create' && this.closedCreations.has(reservation.agentSessionId)) throw new AgentMuxError('The original no-Run creation is closed. Inspect its retained resolution; a new intent needs a new identity.', 'AGENT_CREATION_CLOSED')
     const current = this.reservations.get(reservation.agentSessionId)
@@ -2784,6 +2823,10 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     const savedReservation = structuredClone(reservation)
     const savedSession = nextSession && nextSession !== session ? structuredClone(nextSession) : undefined
     try {
+      if (reservation.kind === 'create' && creationIntent) {
+        assertCreationOwner(this.creationOwner(creationIntent.createOperationId), reservation.agentSessionId)
+        this.executorTurns.assertIntent(reservation.operationId, creationIntent.intentDigest)
+      }
       if (savedSession) this.setSession(reservation.agentSessionId, savedSession)
       this.reservations.set(reservation.agentSessionId, savedReservation)
     }
@@ -2885,14 +2928,14 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   async closeCreation(original: AgentMuxClosedCreation, runtime: AgentMuxCreationRuntime) {
     const next = closedCreation(this.reservations.get(original.agentSessionId), original, runtime)
     this.closedCreations.set(next.agentSessionId, structuredClone(next)); this.reservations.delete(next.agentSessionId)
+    this.updateCreationOwner(next.agentSessionId, undefined, next.preparedCreation!.creation!.createOperationId)
     this.executorTurns.unbind(next.agentSessionId)
     return structuredClone(next)
   }
 
   async prepareCreate(reservation: Extract<AgentMuxLifecycleReservation, { kind: 'create' }>, seed: AgentMuxPreparedCreation, dispatch?: AgentMuxPreparedAgentDispatch): Promise<Extract<AgentMuxLifecycleReservation, { kind: 'create' }>> {
     const next = preparedCreateReservation(this.reservations.get(reservation.agentSessionId), reservation, seed, dispatch)
-    const owner = creationSessionId([...this.sessions.values()], [...this.reservations.values(), ...this.closedCreations.values()], this.retiredAgentSessions, next.preparedCreation!.creation!.createOperationId)
-    if (owner && owner !== seed.agentSessionId) throw new AgentMuxError('This original creation CID already belongs to another Session.', 'AGENT_CREATION_OPERATION_CONFLICT')
+    assertCreationOwner(this.creationOwner(next.preparedCreation!.creation!.createOperationId), seed.agentSessionId)
     assertReservationPrecondition(next, [...this.sessions.values()], this.retiredAgentSessions)
     assertNativeCreationOwner(next.preparedCreation!, [...this.sessions.values()], this.retiredAgentSessions, [...this.reservations.values()])
     this.reservations.set(next.agentSessionId, structuredClone(next))
@@ -3063,6 +3106,8 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     const retired = reservation.kind === 'stop' && previous
       ? retiredAgentSessions.find(session => session.agentSessionId === reservation.agentSessionId)
       : undefined
+    if (retired) this.updateCreationOwner(retired.agentSessionId, undefined, retired.history?.creation?.createOperationId)
+    if (reopened) this.updateCreationOwner(reservation.agentSessionId, reopened.history?.creation?.createOperationId, normalized?.creation?.createOperationId)
     return retired ? structuredClone(retired) : null
   }
 
@@ -4378,7 +4423,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       db.prepare('SELECT json FROM sessions WHERE creation_operation=?').all(createOperationId).map(row => normalizeStoredAgentSession(JSON.parse(String(row.json)))),
       [...db.prepare("SELECT json FROM reservations WHERE json_extract(json,'$.kind')='create'").all().map(row => lifecycleReservation(JSON.parse(String(row.json)))), ...closed],
       db.prepare("SELECT json FROM retired_sessions WHERE json_extract(json,'$.history.creation.createOperationId')=?").all(createOperationId)
-        .map(row => retiredAgentSession(JSON.parse(String(row.json)))), createOperationId)
+        .map(row => retiredAgentSession(JSON.parse(String(row.json)))), createOperationId, executorCreationSessionId(db, createOperationId))
   }
 
   async loadCreationCorrelation(agentSessionId: string) {
@@ -4447,16 +4492,30 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   async assignExecutorTurn(request: ExecutorTurnRequest) {
     let result: ExecutorTurn
     await this.enqueue(async () => {
+      assertCreationOwner(this.creationOwner(this.db, request.createOperationId), request.reservation.agentSessionId)
       result = assignExecutorTurn(this.db, request, this.reservationRow(this.db, request.reservation.agentSessionId) ?? null)
       this.dirty = true
     }, undefined, CROSS_SESSION_WRITE)
     return result!
   }
-  async executorActivity(scope: { providerId: string; executorId: string }) {
-    return await this.withReadDatabase(db => executorActivity(db, scope), () => ({ active: new Map<string, number>() }))
+  async executorActivity(scope: ExecutorScope): Promise<ExecutorActivity> {
+    const activity = (await this.executorActivities([scope])).get(scope.executorId)
+    if (!activity) throw new AgentMuxError('Executor activity is unconfirmed.', 'AGENT_RESOURCE_UNAVAILABLE')
+    return activity
   }
 
-  async reserveLifecycle(value: AgentMuxLifecycleReservation): Promise<void> {
+  async executorActivities(scopes: readonly ExecutorScope[]): Promise<ReadonlyMap<string, ExecutorActivity>> {
+    return await this.withReadDatabase(db => {
+      const read = executorActivityReader(db), result = new Map<string, ExecutorActivity>()
+      for (const scope of scopes) {
+        try { result.set(scope.executorId, read(scope)) } catch { /* Only this observation is missing. */ }
+      }
+      return result
+    }, () => { throw new AgentMuxError('Executor activity is unconfirmed.', 'AGENT_RESOURCE_UNAVAILABLE') },
+    undefined, 'observation', () => new Map(scopes.map(scope => [scope.executorId, { active: new Map<string, number>() }])))
+  }
+
+  async reserveLifecycle(value: AgentMuxLifecycleReservation, creationIntent?: ExecutorCreationIntent): Promise<void> {
     let reservation = lifecycleReservation(value)
     let admissionChecked = false
     try { await this.enqueue(async () => {
@@ -4487,6 +4546,10 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       // Only this locked new reservation has proved there is no existing owner.
       // Lock/open/read and competing operation failures cannot make this claim.
       admissionChecked = reservation.kind === 'create'
+      if (reservation.kind === 'create' && creationIntent) {
+        assertCreationOwner(this.creationOwner(this.db, creationIntent.createOperationId), reservation.agentSessionId)
+        assertExecutorTurnIntent(this.db, reservation.operationId, creationIntent.intentDigest)
+      }
       if (current) {
         // Superseding keeps the original rowid, so stale-claim recovery keeps its original order.
         const updated = this.db.prepare('UPDATE reservations SET json=? WHERE id=? AND json=?')
@@ -4668,8 +4731,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     let next: Extract<AgentMuxLifecycleReservation, { kind: 'create' }> | undefined
     await this.enqueue(async () => {
       next = preparedCreateReservation(this.reservationRow(this.db, reservation.agentSessionId), reservation, seed, dispatch)
-      const owner = this.creationOwner(this.db, next.preparedCreation!.creation!.createOperationId)
-      if (owner && owner !== seed.agentSessionId) throw new AgentMuxError('This original creation CID already belongs to another Session.', 'AGENT_CREATION_OPERATION_CONFLICT')
+      assertCreationOwner(this.creationOwner(this.db, next.preparedCreation!.creation!.createOperationId), seed.agentSessionId)
       const target = this.lifecycleTarget(this.db, reservation.agentSessionId)
       assertReservationPrecondition(next, target.sessions, target.retired)
       const owners = this.nativeOwnerCandidates(this.db, next.preparedCreation!.nativeHandle)

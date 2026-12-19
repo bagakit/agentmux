@@ -2,6 +2,7 @@ import type { TerminalMetadataWrite } from './prompt-submission-record.js'
 import { optionalInputEpoch } from './agent-prompt-condition.js'
 import type { AgentMuxAgentStopProgress, AgentMuxAgentStopRecord, AgentMuxStopSupersededResume } from './agent-stop-receipt.js'
 import type { ResumeResolutionRequest } from './agent-prepared-resume.js'
+import type { ExecutorCreationIntent } from './executor-rotation.js'
 import type { AgentMuxCreationRuntime } from './terminal-creation-retirement.js'
 import { mintObjectId } from './object-id.js'
 import { AgentMuxError } from './errors.js'
@@ -323,9 +324,10 @@ export class AgentMuxAgentSessionRegistry {
 
   async reserveNew(
     agentSessionId: string,
-    operationId: string
+    operationId: string,
+    creationIntent?: ExecutorCreationIntent
   ): Promise<AgentMuxLifecycleReservation> {
-    return await this.reserveLifecycle({ kind: 'create', agentSessionId, operationId })
+    return await this.reserveLifecycle({ kind: 'create', agentSessionId, operationId }, creationIntent)
   }
 
   async reserveExisting(
@@ -804,7 +806,7 @@ export class AgentMuxAgentSessionRegistry {
         expectedRun: AgentMuxRunRef
         stopOperation: AgentMuxRecoverableStopOperation
       } & StopAdmissionFacts
-  )): Promise<AgentMuxLifecycleReservation> {
+  ), creationIntent?: ExecutorCreationIntent): Promise<AgentMuxLifecycleReservation> {
     const now = Date.now()
     const base = {
       reservationId: mintObjectId(),
@@ -826,7 +828,8 @@ export class AgentMuxAgentSessionRegistry {
             ...(input.progress ? { progress: structuredClone(input.progress) } : {}),
             ...(input.supersededResume ? { supersededResume: structuredClone(input.supersededResume) } : {})
           }
-    await (reservation.kind==='stop' ? this.store.reserveLifecycle(reservation) : this.withNativeCreationAdmission(reservation,()=>this.store.reserveLifecycle(reservation)))
+    if (reservation.kind === 'stop') await this.store.reserveLifecycle(reservation)
+    else await this.withNativeCreationAdmission(reservation, () => this.store.reserveLifecycle(reservation, creationIntent))
     return reservation
   }
 

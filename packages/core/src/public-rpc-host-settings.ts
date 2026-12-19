@@ -248,14 +248,19 @@ export function parseHostSettingsResult<M extends HostSettingsMethod>(method: M,
       typeof p.runtimeId !== 'string' || !p.runtimeId || /[\0\r\n]/u.test(p.runtimeId)) return fail()
     if (list) {
       if (!Array.isArray(p.scopes)) return fail()
-      const ids = new Set<string>(), executors = new Set<string>()
+      const ids = new Set<string>()
+      const executors = new Map<string, { providerId: string; executor: AgentHostProviderHookScope['executors'][number] }>()
       for (const value of p.scopes) {
         const scope = parseProviderHookScope(value, false, fail)
         if (ids.has(scope.scopeId) || (expected.providerId !== undefined && expected.providerId !== scope.providerId)) return fail()
         ids.add(scope.scopeId)
         for (const executor of scope.executors) {
-          if (executors.has(executor.executorId)) return fail()
-          executors.add(executor.executorId)
+          // Enabled profiles may target distinct directories in one Host revision.
+          // No individual invocation can be selected by that Executor ID alone.
+          const previous = executors.get(executor.executorId)
+          if (previous && (previous.providerId !== scope.providerId || previous.executor.configRevision !== executor.configRevision ||
+            previous.executor.label !== executor.label || previous.executor.canInspectLoading || executor.canInspectLoading)) return fail()
+          executors.set(executor.executorId, { providerId: scope.providerId, executor })
         }
       }
     } else {

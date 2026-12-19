@@ -16,8 +16,8 @@ import { parseTerminalCreationRetire, parseTerminalCreationInspect, type Termina
 import { parseTerminalControl, parseTerminalControlInspect, parseTerminalControlResult, terminalInputBytes, type TerminalControlRequest, type TerminalControlReceipt, type TerminalControlInspect, type TerminalStopResult } from './terminal-control.js'
 import { parseRunControlActor, type RunControlContext } from './run-control-context.js'
 import { matchNativeExecutor, nativeExecutorSources, type NativeExecutorOptions } from './executor-native-source.js'
-import { executorLaunchConfiguration, executorRotationSummary, parseAgentExecutorRotation } from './executor-configuration.js'
-import { missingProfiles, previewExecutorRotation, type ExecutorTurnRequest } from './executor-rotation.js'
+import { applyExecutorProfile, executorLaunchConfiguration, executorRotationSummary, parseAgentExecutorRotation } from './executor-configuration.js'
+import { missingProfiles, previewExecutorRotation, type ExecutorActivity, type ExecutorTurnRequest } from './executor-rotation.js'
 import { captureExecutorInvocation, readExecutorInvocation } from './agent-executor-invocation.js'
 import { readContinuityExecutor } from './agent-session-recovery/executor.js'
 import { RunControlOperations } from './run-control-operations.js'
@@ -261,7 +261,7 @@ import { earlierUsageResponses } from './model-usage-history.js'
 import { decodeTimings } from './decode-timing.js'
 import { AgentHookServer, type AgentLifecycleHookBinding as AgentHookBinding } from './hook-server.js'
 import { AgentManagedHookInstaller, type AgentHostExecutorHookTarget, type AgentHostExecutorHookResult, type AgentManagedHookInspection, type AgentManagedHookPlan } from './managed-hook-installer.js'
-import { groupProviderHookScopes, managedHookHealth, managedHookInspectionFailure, managedHookObservation, unsupportedManagedHook,
+import { groupProviderHookScopes, hookInvocations, managedHookHealth, managedHookInspectionFailure, managedHookObservation, unsupportedManagedHook,
   type AgentHostProviderHookList, type AgentHostProviderHookListInput, type AgentHostProviderHookResult, type AgentHostProviderHookScope,
   type AgentHostProviderHookTarget } from './host-provider-hooks.js'
 import { defaultAgentMuxControlSocketPath, defaultAgentMuxMessageQueuePath, defaultAgentMuxStateDirectory, defaultCtxmuxStateDirectory, resolveCoreBinPath } from './runtime-paths.js'
@@ -1068,19 +1068,27 @@ export class AgentMuxClient {
     if (!this.hostExecutorOwner) throw new AgentMuxError('Target Host Executor registry is unavailable.', 'CONTROL_UNAVAILABLE')
     if (input?.refresh) await this.prepareExecutionEnvironment({ refresh: true })
     const inventory = await this.hostExecutorOwner.list(input)
+    const rotating = inventory.executors.filter(executor => executor.rotation)
+    let activity: ReadonlyMap<string, ExecutorActivity> | undefined
+    if (rotating.length && this.store.executorActivities) {
+      try { activity = await this.store.executorActivities(rotating) } catch { /* Inventory remains usable without activity. */ }
+    } else if (rotating.length && this.store.executorActivity) {
+      // External stores can still provide their original per-Executor observation.
+      const observed = new Map<string, ExecutorActivity>()
+      for (const executor of rotating) {
+        try { observed.set(executor.executorId, await this.store.executorActivity(executor)) } catch { /* Unknown for this Executor. */ }
+      }
+      activity = observed
+    }
     // Produced by the same target Core that handles createHostAgentWithDelivery.
     // A calling SDK never adds this contract to another Core's old result.
-    return { ...inventory, executors: await Promise.all(inventory.executors.map(async executor => {
+    return { ...inventory, executors: inventory.executors.map(executor => {
       const provider = input?.view === 'outpost' ? this.providers.find(executor.providerId) : undefined
-      let rotation = executor.rotation
-      if (rotation && this.store.executorActivity) {
-        // A read failure cannot take away a usable launch configuration.
-        try { rotation = previewExecutorRotation(rotation, await this.store.executorActivity(executor)) } catch { /* unknown activity */ }
-      }
-      return { ...executor, ...(rotation ? { rotation } : {}),
+      const observed = activity?.get(executor.executorId)
+      return { ...executor, ...(executor.rotation && observed ? { rotation: previewExecutorRotation(executor.rotation, observed) } : {}),
         ...(input?.view === 'outpost' ? { outpostAgent: Boolean(provider?.prepareExecutionHelper && provider.prepareToolExecutionLaunch) } : {}),
         ...(input?.executorId === executor.executorId ? { creationContract: { ordinaryLaunch: 1 as const } } : {}) }
-    })) }
+    }) }
   }
 
   /** Probe one saved invocation on its executing Host without touching existing Sessions or Runs. */
@@ -1133,8 +1141,28 @@ export class AgentMuxClient {
     assertRevision(descriptor.configRevision)
     const target = { runtimeId: input.runtimeId, executorId: input.executorId, configRevision: input.configRevision,
       ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }) }
-    const options = { ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }), env: config.env, command: config.command, args: config.args }
+    const invocations = hookInvocations(config)
+    if (!invocations.length) throw new AgentMuxError('Enable a launch profile to maintain this Executor’s Hooks.', 'EXECUTOR_PROFILES_PAUSED')
     const provider = this.providers.get(config.providerId)
+    if (invocations.length > 1) {
+      // An Executor-only request cannot pick one launch for an activation probe or fan out a write.
+      const groups = this.hostProviderHookScopes([{ ...target, config }], input.workspacePath)
+      const group = groups[0]
+      if (!group || groups.length !== 1) throw new AgentMuxError(
+        'Choose one native configuration from settings providers hooks-list before inspecting or updating Hooks.', 'HOOK_SCOPE_REQUIRED')
+      const plan = group.plan
+      const write = !update ? { status: 'not-requested' } as const : plan ? await this.writeManagedHook(() =>
+        owner.withCurrentConfiguration(target.executorId, target.configRevision, () => this.hookInstaller.ensure(plan))) : { status: 'not-applicable' } as const
+      const { inspection, canUpdate, health } = await this.inspectHostProviderHookScope(group, write)
+      if (!update) await assertTarget()
+      if (provider.inspectHookActivation && (group.kind === 'launch-carried' || inspection.status === 'installed')) {
+        return { ...target, canUpdate, update: write, health: 'unknown', inspection: { ...inspection, status: 'partial',
+          code: 'HOOK_NATIVE_LOADING_UNCONFIRMED', action: 'Native loading depends on the launch profile. Check the original Run for loading evidence.' } }
+      }
+      return { ...target, inspection, canUpdate, health, update: write }
+    }
+    const { commandOverride: command, args, env } = invocations[0]!
+    const options = { ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }), env, command, args }
     const strategy = provider.catalog.hookStrategy
     const canUpdate = strategy.kind === 'native' && strategy.installation === 'explicit-managed'
     const write = update ? await this.writeManagedHook(async () => {
@@ -1191,8 +1219,12 @@ export class AgentMuxClient {
   }
 
   private hostProviderHookScopes(executors: readonly { executorId: string; config: AgentExecutorConfig; configRevision: string }[], workspacePath?: string) {
-    return groupProviderHookScopes(executors, ({ executorId, config, configRevision }) => {
-      const { providerId, label, env } = config
+    const candidates = executors.flatMap(entry => {
+      const launches = hookInvocations(entry.config)
+      return launches.map(({ env }) => ({ ...entry, env, single: launches.length === 1 }))
+    })
+    return groupProviderHookScopes(candidates, ({ executorId, config, configRevision, env, single }) => {
+      const { providerId, label } = config
       const executor = { executorId, label, configRevision, canInspectLoading: false }
       try {
         const provider = this.providers.get(providerId)
@@ -1200,7 +1232,7 @@ export class AgentMuxClient {
         if (strategy.kind !== 'native' || strategy.installation === 'unmanaged') {
           return { providerId, executor, kind: 'unmanaged', observation: unsupportedManagedHook(providerId, strategy) }
         }
-        executor.canInspectLoading = provider.inspectHookActivation !== undefined
+        executor.canInspectLoading = single && provider.inspectHookActivation !== undefined
         if (strategy.installation === 'launch-carried' || provider.hook.launchCarried) {
           return { providerId, executor, kind: 'launch-carried', observation: managedHookObservation(providerId, 'partial', 'HOOK_NATIVE_LOADING_UNCONFIRMED',
             'Inspect native Hook loading for an exact Executor and execution workspace.') }
@@ -4554,9 +4586,13 @@ export class AgentMuxClient {
       const issues: AgentNativeSessionCatalog['issues'] = []
       // Read distinct environments sequentially. One unavailable directory must
       // neither erase other results nor authorize a different source for import.
+      const scanned = new Set<string>()
       for (const { options } of nativeExecutorSources(input)) {
         try {
+          const source = provider.nativeCatalogSource?.(options.env)
+          if (source !== undefined && scanned.has(source)) continue
           const catalog = await scan(options.env)
+          if (source !== undefined) scanned.add(source)
           for (const entry of catalog.sessions) {
             const { nativeHandle: handle, workspacePath } = entry.source
             const key = JSON.stringify([handle.providerId, handle.sessionId, handle.transcriptPath, workspacePath])
@@ -7671,7 +7707,8 @@ export class AgentMuxClient {
     let pendingHookRuntime: ManagedHookRuntime | undefined
     let creationError: unknown
     try {
-      reservation = await preparation(async () => reservation = await this.registry.reserveNew(agentSessionId, lifecycleOperationId))
+      // A previous assignment may survive a no-Start failure even after rotation is switched off.
+      reservation = await preparation(async () => reservation = await this.registry.reserveNew(agentSessionId, lifecycleOperationId, { createOperationId, intentDigest }))
       const provider = this.providers.get(input.providerId)
       if (nativeResumeSource && !provider.assertNativeResumeSource) {
         throw new AgentMuxError(`${provider.label} does not support exact persisted conversation discovery.`, 'AGENT_NATIVE_SESSION_DISCOVERY_UNSUPPORTED')
@@ -7754,15 +7791,18 @@ export class AgentMuxClient {
           if (!sourceId && !input.executorRotation && isDeepStrictEqual(options, [input.commandOverride, input.args ?? [], input.env ?? {}]))
             return await prepareCandidate(input)
           const rotation = input.executorRotation && parseAgentExecutorRotation(input.executorRotation)
-          const profile = rotation?.profiles.find(p => !p.disabled && (sourceId === undefined || p.id === sourceId) &&
-            isDeepStrictEqual([p.command ?? input.commandOverride, p.args ?? input.args ?? [], { ...input.env, ...p.env }], options))
+          const profile = rotation?.profiles.find(p => {
+            if (p.disabled || sourceId !== undefined && p.id !== sourceId) return false
+            const candidate = applyExecutorProfile(input, p)
+            return isDeepStrictEqual([candidate.commandOverride, candidate.args ?? [], candidate.env], options)
+          })
           if (!rotation || !profile) throw new AgentMuxError(
             'Restore the original enabled Executor profile before forking this conversation. Its Session is retained.', 'EXECUTOR_REVISION_CONFLICT')
           input = { ...input, executorRotation: { ...rotation, profiles: [profile], fallback: false } }
         }
         if (input.executorRotation === undefined) return await prepareCandidate(input)
         const rotation = parseAgentExecutorRotation(input.executorRotation)
-        const request: ExecutorTurnRequest = { providerId: input.providerId, executorId, intentDigest,
+        const request: ExecutorTurnRequest = { providerId: input.providerId, executorId, createOperationId, intentDigest,
           rotation: executorRotationSummary(rotation), reservation: reservation! }
         if (!this.store.assignExecutorTurn) throw new AgentMuxError('This Session store does not support Executor rotation.', 'EXECUTOR_ROTATION_UNAVAILABLE')
         // Only a matched negative Host observation, before hooks, trust preparation,
@@ -7773,8 +7813,7 @@ export class AgentMuxClient {
           const choice = await preparation(() => this.store.assignExecutorTurn!(request))
           const profile = rotation.profiles.find(p => p.id === choice.id && !p.disabled)
           if (!profile) throw new AgentMuxError('Refresh the original Executor configuration.', 'EXECUTOR_REVISION_CONFLICT')
-          const candidate = { ...input, ...(profile.command === undefined ? {} : { commandOverride: profile.command }),
-            ...(profile.args === undefined ? {} : { args: profile.args }), env: { ...input.env, ...profile.env } }
+          const candidate = applyExecutorProfile(input, profile)
           const prepared = await prepareCandidate(candidate)
           const { capability, plan } = prepared
           const observation = capability.executableObservation

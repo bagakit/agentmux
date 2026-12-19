@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
 import { managedHookConfigurationIdentity, type AgentHostExecutorHookResult, type AgentManagedHookInspection,
   type AgentManagedHookPlan } from './managed-hook-installer.js'
-import type { AgentHookStrategy, AgentProviderId } from './types.js'
+import { applyExecutorProfile } from './executor-configuration.js'
+import type { AgentExecutorConfig, AgentHookStrategy, AgentProviderId } from './types.js'
+
+export function hookInvocations(config: AgentExecutorConfig) {
+  const base = { commandOverride: config.command, args: config.args, env: config.env }
+  return config.rotation ? config.rotation.profiles.filter(p => !p.disabled).map(p => applyExecutorProfile(base, p)) : [base]
+}
 
 type HookExecutor = { executorId: string; label: string; configRevision: string; canInspectLoading: boolean }
 
@@ -77,7 +83,8 @@ export function groupProviderHookScopes<T>(executors: readonly T[], resolve: (ex
         ...(plan && identity ? { plan, scopeRevision: identity.scopeRevision } : {}), ...(observation ? { observation } : {}) })
       continue
     }
-    previous.executors.push(executor)
+    // Profiles of one Executor arrive together. Shared targets have one row and one inspection.
+    if (previous.executors.at(-1)?.executorId !== executor.executorId) previous.executors.push(executor)
     if (plan && previous.scopeRevision !== identity?.scopeRevision) {
       delete previous.plan
       delete previous.scopeRevision

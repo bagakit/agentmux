@@ -1,6 +1,14 @@
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
-import type { AgentExecutorConfig, AgentExecutorProfile, AgentExecutorRotation } from './types.js'
+import type { AgentExecutorConfig, AgentExecutorProfile, AgentExecutorRotation, AgentSessionHistoryPageOptions } from './types.js'
+
+/** Apply the same overrides when launching, checking a fork, reading history or locating a Hook. */
+export function applyExecutorProfile<T extends Pick<AgentSessionHistoryPageOptions, 'commandOverride' | 'args' | 'env'>>(
+  base: T, profile: AgentExecutorProfile
+) {
+  return { ...base, ...(profile.command === undefined ? {} : { commandOverride: profile.command }),
+    ...(profile.args === undefined ? {} : { args: profile.args }), env: { ...base.env, ...profile.env } }
+}
 
 type Source = 'registered' | 'configured'
 const code = 'INVALID_EXECUTOR_CONFIGURATION'
@@ -108,19 +116,23 @@ export function parseAgentExecutorRotation(value: unknown, source: Source = 'con
   return rotation(value, source)
 }
 
+export function parseExecutorSelection(value: unknown) {
+  const last = rpcRecord(value, ['id', 'attempted'], code)
+  const attempted = array(last.attempted, 'Attempted profiles').map(id => text(id, 'Profile ID', 512))
+  const id = attempted.at(-1)
+  if (!id || last.id !== id || attempted.length !== new Set(attempted).size) {
+    return invalid('Invalid profile selection receipt.')
+  }
+  return { id, attempted }
+}
+
 export function parseAgentExecutorRotationSummary(value: unknown): AgentExecutorRotationSummary {
   const { profiles } = rotation(value, 'summary')
   const summary = value as AgentExecutorRotationSummary
   if (Object.hasOwn(summary, 'nextId') && !profiles.some(profile => !profile.disabled && profile.id === summary.nextId)) {
     return invalid('Invalid next profile.')
   }
-  if (Object.hasOwn(summary, 'last')) {
-    const last = rpcRecord(summary.last, ['id', 'attempted'], code)
-    const attempted = array(last.attempted, 'Attempted profiles').map(id => text(id, 'Profile ID', 512))
-    if (!attempted.length || last.id !== attempted.at(-1) || attempted.length !== new Set(attempted).size) {
-      return invalid('Invalid profile selection receipt.')
-    }
-  }
+  if (Object.hasOwn(summary, 'last')) parseExecutorSelection(summary.last)
   return summary
 }
 

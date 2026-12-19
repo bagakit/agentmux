@@ -1,3 +1,4 @@
+import { claudeTranscriptRoot } from '@agentmux/providers/claude/native-catalog'
 import { listClaudeNativeSessions, assertClaudeNativeResumeSource, claudeRecoveryFiles, discoverClaudeNativeSession,
   readClaudeMessageCandidates, readClaudeInputCandidates, readClaudeSessionHistoryPage, readClaudeSessionHistoryRecord, readClaudeConversationChanges } from './claude-native-sources.js'
 import { inspectClaudeHookSettings, prepareClaudeOwnedWorkspaceTrust, readClaudeInputInitialization } from './claude-native-settings.js'
@@ -52,6 +53,7 @@ export function createClaudeProvider(defineAgentProvider: ProviderFactory): Agen
     readConversationChanges: readClaudeConversationChanges,
     discoverNativeSession: discoverClaudeNativeSession,
     prepareNativeInput: prepareClaudeNativeInput,
+    nativeCatalogSource: claudeTranscriptRoot,
     listNativeSessions: listClaudeNativeSessions,
     assertNativeResumeSource: assertClaudeNativeResumeSource,
     observeSessionHistory: observeNativeJsonlHistory,
