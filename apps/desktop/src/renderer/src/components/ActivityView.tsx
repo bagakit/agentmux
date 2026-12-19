@@ -1,3 +1,5 @@
+import { ConversationDeriveAction, ConversationDeriveScope } from './ConversationDerive'
+import type { SelectedFocusAgent } from '../lib/focus-selection'
 import { ConversationReferenceAction, ConversationSideReference, useReferenceReveal } from './ConversationSideReference'
 import { ConversationLandmarkScope } from './ConversationLandmarks'
 import { MoteActivityConversation } from './MoteActivityConversation'
@@ -200,7 +202,7 @@ export const ActivityView = memo(function ActivityView({
   originalChannel,
   moteConversation = false, moteMainService = false,
   questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply,
-  renderMessageActions, renderRecordActions, renderReadingTools, inspectLoadedProse
+  renderMessageActions, renderRecordActions, deriveAgent, renderReadingTools, inspectLoadedProse
 }: {
   sessionId: string
   executionHostId?: string
@@ -240,6 +242,7 @@ export const ActivityView = memo(function ActivityView({
   originalChannel?: ConversationChannelScope
   moteMainService?: boolean
   moteConversation?: boolean
+  deriveAgent?: SelectedFocusAgent
   renderRecordActions?: (reference: ConversationItemRef, active: boolean, routeHostId?: string) => ReactNode
   renderReadingTools?: (active: boolean, revealLoaded: RevealConversationItem) => ReactNode
   inspectLoadedProse?: boolean
@@ -1255,10 +1258,12 @@ export const ActivityView = memo(function ActivityView({
 
   const messageRecordActions: NonNullable<ComponentProps<typeof ConversationView>['renderRecordActions']> = (reference, active, hostId, record) => <>
     {renderRecordActions?.(reference, active, hostId)}
+    {deriveAgent && active && record.source.kind === 'native' && record.kind === 'assistant-message' &&
+      <ConversationDeriveAction agent={deriveAgent} reference={reference} record={record} />}
     <ConversationReferenceAction reference={reference} record={record} routeHostId={hostId} describeSpeaker={describeSpeaker} />
   </>
   const renderSurface = (content: (findTrigger: ReactNode) => JSX.Element): JSX.Element => {
-    return <ConversationLandmarkScope><ConversationSideReference source={referenceScope}
+    return <ConversationDeriveScope agent={deriveAgent}><ConversationLandmarkScope><ConversationSideReference source={referenceScope}
       active={readingEnabled && documentVisible} onReveal={conversationReading ? referenceNavigation.reveal : revealLoadedRecord}
       readHistoryResource={readHistoryResource} readPastedImage={readPastedImage} workspaceRoot={workspaceRoot} homeDir={homeDir}
       preserveReading={() => {
@@ -1280,7 +1285,7 @@ export const ActivityView = memo(function ActivityView({
       if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
     }}>
     {findTrigger => <>{content(findTrigger)}{readingOverlay}</>}
-  </ReadingFind></ConversationSideReference></ConversationLandmarkScope>
+  </ReadingFind></ConversationSideReference></ConversationLandmarkScope></ConversationDeriveScope>
   }
 
   // Native reading and the original Mote dialogue/dispatches are independent

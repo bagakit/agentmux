@@ -1455,6 +1455,9 @@ export function SessionPane({
     moteMainService: Boolean(moteWorkface?.mainService && moteWorkface.bodyVisible && moteWorkface.section === 'discussion' &&
       session.kind === 'agent' && moteWorkface.mainService.hostId === session.control.hostId && moteWorkface.mainService.agentSessionId === session.control.agentSessionId &&
       moteWorkface.mainService.runId === session.control.run.runId), renderMessageActions,
+    ...(hasAgentComposer && !readOnly && !moteOwner ? { deriveAgent: {
+      hostId: session.control.hostId, sid: session.control.agentSessionId, contextId: session.id, name: agentInputIdentity!
+    } } : {}),
     ...(session.kind === 'agent' ? { renderRecordActions: renderConversationLandmarkAction,
       renderReadingTools: (active: boolean) => <ConversationLandmarkList reference={session.control} active={active} reveal={(reference, routeHostId) => revealConversationItem(reference, undefined, undefined, undefined, routeHostId)}/> } : {}),
     ...(hasAgentComposer ? { questionReplyRoute: session.capabilities.asyncQuestionReply,

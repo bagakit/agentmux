@@ -433,8 +433,8 @@ export { isCompleteConversationRecord } from './conversation-process-detail.js'
 
 export type { ConversationProcessGroup, ConversationGroupEntry, ConversationOutlineRow } from './conversation-outline.js'
 
-// This projection can be passed to another Agent. Missing eligibility is not public.
-function publicFinalReplyText(record: AgentConversationRecord): string | undefined {
+/** This projection can be passed to another Agent. Missing eligibility is not public. */
+export function publicFinalReplyText(record: AgentConversationRecord): string | undefined {
   if (record.original.kind !== 'native' || record.source.kind !== 'native') return
   const { turnId, messagePhase, questionRequest, turnOutcome } = record.original.item
   if (!turnId || messagePhase !== 'final' || questionRequest || turnOutcome && turnOutcome.status !== 'completed' ||
