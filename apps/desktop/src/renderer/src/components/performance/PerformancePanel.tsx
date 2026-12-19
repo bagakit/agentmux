@@ -40,6 +40,6 @@ export const PerformancePanel = memo(function PerformancePanel({ showMetrics = f
     : <PerformanceOverview {...observation} close={close} paused={paused} onPause={() => setPaused(value => !value)} scene={scene} heap={heap}
       singleCaptureBusy={singleCaptureBusy} onSingleCaptureBusyChange={setSingleCaptureBusy}
       statusMetrics={<ToolkitStatusMetricDetails metrics={metrics} />}
-      onViewScript={() => setScriptOpen(true)} onConfigure={() => { close(); settings.open('toolkit') }}
+      onViewScript={() => setScriptOpen(true)} onConfigure={() => { close(); settings.open('toolkit-performance') }}
       onManageBrowsers={() => { close(); settings.open('browser') }} />}</ToolkitPopover>
 })

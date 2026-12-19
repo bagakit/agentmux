@@ -23,7 +23,7 @@ export const SETTINGS_GROUPS = [
   { domain: 'Preferences', id: 'preferences', icon: 'object.settings-preferences', title: 'Preferences', description: 'Everyday defaults, shortcuts and local diagnostics.' },
   { domain: 'User Interface', id: 'messages', icon: 'object.settings-message-tool', title: 'Messages', description: 'Compose, read and reuse instructions.' },
   { domain: 'User Interface', id: 'capsule', icon: 'object.capsule', title: 'Capsule', description: 'Host generated pages and choose how they run.' },
-  { domain: 'User Interface', id: 'toolkit', icon: 'object.settings-mods', title: 'Extensions', description: 'Tools that extend your workspace.' },
+  { domain: 'User Interface', id: 'toolkit', icon: 'object.settings-mods', title: 'Toolkit', description: 'Monitor agents and performance, manage automations and customize tools.' },
   { domain: 'User Interface', id: 'mobile', icon: 'object.mobile-access', title: 'Mobile', description: 'Use your workbench on your phone.' },
   { domain: 'Agent', id: 'agents', icon: 'object.settings-agents', title: 'Agent', description: 'CLI runtime, recovery, communication and derived actions.' },
   { domain: 'Organization', id: 'human-context', icon: 'object.human', title: 'Human', description: 'Your identity, personal sources and sharing permissions.' },
@@ -32,7 +32,6 @@ export const SETTINGS_GROUPS = [
   { domain: 'Attention Operations', id: 'work', icon: 'object.settings-work', title: 'Attention Operations', description: 'Focus attention, explore sources, pursue goals and revisit notes.' },
   { domain: 'Infra', id: 'space', icon: 'navigation.space', title: 'Space', description: 'Work by project, worktree or topic.' },
   { domain: 'Infra', id: 'browser-use', icon: 'object.settings-browser-use', title: 'Browser', description: 'Pages, profiles and Agent controls.' },
-  { domain: 'Infra', id: 'automation', icon: 'object.automation', title: 'Automation', description: 'Schedule, trigger, continue and follow up.' },
   { domain: 'Infra', id: 'cluster', icon: 'object.settings-cluster', title: 'Cluster', description: 'Connect machines and share resources.' }
 ] as const satisfies readonly { domain: string; id: string; icon: SemanticIconId; title: string; description: string }[]
 

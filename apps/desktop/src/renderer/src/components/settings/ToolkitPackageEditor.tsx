@@ -64,10 +64,10 @@ export function ToolkitPackageEditor({ id, entry, fact, active, pathInput, save,
   return <section className="toolkit-editor toolkit-package" data-tool-editor={id} data-tool-package={id} aria-label={`Configure ${name}`}>
     <header className="toolkit-editor__heading">
       {onBack ? <Button type="button" className="toolkit-editor__back" onClick={onBack}><ThemeNavigationBackIcon size={13} /> Back to tools</Button> : null}
-      <span className="toolkit-editor__metadata"><span>Custom · local extension</span><span className="toolkit-editor__status" data-dirty={dirty}>{entry.saving ? 'Saving…' : dirty ? 'Unsaved' : 'Saved'}</span></span>
+      <span className="toolkit-editor__metadata"><span>Custom · local package</span><span className="toolkit-editor__status" data-dirty={dirty}>{entry.saving ? 'Saving…' : dirty ? 'Unsaved' : 'Saved'}</span></span>
       <Button type="button" className="toolkit-editor__run" disabled={dirty || entry.saving || !entry.expected || !tool.enabled || busy || entry.missing} onClick={() => void operate(onRun)}><ThemeActionStartIcon size={13} /> Run</Button>
     </header>
-    <div className="toolkit-package__identity"><span><ToolkitIcon icon={icon} size={24} /></span><div>{titleInHeader ? null : <h3>{entry.expected ? name : 'Install a local extension'}</h3>}<p>{entry.expected ? 'Loaded from your local package files' : 'Choose a directory containing manifest.json and its scripts.'}</p></div></div>
+    <div className="toolkit-package__identity"><span><ToolkitIcon icon={icon} size={24} /></span><div>{titleInHeader ? null : <h3>{entry.expected ? name : 'Install a local package'}</h3>}<p>{entry.expected ? 'Loaded from your local package files' : 'Choose a directory containing manifest.json and its scripts.'}</p></div></div>
     {entry.missing ? <p className="settings-inline-error" role="status">This saved tool was removed. Your draft is kept.</p> : null}
     {fact?.reason ? <p className="settings-inline-error" role="status">{fact.reason} {fact.availability === 'unavailable' ? 'Configuration is kept. Existing executions remain in the status bar.' : ''}</p> : null}
     <div className="toolkit-editor__fields">

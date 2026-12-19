@@ -153,7 +153,7 @@ function DesktopApp() {
   }, [])
   const openSettings = useCallback((section: SettingsPageId, executorId?: string, field?: string, hostId?: string): void => navigateSettings({ section, executorId, field, ...(hostId === undefined ? {} : { hostId }) }), [navigateSettings])
   const closeSettings = useCallback((): void => setSettingsOpen(false), [])
-  const openToolkit = useCallback((toolId: string): void => navigateSettings({ section: 'toolkit', toolId }), [navigateSettings])
+  const openToolkit = useCallback((toolId: string): void => navigateSettings({ section: 'toolkit-custom', toolId }), [navigateSettings])
   const openHostExecutors = useCallback((hostId: string): void => navigateSettings({ section: 'agents', field: 'host-executors', hostId }), [navigateSettings])
   const openHostSettings = useCallback((hostId: string): void => navigateSettings({ section: 'hosts', hostId }), [navigateSettings])
   const openChannel = useCallback((channelOrigin: ChannelSettingsOrigin): void => {

@@ -5,12 +5,12 @@ import {
   resolvePerformancePreferences, resolveMobileConnectionPreferences, resolveAgentObservationPreferences,
   type AgentObservationPreferences, type MobileConnectionPreferences, type PerformancePreferences
 } from '../../../../../shared/toolkit-preferences'
-import { ToolkitSettingsPane, type ReviewedTool } from '../ToolkitSettingsPane'
+import { BuiltinPerformanceSettings } from '../BuiltinPerformanceSettings'
+import { BuiltinMobileConnectionSettings } from '../BuiltinMobileConnectionSettings'
+import { BuiltinAgentObservationSettings } from '../BuiltinAgentObservationSettings'
+import { CustomToolkitSettingsPane, type ReviewedTool } from '../CustomToolkitSettingsPane'
 import type { SettingsModule } from '../settings-catalog'
 import { saveConfigSlice } from '../save-config-slice'
-
-const ThemeObjectToolsIcon = semanticIconComponent('object.tool-library')
-
 
 async function savePerformance(performance: PerformancePreferences, expected: PerformancePreferences): Promise<void> {
   await saveConfigSlice((current, value: PerformancePreferences) => ({ ...current, toolkit: { ...current.toolkit, performance: value } }), performance, expected)
@@ -24,25 +24,46 @@ async function saveAgentObservation(preferences: AgentObservationPreferences, ex
   await saveConfigSlice((current, value: AgentObservationPreferences) => ({ ...current, toolkit: { ...current.toolkit, agentObservation: value } }), preferences, expected)
 }
 
-function userToolCount(count: number) {
-  return `${count} ${count === 1 ? 'user tool' : 'user tools'}`
-}
+const visibility = (enabled: boolean) => enabled ? 'Shown in status bar' : 'Hidden from status bar'
 
-export const toolkitSettingsModule = {
-  id: 'toolkit', archetype: 'library', group: 'toolkit', title: 'Toolkit Library', icon: ThemeObjectToolsIcon,
-  wideContent: true,
-  description: 'Manage status bar tools, local scripts and extension packages.',
-  keywords: 'mods extensions packages 工具库 状态栏 扩展包 自定义工具 脚本 性能 performance cpu memory rss process resource toolkit tool built in tui terminal shell script javascript directory arguments status bar icon label phone mobile connection device 手机 连接 设备 状态 auth account usage quota reset 账号 账户 鉴权 用量 额度 重置 agent observation fleet session decode tps output speed 观测 吞吐 解码 速度',
-  compactSummary: config => userToolCount(config.toolkit?.tools?.length ?? 0),
+export const performanceSettingsModule = {
+  id: 'toolkit-performance', group: 'toolkit', archetype: 'preference',
+  title: 'Performance', icon: semanticIconComponent('object.performance'),
+  description: 'Choose which system and agent metrics appear in the status bar.',
+  keywords: 'cpu memory rss process resource network disk 性能 内存 进程 网络 磁盘 状态栏',
+  savedSummary: config => visibility(resolvePerformancePreferences(config).enabled),
+  Pane: ({ config, active }) => <BuiltinPerformanceSettings active={active} performance={resolvePerformancePreferences(config)} onSave={savePerformance} />
+} as const satisfies SettingsModule
+
+export const mobileConnectionSettingsModule = {
+  id: 'toolkit-mobile', group: 'toolkit', archetype: 'preference',
+  title: 'Mobile connection', icon: semanticIconComponent('object.phone'),
+  description: 'Customize the phone shortcut and active device count in the status bar.',
+  keywords: 'devices phone shortcut 手机 快捷入口 在线设备 状态栏',
+  savedSummary: config => visibility(resolveMobileConnectionPreferences(config).enabled),
+  Pane: ({ config, active }) => <BuiltinMobileConnectionSettings active={active} preferences={resolveMobileConnectionPreferences(config)} onSave={saveMobileConnection} />
+} as const satisfies SettingsModule
+
+export const agentObservationSettingsModule = {
+  id: 'toolkit-observation', group: 'toolkit', archetype: 'preference',
+  title: 'Agent observation', icon: semanticIconComponent('toolkit.agent'),
+  description: 'Choose which agents and token rates to track in the status bar.',
+  keywords: 'fleet session decode tps output input speed cache 智能体 观测 吞吐 解码 速度 缓存 状态栏',
+  savedSummary: config => visibility(resolveAgentObservationPreferences(config).enabled),
+  Pane: ({ config, active }) => <BuiltinAgentObservationSettings active={active} preferences={resolveAgentObservationPreferences(config)} onSave={saveAgentObservation} />
+} as const satisfies SettingsModule
+
+export const customToolkitSettingsModule = {
+  id: 'toolkit-custom', group: 'toolkit', archetype: 'library',
+  title: 'Custom', icon: semanticIconComponent('object.tool-library'), wideContent: true,
+  description: 'Create scripts or install local packages for the status bar.',
+  keywords: 'tools packages 工具库 状态栏 自定义工具 脚本 tui terminal shell javascript directory arguments icon label auth account usage quota reset 账号 账户 鉴权 用量 额度 重置',
   savedSummary(config) {
-    const preferences = resolvePerformancePreferences(config)
-    const mobile = resolveMobileConnectionPreferences(config)
-    const observation = resolveAgentObservationPreferences(config)
     const count = config.toolkit?.tools?.length ?? 0
-    return `${userToolCount(count)} · ${preferences.enabled ? 'Performance available' : 'Performance hidden'} · ${mobile.enabled ? 'Phone connection available' : 'Phone connection hidden'} · ${observation.enabled ? 'Agent observation available' : 'Agent observation hidden'}`
+    return count + (count === 1 ? ' custom tool' : ' custom tools')
   },
   Pane({ config, active, toolId, navigationRequest }) {
-    return <ToolkitSettingsPane mobileConnection={resolveMobileConnectionPreferences(config)} onSaveMobileConnection={saveMobileConnection} performance={resolvePerformancePreferences(config)} agentObservation={resolveAgentObservationPreferences(config)} onSaveAgentObservation={saveAgentObservation} tools={config.toolkit?.tools ?? []} toolId={toolId} navigationRequest={navigationRequest} active={active} onSave={savePerformance}
+    return <CustomToolkitSettingsPane tools={config.toolkit?.tools ?? []} toolId={toolId} navigationRequest={navigationRequest} active={active}
       writer={{ add: async (id, value) => (await api.toolkit.add(id, value)).definition, update: async (id, changes, expected) => (await api.toolkit.update(id, changes, expected)).definition }}
       onRemoveTool={async (id, expected) => { await api.toolkit.remove(id, expected) }} onRunTool={runSavedTool} />
   }

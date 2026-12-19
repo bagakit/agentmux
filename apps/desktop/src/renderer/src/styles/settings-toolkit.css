@@ -43,13 +43,11 @@
 .toolkit-library, .toolkit-workbench__detail { min-width: 0; }
 .toolkit-library__search { margin-bottom: var(--sp-4); }
 .toolkit-library__items { position: relative; isolation: isolate; display: grid; gap: var(--sp-1); max-height: 65vh; overflow: auto; }
-.toolkit-library__group { margin: var(--sp-4) var(--sp-5) var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .08em; }
 .toolkit-library__item { position: relative; z-index: 1; display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-5); min-width: 0; border: 0; border-radius: var(--radius); text-align: left; background: transparent; color: var(--text-2); cursor: pointer; }
 .toolkit-library__item:hover { background: var(--surface-1); }
 .toolkit-library__item[aria-pressed='true'], .toolkit-library__item[aria-pressed='true']:hover { color: var(--text); background: transparent; }
 .toolkit-library__item > svg { flex: none; margin-top: var(--sp-1); }
 .toolkit-library__item > .toolkit-library__selected { color: var(--green); }
-.toolkit-library__item > .toolkit-library__official { color: var(--text-3); }
 .toolkit-library__item > span { display: grid; gap: var(--sp-1); min-width: 0; flex: 1; }
 .toolkit-library__item strong { overflow-wrap: anywhere; font: 550 var(--fs-body)/1.4 var(--font-sans); }
 .toolkit-library__item[aria-pressed='true'] strong { font-weight: 650; }

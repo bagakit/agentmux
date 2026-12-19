@@ -27,7 +27,7 @@ import { hostsSettingsModule } from './modules/hosts'
 import { remoteExecutionSettingsModule } from './modules/remote-execution'
 import { mobileSettingsModule } from './modules/mobile'
 import { conversationSettingsModule } from './modules/conversation'
-import { toolkitSettingsModule } from './modules/toolkit'
+import { performanceSettingsModule, mobileConnectionSettingsModule, agentObservationSettingsModule, customToolkitSettingsModule } from './modules/toolkit'
 import { spaceSettingsModule } from './modules/space'
 import { goalsSettingsModule } from './modules/goals'
 import { topicSettingsModule, motePromotionSettingsModule } from './modules/topic'
@@ -49,7 +49,15 @@ export const settingsModules = [
   conversationSettingsModule,
   promptsSettingsModule,
   capsuleSettingsModule,
-  toolkitSettingsModule,
+  performanceSettingsModule,
+  mobileConnectionSettingsModule,
+  agentObservationSettingsModule,
+  schedulesSettingsModule,
+  hooksSettingsModule,
+  progressSettingsModule,
+  continuationSettingsModule,
+  checkInSettingsModule,
+  customToolkitSettingsModule,
   mobileSettingsModule,
   agentsSettingsModule,
   continuitySettingsModule,
@@ -79,11 +87,6 @@ export const settingsModules = [
   browserSettingsModule,
   browserProfilesSettingsModule,
   browserAgentControlSettingsModule,
-  schedulesSettingsModule,
-  hooksSettingsModule,
-  progressSettingsModule,
-  continuationSettingsModule,
-  checkInSettingsModule,
   remoteExecutionSettingsModule,
   hostsSettingsModule,
   devicesSettingsModule,

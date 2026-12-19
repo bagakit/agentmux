@@ -36,7 +36,7 @@ function Observation({ metric, scopeLabel, children, showMetrics, setOpen, refre
       </div>
       <div className="performance-actions">
         <button type="button" onClick={refresh}>Refresh</button>
-        {settings ? <button type="button" onClick={() => { close(); settings.openToolkit(AGENT_OBSERVATION_TOOL_ID) }}>Configure</button> : null}
+        {settings ? <button type="button" onClick={() => { close(); settings.open('toolkit-observation') }}>Configure</button> : null}
       </div>
     </>}
   </ToolkitPopover>

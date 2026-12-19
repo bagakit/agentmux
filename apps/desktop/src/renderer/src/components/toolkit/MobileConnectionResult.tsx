@@ -187,6 +187,6 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
         <Button type="button" disabled={reading.pending} onClick={() => void reading.check()}><ThemeActionRefreshIcon size={13} /> Check previous request</Button>
       </details> : null}
     </div>
-    <footer className="performance-actions phone-connection__footer"><button type="button" className="phone-connection__settings" data-phone-settings onClick={() => { close(); navigation?.open('mobile') }}><ThemeObjectPhoneIcon size={14} /> Phone settings</button><button type="button" aria-label="Phone connection settings" title="Phone connection settings" onClick={() => { close(); navigation?.openToolkit(MOBILE_CONNECTION_TOOL_ID) }}><ThemeObjectSettingsIcon size={14} /></button></footer>
+    <footer className="performance-actions phone-connection__footer"><button type="button" className="phone-connection__settings" data-phone-settings onClick={() => { close(); navigation?.open('mobile') }}><ThemeObjectPhoneIcon size={14} /> Phone settings</button><button type="button" aria-label="Phone connection settings" title="Phone connection settings" onClick={() => { close(); navigation?.open('toolkit-mobile') }}><ThemeObjectSettingsIcon size={14} /></button></footer>
   </>
 }

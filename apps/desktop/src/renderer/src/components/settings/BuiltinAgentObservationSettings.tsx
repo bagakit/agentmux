@@ -70,10 +70,9 @@ function ScopePicker({ scope, onChange }: { scope: AgentObservationScope; onChan
   </fieldset>
 }
 
-export function BuiltinAgentObservationSettings({ preferences, active, onSave, titleInHeader }: {
+export function BuiltinAgentObservationSettings({ preferences, active, onSave }: {
   preferences: AgentObservationPreferences
   active: boolean
-  titleInHeader?: boolean
   onSave(value: AgentObservationPreferences, expected: AgentObservationPreferences): Promise<void>
 }) {
   const id = useId()
@@ -89,7 +88,7 @@ export function BuiltinAgentObservationSettings({ preferences, active, onSave, t
     <section className="toolkit-settings__tool" aria-label="Agent observation">
       <div className="toolkit-settings__identity">
         <span className="toolkit-settings__icon"><AgentIcon size={24} strokeWidth={1.5} /></span>
-        <div><span className="toolkit-settings__eyebrow">Built-in toolkit</span>{titleInHeader ? null : <h3>Agent observation</h3>}
+        <div><span className="toolkit-settings__eyebrow">Built-in toolkit</span>
           <p>Track output speed in tokens per second. Open the chart to check source coverage.</p></div>
       </div>
       <div className="toolkit-settings__preview" aria-label="Agent observation status bar preview">
