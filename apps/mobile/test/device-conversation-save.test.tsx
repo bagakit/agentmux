@@ -490,25 +490,34 @@ it('checks the device identity under the shared lock even when the old page has 
   expect(readDeviceWorkface().conversation).toEqual(replacement.conversation)
 })
 
-it('repairs a failed publication of an already committed input without creating another generation', async () => {
+it.each(['input', 'retried input', 'text'])('repairs failed publication of committed %s without creating another generation', async mode => {
   const local = createLocalDrafts(), write = localStorage.setItem.bind(localStorage)
   const retained = retainedPages().length
-  local.attempts.set(draftKey, attempt)
+  if (mode === 'text') local.drafts.set(draftKey, body)
+  else local.attempts.set(draftKey, attempt)
+  if (mode === 'retried input') {
+    vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('quota') })
+    expect(await local.save('durable')).toBe(false)
+    expect(local.saveIssue).not.toBeNull()
+  }
   let fail = true
   const writes = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
     if (fail && key === DEVICE_WORKFACE_KEY) { fail = false; throw new Error('publication failed') }
     write(key, value)
   })
-  expect(await local.save('durable')).toBe(false)
+  if (mode === 'text') await local.saveText(draftKey, undefined)
+  else expect(await local.save('durable')).toBe(false)
   expect(local.hasUnconfirmedSave).toBe(true)
   expect(local.saveIssue).not.toBeNull()
   const head = writes.mock.calls.find(([key]) => key === DEVICE_WORKFACE_KEY)![1]
   writes.mockClear()
-  expect(await local.save('durable')).toBe(true)
+  expect(await (mode === 'text' ? local.saveText(draftKey, body) : local.save('durable'))).toBe(true)
   expect(writes).toHaveBeenCalledExactlyOnceWith(DEVICE_WORKFACE_KEY, head)
-  expect(retainedPages()).toHaveLength(retained)
+  if (mode !== 'text') expect(retainedPages()).toHaveLength(retained)
   expect(local.saveIssue).toBeNull()
   expect(local.hasUnconfirmedSave).toBe(false)
   expect(local.notice).toBeNull()
-  expect(readDeviceWorkface().conversation.attempts[0]![1]).toMatchObject({ operationId: attempt.operationId, draft: body })
+  expect((await getDeviceWorkface().preparePageReload())()).toBe(true)
+  if (mode === 'text') expect(readDeviceWorkface().conversation.drafts).toEqual([[draftKey, body]])
+  else expect(readDeviceWorkface().conversation.attempts[0]![1]).toMatchObject({ operationId: attempt.operationId, draft: body })
 })
