@@ -196,6 +196,17 @@ it('the original card consumer defers hidden source reads and pauses summary dem
   expect(dom.container.querySelector('[data-session-id="external"]')).toBe(body)
 })
 
+it('keeps the position of tied projects when pinned first is turned on and off', async () => {
+  await scene()
+  await focusScanAction(dom.container, 'Recent deliveries')
+  const before = rows().map(row => row.dataset.projectId)
+  expect(before).toHaveLength(3)
+  await click('Pinned first')
+  expect(rows().map(row => row.dataset.projectId)).toEqual(['one', 'two', 'three'])
+  await click('Pinned first')
+  expect(rows().map(row => row.dataset.projectId)).toEqual(before)
+})
+
 it('places newcomers against ordinary projects independently of the pinned clock', async () => {
   const { before } = await scene()
   const now = Date.now()
