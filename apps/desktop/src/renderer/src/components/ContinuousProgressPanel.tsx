@@ -1,3 +1,4 @@
+import { isAutomationTime } from '@agentmux/automation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ContinuousProgressDecision } from '@agentmux/core/continuous-progress'
 
@@ -30,6 +31,12 @@ export type ContinuousProgressPanelLoop = {
   lastDecision?: string
 }
 
+function progressTime(at: number, format: 'clock' | 'date') {
+  if (!isAutomationTime(at)) return 'Time unavailable'
+  const instant = new Date(at)
+  return <time dateTime={instant.toISOString()}>{format === 'clock' ? instant.toLocaleTimeString() : instant.toLocaleString()}</time>
+}
+
 export function ContinuousProgressPanel({ loop, onPause, onResume, onStop, onCheck, notice, disabled = false, unconfirmed = false }: {
   loop: ContinuousProgressPanelLoop
   onPause?: () => void
@@ -44,8 +51,8 @@ export function ContinuousProgressPanel({ loop, onPause, onResume, onStop, onChe
     <dl className="continuous-progress-panel__summary">
       <dt>{unconfirmed ? 'Last known loop status' : 'Loop'}</dt><dd>{loop.loopState}</dd>
       <dt>Agent execution</dt><dd>{loop.executionState}</dd>
-      {!unconfirmed && loop.loopState === 'active' && loop.nextCheckAt !== undefined ? <><dt>Next check</dt><dd><time dateTime={new Date(loop.nextCheckAt).toISOString()}>{new Date(loop.nextCheckAt).toLocaleTimeString()}</time></dd></> : null}
-      {loop.lastTickAt !== undefined ? <><dt>Last check</dt><dd><time dateTime={new Date(loop.lastTickAt).toISOString()}>{new Date(loop.lastTickAt).toLocaleString()}</time></dd></> : null}
+      {!unconfirmed && loop.loopState === 'active' && loop.nextCheckAt !== undefined ? <><dt>Next check</dt><dd>{progressTime(loop.nextCheckAt, 'clock')}</dd></> : null}
+      {loop.lastTickAt !== undefined ? <><dt>Last check</dt><dd>{progressTime(loop.lastTickAt, 'date')}</dd></> : null}
     </dl>
     {loop.loopState !== 'stopped' ? <>
       <div className="continuous-progress-panel__actions">
