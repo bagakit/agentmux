@@ -94,6 +94,8 @@
 /* The Toolkit's width budget subtracts ancestor padding before fitting tools. */
 .window-status-bar__toolkits:has(button) { padding-inline-start: var(--sp-4); }
 .window-status-bar__right { margin-left: auto; flex: 0 1 auto; justify-content: flex-end; gap: var(--sp-2); }
+.window-status-bar .global-system-notices { flex: none; }
+.window-status-bar .global-system-notices__connection { max-width: clamp(16px, 100vw - 600px, 360px); }
 .window-status-bar__utility-button { flex: none; width: 22px; height: 22px; color: var(--text-3); }
 .window-status-bar .agent-status-bar__segment--action, .window-status-bar .global-system-notices__trigger { display: inline-flex; align-items: center; gap: var(--sp-1); height: 22px; padding: 0 var(--sp-1); border: 0; color: var(--text-3); background: transparent; font-size: var(--fs-micro); cursor: pointer; }
 .window-status-bar button:focus-visible { outline-offset: -2px; }
@@ -177,20 +179,29 @@
 @media (max-width: 560px) {
   .window-status-bar { padding: 0 var(--sp-2); gap: var(--sp-1); }
   .window-status-bar__right { gap: 0; }
+  .window-status-bar .global-system-notices__connection-label { display: none; }
+  .window-status-bar .global-system-notices__trigger,
+  .window-status-bar .global-system-notices__connection { position: relative; width: var(--compact-action-width, 22px); padding: 0; justify-content: center; }
+  .window-status-bar .global-system-notices__badge { position: absolute; top: 1px; right: 0; min-width: 0; width: 5px; height: 5px; padding: 0; overflow: hidden; font-size: 0; border-radius: 50%; background: var(--blue); }
+  .window-status-bar .performance-trigger:has(> span) { min-width: var(--compact-action-width, 22px); padding: 0; gap: var(--sp-1); }
   .window-status-bar__utilities { padding-left: 0; gap: 0; }
   .window-status-bar__toolkits:has(button) { padding-inline-start: var(--sp-2); }
   .window-status-bar__surface-switch { padding-left: 40px; }
   .surface-navigation__surfaces { gap: 0; }
   .surface-navigation__slot:not(.surface-navigation__slot--launcher) { width: 22px; height: 22px; flex-basis: 22px; }
   .window-status-bar .surface-navigation__focus { width: auto; flex-basis: auto; gap: 3px; padding: 0 var(--sp-2); }
-  .surface-navigation__slot--launcher { left: var(--sp-2); }
-}
-@media (max-width: 380px) {
-  .window-status-bar { --compact-action-width: clamp(19px, 6vw, 22px); padding-inline: var(--sp-1); }
   .window-status-bar .surface-navigation, .window-status-bar .surface-navigation__utilities,
   .window-status-bar .surface-navigation__settings, .window-status-bar .toolkit-statusbar { gap: 0; }
   .surface-navigation__utilities::before, .surface-navigation__settings::before { margin-right: 0; }
-  .window-status-bar .surface-navigation__slot:not(.surface-navigation__slot--launcher),
+  .window-status-bar .surface-navigation__focus:has([data-focus-count]) { width: auto; flex-basis: auto; padding: 0; gap: 1px; }
+  .window-status-bar .focus-navigation__count { gap: 1px; }
+  .window-status-bar .toolkit-statusbar__divider { width: 1px; }
+  .surface-navigation__slot--launcher { left: var(--sp-2); }
+}
+@media (max-width: 460px) {
+  .window-status-bar { --compact-action-width: clamp(16px, 6.25vw - 4px, 22px); padding-inline: var(--sp-1); }
+  .window-status-bar:has([data-focus-count]) { --compact-action-width: clamp(14px, 6.25vw - 6px, 22px); }
+  .window-status-bar .surface-navigation__slot:not(.surface-navigation__slot--launcher, :has([data-focus-count])),
   .window-status-bar .window-status-bar__utility-button,
   .window-status-bar__toolkits .toolkit-statusbar .performance-trigger:not(:has(> span)) {
     width: var(--compact-action-width);
@@ -198,7 +209,6 @@
   }
   .window-status-bar .surface-navigation__focus { padding-inline: 0; }
   .window-status-bar__toolkits:has(button) { padding-inline-start: var(--sp-1); }
-  .window-status-bar .toolkit-statusbar__divider { width: 1px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .surface-navigation__icon,

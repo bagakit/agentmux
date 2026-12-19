@@ -137,7 +137,12 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
     return () => observer.disconnect()
   }, [enabled, performance.enabled, performance.statusBar, performanceMetrics, mobileConnection.enabled, mobileConnection.statusBar, mobileConnection.showActiveDevices, agentObservation])
   return <div ref={host} className="toolkit-statusbar">
-    <div className="toolkit-statusbar__builtins" role="group" aria-label="Built-in tools">
+    <div className="toolkit-statusbar__builtins" role="group" aria-label="Built-in tools"
+      onFocus={({ currentTarget, target }) => {
+        if (target.parentElement === currentTarget && currentTarget.scrollWidth > currentTarget.clientWidth) {
+          target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+      }}>
       <AutomationEntry />
       {agentObservation ? <AgentObservationToolkit {...selection} preferences={observation} showMetrics={visibleMetrics.includes(AGENT_OBSERVATION_TOOL_ID)} /> : null}
       <MobileConnectionToolkit {...selection} showMetrics={showDeviceMetrics && visibleMetrics.includes(MOBILE_CONNECTION_TOOL_ID)} />

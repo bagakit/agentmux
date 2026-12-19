@@ -1,5 +1,7 @@
 .toolkit-statusbar { position: relative; display: flex; flex-direction: row-reverse; align-items: center; gap: 2px; min-width: 0; overflow: clip; }
 .toolkit-statusbar__builtins, .toolkit-statusbar__custom { display: flex; align-items: center; gap: inherit; min-width: 0; }
+/* Keep all actions keyboard reachable even when counts occupy more than the remaining bar. */
+.toolkit-statusbar__builtins { overflow-x: auto; scrollbar-width: none; }
 .toolkit-statusbar__custom { flex-direction: row-reverse; flex: none; }
 .toolkit-statusbar__divider { flex: none; width: var(--sp-4); height: 11px; background: linear-gradient(var(--line),var(--line)) center / 1px 100% no-repeat; }
 .toolkit-statusbar__measure { gap: inherit; position: absolute; top: 0; left: 0; display: flex; visibility: hidden; pointer-events: none; width: max-content; }
