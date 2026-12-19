@@ -575,6 +575,65 @@ it('uses keyboard search to explicitly locate an Agent and discloses sources wit
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original graph draft')
 })
 
+it.each(['keyboard', 'pointer', 'sole match'] as const)('does not locate a replacement or search history after the Map highlight disappears (%s)', async mode => {
+  const history = vi.spyOn(api.search, 'query').mockResolvedValue({
+    mode: 'history', query: 'needle', scope: {}, hits: [], nextCursor: null, budgetBytes: 1024,
+    coverage: { complete: true, examined: 0, totalSources: 0, completedSources: 0, remainingSources: 0, unavailableCount: 0, unavailable: [] }
+  })
+  const names = { [session.id]: 'Graph task', [peer.id]: 'Needle peer', [isolated.id]: mode === 'sole match' ? 'Spare' : 'Needle spare' }
+  useAppStore.setState({ agentNames: names })
+  await dom.render(createElement(Fixture))
+  await click('Locate Agent in map')
+  await settleCollaborationCanvas(() => expect(reading().querySelector('h3')?.textContent).toBe(names[session.id]))
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+  const active = () => document.getElementById(input.getAttribute('aria-activedescendant') ?? '')
+  const press = (key: string, options?: KeyboardEventInit) => act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }))
+  })
+  const query = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const option = () => document.querySelector('[aria-label="Matching Agents"] [role="option"]')
+  await act(async () => input.focus())
+  await query('needle')
+  if (mode === 'keyboard') await press('ArrowDown')
+  if (mode === 'pointer') await act(async () => option()!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })))
+  expect(active()?.textContent).toContain('Needle')
+  const renamed = { [session.id]: mode === 'pointer' ? 'Graph task' : 'Needle graph', [peer.id]: 'Peer', [isolated.id]: 'Spare' }
+  await act(async () => useAppStore.setState({ agentNames: renamed }))
+  if (mode === 'pointer') expect(option()).toBeNull()
+  else expect(option()?.textContent).toContain('Needle graph')
+  expect(input.hasAttribute('aria-activedescendant')).toBe(false)
+  await press('Enter')
+  expect(history).not.toHaveBeenCalled()
+  expect(input.getAttribute('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(input)
+  await act(async () => useAppStore.setState({ agentNames: names }))
+  await press('Enter')
+  expect(history).not.toHaveBeenCalled()
+  expect(input.getAttribute('aria-expanded')).toBe('true')
+  expect(reading().querySelector('h3')?.textContent).toBe(names[session.id])
+  expect(open).not.toHaveBeenCalled()
+  if (mode === 'keyboard') {
+    await press('ArrowDown')
+    const chosen = active()!.querySelector('span')!.textContent
+    await press('Enter')
+    await settleCollaborationCanvas(() => expect(reading().querySelector('h3')?.textContent).toBe(chosen))
+    expect(history).not.toHaveBeenCalled()
+  } else if (mode === 'sole match') {
+    await press('Enter', { metaKey: true })
+    expect(history).toHaveBeenCalledTimes(1)
+    expect(history.mock.calls[0]![0]).toMatchObject({ mode: 'history', query: 'needle' })
+  } else {
+    await query('graph-')
+    expect(active()).toBeNull()
+    await press('Enter')
+    expect(history).toHaveBeenCalledTimes(1)
+    expect(history.mock.calls[0]![0]).toMatchObject({ mode: 'history', query: 'graph-' })
+  }
+})
+
 it('keeps a bounded candidate window and reaches the last Map match without opening a reader', async () => {
   const levels = focusMapPreset(2).map(level => ({ ...level, form: 'point' as const, information: 'identity' as const }))
   const agents = Array.from({ length: 80 }, (_, index) => activeSession('candidate-' + index))
