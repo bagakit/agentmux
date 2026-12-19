@@ -56,7 +56,8 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     })
   }, [reference?.hostId, sid, originalReading])
   const [recall, setRecall] = useState<{
-    scope: string; editor: ComposerInsertionHandle | null; before: string | null; apply(entries: readonly string[]): void
+    scope: string; editor: ComposerInsertionHandle | null; before: string | null; cursors: Set<string>
+    apply(entries: readonly string[], olderBefore?: string): void
     release(): void
   }>()
   const recalling = recall?.scope === scope && !readOnly
@@ -132,22 +133,37 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   }, [cancelRecall])
   useEffect(() => () => watching.current?.(), [])
   useEffect(() => {
-    const opening = enabled && !wasEnabled.current
-    wasEnabled.current = enabled
+    const reading = enabled && (recalling || !history.query)
+    const opening = reading && !wasEnabled.current
+    wasEnabled.current = reading
     if (!recall || watching.current !== recall.release) return
     const current = visible && recalling && recall.editor === insertion.current
-    if (current && (opening || recallHistory.loading || native.loading)) return
-    cancelRecall()
-    if (current) {
-      const end = recall.before === null ? records.length : records.findIndex(record => record.id === recall.before)
-      if (end > 0 || end === 0 && recallHistory.complete) recall.apply(entries.slice(0, end))
+    if (!current) return cancelRecall()
+    const continuing = recallHistory.pages.some(page => page.cursor)
+    if (opening && !continuing || recallHistory.loading || native.loading) return
+    const end = recall.before === null ? records.length : records.findIndex(record => record.id === recall.before)
+    if (end <= 0 && continuing) {
+      let requested = false
+      for (const page of recallHistory.pages) {
+        if (!page.cursor) continue
+        const cursor = JSON.stringify([page.source, page.cursor])
+        if (recall.cursors.has(cursor)) continue
+        recall.cursors.add(cursor)
+        recallHistory.loadMore(page.source)
+        requested = true
+      }
+      if (requested) return
     }
-  }, [enabled, recall, visible, recalling, insertion, recallHistory.loading, native.loading, recallHistory.complete, entries, records, cancelRecall])
-  function requestRecall(before: string | null, observeDraft: (cancel: () => void) => () => void, apply: (entries: readonly string[]) => void) {
+    cancelRecall()
+    if (end > 0 || end === 0 && recallHistory.complete)
+      recall.apply(entries.slice(0, end), recallHistory.complete ? undefined : records[0]?.id)
+  }, [enabled, history.query, recall, visible, recalling, insertion, recallHistory, native.loading, entries, records, cancelRecall])
+  function requestRecall(before: string | null, observeDraft: (cancel: () => void) => () => void,
+    apply: (entries: readonly string[], olderBefore?: string) => void) {
     if (watching.current) return
     const release = observeDraft(cancelRecall)
     watching.current = release
-    setRecall({ scope, editor: insertion.current, before, apply, release })
+    setRecall({ scope, editor: insertion.current, before, cursors: new Set(), apply, release })
   }
   const resourceReader = useCallback(async (request: AgentSessionHistoryResourceRequest) => {
     if (originalReading) return originalReading.resource(request)

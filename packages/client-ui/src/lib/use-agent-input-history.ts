@@ -19,10 +19,10 @@ const emptyPages: readonly SourcePage[] = sources.map(empty)
 export function useAgentInputHistory(options: HistoryOptions & { recalling?: boolean }) {
   const history = useHistoryWindow(options)
   const requested = options.recalling === true && history.query !== ''
-  const unfiltered = useHistoryWindow({ ...options, enabled: requested,
-    readings: requested ? options.readings : noReadings, recalling: false, transient: true })
-  const { messages, loading, complete, sourceHostId } = history.query ? unfiltered : history
-  return { ...history, unfiltered: { messages, loading, complete, sourceHostId } }
+  const unfiltered = useHistoryWindow({ ...options, enabled: false,
+    readings: requested ? options.readings : noReadings, recalling: requested, transient: true })
+  const { messages, loading, complete, sourceHostId, pages, loadMore } = history.query ? unfiltered : history
+  return { ...history, unfiltered: { messages, loading, complete, sourceHostId, pages, loadMore } }
 }
 
 /** One visible reader's temporary query window. No transcript, delivery or draft state is owned here. */
@@ -35,7 +35,8 @@ function useHistoryWindow({ scope, enabled: visible, read, readings, recalling =
   const enabled = visible || recalling && (!valid || !state.query)
   const stateRef = useRef(state); stateRef.current = state
   const cuts = useMemo(() => readings.flatMap(frame => frame.captured ? [readingCut(frame.captured)] : []), [readings])
-  const current = useRef({ scope, enabled, read, generation: 0, cuts })
+  const current = useRef({ scope, enabled, read, generation: 0, cuts, visible })
+  current.current.visible = visible
   current.current.cuts = cuts
   const controllers = useRef(new Map<InputHistorySource, AbortController>())
   current.current.scope = scope; current.current.enabled = enabled; current.current.read = read
@@ -91,12 +92,13 @@ function useHistoryWindow({ scope, enabled: visible, read, readings, recalling =
     current.current.generation++
     const previous = stateRef.current
     const same = previous.scope === scope && previous.read === read
+    const canContinue = same && previous.pages.some(page => page.cursor)
     if (!same) setDraftQuery('')
     if (enabled) {
       const query = same ? previous.query : ''
       if (!same) setState({ scope, read, query, pages: emptyPages })
-      for (const source of sources) void load(source, query, undefined, same)
-    } else if (!same || transient && previous.pages !== emptyPages)
+      if (current.current.visible || !canContinue) for (const source of sources) void load(source, query, undefined, same)
+    } else if (!same || transient && !canContinue && previous.pages !== emptyPages)
       setState({ scope, read, query: '', pages: emptyPages })
     else if (previous.pages.some(page => page.loading))
       setState(value => ({ ...value, pages: value.pages.map(page => ({ ...page, loading: false })) }))
