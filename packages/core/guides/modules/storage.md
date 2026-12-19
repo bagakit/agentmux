@@ -30,6 +30,20 @@ requires a new preview. If the original result is unconfirmed, inspect current
 retention and list the original backups before making another change. The
 estimated bytes describe backup files. The volume's free space can differ.
 
+For a one-time cleanup of older points where the Session database capture failed
+and native binding digests are absent, add `--compact-unbound-generations ID,ID`
+to both preview and apply. Choose one or more distinct generation IDs from
+`amux storage backup list`. Keep the current count with `--keep N` to leave the
+ordinary window unchanged. The RPC field is `compactUnboundGenerations`, an
+array of those exact IDs. Omit it to keep the usual safeguards.
+
+**This can permanently remove older native history.** A selected Session's
+file group can be replaced only when one later capture covers every file with
+the same Session ID, file ID and target path. Other groups stay together.
+Matching paths cannot prove the original binding. Review the proposed
+removals, then repeat the same selection and count with the returned
+`--confirm-plan SHA256`. The selection applies only to that plan.
+
 Each source retains its own revision and capture time. A generation is not an
 atomic checkpoint across owners. Inspect gaps before relying on its coverage.
 Capture and inspection do not restore files, start or stop Runs, grant input
