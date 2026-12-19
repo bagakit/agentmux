@@ -42,25 +42,24 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
   }, [target, disabled])
   const [images, setImages] = useState<{ target: typeof target; pending: number } | null>(null)
   const isCurrent = () => latest.current === target && !target.disabled && feedback.isCurrent()
-  function beginImageInsertion(onlyImages?: readonly ComposerImagePreparation[]) {
+  function beginImageInsertion() {
     const editor = insertion.current
     const pending = editor?.pendingReplacement?.()
-    // Cancelling every image releases this gesture even if the overlapping upload is stalled.
-    const replacement = pending && onlyImages ? Promise.race([
-      pending,
-      Promise.all(onlyImages.map(({ cancel }) => new Promise<void>(resolve => {
-        cancel.signal.addEventListener('abort', () => resolve(), { once: true })
-      })))
-    ]) : pending
     const prior = target.imageInsertions
     let release!: () => void
     target.imageInsertions = new Promise<void>(resolve => { release = resolve })
     setImages(current => ({ target, pending: current?.target === target ? current.pending + 1 : 1 }))
     return {
       settled: target.imageInsertions,
-      async ready() {
+      async ready(onlyImages?: readonly ComposerImagePreparation[]) {
         await prior
-        if (replacement) await replacement
+        // Only surviving references need an insertion position in the other view's replacement.
+        if (pending && onlyImages) {
+          await Promise.race([pending, Promise.all(onlyImages.map(({ cancel }) => new Promise<void>(resolve => {
+            if (cancel.signal.aborted) resolve()
+            else cancel.signal.addEventListener('abort', () => resolve(), { once: true })
+          })))])
+        } else if (pending) await pending
         if (onlyImages?.every(image => image.cancel.signal.aborted)) return
         const composition = editor?.compositionEnd?.()
         if (composition) await composition
@@ -168,7 +167,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
       })
       return image
     })
-    const preparation = images.length ? beginImageInsertion(images.length === files.length ? images : undefined) : undefined
+    const preparation = images.length ? beginImageInsertion() : undefined
     try {
       await insertResolved(async () => {
         // A pair of readers can make independent progress without allocating the entire batch at once.
@@ -182,7 +181,11 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
           try { return fileReference(reference) }
           catch (error) { recordFailure(reference, error); return null }
         }))
-        if (preparation) await preparation.ready()
+        if (!results.some(Boolean)) return ''
+        if (preparation) {
+          const remaining = references.filter((_, index) => results[index])
+          await preparation.ready(remaining.every(item => 'cancel' in item) ? remaining : undefined)
+        }
         return results.filter((value, index) => {
           const reference = references[index]!
           return value && (!('cancel' in reference) || !reference.cancel.signal.aborted)
