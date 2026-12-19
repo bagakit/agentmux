@@ -4,7 +4,6 @@ import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
 import type { ContextHistoryFormat, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../lib/api'
 import { sourceKey } from '../../lib/context-source'
-import { isTransientContextError } from '../../lib/context-observation'
 
 export type Conversation = UserContextResultMap['context.sources']['sources'][number]
 type History = UserContextResultMap['context.history']
@@ -45,6 +44,13 @@ type Page<T, Cursor> = CursorOptions & { items: T[]; next: Cursor | null }
 
 export function invalidRequest(error: unknown) {
   return !!error && typeof error === 'object' && 'code' in error && error.code === 'INVALID_CONTROL_REQUEST'
+}
+
+// A protocol error may be an incomplete reply. Only an explicit refusal
+// retires the last verified reading.
+export function rejectedRead(error: unknown) {
+  return invalidRequest(error) || !!error && typeof error === 'object' &&
+    'code' in error && error.code === 'CONTROL_PERMISSION_DENIED'
 }
 
 async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich: DirectoryFormat = legacy ? false : 'detailed'): Promise<Page<Conversation, ContextSource>> {
@@ -145,7 +151,7 @@ export function useInboxPages<T, Cursor>(
     void read().catch(cause => {
       if (!current) return
       fail({ message: presentError(cause) || 'Could not read this page.',
-        invalid: !opened && request.after === undefined && !isTransientContextError(cause) })
+        invalid: !opened && request.after === undefined && rejectedRead(cause) })
     }).finally(() => { if (current) wait(false) })
     return () => { current = false }
   }, [request, load, busy, suspended])

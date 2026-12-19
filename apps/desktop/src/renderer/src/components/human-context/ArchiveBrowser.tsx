@@ -4,11 +4,10 @@ import { SearchInput, TextInput } from '@agentmux/client-ui/input'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextRange, HumanSource } from '@agentmux/core'
-import { isTransientContextError } from '../../lib/context-observation'
 import { HumanMessage } from './HumanMessage'
 import { matchesMessage, senderLabels } from './MessageSearch'
 import { MatchTerm, mediaRevision, MessageContent, MessageMediaScope, messageLinks } from './MessageContent'
-import { readFullMessage, readHistory, timeLabel, type Message } from './inboxPages'
+import { readFullMessage, readHistory, rejectedRead, timeLabel, type Message } from './inboxPages'
 import { useReadingPosition } from './readingPosition'
 import './ArchiveBrowser.css'
 
@@ -159,7 +158,7 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
     void scan().catch(error => {
       if (!current) return
       const message = presentError(error) || 'Could not read saved messages.'
-      if (!isTransientContextError(error)) {
+      if (rejectedRead(error)) {
         publish(empty)
         reportCheck(undefined)
       } else if (checking) {
