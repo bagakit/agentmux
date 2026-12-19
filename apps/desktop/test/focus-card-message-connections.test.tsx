@@ -177,10 +177,15 @@ it.each(['cards', 'list'] as const)('links the same participant on %s and the ti
   })
   expect(geometry).not.toHaveBeenCalled()
   expect(watched.size).toBe(0)
-  await dom.click('.recent-focus__project-heading')
-  await vi.waitFor(() => expect(line('communication')).toBeNull())
-  await dom.click('.recent-focus__project-heading')
-  await vi.waitFor(() => expect(line('communication')).not.toBeNull())
+  // A project can disappear in a second commit with no change of range.
+  // Keep the next animation frame pending while the structure changes.
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+  try {
+    await dom.click('.recent-focus__project-heading')
+    await vi.waitFor(() => expect(line('communication')).toBeNull())
+    await dom.click('.recent-focus__project-heading')
+    await vi.waitFor(() => expect(line('communication')).not.toBeNull())
+  } finally { frame.mockRestore() }
   expect(read.mock.calls).toEqual([[{ hostId: 'local', agentSessionId: original.id }, { latest: true, limit: 50 }]])
 })
 
@@ -254,6 +259,37 @@ it('dates two work clips from a single original message and the direct, run-qual
   await vi.waitFor(() => expect(relationLine('communication')?.getAttribute('marker-start')).toContain('communication'))
   expect(relationLine('communication')!.dataset.timelineCount).toBe('2')
   expect(relationLine('derivation')!.dataset.timelineAt).toBe(String(createdAt))
+})
+
+it('moves both ends with the ruler in the same frame as each zoom without rereading the journal', async () => {
+  const { reads } = timelineGeometry()
+  const at = Date.now(), sent = at - 20 * 60_000, delivered = sent + 5 * 60_000
+  const working = (session: typeof original) => {
+    const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: at, stateEnteredAt: at - 90 * 60_000 }
+    return { ...session, status, semanticStatus: status }
+  }
+  useAppStore.setState({ focusTaskLayout: 'list', focusTimelineWindow: { hours: 4, anchor: at },
+    sessions: [working(original), working(peer), other] })
+  const read = vi.spyOn(api.sessions, 'messageEvents').mockResolvedValue(readPage([
+    { ...event(1, outgoing), at: sent },
+    { ...event(2, outgoing, 'delivery'), state: 'delivered', at: delivered }
+  ], 2))
+  await renderFocus()
+  await vi.waitFor(() => expect(relationLine('communication')?.dataset.timelineToAt).toBe(String(delivered)))
+  const axis = dom.container.querySelector<HTMLElement>('.recent-focus')!
+  for (const [direction, hours] of [['in', 2], ['in', 1], ['out', 2], ['out', 4]] as const) {
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    reads.clear()
+    act(() => axis.querySelector<HTMLButtonElement>(`[aria-label="Zoom ${direction} Focus timeline"]`)!.click())
+    const start = Number(axis.dataset.windowStart), end = Number(axis.dataset.windowEnd)
+    expect(end - start).toBe(hours * 3_600_000)
+    const points = routePoints(relationLine('communication')!)
+    const x = (instant: number) => 148 + 500 * (instant - start) / (end - start)
+    expect(points[0]!.x).toBeCloseTo(x(sent))
+    expect(points.at(-1)!.x).toBeCloseTo(x(delivered))
+    expect([...reads.entries()]).toEqual([[original.id, 2], [peer.id, 2]])
+  }
+  expect(read).toHaveBeenCalledTimes(1)
 })
 
 it('uses half-open work intervals and the current endpoint, reverting to the rail on uncertainty', async () => {
@@ -630,6 +666,47 @@ it('resolves close messages on zoom and previews only the focused event of a rep
   await show(0, 100)
   expect(links()).toHaveLength(1)
   expect(relationLine('communication')!.parentElement!.getAttribute('aria-label')).toContain('2 observed messages')
+})
+
+it('refreshes receipt provenance and bundle members when the route and counts stay fixed', async () => {
+  timelineGeometry()
+  const messages = [50, 51, 51.5].map(at => ({ at, key: String(at), messageId: String(at), from: 'a',
+    senderSessionId: original.id, recipientSessionId: peer.id, arrival: { at, kind: 'delivered' as const } }))
+  const edge = { kind: 'communication' as const, sender: 'A', recipient: 'B', sent: 3, received: 0,
+    from: 'a', to: 'b', coverage: 'original messages', messages }
+  const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
+  const range = { start: 0, end: 100 }
+  const inspect = async (confirmed: boolean, missing: number) => {
+    const inputs = messages.flatMap(({ messageId, senderSessionId, recipientSessionId, at }) =>
+      at === missing || confirmed && at === 50 ? [{ messageId, senderSessionId, recipientSessionId,
+        recipientRunId: 'b', at: at === missing ? 96 : at }] : [])
+    await dom.render(<FocusRelations.Provider value={scope}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={range} formatEventTime={String} />
+          {timelineEndpoint('a', original.id)}
+          <div className="recent-focus__track" data-focus-timeline-key="b" data-focus-timeline-id={peer.id} data-direct-inputs={JSON.stringify(inputs)}>
+            <button className="recent-focus__working" data-working-entered-at={10} data-working-through={95} data-run-id="b" data-work-end="state-change" />
+          </div>
+        </div>
+      </div>
+    </FocusRelations.Provider>)
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+    const line = relationLine('communication')!
+    expect(line.dataset.timelineCount).toBe('2')
+    Object.defineProperties(line, {
+      getTotalLength: { configurable: true, value: () => 30 },
+      getPointAtLength: { configurable: true, value: (offset: number) => new DOMPoint(398, 49 + offset) }
+    })
+    await act(async () => { line.parentElement!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    const detail = document.querySelector('[role="tooltip"]')?.textContent
+    await act(async () => { line.parentElement!.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    return detail
+  }
+  expect(await inspect(false, 51.5)).toContain('A · 50 → Delivered 50')
+  expect(await inspect(true, 51.5)).toContain('A · 50 → Input 50')
+  expect(await inspect(true, 51)).toContain('A · 51.5 → Delivered 51.5')
 })
 
 it('keeps the original Runs distinct from receipt and queued facts in a repeated pair', async () => {

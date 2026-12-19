@@ -5,7 +5,8 @@ import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { FocusTimelineOrderSubject, FocusTimelineTrack } from '../src/renderer/src/lib/focus-history-timeline'
 import { groupFocusTimeline, replaceFocusTimelineContext, type FocusInputTrack } from '../src/renderer/src/lib/focus-history-timeline'
-import { focusTimeSegments, focusTimeWindow, HOUR_MS } from '../src/renderer/src/lib/focus-time-window'
+import { projectActivity } from '../src/renderer/src/lib/focus-project-activity'
+import { createFocusVisitWindow, projectFocusVisit, focusTimeSegments, focusTimeWindow, HOUR_MS } from '../src/renderer/src/lib/focus-time-window'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
@@ -305,7 +306,7 @@ it.each([4, 40])('keeps %i retained root cards quiet while the creator updates a
   observeFocusCardCommits(key => placements.push(JSON.parse(key)[1]))
   // Visit the list, then leave only the creator and its child in view.
   const slots = new Set<Element>()
-  let notify: IntersectionObserverCallback
+  let notify!: IntersectionObserverCallback
   vi.stubGlobal('IntersectionObserver', class extends IntersectionObserver {
     constructor(private readonly callback: IntersectionObserverCallback, options?: IntersectionObserverInit) { super(callback, options) }
     override observe(element: Element) {
@@ -415,3 +416,99 @@ it.each([4, 40])('keeps unrelated timeline and name publications out of %i mount
   expect(useAppStore.getState().agentFocus).toBe(original.agentFocus)
 })
 
+
+it('projects only visible surfaces during zoom and reconnects the actual scrollport after expanding', async () => {
+  const roots: Array<Element | Document | null> = []
+  const nodes = new Set<Element>()
+  let notify!: IntersectionObserverCallback
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback, init: IntersectionObserverInit) {
+      roots.push(init.root ?? null)
+      notify = callback
+    }
+    observe(node: Element) { nodes.add(node) }
+    unobserve(node: Element) { nodes.delete(node) }
+    disconnect() { nodes.clear() }
+  })
+  const now = Date.now()
+  const sessions = Array.from({ length: 24 }, (_, i) => composerSession('zoom-' + i))
+  const timelines = Object.fromEntries(sessions.map(({ id, control }, i) => {
+    const observation = (key: string, minutes: number, state: 'working' | 'done', previousObservationId?: string) => {
+      const at = now - minutes * 60_000 - i * 100
+      return { id: key, agentSessionId: id, kind: 'lifecycle' as const, source: 'acp' as const,
+        status: 'complete' as const, title: key, createdAt: at, updatedAt: at,
+        activityState: { run: control.run, state, stateEnteredAt: at, ...(previousObservationId && { previousObservationId }) } }
+    }
+    return [id, { agentSessionId: id, revision: 1,
+      items: [observation('a', 55, 'working'), observation('b', 41, 'done', 'a')] }]
+  }))
+  useAppStore.setState({ ...initial, sessions, loading: false, config: composerConfig, timelines }, true)
+  const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
+  const first = contexts[0]!
+  const entries = [{ sessionId: first.id, focusedAt: now - 120_000, identity: {
+    name: first.name, hostId: first.hostId, kind: first.kind, providerId: first.providerId, workspacePath: first.workspacePath
+  } }]
+  await act(async () => root.render(<RecentFocusTimeline entries={entries} contexts={contexts} currentSessionId={null} onSelect={selected} />))
+  const port = () => host.querySelector('.recent-focus__viewport')!
+  const mark = (visible: number) => act(async () => notify([...nodes].map((target, i) =>
+    ({ target, isIntersecting: i < visible }) as IntersectionObserverEntry), {} as IntersectionObserver))
+  expect(roots.at(-1)).toBe(port())
+  expect(nodes.size).toBe(24)
+  await mark(3)
+  const clips = () => [...host.querySelectorAll<HTMLButtonElement>('.recent-focus__working--history')]
+  const before = clips()
+  expect(before).toHaveLength(24)
+  const parked = before.at(-1)!
+  expect(parked.style.width).toBe('')
+  const path = () => [...host.querySelectorAll('[data-band="working"]')].map(el => el.getAttribute('d')).join('')
+  const initialPath = path()
+  expect(initialPath).toBeTruthy()
+  await updates(i => host.querySelector<HTMLButtonElement>(`[aria-label="Zoom ${i % 2 ? 'in' : 'out'} Focus timeline"]`)!.click(),
+    6, i => expect(path() === initialPath).toBe(i % 2 === 1))
+  expect(renders.groupFocusTimeline ?? 0).toBe(0)
+  expect(renders.TrackSurface).toBe(3 * 6)
+  expect(clips().every((node, i) => node === before[i])).toBe(true)
+  await act(async () => parked.focus())
+  expect(document.activeElement).toBe(parked)
+  expect(parked.style.width).not.toBe('')
+  const old = port()
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Collapse focus history"]')!.click())
+  expect(old.isConnected).toBe(false)
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Show focus history"]')!.click())
+  expect(roots.at(-1)).toBe(port())
+  await mark(0)
+  expect(clips().every(b => !b.style.width)).toBe(true)
+  await mark(24)
+  expect(clips().every(b => b.style.width)).toBe(true)
+})
+
+it('keeps visit ties and the last point when window membership changes, without retaining old coordinates', () => {
+  const select = createFocusVisitWindow([10, 20, 20, 40].map((focusedAt, i) => ({ sessionId: String(i), focusedAt })))
+  const first = select({ start: 20, end: 30 })
+  expect([...first.keys()]).toEqual(['0', '1', '2'])
+  const visit = first.get('2')![0]!
+  expect(projectFocusVisit(visit, { start: 20, end: 30 })).toMatchObject({ left: 0, width: 100 })
+  expect(select({ start: 10, end: 30 })).toBe(first)
+  expect(projectFocusVisit(visit, { start: 10, end: 30 })).toMatchObject({ left: 50, width: 50 })
+  expect([...select({ start: 21, end: 40 }).keys()]).toEqual(['2', '3'])
+  expect(select({ start: 41, end: 50 }).size).toBe(0)
+  expect(select({ start: 40, end: 50 }).get('3')![0]!.end).toBeUndefined()
+})
+
+it('projects one overview stroke per union, preserving unknown ends, cuts and the observed clock', () => {
+  const span = (startAt: number, endAt: number | null) => ({ segment: { run: { runId: 'fixture' }, startAt, endAt,
+    startKnown: true, end: endAt === null ? 'unknown' as const : 'state-change' as const } })
+  const project = projectActivity([
+    { work: [span(10, 40), span(70, null)], currentStart: null, running: false },
+    { work: [span(20, 60), span(97, 99)], currentStart: 80, running: true }
+  ], 90)
+  expect(project.validAt(95)).toBe(true)
+  expect(project.validAt(97)).toBe(false)
+  expect(project.validAt(89)).toBe(false)
+  expect(project.draw({ start: 0, end: 100 }, 95).work).toBe('M10 10h50M70 10h0M80 10h15')
+  expect(project.draw({ start: 0, end: 100 }, 90)).toEqual({ work: 'M10 10h50M70 10h0M80 10h10', online: 'M90 4v.01' })
+  expect(project.draw({ start: 65, end: 75 }, 90)).toEqual({ work: 'M50 10h0', online: '' })
+  const closed = projectActivity([{ work: [span(40, 95)], running: false, currentStart: null }], 90)
+  expect(closed.draw({ start: 0, end: 100 }, 90).work).toBe('M40 10h55')
+  expect(project.draw({ start: 91, end: 100 }, 90)).toEqual({ work: '', online: '' })
+})

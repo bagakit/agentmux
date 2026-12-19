@@ -140,9 +140,9 @@ it('shows original focus identity and next-focus duration, with unknown open end
   expect(eventTooltip()!.textContent).toContain('30m00s')
   expect(eventTooltip()!.textContent).toContain('Observed project')
   expect(eventTooltip()!.textContent).toContain('not Run duration')
-  const zero = focusVisitFacts({sessionId:ID,focusedAt:0,end:60_000,left:0,width:1,identity},time)
+  const zero = focusVisitFacts({sessionId:ID,focusedAt:0,end:60_000,identity},time)
   expect(zero.duration).toBe('1m00s'); expect(zero.time).toContain('1970')
-  const open = focusVisitFacts({sessionId:ID,focusedAt:0,end:undefined,left:0,width:undefined,identity},time)
+  const open = focusVisitFacts({sessionId:ID,focusedAt:0,end:undefined,identity},time)
   expect(open.duration).toBeUndefined(); expect(open.time).toContain('Next focus not recorded')
 })
 

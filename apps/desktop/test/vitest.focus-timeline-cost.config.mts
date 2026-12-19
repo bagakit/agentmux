@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 
 const observed = new Map([
   ['GlobalFocusSurface.tsx', ['GlobalFocusSurface']],
-  ['RecentFocusTimeline.tsx', ['RecentFocusTimeline', 'FocusTimeTrack']],
+  ['RecentFocusTimeline.tsx', ['RecentFocusTimeline', 'FocusTimeTrack', 'TrackSurface']],
   ['FocusContextCardBody.tsx', ['FocusContextCardBody']],
   ['focus-context.ts', ['FocusProjectionSubject']],
   ['use-focus-card-order.ts', ['FocusCardRankAssignment']],
@@ -15,6 +15,8 @@ const observed = new Map([
   ['focus-history-timeline.ts', ['groupFocusTimeline', 'focusTimelineOrderCandidates']]
 ])
 const mutants = {
+  'repaint-parked': ['RecentFocusTimeline.tsx', 'if (!before.skipped ||', 'if (true || !before.skipped ||'],
+  'stale-scrollport': ['RecentFocusTimeline.tsx', 'if (!rows.size) {', 'if (false) {'],
   'regroup-current-detail': ['RecentFocusTimeline.tsx', 'previous?.grouping === grouping ?', 'false ?'],
   'retain-prior-heartbeat': ['RecentFocusTimeline.tsx', 'localIdentity ? createTrackAgentSelector(sessionId, observedAt) : () => undefined',
     'useMemo(() => localIdentity ? createTrackAgentSelector(sessionId, now) : () => undefined, [localIdentity, sessionId, now])'],

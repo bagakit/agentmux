@@ -731,6 +731,66 @@ describe('Goal plan graph', () => {
     expect(Array.from(milestones, item => item.dataset.goalTimeEvent)).toEqual(['Target date', 'Planned start'])
   })
 
+  it('projects Goal controls at the new zoom before another resize and restores the reading position without remeasuring', async () => {
+    let resize!: (width: number) => void
+    const NativeObserver = globalThis.ResizeObserver
+    class Observer extends NativeObserver {
+      constructor(private readonly report: ResizeObserverCallback) { super(report) }
+      override observe(target: Element, options?: ResizeObserverOptions) {
+        if (target.matches('.goal-execution-time__axis .goal-execution-time__ticks')) {
+          resize = width => this.report([{ target, contentRect: new DOMRect(0, 0, width, 46) } as ResizeObserverEntry], this)
+        } else super.observe(target, options)
+      }
+    }
+    vi.stubGlobal('ResizeObserver', Observer)
+    try {
+      seed(goal({ plan: plan(nodes), targetAt: 200_000,
+        delegations: [attempt('api', { preparedAt: 0, linkedAt: 11_000 })] }))
+      await dom.render(<GlobalBoardSurface />)
+      const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+      const view = timeline.querySelector<HTMLElement>('.goal-execution-time__scroll')!
+      const ruler = view.querySelector<HTMLElement>('.goal-execution-time__ticks')!
+      const gutter = view.querySelector<HTMLElement>('.goal-execution-time__axis-label')!
+      const track = view.querySelector<HTMLElement>('[data-goal-time-row="d-api"]')!
+      const controls = () => track.querySelectorAll('.goal-execution-time__point').length
+      const zoom = (name: string) => act(async () => timeline.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!.click())
+      // A 236px track has two fixed 16px insets. These events are 11.22px
+      // apart at Fit and 24.2px apart at 2×, just beyond the combined hit area.
+      ruler.style.marginInlineStart = ruler.style.marginInlineEnd = '16px'
+      const width = vi.fn(() => 390)
+      Object.defineProperties(view, { clientWidth: { get: width }, scrollWidth: { get: width } })
+      Object.defineProperty(gutter, 'offsetWidth', { value: 154 })
+      await act(async () => resize(204))
+      expect(controls()).toBe(1)
+      view.scrollTop = 29
+      width.mockClear()
+      await zoom('Zoom in timeline')
+      expect(controls()).toBe(2)
+      expect(view.scrollLeft).toBe(118)
+      expect(width.mock.calls.length).toBeLessThanOrEqual(1)
+      expect(view.scrollTop).toBe(29)
+      await zoom('Zoom in timeline')
+      expect(view.scrollLeft).toBe(354)
+      await zoom('Zoom out timeline')
+      expect(view.scrollLeft).toBe(118)
+      view.scrollLeft = 0
+      await zoom('Zoom in timeline')
+      expect(view.scrollLeft).toBeCloseTo(16 + (118 - 16) / 440 * 912 - 118)
+      await zoom('Zoom out timeline')
+      expect(view.scrollLeft).toBeCloseTo(0)
+      await zoom('Fit timeline to window')
+      expect(view.scrollLeft).toBe(0)
+      view.scrollLeft = 20
+      await zoom('Fit timeline to window')
+      expect(view.scrollLeft).toBe(0)
+      expect(controls()).toBe(1)
+      await act(async () => resize(500))
+      expect(controls()).toBe(2)
+    } finally {
+      vi.stubGlobal('ResizeObserver', NativeObserver)
+    }
+  })
+
   it('zooms the time scale, increases tick detail, and fits the same original records again', async () => {
     const preparedAt = 60_000
     seed(goal({ alignment: { ...alignment, confirmedAt: preparedAt }, plan: plan(nodes),
