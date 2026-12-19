@@ -56,6 +56,10 @@
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) { display: grid; grid-template-columns: minmax(0,1fr) auto; min-height: 44px; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) .composer-completion-editor { grid-column: 1 / -1; grid-row: 1; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > :is(.composer__tool-strip, .composer__session-strip) { grid-row: 2; padding: 0; }
+/* The shared narrow grid reserves row 2 for Interrupt and delivery. Keep tools beside the model on row 3. */
+@container composer (max-width: 420px) {
+  .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']):has(.composer__delivery-actions) > .composer__toolbar > .composer__tool-strip { grid-row: 3; }
+}
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) .composer__tool-strip > .composer-tool { display: inline-flex; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) .composer__tool-strip > .composer-tool .composer-tool__label { display: none; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) .composer__session-strip { grid-column: 2; justify-self: end; }
@@ -91,6 +95,7 @@
   overscroll-behavior: contain;
 }
 .mobile-posture-menu__options::-webkit-scrollbar { width: 6px; }
+.mobile-posture-menu__hint { padding: 6px 10px; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45; }
 .mobile-posture-menu__options::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--neutral-2); }
 .mobile-posture-menu__item { display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: var(--mobile-radius-sm); background: transparent; color: var(--text); text-align: left; font-size: var(--fs-meta); }
 .mobile-posture-menu__options > .mobile-posture-menu__item:first-child { border-start-start-radius: var(--posture-menu-end-radius); border-start-end-radius: var(--posture-menu-end-radius); }

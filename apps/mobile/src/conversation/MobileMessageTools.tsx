@@ -1,5 +1,5 @@
 import { MobileNotice } from '../notices/MobileNotice'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import type { AgentPostureControl } from '@agentmux/core'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { matchingComposerCommandGroups } from '@agentmux/client-ui/composer-command-candidates'
@@ -8,12 +8,14 @@ import { ComposerLayoutToggle, type ComposerToolPhase } from '@agentmux/client-u
 import { SearchChoiceDialog, SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
 import * as DropdownMenu from '@agentmux/client-ui/components/HoverDropdownMenu'
 
-export function MobilePosturePicker({ control, disabled, onSet }: {
+export function MobilePosturePicker({ control, statusUnconfirmed, disabled, onSet }: {
   control: AgentPostureControl | undefined
+  statusUnconfirmed: boolean
   disabled?: boolean
   onSet(modeId: string): void
 }) {
   const [open, setOpen] = useState(false)
+  const statusId = useId()
   if (!control) return null
   return <span className="mobile-posture-picker">
     <DropdownMenu.Root open={open && !disabled} onOpenChange={setOpen}>
@@ -26,8 +28,12 @@ export function MobilePosturePicker({ control, disabled, onSet }: {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="mobile-posture-menu" side="top" align="start" sideOffset={6} collisionPadding={8}
+          aria-describedby={statusUnconfirmed ? statusId : undefined}
           onPointerEnter={event => event.preventDefault()}>
           <DropdownMenu.Group className="mobile-posture-menu__options">
+            {statusUnconfirmed && <DropdownMenu.Label id={statusId} className="mobile-posture-menu__hint">
+              运行状态未确认，切换结果以 Mac 为准。
+            </DropdownMenu.Label>}
             {control.modes.map(mode => <DropdownMenu.Item key={mode.id} className="mobile-posture-menu__item"
               data-tier={mode.tier ?? 'safe'} textValue={mode.label} onSelect={() => onSet(mode.id)}>
               <strong>{mode.label}</strong>

@@ -343,16 +343,16 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     }
   }
   const postureFeedbackVersion = useRef(0)
-  const [postureNotice, setPostureNotice] = useState<(typeof current.current & { message: string; cleanup?: PostureCleanupRetry | undefined }) | null>(null)
+  const [postureNotice, setPostureNotice] = useState<(typeof current.current & { message: string; details?: string | undefined; cleanup?: PostureCleanupRetry | undefined }) | null>(null)
   const postureMessage = postureNotice && postureNotice.client === client && postureNotice.agentSessionId === agentSessionId
     && postureNotice.runId === runId ? postureNotice.message : null
   async function changePosture({ providerId, ...choice }: PostureChoice) {
     if (!client?.setAgentPosture || !session || !agentSessionId) return
     let version = postureFeedbackVersion.current
-    const showResult = (message: string | null, cleanup?: PostureCleanupRetry) => {
+    const showResult = (message: string | null, cleanup?: PostureCleanupRetry, details?: string) => {
       const target = current.current
       if (version === postureFeedbackVersion.current && mounted.current && target.client === client && target.agentSessionId === agentSessionId && target.runId === runId) {
-        setPostureNotice(message === null ? null : { ...target, message, cleanup })
+        setPostureNotice(message === null ? null : { ...target, message, cleanup, details })
       }
     }
     try {
@@ -373,6 +373,11 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       let operationId: string | undefined, recordId: string | null = null, applying = false
       let retry: PostureCleanupRetry | undefined
       let intent: MobilePostureIntent | undefined
+      const showUnconfirmed = (id: string, issue?: string) => {
+        const mode = postureControl?.modes.find(item => item.id === choice.modeId)
+        showResult(`「${mode?.label ?? choice.modeId}」切换结果待确认。再选此模式可核对。`, retry,
+          `操作 ${id} 的回执尚未确认。${issue ?? ''}`)
+      }
       const forget = async (id: string) => {
         try { await device.forgetPostureIntent(id, recordId); return '' }
         catch (error) {
@@ -412,7 +417,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           throw new Error('返回了另一项操作的回执。请查询原回执。')
         }
         if (receipt.phase !== 'settled' || receipt.diskDurability !== 'confirmed' || receipt.outcome === 'unknown') {
-          showResult(`原姿态操作 ${operationId} 的回执尚未确认。再次选择同一模式可查询原回执。${receipt.issue ?? ''}`, retry)
+          showUnconfirmed(operationId, receipt.issue)
           return
         }
         const cleanup = await forget(operationId)
@@ -434,7 +439,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             showResult(`${refusal}原 Provider 的权限选项已更新。${cleanup || '请从当前选项重新选择。'}`, retryCleanup)
           } else showResult(`${refusal}原 Provider 的权限选项已变化，当前选项未能读取。${cleanup}`, retryCleanup)
         } else if (operationId) {
-          showResult(`原姿态操作 ${operationId} 的回执尚未确认。再次选择同一模式可查询原回执。 ${errorMessage(error)}`, retry)
+          showUnconfirmed(operationId, errorMessage(error))
         } else throw error
       } finally { pending.delete(key) }
     } catch (error) {
@@ -899,9 +904,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           } : {})}
           {...(postureControl && session && available && reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted' ? { postureTool:
             <MobilePosturePicker key={JSON.stringify([historyScope, runId, postureControl.id])}
-              control={postureControl} disabled={!available} onSet={modeId => { void changePosture(postureChoice(session.providerId, postureControl, modeId)) }} />
+              control={postureControl} statusUnconfirmed={!reading.activity} disabled={!available}
+              onSet={modeId => { void changePosture(postureChoice(session.providerId, postureControl, modeId)) }} />
           } : {})}
-          {...(postureControl && available && !reading.activity ? { feedback: <MobileNotice identity={[session?.run.runId]} className="composer-feedback" role="status">运行状态未确认，模式切换以 Mac 的结果为准。</MobileNotice> } : {})}
           {...(isWorking && available ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})}
           {...(isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
           value={draft} disabled={false} placeholder={connection.state !== 'connected' || reading.disconnected ? '离线草稿' : conversationStatus.metadata.state === 'retired' || conversationStatus.metadata.state === 'deleted' ? '保留一份草稿' : '发消息'}
@@ -957,7 +962,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           {visibleRetainedAttempts.map(renderPromptAttempt)}
         </details> : null}
         {clipboardFeedback ? <MobileNotice kind="feedback" identity={[clipboardFeedback]} role="status">{clipboardFeedback}</MobileNotice> : null}
-        {postureMessage ? <MobileNotice kind="feedback" identity={[agentSessionId, runId, postureMessage]} role="status">{postureMessage}</MobileNotice> : null}
+        {postureMessage ? <MobileNotice kind="feedback" identity={[agentSessionId, runId, postureMessage, postureNotice?.details]} role="status">
+          {postureNotice?.details ? <NoticeDetails summary={postureMessage}>{postureNotice.details}</NoticeDetails> : postureMessage}
+        </MobileNotice> : null}
         </div>
       </div>
     </section>
