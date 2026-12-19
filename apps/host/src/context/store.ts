@@ -1,7 +1,7 @@
 import { ContextChanges } from './changes.js'
 import { query, around, type NativeAccount } from './human/query.js'
 import { searchHistory, searchSchema } from './human/search.js'
-import { resolveContext } from './mote/resolve.js'
+import { contextPreview, resolveContext } from './mote/resolve.js'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, lstatSync, statSync } from 'node:fs'
 import { beginContextSchema, identityPath, publishIdentity } from './storage-identity.js'
@@ -310,6 +310,10 @@ export class ContextStore {
       receiving: !!row.active && row.receiving !== 0, deliveryRevision: Number(row.revision ?? 0) }
     return { row, subscription }
   }
+  subscriptionAccess(id: string) {
+    const { row, subscription } = this.subscriptionRecord(id)
+    return { subscription, mote:String(row.mote) }
+  }
   get(id: string) {
     const { row, subscription: grant } = this.subscriptionRecord(id)
     const reviewed = Number(row.reviewed)
@@ -482,14 +486,17 @@ export class ContextStore {
   events(subscription: ContextSubscription, after = subscription.reviewed, limit = 10) {
     return { subscription, ...historyPage(this.db,sourceKey(subscription.source),after,limit,subscription.scope) }
   }
-  subscribedContext(original: ContextSubscription, input: UserContextParamsMap['context.resolve' | 'context.events'], project: Project) {
+  subscribedContext(original: Grant & { deliveryRevision: number }, input: UserContextParamsMap['context.resolve' | 'context.events'], project: Project) {
     return this.transaction(db => {
+      if ('sequence' in input) {
+        if (!this.receiving(original.subscriptionId,original.deliveryRevision)) denied()
+        return resolveContext(db,original,input.sequence,project)
+      }
       const { subscription } = this.get(original.subscriptionId)
       if (!subscription.receiving || subscription.deliveryRevision !== original.deliveryRevision) denied()
-      const resolve = (sequence: number) => resolveContext(db,subscription,sequence,project)
-      if ('sequence' in input) return resolve(input.sequence)
       const page = this.events(subscription,input.after,input.limit)
-      return { ...page, contexts:page.events.map(event => resolve(event.sequence)) }
+      const contexts = page.events.map(event => resolveContext(db,subscription,event.sequence,project))
+      return { ...page, contexts, events:page.events.map((event,index) => contextPreview(contexts[index]!,event)) }
     }, 'read')
   }
   private entry(subscription: ContextSubscription, sequence: number) {

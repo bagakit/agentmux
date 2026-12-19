@@ -219,15 +219,20 @@ export class ContextMux implements UserContextPort {
       })
     }
     if (method === 'context.revoke') return this.store.revoke(input.subscriptionId)
-    const { subscription: sub, mote } = this.store.get(input.subscriptionId)
-    if (!caller.agent && method === 'context.inspect' && 'operationId' in input) return this.store.action(sub,input.operationId)
-    const apply = await this.bind(sub.target,caller)
     if (requiresMoteContext(method,input)) {
+      const { subscription: sub, mote } = this.store.subscriptionAccess(input.subscriptionId)
+      const apply = await this.bind(sub.target,caller)
+      caller.beforeReply?.(() => apply(original => {
+        if (original !== mote || !this.store.receiving(sub.subscriptionId,sub.deliveryRevision)) denied()
+      }))
       return apply(original => {
         if (!sub.receiving || original !== mote) denied()
         return this.store.subscribedContext(sub,input as UserContextParamsMap['context.resolve' | 'context.events'],this.project)
       })
     }
+    const { subscription: sub, mote } = this.store.get(input.subscriptionId)
+    if (!caller.agent && method === 'context.inspect' && 'operationId' in input) return this.store.action(sub,input.operationId)
+    const apply = await this.bind(sub.target,caller)
     const authorized = <T>(work: () => T) => apply(original => {
       if (!sub.active || original !== mote) denied()
       if (caller.agent || method === 'context.sync') {
