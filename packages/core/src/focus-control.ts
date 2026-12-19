@@ -18,7 +18,8 @@ export type AgentMuxFocusAgentParams = AgentMuxFocusListParams & { query?: strin
 export type AgentMuxFocusAgent = {
   presentationSessionId: string; hostId: string; runtimeId: string | null; agentSessionId: string
   name: string; hostLabel: string; projectName: string; workspacePath: string
-  pinned: boolean; priority: 0 | 1; lastActivityAt: number | null; recap: string | null; reference: string | null
+  pinned: boolean; priority: 0 | 1; lastActivityAt: number | null; lastCompletedAt: number | null
+  recap: string | null; reference: string | null
 }
 export const FOCUS_AGENT_RECAP_MAX = 180
 export type AgentMuxFocusReadParams = AgentMuxFocusTaskReference & AgentMuxFocusListParams
@@ -153,7 +154,7 @@ function member(value: unknown, code: string): AgentMuxFocusMember {
 }
 function directoryAgent(value: unknown, code: string): AgentMuxFocusAgent {
   const p = rpcRecord(value, ['presentationSessionId', 'hostId', 'runtimeId', 'agentSessionId', 'name', 'hostLabel', 'projectName', 'workspacePath',
-    'pinned', 'priority', 'lastActivityAt', 'recap', 'reference'], code)
+    'pinned', 'priority', 'lastActivityAt', 'lastCompletedAt', 'recap', 'reference'], code)
   const agentSessionId = text(p.agentSessionId, code, true), runtimeId = nullable(p.runtimeId, code)
   const pinned = boolean(p.pinned, code), priority = pinned ? 0 : 1
   const recap = nullable(p.recap, code), reference = nullable(p.reference, code)
@@ -166,7 +167,8 @@ function directoryAgent(value: unknown, code: string): AgentMuxFocusAgent {
   }
   return { presentationSessionId: text(p.presentationSessionId, code, true), hostId: text(p.hostId, code, true), runtimeId, agentSessionId,
     name: text(p.name, code), hostLabel: text(p.hostLabel, code), projectName: text(p.projectName, code), workspacePath: text(p.workspacePath, code),
-    pinned, priority, lastActivityAt: p.lastActivityAt === null ? null : count(p.lastActivityAt, code), recap, reference }
+    pinned, priority, lastActivityAt: p.lastActivityAt === null ? null : count(p.lastActivityAt, code),
+    lastCompletedAt: p.lastCompletedAt === null ? null : count(p.lastCompletedAt, code), recap, reference }
 }
 
 /** Strict public and IPC reply validation; presentation strings grant no control authority. */
