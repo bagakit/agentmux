@@ -20,6 +20,10 @@ export { capturedOrderTimes, capturedOrderWork, readCapturedProcessHistory, read
 
 // These are tables in the original Session database, under its original transaction/flock.
 // Original headers survive body retirement. Heads and recent windows are indexes/queries.
+// Each Session has just one captured_streams row. Its epoch is immutable, and
+// cleanRecord removes versions before the stream. Check it in every lookup but
+// don't repeat it in both version indexes. Keep record_id even for exact reads:
+// a revision may recur many times on a different record from the requested one.
 export const capturedHistorySchema = `
  CREATE TABLE IF NOT EXISTS captured_streams (
   session_id TEXT PRIMARY KEY, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
@@ -36,8 +40,8 @@ export const capturedHistorySchema = `
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
   record_id TEXT NOT NULL, revision TEXT NOT NULL, timeline_revision INTEGER NOT NULL,
   item_json TEXT NOT NULL, PRIMARY KEY(session_id,epoch,sequence));
- CREATE INDEX IF NOT EXISTS captured_record_version ON captured_record_versions(session_id,epoch,record_id,sequence DESC);
- CREATE INDEX IF NOT EXISTS captured_exact_version ON captured_record_versions(session_id,epoch,record_id,revision,sequence);
+ CREATE INDEX IF NOT EXISTS captured_record_version ON captured_record_versions(session_id,record_id,sequence DESC);
+ CREATE INDEX IF NOT EXISTS captured_exact_version ON captured_record_versions(session_id,record_id,revision,sequence);
 `;
 type StreamRow = {
   epoch: string;
