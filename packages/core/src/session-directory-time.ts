@@ -107,6 +107,12 @@ function semanticTask(session: ActivityEvidence, now: number): AgentActivityObse
     activityState: { run: session.run, state, stateEnteredAt } }
 }
 
+function semanticDelivery(session: ActivityEvidence): AgentActivityCommit | undefined {
+  if (session.activityCommit || session.semanticStatus?.state !== 'done' || nativeActivitySourceConflicted(session)) return
+  const latest = semanticTask(session, Date.now())
+  return latest && { latest, latestCommitted: false }
+}
+
 function compactTasks(previous: ActivityEvidence, commit: AgentActivityCommit, lookup: ActivityLookup, replaced: boolean) {
   const now = Date.now()
   const { observations, retry } = legacyPredecessors(previous, lookup, MAX_TIMELINE_ITEMS_PER_WINDOW, now)
@@ -131,13 +137,17 @@ function compactTasks(previous: ActivityEvidence, commit: AgentActivityCommit, l
 
 export function retainTaskEvidence(previous: ActivityEvidence | null | undefined, next: AgentMuxStoredAgentSession, lookup: ActivityLookup) {
   const prior = previous?.activityCommit, commit = next.activityCommit
-  if (!previous || !commit || previous.hostId !== next.hostId || previous.agentSessionId !== next.agentSessionId ||
+  if (!previous || previous.hostId !== next.hostId || previous.agentSessionId !== next.agentSessionId ||
     nativeActivitySourceConflicted(previous)) return next
-  const advanced = commit.latest.id !== prior?.latest.id
-  if (advanced && commit.latest.activityState.previousObservationId !== prior?.latest.id) return next
   const status = previous.semanticStatus
   const replaced = status?.stateEnteredAt !== undefined && (status.stateEnteredAt !== next.semanticStatus?.stateEnteredAt ||
     status.state !== next.semanticStatus.state || status.source !== next.semanticStatus.source)
+  if (!commit) {
+    const activityCommit = replaced && semanticDelivery(previous)
+    return activityCommit ? { ...next, activityCommit } : next
+  }
+  const advanced = commit.latest.id !== prior?.latest.id
+  if (advanced && commit.latest.activityState.previousObservationId !== prior?.latest.id) return next
   const carry = advanced && prior && (prior.priorTasks === undefined || prior.legacyPredecessorId || prior.retiredTaskKeys)
   const retry = prior?.legacyPredecessorId && !prior.latestCommitted && commit.latestCommitted
   if (!replaced && !carry && !retry) return next
@@ -147,7 +157,10 @@ export function retainTaskEvidence(previous: ActivityEvidence | null | undefined
 
 export function retiredActivity(session: AgentMuxStoredAgentSession, lookup: ActivityLookup) {
   const commit = session.activityCommit
-  if (!commit) return {}
+  if (!commit) {
+    const activityCommit = semanticDelivery(session)
+    return activityCommit ? { activityCommit } : {}
+  }
   if (nativeActivitySourceConflicted(session)) return { activityCommit: { ...commit, retiredTaskKeys: [] } }
   const activityCommit: StoredActivityCommit = { ...compactTasks(session, commit, lookup, true) }
   const candidates = [commit.latest, commit.pending, ...activityCommit.priorTasks ?? []]
