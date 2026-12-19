@@ -269,7 +269,7 @@ export class AutomationRules {
       this.current(id,prior)
       const now = Date.now()
       const writePage = (pageEvents: ContextSignal[]) => {
-        appendSignals(db,key,sub,pageEvents.map(({automationEvent:_,...signal}) => signal))
+        appendSignals(db,key,sub,pageEvents)
         const rules = this.rows(id).filter(row => decodeRule(row.body).enabled)
         this.ensurePeriods()
         const past = db.prepare(`SELECT end FROM hook_mention_periods
@@ -301,7 +301,7 @@ export class AutomationRules {
       let admission: ContextQuotaAdmission
       if (this.quotaAdmission) {
         admission = this.quotaAdmission(db,events,writePage,
-          retractions => appendSignals(db,key,sub,retractions.map(({automationEvent:_,...signal}) => signal)))
+          retractions => appendSignals(db,key,sub,retractions))
       } else {
         writePage(events)
         admission = { events, advance:true }

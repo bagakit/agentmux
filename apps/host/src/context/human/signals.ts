@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { DatabaseSync, StatementSync } from 'node:sqlite'
+import type { DatabaseSync, SQLOutputValue, StatementSync } from 'node:sqlite'
 import { AgentMuxError, parseContextSignal, type ContextReadScope, type ContextSignal, type UserContextParamsMap } from '@agentmux/core'
 import type { Collection } from './sources.js'
 
@@ -34,6 +34,29 @@ function metadata(event: ContextSignal): ContextSignal {
 
 function revision(event: ContextSignal) {
   return event.updatedAtUs ?? (event.updatedAt ?? event.at) * 1000
+}
+
+function capturedSignal(event: ContextSignal) {
+  if (!event.automationEvent) return event
+  const { automationEvent, ...signal } = event
+  if (automationEvent === 'mention' && !signal.deleted && !signal.retained && signal.kind !== 'document') signal.mentions ??= []
+  return signal
+}
+
+function recordedMentions(db: DatabaseSync, key: string) {
+  let lookup: StatementSync | null | undefined
+  return (sequence: number) => {
+    if (lookup === undefined) {
+      lookup = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_hits'").get()
+        ? db.prepare(`SELECT 1 FROM hook_hits AS hits INDEXED BY hook_versions
+            JOIN hook_batches AS batch ON batch.id=hits.batch AND batch.event='mention'
+            JOIN context_ready AS receipt ON receipt.id=hits.batch AND receipt.subscription=hits.subscription
+            JOIN subscriptions AS grant_row ON grant_row.id=hits.subscription AND grant_row.source=?
+            WHERE hits.seq=? LIMIT 1`)
+        : null
+    }
+    return !!lookup?.get(key,sequence)
+  }
 }
 
 // Same native version, same original payload. A fuller projection can supply
@@ -79,10 +102,12 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
   const head = db.prepare(`SELECT MAX(IFNULL((SELECT MAX(seq) FROM signals),0),
     IFNULL((SELECT MAX(seq) FROM personal_signals),0)) AS seq`).get()!
   const initial = Number(head.seq)
+  const mentioned = recordedMentions(db,key)
   let next = initial
   let completed = 0
   let update: StatementSync | undefined
-  for (const item of events) {
+  for (const original of events) {
+    const item = capturedSignal(original)
     let event = limited ? metadata(item) : personal ? item : withoutLabels(item)
     const prior = current.get(key,event.id,key,event.id)
     if (prior) {
@@ -102,6 +127,10 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
         const hadEdit = !!saved.edited || saved.updatedAtUs !== undefined
         const hasEdit = !!event.edited || event.updatedAtUs !== undefined
         if (delta < 0 || delta === 0 && hadEdit && !hasEdit) continue
+        if ((restore || share) && delta === 0 && hadEdit === hasEdit && saved.at === item.at &&
+            saved.senderId === item.senderId && saved.kind === item.kind && !event.retained && allowsSummaryText(event) &&
+            (saved.mentions !== undefined || saved.automationEvent === 'mention' || mentioned(Number(prior.seq))))
+          event = parseContextSignal({ ...event, mentions: [] })
         if (delta === 0 && hadEdit === hasEdit && !share && !restore) {
           // A personal reread must not add private details to an ordinary subscription.
           if (personal !== !!prior.personal || limited || saved.retained || event.retained) continue
@@ -191,6 +220,15 @@ function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range, topic
   return rows.concat(read(` AND ${savedTime}>=? AND ${savedTime}<?`,[range.from,end],count-rows.length))
 }
 
+export function signalReader(db: DatabaseSync, key: string, read: ContextReadScope['read']) {
+  const mentioned = recordedMentions(db,key)
+  return (row: Record<string, SQLOutputValue>): ContextSignal => {
+    const event: ContextSignal = JSON.parse(String(row.data))
+    if (read === 'summary' && allowsSummaryText(event) && mentioned(Number(row.seq))) event.mentions = []
+    return event
+  }
+}
+
 export function historyPage(db: DatabaseSync, key: string, after: number | undefined, limit: number, scope?: ContextReadScope,
   personal?: PersonalHistory) {
   const { table,condition,args } = visibility(scope,!!personal)
@@ -200,11 +238,13 @@ export function historyPage(db: DatabaseSync, key: string, after: number | undef
       ORDER BY seq ${personal?.recent ? 'DESC' : 'ASC'} LIMIT ?`)
       .all(key,...(after === undefined ? [] : [after]),...args,limit+1)
   let remaining = 512 * 1024
+  const read = scope?.read ?? 'full'
+  const decode = signalReader(db,key,read)
   const events = rows.slice(0,limit).map(row => {
-    const event = JSON.parse(String(row.data)) as ContextSignal
+    const event = decode(row)
     if (personal?.recent && personal.bodies && (remaining -= Buffer.byteLength(String(row.data))) >= 0)
       return { ...personalSignal(event), truncated: false, sequence: Number(row.seq) }
-    return { ...preview(event,scope?.read ?? 'full'), sequence:Number(row.seq) }
+    return { ...preview(event,read), sequence:Number(row.seq) }
   })
   return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }
 }
@@ -217,7 +257,7 @@ export function publicSignal(event:ContextSignal) { return withoutLabels(persona
 // An empty mentions list records native mentions without a resolved recipient.
 // Only an absent field allows text to pass through a summary grant.
 export function allowsSummaryText(event: ContextSignal) {
-  return event.kind === 'text' && event.mentions === undefined && !event.resources?.length
+  return event.kind === 'text' && event.automationEvent !== 'mention' && event.mentions === undefined && !event.resources?.length
 }
 
 export function preview(event:ContextSignal, read:ContextReadScope['read']) {
