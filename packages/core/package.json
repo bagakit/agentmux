@@ -622,6 +622,10 @@
       "types": "./dist/agent-takeover.d.ts",
       "import": "./dist/agent-takeover.js"
     },
+    "./agent-configuration": {
+      "types": "./dist/agent-configuration.d.ts",
+      "import": "./dist/agent-configuration.js"
+    },
     "./agent-information": {
       "types": "./dist/agent-information.d.ts",
       "import": "./dist/agent-information.js"

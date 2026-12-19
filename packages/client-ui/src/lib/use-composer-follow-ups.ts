@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from 'react'
-import type { ComposerFollowUpSource, FollowUpReply } from './composer-follow-up-reading'
+import type { ComposerFollowUpSource, FollowUpReply } from './composer-follow-up-reading.js'
 
 type Selection = { original: FollowUpReply; text: string }
 type Notice = { message: string; retry?: 'changed' | 'interrupted' | 'unavailable' }

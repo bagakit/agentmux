@@ -1,20 +1,22 @@
 import { useId, useRef, useState } from 'react'
-import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
-import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
-import { followUpAlreadyInDraftLines, followUpDraftLines, followUpLine, type ComposerFollowUpSource } from '../lib/composer-follow-up-reading'
-import { useComposerFollowUps } from '../lib/use-composer-follow-ups'
+import { SemanticIcon, semanticIconComponent } from '../theme/icons.js'
+import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
+import { followUpAlreadyInDraftLines, followUpDraftLines, followUpLine, type ComposerFollowUpSource } from '../lib/composer-follow-up-reading.js'
+import { useComposerFollowUps } from '../lib/use-composer-follow-ups.js'
+
+export { composerFollowUpReading, followUpInsertion, type ComposerFollowUpSource, type FollowUpTarget } from '../lib/composer-follow-up-reading.js'
 
 const InsertIcon = semanticIconComponent('editor.accept-suggestion')
 const IncludedIcon = semanticIconComponent('action.confirm')
 const WaitingIcon = semanticIconComponent('status.waiting')
 const MoreIcon = semanticIconComponent('navigation.disclosure')
 
-export function ComposerFollowUps({ source, draft, surface, onSurface }: {
-  source: ComposerFollowUpSource; draft: string; surface: React.RefObject<HTMLElement | null>; onSurface: React.RefCallback<HTMLElement>
+export function ComposerFollowUps({ source, draft, surface, onSurface, language }: {
+  source: ComposerFollowUpSource; draft: string; surface: React.RefObject<HTMLElement | null>; onSurface?: React.RefCallback<HTMLElement> | undefined; language?: 'zh' | undefined
 }) {
   const { reply, checking, notice, choose, dismiss, retry } = useComposerFollowUps(source, surface)
   if (!reply && !notice) return null
-  return <FollowUpChoices onSurface={onSurface} key={reply?.recordId} prompts={reply?.prompts ?? []} draft={draft} checking={checking}
+  return <FollowUpChoices onSurface={onSurface} language={language} key={reply?.recordId} prompts={reply?.prompts ?? []} draft={draft} checking={checking}
     onChoose={text => { if (reply) choose(reply, text) }}
     status={notice ? <div role="status" className="composer-follow-ups__status">
       {notice.message}
@@ -23,10 +25,11 @@ export function ComposerFollowUps({ source, draft, surface, onSurface }: {
     </div> : null} />
 }
 
-function FollowUpChoices({ prompts, draft, checking, status, onChoose, onSurface }: {
-  onSurface: React.RefCallback<HTMLElement>
+function FollowUpChoices({ prompts, draft, checking, status, onChoose, onSurface, language }: {
+  onSurface?: React.RefCallback<HTMLElement> | undefined; language?: 'zh' | undefined
   prompts: readonly string[]; draft: string; checking: string | undefined; status: React.ReactNode; onChoose(text: string): void
 }) {
+  const zh = language === 'zh'
   const [expanded, setExpanded] = useState(false)
   const [preview, setPreview] = useState(false)
   const extraId = useId()
@@ -39,7 +42,7 @@ function FollowUpChoices({ prompts, draft, checking, status, onChoose, onSurface
     const line = followUpLine(text)
     const included = followUpAlreadyInDraftLines(draftLines, line)
     const busy = checking === text && !included
-    const label = included ? 'Already in draft' : busy ? 'Checking suggestion' : 'Add to draft'
+    const label = zh ? included ? '已在草稿中' : busy ? '核对追问中' : '加入草稿' : included ? 'Already in draft' : busy ? 'Checking suggestion' : 'Add to draft'
     const Icon = included ? IncludedIcon : busy ? WaitingIcon : InsertIcon
     return <button type="button" className="composer-follow-ups__choice" data-in-draft={included} aria-busy={busy}
       aria-label={`${label}: ${line}`} title={label} onClick={() => {
@@ -48,7 +51,7 @@ function FollowUpChoices({ prompts, draft, checking, status, onChoose, onSurface
       }}><span dir="auto">{line}</span><Icon size={14} aria-hidden="true" /></button>
   }
   return <div className="composer-follow-ups__anchor">
-    <section ref={onSurface} className="composer-follow-ups" aria-label="Suggested follow-ups" data-expanded={open} data-stack={extra.length}
+    <section ref={onSurface} className="composer-follow-ups" aria-label={zh ? '推荐追问' : 'Suggested follow-ups'} data-expanded={open} data-stack={extra.length}
       onPointerEnter={event => { if (event.pointerType === 'mouse' && extra.length) setPreview(true) }}
       onPointerLeave={() => setPreview(false)}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close() }}
@@ -72,7 +75,7 @@ function FollowUpChoices({ prompts, draft, checking, status, onChoose, onSurface
       {status}
       {first !== undefined ? <div className="composer-follow-ups__row">
         {choice(first)}
-        {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label={expanded ? 'Collapse follow-up suggestions' : `${extra.length} more follow-up suggestions`}
+        {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label={zh ? expanded ? '收起追问' : `还有 ${extra.length} 条追问` : expanded ? 'Collapse follow-up suggestions' : `${extra.length} more follow-up suggestions`}
           aria-expanded={open} aria-controls={extraId} onClick={() => { if (expanded) close(); else setExpanded(true) }}>
           <span aria-hidden="true">+{extra.length}</span>
           <MoreIcon size={12} aria-hidden="true" />

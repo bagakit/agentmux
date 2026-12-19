@@ -27,6 +27,7 @@ export const workspaceSources = {
     'CapturedProcessRecord',
     'ChannelProfileAvatar',
     'ComposerCompletionEditor',
+    'ComposerFollowUps',
     'ComposerEditFooter',
     'ComposerHost',
     'ComposerLayoutToggle',

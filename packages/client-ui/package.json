@@ -216,6 +216,11 @@
       "browser": "./src/components/ComposerCompletionEditor.tsx",
       "import": "./dist/components/ComposerCompletionEditor.js"
     },
+    "./components/ComposerFollowUps": {
+      "types": "./src/components/ComposerFollowUps.tsx",
+      "browser": "./src/components/ComposerFollowUps.tsx",
+      "import": "./dist/components/ComposerFollowUps.js"
+    },
     "./components/ComposerEditFooter": {
       "types": "./src/components/ComposerEditFooter.tsx",
       "browser": "./src/components/ComposerEditFooter.tsx",
@@ -1134,6 +1139,7 @@
     "@tiptap/pm": "3.31.3",
     "@tiptap/react": "^3.31.3",
     "@tiptap/starter-kit": "^3.31.3",
+    "@types/mdast": "^4.0.4",
     "lucide-react": "^0.468.0",
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
@@ -1160,7 +1166,6 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@types/mdast": "^4.0.4",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "happy-dom": "^20.14.0",

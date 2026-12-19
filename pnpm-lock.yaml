@@ -440,6 +440,9 @@ importers:
       '@xterm/xterm':
         specifier: catalog:terminal
         version: 6.1.0-beta.303(patch_hash=bbe3226ebcbb34d7d7b6d3e48f5aaabc59c2213f95b807d3bd8484fc0bc029c0)
+      decode-named-character-reference:
+        specifier: 1.3.0
+        version: 1.3.0
       lucide-react:
         specifier: ^0.468.0
         version: 0.468.0(react@19.2.8)
@@ -616,6 +619,9 @@ importers:
       '@tiptap/starter-kit':
         specifier: ^3.31.3
         version: 3.31.3
+      '@types/mdast':
+        specifier: ^4.0.4
+        version: 4.0.4
       '@xterm/addon-image':
         specifier: 0.10.0-beta.300
         version: 0.10.0-beta.300(patch_hash=90d66c44250f4a97edd79182fa43c3dd69f3567cf5e73abb04541639fde3d149)(@xterm/xterm@6.1.0-beta.303(patch_hash=bbe3226ebcbb34d7d7b6d3e48f5aaabc59c2213f95b807d3bd8484fc0bc029c0))
@@ -677,9 +683,6 @@ importers:
       '@types/katex':
         specifier: 0.16.8
         version: 0.16.8
-      '@types/mdast':
-        specifier: ^4.0.4
-        version: 4.0.4
       '@types/react':
         specifier: ^19.0.0
         version: 19.2.18
