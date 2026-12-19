@@ -1,0 +1,124 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { ContextSubscription, UserContextChange } from '@agentmux/core'
+import { contextScopeId } from '@agentmux/core/mote-preferences'
+import { api } from '../src/renderer/src/lib/api'
+import { ContextSyncStatus } from '../src/renderer/src/components/ContextSyncStatus'
+import { useDeliveryPage } from '../src/renderer/src/components/settings/context/useDeliveryPage'
+import { useSourceNames } from '../src/renderer/src/components/settings/context/useSourceNames'
+import { HookActivity } from '../src/renderer/src/components/settings/automation/HookActivity'
+import { composerDOM } from './helpers/composer-dom-fixture'
+import { scratchWorkspace } from './fixtures/mote-workface'
+
+const dom = composerDOM()
+const source = { adapterId: 'chat', accountId: 'personal', channelId: 'group' }
+const target = { spaceId: 'space', zoneId: 'home', expectedResource: {
+  hostId: 'local', workspaceId: scratchWorkspace.id, workspacePath: scratchWorkspace.path
+} }
+const grant: ContextSubscription = { target, source, subscriptionId: 'grant', userId: 'local', active: true,
+  receiving: true, collectedAt: null, more: false, issue: null, pending: false, reviewed: 0 }
+const signal = { kind: 'subscription', scopeId: contextScopeId(target), subscriptionId: grant.subscriptionId, source } as const
+const page = { subscriptions: [grant], next: null }
+let change: (event: UserContextChange) => void
+let connection: (state: 'ready' | 'unavailable') => void
+const release = vi.fn()
+const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(200) })
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  release.mockClear()
+  vi.spyOn(api.userContext, 'onChange').mockImplementation((read, state) => {
+    change = read
+    connection = state
+    return release
+  })
+})
+afterEach(() => { vi.useRealTimers() })
+
+function Inventory({ active = true, labels = false }: { active?: boolean; labels?: boolean }) {
+  const read = useDeliveryPage(active, 'context.ls', { target, subscriptionId: grant.subscriptionId })
+  const rows = read.displayPage?.subscriptions
+  const names = useSourceNames(labels ? read.key : undefined, rows)
+  return <>
+    <ContextSyncStatus />
+    <button onClick={read.reload}>Refresh</button>
+    <output>{rows?.map(row => row.receiving ? 'on' : 'off')} {[...names.values()]} {read.error}</output>
+  </>
+}
+
+it('shares a single observer, ignores unrelated grants, merges bursts and exits with the last reader', async () => {
+  const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce(page)
+    .mockResolvedValueOnce({ subscriptions: [{ ...grant, receiving: false }], next: null })
+  const hooks = vi.spyOn(api.automation, 'call').mockResolvedValue({ events: [], next: null, buckets: [] })
+  await dom.render(<><Inventory /><HookActivity {...grant} name="Home" /></>)
+  await dom.click('.hook-activity button')
+  expect(api.userContext.onChange).toHaveBeenCalledOnce()
+  for (let index = 0; index < 100; index++) {
+    change({ ...signal, subscriptionId: 'another' })
+    change({ ...signal, scopeId: contextScopeId({ ...target, zoneId: 'another' }) })
+    change({ kind: 'collection', source: { ...source, accountId: 'other' } })
+  }
+  await settle()
+  expect(call).toHaveBeenCalledOnce()
+  for (let index = 0; index < 100; index++) change(signal)
+  await settle()
+  expect(call).toHaveBeenCalledTimes(2)
+  expect(dom.container.querySelector('output')!.textContent).toContain('off')
+  expect(hooks).toHaveBeenCalledOnce()
+  change({ ...signal, kind: 'activity' })
+  await settle()
+  expect(hooks).toHaveBeenCalledTimes(2)
+  expect(call).toHaveBeenCalledTimes(2)
+  await dom.click('.hook-activity button')
+  change({ ...signal, kind: 'activity' })
+  change(signal)
+  await dom.render(<Inventory active={false} />)
+  await settle()
+  expect(release).toHaveBeenCalledOnce()
+  expect(call).toHaveBeenCalledTimes(2)
+  expect(hooks).toHaveBeenCalledTimes(2)
+})
+
+it('retires a pre-watch reply, keeps the last rows on failure and catches up on reconnect without a write', async () => {
+  const slow = Promise.withResolvers<typeof page>()
+  const call = vi.spyOn(api.userContext, 'call').mockReturnValueOnce(slow.promise)
+    .mockResolvedValueOnce({ subscriptions: [{ ...grant, receiving: false }], next: null })
+    .mockRejectedValueOnce(new Error('Cannot read'))
+    .mockResolvedValueOnce({ subscriptions: [], next: null })
+  await dom.render(<Inventory />)
+  await act(async () => connection('ready'))
+  for (let index = 0; index < 100; index++) change(signal)
+  await act(async () => slow.resolve(page))
+  const output = () => dom.container.querySelector('output')!.textContent
+  expect(output()).not.toContain('on')
+  await settle()
+  expect(output()).toContain('off')
+  await act(async () => connection('unavailable'))
+  expect(dom.container.textContent).toContain('Reconnecting')
+  await dom.click('button')
+  expect(output()).toContain('off')
+  expect(output()).toContain('Cannot read')
+  await act(async () => connection('ready'))
+  await settle()
+  expect(dom.container.textContent).not.toContain('Reconnecting')
+  expect(output()!.trim()).toBe('')
+  expect(call.mock.calls.map(([method]) => method)).toEqual(Array(4).fill('context.ls'))
+})
+
+it('refreshes only the private label for an exact source and retains the previous name in flight', async () => {
+  const named = (displayName: string) => ({ sources: [{ source, displayName, enabled: true, revision: displayName,
+    more: false, collectedAt: null, retention: 'full' as const, issue: null, range: null, coverage: 'unknown' as const }], next: null })
+  const rename = Promise.withResolvers<ReturnType<typeof named>>()
+  const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce(page).mockResolvedValueOnce(named('Original'))
+    .mockReturnValueOnce(rename.promise)
+  await dom.render(<Inventory labels />)
+  change({ kind: 'source', source: { ...source, accountId: 'another' } })
+  await settle()
+  expect(call).toHaveBeenCalledTimes(2)
+  change({ kind: 'source', source })
+  await settle()
+  expect(dom.container.textContent).toContain('Original')
+  await act(async () => rename.resolve(named('Updated')))
+  expect(dom.container.textContent).toContain('Updated')
+  expect(call.mock.calls.map(([method]) => method)).toEqual(['context.ls', 'context.sources', 'context.sources'])
+})

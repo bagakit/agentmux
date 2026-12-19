@@ -6,6 +6,7 @@ import { moteScheduleInputOperationId, validateScheduleRpcResult } from '@agentm
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import { contextScopeId } from '@agentmux/core/mote-preferences'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
@@ -994,4 +995,30 @@ it('does not restore an unavailable grant when a previous list arrives after the
   expect(call.mock.calls.filter(([method]) => method === 'automation.hook')).toMatchObject([
     ['automation.hook', { subscriptionId: 'grant-1', expectedContext: live }]
   ])
+})
+
+it('observes receiving changes for the current Home without replacing an open prompt or saving it', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [saved], next: null })
+    .mockResolvedValueOnce({ hooks: [{ ...saved, context: { receiving: false, archive: false, read: 'full', retention: 'full' } }], next: null })
+  await open()
+  await action('Edit Group messages')
+  await field('Hook prompt', 'Keep my changes')
+  const prompt = pane().querySelector<HTMLTextAreaElement>('[aria-label="Hook prompt"]')!
+  prompt.focus()
+  const { target } = call.mock.calls[0]![1]
+  const notify = watch.mock.calls[0]![0]
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const event = { kind: 'subscription', scopeId: contextScopeId(target), source: saved.source, subscriptionId: saved.subscriptionId } as const
+    notify({ ...event, scopeId: contextScopeId({ ...target, zoneId: 'another' }) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(call).toHaveBeenCalledOnce()
+    notify(event)
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(pane().textContent).toContain('Receiving off')
+    expect(document.activeElement).toBe(prompt)
+    expect(prompt.value).toBe('Keep my changes')
+    expect(call.mock.calls.map(([method]) => method)).toEqual(['automation.hooks', 'automation.hooks'])
+  } finally { vi.useRealTimers() }
 })
