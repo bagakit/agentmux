@@ -59,7 +59,7 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
   const [selectedRun, setSelectedRun] = useState<string | null>(null)
   const [lockedOrder, setLockedOrder] = useState<string[] | null>(null)
   const list = useRef<HTMLDivElement>(null)
-  const [runTrend, setRunTrend] = useState<{ key: string; lastSourceAt: number | null; points: { at: number; cpu: number | null; rss: number | null }[] }>({ key: '', lastSourceAt: null, points: [] })
+  const [runTrend, setRunTrend] = useState<{ key: string; lastSourceAt: number | null; gapAt: number | null; points: { at: number; cpu: number | null; rss: number | null }[] }>({ key: '', lastSourceAt: null, gapAt: null, points: [] })
   const observation = snapshot?.observation
   const { observationKey } = trend
   const app = observation?.app.data
@@ -125,14 +125,16 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
     setRunTrend(previous => {
       const points = previous.key === key ? previous.points : []
       const lastSourceAt = previous.key === key ? previous.lastSourceAt : null
-      const last = points.at(-1)
       if (gap) {
-        // 不把缺测边界当数值点；重复不可用不增长，恢复后不会跨空段连线。
-        if (!points.length || last?.cpu === null && last.rss === null) return previous
-        return { key, lastSourceAt, points: [...points, { at: observation.observedAt, cpu: null, rss: null }].slice(-60) }
+        // Pausing a full history must not evict a selected sample.
+        if (!points.length || previous.gapAt !== null) return previous
+        return { ...previous, gapAt: observation.observedAt }
       }
       if (lastSourceAt === at) return previous
-      return { key, lastSourceAt: at!, points: [...points, { at: at!, cpu: activeRun!.cpuPercent, rss: activeRun!.rssKib }].slice(-60) }
+      const next = points.slice()
+      if (points.length && previous.gapAt !== null) next.push({ at: previous.gapAt, cpu: null, rss: null })
+      next.push({ at, cpu: activeRun.cpuPercent, rss: activeRun.rssKib })
+      return { key, lastSourceAt: at, gapAt: null, points: next.slice(-60) }
     })
   }, [observation?.process, observation?.observedAt, activeRun, selectedRun, current, scope, active, observationKey])
   const runSourceKey = JSON.stringify([observationKey, selectedRun])
