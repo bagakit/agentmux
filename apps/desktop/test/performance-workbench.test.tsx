@@ -93,6 +93,12 @@ it('names independent CPU and memory leaders only from positive, current app sam
   await render(value)
   expect(leaders()).toEqual([])
   source.state = 'available'
+  app.cpuPercent = null
+  app.groups.find(group => group.role === 'main')!.cpuPercent = null
+  await render(value)
+  expect(cpu.textContent).toBe('—')
+  expect(node('.performance-live-metric').textContent).toContain('Measured groups')
+  expect(leaders()[0]).toBe('Top · Renderer 12.8%')
   app.cpuPercent = 0
   for (const group of app.groups) group.cpuPercent = 0
   await render(value)
@@ -197,6 +203,8 @@ it('keeps separate Host source times and does not use free memory to invent pres
   await render(value)
   expect(node('[data-memory-pressure]').textContent).toBe('Unavailable')
   expect(node('.performance-host-sources').textContent).toContain('Pressure is not supported')
+  expect(node('.performance-host-load').textContent).toContain('8 logical cores')
+  expect(node('.performance-host-load').textContent).toContain('Waiting for interval')
   expect(node('.performance-host-load [aria-label="System CPU unavailable"]').querySelector('circle')).toBeNull()
   expect(document.querySelectorAll('.performance-host-load [role="meter"]')).toHaveLength(1)
   expect(node('[data-host-volume]').textContent).toContain('19.0 GiB')

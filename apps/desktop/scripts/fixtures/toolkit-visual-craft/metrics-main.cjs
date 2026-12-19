@@ -73,10 +73,11 @@ app.whenReady().then(async () => {
           true, 'CPU and memory strokes reach their latest readings after resize')
         assert.equal(await read(`(() => {
           const body = document.querySelector('.performance-body').getBoundingClientRect()
-          const readings = document.querySelectorAll('.performance-metric__leader, .performance-host-gauge')
-          return readings.length === 4 && [...readings].every(item => {
+          const leaders = document.querySelectorAll('.performance-metric__leader')
+          const gauges = document.querySelectorAll('.performance-host-gauge')
+          return leaders.length === 2 && gauges.length === 2 && [...leaders, ...gauges].every(item => {
             const box = item.getBoundingClientRect()
-            return box.width > 0 && box.height > 0 && item.scrollWidth <= item.clientWidth &&
+            return item.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && item.scrollWidth <= item.clientWidth &&
               box.top >= body.top && box.bottom <= body.bottom && box.left >= body.left && box.right <= body.right
           })
         })()`), true, 'Both leading groups and whole-host dials fit above the footer on first open')
