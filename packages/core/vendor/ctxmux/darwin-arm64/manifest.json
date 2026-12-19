@@ -1,8 +1,8 @@
 {
   "schema": "ctxmux.local-artifacts.v1",
   "source": {
-    "commit": "50e7d8a78ac4403e50a895d06a80f11628121832",
-    "tree": "64775bd427355e616d836d8285b4c0b704ee2451",
+    "commit": "64a471435445ded7564b95dc010e9f2bbf856bce",
+    "tree": "c10dde7824fedca49295093330789ecee96eaee1",
     "worktree_clean": true
   },
   "product": {
@@ -51,8 +51,8 @@
       "version": "0.1.1",
       "protocol": 32,
       "path": "bin/ctxmuxd",
-      "sha256": "cf991be35598d63e65a73f41d36a4e6b9cc0fc583dc4e385da65461bfd7eff3c",
-      "bytes": 9412224,
+      "sha256": "1c4c45790a1f36f7a1ad757448cb2e27d579fb359da656d1f2d5b60cca92913a",
+      "bytes": 9411808,
       "mode": "0755"
     }
   ],
