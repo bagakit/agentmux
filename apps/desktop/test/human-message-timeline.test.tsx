@@ -1376,3 +1376,155 @@ it('refreshes the visible archive and located messages for a live change without
   await render(2)
   expect(dom.container.querySelector('.hi-context-reader')?.textContent).toContain(text)
 })
+
+const archiveSummary = '.hi-archive .hi-search-summary'
+const archiveAction = archiveSummary + ' button'
+const archiveResults = '.hi-archive-results'
+const archiveStatus = () => dom.container.querySelector(archiveSummary)!.textContent
+const renderArchive = (liveKey: number, revision = item.revision) =>
+  dom.render(<MessageTimeline item={{ ...item, revision }} collected={false} liveKey={liveKey}/>)
+
+it('keeps a stopped archive stopped even before its first page arrives', async () => {
+  const slow = Promise.withResolvers<UserContextResultMap['context.history']>()
+  history.mockResolvedValueOnce({ source, events: [], next: null }).mockReturnValueOnce(slow.promise)
+    .mockResolvedValue({ source, events: [row('current', 2)], next: null })
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  await dom.click(archiveAction)
+  expect(archiveStatus()).toContain('Search earlier')
+  await renderArchive(1, 'new')
+  await act(async () => slow.resolve({ source, events: [row('obsolete', 1)], next: null }))
+  expect(history).toHaveBeenCalledTimes(2)
+  expect(messages(archiveResults)).toEqual([])
+  expect(archiveStatus()).not.toContain('End of saved history')
+  await dom.click(archiveAction)
+  expect(messages(archiveResults)).toEqual(['message current'])
+  expect(history).toHaveBeenCalledTimes(3)
+})
+
+it('rechecks a stopped archive only through its last page, preserves the visible message and resumes there', async () => {
+  const { scroll } = laidOutLog()
+  const slow = Promise.withResolvers<UserContextResultMap['context.history']>()
+  const events = Array.from({ length: 10 }, (_, i) => row('entry-' + (10 - i), 10 - i))
+  history.mockResolvedValueOnce({ source, events: [], next: null })
+    .mockResolvedValueOnce({ source, events, next: 1 })
+    .mockReturnValueOnce(slow.promise)
+    .mockImplementation(async request => request.after
+      ? { source, events: [row('earlier', 20, { at: 1 })], next: null }
+      : { source, events: [row('fresh', 11, { at: 10000 }), ...events], next: 1 })
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  await dom.click(archiveAction)
+  const view = dom.container.querySelector<HTMLElement>(archiveResults)!
+  await scroll(85, view)
+  await renderArchive(1, 'new')
+  await act(async () => slow.resolve({ source, events: [row('obsolete', 99)], next: null }))
+  expect(archiveStatus()).toContain('11 checked')
+  expect(archiveStatus()).toContain('Search earlier')
+  expect(messages(archiveResults)[0]).toBe('message fresh')
+  expect(dom.container.querySelector(archiveResults)).toBe(view)
+  expect(view.scrollTop).toBe(125)
+  expect(history.mock.calls.map(([request]) => request.after)).toEqual([undefined, undefined, 1, undefined])
+  await dom.click(archiveAction)
+  expect(history).toHaveBeenLastCalledWith(expect.objectContaining({ after: 1, beforeAt: 1000 }))
+  expect(messages(archiveResults).at(-1)).toBe('message earlier')
+  expect(archiveStatus()).toContain('End of saved history')
+})
+
+it('combines live changes during an archive search without restarting its budget or extending it on recheck', async () => {
+  const slow = Promise.withResolvers<UserContextResultMap['context.history']>()
+  const first = Array.from({ length: 19 }, (_, index) => row('saved-' + index, 30 - index))
+  history.mockResolvedValueOnce({ source, events: [], next: null })
+    .mockResolvedValueOnce({ source, events: first, next: 12 })
+    .mockReturnValueOnce(slow.promise)
+    .mockResolvedValueOnce({ source, events: [row('changed', 35, { at: 30000 })], next: 35 })
+    .mockResolvedValueOnce({ source, events: [row('previous', 11)], next: 11 })
+    .mockResolvedValueOnce({ source, events: [row('end', 1)], next: null })
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  await renderArchive(1)
+  await renderArchive(2)
+  expect(history).toHaveBeenCalledTimes(3)
+  expect(archiveStatus()).toContain('19 matches')
+  await act(async () => slow.resolve({ source, events: [row('previous', 11)], next: 11 }))
+  expect(history.mock.calls.map(([request]) => request.after)).toEqual([undefined, undefined, 12, undefined, 35])
+  expect(archiveStatus()).toContain('Search earlier')
+  expect(messages(archiveResults)).toEqual(['message changed', 'message previous'])
+  await dom.click(archiveAction)
+  expect(history).toHaveBeenLastCalledWith(expect.objectContaining({ after: 11, beforeAt: 11000 }))
+  expect(archiveStatus()).toContain('End of saved history')
+})
+
+it('keeps checked archive pages through a transient failure, retries only the check and retires invalid versions', async () => {
+  const events = [row('first', 8)]
+  const page = { source, events, next: 8 }
+  const checked = { source, events: [row('earlier', 6)], next: null }
+  history.mockResolvedValueOnce({ source, events: [], next: null })
+    .mockResolvedValueOnce(page).mockResolvedValueOnce(checked)
+    .mockResolvedValueOnce({ ...page, events: [row('replacement', 8)] }).mockRejectedValueOnce(Error('Connection interrupted'))
+    .mockResolvedValueOnce(page).mockResolvedValueOnce({ ...checked, events: [row('updated', 7)] })
+    .mockRejectedValueOnce(Object.assign(Error('This version is no longer available'), { code: 'INVALID_CONTROL_REQUEST' }))
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  await renderArchive(1)
+  expect(archiveStatus()).toContain('Connection interrupted')
+  expect(messages(archiveResults)).toEqual(['message first', 'message earlier'])
+  await dom.click(archiveAction)
+  expect(messages(archiveResults)).toEqual(['message first', 'message updated'])
+  expect(archiveStatus()).toContain('End of saved history')
+  await renderArchive(2)
+  expect(messages(archiveResults)).toEqual([])
+  expect(archiveStatus()).toContain('This version is no longer available')
+  expect(history.mock.calls.map(([request]) => request.after)).toEqual([undefined, undefined, 8, undefined, 8, undefined, 8, undefined])
+})
+
+it('reconciles the visible archive only after returning from a live location and keeps the result position', async () => {
+  const { scroll } = laidOutLog()
+  const events = Array.from({ length: 8 }, (_, index) => row('entry-' + index, 8 - index))
+  history.mockResolvedValueOnce({ source, events: [], next: null })
+    .mockResolvedValueOnce({ source, events, next: null })
+    .mockResolvedValueOnce({ source, events, next: null })
+    .mockResolvedValueOnce({ source, events: [row('located', 8)], next: null })
+    .mockResolvedValueOnce({ source, events: [row('new', 10), ...events], next: null })
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  const view = dom.container.querySelector<HTMLElement>(archiveResults)!
+  await scroll(90, view)
+  await dom.click('.hi-archive-results .hi-show-chat')
+  await renderArchive(1)
+  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 8, 8])
+  expect(messages('.hi-context-reader')).toEqual(['message located'])
+  await dom.click('.hi-context-reader .hi-search-summary button')
+  expect(messages(archiveResults)[0]).toBe('message new')
+  expect(history).toHaveBeenCalledTimes(5)
+  expect(dom.container.querySelector(archiveResults)).toBe(view)
+  expect(view.scrollTop).toBe(130)
+})
+
+it('pins a full archive page to its checked interval and resumes after the original timestamp tie', async () => {
+  const { scroll } = laidOutLog()
+  const events = Array.from({ length: 20 }, (_, i) => row('saved-' + i, 40 - i))
+  const earlier = row('same millisecond', 19, { at: 21000, truncated: true })
+  const incoming = [row('new', 41), ...events, earlier]
+  history.mockResolvedValueOnce({ source, events: [], next: null })
+    .mockResolvedValueOnce({ source, events, next: 21 })
+    .mockImplementation(async ({ after, range }) => {
+      if (after) return { source, events: [{ ...earlier, truncated: false }], next: null }
+      const batch = incoming.filter(event => !range || event.at < range.to && event.at >= range.from)
+      return { source, events: batch.slice(0, 20), next: batch.length > 20 ? batch[19]!.sequence : null }
+    })
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  const view = dom.container.querySelector<HTMLElement>(archiveResults)!
+  await scroll(650, view)
+  await renderArchive(1)
+  expect(history).toHaveBeenCalledTimes(3)
+  expect(messages(archiveResults).at(-1)).toBe('message saved-19')
+  expect(view.scrollTop).toBe(650)
+  expect(archiveStatus()).toContain('20 checked')
+  expect(archiveStatus()).toContain('Search earlier')
+  expect(body).not.toHaveBeenCalled()
+  await dom.click(archiveAction)
+  expect(history).toHaveBeenLastCalledWith({ source, order: 'sent', limit: 20, recent: true, bodies: true, after: 21, beforeAt: 21000 })
+  expect(messages(archiveResults).at(-1)).toBe('message same millisecond')
+})
