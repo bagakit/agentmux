@@ -14,6 +14,7 @@ describe('Window utility status bar', () => {
     expect(keyboard).toBeGreaterThan(-1)
     expect(markup).not.toContain('project-rail-toolbar')
     expect(markup).toContain('width="14"')
-    expect(markup.match(/<button/g)).toHaveLength(1)
+    expect(markup.indexOf('aria-label="Documentation"')).toBeGreaterThan(keyboard)
+    expect(markup).not.toContain('aria-label="Automation')
   })
 })

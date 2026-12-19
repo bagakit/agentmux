@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { WindowUtilityBar } from '../src/renderer/src/components/WindowUtilityBar'
+import { ToolkitStatusBar } from '../src/renderer/src/components/toolkit/ToolkitStatusBar'
 import { AutomationEntry, renderScheduleCopy } from '../src/renderer/src/components/automation/AutomationEntry'
 import { api } from '../src/renderer/src/lib/api'
 import { agentScheduleTarget } from '../src/renderer/src/lib/schedule-draft'
@@ -34,7 +35,7 @@ it.each(['session', 'global', 'composer'])('keeps loading feedback inside the or
   const schedules = vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
   const overview = vi.spyOn(api.automation, 'workspace').mockResolvedValue({ asOf: 1, rows: [], coverage: [] })
   const readMessage = vi.fn(() => dom.draft())
-  await dom.render(entry === 'global' ? <WindowUtilityBar toolkit={null} /> : entry === 'composer'
+  await dom.render(entry === 'global' ? <WindowUtilityBar toolkit={<ToolkitStatusBar />} /> : entry === 'composer'
     ? renderScheduleCopy(session, readMessage) : <AutomationEntry session={session} />)
   const button = dom.container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
   const label = button.getAttribute('aria-label')

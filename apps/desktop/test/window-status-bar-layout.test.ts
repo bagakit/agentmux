@@ -1,42 +1,40 @@
-import { readFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { expect, it } from 'vitest'
+import { createMoteApp } from './fixtures/mote-app'
+import { useAppStore } from '../src/renderer/src/store'
 
-const appSource = readFile(fileURLToPath(new URL('../src/renderer/src/App.tsx', import.meta.url)), 'utf8')
-const railSource = readFile(fileURLToPath(new URL('../src/renderer/src/components/WorkspaceSidebar.tsx', import.meta.url)), 'utf8')
-const stylesSource = readFile(fileURLToPath(new URL('../src/renderer/src/styles/agent.css', import.meta.url)), 'utf8')
+it('keeps navigation and notices ahead of help and the single right-side Toolkit', async () => {
+  const app = createMoteApp()
+  try {
+    await app.mount()
+    const footer = app.container.querySelector('footer.window-status-bar')!
+    const navigation = footer.querySelector('nav')!
+    const right = footer.querySelector('.window-status-bar__right')!
+    const notices = right.querySelector('.global-system-notices__trigger')!
+    const help = right.querySelector('[aria-label="Window tools"]')!
+    const toolkit = right.querySelector('[aria-label="Toolkit"]')!
+    expect(app.container.querySelectorAll('[aria-label="Toolkit"][role="group"]')).toHaveLength(1)
+    expect(navigation.querySelector('button[aria-label="Settings"]')).not.toBeNull()
+    expect(right.querySelector('button[aria-label="Settings"]')).toBeNull()
+    for (const [left, next] of [[navigation, notices], [notices, help], [help, toolkit]] as const) {
+      expect(left.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
 
-describe('window utility status bar layout', () => {
-  it('keeps navigation first and window utilities in the right footer group', async () => {
-    const app = await appSource
-    const rail = await railSource
-    const styles = await stylesSource
-    expect(app).toContain('<WindowUtilityBar toolkit={<ToolkitStatusBar />} />')
-    expect(app).not.toContain('className="window-status-bar__status"')
-    expect(app).toContain('className="window-status-bar__right"')
-    expect(app).not.toContain('ProjectRailToolbar')
-    expect(rail).not.toContain('ProjectRailToolbar')
-    expect(styles).toContain('.window-status-bar__utilities')
-    expect(app).toContain('toolkit={<ToolkitStatusBar />}')
-    expect(app).not.toContain('ResourceUsagePanel')
-    expect(styles).toContain('.window-status-bar__right')
-    const start = app.indexOf('<footer className="window-status-bar">')
-    const end = app.indexOf('</footer>', start)
-    expect(start).toBeGreaterThan(-1)
-    expect(end).toBeGreaterThan(start)
-    const footer = app.slice(start, end)
-    expect(footer).toContain('<SurfaceSwitch settingsOpen={Boolean(settingsRoute)} onCloseSettings={closeSettings} />')
-    expect(footer).toContain('toolkit={<ToolkitStatusBar />}')
-    const navigation = footer.indexOf('window-status-bar__surface-switch')
-    const right = footer.indexOf('window-status-bar__right')
-    const utilities = footer.indexOf('<WindowUtilityBar')
-    expect(navigation).toBeGreaterThan(-1)
-    expect(right).toBeGreaterThan(navigation)
-    expect(utilities).toBeGreaterThan(right)
-    const rule = styles.match(/\.window-status-bar__surface-switch\s*\{([^}]+)\}/)
-    expect(rule).not.toBeNull()
-    expect(rule![1]).toContain('flex: 0 0 auto')
-    expect(rule![1]).not.toContain('position: absolute')
-    expect(rule![1]).not.toContain('translate')
-  })
+    const config = useAppStore.getState().config!
+    const automation = toolkit.querySelector('button[aria-label^="Automation"]')
+    expect(automation).not.toBeNull()
+    await act(async () => useAppStore.setState({ config: { ...config, toolkit: { tools: [] } } }))
+    expect(toolkit.querySelector('[aria-label="Custom tools"]')).toBeNull()
+    expect(toolkit.querySelector('.toolkit-statusbar__divider')).toBeNull()
+    await act(async () => useAppStore.setState({ config: { ...config, toolkit: { tools: [{
+      id: 'local', revision: 'saved', name: 'Local', icon: 'terminal', enabled: true,
+      statusBar: 'icon', script: '', workspacePath: '.', args: []
+    }] } } }))
+    expect(toolkit.querySelector('[aria-label="Custom tools"] button')).not.toBeNull()
+    expect(toolkit.querySelectorAll('.toolkit-statusbar__divider')).toHaveLength(1)
+    expect(toolkit.querySelector('button[aria-label^="Automation"]')).toBe(automation)
+  } finally {
+    await app.dispose()
+  }
 })
