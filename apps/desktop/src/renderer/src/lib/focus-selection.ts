@@ -31,6 +31,13 @@ export function focusSelectionReferences(selection: ReadonlyMap<string, AgentMux
   })
 }
 
+// Keep the object used by the selection/receipt map. History also needs facts confirmed since selection.
+export function snapshotFocusAgent(agent: SelectedFocusAgent): SelectedFocusAgent {
+  if (agent.source || agent.runtimeId) return agent
+  const runtimeId = deriveRuntimeId(useAppStore.getState(), agent.hostId)
+  return runtimeId ? { ...agent, runtimeId } : agent
+}
+
 export function focusRecipients(selection: ReadonlyMap<string, SelectedFocusAgent>) {
   const agents = new Map<string, SelectedFocusAgent>()
   const state = useAppStore.getState()

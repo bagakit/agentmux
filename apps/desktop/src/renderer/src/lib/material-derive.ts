@@ -8,7 +8,7 @@ import { deriveRuntimeId, matchesDeriveRuntime } from './derive-source-identity'
 import { handoffAgentTask } from './agent-task-handoff'
 import { type ExistingAgentTarget, selectedAgentSession } from './session-presentation'
 import { type Answer, originalAccess, readMaterialReplies } from './focus-replies'
-import type { SelectedFocusAgent } from './focus-selection'
+import { snapshotFocusAgent, type SelectedFocusAgent } from './focus-selection'
 import type { FocusContext } from './focus-context'
 import type { QuerySummary, StoredInput } from './focus-query-rounds'
 import { useAppStore } from '../store'
@@ -86,7 +86,8 @@ export async function sendMaterials(items: readonly MaterialInput[], sources: re
   if (!current || conversationRevision(current) !== conversationRevision(action)) throw new Error('Action changed. Review its conditions again.')
   const eligibility = evaluateAgentDeriveInputs(current, prepared.items)
   if (!eligibility.eligible || !instruction.trim()) throw new Error(eligibility.reason ?? 'Enter instructions.')
-  const agent = agentFor(target), inputs = prepared.items.map(item => item.origin)
+  const agent = agentFor(target)
+  const inputs: StoredInput[] = confirmed.items.map(({ origin }) => ({ ...origin, agent: snapshotFocusAgent(origin.agent) }))
   const references = inputs.flatMap(input => {
     const { agent } = input
     if (agent.source && !originalAccess(agent, sources)) throw new Error('The original source is no longer available.')

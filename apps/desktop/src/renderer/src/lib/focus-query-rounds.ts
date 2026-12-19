@@ -94,7 +94,8 @@ function restoreStep(value: unknown, earlier: Map<string, QuerySummary>, round: 
       if (!id(input.resultId)) return
       const parent = earlier.get(input.resultId)?.recipient
       if (!parent || parent.agent.hostId !== agent.hostId || parent.agent.sid !== agent.sid ||
-          parent.agent.runtimeId !== agent.runtimeId || parent.agent.source?.runtimeId !== agent.source?.runtimeId || !sameLocation(parent.reply, ref)) return
+          parent.agent.runtimeId !== undefined && parent.agent.runtimeId !== agent.runtimeId ||
+          parent.agent.source?.runtimeId !== agent.source?.runtimeId || !sameLocation(parent.reply, ref)) return
     }
     inputs.push({ kind: 'excerpt', agent, location: ref, ...(input.resultId ? { resultId: input.resultId } : {}) })
   }

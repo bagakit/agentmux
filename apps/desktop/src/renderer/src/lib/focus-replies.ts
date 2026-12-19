@@ -7,7 +7,7 @@ import type { FocusContext } from './focus-context'
 import { matchesDeriveRuntime } from './derive-source-identity'
 import { originalSourceInputOwnerKey } from './original-space-navigation'
 import { selectedAgentSession } from './session-presentation'
-import { focusRecipients, queueFocusQuery, type SelectedFocusAgent } from './focus-selection'
+import { focusRecipients, queueFocusQuery, snapshotFocusAgent, type SelectedFocusAgent } from './focus-selection'
 import { recentQueryLimit, type QueryRecipient, type FocusQueryRound, type QueryAddress, type ReplyLocation } from './focus-query-rounds'
 
 export function updateQuery(id: string, change: (round: FocusQueryRound) => FocusQueryRound) {
@@ -22,11 +22,12 @@ export function updateQuery(id: string, change: (round: FocusQueryRound) => Focu
 export function sendQuery(selection: readonly SelectedFocusAgent[], text: string, sources: readonly FocusContext[],
   parent: string | undefined, issue: (agent: SelectedFocusAgent, error: unknown) => void) {
   const agents = focusRecipients(new Map(selection.map((agent, i) => [String(i), agent])))
+  const frozen = agents.map(snapshotFocusAgent)
   const inputs = new Map<SelectedFocusAgent, QueryAddress>()
   const results = queueFocusQuery(agents, text, sources, issue, (agent, input) => inputs.set(agent, input))
-  const recipients = agents.map(agent => {
+  const recipients = agents.map((agent, i) => {
     const input = inputs.get(agent)
-    return { agent, receipt: results.get(agent)!, ...(input ? { input } : {}) }
+    return { agent: frozen[i]!, receipt: results.get(agent)!, ...(input ? { input } : {}) }
   })
   const round = { id: mintObjectId(), createdAt: Date.now(), text, recipients, ...(parent ? { parent } : {}) }
   useAppStore.setState(state => ({ focusQueryRounds: [round, ...state.focusQueryRounds].slice(0, recentQueryLimit) }))
