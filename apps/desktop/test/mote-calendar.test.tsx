@@ -10,6 +10,7 @@ import type { FutureProgressInputOwner } from '@agentmux/host/continuous-progres
 import { DateTime } from 'luxon'
 import * as scheduleClock from '../src/renderer/src/lib/schedule-clock'
 import * as scheduleCalendar from '@agentmux/core/schedule-calendar'
+import { MoteCalendarOccurrenceEditor } from '../src/renderer/src/components/MoteCalendarOccurrenceEditor'
 import { MoteCalendar } from '../src/renderer/src/components/MoteCalendar'
 import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { motePresenceSourceId } from '@agentmux/core/mote-preferences'
@@ -488,6 +489,42 @@ describe('Mote calendar original schedule consumer', () => {
       expect(dom.container.querySelectorAll('[data-schedule-id]')).toHaveLength(65)
       expect(api.schedule.list).toHaveBeenLastCalledWith(expect.objectContaining({ mote: moteTarget, cursor: expect.any(String) }))
     } finally { held.resolve() }
+  })
+
+  it('keeps a fresh occurrence edit when the original succeeds before the reopened retry', async () => {
+    const { afterMs: _, ...base } = saved('reopened-series', { nextCheckAt: now + 300_000 })
+    const record = { ...base, everyMs: 3_600_000 }
+    await owner([record])
+    const editOccurrence = vi.mocked(api.schedule.editOccurrence)
+    const write = editOccurrence.getMockImplementation()!
+    const first = deferred<void>(), retry = deferred<void>()
+    for (const release of [first, retry]) editOccurrence.mockImplementationOnce(async params => {
+      const receipt = await write(params)
+      await release.promise
+      return receipt
+    })
+    const editor = <MoteCalendarOccurrenceEditor record={record} originalAt={record.nextCheckAt} timezone="UTC" now={now}
+      accept={vi.fn()} close={vi.fn()} openSeries={vi.fn()} />
+    const local = (offset: number) => DateTime.fromMillis(record.nextCheckAt + offset, { zone: 'UTC' }).toFormat("yyyy-MM-dd'T'HH:mm")
+    const input = () => dom.container.querySelector<HTMLInputElement>('[aria-label="Move to"]')!
+    try {
+      await dom.render(editor)
+      await edit('Move to', local(600_000))
+      await button('Save new time')
+      await vi.waitFor(() => expect(editOccurrence).toHaveBeenCalledOnce())
+      await dom.render(null)
+      await dom.render(editor)
+      await button('Retry original operation')
+      await vi.waitFor(() => expect(editOccurrence).toHaveBeenCalledTimes(2))
+      expect(editOccurrence.mock.calls[1]).toEqual(editOccurrence.mock.calls[0])
+      await act(async () => { first.resolve(); await editOccurrence.mock.results[0]!.value })
+      expect(input().disabled).toBe(false)
+      const fresh = local(1_200_000)
+      await edit('Move to', fresh)
+      await act(async () => { retry.resolve(); await editOccurrence.mock.results[1]!.value })
+      expect(input().value).toBe(fresh)
+      expect(editOccurrence).toHaveBeenCalledTimes(2)
+    } finally { first.resolve(); retry.resolve() }
   })
 
   it('edits, skips and restores the same future occurrence inside the selected calendar period', async () => {
@@ -1060,6 +1097,37 @@ describe('Mote calendar original schedule consumer', () => {
       expect(api.schedule.subscribe).toHaveBeenCalledOnce()
       expect(await fixture!.store.load()).toHaveLength(1)
     } finally { held.resolve() }
+  })
+
+  it('inspects an older subscription without locking or reporting into the independent request', async () => {
+    await owner([])
+    const subscribe = vi.mocked(api.schedule.subscribe)
+    subscribe.mockRejectedValueOnce(Error('Original save unknown')).mockRejectedValueOnce(Error('Independent save unknown'))
+    const waiting = deferred<void>()
+    const inspect = vi.mocked(api.schedule.inspect)
+    const read = inspect.getMockImplementation()!
+    inspect.mockImplementationOnce(async params => { await waiting.promise; return read(params) })
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const dialog = () => document.querySelector<HTMLElement>('.schedule-subscription-dialog')!
+    const add = () => dialog()?.querySelector<HTMLButtonElement>('[aria-label="Subscribe to DreamingRSI"]')
+    const control = (label: string) => [...dialog().querySelectorAll('button')].find(item => item.textContent === label)
+    await vi.waitFor(() => expect(add()).toBeTruthy())
+    await act(async () => add()!.click())
+    await vi.waitFor(() => expect(control('Keep original and subscribe separately')).toBeTruthy())
+    const original = subscribe.mock.calls[0]![0]
+    await act(async () => control('Keep original and subscribe separately')!.click())
+    try {
+      await act(async () => control('Check saved request')!.click())
+      expect(inspect).toHaveBeenCalledExactlyOnceWith({ operationId: original.operationId })
+      expect(add()?.getAttribute('aria-disabled')).toBeNull()
+      await act(async () => add()!.click())
+      await vi.waitFor(() => expect(dialog().textContent).toContain('Independent save unknown'))
+      await act(async () => { waiting.resolve(); await inspect.mock.results[0]!.value })
+      expect(dialog().textContent).toContain('Independent save unknown')
+      expect(control('Check saved request')!.parentElement?.textContent).toContain('still unconfirmed')
+      expect(subscribe).toHaveBeenCalledTimes(2)
+    } finally { waiting.resolve() }
   })
 
   it('keeps an uncertain subscription for inspection while independently subscribing to the same definition', async () => {
