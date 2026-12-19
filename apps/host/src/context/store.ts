@@ -479,7 +479,7 @@ export class ContextStore {
     const { table,condition,args } = visibility(subscription.scope)
     const row = this.db.prepare(`SELECT data FROM ${table} WHERE source=? AND seq=?${condition}`)
       .get(sourceKey(subscription.source),sequence,...args)
-    if (!row) denied()
+    if (!row) throw new AgentMuxError('This message could not be verified in the current reading range.', 'CONTROL_PERMISSION_DENIED')
     return JSON.parse(String(row.data)) as ContextSignal
   }
   read(subscription: ContextSubscription, sequence: number) {
