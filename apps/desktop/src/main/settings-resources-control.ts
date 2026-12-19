@@ -102,10 +102,11 @@ export async function executeSettingsResourcesControl(request: Request, owner: C
       changed = true
       return replace(current, resource, request.id, undefined)
     }
-    // Null names Prompt unbind or avatar reset, never arbitrary field deletion.
+    // Only explicit optional-field reset intents may remove or clear values.
     if (Object.hasOwn(request.changes, 'id')) fail('SETTING_IDENTITY_IMMUTABLE', 'Resource identity cannot be changed.')
     const combined = { ...existing.value, ...request.changes }
     if (resource === 'executors' && request.changes.avatar === null) combined.avatar = {}
+    if (resource === 'executors' && request.changes.rotation === null) delete combined.rotation
     const value = validate(resource, resource === 'prompts' ? normalizePrompt(combined) : combined, false)
     const changes = Object.fromEntries(Object.keys(request.changes).map((key) => [key,
       resource === 'prompts' && (key === 'providerId' || key === 'reactionIcon') && request.changes[key] === null ? null : value[key]])) as Fields

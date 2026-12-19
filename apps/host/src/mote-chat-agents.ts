@@ -9,7 +9,7 @@ type Core = Pick<AgentMuxClient, 'inspectAgentCreation' | 'readAgentSession' | '
 export type MoteChatExecutorPort = {
   resolve(hostId: string, executorId: string): Promise<
     { providerId: string; revision: string; launch?: never } |
-    { providerId: string; revision?: never; launch: Pick<AgentMuxAgentCreateInput, 'commandOverride' | 'args' | 'env' | 'injectAgentMuxGuide'> }>
+    { providerId: string; revision?: never; launch: Pick<AgentMuxAgentCreateInput, 'commandOverride' | 'args' | 'env' | 'injectAgentMuxGuide' | 'terminalOnly' | 'executorRotation'> }>
   create(prepared: MoteChatPreparedLaunch): Promise<AgentMuxAgentCreationResult>
 }
 export type MoteChatAgentOptions = {

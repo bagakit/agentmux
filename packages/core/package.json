@@ -14,6 +14,10 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./executor-configuration": {
+      "types": "./dist/executor-configuration.d.ts",
+      "import": "./dist/executor-configuration.js"
+    },
     "./amux-protocol": {
       "types": "./dist/amux-protocol.d.ts",
       "import": "./dist/amux-protocol.js"

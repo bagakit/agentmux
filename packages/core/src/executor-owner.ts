@@ -7,6 +7,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
 import type { AgentCatalogEntry, AgentExecutorConfig } from './types.js'
+import { executorRotationSummary, parseAgentExecutorConfig } from './executor-configuration.js'
 import { executorLaunchOptions } from './executor-contract.js'
 import type {
   AgentMuxHostExecutorConfiguration, AgentMuxHostExecutorConfigureInput,
@@ -31,34 +32,17 @@ function text(value: unknown, label: string, max = 4096): string {
   }
   return value
 }
-function parseConfig(value: unknown): AgentExecutorConfig {
-  const input = record(value, ['label', 'providerId', 'command', 'args', 'env', 'injectAgentMuxGuide', 'terminalOnly'])
-  const command = text(input.command, 'Executor command').trim()
-  if (!isAbsolute(command) && command.includes('/')) {
-    throw new AgentMuxError('Executor command must be an absolute path or a command name on the target Host PATH. Register the wrapper with its absolute path.', 'INVALID_EXECUTOR_CONFIGURATION')
-  }
-  if (!Array.isArray(input.args) || input.args.length > 256 ||
-    input.args.some(arg => typeof arg !== 'string' || arg.includes('\0') || Buffer.byteLength(arg) > 16 * 1024)) {
-    throw new AgentMuxError('Executor arguments are invalid.', 'INVALID_EXECUTOR_CONFIGURATION')
-  }
-  const environment = record(input.env)
-  if (Object.keys(environment).length > 256 || Object.entries(environment).some(([key, value]) =>
-    !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(key) || typeof value !== 'string' || value.includes('\0') || Buffer.byteLength(value) > 16 * 1024)) {
-    throw new AgentMuxError('Executor environment is invalid.', 'INVALID_EXECUTOR_CONFIGURATION')
-  }
-  if (typeof input.injectAgentMuxGuide !== 'boolean') {
-    throw new AgentMuxError('Executor guide setting is invalid.', 'INVALID_EXECUTOR_CONFIGURATION')
-  }
-  if (input.terminalOnly !== undefined && input.terminalOnly !== true) {
-    throw new AgentMuxError('The Executor Terminal-only restriction must be true or absent.', 'INVALID_EXECUTOR_CONFIGURATION')
-  }
-  return { label: text(input.label, 'Executor label'), providerId: text(input.providerId, 'Executor Provider'), command,
-    args: [...input.args] as string[], env: { ...environment } as Record<string, string>, injectAgentMuxGuide: input.injectAgentMuxGuide,
-    ...(input.terminalOnly ? { terminalOnly: true } : {}) }
+function orderedEnv(env: Record<string, string>) {
+  return Object.fromEntries(Object.entries(env).sort(([a], [b]) => a.localeCompare(b)))
 }
+
 export function executorConfigurationRevision(config: AgentExecutorConfig): string {
-  return createHash('sha256').update(JSON.stringify({ ...config,
-    env: Object.fromEntries(Object.entries(config.env).sort(([a], [b]) => a.localeCompare(b))) })).digest('hex')
+  // Keep the previous bytes for non-rotating Executors. Profile order and explicit [] are meaningful.
+  const rotation = config.rotation
+  return createHash('sha256').update(JSON.stringify({ ...config, env: orderedEnv(config.env),
+    ...(rotation ? { rotation: { strategy: rotation.strategy, fallback: rotation.fallback, profiles: rotation.profiles.map(
+      ({ id, label, disabled, command, args, env }) => ({ id, label, disabled, command, args, env: env && orderedEnv(env) })
+    ) } } : {}) })).digest('hex')
 }
 
 /** Observe command availability in the inventory's context. It never executes a program. */
@@ -149,7 +133,7 @@ export class AgentMuxHostExecutorOwner {
       const state = record(JSON.parse(contents), ['schema', 'runtimeId', 'executors', 'registrationRevisions'])
       if (state.schema !== SCHEMA || state.runtimeId !== this.options.runtimeId) throw new Error('Executor configuration belongs to another semantic Host.')
       const values = record(state.executors)
-      const executors = Object.fromEntries(Object.entries(values).map(([id, value]) => [text(id, 'Executor ID', 512), parseConfig(value)]))
+      const executors = Object.fromEntries(Object.entries(values).map(([id, value]) => [text(id, 'Executor ID', 512), parseAgentExecutorConfig(value)]))
       // Legacy observation is not a forged historic registration ACK. Reads never save.
       const documentDigest = createHash('sha256').update(contents).digest('hex')
       const legacy = (id: string) => 'legacy-observation:' + createHash('sha256').update(JSON.stringify([documentDigest, this.options.runtimeId, id])).digest('hex')
@@ -190,13 +174,16 @@ export class AgentMuxHostExecutorOwner {
   private descriptor(executorId: string, config: AgentExecutorConfig, source: AgentMuxHostExecutorDescriptor['source'], registrationRevision?: string): AgentMuxHostExecutorDescriptor {
     return { executorId, label: config.label, providerId: config.providerId, command: config.command,
       source, configRevision: executorConfigurationRevision(config), ...(registrationRevision ? { registrationRevision } : {}),
-      ...(config.terminalOnly ? { terminalOnly: true } : {}), availability: 'unknown' }
+      ...(config.terminalOnly ? { terminalOnly: true } : {}),
+      ...(config.rotation ? { rotation: executorRotationSummary(config.rotation) } : {}), availability: 'unknown' }
   }
 
   private async observe(config: AgentExecutorConfig, known = this.options.catalog().some(provider => provider.id === config.providerId)): Promise<Probe> {
     if (!known) return {
       availability: 'check-failed', cause: { code: 'UNKNOWN_PROVIDER', message: 'This target Host does not currently support the registered Executor Provider. Its configuration and existing Agents are retained.' }
     }
+    // Profiles can override the command and PATH. Only launch knows the selected invocation.
+    if (config.rotation) return { availability: 'unknown' }
     return await probeCommand(config, this.options.environment?.() ?? process.env)
   }
 
@@ -214,7 +201,7 @@ export class AgentMuxHostExecutorOwner {
       const options = declarations.get(config.providerId)
       if (id !== undefined && options) descriptor.launchOptions = structuredClone(executorLaunchOptions(options, config.terminalOnly))
       if (input.refresh) {
-        const key = JSON.stringify([config.providerId, config.command, config.env.PATH])
+        const key = JSON.stringify([config.providerId, config.command, config.env.PATH, !!config.rotation])
         const observation = observations.get(key) ?? this.observe(config, declarations.has(config.providerId))
         observations.set(key, observation)
         Object.assign(descriptor, await observation)
@@ -265,7 +252,7 @@ export class AgentMuxHostExecutorOwner {
   }
 
   async configure(input: AgentMuxHostExecutorConfigureInput): Promise<AgentMuxHostExecutorConfiguration> {
-    const executorId = text(input.executorId, 'Executor ID', 512), config = parseConfig(input.config)
+    const executorId = text(input.executorId, 'Executor ID', 512), config = parseAgentExecutorConfig(input.config)
     const expectedRevision = input.expectedRevision === undefined ? undefined : text(input.expectedRevision, 'Expected Executor revision', 512)
     return await this.serialized(async () => {
       const state = await this.read(), current = state.executors, selected = (await this.entries(current, executorId)).get(executorId)

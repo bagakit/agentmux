@@ -20,6 +20,8 @@ import type { AgentObservation, observeAgent } from './agent-status-freshness.js
 export type AgentMuxAgentCreateInput = {
   /** Exact Executor restriction supplied by its configuration owner. */
   terminalOnly?: true
+  /** Resolved privately by the configuration owner for new Sessions only. */
+  executorRotation?: import('./types.js').AgentExecutorRotation
   toolExecution?: import('./agent-tool-execution.js').AgentToolExecutionBinding
   agentSessionId?: string
   createOperationId?: string

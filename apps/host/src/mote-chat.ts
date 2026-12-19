@@ -1,4 +1,4 @@
-import { AgentMuxError, spatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxSpatialStateStore } from '@agentmux/core'
+import { AgentMuxError, executorLaunchConfiguration, spatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxSpatialStateStore } from '@agentmux/core'
 import { createMoteChatAgents } from './mote-chat-agents.js'
 import { createHostMoteMembership } from './mote-membership.js'
 import { createMoteChatResources, readConfiguredExecutor, readMoteResourceConfiguration } from './mote-resources.js'
@@ -23,10 +23,7 @@ export function createHostMoteChat(options: {
       resolve: async (hostId, executorId) => {
         exact(hostId)
         const config = await readConfiguredExecutor(options.configurationPath, executorId)
-        return { providerId: config.providerId, launch: {
-          commandOverride: config.command, args: [...config.args],
-          env: { ...config.env }, injectAgentMuxGuide: config.injectAgentMuxGuide
-        } }
+        return { providerId: config.providerId, launch: executorLaunchConfiguration(config) }
       },
       create: async prepared => {
         if (prepared.executorRevision !== undefined) throw new AgentMuxError('This original prepared creation belongs to another Executor owner. Retain its exact operation and inspect it without recomposing.', 'MOTE_CHAT_EXECUTOR_UNCONFIRMED')

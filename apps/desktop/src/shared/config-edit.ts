@@ -177,18 +177,19 @@ export function applyConfigEdit(current: AppConfig, before: AppConfig, after: Ap
       }
       return result
     }
-    // Environment is one literal launch value, never a merge of independently authored keys.
-    if (/^executors\.[^.]+\.env$/.test(path)) {
+    // Environment and ordered rotation are each one authored value.
+    if (/^executors\.[^.]+\.(env|rotation)$/.test(path)) {
       if (!configValuesEqual(actual, expected)) throw new ConfigConflict(path)
       return requested
     }
     if (path === 'executors') {
       for (const [id, original] of Object.entries(before.executors)) {
         if (!Object.hasOwn(after.executors, id) || !Object.hasOwn(current.executors, id)) continue
-        // Launch arguments belong to the Provider seen by the editor. An ID may have
+        // Launch arguments and profiles belong to the Provider seen by the editor. An ID may have
         // been removed and reused while the editor was open.
         if (current.executors[id]!.providerId !== original.providerId &&
-            !configValuesEqual(after.executors[id]!.args, original.args)) throw new ConfigConflict(`executors.${id}.providerId`)
+            (!configValuesEqual(after.executors[id]!.args, original.args) ||
+              !configValuesEqual(after.executors[id]!.rotation, original.rotation))) throw new ConfigConflict(`executors.${id}.providerId`)
       }
     }
     // Each exact container authors one display choice; unrelated containers merge independently.

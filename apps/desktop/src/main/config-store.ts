@@ -2,7 +2,7 @@ import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { parseFocusProjects } from '../shared/focus-project-preferences.js'
 import { readMeshLocation } from '../shared/mesh-map-locations.js'
 import { parseFocusZonePresentations } from '../shared/focus-zone-presentation.js'
-import { isSurveySiteNotesPreference, parseGoalsCommonActions } from '@agentmux/core'
+import { isSurveySiteNotesPreference, parseAgentExecutorRotation, parseGoalsCommonActions } from '@agentmux/core'
 import { validateReservedWorkspaceConfigEdit } from './workspace-location.js'
 import { SURVEY_THUMBNAIL_HEIGHT, SURVEY_THUMBNAIL_COLUMNS } from '../shared/survey-thumbnail-layout.js'
 import { SURVEY_GROUP_GAP_MINUTES, SURVEY_PAGE_GROUPINGS } from '../shared/survey-browsing.js'
@@ -131,6 +131,13 @@ export const executorSchema = z
     env: environmentSchema,
     injectAgentMuxGuide: z.boolean(),
     terminalOnly: z.literal(true).optional(),
+    rotation: z.unknown().transform((value, context) => {
+      try { return parseAgentExecutorRotation(value) }
+      catch {
+        context.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid Executor rotation.' })
+        return z.NEVER
+      }
+    }).optional(),
     avatar: z.object({
       tint: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
       badge: z.enum(AGENT_AVATAR_BADGE_IDS).optional()

@@ -9,6 +9,7 @@ import { settingsResourceRecord } from './settings-resource-json.js'
 import type { AgentMuxControlSettingsResourceFields } from './control.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
+import { parseAgentExecutorConfig } from './executor-configuration.js'
 import type { AgentMuxCreationTrust, AgentMuxCreationAuthorityIdentity } from './agent-creation-admission.js'
 import { parseAgentMuxCreationTrust, parseAgentMuxCreationTrustInput, type AgentMuxCreationTrustInput } from './agent-creation-admission.js'
 import { outpostInventoryView, parseHostExecutorDescriptor, parseHostExecutorInventory, type AgentMuxHostExecutorInventory, type AgentMuxHostExecutorConfiguration, type AgentMuxHostExecutorConfigureInput, type AgentMuxHostExecutorRemoval } from './executor-contract.js'
@@ -143,10 +144,11 @@ export function parseHostSettingsParams<M extends HostSettingsMethod>(method: M,
   }
   if (method === 'settings.executors.register') {
     const p = rpcRecord(value, ['hostId', 'executorId', 'input']), input = rpcRecord(p.input, ['config', 'expectedRevision'])
-    // The target Executor owner validates the complete launch configuration before persistence.
-    rpcRecord(input.config, ['label', 'providerId', 'command', 'args', 'env', 'injectAgentMuxGuide', 'terminalOnly'])
+    let config
+    try { config = parseAgentExecutorConfig(input.config) }
+    catch (error) { throw new AgentMuxError(error instanceof AgentMuxError ? error.message : 'Invalid Executor configuration.', 'INVALID_CONTROL_REQUEST') }
     return { hostId: rpcString(p.hostId, 'Route Host ID'), executorId: rpcString(p.executorId, 'Executor ID'), input: {
-      config: input.config, ...(input.expectedRevision === undefined ? {} : { expectedRevision: rpcString(input.expectedRevision, 'Executor revision') })
+      config, ...(input.expectedRevision === undefined ? {} : { expectedRevision: rpcString(input.expectedRevision, 'Executor revision') })
     } } as HostSettingsParameterMap[M]
   }
   const p = rpcRecord(value, (method === 'settings.hosts.trust-source' || method === 'settings.hosts.trust-message-source') ? ['hostId', 'input'] : ['hostId'])

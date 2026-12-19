@@ -50,9 +50,15 @@ function rolledBackResumeFailure(session: AgentMuxStoredAgentSession | undefined
   return new AgentMuxError(original.error ?? 'The original resume Run exited during startup.', original.errorCode)
 }
 
+/** Explicit recovery options cannot redirect a Session bound to a profile or a target Host. */
+function boundExecutorSource(session: AgentMuxStoredAgentSession): 'creation' | 'host' | undefined {
+  if (session.creation?.executorProfile) return 'creation'
+  if (session.creation?.executorRevision) return 'host'
+}
+
 function assertFrozenContinuityExecutor(session: AgentMuxStoredAgentSession, input: AgentMuxAgentContinuityInput,
   originalExecutorRoot: string, executors: unknown): void {
-  if (session.creation?.executorRevision) return
+  if (boundExecutorSource(session)) return
   const fields = ['commandOverride', 'args', 'env'] as const
   if (!fields.some(field => input[field] !== undefined)) return
   const original = readContinuityExecutor(executors, originalExecutorRoot)
@@ -418,12 +424,14 @@ export async function performAgentContinuity(
     !Object.hasOwn(continuityExecutorEntries(current.continuityExecutors)!, executorRoot))) {
     const explicit = input.commandOverride !== undefined || input.args !== undefined || input.env !== undefined
     const common = { providerId: current.providerId, executorId: current.executorId }
-    authoredExecutor = !current.creation?.executorRevision && explicit
+    const bound = boundExecutorSource(current)
+    authoredExecutor = !bound && explicit
       ? { ...common, source: 'sdk', options: {
         ...(input.commandOverride === undefined ? {} : { commandOverride: input.commandOverride }),
         ...(input.args === undefined ? {} : { args: [...input.args] }),
         ...(input.env === undefined ? {} : { env: { ...input.env } }) } }
-      : { ...common, source: current.creation?.executorInvocationDigest && !current.creation.executorRevision ? 'creation' : current.creation?.executorRevision || ports.executors.hostExecutorOwner || ports.executors.sessionExecutorConfiguration ? 'host' : 'provider' }
+      : { ...common, source: bound ?? (current.creation?.executorInvocationDigest ? 'creation' :
+          ports.executors.hostExecutorOwner || ports.executors.sessionExecutorConfiguration ? 'host' : 'provider') }
   }
   const retainExecutor = (value: AgentMuxStoredAgentSession): AgentMuxStoredAgentSession => {
     if (!authoredExecutor) return value
@@ -840,13 +848,14 @@ export async function performAgentContinuity(
       // Generated Hook credentials and the first input remain attempt-owned.
       // Current target-owned configuration is independently authoritative. A bad
       // private record must not close that original Host owner's recovery path.
-      const executor = current.creation?.executorRevision && ports.executors.hostExecutorOwner
-        ? { providerId: current.providerId, executorId: current.executorId, source: 'host' as const }
+      const bound = boundExecutorSource(current)
+      const executor = bound
+        ? { providerId: current.providerId, executorId: current.executorId, source: bound }
         : readContinuityExecutor(current.continuityExecutors, executorRoot) ?? authoredExecutor
       if (!executor || executor.providerId !== current.providerId || executor.executorId !== current.executorId) throw unconfirmedContinuityExecutor()
       const { commandOverride: _command, args: _args, env: _env, ...rest } = input
       const originalInput: AgentMuxAgentContinuityInput = rest
-      if (current.creation?.executorRevision || executor.source === 'host') {
+      if (executor.source === 'host') {
         if (!ports.executors.hostExecutorOwner && (current.creation?.executorRevision || !ports.executors.sessionExecutorConfiguration)) throw unconfirmedContinuityExecutor()
         input = await ports.executors.sessionExecutorOptions(current, originalInput)
       } else if (executor.source === 'creation') input = await ports.executors.sessionExecutorOptions(current, originalInput)

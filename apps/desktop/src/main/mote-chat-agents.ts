@@ -1,4 +1,4 @@
-import { AgentMuxError } from '@agentmux/core'
+import { AgentMuxError, executorLaunchConfiguration } from '@agentmux/core'
 import { createMoteChatAgents as createHostMoteChatAgents } from '@agentmux/host/mote-chat-agents'
 import { createMoteChatResources } from '@agentmux/host/mote-resources'
 import { profileAgentContext } from '@agentmux/host/mote-model'
@@ -24,7 +24,7 @@ export function createMoteChatAgents(options: MoteChatAgentOptions): DesktopMote
     resolve: async (_hostId, executorId) => {
       const config = options.config(), executor = Object.hasOwn(config.executors, executorId) ? config.executors[executorId] : undefined
       if (!executor) throw new AgentMuxError('The original saved Mote Executor is unavailable.', 'MOTE_CHAT_EXECUTOR_UNAVAILABLE')
-      return { providerId: executor.providerId, launch: { injectAgentMuxGuide: executor.injectAgentMuxGuide, commandOverride: executor.command, ...(executor.args ? { args: executor.args } : {}), env: { ...executor.env } } }
+      return { providerId: executor.providerId, launch: executorLaunchConfiguration(executor) }
     },
     create: async prepared => {
       if (prepared.executorRevision || typeof prepared.input.injectAgentMuxGuide !== 'boolean') throw new AgentMuxError('This prepared creation belongs to its original Host Executor owner. Retain and inspect it without recomposing.', 'MOTE_CHAT_EXECUTOR_UNCONFIRMED')

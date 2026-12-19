@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { AgentMuxError, AgentMuxSpatialStateStore, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext } from '@agentmux/core'
+import { AgentMuxError, AgentMuxSpatialStateStore, executorLaunchConfiguration, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { parseAgentLearningResult } from '@agentmux/core/agent-learning'
 import { AgentLearningOwner } from './agent-learning-owner.js'
 import { createAgentLearningResources } from './agent-learning-resources.js'
@@ -27,8 +27,7 @@ export function createHostAgentLearning(options: {
       const { config, revision } = original
       if (revision !== input.executorRevision) throw new AgentMuxError('The chosen original Executor changed after preparation. Keep this learning operation and frozen input; restore that exact Executor configuration before continuing this operation.', 'LEARNING_EXECUTOR_CONFLICT', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
       const { executorRevision: _revision, initialMessageAdmission: _admission, threadId: _thread, ...request } = input
-      const launch = { ...request, providerId: config.providerId,
-        commandOverride: config.command, args: [...config.args], env: { ...config.env }, injectAgentMuxGuide: config.injectAgentMuxGuide }
+      const launch = { ...request, providerId: config.providerId, ...executorLaunchConfiguration(config) }
       const client = options.runtime().client
       return await (derivation ? client.createExperienceAgentWithDelivery(launch, derivation) : client.createAgentWithDelivery(launch))
     },

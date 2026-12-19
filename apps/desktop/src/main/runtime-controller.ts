@@ -27,7 +27,7 @@ import { callDesktopHostRoute } from './host-routes-client'
 import type { DesktopHostRouteMethod, DesktopHostRouteTarget } from '../shared/host-routes'
 import { configuredAgentFallbackLabel as agentFallbackLabel, workspacePresentationLabel as workspaceLabel } from '@agentmux/host/presentation-configuration'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { AgentProviderRegistry, executorConfigurationRevision, loadAgentSessionMetadata, parseCreationContinueParams, parseCreationContinueResult,
+import { AgentProviderRegistry, executorConfigurationRevision, executorLaunchConfiguration, loadAgentSessionMetadata, parseCreationContinueParams, parseCreationContinueResult,
   prepareProcessEnvironmentFromLoginShell, probeExecutorAvailability, type AgentMuxCreationContinueParams } from '@agentmux/core'
 import { executorEnvironmentRevision } from '../shared/executor-probe-context.js'
 import { isTerminalMouseReportPayload, readInputObservation, type InputObservationReference, type InputPerformanceSender, type InputPerformanceHandle } from '@agentmux/core/control'
@@ -1433,11 +1433,7 @@ export class RuntimeController {
           executorId: request.executorId,
           ...(spatialIntent ? { spatialIntent } : {}),
           workspacePath: preparedTopic?.absolutePath ?? request.workspacePath,
-          args: localExecutor!.args,
-          env: localExecutor!.env,
-          injectAgentMuxGuide: localExecutor!.injectAgentMuxGuide,
-          commandOverride: localExecutor!.command,
-          ...(localExecutor!.terminalOnly ? { terminalOnly: true } : {}),
+          ...executorLaunchConfiguration(localExecutor!),
           ...(agentMuxNote ? { agentMuxNote } : {}),
           ...(preparedTopic ? { optionalContext: preparedTopic.optionalContext } : {}),
           ...(request.launchOptions === undefined ? {} : { launchOptions: request.launchOptions }),

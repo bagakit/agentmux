@@ -388,8 +388,9 @@ function inspectTarget(f: Flags): Record<string, unknown> {
   return { kind: 'acp-native', adapterId: id(f, '--adapter'), sessionId: selectedId }
 }
 const PROMPT_LINK_HELP = 'Use {{amux:prompt:ID}} in body to include another saved Prompt by percent-encoded ID. Reads preserve this source. Clients expand the latest body when selected. Use shared or same-provider targets and remove links before deleting a target. Cycles are invalid.'
+const EXECUTOR_ROTATION_HELP = 'Optional rotation uses {strategy,fallback,profiles:[{id,label,disabled?,command?,args?,env?}]}. Choose round-robin, least-active or priority and a boolean fallback. Supply at least one profile with a unique stable ID. Set disabled:true to pause a profile. Omitted fields inherit the template. args replaces all arguments, including [] to clear them. env overrides individual keys.'
 const RESOURCE_INPUT = {
-  executors: 'JSON {label,providerId,command,args,env,injectAgentMuxGuide,terminalOnly?,avatar?}. Supply string arguments, a string environment map and a boolean injectAgentMuxGuide. The positional ID names a saved template. It does not register software on another Host.',
+  executors: 'JSON {label,providerId,command,args,env,injectAgentMuxGuide,terminalOnly?,avatar?,rotation?}. Supply string arguments, a string environment map and a boolean injectAgentMuxGuide. The positional ID names a saved template. It does not register software on another Host. ' + EXECUTOR_ROTATION_HELP,
   prompts: 'JSON {keyword,label,body,providerId?,states?,reactionIcon?}. Use a unique keyword and a nonempty body. Keep the Prompt ID in the positional argument. ' + PROMPT_LINK_HELP,
   themes: 'JSON {format,version,name,description,variants:{dark,light},icons,iconStyle}. Supply the complete value or an exported theme document with the same ID from settings themes inspect --output. Built-in themes are read-only.'
 }
@@ -2316,7 +2317,7 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
       themes: 'Replace a custom theme at its full original value.'
     }[resource], 1, resource === 'themes'
       ? 'JSON {changes,expected}. Use a complete theme value or matching document and the full original value or document from inspect.'
-      : 'JSON {changes,expected?}. Supply nonempty changes and optional original field values from inspect. Arrays and objects replace whole fields.' + (resource === 'prompts' ? ' ' + PROMPT_LINK_HELP : '')),
+      : 'JSON {changes,expected?}. Supply nonempty changes and optional original field values from inspect. Arrays and objects replace whole fields.' + (resource === 'prompts' ? ' ' + PROMPT_LINK_HELP : ' Set rotation to null to remove it. ' + EXECUTOR_ROTATION_HELP)),
     settingsWrite(`settings.${resource}.delete`, resource === 'themes' ? '<id> --input <file|->' : '<id> [--input <file|->]', {
       executors: 'Delete a saved Executor template by ID.',
       prompts: 'Remove one saved Prompt and its keyword.',
@@ -2335,7 +2336,7 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
   settings('settings.executors.discover', '--host <id> [--executor <id>] [--refresh true|false] [--view outpost]', 'Discover target Executors. Use --view outpost for the Provider’s declared remote Agent adapter. Launch checks native tools and permissions. Select one with --executor and --refresh false to read its safe launch declarations without an executable probe.'),
   settingsWrite('settings.executors.unregister', '<id> --host <id> --registration-revision <revision>', 'Remove the exact executing Host registration, preserving retained Session/history and in-flight creation. Use discover registrationRevision, not configRevision. Removal may reveal a same-ID Provider default. After unknown discover current facts; never replay automatically.', 1),
   settingsWrite('settings.executors.register', '<id> --host <id> --input <file|->', 'Save an explicit Executor configuration on its executing Host.', 1,
-    'JSON {config:{label,providerId,command,args,env,injectAgentMuxGuide,terminalOnly?},expectedRevision?}. To replace a registered command, supply its original configRevision from discover. Registration does not install or launch software.'),
+    'JSON {config:{label,providerId,command,args,env,injectAgentMuxGuide,terminalOnly?,rotation?},expectedRevision?}. To replace a registered command, supply its original configRevision from discover. Registration does not install or launch software. ' + EXECUTOR_ROTATION_HELP),
   command('settings.executors.hooks-inspect', '--executor <id> --host <id> --runtime <id> --config-revision <revision> [--workspace <path>]', 'Inspect an exact Host Executor’s managed Hooks. Read runtimeId and configRevision with settings executors discover. Supply a Workspace for relative configuration paths or to check native loading in that directory.',
     { '--executor': 'data', '--host': 'data', '--runtime': 'data', '--workspace': 'data', '--config-revision': 'data' },
     f => ({ executorId: id(f, '--executor'), hostId: id(f, '--host'), runtimeId: id(f, '--runtime'), configRevision: id(f, '--config-revision'), ...fields(f, { '--workspace': 'workspacePath' }) })),

@@ -96,6 +96,7 @@ export { observeHostNetwork, parseHostNetworkObservation, type HostNetworkObserv
 export type { SshNetworkConfiguration, SshConfiguredJump } from './ssh-network-configuration.js'
 export * from './runtime-network.js'
 export * from './executor-contract.js'
+export * from './executor-configuration.js'
 export * from './executor-owner.js'
 export * from './public-rpc.js'
 export * from './public-rpc-topics.js'

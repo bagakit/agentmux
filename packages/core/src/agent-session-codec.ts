@@ -817,6 +817,17 @@ export function parseAgentCreationSpatialIntent(value: unknown): import('./types
     executionWorkspaceId: string(intent.executionWorkspaceId, 'creation.spatialIntent.executionWorkspaceId') }
 }
 
+function parseExecutorProfile(value: unknown, digest: unknown) {
+  const profile = rpcRecord(value, ['id', 'label', 'strategy', 'attempted'], 'INVALID_AGENT_SESSION_STORE')
+  const { strategy, attempted } = profile
+  const id = string(profile.id, 'creation.executorProfile.id', 512)
+  if (!digest || strategy !== 'round-robin' && strategy !== 'priority' && strategy !== 'least-active' ||
+      !Array.isArray(attempted) || attempted.at(-1) !== id || new Set(attempted).size !== attempted.length)
+    throw new AgentMuxError('Invalid Executor profile receipt.', 'INVALID_AGENT_SESSION_STORE')
+  return { id, label: string(profile.label, 'creation.executorProfile.label', 4096), strategy,
+    attempted: attempted.map(item => string(item, 'creation.executorProfile.attempted', 512)) } as const
+}
+
 export function parseAgentCreationFact(value: unknown): NonNullable<AgentMuxAgentSession['creation']> {
   const creation = record(value, 'creation'), initialPrompt = creation.initialPrompt
   if (typeof initialPrompt !== 'string' || !['not-requested', 'confirmed', 'unconfirmed', 'unknown'].includes(initialPrompt) ||
@@ -848,6 +859,7 @@ export function parseAgentCreationFact(value: unknown): NonNullable<AgentMuxAgen
     ...(creation.initialMessageOrigin === undefined ? {} : { initialMessageOrigin: parseAgentMuxCreationOrigin(creation.initialMessageOrigin) }),
     ...(creation.executorRevision === undefined ? {} : { executorRevision: creation.executorRevision as string }),
     ...(creation.executorInvocationDigest === undefined ? {} : { executorInvocationDigest: creation.executorInvocationDigest as string }),
+    ...(creation.executorProfile === undefined ? {} : { executorProfile: parseExecutorProfile(creation.executorProfile, creation.executorInvocationDigest) }),
     ...(creation.agentMuxContext === undefined ? {} : { agentMuxContext: creation.agentMuxContext as 'confirmed' | 'unconfirmed' | 'unknown' }),
     ...(creation.intentDigest === undefined ? {} : { intentDigest: creation.intentDigest as string }),
     ...(creation.persistence === undefined ? {} : { persistence: 'unconfirmed' as const }), ...(failure ? { failure } : {}) }

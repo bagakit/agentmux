@@ -1,4 +1,4 @@
-import { KNOWLEDGE_FILE_MAX_BYTES, projectMemoryIndex } from '@agentmux/core'
+import { KNOWLEDGE_FILE_MAX_BYTES, parseAgentExecutorConfig, projectMemoryIndex } from '@agentmux/core'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { migrateTopicDirectories } from './mote-directory-maintenance.mjs'
 import { isObjectId, mintObjectId } from '@agentmux/core/object-id'
@@ -887,15 +887,7 @@ export function configuredExecutor(raw: unknown, executorId: string): AgentExecu
   if (!executors || typeof executors !== 'object' || Array.isArray(executors)) return invalid()
   if (!Object.hasOwn(executors, executorId)) throw new AgentMuxError('The saved Executor is unavailable in its original configuration. Keep that choice and restore its original settings; no other Executor was selected.', 'EXECUTOR_UNKNOWN')
   const value = (executors as Record<string, unknown>)[executorId]
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid()
-  const input = value as Record<string, unknown>
-  // The existing AppConfig six-field launch contract; presentation-only metadata is not a launch condition.
-  if (!['label', 'providerId', 'command'].every(key => typeof input[key] === 'string' && input[key].length > 0) ||
-    !Array.isArray(input.args) || input.args.some(arg => typeof arg !== 'string') ||
-    !input.env || typeof input.env !== 'object' || Array.isArray(input.env) || Object.values(input.env).some(value => typeof value !== 'string') ||
-    typeof input.injectAgentMuxGuide !== 'boolean') return invalid()
-  return { label: input.label as string, providerId: input.providerId as string, command: input.command as string,
-    args: [...input.args] as string[], env: { ...input.env } as Record<string, string>, injectAgentMuxGuide: input.injectAgentMuxGuide }
+  try { return parseAgentExecutorConfig(value, 'configured') } catch { return invalid() }
 }
 /** Fresh projection of the original file, not a second configuration or a cached AppConfig mirror. */
 export async function readMoteResourceConfiguration(path: string, resource: Pick<import('@agentmux/core/mote-chat').MoteChatTarget['expectedResource'], 'workspaceId'>): Promise<MoteResourceConfiguration> {

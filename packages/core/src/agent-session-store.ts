@@ -1,3 +1,4 @@
+import { assignExecutorTurn, executorActivity, MemoryExecutorTurns, type ExecutorActivity, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
 import { activityLookup, retainLegacyTasks } from './session-directory-time.js'
 import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
@@ -328,7 +329,7 @@ function timelineOnlyRun(expected: AgentMuxStoredAgentSession, next: AgentMuxSto
 
 function executorDepends(session: Pick<AgentMuxStoredAgentSession, 'hostId' | 'executorId' | 'creation'>, hostId: string, executorId: string): boolean {
   return session.hostId === hostId && session.executorId === executorId &&
-    (session.creation?.executorRevision !== undefined || !session.creation?.executorInvocationDigest)
+    (!session.creation?.executorInvocationDigest || session.creation.executorRevision !== undefined && !session.creation.executorProfile)
 }
 function retainedExecutorReference(sessions: readonly AgentMuxStoredAgentSession[], retired: readonly AgentMuxRetiredAgentSession[],
   reservations: readonly AgentMuxLifecycleReservation[], hostId: string, executorId: string): boolean {
@@ -475,6 +476,9 @@ export type AgentMuxAgentSessionStore = {
    * atomically; a Store must never expose just one as a completed admission.
    */
   reserveLifecycle(reservation: AgentMuxLifecycleReservation): Promise<void>
+  /** Optional for stores without multi-profile Executors. Only valid under the exact new creation lease. */
+  assignExecutorTurn?(request: ExecutorTurnRequest): Promise<ExecutorTurn>
+  executorActivity?(scope: { providerId: string; executorId: string }): Promise<ExecutorActivity>
   /**
    * Restore or reassert the original restart receipt in one transaction fenced
    * by the same reservation, owner, Run and frozen request/native target. Keep
@@ -2387,6 +2391,9 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
       for (const run of sessionRuns(this.sessions.get(id) ?? null)) this.sessionRunIds.delete(run.runId)
       if (next) this.sessions.set(id, next)
       else this.sessions.delete(id)
+      if (!next && previous?.creation?.executorProfile) this.executorTurns.unbind(id)
+      if (!previous && next?.creation?.executorProfile)
+        this.executorTurns.bind(agentLifecycleOperationIdentity('create', id, next.creation.createOperationId))
       for (const run of sessionRuns(next)) this.sessionRunIds.set(run.runId, id)
     }
   }
@@ -2744,6 +2751,12 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     }
   }
 
+  private readonly executorTurns = new MemoryExecutorTurns()
+  async assignExecutorTurn(request: ExecutorTurnRequest) {
+    return this.executorTurns.assign(request, this.reservations.get(request.reservation.agentSessionId))
+  }
+  async executorActivity(scope: { providerId: string; executorId: string }) { return this.executorTurns.activity(scope) }
+
   async reserveLifecycle(value: AgentMuxLifecycleReservation): Promise<void> {
     const parsed=lifecycleReservation(value),reservation={...parsed,nativeCreationKeys:reservationNativeCreationKeys(parsed,this.sessions.get(parsed.agentSessionId),this.reservations.get(parsed.agentSessionId))}
     if (reservation.kind === 'create' && this.closedCreations.has(reservation.agentSessionId)) throw new AgentMuxError('The original no-Run creation is closed. Inspect its retained resolution; a new intent needs a new identity.', 'AGENT_CREATION_CLOSED')
@@ -2862,6 +2875,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   async closeCreation(original: AgentMuxClosedCreation, runtime: AgentMuxCreationRuntime) {
     const next = closedCreation(this.reservations.get(original.agentSessionId), original, runtime)
     this.closedCreations.set(next.agentSessionId, structuredClone(next)); this.reservations.delete(next.agentSessionId)
+    this.executorTurns.unbind(next.agentSessionId)
     return structuredClone(next)
   }
 
@@ -2948,6 +2962,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     const owner=this.sessions.get(reservation.agentSessionId)
     if(owner)this.setSession(owner.agentSessionId,{...owner,nativeCreationKeys:mergeNativeCreationKeys(owner.nativeCreationKeys,current.nativeCreationKeys)})
     this.reservations.delete(reservation.agentSessionId)
+    if (reservation.kind === 'create' && !this.sessions.has(reservation.agentSessionId)) this.executorTurns.unbind(reservation.agentSessionId)
   }
 
   async retireRuns(runs: readonly AgentMuxRunRef[]): Promise<void> {
@@ -3034,6 +3049,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     this.retiredRunIds = new Set(retiredRuns.map(run => run.runId))
     this.retiredAgentSessions = retiredAgentSessions
     this.reservations.delete(reservation.agentSessionId)
+    if (reservation.kind === 'create' && !this.sessions.has(reservation.agentSessionId)) this.executorTurns.unbind(reservation.agentSessionId)
     const retired = reservation.kind === 'stop' && previous
       ? retiredAgentSessions.find(session => session.agentSessionId === reservation.agentSessionId)
       : undefined
@@ -3882,10 +3898,12 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     await this.tail
     // Query only matching metadata; never hydrate history/inputs or touch Runtime.
     return await this.withReadDatabase(db => {
-      const dependency = "(json_extract(json,'$.creation.executorRevision') IS NOT NULL OR json_extract(json,'$.creation.executorInvocationDigest') IS NULL)"
-      if (db.prepare("SELECT 1 FROM sessions WHERE json_extract(json,'$.hostId')=? AND json_extract(json,'$.executorId')=? AND " + dependency + ' LIMIT 1').get(hostId, executorId)) return true
-      if (db.prepare("SELECT 1 FROM retired_sessions WHERE json_extract(json,'$.hostId')=? AND json_extract(json,'$.recordDeletion') IS NULL AND json_extract(json,'$.history.executorId')=? AND (json_extract(json,'$.history.creation.executorRevision') IS NOT NULL OR json_extract(json,'$.history.creation.executorInvocationDigest') IS NULL) LIMIT 1").get(hostId, executorId)) return true
-      return !!db.prepare("SELECT 1 FROM reservations WHERE json_extract(json,'$.kind')='create' AND json_extract(json,'$.preparedCreation.hostId')=? AND json_extract(json,'$.preparedCreation.executorId')=? AND (json_extract(json,'$.preparedCreation.creation.executorRevision') IS NOT NULL OR json_extract(json,'$.preparedCreation.creation.executorInvocationDigest') IS NULL) LIMIT 1").get(hostId, executorId)
+      const dependency = (path: '$' | '$.history' | '$.preparedCreation') =>
+        `(json_extract(json,'${path}.creation.executorInvocationDigest') IS NULL OR
+          (json_extract(json,'${path}.creation.executorRevision') IS NOT NULL AND json_type(json,'${path}.creation.executorProfile') IS NULL))`
+      if (db.prepare(`SELECT 1 FROM sessions WHERE json_extract(json,'$.hostId')=? AND json_extract(json,'$.executorId')=? AND ${dependency('$')} LIMIT 1`).get(hostId, executorId)) return true
+      if (db.prepare(`SELECT 1 FROM retired_sessions WHERE json_extract(json,'$.hostId')=? AND json_extract(json,'$.recordDeletion') IS NULL AND json_extract(json,'$.history.executorId')=? AND ${dependency('$.history')} LIMIT 1`).get(hostId, executorId)) return true
+      return !!db.prepare(`SELECT 1 FROM reservations WHERE json_extract(json,'$.kind')='create' AND json_extract(json,'$.preparedCreation.hostId')=? AND json_extract(json,'$.preparedCreation.executorId')=? AND ${dependency('$.preparedCreation')} LIMIT 1`).get(hostId, executorId)
     }, document => retainedExecutorReference(document.sessions, document.retiredAgentSessions, document.reservations, hostId, executorId), undefined, true)
   }
 
@@ -4414,6 +4432,18 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     if (future && !isDeepStrictEqual(future.expected, future.next)) this.saveFutureIntent(this.db, id, future)
     this.dirty = true
     return stored
+  }
+
+  async assignExecutorTurn(request: ExecutorTurnRequest) {
+    let result: ExecutorTurn
+    await this.enqueue(async () => {
+      result = assignExecutorTurn(this.db, request, this.reservationRow(this.db, request.reservation.agentSessionId) ?? null)
+      this.dirty = true
+    }, undefined, CROSS_SESSION_WRITE)
+    return result!
+  }
+  async executorActivity(scope: { providerId: string; executorId: string }) {
+    return await this.withReadDatabase(db => executorActivity(db, scope), () => ({ active: new Map<string, number>() }))
   }
 
   async reserveLifecycle(value: AgentMuxLifecycleReservation): Promise<void> {

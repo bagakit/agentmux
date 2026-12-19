@@ -52,6 +52,24 @@ export type AgentMuxClientEventListenerOptions = {
 
 export type AgentExecutorId = string
 
+/** Stable identity within one Executor. Omitted fields inherit the Executor's invocation. */
+export type AgentExecutorProfile = {
+  id: string
+  label: string
+  disabled?: true
+  command?: string
+  /** Replaces the entire arguments list, including when explicitly empty. */
+  args?: string[]
+  /** Overrides individual environment keys. */
+  env?: Record<string, string>
+}
+
+export type AgentExecutorRotation = {
+  strategy: 'round-robin' | 'least-active' | 'priority'
+  fallback: boolean
+  profiles: AgentExecutorProfile[]
+}
+
 /** A user-facing launch configuration backed by one Provider implementation. */
 export type AgentExecutorConfig = {
   label: string
@@ -62,6 +80,7 @@ export type AgentExecutorConfig = {
   injectAgentMuxGuide: boolean
   /** Explicit choice of the Executor's author for a terminal-only invocation. */
   terminalOnly?: true
+  rotation?: AgentExecutorRotation
 }
 
 export type ExecutionHostKind = 'local' | 'ssh'
@@ -1474,6 +1493,8 @@ export type AgentMuxAgentCreationFact = {
   executorRevision?: string
   /** Safe reference to the original caller's private command/args/env, independent of current Host configuration. */
   executorInvocationDigest?: string
+  /** Only the public identities of profiles considered before the original Start. */
+  executorProfile?: { id: string; label: string; strategy: AgentExecutorRotation['strategy']; attempted: string[] }
   /** Complete authenticated creation intent hash; no raw launch secrets are persisted. */
   intentDigest?: string
   /** The actual Run is kept while its Session commit cannot be confirmed. */

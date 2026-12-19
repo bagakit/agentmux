@@ -15,6 +15,8 @@ import { NativeCreationAdmission } from './native-creation-admission.js'
 import { parseTerminalCreationRetire, parseTerminalCreationInspect, type TerminalCreationInspect, type TerminalCreationInspection } from './terminal-creation.js'
 import { parseTerminalControl, parseTerminalControlInspect, parseTerminalControlResult, terminalInputBytes, type TerminalControlRequest, type TerminalControlReceipt, type TerminalControlInspect, type TerminalStopResult } from './terminal-control.js'
 import { parseRunControlActor, type RunControlContext } from './run-control-context.js'
+import { executorLaunchConfiguration, executorRotationSummary, parseAgentExecutorRotation } from './executor-configuration.js'
+import { missingProfiles, previewExecutorRotation, type ExecutorTurnRequest } from './executor-rotation.js'
 import { captureExecutorInvocation, readExecutorInvocation } from './agent-executor-invocation.js'
 import { readContinuityExecutor } from './agent-session-recovery/executor.js'
 import { RunControlOperations } from './run-control-operations.js'
@@ -1067,12 +1069,17 @@ export class AgentMuxClient {
     const inventory = await this.hostExecutorOwner.list(input)
     // Produced by the same target Core that handles createHostAgentWithDelivery.
     // A calling SDK never adds this contract to another Core's old result.
-    return { ...inventory, executors: inventory.executors.map(executor => {
+    return { ...inventory, executors: await Promise.all(inventory.executors.map(async executor => {
       const provider = input?.view === 'outpost' ? this.providers.find(executor.providerId) : undefined
-      return { ...executor,
+      let rotation = executor.rotation
+      if (rotation && this.store.executorActivity) {
+        // A read failure cannot take away a usable launch configuration.
+        try { rotation = previewExecutorRotation(rotation, await this.store.executorActivity(executor)) } catch { /* unknown activity */ }
+      }
+      return { ...executor, ...(rotation ? { rotation } : {}),
         ...(input?.view === 'outpost' ? { outpostAgent: Boolean(provider?.prepareExecutionHelper && provider.prepareToolExecutionLaunch) } : {}),
         ...(input?.executorId === executor.executorId ? { creationContract: { ordinaryLaunch: 1 as const } } : {}) }
-    }) }
+    })) }
   }
 
   /** Probe one saved invocation on its executing Host without touching existing Sessions or Runs. */
@@ -1462,8 +1469,7 @@ export class AgentMuxClient {
           ...(input.takeover === undefined ? {} : { takeover: input.takeover }),
           ...(input.derivedFrom === undefined ? {} : { derivedFrom: input.derivedFrom }),
           providerId: config.providerId, executorId: input.executorId, workspacePath: input.workspacePath,
-          injectAgentMuxGuide: config.injectAgentMuxGuide, args: config.args, env: config.env, commandOverride: config.command,
-          ...(config.terminalOnly ? { terminalOnly: true } : {}),
+          ...executorLaunchConfiguration(config),
           ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
           ...(input.agentMuxNote === undefined ? {} : { agentMuxNote: input.agentMuxNote }),
           ...(input.sourceAgentMuxNote === undefined ? {} : { sourceAgentMuxNote: input.sourceAgentMuxNote }),
@@ -4713,7 +4719,8 @@ export class AgentMuxClient {
   ): Promise<T> {
     const explicit = input.commandOverride !== undefined || input.args !== undefined || input.env !== undefined
     const targetOwned = session.creation?.executorRevision !== undefined
-    if (!targetOwned && session.creation?.executorInvocationDigest && (!explicit || historyAgentSessionId !== undefined)) {
+    // A profile is bound to the Session, including when the Host later replaces its registry entry.
+    if (session.creation?.executorProfile || !targetOwned && session.creation?.executorInvocationDigest && (!explicit || historyAgentSessionId !== undefined)) {
       let value = session.executorInvocation
       if (value === undefined && historyAgentSessionId !== undefined) {
         value = await this.store.readExecutorInvocation(historyAgentSessionId)
@@ -7500,7 +7507,6 @@ export class AgentMuxClient {
       : admitted?.origin ? { agentSessionId: admitted.origin.source.agentSessionId,
         run: { runId: admitted.origin.source.runId }, owner: { kind: 'runtime', runtimeId: admitted.origin.source.runtimeId } } : undefined
     const intentDigest = admitted?.intentDigest ?? creationIntentDigest(input, agentSessionId, executorId, createOperationId, initialAuthor, creator)
-    const executorInvocation = admitted?.executorRevision ? undefined : captureExecutorInvocation(input.providerId, executorId, createOperationId, intentDigest, input)
     const contextRequested = !(nativeResumeSource && !input.prompt?.trim() && !input.agentMuxTask?.trim()) &&
       Boolean(createdBy || forkSource || input.injectAgentMuxGuide || input.agentMuxNote?.trim() || input.sourceAgentMuxNote?.trim() || input.agentMuxTask?.trim() || input.optionalContext?.length)
     const lifecycleOperationId = agentLifecycleOperationIdentity('create', agentSessionId, createOperationId)
@@ -7614,7 +7620,7 @@ export class AgentMuxClient {
       }
       const assertNativeSource = nativeResumeSource ? async () => await provider.assertNativeResumeSource!({ source: nativeResumeSource,
         workspacePath: input.workspacePath, env: input.env ?? {}, signal: new AbortController().signal }) : undefined
-      if (assertNativeSource) await preparation(assertNativeSource)
+      if (assertNativeSource && input.executorRotation === undefined) await preparation(assertNativeSource)
       // 这个 Run 的说话凭证。raw 只进受管进程的环境，Core 侧只留 hash。
       const invocationCapability = issueAgentCapability()
       // `post-launch-only` 的 Provider 在启动期收不到任何 prompt（它的交互 UI 没有那个入口，
@@ -7648,21 +7654,59 @@ export class AgentMuxClient {
           await preparation(assertForkCurrent)
         }
       }
-      const launchContext = {
-        workspacePath: input.workspacePath,
-        prompt: launchPrompt,
-        args: provider.resolveLaunchArgv(input.launchOptions ?? {}, input.args),
-        env: input.env ?? {},
-        ...(input.commandOverride === undefined ? {} : { commandOverride: input.commandOverride })
+      const prepareCandidate = async (candidate: typeof input) => {
+        const launchContext = {
+          workspacePath: candidate.workspacePath, prompt: launchPrompt,
+          args: provider.resolveLaunchArgv(candidate.launchOptions ?? {}, candidate.args),
+          env: candidate.env ?? {},
+          ...(candidate.commandOverride === undefined ? {} : { commandOverride: candidate.commandOverride })
+        }
+        const plan = captureLaunchPath(forkSource ? provider.buildForkLaunch!({ ...launchContext, nativeHandle: forkSource.expectedNativeHandle })
+          : nativeResumeSource ? provider.buildResumeLaunch({ ...launchContext, nativeHandle: nativeResumeSource.nativeHandle })
+          : provider.buildLaunch(launchContext))
+        const capability = await this.probePreparedAgent(candidate.providerId, plan.command,
+          { workspacePath: candidate.workspacePath, env: terminalEnvironment(plan.env) })
+        return { plan, capability, launchContext }
       }
-      let plan = captureLaunchPath(forkSource ? provider.buildForkLaunch!({ ...launchContext, nativeHandle: forkSource.expectedNativeHandle })
-        : nativeResumeSource ? provider.buildResumeLaunch({ ...launchContext, nativeHandle: nativeResumeSource.nativeHandle })
-        : provider.buildLaunch(launchContext))
-      const executableContext = { workspacePath: input.workspacePath, env: terminalEnvironment(plan.env) }
-      const capability = await this.probePreparedAgent(input.providerId, plan.command, executableContext)
+      let executorProfile: NonNullable<AgentMuxAgentSession['creation']>['executorProfile']
+      const chooseCandidate = async () => {
+        if (input.executorRotation === undefined) return await prepareCandidate(input)
+        const rotation = parseAgentExecutorRotation(input.executorRotation)
+        const request: ExecutorTurnRequest = { providerId: input.providerId, executorId, intentDigest,
+          rotation: executorRotationSummary(rotation), reservation: reservation! }
+        if (!this.store.assignExecutorTurn) throw new AgentMuxError('This Session store does not support Executor rotation.', 'EXECUTOR_ROTATION_UNAVAILABLE')
+        // Only a matched negative Host observation, before hooks, trust preparation,
+        // managed launch or Start, is evidence that a different candidate is safe.
+        for (;;) {
+          signal.throwIfAborted()
+          await this.assertCreationNotCancelled(createOperationId)
+          const choice = await preparation(() => this.store.assignExecutorTurn!(request))
+          const profile = rotation.profiles.find(p => p.id === choice.id && !p.disabled)
+          if (!profile) throw new AgentMuxError('Refresh the original Executor configuration.', 'EXECUTOR_REVISION_CONFLICT')
+          const candidate = { ...input, ...(profile.command === undefined ? {} : { commandOverride: profile.command }),
+            ...(profile.args === undefined ? {} : { args: profile.args }), env: { ...input.env, ...profile.env } }
+          const prepared = await prepareCandidate(candidate)
+          const { capability, plan } = prepared
+          const observation = capability.executableObservation
+          if (!capability.installed && capability.providerId === provider.id && capability.executable === plan.command &&
+              observation?.executable === plan.command && observation.availability === 'missing') {
+            if (!rotation.fallback) throw missingProfiles(rotation, choice.attempted)
+            request.afterMissing = choice.id
+            continue
+          }
+          executorProfile = { ...choice, label: profile.label, strategy: rotation.strategy }
+          input = candidate
+          return prepared
+        }
+      }
+      const candidate = await chooseCandidate()
+      let { plan } = candidate
+      const { capability, launchContext } = candidate
       if (!capability.installed && !(capability.providerId === provider.id && unconfirmedExecutableObservation(capability, plan.command))) {
         throw executorUnavailableError(provider.label, capability)
       }
+      if (assertNativeSource && executorProfile) await preparation(assertNativeSource)
+      const executorInvocation = admitted?.executorRevision && !executorProfile ? undefined : captureExecutorInvocation(input.providerId, executorId, createOperationId, intentDigest, input)
       const originalExecutable = plan.command
       if (input.toolExecution && provider.managedStructured?.selects(input.launchOptions)) throw new AgentMuxError(
         'This original structured launch has no split tool execution channel.',
@@ -7714,7 +7758,7 @@ export class AgentMuxClient {
           ...(initialInput ? { initialInput } : {}),
           ...(executorInvocation ? { executorInvocation: executorInvocation.value } : {}),
           capabilityHash: hashAgentCapability(invocationCapability), createdAt: preparedAt, updatedAt: preparedAt,
-          creation: { createOperationId, ...optionalInputEpoch(input.inputEpoch), ...(input.inputRuntimeId === undefined ? {} : { inputRuntimeId: input.inputRuntimeId }), intentDigest, ...(executorInvocation ? { executorInvocationDigest: executorInvocation.digest } : {}), ...(workspaceTrust ? { workspaceTrust } : {}), ...(input.spatialIntent ? { spatialIntent: input.spatialIntent } : {}), ...(input.takeover ? { takeover: input.takeover } : {}), ...(derivation ? { derivation } : {}), ...(createdBy ? { createdBy } : {}),
+          creation: { createOperationId, ...optionalInputEpoch(input.inputEpoch), ...(input.inputRuntimeId === undefined ? {} : { inputRuntimeId: input.inputRuntimeId }), intentDigest, ...(executorInvocation ? { executorInvocationDigest: executorInvocation.digest } : {}), ...(executorProfile ? { executorProfile } : {}), ...(workspaceTrust ? { workspaceTrust } : {}), ...(input.spatialIntent ? { spatialIntent: input.spatialIntent } : {}), ...(input.takeover ? { takeover: input.takeover } : {}), ...(derivation ? { derivation } : {}), ...(createdBy ? { createdBy } : {}),
             ...(initialEnvelope ? { initialMessageId: initialEnvelope.messageId } : {}),
             initialPrompt: input.prompt?.trim() ? 'unknown' : 'not-requested', ...(contextRequested ? { agentMuxContext: 'unknown' as const } : {}), ...(admitted?.origin ? { initialMessageOrigin: admitted.origin } : {}), ...(admitted?.executorRevision ? { executorRevision: admitted.executorRevision } : {}) },
           ...(forkSource ? { forkedFrom: structuredClone(forkSource) } : {}),
@@ -7812,7 +7856,7 @@ export class AgentMuxClient {
         capabilityHash: hashAgentCapability(invocationCapability),
         createdAt: preparedCreation?.createdAt ?? now,
         updatedAt: preparedCreation?.updatedAt ?? now,
-        creation: { createOperationId, ...optionalInputEpoch(input.inputEpoch), ...(input.inputRuntimeId === undefined ? {} : { inputRuntimeId: input.inputRuntimeId }), ...(executorInvocation ? { executorInvocationDigest: executorInvocation.digest } : {}), ...(workspaceTrust ? { workspaceTrust } : {}), ...(boundInitialInput?.key ? { initialInputKey: boundInitialInput.key } : {}), initialPrompt: input.prompt?.trim() ? 'unknown' : 'not-requested',
+        creation: { createOperationId, ...optionalInputEpoch(input.inputEpoch), ...(input.inputRuntimeId === undefined ? {} : { inputRuntimeId: input.inputRuntimeId }), ...(executorInvocation ? { executorInvocationDigest: executorInvocation.digest } : {}), ...(executorProfile ? { executorProfile } : {}), ...(workspaceTrust ? { workspaceTrust } : {}), ...(boundInitialInput?.key ? { initialInputKey: boundInitialInput.key } : {}), initialPrompt: input.prompt?.trim() ? 'unknown' : 'not-requested',
           intentDigest, ...(input.spatialIntent ? { spatialIntent: input.spatialIntent } : {}), ...(input.takeover ? { takeover: input.takeover } : {}), ...(derivation ? { derivation } : {}), ...(createdBy ? { createdBy } : {}), createdRun: runRef(run.runId),
           ...(initialEnvelope ? { initialMessageId: initialEnvelope.messageId } : {}), ...(contextRequested ? { agentMuxContext: 'unknown' as const } : {}),
           ...(admitted?.origin ? { initialMessageOrigin: admitted.origin } : {}), ...(admitted?.executorRevision ? { executorRevision: admitted.executorRevision } : {}) },
@@ -7954,7 +7998,7 @@ export class AgentMuxClient {
         )
       }
       const creation: NonNullable<AgentMuxAgentSession['creation']> = {
-        createOperationId, ...optionalInputEpoch(input.inputEpoch), ...(input.inputRuntimeId === undefined ? {} : { inputRuntimeId: input.inputRuntimeId }), ...(executorInvocation ? { executorInvocationDigest: executorInvocation.digest } : {}),
+        createOperationId, ...optionalInputEpoch(input.inputEpoch), ...(input.inputRuntimeId === undefined ? {} : { inputRuntimeId: input.inputRuntimeId }), ...(executorInvocation ? { executorInvocationDigest: executorInvocation.digest } : {}), ...(executorProfile ? { executorProfile } : {}),
         ...(workspaceTrust ? { workspaceTrust } : {}),
         ...(boundInitialInput?.key ? { initialInputKey: boundInitialInput.key } : {}),
         intentDigest,
@@ -14491,6 +14535,9 @@ export class AgentMuxClient {
         assertPreparedAgentBinding(retained.prepared, stored, operationId, 'AGENT_CONTINUITY_EXECUTOR_UNCONFIRMED')
         options = { env: decodePreparedRun(retained.prepared).request.env }
       }
+    }
+    if (!options && stored.creation?.executorProfile) {
+      options = await this.sessionExecutorOptions<AgentSessionHistoryPageOptions>(stored, {}, stored.agentSessionId)
     }
     if (!options) {
       const retained = Object.values(stored.continuityOperations ?? {}).filter(operation => operation.kind === 'resumed' && operation.agentSessionId === stored.agentSessionId && operation.newRun?.runId === session.run.runId)
