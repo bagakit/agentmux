@@ -1,0 +1,320 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import type { DesktopContextMethod } from '../src/shared/contracts'
+import { HumanContextSurface } from '../src/renderer/src/components/human-context/HumanContextSurface'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { composerDOM } from './helpers/composer-dom-fixture'
+import { deferred } from './helpers/deferred'
+
+const dom = composerDOM()
+type Page = UserContextResultMap['context.search']
+type History = UserContextResultMap['context.history']
+const first = { adapterId: 'slack', accountId: 'team-a', channelId: 'launch' }
+const second = { ...first, accountId: 'team-b' }
+const saved: HumanSource = { source: first, displayName: 'Design', revision: 'original', enabled: true,
+  canReadRichHistory: 'detailed', canPreviewImages: true, retention: 'full', coverage: 'unknown',
+  issue: null, collectedAt: null, more: false, range: null }
+const elsewhere = { ...saved, source: second }
+const year = new Date().getFullYear() - 1
+const at = new Date(year, 3, 7, 12).getTime()
+const cursor = { at, sequence: 18, revision: 'a'.repeat(64) }
+const hit: Page['items'][number] = {
+  ref: { source: second, sequence: 17 }, at, senderId: 'artist', senderName: '林晓', displayName: 'Design',
+  kind: 'post', field: 'body', snippet: '📎 海报与海报', start: 3, length: 2, mediaCount: 2
+}
+const other = { ...hit, ref: { source: first, sequence: 16 }, field: 'link' as const, snippet: 'local/海报', start: 6 }
+const result: Page = { items: [hit], checked: 7, sourceCount: 2, next: null }
+const message: History['events'][number] = { id: 'post', sequence: 17, at, text: '海报原文', kind: 'post',
+  senderId: 'artist', senderName: '林晓', truncated: false }
+const methods: DesktopContextMethod[] = []
+const directory = vi.fn<(input: UserContextParamsMap['context.sources']) => Promise<UserContextResultMap['context.sources']>>()
+const history = vi.fn<(input: UserContextParamsMap['context.history']) => Promise<History>>()
+const search = vi.fn<(input: UserContextParamsMap['context.search']) => Promise<Page>>()
+const item = vi.fn<(input: UserContextParamsMap['context.item']) => Promise<UserContextResultMap['context.item']>>()
+
+const region = () => dom.container.querySelector<HTMLElement>('[aria-label="Search all saved chats"]')!
+const results = () => region().querySelector<HTMLElement>('[aria-label="Message search results"]')!
+const status = () => region().querySelector('[role=status]')!.textContent
+const matches = () => [...results().querySelectorAll('button')]
+const input = (label: string) => dom.container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+const keywords = 'Search messages in all saved chats'
+const submit = () => dom.click('.hi-across-panel button[type=submit]')
+
+async function type(label: string, value: string) {
+  const field = input(label)
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+async function select(label: string, option: string) {
+  const field = dom.container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
+  const choice = [...field.options].find(entry => entry.textContent!.includes(option))
+  expect(choice).toBeDefined()
+  await act(async () => {
+    field.value = choice!.value
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+async function click(text: string) {
+  const button = [...dom.container.querySelectorAll('button')].find(row => row.textContent === text)
+  expect(button, text).toBeDefined()
+  await act(async () => button!.click())
+}
+
+async function openSearch() {
+  await dom.render(<HumanContextSurface />)
+  await click('Search all saved messages')
+  await type(keywords, '海报')
+}
+
+beforeEach(() => {
+  useAppStore.setState({ mainSurface: 'human-context' })
+  methods.length = 0
+  directory.mockReset().mockImplementation(async ({ source }) => source
+    ? { sources: [elsewhere], next: null } : { sources: [saved], next: first })
+  history.mockReset().mockImplementation(async ({ source }) => ({ source, next: null, events: [message] }))
+  item.mockReset()
+  search.mockReset().mockResolvedValue(result)
+  vi.spyOn(api.userContext, 'call').mockImplementation(async <Method extends DesktopContextMethod,>(
+    method: Method, input: UserContextParamsMap[Method]
+  ) => {
+    methods.push(method)
+    if (method === 'context.sources') return await directory(input as UserContextParamsMap['context.sources']) as UserContextResultMap[Method]
+    if (method === 'context.search') return await search(input as UserContextParamsMap['context.search']) as UserContextResultMap[Method]
+    if (method === 'context.history') return await history(input as UserContextParamsMap['context.history']) as UserContextResultMap[Method]
+    if (method === 'context.item') return await item(input as UserContextParamsMap['context.item']) as UserContextResultMap[Method]
+    throw Error('Unexpected operation ' + method)
+  })
+})
+
+it('keeps the directory and chat local until explicit search and sends exact sources and inclusive local dates', async () => {
+  directory.mockResolvedValue({ sources: [saved, elsewhere], next: null })
+  search.mockResolvedValue({ ...result, items: [hit, other] })
+  await dom.render(<HumanContextSurface />)
+  await type('Search saved conversations', 'Design')
+  await dom.click('.hi-row')
+  await type('Search loaded messages', ' 海报 ')
+  expect(dom.container.querySelector('.hi-log mark')?.textContent).toBe('海报')
+  const scope = dom.container.querySelector('select[aria-label="Message search scope"]')
+  await select('Message search scope', 'All saved chats')
+  expect(input(keywords).value).toBe(' 海报 ')
+  await click('Filters')
+  await type('From sender', ' 林晓 ')
+  await select('Filter by conversation', 'team-b')
+  await select('Filter by conversation', 'team-a')
+  await select('Content type', 'Images')
+  await type('From date', year + '-04-07')
+  await type('To date', year + '-04-07')
+  await dom.press('Enter', { isComposing: true }, input(keywords))
+  expect(methods).toEqual(['context.sources', 'context.history'])
+  await dom.press('Enter', {}, input(keywords))
+  expect(search.mock.calls).toEqual([[{
+    sources: [second, first], sender: '林晓', text: '海报', media: 'image',
+    range: { from: new Date(year, 3, 7).getTime(), to: new Date(year, 3, 8).getTime() }
+  }]])
+  expect(matches().map(row => row.querySelector('mark')?.textContent)).toEqual(['海报', '海报'])
+  expect(matches()[0]?.querySelectorAll('mark')).toHaveLength(1)
+  expect(matches()[0]?.textContent).toContain('📎 海报与海报')
+  expect(matches()[0]?.querySelector('mark')?.previousSibling?.textContent).toBe('📎 ')
+  expect(matches()[0]?.textContent).toContain('林晓')
+  expect(matches()[0]?.textContent).toContain('team-b')
+  expect(matches()[0]?.textContent).toContain('2 attachments')
+  expect(matches()[0]?.querySelector('time')?.title).toBe(new Date(at).toLocaleString())
+  expect(matches()[1]?.textContent).toContain('team-a')
+  expect(matches()[1]?.textContent).toContain('Link')
+  await dom.press('Escape', {}, input(keywords))
+  expect(region()).toBeNull()
+  expect(document.activeElement).toBe(scope)
+  expect(input('Search loaded messages').value).toBe(' 海报 ')
+  expect(input('Search saved conversations').value).toBe('Design')
+  expect(methods).toEqual(['context.sources', 'context.history', 'context.search'])
+})
+
+it('walks only one bounded search page per action, stops in flight and retries at the last confirmed position', async () => {
+  const pending = deferred<Page>()
+  search.mockResolvedValueOnce({ ...result, items: [], checked: 100, next: cursor })
+    .mockReturnValueOnce(pending.promise).mockRejectedValueOnce(Error('Read interrupted')).mockResolvedValueOnce(result)
+  await openSearch()
+  expect(methods).toEqual(['context.sources'])
+  await submit()
+  expect(search.mock.calls).toEqual([[{ sources: 'all', text: '海报' }]])
+  expect(status()).toContain('100 checked · 2 chats')
+  expect(status()).toContain('More to check')
+  expect(results().textContent).toContain('No matches yet')
+  expect(region().textContent).not.toContain('End of saved history')
+  await click('Continue search')
+  await click('Stop')
+  await act(async () => pending.resolve(result))
+  expect(status()).toContain('Stopped')
+  expect(matches()).toHaveLength(0)
+  await click('Continue search')
+  expect(region().querySelector('[role=alert]')?.textContent).toContain('Read interrupted')
+  await click('Retry')
+  expect(status()).toContain('1 match · 107 checked · 2 chats · End of saved history')
+  expect(search.mock.calls.slice(1)).toEqual(Array(3).fill([{ sources: 'all', text: '海报', cursor }]))
+  expect(methods).toEqual(['context.sources', ...Array(4).fill('context.search')])
+})
+
+it('narrows to an off-page source without reading the directory and never mixes changed filters with an old cursor', async () => {
+  search.mockResolvedValueOnce({ ...result, next: { ...cursor, sequence: 17 } })
+    .mockRejectedValueOnce(Error('Try later'))
+    .mockResolvedValueOnce({ items: [], checked: 2, sourceCount: 1, next: null })
+  await openSearch()
+  await submit()
+  await click('Filters')
+  await select('Filter by conversation', 'team-b')
+  await type('From date', year + '-04-08')
+  await type('To date', year + '-04-07')
+  await submit()
+  expect(region().textContent).toContain('Choose an end date')
+  expect(search).toHaveBeenCalledTimes(1)
+  expect(region().textContent).not.toContain('Continue search')
+  await type('From date', '')
+  await type('To date', '')
+  await submit()
+  expect(status()).toContain('Previous results')
+  expect(matches()).toHaveLength(1)
+  expect(search).toHaveBeenLastCalledWith({ sources: [second], text: '海报' })
+  await click('Retry')
+  expect(results().textContent).toContain('No saved messages match')
+  expect(status()).toContain('2 checked · 1 chat · End of saved history')
+  expect(methods).toEqual(['context.sources', 'context.search', 'context.search', 'context.search'])
+})
+
+it('discards superseded and hidden requests without re-running a query when the surface returns', async () => {
+  const old = deferred<Page>()
+  const hidden = deferred<Page>()
+  search.mockReturnValueOnce(old.promise).mockResolvedValueOnce(result).mockReturnValueOnce(hidden.promise)
+  await openSearch()
+  await type(keywords, '旧词')
+  await submit()
+  await type(keywords, '海报')
+  await submit()
+  await act(async () => old.resolve({ ...result, items: [other] }))
+  expect(matches()[0]?.textContent).toContain('team-b')
+  await submit()
+  await act(async () => { useAppStore.setState({ mainSurface: 'workbench' }) })
+  await act(async () => hidden.resolve({ ...result, items: [other] }))
+  await act(async () => { useAppStore.setState({ mainSurface: 'human-context' }) })
+  expect(matches()[0]?.textContent).toContain('team-b')
+  expect(search).toHaveBeenCalledTimes(3)
+  await dom.click('[aria-label="Back to conversations"]')
+  await click('Search all saved messages')
+  expect(input(keywords).value).toBe('')
+  expect(matches()).toHaveLength(0)
+  expect(search).toHaveBeenCalledTimes(3)
+})
+
+it('appends same-time hits, preserves the old page across rejected cursors and replaces it only after refresh succeeds', async () => {
+  const next = { ...cursor, sequence: 17 }
+  search.mockResolvedValueOnce({ ...result, next }).mockResolvedValueOnce({ ...result, items: [other], next: { ...next, sequence: 16 } })
+    .mockRejectedValueOnce(Object.assign(Error('Saved versions changed'), { code: 'INVALID_CONTROL_REQUEST' }))
+    .mockRejectedValueOnce(Error('Unavailable')).mockResolvedValueOnce({ ...result, items: [other] })
+  await openSearch()
+  await submit()
+  await click('Continue search')
+  expect(search).toHaveBeenLastCalledWith({ sources: 'all', text: '海报', cursor: next })
+  expect(matches()).toHaveLength(2)
+  expect(status()).toContain('14 checked')
+  await click('Continue search')
+  expect(status()).toContain('Refresh needed')
+  expect(region().textContent).not.toContain('Continue search')
+  expect(region().textContent).toContain('Saved versions changed')
+  await click('Refresh results')
+  expect(region().textContent).toContain('Unavailable')
+  expect(region().textContent).not.toContain('Continue search')
+  expect(status()).toContain('Refresh needed')
+  expect(matches()).toHaveLength(2)
+  await click('Retry')
+  expect(search).toHaveBeenLastCalledWith({ sources: 'all', text: '海报' })
+  expect(matches()).toHaveLength(1)
+  expect(matches()[0]?.textContent).toContain('team-a')
+  expect(status()).toContain('7 checked')
+})
+
+it('opens an unloaded namesake at the exact version once, then restores the selected hit, scroll, filters and focus', async ({ onTestFinished }) => {
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private readonly notify: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
+    observe(target: Element) { this.notify([{ target, isIntersecting: true }]) }
+    unobserve() {}
+    disconnect() {}
+  })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const reply = { ...message, text: '海', truncated: true, parentId: 'parent', threadId: 'parent' }
+  const parent = { ...message, id: 'parent', sequence: 15, text: '前一版' }
+  const followup = { ...reply, id: 'approval', sequence: 20, text: '确认使用第二版', truncated: false }
+  history.mockResolvedValueOnce({ source: second, next: null, events: [reply, parent] })
+    .mockResolvedValueOnce({ source: second, next: null, events: [followup, reply, parent] })
+  item.mockResolvedValue({ source: second, sequence: 17,
+    event: { id: reply.id, senderId: hit.senderId, at, kind: hit.kind, text: '海报完整正文', parentId: 'parent', threadId: 'parent', resources: ['poster'] },
+    parts: [{ kind: 'text', text: '海报完整正文' }, { kind: 'image', resourceId: 'poster', name: 'poster.png' }] })
+  await openSearch()
+  await click('Filters')
+  await type('From sender', '林晓')
+  await submit()
+  const row = matches()[0]!
+  results().scrollTop = 93
+  await act(async () => { row.focus(); row.click() })
+  expect(directory.mock.calls.map(([request]) => request.source)).toEqual([undefined, second])
+  expect(history.mock.calls).toEqual([[{ source: second, anchor: 17, order: 'sent', recent: true, bodies: true, rich: 'detailed', limit: 20 }]])
+  expect(item.mock.calls).toEqual([[{ source: second, sequence: 17, rich: 'detailed' }]])
+  expect(region().querySelector('.hi-context-reader')?.textContent).toContain('team-b')
+  expect(region().querySelector('[data-selected=true] [role=article]')?.textContent).toContain('海报完整正文')
+  expect(region().querySelector('[data-selected=true] .hi-resource')).not.toBeNull()
+  expect(region().querySelector('.hi-log')?.textContent).toContain('前一版')
+  await dom.click('.hi-context-reader .hi-quote')
+  const thread = region().querySelector<HTMLElement>('[aria-label="Message thread"]')!
+  expect(thread.textContent).toContain('前一版')
+  expect(thread.textContent).toContain(followup.text)
+  expect(history).toHaveBeenLastCalledWith({ source: second, topicId: 'parent', order: 'sent', recent: true, bodies: true, rich: 'detailed', limit: 20 })
+  await dom.press('Escape', {}, thread)
+  expect(region().querySelector('[aria-label="Message thread"]')).toBeNull()
+  await click('Back to saved results')
+  expect(document.activeElement).toBe(row)
+  expect(results().scrollTop).toBe(93)
+  expect(input(keywords).value).toBe('海报')
+  expect(input('From sender').value).toBe('林晓')
+  expect(methods).toEqual(['context.sources', 'context.search', 'context.sources', 'context.history', 'context.item', 'context.history'])
+})
+
+it.each<[string, History]>([
+  ['wrong source', { source: first, next: null, events: [message] }],
+  ['replacement', { source: second, next: null, events: [{ ...message, sequence: 19 }] }],
+  ['withdrawal', { source: second, next: null, events: [{ ...message, deleted: true as const }] }]
+])('keeps the original result visible on %s and retries the same saved version', async (_, page) => {
+  history.mockResolvedValueOnce(page)
+  await openSearch()
+  await submit()
+  await act(async () => matches()[0]!.click())
+  expect(region().querySelector('.hi-context-reader')).toBeNull()
+  expect(region().querySelector('[role=alert]')?.textContent).toContain('Could not open this saved version')
+  expect(matches()[0]?.textContent).toContain(hit.snippet)
+  await click('Retry')
+  expect(history.mock.calls.map(([request]) => [request.source, request.anchor])).toEqual([[second, 17], [second, 17]])
+  expect(region().querySelector('.hi-context-reader')?.textContent).toContain(message.text)
+  expect(search).toHaveBeenCalledTimes(1)
+})
+
+it('never opens a mismatched full message or follows a cancelled lookup into history', async () => {
+  const lookup = deferred<UserContextResultMap['context.sources']>()
+  directory.mockResolvedValueOnce({ sources: [saved], next: null }).mockReturnValueOnce(lookup.promise)
+  history.mockResolvedValue({ source: second, next: null, events: [{ ...message, truncated: true }] })
+  item.mockResolvedValue({ source: second, sequence: 19, event: { ...message, text: 'wrong version' } })
+  await openSearch()
+  await submit()
+  await act(async () => matches()[0]!.click())
+  await click('Stop')
+  await act(async () => lookup.resolve({ sources: [elsewhere], next: null }))
+  expect(history).not.toHaveBeenCalled()
+  await act(async () => matches()[0]!.click())
+  expect(item).toHaveBeenCalledTimes(1)
+  expect(region().querySelector('.hi-context-reader')).toBeNull()
+  expect(region().textContent).not.toContain('wrong version')
+  expect(matches()).toHaveLength(1)
+})
