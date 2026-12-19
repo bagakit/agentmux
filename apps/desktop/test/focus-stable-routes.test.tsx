@@ -196,6 +196,25 @@ it('the original card consumer defers hidden source reads and pauses summary dem
   expect(dom.container.querySelector('[data-session-id="external"]')).toBe(body)
 })
 
+it('places newcomers against ordinary projects independently of the pinned clock', async () => {
+  const { before } = await scene()
+  const now = Date.now()
+  const publish = async (ages: number[]) => act(async () => useAppStore.setState({
+    config: { ...before.config!, focus: { recentActivityHours: 48, projects: [preference('one')] } },
+    sessions: before.sessions.slice(0, ages.length).map((session, index) => {
+      const status = { state: 'done' as const, source: 'native-hook' as const, observedAt: now }
+      return { ...session, status, semanticStatus: { ...status, stateEnteredAt: now - ages[index]! } }
+    })
+  }))
+  await publish([100, 120])
+  await click('Pinned first')
+  expect(rows().map(row => row.dataset.projectId)).toEqual(['one', 'two'])
+  await publish([100, 70])
+  await publish([100, 70, 90])
+  expect(rows().map(row => row.dataset.projectId)).toEqual(['one', 'two', 'three'])
+  expect(button('Focus actions').hasAttribute('aria-description')).toBe(false)
+})
+
 it.each(['list', 'cards'] as const)('keeps the entire %s scan stable until an explicit refresh', async focusTaskLayout => {
   const { before } = await scene()
   // Rebuild the scan after the directory first reported no work.

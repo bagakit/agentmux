@@ -443,11 +443,11 @@ it('keeps the original Collection instruction preview while portaled focus defer
   expect(laneFor('a1')).not.toBe(research); expect(laneFor('a1').textContent).toContain('Engineering')
 })
 
-async function independentContainerScene(visible = true, initialIds?: readonly string[]) {
+async function independentContainerScene(visible = true, initialIds?: readonly string[], rootless = false) {
   const at = Date.now() - 20_000, firstProject = composerConfig.workspaces[0]!
   const secondProject = { ...firstProject, id: 'second-project', name: 'Second project', path: fixturePath('second-project') }
-  const checkout = { ...firstProject, id: 'project-checkout', path: fixturePath('project-checkout'), repoPath: firstProject.path, branch: 'review' }
-  config = { ...config, workspaces: [scratchWorkspace, firstProject, secondProject, checkout], focus: { recentActivityHours: 48 } }
+  const checkout = { ...firstProject, id: 'project-checkout', kind: 'worktree' as const, path: fixturePath('project-checkout'), repoPath: firstProject.path, branch: 'review' }
+  config = { ...config, workspaces: [scratchWorkspace, ...(rootless ? [] : [firstProject]), secondProject, checkout], focus: { recentActivityHours: 48 } }
   const originalB = source(topicBy('b')).zoneId
   bindings[originalB] = { ...bindings[originalB]!, relations: { [categories[1]!.spaceId]: true } }
   const sessions = [agent('hot-topic', topicBy('a'), at + 4000), agent('project', null, at + 3000),
@@ -505,9 +505,10 @@ it.each(['new', 'unknown'])('inserts new evidence using live clocks while holdin
   expect(renderedRouteKeys()).toEqual(['first', 'incoming', 'last'])
 })
 
-it('keeps a confirmed folder rank when its first directory Agent joins its Topic', async () => {
-  const { firstProject, sessions } = await independentContainerScene(true, ['cold-topic', 'second-project'])
+it.each([false, true])('keeps a confirmed folder rank when its first directory Agent joins its Topic (rootless %s)', async rootless => {
+  const { firstProject, sessions, at } = await independentContainerScene(true, ['cold-topic', 'second-project'], rootless)
   const spaceId = directoryIdentity(firstProject.hostId, firstProject.path)
+  const projectId = rootless ? spaceId : firstProject.id
   const { zoneId } = source(topicBy('b'))
   await act(async () => useAppStore.setState({ spaceZoneBindings: {
     ...bindings, [zoneId]: { ...bindings[zoneId]!, relations: { [spaceId]: true } }
@@ -515,11 +516,13 @@ it('keeps a confirmed folder rank when its first directory Agent joins its Topic
   await focusScanAction(host, 'Recent activity')
   const original = card('cold-topic')
   expect(containerOrder()[0]).toBe('second-project')
-  await act(async () => useAppStore.setState({ sessions: sessions.filter(row => ['project', 'cold-topic', 'second-project'].includes(row.id)) }))
-  expect(containerOrder()).toEqual(['second-project', firstProject.id])
+  const arrival = rootless ? 'checkout' : 'project'
+  await act(async () => useAppStore.setState({ sessions: sessions.filter(row => [arrival, 'cold-topic', 'second-project'].includes(row.id))
+    .map(row => row.id === 'checkout' ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at + 3000 } } : row) }))
+  expect(containerOrder()).toEqual(['second-project', projectId])
   expect(card('cold-topic')).toBe(original)
   await focusScanAction(host, 'Update project order')
-  expect(containerOrder()).toEqual([firstProject.id, 'second-project'])
+  expect(containerOrder()).toEqual([projectId, 'second-project'])
 })
 
 it('keeps an exact Source visit when that identity folds into the ordinary project card', () => {
