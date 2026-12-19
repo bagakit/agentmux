@@ -7,9 +7,11 @@ import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import type { MoteDialogueInputInspection, MoteDialoguePage, MoteDialogueRecoveryInspection, MoteDialogueRecoveryRequest } from '@agentmux/core/mote-dialogue'
 import { PMO_TEAMS_TOPIC_ID } from '@agentmux/core/mote-preferences'
 import { MobileApp } from '../src/MobileApp'
+import { MobileConversationSurface } from '../src/conversation/MobileConversationSurface'
+import type { MobileMoteDialogue } from '../src/conversation/MobileMoteConversation'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { button, click, deferred, editor, fixture, mount, mounted, paste, session, waitForElement } from './conversation-fixture'
+import { button, click, deferred, editor, evidence, fixture, mount, mounted, paste, session, waitForElement } from './conversation-fixture'
 import { openPrimary } from './mobile-root-navigation'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 
@@ -467,14 +469,23 @@ it('cold Main selects the confirmed new Host and occurrence when another Host us
 
 const successor = { ...main, sessionId: workerSid, regionId: 'chosen-worker' }
 type ThreadCall = { thread: { operationId: string; prompt: string } }
-function waitingThreadReceipt(operationId: string, withSetup: boolean): import('@agentmux/core/mote-dialogue').MoteDialogueInputInspection {
-  const key = { kind: 'prompt' as const, agentSessionId: workerSid, expectedRun: session(workerSid).run, submissionId: operationId }
+function waitingThreadReceipt(operationId: string, withSetup: boolean, reference = successor): MoteDialogueInputInspection {
+  const key = { kind: 'prompt' as const, agentSessionId: reference.sessionId, expectedRun: session(reference.sessionId).run, submissionId: operationId }
   const ref = { key, waitGeneration: 1 }, identity = dialogue().main.identity!
-  return { route: { identity, operationId, roleRevision: 'successor-role', reference: successor, key, runtimeId: 'original-runtime',
+  return { route: { identity, operationId, roleRevision: reference === main ? 'chosen-role' : 'successor-role', reference, key, runtimeId: 'original-runtime',
     intentDigest: 'a'.repeat(64), admittedAt: 1 }, input: { key, ref, persistence: 'confirmed', status: 'waiting',
     observation: 'owned', control: { ref, state: 'enabled', at: 2 }, admission: null }, record: null,
     ...(withSetup ? { setup: { operationId: 'thread-creation', queryOperationId: operationId, target, identity,
-      creation: 'confirmed', binding: 'confirmed', reference: successor, issue: null } } : {}) }
+      creation: 'confirmed', binding: 'confirmed', reference, issue: null } } : {}) }
+}
+function stoppedThread(original: MoteDialogueInputInspection): MoteDialogueInputInspection {
+  const receipt = original.input!
+  return { ...original, input: { ...receipt, status: 'stopped', observation: 'closed',
+    control: { ref: receipt.ref, state: 'stopped-before-dispatch', at: 3 } } }
+}
+function nextThreadWait(original: MoteDialogueInputInspection): MoteDialogueInputInspection {
+  const receipt = original.input!, ref = { ...receipt.ref, waitGeneration: receipt.ref.waitGeneration + 1 }
+  return { ...original, input: { ...receipt, ref, control: { ...receipt.control, ref } } }
 }
 async function mountStoredMain(client: ReturnType<typeof fixture>['client'], selectedId = mainSid, direct = false, address = target, name = identity) {
   const owner = getDeviceWorkface()
@@ -494,9 +505,9 @@ async function openThreadDetails(element: HTMLElement) {
   return panel
 }
 
-async function openWaitingThread() {
-  const source = fixture(), submit = vi.fn((input: ThreadCall) => waitingThreadReceipt(input.thread.operationId, false))
-  const inspect = vi.fn(async (input: { operationId: string }) => waitingThreadReceipt(input.operationId, false))
+async function openWaitingThread(reference = successor) {
+  const source = fixture(), submit = vi.fn((input: ThreadCall) => waitingThreadReceipt(input.thread.operationId, false, reference))
+  const inspect = vi.fn(async (input: { operationId: string }) => waitingThreadReceipt(input.operationId, false, reference))
   source.client.forwardRpc = vi.fn(async (method: string, input: any) => {
     if (method === 'space.mote.dialogue.read') return dialogue()
     if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
@@ -525,7 +536,7 @@ it('checks a Thread without dispatch and explicitly wakes its owned wait on the 
   await click(button(panel, '核对主对话消息'))
   expect(inspect).toHaveBeenCalledExactlyOnceWith({ target, operationId: original.route!.operationId, thread: true })
   expect(source.rejoinInput).not.toHaveBeenCalled()
-  await click(button(panel, '继续确认'))
+  await click(button(panel, '接回原等待'))
   expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: receipt.ref, scope: 'wake-only' })
   expect(source.stopInput).not.toHaveBeenCalled()
   expect(source.submit).not.toHaveBeenCalled()
@@ -533,7 +544,179 @@ it('checks a Thread without dispatch and explicitly wakes its owned wait on the 
   expect(editor(view.element).textContent).toBe('Later draft')
 })
 
-it.each(['停止等待', '继续确认'])('rejects an old Thread %s selection when inspection finds a successor', async action => {
+const restoredConnection = { type: 'connection-state', state: 'restored', evidence,
+  observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' } } as const
+
+it('coalesces Thread events by original execution and full key, then reads a successor on reconnect without navigation', async () => {
+  const { source, inspect, original, panel, submit, view } = await openWaitingThread()
+  const waiting = waitingThreadReceipt(original.route!.operationId, true)
+  const stopped = stoppedThread(waiting), successorWait = nextThreadWait(waiting)
+  const save = vi.spyOn(getDeviceWorkface(), 'editConversation')
+  const signal = () => source.emit({ type: 'agent-input', receipt: waiting.input! })
+  await act(async () => {
+    source.emit({ type: 'agent-input', receipt: waitingThreadReceipt('another-operation', false).input! })
+    source.emit({ type: 'agent-input', receipt: waitingThreadReceipt(original.route!.operationId, false, main).input! })
+    source.sessions.set(workerSid, { ...session(workerSid), hostId: 'foreign-host' })
+    signal()
+  })
+  expect(inspect).not.toHaveBeenCalled()
+  source.sessions.set(workerSid, session(workerSid))
+  const pending = deferred<MoteDialogueInputInspection>()
+  inspect.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(stopped)
+  await act(async () => { signal(); signal(); signal() })
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ target, operationId: original.route!.operationId, thread: true })
+  await act(async () => { signal(); signal(); signal() })
+  expect(inspect).toHaveBeenCalledOnce()
+  await act(async () => pending.resolve(waiting))
+  expect(inspect).toHaveBeenCalledTimes(2)
+  expect(panel.dataset.kind).toBe('stopped')
+  expect(panel.textContent).not.toContain('接回原等待')
+  expect(button(panel, '恢复原投递')).toBeDefined()
+  inspect.mockResolvedValueOnce(successorWait)
+  await act(async () => source.emit(restoredConnection))
+  expect(inspect).toHaveBeenCalledTimes(3)
+  expect(button(panel, '接回原等待')).toBeDefined()
+  inspect.mockResolvedValueOnce(stopped)
+  await click(button(panel, '核对主对话消息'))
+  expect(panel.dataset.kind).toBe('saved-waiting')
+  const accepted = { ...successorWait.input!, nativeAdoption: { state: 'observed' as const, recordId: 'native-original' } }
+  inspect.mockResolvedValueOnce({ ...successorWait, input: accepted })
+  await act(async () => source.emit({ type: 'agent-input', receipt: accepted }))
+  expect(panel.dataset.kind).toBe('native-admitted')
+  expect(panel.textContent).not.toContain('接回原等待')
+  expect(save).not.toHaveBeenCalled()
+  expect(getDeviceWorkface().snapshot().record.selectedSessionId).toBe(mainSid)
+  expect(source.client.forwardRpc).not.toHaveBeenCalledWith('space.mote.dialogue.read', { target, limit: 1 })
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(source.submit).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(editor(view.element).textContent).toBe('Later draft')
+})
+
+it('only checks the original Thread after a cold read even if the Core response includes a confirmed successor', async () => {
+  const { source, inspect, original, view, app, submit } = await openWaitingThread()
+  await view.render(null)
+  inspect.mockResolvedValue(waitingThreadReceipt(original.route!.operationId, true))
+  await view.render(app)
+  await wait(() => expect(button(view.element, '核对主对话消息')).toBeDefined())
+  await click(button(view.element, '核对主对话消息'))
+  expect(inspect).toHaveBeenCalledWith({ target, operationId: original.route!.operationId, thread: true })
+  expect(source.client.forwardRpc).not.toHaveBeenCalledWith('space.mote.dialogue.read', { target, limit: 1 })
+  expect(getDeviceWorkface().snapshot().record.selectedSessionId).toBe(mainSid)
+  expect(editor(view.element).textContent).toBe('Later draft')
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledOnce()
+})
+
+it.each(['same input', 'same text'])('matches a Thread stop ACK only to the original mailbox input and generation (%s)', async scenario => {
+  const { source, submit, original, view, panel } = await openWaitingThread(main)
+  source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: 3 }))
+  await click(button(panel, '停止等待'))
+  expect(panel.dataset.kind).toBe('stopped')
+  const prompt = submit.mock.calls[0]![0].thread.prompt
+  let receipt = scenario === 'same input' ? original.input! : waitingThreadReceipt('another-same-text', false, main).input!
+  source.client.readAgentInputMailbox = vi.fn<typeof source.client.readAgentInputMailbox>(async request => ({
+    agentSessionId: request.agentSessionId, queueId: 'thread-journal', cut: { incarnation: 'thread-page', throughSequence: 1 },
+    budgetBytes: request.maxBytes ?? 64 * 1024, nextCursor: null, coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' },
+    items: [{ kind: 'item', item: { sequence: 1, recordedAt: 2, kind: 'controlled', receipt, intent: { key: receipt.key,
+      execution: 'immediate', admissionIntent: { kind: 'session-conversation', expectedRun: receipt.key.expectedRun },
+      source: { kind: 'prompt', prompt, authorHuman: true } } } }]
+  }))
+  await click(view.element.querySelector<HTMLButtonElement>('.mobile-message-tools__trigger')!)
+  await waitForElement(document.body, '[data-input-mailbox-key]')
+  const status = () => document.body.querySelector('[data-input-mailbox-key] .input-history__meta')?.textContent
+  if (scenario === 'same text') {
+    expect(status()).toContain('已保存 · 等待确认')
+    expect(document.body.querySelector('.input-history__local')?.textContent).toContain(prompt)
+    expect(document.body.querySelector('.mobile-message-tools__attempt')?.getAttribute('data-operation-id')).toBe(original.route!.operationId)
+    return
+  }
+  expect(status()).toContain('已停止等待')
+  expect(document.body.querySelector('.mobile-message-tools__attempt')).toBeNull()
+  expect(document.body.querySelector('.input-history__local')).toBeNull()
+  expect(receipt.status).toBe('waiting')
+  receipt = nextThreadWait(original).input!
+  await click(button(document.body, '刷新消息'))
+  expect(status()).toContain('已保存 · 等待确认')
+  receipt = { ...original.input!, nativeAdoption: { state: 'observed', recordId: 'exact-original' } }
+  await click(button(document.body, '刷新消息'))
+  expect(status()).toContain('原对话已接收')
+  expect(source.stopInput).toHaveBeenCalledOnce()
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledOnce()
+})
+
+it('stops the original Thread journal without active Session metadata while a wake still needs it', async () => {
+  const { source, panel, original, attempt, submit } = await openWaitingThread()
+  source.client.runtimeIdentity = () => ({ hostId, instanceId: 'native', protocolVersion: 1, processId: null, buildIdentity: 'fixture' })
+  source.sessions.delete(workerSid)
+  const read = vi.mocked(source.client.readAgentSession).mockRejectedValue(new Error('Session projection unavailable'))
+  source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: 3 }))
+  await click(button(panel, '接回原等待'))
+  expect(read).toHaveBeenCalledWith(workerSid)
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  read.mockClear()
+  await click(button(panel, '停止等待'))
+  expect(source.stopInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ref: original.input!.ref }))
+  expect(read).not.toHaveBeenCalledWith(workerSid)
+  expect(attempt().mainThread?.stopReceipt?.outcome).toBe('stopped-before-dispatch')
+  expect(submit).toHaveBeenCalledOnce()
+})
+
+it('does not use the Source stop capability for a read-only Thread member with a namesake SID', async () => {
+  const { source, view, inspect, submit } = await openWaitingThread(main)
+  await view.render(null)
+  const member = fixture()
+  const { stopAgentInputWaiting: _stop, runtimeOwnerIdentity: _owner, ...reading } = member.client
+  await view.render(<MobileConversationSurface client={reading} agentSessionId={mainSid} draftScope="member-only"
+    moteThreadClient={source.client} moteTarget={target} moteDirectAgent={false} moteDialogue={{ page: dialogue() } as MobileMoteDialogue}
+    connection={connected} platform={createBrowserPlatform()} />)
+  await click(button(view.element, '核对主对话消息'))
+  await click(button(await openThreadDetails(view.element), '停止等待'))
+  expect(inspect).toHaveBeenCalledWith({ target, operationId: submit.mock.calls[0]![0].thread.operationId, thread: true })
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(member.stopInput).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledOnce()
+})
+
+it.each(['Host', 'Runtime', 'instance'])('keeps the original Thread on a conflicting execution %s', async changed => {
+  const { source, inspect, original, panel, attempt } = await openWaitingThread()
+  const pending = deferred<MoteDialogueInputInspection>()
+  inspect.mockReturnValueOnce(pending.promise)
+  await click(button(panel, '停止等待'))
+  const route = original.route!
+  if (changed === 'instance') source.client.runtimeOwnerIdentity = (() => ({ runtimeId: route.runtimeId, ownerInstanceId: 'other' })) as never
+  await act(async () => pending.resolve({ ...original, route: { ...route,
+    ...(changed === 'Host' ? { reference: { ...route.reference, hostId: 'other-host' } } : {}),
+    ...(changed === 'Runtime' ? { runtimeId: 'other-runtime' } : {}) } }))
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(attempt().originalHostId).toBe(hostId)
+  expect(attempt().mainThread?.stopIntent).toBeUndefined()
+})
+
+it.each([['核对主对话消息', '取消核对'], ['接回原等待', '取消未发起的接回'], ['恢复原投递', '取消未发起的恢复'],
+  ['停止等待', '取消未发起的停止']])('cancels a pending Thread %s by the actual selected action', async (label, cancel) => {
+  const { source, inspect, original, panel, view, submit } = await openWaitingThread()
+  if (label === '恢复原投递') {
+    inspect.mockResolvedValueOnce(stoppedThread(original))
+    await click(button(panel, '核对主对话消息'))
+  }
+  const pending = deferred<MoteDialogueInputInspection>()
+  inspect.mockReturnValueOnce(pending.promise)
+  const save = vi.spyOn(getDeviceWorkface(), 'editConversation')
+  await click(button(panel, label))
+  await click(button(view.element, cancel))
+  await act(async () => pending.resolve(label === '恢复原投递' || label === '核对主对话消息' ? stoppedThread(original) : original))
+  expect(panel.dataset.kind).toBe(label === '恢复原投递' ? 'stopped' : 'saved-waiting')
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it.each(['停止等待', '接回原等待'])('rejects an old Thread %s selection when inspection finds a successor', async action => {
   const { source, inspect, original, panel } = await openWaitingThread()
   const receipt = original.input!, ref = { ...receipt.ref, waitGeneration: 2 }
   const next = { ...receipt, ref, control: { ...receipt.control, ref } }
@@ -549,7 +732,7 @@ it.each(['停止等待', '继续确认'])('rejects an old Thread %s selection wh
   else expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref, scope: 'wake-only' })
 })
 
-it.each(['停止等待', '继续确认'])('never sends a Thread %s to a namesake Session on another Host', async action => {
+it.each(['停止等待', '接回原等待'])('never sends a Thread %s to a namesake Session on another Host', async action => {
   const { source, inspect, panel, view } = await openWaitingThread()
   source.sessions.set(workerSid, { ...session(workerSid), hostId: 'different-host' })
   await click(button(panel, action))
@@ -747,9 +930,9 @@ it('Mobile reads no unrelated attempts on Main timeline updates and keeps the sa
       stream: { epoch: 'main-stream', sequence: 1, revision, origin: 'beginning', gaps: [] },
       position: { id: 'reply', firstSequence: 1, sequence: 1, revision: 'answer' },
       evidence: { source: 'native-hook', run: session(mainSid).run, observedAt: 2 } }))
+    await click(inspect())
     iter.mockRestore(); get.mockRestore()
     expect(unrelatedReads).toBe(0)
-    await click(inspect())
     expect(forward).toHaveBeenCalledWith('space.mote.dialogue.input.inspect', { target, operationId: original.operationId, thread: true })
     await view.render(null)
   }
