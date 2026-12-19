@@ -1521,6 +1521,28 @@ export type LauncherExecutionSource = WorkbenchProjectionSelection | {
   resourceWorkspaceId: string
 }
 
+type GoalDeletionTarget = Pick<DemandRecord, 'id' | 'address' | 'createdAt'>
+type GoalDeletion = { requestId: string; phase: 'deleting' | 'checking' | 'unknown' | 'rejected' | 'present' | 'absent'; issue?: string }
+type GoalDeletions = Record<string, GoalDeletion>
+
+export function goalDeletionKey(goal: GoalDeletionTarget): string {
+  return JSON.stringify([goal.id, goal.createdAt, goal.address?.runtimeId, goal.address?.namespace])
+}
+
+export function pendingGoalDeletion(deletion: GoalDeletion | undefined): boolean {
+  return deletion?.phase === 'deleting' || deletion?.phase === 'checking' || deletion?.phase === 'unknown'
+}
+
+const retainedGoalDeletions = new WeakMap<GoalDeletions, Record<string, Pick<GoalDeletion, 'requestId'>>>()
+function persistedGoalDeletions(deletions: GoalDeletions) {
+  const retained = retainedGoalDeletions.get(deletions)
+  if (retained) return retained
+  const requests = Object.fromEntries(Object.entries(deletions).filter(([, deletion]) => pendingGoalDeletion(deletion))
+    .map(([key, { requestId }]) => [key, { requestId }]))
+  retainedGoalDeletions.set(deletions, requests)
+  return requests
+}
+
 export type AppState = GitReadingActions & {
   /** App-lifetime passive channel facts; omitted from the persisted user projection. */
   hostTransports: import('../../shared/contracts').RuntimeSnapshot['hostTransports']
@@ -1555,6 +1577,7 @@ export type AppState = GitReadingActions & {
   goalFiniteStartIntents: Record<string, unknown>
   sessionRecordDeletionRequests: Record<string, unknown>
   goalDiscussionRequests: Record<string, GoalDiscussionRequest>
+  goalDeletions: GoalDeletions
   goalEditDrafts: GoalEditDrafts
   goalAgentCreationDrafts: Record<string, unknown>
   /** Exact logical focus retained when a background move removes the active leaf. */
@@ -1852,7 +1875,8 @@ export type AppState = GitReadingActions & {
     decisionLog?: readonly AgentMuxDemandDecision[]
   }, controlRequestId?: string): Promise<string>
   updateDemand(id: string, patch: Partial<Pick<DemandRecord, 'title' | 'description' | 'status' | 'priority' | 'projectId' | 'projectName' | 'assigneeSessionIds' | 'supervisorSessionId' | 'tags' | 'plannedStartAt' | 'targetAt' | 'parentDemandId' | 'phaseIndex' | 'activityLog' | 'sessionIds' | 'decisionLog' | 'contentRefs'>> & { alignment?: DemandAlignmentProposal; grounding?: DemandGroundingProposal }, controlRequestId?: string, expectedUpdatedAt?: number, relationAccess?: GoalRelationAccess[]): Promise<void>
-  deleteDemand(id: string): void
+  deleteDemand(id: string, expected: GoalDeletionTarget): Promise<boolean>
+  checkGoalDeletion(id: string, requestId: string): Promise<void>
   projectRailOpen: boolean
   /**
    * 折叠起来的 Project 分组，key 由 {@link projectGroupKey} 从 hostId + 父目录派生。
@@ -5569,6 +5593,7 @@ type PersistedAppState = {
   goalFiniteStartIntents?: Record<string, unknown>
   sessionRecordDeletionRequests?: Record<string, unknown>
   goalDiscussionRequests?: Record<string, GoalDiscussionRequest>
+  goalDeletions?: Record<string, Pick<GoalDeletion, 'requestId'>>
   goalEditDrafts?: GoalEditDrafts
   goalAgentCreationDrafts?: Record<string, unknown>
   /** Exact logical focus retained when a background move removes the active leaf. */
@@ -5934,6 +5959,7 @@ function workbenchSaveSources(state: AppState) {
     goalFiniteStartIntents: state.goalFiniteStartIntents,
     sessionRecordDeletionRequests: state.sessionRecordDeletionRequests,
     goalDiscussionRequests: state.goalDiscussionRequests,
+    goalDeletions: state.goalDeletions,
     goalEditDrafts: state.goalEditDrafts,
     goalAgentCreationDrafts: state.goalAgentCreationDrafts,
     retainedSpatialFocus: state.retainedSpatialFocus,
@@ -6065,6 +6091,7 @@ function selectPersistedInputs(sources: ReturnType<typeof workbenchSaveSources>,
     spaceZoneBindings: coreSpatialReady ? undefined : inputs.spaceZoneBindings,
     pendingAgentLaunches: retainedPendingAgentLaunches(inputs.pendingAgentLaunches),
     agentOperations: persistedAgentOperations(inputs.agentOperations),
+    goalDeletions: persistedGoalDeletions(inputs.goalDeletions),
     surveyProfileView: surveyProfileViewReadRecovery ? surveyProfileViewReadRecovery.source : inputs.surveyProfileView,
     surveyPageReferences: surveyPageReadRecovery ? surveyPageReadRecovery.source : inputs.surveyPageReferences,
     pinnedItems: persistedSurveyPins({ pinnedItems: inputs.pinnedItems, surveyPinReadRecovery }),
@@ -8495,6 +8522,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   goalFiniteStartIntents: {},
   sessionRecordDeletionRequests: {},
   goalDiscussionRequests: {},
+  goalDeletions: {},
   goalEditDrafts: {},
   goalAgentCreationDrafts: {},
   connectorRoomIntents: {},
@@ -12410,7 +12438,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     refreshKnownGoalResponsibilities([id])
   },
   async refreshDemand(id, activity) {
-    const before = get().demands[id], request = beginGoalDelegationRead()
+    const before = get().demands[id], deletionsAtRead = get().goalDeletions, request = beginGoalDelegationRead()
     const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.show', requestId: mintObjectId(), demandId: id,
       ...(activity ? { activity } : {}) })
     if (result.operation !== 'demand.show') throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original Goal read returned another operation. Its saved view is retained.')
@@ -12419,8 +12447,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const current = state.demands[id]
       if (!demand) {
         if (!current || current !== before) return state
+        const key = goalDeletionKey(current), deletion = state.goalDeletions[key]
+        if (deletion && deletion.requestId !== deletionsAtRead[key]?.requestId) return state
         const { [id]: _removed, ...demands } = state.demands
-        return { demands, ...(state.selectedDemandId === id ? { selectedDemandId: null } : {}) }
+        const removed = { demands, ...(state.selectedDemandId === id ? { selectedDemandId: null, goalReadingEntry: null } : {}) }
+        if (!deletion) return removed
+        const goalDeletions = { ...state.goalDeletions }
+        if (deletion.phase === 'deleting') goalDeletions[key] = { requestId: deletion.requestId, phase: 'absent' }
+        else delete goalDeletions[key]
+        return { ...removed, goalDeletions }
       }
       if (current && (current.updatedAt > demand.updatedAt || current.updatedAt === demand.updatedAt && !current.activityScope && demand.activityScope)) return state
       return { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } }
@@ -12428,29 +12463,71 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!demand) throw Object.assign(new Error('The original Goal owner found no Goal with this ID.'), { code: 'GOAL_OWNER_NOT_FOUND' })
     refreshKnownGoalResponsibilities([id], request)
   },
-  deleteDemand(id) {
-    const capturedDrafts = get().goalEditDrafts[id]
-    void api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.delete', requestId: mintObjectId(), demandId: id, confirmation: 'delete' }).then(result => {
-      if (result.operation !== 'demand.delete' || result.receipt.demandId !== id) throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original Goal deletion receipt is unconfirmed. Its editing drafts are retained.')
-      set(state => {
+  async deleteDemand(id, expected) {
+    const target = get().demands[id], capturedDrafts = get().goalEditDrafts[id]
+    if (!target || get().selectedDemandId !== id) return false
+    const key = goalDeletionKey(target)
+    if (pendingGoalDeletion(get().goalDeletions[key])) return false
+    const requestId = mintObjectId()
+    if (target.id !== id || key !== goalDeletionKey(expected)) {
+      set(state => ({ goalDeletions: { ...state.goalDeletions, [key]: { requestId, phase: 'rejected', issue: 'The selected goal changed. Review the current goal before confirming.' } } }))
+      return false
+    }
+    setAuthoredWorkbench(state => ({ goalDeletions: { ...state.goalDeletions, [key]: { requestId, phase: 'deleting' } } }))
+    try {
+      const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.delete', requestId, demandId: id, confirmation: 'delete' })
+      if (get().goalDeletions[key]?.requestId !== requestId) return false
+      const current = get().demands[id]
+      if (result.operation !== 'demand.delete' || result.receipt.demandId !== id || result.demand.id !== id ||
+          !Number.isFinite(result.receipt.deletedAt) || result.demand.createdAt !== target.createdAt || !sameGoalOwner(target.address, result.demand.address) ||
+          current && (current.createdAt !== target.createdAt || !sameGoalOwner(current.address, target.address) || !sameGoalOwner(current.address, result.demand.address)))
+        throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The deletion receipt does not match this goal.')
+      const closeDetail = get().selectedDemandId === id
+      setAuthoredWorkbench(state => {
+        const { [id]: _removed, ...demands } = state.demands
+        const { [key]: _settled, ...goalDeletions } = state.goalDeletions
+        const removed = { demands, goalDeletions, ...(closeDetail ? { selectedDemandId: null, goalReadingEntry: null } : {}) }
         const original = state.goalEditDrafts[id]
-        if (!original) return state
+        if (!original) return removed
         const next = { ...original }
         for (const field of ['title', 'description', 'tags'] as const) if (capturedDrafts?.[field] && next[field]?.revision === capturedDrafts[field]?.revision) delete next[field]
         const goalEditDrafts = { ...state.goalEditDrafts }
         if (Object.keys(next).length) goalEditDrafts[id] = next
         else delete goalEditDrafts[id]
-        return { goalEditDrafts }
+        return { ...removed, goalEditDrafts }
       })
-    }).catch((error) => get().reportError(error))
-    set((state) => {
-      if (!state.demands[id]) return state
-      const { [id]: _removed, ...demands } = state.demands
-      return {
-        demands,
-        ...(state.selectedDemandId === id ? { selectedDemandId: null } : {})
-      }
-    })
+      return closeDetail
+    } catch (error) {
+      const rejected = (error as { controlFailure?: { disposition?: string } } | null)?.controlFailure?.disposition === 'not_applied'
+      setAuthoredWorkbench(state => {
+        const deletion = state.goalDeletions[key]
+        if (deletion?.requestId !== requestId) return state
+        const goalDeletions = { ...state.goalDeletions }
+        if (deletion.phase === 'absent') delete goalDeletions[key]
+        else goalDeletions[key] = { requestId, phase: rejected ? 'rejected' : 'unknown', issue: presentError(error) }
+        return { goalDeletions }
+      })
+      return false
+    }
+  },
+  async checkGoalDeletion(id, requestId) {
+    const target = get().demands[id]
+    if (!target) return
+    const key = goalDeletionKey(target), pending = get().goalDeletions[key]
+    if (pending?.requestId !== requestId || pending.phase !== 'unknown') return
+    set(state => ({ goalDeletions: { ...state.goalDeletions, [key]: { requestId, phase: 'checking' } } }))
+    try {
+      await get().refreshDemand(id)
+      const current = get().demands[id]
+      if (!current || goalDeletionKey(current) !== key) throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original goal could not be verified.')
+      setAuthoredWorkbench(state => state.goalDeletions[key]?.requestId !== requestId ? state : {
+        goalDeletions: { ...state.goalDeletions, [key]: { requestId, phase: 'present' } }
+      })
+    } catch (error) {
+      set(state => state.goalDeletions[key]?.requestId !== requestId ? state : {
+        goalDeletions: { ...state.goalDeletions, [key]: { requestId, phase: 'unknown', issue: presentError(error) } }
+      })
+    }
   },
   toggleProjectRail() {
     set((state) => ({ projectRailOpen: !state.projectRailOpen }))
@@ -18199,6 +18276,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (!Object.hasOwn(current.config?.appearance ?? {}, 'spaceObjectIcons') && Object.hasOwn(local, 'spaceObjectIcons')) retainedSpaceIconHandoff = local.spaceObjectIcons
     const state = { ...current, ...local as Partial<AppState> }
+    state.goalDeletions = Object.fromEntries(Object.entries(local.goalDeletions ?? {})
+      .filter(([, request]) => typeof request?.requestId === 'string' && request.requestId.trim())
+      .map(([key, { requestId }]) => [key, { requestId, phase: 'unknown' as const }]))
     if (typeof state.compactGoals !== 'boolean') state.compactGoals = current.compactGoals
     state.pendingAgentLaunches = { ...restoredPendingAgentLaunches(local.pendingAgentLaunches), ...current.pendingAgentLaunches }
     state.nodePublicationDrafts = restoredNodePublicationDrafts(state.nodePublicationDrafts)

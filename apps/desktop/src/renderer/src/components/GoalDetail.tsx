@@ -13,7 +13,7 @@ import { GoalReadingOutline, type GoalReadingSection } from './GoalReadingOutlin
 import * as Menu from './DropdownMenu'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useAppStore } from '../store'
+import { goalDeletionKey, pendingGoalDeletion, useAppStore } from '../store'
 import { goalNeedsCloseout, type DemandProjection } from '../lib/global-demand-board'
 import { ComposerTextarea } from '@agentmux/client-ui/input'
 import { GoalCommonProperties, GoalProperties } from './GoalProperties'
@@ -54,16 +54,22 @@ const QUEUE_NAMES: Record<GoalStage, string> = { you: 'needs you', attention: 'n
 const SupervisorPaneIcon = semanticIconComponent('layout.open-right')
 const CopyLinkIcon = semanticIconComponent('action.copy-address')
 
+const draftNames = new Intl.ListFormat('en-GB', { type: 'conjunction' })
+
 export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenMote, onGrill, onGrounding, onPlan, acknowledgementFeedback, onAcknowledgementFeedbackChange, motePending = null, moteError, onRetryMote, queue = null, onOpenGoal }: { closeoutAction?: ReactNode; freshness?: GoalFreshness | undefined; queue?: GoalQueuePosition | null; onOpenGoal?: (id: string) => void; demand: DemandProjection; onClose: () => void; onOpenMote: () => void; onGrill: () => void; onGrounding: RequestGoalVerification; onPlan: () => void; acknowledgementFeedback: GoalAcknowledgementFeedback; onAcknowledgementFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; moteError: { message: string; mode: 'open' | 'grill' | 'plan' } | null; onRetryMote: () => void }) {
   const updateDemand = useAppStore((state) => state.updateDemand)
   const deleteDemand = useAppStore((state) => state.deleteDemand)
-  const draft = useAppStore(useShallow(state => { const drafts = state.goalEditDrafts[demand.id]; return { title: drafts?.title, description: drafts?.description, tags: drafts?.tags } }))
+  const draft = useAppStore(useShallow(state => { const drafts = state.goalEditDrafts[demand.id]; return { title: drafts?.title, description: drafts?.description, tags: drafts?.tags, reviews: Boolean(drafts?.planReviews) } }))
   const retainedStart = useAppStore(state => state.goalFiniteStartIntents[demand.id])
   const title = draft?.title?.value ?? demand.title, description = draft?.description?.value ?? demand.description
   const titleDirty = Boolean(draft?.title), descriptionDirty = Boolean(draft?.description)
   const failedPatch = useRef<Parameters<typeof updateDemand>[1]>({})
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [deleteRequested, setDeleteRequested] = useState(false)
+  const [deleteRequested, setDeleteRequested] = useState<DemandProjection | null>(null)
+  const deletionKey = goalDeletionKey(demand)
+  const deletion = useAppStore(state => state.goalDeletions[deletionKey])
+  const deletionUnresolved = pendingGoalDeletion(deletion)
+  const discarded = deleteRequested ? (['title', 'description', 'tags'] as const).filter(field => draft[field]) : []
   const actionsRef = useRef<HTMLButtonElement>(null)
   const deliveryMenuTrigger = useRef<HTMLButtonElement>(null)
   const chosenDelivery = useRef(false)
@@ -90,6 +96,15 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const firstSection = resultsFirst ? 'results' : 'plan'
   const [readingSection, setReadingSection] = useState<GoalReadingSection>(firstSection)
   const refreshDemand = useAppStore(state => state.refreshDemand)
+  async function confirmDelete() {
+    setDeleteRequested(null)
+    if (!deleteRequested || deletionUnresolved) return
+    const closed = await deleteDemand(deleteRequested.id, deleteRequested)
+    if (closed && useAppStore.getState().selectedDemandId === null) onClose()
+  }
+  function checkDeletion() {
+    if (deletion?.phase === 'unknown') return useAppStore.getState().checkGoalDeletion(demand.id, deletion.requestId)
+  }
   const [activityIssue, setActivityIssue] = useState<string>()
   const [activityRetry, retryActivity] = useState(0)
   const partialActivity = demand.activityScope === 'latest'
@@ -439,12 +454,22 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
               {demand.address ? <Menu.Item className="tab-context-menu__item" onSelect={() => void copyLink('goal')}><CopyLinkIcon size={14} />{copied === 'goal' ? 'Goal link copied' : 'Copy goal link'}</Menu.Item>
                 : <Menu.Label className="goal-outline__address-issue"><strong>Goal address unconfirmed</strong>{demand.addressIssue ?? 'The original Goal owner has not confirmed its address.'}</Menu.Label>}
               <Menu.Separator className="tab-context-menu__separator" />
-              <Menu.Item className="tab-context-menu__item goals-delete-action" onSelect={() => { actionsRef.current?.focus(); setDeleteRequested(true) }}><ThemeActionRemoveIcon size={13} />Delete goal</Menu.Item>
+              {deletion?.phase === 'unknown'
+                ? <Menu.Item className="tab-context-menu__item" onSelect={() => void checkDeletion()}>Check deletion</Menu.Item>
+                : <Menu.Item className="tab-context-menu__item goals-delete-action" disabled={deletionUnresolved} onSelect={() => { actionsRef.current?.focus(); setDeleteRequested(demand) }}><ThemeActionRemoveIcon size={13} />Delete goal</Menu.Item>}
             </Menu.Content>
           </div></Menu.Portal>
         </Menu.Root>
       </div>
     </header>
+    {deletion ? <div className="goals-service goals-creation" role="status" data-goal-deletion={deletion.phase}>
+      {deletion.phase === 'deleting' ? 'Deleting goal…' : deletion.phase === 'checking' ? 'Checking deletion…'
+        : deletion.phase === 'present' ? 'This goal still exists. Your edits are kept.'
+        : deletion.phase === 'rejected' ? 'Deletion was declined. Your goal and edits are kept.'
+        : 'Deletion is unconfirmed. Check this goal without deleting it again.'}
+      {deletion.issue ? <span>{deletion.issue}</span> : null}
+      {deletion.phase === 'unknown' ? <Button type="button" onClick={() => void checkDeletion()}>Check deletion</Button> : null}
+    </div> : null}
     <article className="goals-document">
       <div className="goals-detail__body">
         <div className="goals-detail__intro">
@@ -539,9 +564,14 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     {inspectorRole ? <GoalAgentPicker demand={demand} role={inspectorRole === 'assign-and-request' ? 'supervisor' : inspectorRole}
       followUp={inspectorRole === 'assign-and-request' ? supervisorAction : undefined} onSave={inspectorRole === 'assign-and-request' ? assignAndRequest : update}
       onClose={() => setInspectorRole(null)} /> : null}
-    <ConfirmationDialog open={deleteRequested} title="Delete goal?" subject={demand.title}
-      description="This removes the goal and its saved planning records. Linked Sessions keep running."
-      confirmLabel="Delete goal" onCancel={() => setDeleteRequested(false)}
-      onConfirm={() => { setDeleteRequested(false); deleteDemand(demand.id); onClose() }} />
+    <ConfirmationDialog open={Boolean(deleteRequested)} title="Delete goal?" subject={draft.title ? <>
+        <span className="confirmation-dialog__address">Saved title</span>
+        <bdi data-confirmation-object="saved-title">{demand.title}</bdi>
+        <span className="confirmation-dialog__address">Unsaved title for this goal</span>
+        <bdi data-confirmation-object="draft-title">{title.trim() ? title : 'Empty title'}</bdi>
+      </> : demand.title}
+      description={`This removes the goal and its saved planning records.${discarded.length ? ` Once confirmed, deletion also discards the unsaved ${draftNames.format(discarded)} ${discarded.length === 1 ? 'draft' : 'drafts'}.` : ''}${draft.reviews ? ' Ticket review drafts stay on this device.' : ''} Linked Sessions keep running.`}
+      confirmLabel="Delete goal" onCancel={() => setDeleteRequested(null)}
+      onConfirm={() => void confirmDelete()} />
   </aside>
 }

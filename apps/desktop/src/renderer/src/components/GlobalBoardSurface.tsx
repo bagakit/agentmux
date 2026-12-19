@@ -185,11 +185,13 @@ export function GlobalBoardSurface() {
     const actionId = row?.dataset.goalNextEntry
     const rowId = row?.dataset.demandId ?? actionId ?? selectedDemandId
     selectedRowRef.current = null
-    setSelectedDemand(null)
+    const alreadyClosed = useAppStore.getState().selectedDemandId === null
+    if (!alreadyClosed) setSelectedDemand(null)
     requestAnimationFrame(() => {
       const { mainSurface, selectedDemandId: currentGoal } = useAppStore.getState()
       if (mainSurface !== 'board' || currentGoal !== null) return
       const surface = surfaceRef.current
+      if (alreadyClosed && surface?.ownerDocument.activeElement !== surface?.ownerDocument.body) return
       const restoredAction = actionId ? surface?.querySelector<HTMLElement>(`[data-goal-next-entry="${CSS.escape(actionId)}"]`) : null
       const restored = row?.isConnected ? row : restoredAction ?? (rowId ? surface?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(rowId)}"]`) : null)
       if (restored) restored.focus()
