@@ -3,6 +3,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { dequal } from 'dequal'
 import { continuousProgressRequestDigest, isAgentSchedule, matchesAutomationTarget, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
@@ -15,7 +16,7 @@ import { useAppStore } from '../store'
 import { resolveAutomationPreferences } from '../../../shared/automation-preferences'
 import type { AgentProgressResults } from '@agentmux/core'
 import type { ProgressUpdateRequest, ProgressRequest, OriginalContinuousProgressControl } from '../../../shared/continuous-progress'
-import { useLauncherState, checkpointLauncherState, initializeLauncherState } from '../lib/launcher-state'
+import { useLauncherState, checkpointLauncherState, initializeLauncherState, type ProgressDraft } from '../lib/launcher-state'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
 function ProgressWorkspace({ path, hostId }: { path: string; hostId: string }) {
@@ -24,7 +25,6 @@ function ProgressWorkspace({ path, hostId }: { path: string; hostId: string }) {
 }
 
 export type ContinuousProgressStatus = CalendarScheduleStatus
-const emptySource = { enabled: false, root: '', id: '', readerPath: '' }
 export type ContinuousProgressSession = Pick<Extract<SessionSnapshot, { kind: 'agent' }>, 'hostId' | 'id' | 'control' | 'providerId' | 'workspacePath' | 'label'> & {
   status: Pick<SessionSnapshot['status'], 'state'>
 }
@@ -83,10 +83,10 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   const [baseInterval, setInterval] = useState(() => String(initialDefaults.progressIntervalMs / 60_000))
   const [basePrompt, setPrompt] = useState(initialDefaults.progressPrompt)
   const draft = useLauncherState(state => state.drafts[draftKey]?.progressDraft)
-  const interval = draft?.interval ?? (pendingUpdate ? String(pendingUpdate.intervalMs / 60_000) : baseInterval)
-  const prompt = draft?.prompt ?? pendingUpdate?.prompt ?? basePrompt
-  const source = draft?.source
-  const { enabled: bindSource, root: sourceRoot, id: sourceId, readerPath } = source ?? emptySource
+  const basis = pendingUpdate ?? draft?.expectedLoop
+  const interval = draft?.interval ?? (basis ? String(basis.intervalMs / 60_000) : baseInterval)
+  const prompt = draft?.prompt ?? basis?.prompt ?? basePrompt
+  const { enabled: bindSource = false, root: sourceRoot = '', id: sourceId = '', readerPath = '' } = draft?.source ?? {}
   const hadLoop = useRef(false), progressFormElement = useRef<HTMLFormElement>(null)
   const submitButton = useRef<HTMLButtonElement>(null)
   const requestAction = useRef<HTMLButtonElement>(null)
@@ -276,14 +276,11 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       : result.lastOutcome === 'skipped' ? 'Check complete. No continuation prompt was sent.'
       : 'No check outcome was confirmed. Review the current loop status.')
   }
-  function editSource(patch: Partial<typeof emptySource>) {
-    editConfiguration({ source: { ...emptySource, ...source, ...patch } })
+  function editSource(source: NonNullable<ProgressDraft['source']>) {
+    editConfiguration({ source })
   }
-  function editConfiguration(patch: { interval?: string; prompt?: string; source?: typeof emptySource }) {
-    const state = useLauncherState.getState()
-    const held = state.drafts[draftKey]?.progressDraft
-    state.setProgressDraft(draftKey, { interval, prompt, ...held, ...patch,
-      expectedLoop: held?.expectedLoop ?? pendingUpdate?.expectedLoop ?? editBasis.current })
+  function editConfiguration(patch: ProgressDraft) {
+    useLauncherState.getState().setProgressDraft(draftKey, patch, editBasis.current)
   }
   const configurationSave = useRef(false)
   async function saveConfiguration() {
@@ -295,9 +292,14 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     try { await initializeLauncherState() }
     catch (error) { setSaveNotice(presentError(error)); return }
     if (current.current !== target) return
-    const restoredPending = useLauncherState.getState().drafts[draftKey]?.progressUpdate
-    if (restoredPending?.operationId !== pendingUpdate?.operationId) {
+    const restored = useLauncherState.getState().drafts[draftKey]
+    const restoredPending = restored?.progressUpdate
+    if (restored?.progressRequest || restoredPending?.operationId !== pendingUpdate?.operationId) {
       setSaveNotice('An original save request was restored. Inspect that request before retrying; your current draft is kept.')
+      return
+    }
+    if (!restoredPending && !dequal(restored?.progressDraft, draft)) {
+      setSaveNotice('Review the restored settings and save again. Your edits are kept.')
       return
     }
     const captured = target

@@ -30,6 +30,12 @@ export type QueuedDraftMove = {
   operationId: string; sessionId: string; runId: string; text: string; body: string
   inputEpoch?: string; afterSubmissionId?: string; lifecycleOperationId?: string; waitGeneration?: number
 }
+export type ProgressDraft = {
+  interval?: string
+  prompt?: string
+  source?: { enabled?: boolean; root?: string; id?: string; readerPath?: string }
+  expectedLoop?: ContinuousProgressLoop | undefined
+}
 export type LauncherDraft = { topicRequest?: string | undefined; browser: string; note: string; noteCreation?: NoteCreationReceipt; moteIdea?: MoteIdeaDraft; schedule?: ScheduleDraft;
   moteProfile?: MoteProfileDraft | undefined;
   moteQuick?: MoteQuickDraft | undefined;
@@ -39,7 +45,7 @@ export type LauncherDraft = { topicRequest?: string | undefined; browser: string
   progressRequest?: ProgressRequest | undefined;
   unconfirmedProgressRequests?: ProgressRequest[];
   progressDraftOperationId?: string | undefined;
-  progressDraft?: { interval: string; prompt: string; source?: { enabled: boolean; root: string; id: string; readerPath: string }; expectedLoop?: ContinuousProgressLoop | undefined } | undefined;
+  progressDraft?: ProgressDraft | undefined;
   unconfirmedProgressUpdates?: (ProgressUpdateRequest & { notDispatched?: true })[];
   /** Cross-owner custody until this exact queue archive and destination draft both have storage ACKs. */
   queuedInputMoves?: Record<string, QueuedDraftMove> | undefined
@@ -118,7 +124,7 @@ type LauncherState = {
   setProgressRequestDispatch(launcherId: string, operationId: string, dispatch: 'prepared' | 'started'): boolean
   clearProgressRequest(launcherId: string, operationId: string): boolean
   retainProgressRequest(launcherId: string, operationId: string): boolean
-  setProgressDraft(launcherId: string, value: NonNullable<LauncherDraft['progressDraft']>): boolean
+  setProgressDraft(launcherId: string, patch: ProgressDraft, basis?: ContinuousProgressLoop): boolean
   retainProgressUpdate(launcherId: string, request: ProgressUpdateRequest, notDispatched?: boolean): boolean
   setAgentName(launcherId: string, field: LauncherNameField, value: string): boolean
   setProjectTerminal(launcherId: string, value: LauncherDraft['projectTerminal']): void
@@ -283,9 +289,15 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
     }); return matched }
     catch { reportStorageIssue('The original configuration result could not be saved on this device.'); return matched }
   },
-  setProgressDraft(launcherId, value) {
-    try { set(state => ({ persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT),
-      progressDraft: { ...state.drafts[launcherId]?.progressDraft, ...value }, progressDraftOperationId: undefined } } })); return true }
+  setProgressDraft(launcherId, patch, basis) {
+    try { set(state => {
+      const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT
+      const previous = draft.progressDraft
+      const expectedLoop = previous?.expectedLoop ?? draft.progressUpdate?.expectedLoop ?? basis
+      const progressDraft = { ...previous, ...(expectedLoop && { expectedLoop }), ...patch,
+        ...(patch.source && { source: { ...previous?.source, ...patch.source } }) }
+      return { persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...draft, progressDraft, progressDraftOperationId: undefined } } }
+    }); return true }
     catch { reportStorageIssue('Your configuration draft could not be saved on this device. Current input remains available.'); return false }
   },
   retainProgressUpdate(launcherId, request, notDispatched) {
