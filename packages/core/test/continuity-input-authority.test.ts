@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { DeviceAuthority } from '../src/device-authority.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
@@ -6,7 +7,7 @@ import { AgentMuxError } from '../src/errors.js'
 import type { AgentMuxAgentSessionStore } from '../src/agent-session-store.js'
 import { cleanups, fixture } from './helpers/prepared-resume-fixture.js'
 
-async function authorizedRecovery(delivery: 'positional-argv' | 'post-launch-only') {
+async function authorizedRecovery(delivery: 'positional-argv' | 'post-launch-only', recheckMaxAttempts = 0) {
   const sample = await fixture(delivery)
   const { client, previous, request, root } = sample
   const devices = await DeviceAuthority.open(join(root, 'devices.json'))
@@ -16,9 +17,9 @@ async function authorizedRecovery(delivery: 'positional-argv' | 'post-launch-onl
   const assertCurrent = vi.fn(() => devices.assertCurrentKey(device, publicKey))
   const observation = new AbortController()
   const wire = { agentSessionId: previous.agentSessionId, expectedRun: previous.run, operationId: request.operationId,
-    trigger: 'input' as const, args: request.args!, policy: { recheckMaxAttempts: 0 },
+    trigger: 'input' as const, args: request.args!, policy: { recheckMaxAttempts, recheckIntervalMs: 400 },
     input: { submissionId: 'original-question', prompt: 'One original question', authorHuman: true } }
-  const sourceDevice = devices.operationSource(principal)!
+  let sourceDevice = devices.operationSource(principal)!
   const intent = { ...wire, input: { ...wire.input, sourceDevice } }
   const fence = { runtimeId: 'continuity-runtime', ownerInstanceId: 'continuity-owner' }
   const hosted = new AgentMuxHostedRuntimeService(client, null, () => ({ ...fence, protocolVersion: 2,
@@ -26,8 +27,21 @@ async function authorizedRecovery(delivery: 'positional-argv' | 'post-launch-onl
   cleanups.push(async () => { await hosted.dispose(); devices.close(); await devices.flush() })
   const invocation = { consumerId: 'original-reader', fence, invocation: { method: 'ensureAgentContinuity', args: [wire] } }
   const invoke = () => hosted.call('runtime.invoke', invocation, { principal, signal: observation.signal, assertCurrent, sourceDevice })
-  const resume = () => hosted.call('runtime.invoke', { ...invocation, invocation: { method: 'resumeAgent', args: [request] } },
+  const resume = (original = request) => hosted.call('runtime.invoke', { ...invocation, invocation: { method: 'resumeAgent', args: [original] } },
     { principal, signal: observation.signal, assertCurrent, sourceDevice })
+  const rename = async () => {
+    await devices.hello(device.deviceId, 'Renamed device')
+    sourceDevice = devices.operationSource(principal)!
+    expect(sourceDevice).toEqual({ ...intent.input.sourceDevice, name: 'Renamed device' })
+  }
+  const resumeFromAnotherDevice = async () => {
+    const key = Buffer.alloc(32, 43).toString('base64')
+    const other = await devices.authorizeKey(key)
+    await devices.hello(other.deviceId, sourceDevice.name)
+    const otherPrincipal = { kind: 'device' as const, id: `${devices.hostId}:${other.deviceId}` }
+    return hosted.call('runtime.invoke', { ...invocation, invocation: { method: 'resumeAgent', args: [request] } },
+      { principal: otherPrincipal, sourceDevice: devices.operationSource(otherPrincipal)!, assertCurrent: () => devices.assertCurrentKey(other, key) })
+  }
   const user = { kind: 'user' as const, id: 'local-user' }
   const localSource = devices.operationSource(user)!
   const local = () => hosted.call('runtime.invoke', invocation, { principal: user, sourceDevice: localSource })
@@ -42,7 +56,7 @@ async function authorizedRecovery(delivery: 'positional-argv' | 'post-launch-onl
       return saved
     })
   }
-  return { ...sample, observation, intent, invoke, resume, revoke, assertCurrent, read, afterPreparation, local, localSource }
+  return { ...sample, observation, intent, invoke, resume, rename, resumeFromAnotherDevice, revoke, assertCurrent, read, afterPreparation, local, localSource }
 }
 
 it('rejects a revoked Hosted recovery input before taking ownership and keeps independent manual recovery', async () => {
@@ -74,14 +88,97 @@ it('cancels an unresolved author read before admission without retaining a late 
   expect(sample.start).not.toHaveBeenCalled()
 })
 
-it.each(['positional-argv', 'post-launch-only'] as const)('Hosted direct recovery honors current authority for %s', async delivery => {
-  const sample = await authorizedRecovery(delivery)
-  if (delivery === 'positional-argv') {
-    sample.afterPreparation(sample.revoke)
-    await expect(sample.resume()).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
-    expect(sample.start).not.toHaveBeenCalled()
-    return
+it.each(['reader-closed', 'revoked', 'cold'])('rechecks an admitted Hosted input after a failed Run observation with its author %s', async mode => {
+  const sample = await authorizedRecovery('positional-argv', 2)
+  vi.spyOn(sample.inner.kernel, 'status').mockRejectedValueOnce(new AgentMuxError('First status unavailable', 'CONTROL_UNAVAILABLE'))
+  await expect(sample.invoke()).resolves.toMatchObject({ value: { kind: 'pending', reason: 'runtime-unverified', nextActionAt: expect.any(Number) } })
+  expect(sample.start).not.toHaveBeenCalled()
+  const checks = sample.assertCurrent.mock.calls.length
+  if (mode === 'revoked') await sample.revoke()
+  if (mode === 'reader-closed') {
+    sample.observation.abort()
+    sample.inner.recovery.restore([await sample.store.readMetadata(sample.previous.agentSessionId)])
   }
+  if (mode === 'cold') await sample.client.dispose()
+  const owner = mode === 'cold' ? await sample.reader() : sample
+  const read = async () => (await owner.store.readMetadata(sample.previous.agentSessionId))?.continuityOperations?.[sample.request.operationId]
+  await vi.waitFor(async () => {
+    const current = await read()
+    expect(current?.kind === 'resumed' || !!current?.errorCode).toBe(true)
+  }, { timeout: 5000 })
+  const operation = await read()
+  expect(operation?.launchInput).toMatchObject({ input: sample.intent.input, authorCheck: 'current' })
+  if (mode === 'reader-closed') {
+    expect(operation?.launchInput?.state).toBe('launch-carried')
+    expect(sample.assertCurrent.mock.calls.length).toBeGreaterThan(checks)
+    sample.noReplacement()
+  } else {
+    expect(operation).toMatchObject({ kind: 'pending', reason: 'input-before-start',
+      errorCode: mode === 'cold' ? 'AGENT_INPUT_AUTHORIZATION_REQUIRED' : 'CONTROL_PERMISSION_DENIED' })
+    expect(operation?.nextActionAt).toBeUndefined()
+    expect(sample.start).not.toHaveBeenCalled()
+    expect(owner.start).not.toHaveBeenCalled()
+    expect(owner.inputCount()).toBe(0)
+    if (mode === 'cold') {
+      expect(sample.assertCurrent).toHaveBeenCalledTimes(checks)
+      expect(operation?.error).toMatch(/rejoin/i)
+      await owner.client.ensureAgentContinuity(sample.intent, { assertCurrent: sample.assertCurrent })
+      sample.noReplacement()
+    } else expect(sample.assertCurrent.mock.calls.length).toBeGreaterThan(checks)
+  }
+})
+
+it.each([
+  ['CONTROL_PERMISSION_DENIED', 'positional-argv'],
+  ['CONTROL_UNAVAILABLE', 'positional-argv'],
+  ['CONTROL_UNAVAILABLE', 'post-launch-only']
+] as const)('retains a prepared direct request interrupted before Start by %s for %s', async (code, delivery) => {
+  const sample = await authorizedRecovery(delivery)
+  const { request, previous } = sample
+  sample.afterPreparation(async () => {
+    if (code === 'CONTROL_PERMISSION_DENIED') await sample.revoke()
+    else sample.assertCurrent.mockRejectedValueOnce(new AgentMuxError('Authority temporarily unavailable', code))
+  })
+  await expect(sample.resume()).rejects.toMatchObject({ code })
+  expect(sample.start).not.toHaveBeenCalled()
+  expect(await sample.correlation()).toBeUndefined()
+  const second = await sample.reader()
+  const session = await second.client.readAgentSession(previous.agentSessionId)
+  const held = session?.continuityOperations?.[request.operationId]
+  expect(held).toMatchObject({ kind: 'pending', reason: 'input-before-start', errorCode: code, previousRun: previous.run,
+    nativeTarget: previous.nativeHandle, requestDigest: expect.any(String), evidence: { kind: 'run-ended' },
+    launchInput: { state: 'prepared', authorCheck: 'current', launchPlan: { argsDigest: expect.any(String) },
+      input: { prompt: request.prompt, agentMuxNote: request.agentMuxNote,
+      sourceDevice: sample.intent.input.sourceDevice } } })
+  expect(held?.newRun).toBeUndefined()
+  expect(held?.launchInput?.key).toBeUndefined()
+  expect(held?.launchInput?.receipt).toBeUndefined()
+  expect(held?.nextActionAt).toBeUndefined()
+  await expect(second.client.ensureAgentContinuity({ agentSessionId: previous.agentSessionId, expectedRun: previous.run,
+    operationId: request.operationId, trigger: 'manual' })).resolves.toMatchObject({ kind: 'pending', continuity: held })
+  await expect(second.client.resumeAgent(request)).rejects.toMatchObject({ code })
+  await expect(second.client.resumeAgent({ ...request, prompt: 'Changed' })).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  expect(second.start).not.toHaveBeenCalled()
+  expect(second.inputCount()).toBe(0)
+  if (code === 'CONTROL_PERMISSION_DENIED') {
+    const manual = await second.client.ensureAgentContinuity({ agentSessionId: previous.agentSessionId, expectedRun: previous.run,
+      operationId: 'independent-manual', trigger: 'manual', args: request.args! })
+    expect(manual).toMatchObject({ kind: 'resumed', session: { nativeHandle: previous.nativeHandle } })
+    expect(await sample.read()).toEqual(held)
+  } else {
+    await sample.rename()
+    await expect(sample.resumeFromAnotherDevice()).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+    await expect(sample.resume()).resolves.toMatchObject({ value: { continuity: { kind: 'resumed',
+      launchInput: { state: delivery === 'positional-argv' ? 'launch-carried' : 'terminal-confirmed',
+        launchPlan: held!.launchInput!.launchPlan, input: held!.launchInput!.input } } } })
+    expect((await sample.read())?.errorCode).toBeUndefined()
+    await sample.resume()
+  }
+  sample.noReplacement(delivery === 'post-launch-only' ? 1 : 0)
+})
+
+it('keeps a direct post-launch Run without writing after revocation', async () => {
+  const sample = await authorizedRecovery('post-launch-only')
   sample.start.mockImplementationOnce(async (...args: unknown[]) => {
     const run = await sample.nativeStart(...args)
     await sample.revoke()
@@ -92,6 +189,63 @@ it.each(['positional-argv', 'post-launch-only'] as const)('Hosted direct recover
     input: { sourceDevice: sample.intent.input.sourceDevice } })
   await sample.client.resumeAgent(sample.request)
   sample.noReplacement()
+})
+
+it('rejoins a direct post-launch input after device rename and preserves its original display name', async () => {
+  const sample = await authorizedRecovery('post-launch-only')
+  sample.start.mockImplementationOnce(async (...args: unknown[]) => {
+    await sample.nativeStart(...args)
+    throw new AgentMuxError('Original Start reply lost', 'CONTROL_UNAVAILABLE')
+  })
+  await expect(sample.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
+  const recovered = await sample.client.resumeAgent(sample.request)
+  expect(recovered.continuity?.launchInput?.state).toBe('prepared')
+  expect(recovered.continuity?.errorCode).toBe('AGENT_INPUT_AUTHORIZATION_REQUIRED')
+  await sample.rename()
+  await expect(sample.resumeFromAnotherDevice()).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  await expect(sample.resume({ ...sample.request, prompt: 'Changed' })).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  sample.noReplacement()
+  sample.assertCurrent.mockClear()
+  await expect(sample.resume()).resolves.toMatchObject({ value: { run: recovered.run, continuity: { kind: 'resumed',
+    launchInput: { state: 'terminal-confirmed', input: { sourceDevice: sample.intent.input.sourceDevice },
+      message: { sourceDevice: sample.intent.input.sourceDevice } } } } })
+  expect(sample.assertCurrent).toHaveBeenCalled()
+  expect((await sample.read())?.errorCode).toBeUndefined()
+  await sample.resume()
+  sample.noReplacement(1)
+})
+
+it.each(['local', 'device'])('reports a legacy %s direct input with unknown authority while reattaching its healthy Run', async source => {
+  const sample = await authorizedRecovery('post-launch-only')
+  let runId: string | undefined
+  sample.start.mockImplementationOnce(async (...args: unknown[]) => {
+    runId = (await sample.nativeStart(...args)).runId
+    throw new AgentMuxError('Original Start reply lost', 'CONTROL_UNAVAILABLE')
+  })
+  const attempt = source === 'device' ? sample.resume() : sample.client.resumeAgent(sample.request)
+  await expect(attempt).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
+  await sample.client.dispose()
+  const database = new DatabaseSync(join(sample.root, 'sessions.sqlite'))
+  try {
+    const changed = database.prepare(`UPDATE reservations SET json=json_remove(json,
+      '$.preparedSession.continuity.launchInput.authorCheck', ?) WHERE id=?`).run(
+      `$.preparedSession.continuityOperations."${sample.request.operationId}".launchInput.authorCheck`, sample.previous.agentSessionId)
+    expect(changed.changes).toBe(1)
+  } finally { database.close() }
+  const second = await sample.reader()
+  const resumed = await second.client.resumeAgent(sample.request)
+  expect(resumed).toMatchObject({ run: { runId }, nativeHandle: sample.previous.nativeHandle,
+    continuity: { kind: 'resumed', newRun: { runId }, errorCode: 'AGENT_INPUT_AUTHORIZATION_REQUIRED',
+      error: expect.stringMatching(/inspect.*submit/i), launchInput: { state: 'prepared', input: { prompt: sample.request.prompt } } } })
+  const launch = resumed.continuity!.launchInput!
+  expect(launch.authorCheck).toBeUndefined()
+  expect(launch.input.sourceDevice).toEqual(source === 'device' ? sample.intent.input.sourceDevice : undefined)
+  expect(await second.client.inspectAgentPromptSubmission(launch.key!)).toBeNull()
+  const repeated = await second.client.resumeAgent(sample.request)
+  expect(repeated.continuity).toEqual(resumed.continuity)
+  expect((await second.store.readMetadata(sample.previous.agentSessionId))?.continuity).toEqual(resumed.continuity)
+  sample.noReplacement()
+  await sample.write(resumed, second)
 })
 
 it('rechecks the original device after preparing the exact launch and retains its input on revocation', async () => {
@@ -206,8 +360,11 @@ it('rejoins an unattempted launch only with fresh authority for its frozen input
   await expect(sample.client.ensureAgentContinuity({ ...request, input: { ...input, prompt: 'Another question' } },
     { assertCurrent: sample.assertCurrent })).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
   expect(sample.start).not.toHaveBeenCalled()
+  await sample.rename()
   await sample.invoke()
-  expect(await sample.read()).toMatchObject({ kind: 'resumed', launchInput: { state: 'launch-carried', input } })
+  expect(await sample.read()).toMatchObject({ kind: 'resumed', launchInput: { state: 'launch-carried', input,
+    message: { sourceDevice: input.sourceDevice } } })
+  await sample.invoke()
   sample.noReplacement()
 })
 
@@ -224,7 +381,9 @@ it.each(['positional-argv', 'post-launch-only'] as const)('cold %s reconciliatio
   expect(observed).toMatchObject({ kind: 'resumed', continuity: { launchInput: {
     state: delivery === 'positional-argv' ? 'launch-carried' : 'prepared' } } })
   sample.noReplacement()
+  if (delivery === 'post-launch-only') expect(observed.continuity?.errorCode).toBe('AGENT_INPUT_AUTHORIZATION_REQUIRED')
   const authorized = await second.client.ensureAgentContinuity(sample.intent, { assertCurrent: sample.assertCurrent })
   expect(authorized.continuity?.launchInput?.state).toBe(delivery === 'positional-argv' ? 'launch-carried' : 'terminal-confirmed')
+  expect(authorized.continuity?.errorCode).toBeUndefined()
   sample.noReplacement(delivery === 'positional-argv' ? 0 : 1)
 })
