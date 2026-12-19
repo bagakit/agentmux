@@ -10,7 +10,7 @@ const components = {
   MobileMoteConversationStart, MobileMoteStartRecovery, MotePeriodConversation, MoteDirectThreads
 }
 
-/** The editor, transcript and Mote conversation keep a single mounting boundary. */
+/** Keep the reader and draft owners mounted independently of the editor download. */
 export default function ConversationContent({ children }: { children(views: typeof components): ReactNode }) {
   return children(components)
 }

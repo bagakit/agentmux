@@ -219,3 +219,18 @@
 .mobile-attachment-details p { margin: 4px 0; }
 .mobile-attachment-details code { font: inherit; white-space: normal; overflow-wrap: anywhere; }
 .mobile-attachments .mobile-text-button { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+
+.mobile-editor-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 8px;
+  min-height: 88px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+.mobile-editor-wait button { min-width: 44px; min-height: 44px; }

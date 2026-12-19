@@ -226,6 +226,11 @@
       "browser": "./src/components/ComposerEditFooter.tsx",
       "import": "./dist/components/ComposerEditFooter.js"
     },
+    "./components/ComposerBinding": {
+      "types": "./src/components/ComposerBinding.tsx",
+      "browser": "./src/components/ComposerBinding.tsx",
+      "import": "./dist/components/ComposerBinding.js"
+    },
     "./components/ComposerHost": {
       "types": "./src/components/ComposerHost.tsx",
       "browser": "./src/components/ComposerHost.tsx",

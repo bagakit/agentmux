@@ -29,6 +29,7 @@ export const workspaceSources = {
     'ComposerCompletionEditor',
     'ComposerFollowUps',
     'ComposerEditFooter',
+    'ComposerBinding',
     'ComposerHost',
     'ComposerLayoutToggle',
     'ComposerReferenceTool',

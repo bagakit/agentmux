@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ComposerHost, ComposerSource, ComposerSurface } from '@agentmux/client-ui/components/ComposerHost'
-import { AgentComposer, type AgentComposerProps } from '@agentmux/client-ui/components/AgentComposer'
+import { ComposerHost, ComposerSource } from '@agentmux/client-ui/components/ComposerBinding'
+import { MobileEditor } from './mobile-editor'
+import type { AgentComposerProps } from '@agentmux/client-ui/components/AgentComposer'
 import { ClientUiProvider } from '@agentmux/client-ui/platform'
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
 import type { MobileConversationClient } from './mobile-conversation-client'
@@ -35,7 +36,9 @@ export function useMobileMoteComposer() { return useContext(Context) }
 export function MobileComposerSource({ sourceKey, value, onChange, ...props }: AgentComposerProps & { sourceKey: string }) {
   const binding = useMobileMoteComposer()
   return binding ? <ComposerSource {...props} ownerKey={binding.ownerKey} sourceKey={sourceKey} enabled={binding.sourceCurrent(sourceKey)} />
-    : <AgentComposer {...props} value={value} onChange={onChange} />
+    : <MobileEditor visible={props.active !== false}>
+        {({ AgentComposer }) => <AgentComposer {...props} value={value} onChange={onChange} />}
+      </MobileEditor>
 }
 
 /** Fixed input position. The existing Device owner retains text; Sources retain input qualification. */
@@ -84,7 +87,9 @@ export function MobileMoteComposer({ client, target, enabled, active, sourceKey,
     <ComposerHost ownerKey={ownerKey} sourceKey={selectedSource} value={draft} onChange={change} active={active && enabled}
       unbound={{ disabled: false, placeholder: '写下你想聊的事…' }}>
       {children}
-      <ClientUiProvider platform={platform}><ComposerSurface className="mobile-mote-composer" /></ClientUiProvider>
+      <ClientUiProvider platform={platform}>
+        <MobileEditor visible={active && enabled}>{({ ComposerSurface }) => <ComposerSurface className="mobile-mote-composer" />}</MobileEditor>
+      </ClientUiProvider>
       {enabled && (!text.isCurrent() || text.local.notice) && <p role="status" className="mobile-mote-composer-notice">{text.local.notice ?? '原 Mac 或设备工作面已变化；这份草稿仍保留，核对原对话后再发送。'}</p>}
     </ComposerHost>
   </Context.Provider>
