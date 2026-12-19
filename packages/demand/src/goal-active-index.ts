@@ -64,7 +64,7 @@ function activePlan(goal: Demand): GoalActivePlan | null {
 }
 
 // The cache is disposable. A stale shape takes the existing index repair path, never a change to a Goal.
-const projectionKey = (generation: string) => 'ticket-scope-review:' + generation
+const projectionKey = (generation: string) => 'ticket-scope-round:' + generation
 
 /** Only a projection of the original snapshot. A generation is published in the same transaction as its rows. */
 export class GoalActiveIndex {
