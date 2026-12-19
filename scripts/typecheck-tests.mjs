@@ -14,9 +14,23 @@ function checkBatch({ config, start, declarations }) {
     ...ts.sys, onUnRecoverableConfigFileDiagnostic(diagnostic) { throw new Error(format([diagnostic])) }
   })
   if (parsed.errors.length) throw new Error(format(parsed.errors))
-  const program = ts.createProgram(parsed.fileNames, parsed.options)
-  const files = program.getSourceFiles()
   const hash = createHash('sha256').update(JSON.stringify([parsed.fileNames, parsed.options]))
+  const host = ts.createCompilerHost(parsed.options)
+  const { readFile, fileExists, realpath, directoryExists } = host
+  const record = (path, value) => {
+    hash.update(JSON.stringify([path, value]))
+    return value
+  }
+  host.readFile = (path, encoding) => {
+    const contents = readFile(path, encoding)
+    return path.endsWith('/package.json') ? record(path, contents) : contents
+  }
+  host.fileExists = path => record(path, fileExists(path))
+  host.directoryExists = path => record(path, directoryExists(path))
+  host.realpath = path => record(path, realpath(path))
+  const program = ts.createProgram(parsed.fileNames, parsed.options, host)
+  Object.assign(host, { readFile, fileExists, realpath, directoryExists })
+  const files = program.getSourceFiles()
   for (const file of files) hash.update(file.fileName).update('\0').update(file.text).update('\0')
   const limit = getHeapStatistics().heap_size_limit * 0.8
   if (process.memoryUsage().heapUsed >= limit) throw new Error('Loading the type graph exhausted the batch budget')
