@@ -1,14 +1,21 @@
 // @vitest-environment happy-dom
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { act, useLayoutEffect, useRef } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { displayLabel } from '@agentmux/core/spatial-graph'
 import { AgentMuxClientEventPublisher } from '../../../packages/core/src/client-event-publisher'
 import type { TopicCategory } from '@agentmux/core/control'
 import type { AgentTimelineItem, AppConfig, ScratchTopicSnapshot, SessionSnapshot } from '../src/shared/contracts'
 import { directoryIdentity, homeZoneId, type SpaceZoneBindings } from '../src/shared/space-addresses'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
+import { acknowledgedNameProjection } from '../src/renderer/src/lib/name-authority'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { moteTopic, scratchWorkspace } from './fixtures/mote-workface'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
@@ -20,7 +27,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { chooseFocusFilter, openFocusFilters } from './fixtures/focus-filter-menu'
+import { chooseFocusFilter, focusFilterOptions, openFocusFilters } from './fixtures/focus-filter-menu'
 import { focusProjectKey } from '../src/renderer/src/lib/focus-project-lanes'
 import { useFocusCollectionLanes } from '../src/renderer/src/lib/use-focus-collection-lanes'
 import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
@@ -938,23 +945,143 @@ it('bucket placement sees focus released during commit before listeners attach',
   } finally { outside.remove() }
 })
 
-it.each(['permission', 'connection'] as const)('a relevant Agent bucket transition preserves its active rename input, draft, selection and focus (%s)', async kind => {
-  seed(0); await render(); const original = card('alpha')!, state = useAppStore.getState()
+const renameField = (id: string) => host.querySelector<HTMLInputElement>(`.focus-context--renaming[data-session-id="${id}"] input`)
+async function openRename(original: HTMLButtonElement) {
   await act(async () => { original.focus(); original.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 30, clientY: 30 })) })
   await until(() => Boolean(document.querySelector('.focus-context-menu')))
   const rename = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'Rename Agent')!; expect(rename).toBeTruthy()
-  await act(async () => rename.click()); await until(() => Boolean(host.querySelector('.focus-context--renaming input')))
-  const input = host.querySelector<HTMLInputElement>('.focus-context--renaming input')!
-  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Pending through state transition'); input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); input.setSelectionRange(2, 11) })
-  const controls = [vi.spyOn(api.sessions, 'respondInteraction'), vi.spyOn(api.sessions, 'stop'), vi.spyOn(api.sessions, 'launchAgent'), vi.spyOn(api.sessions, 'write')]
-  const detail = kind === 'permission' ? 'Original permission request' : 'Original Run connection observation failed'
+  const id = original.dataset.sessionId!
+  await act(async () => rename.click())
+  await until(() => Boolean(renameField(id)))
+  return renameField(id)!
+}
+async function typeRename(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.focus()
+    input.setSelectionRange(2, 11)
+  })
+}
+async function renameKey(input: HTMLInputElement, key: string, isComposing = false) {
+  await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key, isComposing })) })
+}
+async function leaveWorking(kind: 'permission' | 'connection') {
   if (kind === 'permission') await requireOriginalPermission('original-bucket-permission')
   else {
     const agent = originalAgent()
     await act(async () => useAppStore.setState(current => ({ sessions: current.sessions.map(session => session === agent ? {
-      ...agent, status: { state: 'disconnected', source: 'run-process', observedAt: Date.now(), detail }, runUnobserved: true
+      ...agent, status: { state: 'disconnected', source: 'run-process', observedAt: Date.now(), detail: 'Original Run connection observation failed' }, runUnobserved: true
     } : session) })))
   }
+}
+
+it.each((['list', 'cards'] as const).flatMap(focusTaskLayout =>
+  (['permission', 'connection'] as const).map(kind => ({ focusTaskLayout, kind }))))
+('filtered rename keeps the same input and only counts matches in $focusTaskLayout on $kind', async ({ focusTaskLayout, kind }) => {
+  seed(kind === 'permission' ? 0 : 100)
+  useAppStore.setState({ focusTaskLayout })
+  await render()
+  await chooseFocusFilter(host, 'state', 'working')
+  const { sessions, agentComposerDrafts } = useAppStore.getState()
+  const original = originalAgent(), board = lane('alpha'), save = vi.spyOn(api.spatial, 'renameLabel')
+  const input = await openRename(card('alpha')!)
+  const draft = '保留正在编辑的 Agent 名称'
+  await typeRename(input, draft)
+  await leaveWorking(kind)
+  const editor = board.querySelector<HTMLElement>('.focus-context--renaming')
+  expect(renameField('alpha')).toBe(input)
+  expect(board.contains(input)).toBe(true)
+  expect(input.value).toBe(draft)
+  expect([document.activeElement === input, input.selectionStart, input.selectionEnd]).toEqual([true, 2, 11])
+  expect(editor?.dataset.bucket).toBe(kind === 'permission' ? 'attention' : 'idle')
+  expect(editor?.textContent).toContain('Outside current filters')
+  expect(editor?.textContent).toContain(kind === 'permission' ? 'Original permission request' : 'Original Run connection observation failed')
+  expect(editor?.querySelector('[aria-label="Open Agent"]')).toBeTruthy()
+  expect(board.querySelector('.focus-group-total__number')?.textContent).toBe('0')
+  expect(board.querySelector('.focus-project-lanes__collection-count')?.textContent).toBe('0 Topics · 0 Agents')
+  expect(board.querySelectorAll('.focus-group-count')).toHaveLength(0)
+  expect(card('beta')?.dataset.bucket).toBe('working')
+  expect(originalAgent().control).toBe(original.control)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(agentComposerDrafts)
+  await renameKey(input, 'Enter', true)
+  await renameKey(input, 'Escape', true)
+  expect(save).not.toHaveBeenCalled()
+  expect(renameField('alpha')).toBe(input)
+  const options = await focusFilterOptions(host, 'state')
+  expect(options.find(option => option.value === 'working')?.text).toBe('Working · 1')
+  expect(options.find(option => option.value === 'attention')?.text).toBe(`Attention · ${kind === 'permission' ? 1 : 0}`)
+  await act(async () => { input.focus(); useAppStore.setState({ sessions }) })
+  expect(renameField('alpha')).toBe(input)
+  expect(input.value).toBe(draft)
+  expect(editor?.textContent).not.toContain('Outside current filters')
+  expect(board.querySelector('.focus-group-total__number')?.textContent).toBe('1')
+  expect(document.activeElement).toBe(input)
+  await renameKey(input, 'Escape')
+  expect(document.activeElement).toBe(card('alpha'))
+  await leaveWorking(kind)
+  expect(board.isConnected).toBe(false)
+  expect(card('alpha')).toBeNull()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('filtered rename releases just the original occurrence after leaving Attention (pinned=%s)', async pinned => {
+  const { sessions } = useAppStore.getState()
+  if (pinned) useAppStore.setState({ pinnedItems: { 'focus:agents': [JSON.stringify(['host', 'local', 'alpha'])] } })
+  await requireOriginalPermission()
+  await render()
+  await chooseFocusFilter(host, 'state', 'attention')
+  const board = lane('alpha')
+  const occurrence = pinned ? board.querySelector<HTMLButtonElement>('.focus-agent-pins button.focus-context')! : card('alpha')!
+  const input = await openRename(occurrence)
+  await typeRename(input, 'Keep this draft')
+  await act(async () => useAppStore.setState({ sessions }))
+  expect(renameField('alpha')).toBe(input)
+  expect(document.activeElement).toBe(input)
+  expect(input.value).toBe('Keep this draft')
+  expect(board.querySelectorAll('[data-focus-card-key]')).toHaveLength(1)
+  expect(host.querySelector('.focus-project-lanes__empty')?.textContent).toContain('No contexts match')
+  if (pinned) expect(board.querySelector('.focus-agent-pins .focus-context-group__count')?.textContent).toBe('0')
+  await renameKey(input, 'Escape')
+  expect(board.isConnected).toBe(false)
+  expect(document.activeElement).toBe(host.querySelector('input[aria-label="Search contexts"]'))
+  await requireOriginalPermission()
+  expect(card('alpha')?.dataset.bucket).toBe('attention')
+  expect(renameField('alpha')).toBeNull()
+})
+
+it.each([4, 32])('filtered rename keeps typing local beside %i other matching Agents', async count => {
+  const original = originalAgent()
+  const semanticStatus = original.semanticStatus
+  if (!semanticStatus) throw new Error('Missing the original working state')
+  const others = Array.from({ length: count }, (_, index) => ({ ...composerSession(`other-${index}`),
+    workspacePath: original.workspacePath, status: original.status, semanticStatus }))
+  useAppStore.setState(state => ({ sessions: [...state.sessions, ...others] }))
+  await render()
+  await chooseFocusFilter(host, 'state', 'working')
+  const board = lane('alpha')
+  expect(board.querySelector('.focus-group-total__number')?.textContent).toBe(String(count + 1))
+  const input = await openRename(card('alpha')!)
+  observed.reset()
+  await requireOriginalPermission()
+  expect(observed.counts.renders).toBeGreaterThan(0)
+  expect(board.querySelector('.focus-group-total__number')?.textContent).toBe(String(count))
+  expect(board.querySelector('.focus-group-count[data-bucket="working"] .focus-context-group__count')?.textContent).toBe(String(count))
+  expect(board.querySelectorAll('button.focus-context')).toHaveLength(count)
+  observed.reset()
+  await typeRename(input, 'First local edit')
+  await typeRename(input, 'Second local edit')
+  expect(renameField('alpha')?.value).toBe('Second local edit')
+  expect({ renders: observed.counts.renders, reads: reads() }).toEqual({ renders: 0, reads: 0 })
+})
+
+it.each(['permission', 'connection'] as const)('a relevant Agent bucket transition preserves its active rename input, draft, selection and focus (%s)', async kind => {
+  seed(0); await render(); const original = card('alpha')!, state = useAppStore.getState()
+  const input = await openRename(original)
+  await typeRename(input, 'Pending through state transition')
+  const controls = [vi.spyOn(api.sessions, 'respondInteraction'), vi.spyOn(api.sessions, 'stop'), vi.spyOn(api.sessions, 'launchAgent'), vi.spyOn(api.sessions, 'write')]
+  const detail = kind === 'permission' ? 'Original permission request' : 'Original Run connection observation failed'
+  await leaveWorking(kind)
   expect(host.querySelector('.focus-context--renaming input')).toBe(input)
   expect(input.value).toBe('Pending through state transition'); expect([input.selectionStart, input.selectionEnd]).toEqual([2, 11]); expect(document.activeElement).toBe(input)
   expect(useAppStore.getState().agentComposerDrafts).toBe(state.agentComposerDrafts); expect(useAppStore.getState().tabs).toBe(state.tabs)
@@ -1085,4 +1212,86 @@ it('opened actual Category menu performs nonzero guarded lookup and the original
   await until(() => Boolean(document.querySelector('[role="menu"]')))
   await act(async () => document.querySelector('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })))
   await until(() => !document.querySelector('[role="menu"]') && document.activeElement === heading)
+})
+
+it.each(['new draft', 'other editor'] as const)('filtered rename scopes a late name receipt to the original edit (%s)', async scenario => {
+  const directory = await mkdtemp(join(tmpdir(), 'focus-filtered-rename-'))
+  const owner = new AgentMuxSpatialStateStore(join(directory, 'spatial.json'))
+  const target = { kind: 'agent-session' as const, id: 'alpha' }
+  const other = { ...target, id: 'beta' }
+  let release!: () => void
+  const delivery = new Promise<void>(resolve => { release = resolve })
+  let first = true
+  const save = vi.spyOn(api.spatial, 'renameLabel').mockImplementation(async input => {
+    const delayed = first
+    first = false
+    const result = await owner.mutateDisplayLabel(input, {
+      actor: { kind: 'device', id: 'private-rename', verified: true }, source: 'desktop-ui',
+      entryPoint: 'spatial:renameLabel', transport: 'electron-ipc', location: { windowId: 'private-rename' }
+    })
+    if (!delayed) return result
+    await delivery
+    return scenario === 'new draft' ? { ...result, diskDurability: 'unconfirmed' } : result
+  })
+  const confirm = vi.spyOn(api.spatial, 'confirmNameCommit').mockImplementation(id => owner.confirmNameCommit(id))
+  try {
+    await owner.commit({ expectedRevision: 0, graph: { spaces: [], zones: [], bindings: [], layouts: {}, tabs: [], regions: [], tabLayouts: {}, resources: {} } })
+    await owner.retainDisplayLabels([target, other].map(target => ({ target, value: 'Same visible name' })))
+    vi.spyOn(api.spatial, 'read').mockImplementation(() => owner.readForLayout())
+    vi.spyOn(api.spatial, 'commit').mockImplementation(input => owner.commit(input))
+    vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => owner.retainDisplayLabels(values))
+    vi.spyOn(api.spatial, 'nameHistory').mockImplementation(input => owner.queryNameChanges(input))
+    vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => owner.subscribe(listener))
+    await initializeSpatialControlFixture(topics)
+    const before = (await owner.readForLayout())!
+    const revision = displayLabel(before.graph, target)!.nameRevision
+    useAppStore.setState(acknowledgedNameProjection(before, 0)!)
+    await render()
+    await chooseFocusFilter(host, 'state', 'working')
+    const input = await openRename(card('alpha')!)
+    expect(input.value).toBe('Same visible name')
+    await typeRename(input, 'Submitted name')
+    await renameKey(input, 'Enter')
+    await until(() => save.mock.calls.length === 1)
+    const request = save.mock.calls[0]![0]
+    expect(request).toMatchObject({ target, expectedNameRevision: revision, value: 'Submitted name' })
+    await requireOriginalPermission()
+    expect(renameField('alpha')).toBe(input)
+    expect(input.closest('.focus-context--renaming')?.textContent).toContain('Saving name')
+    if (scenario === 'other editor') await renameKey(input, 'Escape')
+    const active = scenario === 'other editor' ? await openRename(card('beta')!) : input
+    await typeRename(active, 'Later unsaved name')
+    await act(async () => { release(); await save.mock.results[0]!.value })
+    await until(() => useAppStore.getState().agentNames.alpha === 'Submitted name')
+    expect(document.activeElement).toBe(active)
+    expect(active.value).toBe('Later unsaved name')
+    expect([active.selectionStart, active.selectionEnd]).toEqual([2, 11])
+    expect(displayLabel((await owner.read())!.graph, other)?.value).toBe('Same visible name')
+    expect(save).toHaveBeenCalledTimes(1)
+    if (scenario === 'other editor') {
+      expect(renameField('beta')).toBe(active)
+      expect(renameField('alpha')).toBeNull()
+      expect(active.closest('.focus-context--renaming')?.querySelector('.focus-context__rename-feedback')).toBeNull()
+    } else {
+      const check = input.closest('.focus-context--renaming')!.querySelector<HTMLButtonElement>('.focus-context__rename-feedback button')!
+      expect(check.textContent).toBe('Confirm saved name')
+      await act(async () => { check.click(); await confirm.mock.results[0]?.value })
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(request.operationId)
+      expect(save).toHaveBeenCalledTimes(1)
+      expect(renameField('alpha')).toBe(input)
+      expect(input.value).toBe('Later unsaved name')
+      expect(input.closest('.focus-context--renaming')?.textContent).toContain('Earlier name saved')
+      await renameKey(input, 'Enter')
+      await until(() => !renameField('alpha'))
+      expect(save).toHaveBeenCalledTimes(2)
+      expect(save.mock.calls[1]![0]).toMatchObject({ target, expectedNameRevision: revision + 1, value: 'Later unsaved name' })
+      expect(displayLabel((await owner.read())!.graph, target)?.value).toBe('Later unsaved name')
+      expect(document.activeElement).toBe(host.querySelector('input[aria-label="Search contexts"]'))
+    }
+  } finally {
+    release()
+    await act(async () => { await Promise.allSettled(save.mock.results.map(result => result.value)); root.render(null) })
+    await useAppStore.getState().retryWorkbenchSave()
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 })
+  }
 })
