@@ -268,7 +268,8 @@ export function createHostGoals(options: HostAutomationOptions & {
     await current(context)
     const req = request as GoalRequest
     if ('expectedOwner' in req && req.expectedOwner && !isDeepStrictEqual(req.expectedOwner, await planOwner()))
-      throw new AgentMuxError('The original Goal belongs to another Runtime or storage namespace. Reconnect to its original owner.', 'CONTROL_REQUEST_CONFLICT')
+      throw new AgentMuxError('The original Goal belongs to another Runtime or storage namespace. Reconnect to its original owner.',
+        'CONTROL_REQUEST_CONFLICT', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
     if (req.operation === 'demand.list') return { operation: req.operation, demands: await projectGoals(
       await demands.list(req.activity === 'latest' ? { activity: req.activity } : undefined), false, req.activity) }
     if (req.operation === 'demand.show') {
