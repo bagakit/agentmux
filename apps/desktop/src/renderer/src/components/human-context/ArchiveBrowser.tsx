@@ -5,11 +5,12 @@ import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextRange, HumanSource } from '@agentmux/core'
 import { api } from '../../lib/api'
+import { isTransientContextError } from '../../lib/context-observation'
 import { HumanMessage } from './HumanMessage'
 import { matchesMessage, senderLabels } from './MessageSearch'
 import { MatchTerm, mediaRevision, MessageContent, MessageMediaScope, messageLinks } from './MessageContent'
 import { readHistory, type Message } from './inboxPages'
-import { useMessageWindow } from './messageWindow'
+import { useReadingPosition } from './readingPosition'
 import './ArchiveBrowser.css'
 
 const sections = ['Messages','Media','Files','Links','Threads','Hooks'] as const
@@ -17,7 +18,7 @@ type Section = typeof sections[number]
 export type ArchiveSearch = { query: string; hooks: boolean; author?: { id: string; label: string } }
 type Filter = { text: string; sender: string; author?: ArchiveSearch['author']; from: string; until: string; section: Section }
 type Cursor = { after: number; beforeAt: number }
-type Results = { matches: Message[]; checked: number; missing: number; cursor?: Cursor | undefined }
+type Results = { pages: number; newest?: number | undefined; matches: Message[]; checked: number; missing: number; cursor?: Cursor | undefined }
 
 function midnight(date: string, next = false) {
   const value = new Date(date + 'T00:00:00')
@@ -57,40 +58,57 @@ function matchesBody(message: Message, { section, text }: Filter) {
   return matchesMessage(parts ? {...message,parts} : message, text, false)
 }
 
-const empty: Results = { matches:[],checked:0,missing:0 }
+type Read = { from: Results } | { snapshot: string; checked: Results }
+const empty: Results = { pages:0,matches:[],checked:0,missing:0 }
 const day = new Intl.DateTimeFormat(undefined, { year:'numeric',month:'short',day:'numeric' })
 
 // Read the original sent-order cursor. Do not retain the pages that failed the
 // filter, or create another index of personal text in the renderer.
-function ResultsList({ item, filter, open, visible, findSender }: {
+function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
+  snapshot: string
   item: HumanSource; filter: Filter; open(row: Message): void; visible: boolean
   findSender(id: string, label: string): void
 }) {
   const [result, publish] = useState(empty)
-  const log = useRef<HTMLDivElement>(null)
-  const window = useMessageWindow(log,result.matches)
-  const [busy, run] = useState(true)
-  const [error, fail] = useState('')
-  const last = useRef(empty)
+  const { log, entries, scroll, window } = useReadingPosition(result.matches, undefined, undefined, true)
+  const [request, read] = useState<Read | undefined>({ from: empty })
+  const [error, fail] = useState<{ message: string; recheck: boolean }>()
+  const verified = useRef(snapshot)
+  const busy = request && 'from' in request
+  const earlier = !result.pages || !!result.cursor
   const { source } = item
   const { adapterId, accountId, channelId } = source
   const range = dates(filter)
   const invalid = range && !(range.from >= 0 && range.to > range.from)
+  // A notification never starts or interrupts a search. Reconcile only its
+  // completed prefix, combining changes while a read is already in progress.
   useEffect(() => {
-    if (!visible || !busy || invalid) return
+    if (!visible || invalid || request || snapshot === verified.current) return
+    if (result.pages) read({ snapshot, checked: result })
+    else verified.current = snapshot
+  }, [visible, invalid, request, snapshot, result])
+  useEffect(() => {
+    if (!visible || !request || invalid) return
     let current = true
+    const checking = 'snapshot' in request
+    const limit = checking ? request.checked.pages : 10
+    const boundary = checking ? request.checked.cursor : undefined
+    const newest = checking ? request.checked.newest : undefined
+    let prior = checking ? empty : request.from
     async function scan() {
-      fail('')
-      const start = last.current.matches.length
+      const start = prior.matches.length
       const source = { adapterId,accountId,channelId }
-      const range = dates(filter)
-      // One action stops at a screenful of results or 200 examined records.
-      for (let page = 0; page < 10 && current; page++) {
-        const prior = last.current
-        const { events, next } = await readHistory({
+      // A partial search owns a sent-order interval. A newer message must
+      // not evict the oldest hit or change the user's continuation cursor.
+      const range = boundary && newest !== undefined
+        ? { from: boundary.beforeAt, to: newest + 1 } : dates(filter)
+      for (let page = 0; page < limit && current; page++) {
+        const { events: batch, next } = await readHistory({
           source, recent:true, bodies:true, order:'sent', limit:20, ...prior.cursor, ...(range && {range})
         }, item.canReadRichHistory)
         if (!current) return
+        const events = boundary ? batch.filter(row => row.at > boundary.beforeAt ||
+          row.at === boundary.beforeAt && row.sequence >= boundary.after) : batch
         const rows: Message[] = []
         for (const event of events) {
           if (!matchesEnvelope(event, filter, item.selfSenderId)) continue
@@ -103,25 +121,40 @@ function ResultsList({ item, filter, open, visible, findSender }: {
             rows.push({...event,...full.event,...(full.parts && {parts:full.parts}),truncated:false})
           }
         }
-        const tail = events.at(-1)
+        const tail = batch.at(-1)
         const cursor = next !== null && tail ? { after:next, beforeAt:tail.at } : undefined
         if (next !== null && (!cursor || next === prior.cursor?.after)) throw Error('The local reading position did not advance.')
-        last.current = {
+        const reached = boundary && (batch.length !== events.length || tail?.sequence === boundary.after)
+        prior = {
+          pages: prior.pages + 1, newest: prior.newest ?? events[0]?.at,
           matches: prior.matches.concat(rows.filter(row => matchesBody(row, filter))),
           checked: prior.checked + events.length,
           missing: prior.missing + events.filter(row => row.retained === 'metadata').length,
-          cursor
+          cursor: reached ? undefined : cursor
         }
-        publish(last.current)
-        if (!cursor || last.current.matches.length-start >= 20) break
+        // Publish explicit progress page by page. Keep the old results and
+        // reading anchor until a background check has the entire prefix.
+        if (!checking) publish(prior)
+        if (!prior.cursor || !checking && prior.matches.length - start >= 20) break
       }
-      if (current) run(false)
+      if (current && checking) {
+        if (boundary && prior.cursor) throw Error('More records were saved in these dates. Search again to update results.')
+        publish(boundary ? { ...prior, cursor: boundary } : prior)
+        fail(previous => previous?.recheck ? undefined : previous)
+      }
     }
     void scan().catch(error => {
-      if (current) { fail(presentError(error) || 'Could not read saved messages.'); run(false) }
+      if (!current) return
+      const transient = isTransientContextError(error)
+      if (!transient) publish(empty)
+      fail({ message: presentError(error) || 'Could not read saved messages.', recheck: checking && transient })
+    }).finally(() => {
+      if (!current) return
+      if (checking) verified.current = request.snapshot
+      read(undefined)
     })
     return () => { current = false }
-  }, [busy, visible, invalid, item.canReadRichHistory, item.selfSenderId, filter, adapterId, accountId, channelId])
+  }, [request, visible, invalid, item.canReadRichHistory, item.selfSenderId, filter, adapterId, accountId, channelId])
   if (invalid) return <p role="alert" className="hi-info">Choose an end date on or after the start date.</p>
   function resultBody(row: Message) {
     const parts = resources(row,filter.section)
@@ -133,19 +166,27 @@ function ResultsList({ item, filter, open, visible, findSender }: {
     <div className="hi-search-summary">
       <span role="status">{result.matches.length} {result.matches.length === 1 ? 'match' : 'matches'} · {result.checked} checked
         {result.missing > 0 && ' · ' + result.missing + ' without text'}
-        {busy ? ' · Searching…' : !result.cursor && !error && ' · End of saved history'}</span>
-      {error && <span role="alert">{error}</span>}
-      {(busy || error || result.cursor) && <button className="hi-link" onClick={() => run(!busy)}>
-        {busy ? 'Stop' : error ? 'Retry' : 'Search earlier'}</button>}
+        {busy ? ' · Searching…' : !earlier && !error && ' · End of saved history'}</span>
+      {error && <span role="alert">{error.message}</span>}
+      {error?.recheck && <button className="hi-link" onClick={() => {
+        fail(undefined)
+        read({ snapshot, checked: result })
+      }}>Retry</button>}
+      {(busy || earlier) && <button className="hi-link" onClick={() => {
+        fail(undefined)
+        read(busy ? undefined : { from: result })
+      }}>
+        {busy ? 'Stop' : error && !error.recheck ? 'Retry' : 'Search earlier'}</button>}
     </div>
-    <div ref={log} className="hi-archive-results" role="region" aria-label="Saved results" tabIndex={0}>
-      {!busy && !error && !result.matches.length && <p className="hi-info">
+    <div ref={log} className="hi-archive-results" role="region" aria-label="Saved results" tabIndex={0}
+      onScroll={event => scroll(event.currentTarget)}>
+      {!busy && !error && result.pages > 0 && !result.matches.length && <p className="hi-info">
         {result.cursor ? 'No results in these messages. Continue to search earlier dates.' : 'No saved messages match these filters.'}
       </p>}
-      <MatchTerm.Provider value={filter.text}><div style={window.style}>{window.map((event,index,layout) => <div key={event.sequence} {...layout}>
+      <MatchTerm.Provider value={filter.text}><div ref={entries} style={window.style}>{window.map((event,index,layout) => <div key={event.sequence} data-message-id={event.id} {...layout}>
         {(!index || day.format(event.at)!==day.format(result.matches[index-1]!.at)) && <div className="hi-day">{day.format(event.at)}</div>}
         <HumanMessage source={source} event={event} revision={mediaRevision(item)} self={item.selfSenderId} findSender={findSender}
-          continuation={false} showInChat={() => { run(false);open(event) }}>
+          continuation={false} showInChat={() => { read(undefined);open(event) }}>
           {resultBody(event)}
         </HumanMessage>
       </div>)}</div></MatchTerm.Provider>
@@ -190,7 +231,7 @@ export function ArchiveBrowser({ item, initial, open, close, visible, snapshot }
         <Button type="submit" variant="primary">Search</Button>
       </div>
     </form>
-    <ResultsList key={run + ':' + snapshot} item={item} filter={filter} open={open} visible={visible}
+    <ResultsList key={run} snapshot={snapshot} item={item} filter={filter} open={open} visible={visible}
       findSender={(id, label) => submit({ text: '', section: 'Messages', sender: '', author: { id, label }, from: '', until: '' })} />
   </section>
 }

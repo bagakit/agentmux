@@ -80,9 +80,10 @@ export function MessageTimeline(props: TimelineProps) {
   const [archive, browse] = useState<ArchiveSearch>()
   const [target, jump] = useState<Message>()
   const [latest, restart] = useState(0)
-  // A fresh local read retires old result cards (including any open viewer)
-  // while the archive keeps the user's query and filter draft.
-  const snapshot = JSON.stringify([props.refreshKey, props.item.revision, props.progressKey])
+  // A location requires the exact saved version. The search owns its
+  // continuation and can reconcile a new snapshot without remounting.
+  const location = JSON.stringify([props.refreshKey, props.item.revision, props.progressKey])
+  const snapshot = JSON.stringify([location, props.liveKey, props.item.selfSenderId, props.item.canReadRichHistory])
   const archiveButton = useRef<HTMLButtonElement>(null)
   const origin = useRef<HTMLElement | null>(null)
   function backToArchive() {
@@ -97,7 +98,7 @@ export function MessageTimeline(props: TimelineProps) {
     <div className="hi-reader" hidden={!!archive}>
       <Reader key={latest} {...props} hidden={!!archive} fromLatest={latest > 0} browse={browse} archiveButton={archiveButton}/>
     </div>
-    {archive && <ArchiveBrowser snapshot={JSON.stringify([snapshot, props.liveKey])} item={props.item} initial={archive} visible={!target}
+    {archive && <ArchiveBrowser snapshot={snapshot} item={props.item} initial={archive} visible={!target}
       close={close} open={row => { origin.current = document.activeElement as HTMLElement; jump(row) }}/>}
     {target && <div className="hi-reader hi-context-reader" onKeyDown={e=>{
       if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) { e.stopPropagation();backToArchive() }
@@ -108,7 +109,7 @@ export function MessageTimeline(props: TimelineProps) {
         </button>
         <button className="hi-link" onClick={()=>{ restart(n => n + 1); jump(undefined); close() }}>Latest</button>
       </div>
-      <Reader key={snapshot} item={props.item} collected={props.collected} anchor={target} liveKey={props.liveKey}/>
+      <Reader key={location} item={props.item} collected={props.collected} anchor={target} liveKey={props.liveKey}/>
     </div>}
   </MessageMediaSession>
 }
