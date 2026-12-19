@@ -229,17 +229,18 @@ it.each(['completion', 'interaction', 'manual'] as const)('consumes plain Enter 
 it('drops only the new pre-dispatch condition if another interaction opens during checkpoint', async () => {
   const { enter, render, owner, queue, d, submit, delivery, original } = await mountedComposer('Wait for the new question')
   const entry = await enter()
-  const gate = Promise.withResolvers<void>()
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
   const checkpoint = vi.fn()
   vi.spyOn(api.ui, 'requestStorageFlush').mockImplementation(async () => {
-    if (queue()[0]?.promptCondition) { checkpoint(); await gate.promise }
+    if (queue()[0]?.promptCondition) { checkpoint(); await gate }
   })
   try {
     await render('done')
     await vi.waitFor(() => expect(checkpoint).toHaveBeenCalled())
     expect(queue()[0]?.promptCondition).toMatchObject({ expectedRun: original.control.run })
     await render('done', 'another-question')
-  } finally { gate.resolve() }
+  } finally { release() }
   await vi.waitFor(() => expect(useAppStore.getState().agentSteerInFlight[owner]).toBeUndefined())
   expect(submit).not.toHaveBeenCalled()
   expect(queue()[0]).toMatchObject({ operationId: entry.operationId, promptCondition: null })
@@ -314,6 +315,7 @@ it('the shared document checkpoints the canonical copy before pruning old input,
  await handoffOriginalMemberComposerInput(member,f.tabId)
  expect(useAppStore.getState().agentSteerQueues[owner]!.filter(entry=>entry.recoveredSourceInput!==undefined)).toHaveLength(102)
  const session=await f.surface.call('read',{})
+ if(session.kind!=='agent')throw Error('Expected the original Agent')
  expect(useAppStore.getState().send(owner,'Independent new message',undefined,'manual',undefined,{execution:'immediate',originalMember:member,originalSession:session})).toBe(true)
  await vi.waitFor(()=>expect(submit).toHaveBeenCalledTimes(2))
  await vi.waitFor(()=>expect(useAppStore.getState().agentSteerInFlight[owner]).toBeUndefined())
