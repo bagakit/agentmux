@@ -19,11 +19,16 @@ inherit these rights from a plan. Existing single-target controls keep their own
    Check coverage. Page by copying nextCursor to cursor with the same scope and filters.
    For a Mote scope, use `{"kind":"mote","id":"<homeRef>"}` with the opaque homeRef
    returned by this Host. A path, Space ID or name cannot select a Home.
+   For an Agent's schedule or progress rule, keep `agentSessionId` for history.
+   Use `currentAgentSessionId` when present to locate the same Agent after succession.
+   Verify the Agent and original rule again before making a change.
    Check rows with `issue` set to `preparation-unconfirmed` or `invalid-time` even before the first check.
    A scheduled check does not promise delivery. Confirm task results at their source.
 2. Use `amux automation batch preview --input FILE` with a new batchId, action
    `pause` or `resume-schedule`, and items with distinct itemId plus each original
    ref and basis. Select at most 100 items from the same Host. Review effects before applying.
+   Each Host checks `expiresAt` against its own clock. Review a new selection
+   on that Host if the preview expires.
 3. Use `amux automation batch apply --input FILE` with that batchId, planId and only
    the confirmed ready items. Each needs its itemId and a unique operationId. Pausing
    does not stop an Agent. Resume continuous progress individually because it checks immediately.

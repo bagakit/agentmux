@@ -26,6 +26,12 @@ Rows with `issue` set to `invalid-time` or `preparation-unconfirmed` need
 attention even without a first occurrence. Never infer an execution time
 from the issue.
 
+For an Agent's schedule or continuous progress rule, `agentSessionId` records
+the saved address. `currentAgentSessionId`, when present, is the owning Host's
+confirmed Session for that Agent on this page. Use it to locate controls and
+recheck the original Agent and rule before changing anything. Keep the saved
+address for history. A missing binding leaves the current Session unconfirmed.
+
 For a Mote query set `scope.kind` to `mote` and copy `scope.id` from the
 original Host's opaque `homeRef`. A client that already knows an authorized
 Home can compare `automationHomeRef(home.target.spaceId)` from
