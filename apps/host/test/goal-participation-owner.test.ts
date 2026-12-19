@@ -8,16 +8,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDemandStore } from '@agentmux/demand'
 import { AgentMuxRpcService } from '@agentmux/core'
+import { deriveObjectId } from '@agentmux/core/object-id'
 import { createHostGoals } from '../src/goals.js'
 import { createGoalParticipationOwner } from '../src/goal-participation-owner.js'
 import { goalPmoOperation } from '../src/goal-pmo-origin.js'
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const dispose of cleanup.splice(0)) await dispose() })
-async function fixture() {
+async function fixture(callerAgentSessionId?: string) {
   const root = await mkdtemp(join(tmpdir(), 'goal-participation-')); cleanup.push(() => rm(root, { recursive: true, force: true }))
   const demands = openDemandStore({ root })
   const intent = { goalId: 'original-goal', creationOperationId: 'original-goal-creation' }, operationId = await goalPmoOperation(intent, 'create')
-  await seedStoredDemand(demands, { id: 'original-goal', title: 'Original Goal' }, { operationId: 'original-goal-creation', discussionOperationId: operationId, creationOrigin: { requesterAsSupervisor: true } })
+  const goal = await seedStoredDemand(demands, { id: 'original-goal', title: 'Original Goal' }, { operationId: 'original-goal-creation', discussionOperationId: operationId, creationOrigin: { requesterAsSupervisor: true } })
+  await demands.prepareDiscussion(intent.goalId, operationId, { requestOperationId: 'original-discussion', mode: 'grill', executorId: 'codex',
+    spaceId: 'original-space', zoneId: 'original-zone', agentMuxNote: 'Original context.', prompt: 'Original request',
+    ...(callerAgentSessionId ? { callerAgentSessionId } : {}) }, goal.demand.updatedAt)
   const input = { ...intent, hostId: 'original-host', agentSessionId: 'original-session', expectedRun: { runId: 'original-run' }, operationId, evidence: 'creation-input' as const }
   const creation = { createOperationId: operationId, createdRun: input.expectedRun, initialPrompt: 'confirmed' as const }
   let promptReceipt: unknown, originalMessage: unknown, role = true, beforeSource: (() => Promise<void>) | undefined
@@ -173,9 +177,7 @@ it.each(['prepared-agent-creation', 'closed-agent-creation'] as const)('keeps %s
   const pending = nonSessionCreation(kind, { ...f.input, workspacePath: original.workspacePath, createOperationId: f.input.operationId, runId: f.input.expectedRun.runId })
   // The controlled Core read has no committed Session, even when an original
   // creation input and a retained Runtime observation are both present.
-  const operationId = await goalPmoOperation(f.input, 'discussion'), input = { ...f.input, operationId, evidence: 'prompt-input' as const }
-  f.setReceipt({ agentSessionId: input.agentSessionId, run: input.expectedRun, admission: { submissionId: operationId, acknowledged: true,
-    inputKey: { kind: 'prompt', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: operationId }, intent: { run: input.expectedRun } } })
+  const input = f.input
   const inspect = vi.spyOn(f.client, 'inspectAgentCreation').mockImplementation(async () => pending)
   const outcome = await f.owner.confirm(input, context).then(result => ({ result }), error => ({ error }))
   expect(outcome).toMatchObject({ error: { code: 'CONTROL_UNAVAILABLE' } })
@@ -184,7 +186,7 @@ it.each(['prepared-agent-creation', 'closed-agent-creation'] as const)('keeps %s
   expect((await f.owner.confirm(input, context)).goal.participations).toHaveLength(1)
 })
 
-it('uses the exact Core input key, Run and acknowledged submission for later prompt provenance', async () => {
+it('a derived PMO prompt key cannot establish provenance but can reconcile an already confirmed requester', async () => {
   const f = await fixture(), operationId = await goalPmoOperation(f.input, 'discussion')
   const input = { ...f.input, operationId, evidence: 'prompt-input' as const }
   const receipt = { agentSessionId: input.agentSessionId, run: input.expectedRun, admission: { submissionId: operationId, acknowledged: true,
@@ -193,7 +195,14 @@ it('uses the exact Core input key, Run and acknowledged submission for later pro
   await expect(f.owner.confirm(input, context)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   expect((await f.demands.get(input.goalId))!.participations).toEqual([])
   f.setReceipt(receipt)
-  expect((await f.owner.confirm(input, context)).goal.participations).toHaveLength(1)
+  const before = await f.demands.snapshot()
+  await expect(f.owner.confirm(input, context)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(await f.demands.snapshot()).toEqual(before)
+  const saved = await f.demands.resolveCreationOrigin(input.goalId, { creationOperationId: input.creationOperationId,
+    source: { kind: 'discussion', hostId: input.hostId, agentSessionId: input.agentSessionId, entryPoint: 'original-source' },
+    sourceOperationId: input.operationId }, { expectedUpdatedAt: before.demands[0]!.updatedAt, allowSupervisorDefault: true })
+  expect((await f.owner.confirm(input, context)).goal.participations).toEqual(saved.demand.participations)
+  expect((await f.demands.snapshot()).revision).toBe(saved.revision)
 })
 it('rejects another Agent caller and keeps the original Goal unchanged', async () => {
   const f = await fixture()
@@ -225,9 +234,9 @@ it('checks the original Goal version at the actual Store commit after asynchrono
 })
 
 it('the actual authenticated original creator records its child discussion without replacing a confirmed requester', async () => {
-  const f = await fixture(), creator = { agentSessionId: 'original-parent', run: { runId: 'original-parent-run' } }
+  const creator = { agentSessionId: 'original-parent', run: { runId: 'original-parent-run' } }
+  const f = await fixture(creator.agentSessionId)
   const goal = (await f.demands.get(f.input.goalId))!
-  await f.demands.prepareDiscussion(goal.id, f.input.operationId, { requestOperationId: 'original-discussion', mode: 'grill', executorId: 'codex', spaceId: 'original-space', zoneId: 'original-zone', agentMuxNote: 'Original context.', callerAgentSessionId: creator.agentSessionId }, goal.updatedAt)
   await f.demands.resolveCreationOrigin(goal.id, { creationOperationId: goal.creationOrigin!.operationId, sourceOperationId: 'original-parent-input', source: { kind: 'create', agentSessionId: creator.agentSessionId, hostId: f.input.hostId, entryPoint: 'original-create' } }, { expectedUpdatedAt: (await f.demands.get(goal.id))!.updatedAt, allowSupervisorDefault: true })
   Object.assign(f.creation, { createdBy: { ...creator, owner: { kind: 'local' } } })
   f.client.authorizeAgentCaller = async () => creator
@@ -242,13 +251,23 @@ it('the actual authenticated original creator records its child discussion witho
   expect((await f.demands.get(goal.id))!.participations).toHaveLength(2)
 })
 
+async function prepareAuthoredMessage(demands: ReturnType<typeof openDemandStore>, input: {
+  goalId: string; hostId: string; agentSessionId: string; expectedRun: { runId: string }; operationId: string
+}, callerAgentSessionId: string) {
+  const body = 'Original discussion task'
+  await demands.prepareDiscussionInput(input.goalId, { operationId: input.operationId, mode: 'grill', callerAgentSessionId,
+    hostId: input.hostId, agentSessionId: input.agentSessionId, runId: input.expectedRun.runId, afterSubmissionId: null,
+    prompt: 'Original clarification', agentMuxNote: body })
+  return { body, messageId: deriveObjectId('goal-discussion-message', input.operationId),
+    correlationId: deriveObjectId('goal-discussion-grill', input.goalId) }
+}
+
 it('an authored message needs both its original recipient role and exact native sender/Run receipt', async () => {
   const f = await fixture(), goal = (await f.demands.get(f.input.goalId))!, sender = { agentSessionId: 'actual-message-author', run: { runId: 'actual-author-run' } }
-  await f.demands.prepareDiscussion(goal.id, f.input.operationId, { requestOperationId: 'original-discussion', mode: 'grill', executorId: 'codex', spaceId: 'original-space', zoneId: 'original-zone', agentMuxNote: 'Original context.' }, goal.updatedAt)
   const { creationOperationId: _origin, ...original } = f.input
   const input = { ...original, evidence: 'message-input' as const, operationId: 'original-authored-message' }
   f.client.authorizeAgentCaller = async () => sender
-  const envelope = { messageId: 'original-native-message', operationId: input.operationId, sender: { kind: 'agent-session', agentSessionId: sender.agentSessionId }, senderSessionId: sender.agentSessionId, senderRunId: sender.run.runId,
+  const envelope = { ...await prepareAuthoredMessage(f.demands, input, sender.agentSessionId), operationId: input.operationId, sender: { kind: 'agent-session', agentSessionId: sender.agentSessionId }, senderSessionId: sender.agentSessionId, senderRunId: sender.run.runId,
     recipient: { kind: 'agent-session', agentSessionId: input.agentSessionId }, recipientSessionId: input.agentSessionId, recipientRunId: input.expectedRun.runId }
   const receipt = { agentSessionId: input.agentSessionId, run: input.expectedRun, admission: { submissionId: envelope.messageId, acknowledged: true,
     inputKey: { kind: 'message', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, messageId: envelope.messageId }, intent: { run: input.expectedRun, message: { authorAgentSessionId: sender.agentSessionId } } } }
@@ -269,7 +288,7 @@ it('a handed-off discussion records only its real new authored input without inv
     expectedRun: f.input.expectedRun, evidence: 'message-input' as const, operationId: 'actual-new-message' }
   const caller = { caller: { agentSessionId: sender.agentSessionId, capability: 'actual-author-capability' } }
   f.client.authorizeAgentCaller = async () => sender
-  const envelope = { messageId: 'actual-native-message', operationId: input.operationId,
+  const envelope = { ...await prepareAuthoredMessage(f.demands, input, sender.agentSessionId), operationId: input.operationId,
     sender: { kind: 'agent-session', agentSessionId: sender.agentSessionId }, senderSessionId: sender.agentSessionId, senderRunId: sender.run.runId,
     recipient: { kind: 'agent-session', agentSessionId: input.agentSessionId }, recipientSessionId: input.agentSessionId, recipientRunId: input.expectedRun.runId }
   f.setMessage({ envelope })
@@ -283,4 +302,14 @@ it('a handed-off discussion records only its real new authored input without inv
   expect(confirmed.goal).not.toHaveProperty('discussionOperationId')
   expect(confirmed.goal).not.toHaveProperty('creationOrigin')
   expect(confirmed.goal.supervisorSessionId).toBeNull()
+  const before = await f.demands.snapshot()
+  const borrowed = { ...input, goalId: f.input.goalId }
+  await expect(f.owner.confirm(borrowed, caller)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const unrelated = { ...envelope, messageId: 'ordinary-agent-message' }
+  f.setMessage({ envelope: unrelated })
+  f.setReceipt({ agentSessionId: input.agentSessionId, run: input.expectedRun, admission: { submissionId: unrelated.messageId, acknowledged: true,
+    inputKey: { kind: 'message', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, messageId: unrelated.messageId },
+    intent: { run: input.expectedRun, message: { authorAgentSessionId: sender.agentSessionId } } } })
+  await expect(f.owner.confirm(borrowed, caller)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(await f.demands.snapshot()).toEqual(before)
 })
