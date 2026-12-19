@@ -217,7 +217,8 @@ function Draft({ destination, home, session, source, expanded, expand }: DraftPr
         ? 'Permission denied. Check both grants and the original message. If the original conversation is paused, resume it in Subscriptions and retry this request.'
         : presentError(cause)
     } finally {
-      operation.saving = false
+      // The next step may already be in flight on the same operation.
+      if (operation.result?.status === result?.status) operation.saving = false
       session.refresh()
     }
   }

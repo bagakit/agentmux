@@ -49,6 +49,8 @@ class Submission {
     if (last === 'sent' || last === 'revoked' || last === 'unknown' && receipt.status !== 'sent' ||
         last === 'approved' && receipt.status === 'disclosed') return
     this.result = receipt
+    // An independent lookup can confirm this step even if the write never replies.
+    this.saving = false
     delete this.writeError
     delete this.inspectError
   }
