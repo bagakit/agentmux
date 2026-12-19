@@ -62,11 +62,11 @@ function ParentHistory({ lookup, selected, refresh }: { lookup: Topic; selected:
 export function ThreadHistory({ item, lookup, selected, canBrowse, stop, refresh }: {
   item:HumanSource;lookup:Topic;selected:string | undefined;canBrowse:boolean;stop():void;refresh():void
 }) {
-  const { pageTopic: topic, current, topicId, read, reload } = lookup
+  const { pageRows, current, topicId, read, reload } = lookup
   const parent = item.canReadRichHistory === 'styled' && <ParentHistory lookup={lookup} selected={selected} refresh={refresh} />
-  if (!topicId || !topic) return parent
-  const anchor = topic.rows.find(row=>row.id === selected && row.threadId === topicId) ??
-    topic.rows.find(row=>row.threadId === topicId && !row.deleted)
+  if (!topicId || !pageRows) return parent
+  const anchor = pageRows.find(row=>row.id === selected && row.threadId === topicId) ??
+    pageRows.find(row=>row.threadId === topicId && !row.deleted)
   const canImport = item.enabled && item.retention === 'full' && item.canCollectTopic && anchor && !anchor.deleted
   if (!canBrowse && !canImport && !current) return parent
   return <><div className="hi-topic-lookup">
