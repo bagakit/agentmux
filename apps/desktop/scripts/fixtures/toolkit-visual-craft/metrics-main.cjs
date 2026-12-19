@@ -36,6 +36,15 @@ app.whenReady().then(async () => {
       await read(`(() => { const button = document.querySelector(${JSON.stringify(selector)}); button.focus(); button.click() })()`)
       await waitUntil(`document.activeElement?.hasAttribute('data-toolkit-close')`)
     }
+    async function reduceMotion() {
+      win.webContents.debugger.attach('1.3')
+      await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+      await waitUntil('matchMedia("(prefers-reduced-motion: reduce)").matches')
+    }
+    async function restoreMotion() {
+      await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] })
+      win.webContents.debugger.detach()
+    }
     async function capture(file, width, height, theme, scene) {
       win.setContentSize(width, height)
       if (scene === 'footer' || scene === 'settings' || scene === 'baseline') await read(`window.metricsScene('${theme}', '${scene}')`)
@@ -43,6 +52,14 @@ app.whenReady().then(async () => {
       if (scene === 'settings') await waitUntil("document.querySelector('.toolkit-settings__network select')?.selectedOptions[0]?.textContent === 'en0'")
       await new Promise(done => setTimeout(done, scene.endsWith('speed') ? 750 : 160))
       await read(frame)
+      if (scene === 'performance') {
+        await waitUntil(`(() => {
+          const panel = document.querySelector('.performance-popover')
+          const lines = [...panel.querySelectorAll('.performance-live .performance-trend__line')]
+          return lines.length === 2 && lines.every(line => parseFloat(getComputedStyle(line).strokeDashoffset) === 0)
+            && !panel.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect.getComputedTiming().endTime < Infinity)
+        })()`)
+      }
       assert.equal(await read(bounds), true, 'Original workface and toolkit controls do not overlap or leave the window')
       const readings = await read(`Array.from(document.querySelectorAll('button .toolkit-status-metric')).map(node => node.textContent)`)
       if (scene === 'speed') assert.ok(readings.includes('Session≈57 tok/s'))
@@ -70,6 +87,14 @@ app.whenReady().then(async () => {
     const chart = await read("document.querySelector('.fleet-output .performance-trend').getBoundingClientRect().toJSON()")
     win.webContents.sendInputEvent({ type:'mouseMove', x: Math.round(chart.left + chart.width / 60), y: Math.round(chart.bottom - 8) })
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=preview]')?.textContent.includes('Output 475 tok/s · Input 5,400 tok/s')`)
+    const drag = (type, index) => win.webContents.sendInputEvent({ type, button:'left', clickCount:1, modifiers: type === 'mouseMove' ? ['leftButtonDown'] : [],
+      x: Math.round(chart.left + chart.width * (index + .5) / 30), y: Math.round(chart.bottom - 8) })
+    drag('mouseDown', 0)
+    await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Output 475 tok/s')`)
+    drag('mouseMove', 12)
+    await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Output 517 tok/s')`)
+    drag('mouseUp', 12)
+    await read(`document.querySelector('.fleet-output [aria-label^="Clear "]').click()`)
     win.webContents.sendInputEvent({ type:'mouseMove', x: 1, y: 1 })
     await capture('toolkit-fleet-narrow.png', 420, 680, 'light', 'fleet')
     assert.ok(await read("document.querySelector('.performance-trend-scales')?.textContent.includes('23.9K')"),
@@ -79,12 +104,9 @@ app.whenReady().then(async () => {
       return values.length === 3 && Math.max(...values) - Math.min(...values) <= 1
     })()`), true, 'All three units stay aligned in a narrow window')
     await read("window.metricsScene('dark','footer')")
-    win.webContents.debugger.attach('1.3')
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-    await waitUntil('matchMedia("(prefers-reduced-motion: reduce)").matches')
+    await reduceMotion()
     await capture('toolkit-fleet-still.png', 920, 740, 'dark', 'fleet')
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] })
-    win.webContents.debugger.detach()
+    await restoreMotion()
     await read("document.querySelector('.fleet-output .performance-trend').focus()")
     win.webContents.sendInputEvent({type:'keyDown',keyCode:'Left'})
     win.webContents.sendInputEvent({type:'keyUp',keyCode:'Left'})
@@ -97,7 +119,9 @@ app.whenReady().then(async () => {
       const cursor = plot.querySelector('.performance-trend__cursor circle').getBoundingClientRect()
       return Math.abs(cursor.width - cursor.height) < 1 && Math.floor((peak.left + peak.width / 2 - left) / width * 30) === 12
     })()`), true, 'Round cursor and peak at the highest output bucket')
-    await read("document.querySelector('.fleet-output .performance-trend-detail button').click()")
+    await read(`document.querySelector('.fleet-output [aria-label="Next sample"]').click()`)
+    await waitUntil(`document.querySelector('.fleet-output [aria-label="Next sample"]:disabled')`)
+    await read(`document.querySelector('.fleet-output [aria-label^="Clear "]').click()`)
     await waitUntil("document.querySelector('.performance-trend-inspect')")
     await read("document.querySelector('.performance-trend-inspect').click()")
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Output 517 tok/s')`)
@@ -130,7 +154,28 @@ app.whenReady().then(async () => {
     await openAndCheckFocus('Performance')
     await waitUntil("document.querySelector('.toolkit-status-metric-details')?.textContent.includes('128.0 GiB')")
     await capture('toolkit-status-narrow-performance.png', 420, 460, 'dark', 'performance')
+    await capture('toolkit-performance-overview.png', 920, 820, 'dark', 'performance')
+    await read("document.querySelector('.performance-status-details > summary').click()")
+    await waitUntil("document.querySelector('.performance-status-details[open] .toolkit-status-metric-details')?.clientHeight > 0")
+    await read("document.querySelector('.performance-status-details > summary').click()")
+    for (const [entry, scope] of [['.performance-overview-runs', 'runs'], ['.performance-live__heading .performance-inline-action', 'app']]) {
+      await read(`document.querySelector('${entry}').click()`)
+      await waitUntil(`document.querySelector('[data-settings-target="${scope}"][aria-pressed=true]')?.clientWidth > 0`)
+      await read(`document.querySelector('[data-performance-section-tab="overview"]').click()`)
+    }
+    await read("window.metricsScene('light','footer')")
+    await read(`document.querySelector('[aria-label="Expand Performance"]').click()`)
+    await waitUntil("document.querySelector('.performance-workbench[data-expanded=true]')")
+    await capture('toolkit-performance-expanded.png', 920, 820, 'light', 'performance')
+    await reduceMotion()
+    await read(`document.querySelector('[aria-label="Compact Performance"]').click()`)
+    await waitUntil("document.querySelector('.performance-workbench[data-expanded=false]')")
+    await capture('toolkit-performance-still.png', 920, 820, 'light', 'performance')
+    await restoreMotion()
     await read("document.querySelector('[data-toolkit-close]').click()")
+    win.setContentSize(420, 460)
+    await read("window.metricsScene('dark','footer')")
+    await waitUntil("innerWidth === 420")
     await openAndCheckFocus('More tools')
     await waitUntil("document.querySelector('.toolkit-overflow__list')?.children.length > 0")
     await capture('toolkit-status-narrow-more.png', 420, 460, 'dark', 'overflow')

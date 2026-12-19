@@ -54,7 +54,7 @@ export async function captureCraft({ root, evidence, bind, proofFiles, mode = 'c
           return { contents: (await input(args.path)).toString(), loader: args.path.endsWith('tsx') ? 'tsx' : 'ts' }
         })
       } }] })
-    const alias = [...(sceneEntry ? [] : aliases.entries())].map(([name, replacement]) => ({ find: new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') + '$'), replacement }))
+    const alias = [...(sceneEntry === 'phone' ? [] : aliases.entries())].map(([name, replacement]) => ({ find: new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') + '$'), replacement }))
     for (const name of ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom/client']) alias.push({ find: new RegExp('^' + name + '$'), replacement: require.resolve(name) })
     await build({ configFile: false, root: fixture, base: './', logLevel: 'error', resolve: { alias }, esbuild: { jsx: 'automatic' },
       ...(sceneEntry ? { worker: { format: 'es' } } : {}),
@@ -96,7 +96,7 @@ export async function captureCraft({ root, evidence, bind, proofFiles, mode = 'c
         assert.ok(receipt.loadedCSS.some(item => item.originalOwningRulesSHA256 !== item.consumedOwningRulesSHA256))
         receipt.specificAssertionRED = true
       } else assert.equal(scene.completed, true)
-      if (stage === 'control' && (mode === 'capture' || sceneEntry)) { assert.equal(scene.frames.length, mode === 'status-metrics' ? 27 : mode === 'capture' ? 6 : 4); receipt.frames = scene.frames }
+      if (stage === 'control' && (mode === 'capture' || sceneEntry)) { assert.equal(scene.frames.length, mode === 'status-metrics' ? 30 : mode === 'capture' ? 6 : 4); receipt.frames = scene.frames }
       else if (stage === 'restart') { assert.equal(scene.restart.sameId, true); assert.equal(scene.restart.allFields, true); assert.deepEqual(scene.restart.executionCalls, []) }
     }
     assert.ok(Object.keys(inputs).length > 0); assert.ok(Object.keys(inputs).some(file => file.endsWith('settings-toolkit.css')))

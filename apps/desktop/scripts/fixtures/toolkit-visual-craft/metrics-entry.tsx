@@ -21,6 +21,12 @@ const now = Date.now()
 const readings = deepMetricsSnapshot()
 const source = <T,>(data: T) => ({ data, observedAt: now, unavailable: null })
 readings.observedAt = now
+readings.trend = [8, 10, 9, 12, 7, 16, 10, 18, 20, 13, 12, 44, 32, 37, 20, 16, 18, 12, 26, 22]
+  .map((appCpuPercent, index, series) => {
+    const age = series.length - 1 - index
+    return { observedAt: now - age * 1000, appCpuPercent,
+      appRssKib: 3 * 2 ** 20 - (age * 11 + age % 4 * 9) * 1024 }
+  })
 const available = { state: 'available', observedAt: now, lastSuccessAt: now, reason: null } as const
 readings.observation!.app = { ...available, data: { rssKib: 3 * 2 ** 20, processCount: 8, cpuPercent: 22,
   groups: [], processes: [], omittedProcesses: 8, logicalCpuCount: 8, unavailable: null } }
@@ -33,7 +39,7 @@ readings.observation!.diagnostics = { state: 'available', observedAt: now, lastS
   storage: { location: 'main-user-home-volume', totalBytes: 2 ** 40, availableBytes: 2 ** 37 },
   host: {
     cpu: source({ basis: 'whole-host-capacity', percent: 36, intervalMs: 1000, logicalCpuCount: 8, unavailable: null }),
-    memory: source({ source: 'node-os', totalBytes: 64, freeBytes: 16 }),
+    memory: source({ source: 'node-os', totalBytes: 64 * 2 ** 30, freeBytes: 16 * 2 ** 30 }),
     swap: { data: null, observedAt: null, unavailable: 'Not observed' }, pressure: { data: null, observedAt: null, unavailable: 'Not observed' },
     network: source({ source: 'darwin-netstat-link', interfaces: [
       { name: 'en0', linkId: 1, intervalMs: 1000, sentBytes: 512, receivedBytes: 65536, sendBytesPerSecond: 512, receiveBytesPerSecond: 65536, unavailable: null }
