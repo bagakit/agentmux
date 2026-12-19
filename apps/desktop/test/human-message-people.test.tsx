@@ -15,7 +15,7 @@ const avatarDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQ
 type History = UserContextResultMap['context.history']
 const row = { id: 'msg', at: 1000, sequence: 1, text: 'Hello', truncated: false, kind: 'text', senderId: 'writer' } as const
 const profile = { senderId: 'writer', name: 'Maya', avatarDataUrl, observedAt: 1200 }
-const styled = { ...item, canReadRichHistory: 'styled' } as const
+const detailed = { ...item, canReadRichHistory: 'detailed' } as const
 
 function history(events: History['events'] = [row], people: History['people'] = [profile]) {
   return vi.spyOn(api.userContext, 'call').mockImplementation(async <M extends DesktopContextMethod,>(method: M, input: UserContextParamsMap[M]) => {
@@ -39,7 +39,7 @@ const fromSender = () => act(async () => card().querySelector<HTMLButtonElement>
 
 it('keeps the original signature on the message and shows the saved name, alias and role together', async () => {
   const call = history([{ ...row, senderName: 'Earlier name' }], [{ ...profile, alternateName: 'May Lin', jobTitle: 'Editor' }])
-  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.render(<MessageTimeline item={detailed} collected={false} />)
   expect(dom.container.querySelector('.hi-profile-trigger')?.textContent).toBe('Earlier name')
   await dom.click('[aria-label="View profile · Earlier name"]')
   expect(card().querySelector('strong')?.textContent).toBe('Maya')
@@ -47,14 +47,14 @@ it('keeps the original signature on the message and shows the saved name, alias 
   expect(card().textContent).toContain('Alias · May Lin')
   expect(card().textContent).toContain('Editor')
   expect(card().textContent).toContain('Last observed')
-  expect(call).toHaveBeenCalledExactlyOnceWith('context.history', expect.objectContaining({ source, rich: 'styled' }))
+  expect(call).toHaveBeenCalledExactlyOnceWith('context.history', expect.objectContaining({ source, rich: 'detailed' }))
 })
 
 it('searches signatures, names and aliases locally and excludes unrelated senders before reading bodies', async () => {
   const events: History['events'] = [{ ...row, sequence: 2, at: 2000, id: 'other', senderId: 'Writer', text: 'Other message' },
     { ...row, senderName: 'Before' }]
   const call = history(events, [{ ...profile, alternateName: 'May.Lin', jobTitle: 'Editor' }])
-  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.render(<MessageTimeline item={detailed} collected={false} />)
   for (const term of ['BEFORE', 'maya', 'MAY.LIN']) {
     await typeIn('Search loaded messages', term)
     expect(messages('.hi-log')).toEqual(['Hello'])
@@ -80,7 +80,7 @@ it('uses the exact author even for matching aliases in saved results', async () 
     { ...row, senderName: 'Old' }
   ]
   history(events, [{ ...profile, alternateName: 'May' }, { ...profile, senderId: 'Writer', alternateName: 'May' }])
-  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.render(<MessageTimeline item={detailed} collected={false} />)
   await dom.click('.hi-open-archive')
   await typeIn('Search saved messages', 'Later')
   await dom.click('.hi-archive-search button[type="submit"]')
@@ -101,7 +101,7 @@ it.each([
   const events = [{ ...row, sequence: 2, at: 2000, id: 'other', senderId: 'Writer', text: 'Namesake' },
     { ...row, ...(signature && { senderName: signature }) }]
   const call = history(events, people)
-  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.render(<MessageTimeline item={{ ...item, canReadRichHistory: 'styled' }} collected={false} />)
   await dom.click('[data-message-id="msg"] .hi-profile-trigger')
   expect(card().textContent).toContain(signature ? 'On this message' : 'No profile details')
   expect(card().textContent).not.toContain('Last observed')
@@ -119,7 +119,7 @@ it('shows an alias without a name while keeping excluded messages out of the pro
     { ...row, sequence: 3, at: 3000, id: 'document', kind: 'document', text: '' },
     { ...row, sequence: 2, at: 2000, id: 'service', senderId: 'system' }, row
   ], [{ senderId: 'writer', alternateName: 'Alias only', observedAt: 1200 }])
-  await dom.render(<MessageTimeline item={styled} collected={false} />)
+  await dom.render(<MessageTimeline item={detailed} collected={false} />)
   expect(dom.container.querySelectorAll('.hi-profile-trigger')).toHaveLength(1)
   await dom.click('[aria-label="View profile · Alias only"]')
   expect(card().textContent).toContain('Alias only')

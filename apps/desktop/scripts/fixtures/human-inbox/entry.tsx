@@ -136,10 +136,10 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     const list = sources.map(row => row.source.channelId === details.channelId && full ?
       pending ? { ...failed(), latest: withheld } : { ...design, latest: imported ? original : withheld, revision: imported ? 'v3' : 'v2' } : row)
     if (native) {
-      if (!('previews' in input) || !input.previews || input.rich !== 'styled') throw Error('Expected styled directory previews')
+      if (!('previews' in input) || !input.previews || input.rich !== 'detailed') throw Error('Expected detailed directory previews')
       const { parts, mentions, resources, ...latest } = native[0]!
       const caption = projectedText(parts!).replace(/\s+/gu, ' ').trim()
-      data = {sources:[{...rows[0],canReadRichHistory:'styled',
+      data = {sources:[{...rows[0],canReadRichHistory:'detailed',
         latest:{...latest,text:caption.slice(0,240),truncated:caption.length > 240,projected:true},
         savedSpan:{earliestAt:native[2]!.at,latestAt:latest.at} }],next:null}
     }
@@ -147,7 +147,7 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     else data = { sources: 'source' in input ? list.filter(item => item.source.channelId === input.source?.channelId) : list, next: null }
   }
   else if (method === 'context.history' && native) {
-    if (!('rich' in input) || input.rich !== 'styled') throw Error('The source format did not reach history')
+    if (!('rich' in input) || input.rich !== 'detailed') throw Error('The source format did not reach history')
     const references = 'referencesOf' in input
     if (references && input.referencesOf !== native[0]!.sequence) throw Error('Wrong current reply')
     data = { source, next:null, events:references ? [native[0],native[2]] : native.slice(0,2),
