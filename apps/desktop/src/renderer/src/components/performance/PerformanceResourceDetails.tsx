@@ -5,8 +5,8 @@ import { RunTools, ToolReview } from './PerformanceRunTools'
 import type { RunUsage, ToolkitAgentCard as AgentCard, ToolkitAgentCardField } from '@agentmux/core/control'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
 import { PerformanceAttribution, ResourceCells, cpuCoreLabel } from './PerformanceAttribution'
-import { PerformanceMetric as Metric } from './PerformanceMetric'
-import { usePerformanceAppTrend } from './use-performance-app-trend'
+import { PerformanceLoad, PerformanceMetric as Metric, RunCoverage } from './PerformanceMetric'
+import type { AppTrend } from './use-performance-app-trend'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { ToolkitAgentCard, toolkitAgentCardKey, useToolkitAgentCards, type ToolkitAgentCardFacts } from '../toolkit/ToolkitAgentCards'
 import { useAppStore } from '../../store'
@@ -48,8 +48,8 @@ function RunRow({ run, facts, onToggle, onNavigate, navigationError, basis, acti
 export type ResourceScope = 'app' | 'runs' | 'runtime'
 
 /** Keep the resource reader mounted, but do not process new hidden observations. */
-export const PerformanceResourceDetails = memo(function PerformanceResourceDetails({ snapshot, paused, waiting, active, scope, setScope, onNavigate }: {
-  scope: ResourceScope; setScope(scope: ResourceScope): void
+export const PerformanceResourceDetails = memo(function PerformanceResourceDetails({ snapshot, trend, paused, waiting, active, scope, setScope, onNavigate }: {
+  trend: AppTrend; scope: ResourceScope; setScope(scope: ResourceScope): void
   snapshot: ToolkitMetricsSnapshot | null; paused: boolean; waiting: boolean; active: boolean; onNavigate?(): void
 }) {
   const displayPath = usePathDisplay()
@@ -61,7 +61,7 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
   const list = useRef<HTMLDivElement>(null)
   const [runTrend, setRunTrend] = useState<{ key: string; lastSourceAt: number | null; points: { at: number; cpu: number | null; rss: number | null }[] }>({ key: '', lastSourceAt: null, points: [] })
   const observation = snapshot?.observation
-  const observationKey = JSON.stringify([snapshot?.executionId, snapshot?.run?.hostId, snapshot?.run?.runId, observation?.scope.hostId])
+  const { observationKey } = trend
   const app = observation?.app.data
   const runs = scope === 'runs' ? observation?.process.data ?? NO_RUNS : NO_RUNS
   const ranked = useMemo(() => [...runs].sort((a, b) => ((sort === 'cpu' ? b.cpuPercent : b.rssKib) ?? -1) - ((sort === 'cpu' ? a.cpuPercent : a.rssKib) ?? -1) || runKey(a).localeCompare(runKey(b))), [runs, sort])
@@ -96,13 +96,12 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
     }
     setNavigationError(null); onNavigate?.()
   }
-  const totals = observation?.runTotals, coverage = totals?.coverage
-  const coverageLabel = coverage ? `${coverage.observedRoots} / ${coverage.trackedRuns} roots observed` : 'Coverage unavailable'
+  const totals = observation?.runTotals
   const maximumRss = useMemo(() => runs.reduce((largest, run) => Math.max(largest, run.rssKib ?? 0), 0), [runs])
   const observing = !paused && !waiting && snapshot?.state === 'observing'
+  const appLive = observing && observation?.app.state === 'available'
   const current = observing && observation?.process.state === 'available'
   const source = scope === 'app' ? observation?.app : scope === 'runs' ? observation?.process : observation?.runtime
-  const trend = usePerformanceAppTrend(scope === 'app' && active ? snapshot : null, paused, observationKey)
   const selectScope = (next: typeof scope) => { setScope(next); setAll(false) }
   const lock = () => {
     // A new Run can join the visible rows while another row is still expanded.
@@ -169,24 +168,25 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
       <span className="performance-reading-time">{!observing && source?.lastSuccessAt != null ? 'Previous · ' : ''}{readingTime(source?.lastSuccessAt, snapshot?.observedAt)}</span>
     </div>
       {scope !== 'runtime' ? <>
-        {scope === 'app' ? <div className="performance-metrics"><Metric label="CPU" value={cpu(app?.cpuPercent)} hint={`${cpuCoreLabel(app?.cpuPercent, observation?.units.cpuBasis)} · 10s reading peak`} points={trend.map(p => ({ id: JSON.stringify(p), at: p.observedAt, value: p.appCpuPercent }))} sourceKey={observationKey} color="var(--green)" />
-          <Metric label="Resident memory" value={memory(app?.rssKib)} hint="Latest · RSS" points={trend.map(p => ({ id: JSON.stringify(p), at: p.observedAt, value: p.appRssKib }))} sourceKey={observationKey} unit="KiB" color="var(--blue)" /></div>
+        {scope === 'app' ? <PerformanceLoad key={observationKey} samples={trend.samples}
+          cpu={{ label: 'CPU', value: cpu(app?.cpuPercent), live: appLive && app?.cpuPercent != null,
+            hint: `${cpuCoreLabel(app?.cpuPercent, observation?.units.cpuBasis)} · 10s reading peak` }}
+          memory={{ label: 'Resident memory', value: memory(app?.rssKib), live: appLive && app?.rssKib != null, hint: 'Latest · RSS' }} />
           : <><div className="performance-run-summary" data-run-totals>
             <strong><ThemeObjectRunsIcon size={14} aria-hidden="true" />All tracked Runs</strong>
-            <small data-partial={coverage && coverage.missingRoots > 0}>
-              {coverage && coverage.trackedRuns > 0 && current && <meter aria-label="Observed Run roots" aria-valuetext={coverageLabel}
-                min={0} max={coverage.trackedRuns} value={coverage.observedRoots} />}
-              {coverageLabel}
-            </small>
+            <RunCoverage totals={totals} current={current} />
           </div>
-            <div className="performance-metrics" data-run-total-values data-current={current}><Metric label="Total CPU" value={cpu(totals?.cpuPercent)} hint={`${cpuCoreLabel(totals?.cpuPercent, observation?.units.cpuBasis)} · 10s peak of batch sums`} color="var(--green)" />
-              <Metric label="Total resident memory" value={memory(totals?.rssKib)} hint="Latest · unique sampled PIDs" color="var(--blue)" /></div>
+            <div className="performance-metrics" data-run-total-values data-current={current}><Metric label="Total CPU" value={cpu(totals?.cpuPercent)} hint={`${cpuCoreLabel(totals?.cpuPercent, observation?.units.cpuBasis)} · 10s peak of batch sums`} />
+              <Metric label="Total resident memory" value={memory(totals?.rssKib)} hint="Latest · unique sampled PIDs" /></div>
             <PerformanceSourceNote source={source} />
             {observation?.process.data ? <ToolReview active={active} runs={runs} detached={totals?.detachedTools} current={current} /> : null}
             {totals && totals.coverage.missingRoots > 0 ? <p className="performance-state" data-tone="warning">{totals.coverage.missingRoots} tracked roots missing · complete totals unavailable</p> : null}
             {activeRun ? <><div className="performance-run-summary"><span title={activeRun.runId}>Selected Run · {activeRun.runId}</span></div>
-              <div className="performance-metrics performance-metrics--run"><Metric label="Selected CPU" value={cpu(activeRun.cpuPercent)} hint={`${cpuCoreLabel(activeRun.cpuPercent, observation?.units.cpuBasis)} · 10s reading peak`} points={selectedTrend.map(point => ({ id: JSON.stringify(point), at: point.at, value: point.cpu }))} sourceKey={runSourceKey} color="var(--green)" />
-              <Metric label="Selected resident memory" value={memory(activeRun.rssKib)} hint="Latest · root + descendants" points={selectedTrend.map(point => ({ id: JSON.stringify(point), at: point.at, value: point.rss }))} sourceKey={runSourceKey} unit="KiB" color="var(--blue)" /></div></> : null}</>}
+              <PerformanceLoad key={runSourceKey} samples={selectedTrend}
+                cpu={{ label: 'Selected CPU', value: cpu(activeRun.cpuPercent), live: current && activeRun.cpuPercent != null,
+                  hint: `${cpuCoreLabel(activeRun.cpuPercent, observation?.units.cpuBasis)} · 10s reading peak` }}
+                memory={{ label: 'Selected resident memory', value: memory(activeRun.rssKib), live: current && activeRun.rssKib != null,
+                  hint: 'Latest · root + descendants' }} /></> : null}</>}
         {scope === 'app' ? <PerformanceSourceNote source={source} /> : null}
         {scope === 'app' && app && app.cpuPercent === null ? <p className="performance-state">CPU unavailable · waiting for a valid interval</p> : null}
         {scope === 'app' ? <PerformanceAttribution observation={observation} paused={!observing} /> : <>

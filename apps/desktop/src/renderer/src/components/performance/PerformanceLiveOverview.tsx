@@ -3,10 +3,10 @@ import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
 import type { AppUsage } from '@agentmux/core/control'
 import { cpuCoreLabel, processRoles } from './PerformanceAttribution'
 import { PerformanceHostResources } from './PerformanceHostResources'
-import { PerformanceMetric } from './PerformanceMetric'
+import { PerformanceLoad, RunCoverage } from './PerformanceMetric'
 import { PerformanceSourceNote } from './PerformanceSourceNote'
 import { performanceCPU as cpu, performanceMemory as memory, performanceReadingTime as readingTime } from './performance-format'
-import { usePerformanceAppTrend } from './use-performance-app-trend'
+import type { AppTrend } from './use-performance-app-trend'
 
 // CPU peaks need not occur at the same instant. Compare groups, never stack them.
 function leadingGroups(app: AppUsage | null | undefined) {
@@ -20,13 +20,11 @@ function leadingGroups(app: AppUsage | null | undefined) {
   return { processor, resident }
 }
 
-export function PerformanceLiveOverview({ snapshot, paused, waiting, onInspectResources, onDiagnose, onArtifacts }: {
-  snapshot: ToolkitMetricsSnapshot | null; paused: boolean; waiting: boolean
+export function PerformanceLiveOverview({ snapshot, trend, paused, waiting, onInspectResources, onDiagnose, onArtifacts }: {
+  snapshot: ToolkitMetricsSnapshot | null; trend: AppTrend; paused: boolean; waiting: boolean
   onInspectResources(scope: 'app' | 'runs'): void; onDiagnose(): void; onArtifacts(): void
 }) {
   const observation = snapshot?.observation, source = observation?.app, app = source?.data, totals = observation?.runTotals
-  const observationKey = JSON.stringify([snapshot?.executionId, snapshot?.run?.hostId, snapshot?.run?.runId, observation?.scope.hostId])
-  const trend = usePerformanceAppTrend(snapshot, paused, observationKey)
   const observing = !paused && !waiting && snapshot?.state === 'observing'
   const live = observing && source?.state === 'available'
   const { processor, resident } = leadingGroups(live ? app : null)
@@ -37,21 +35,18 @@ export function PerformanceLiveOverview({ snapshot, paused, waiting, onInspectRe
         <div><strong>AgentMux</strong><span className="performance-reading-time">{!observing && app ? 'Previous · ' : ''}{readingTime(source?.lastSuccessAt, snapshot?.observedAt)}</span></div>
         <button type="button" className="performance-inline-action" onClick={() => onInspectResources('app')}>Processes <span aria-hidden="true">→</span></button>
       </div>
-      <div className="performance-live-metrics">
-        <PerformanceMetric compact live={live && app?.cpuPercent != null} emptyLabel={live && app?.cpuPercent != null ? 'Collecting history' : 'History unavailable'}
-          leader={processor ? { name: processRoles[processor.role], value: cpu(processor.cpuPercent) } : undefined}
-          label="App CPU" value={cpu(app?.cpuPercent)} hint={processor && app?.cpuPercent == null ? 'Measured groups · 10s peak' : `${cpuCoreLabel(app?.cpuPercent, observation?.units.cpuBasis)} · 10s peak`}
-          points={trend.map(point => ({ id: JSON.stringify(point), at: point.observedAt, value: point.appCpuPercent }))} sourceKey={observationKey} color="var(--green)" />
-        <PerformanceMetric compact live={live && app?.rssKib != null} emptyLabel={live && app?.rssKib != null ? 'Collecting history' : 'History unavailable'}
-          leader={resident ? { name: processRoles[resident.role], value: memory(resident.rssKib) } : undefined}
-          label="Resident memory" value={memory(app?.rssKib)} hint={`Latest RSS · ${app?.processCount ?? '—'} ${app?.processCount === 1 ? 'process' : 'processes'}`}
-          points={trend.map(point => ({ id: JSON.stringify(point), at: point.observedAt, value: point.appRssKib }))} sourceKey={observationKey} unit="KiB" color="var(--blue)" />
-      </div>
+      <PerformanceLoad compact key={trend.observationKey} samples={trend.samples}
+        cpu={{ label: 'App CPU', value: cpu(app?.cpuPercent), live: live && app?.cpuPercent != null,
+          hint: processor && app?.cpuPercent == null ? 'Measured groups · 10s peak' : `${cpuCoreLabel(app?.cpuPercent, observation?.units.cpuBasis)} · 10s peak`,
+          leader: processor ? { name: processRoles[processor.role], value: cpu(processor.cpuPercent) } : undefined }}
+        memory={{ label: 'Resident memory', value: memory(app?.rssKib), live: live && app?.rssKib != null,
+          hint: `Latest RSS · ${app?.processCount ?? '—'} ${app?.processCount === 1 ? 'process' : 'processes'}`,
+          leader: resident ? { name: processRoles[resident.role], value: memory(resident.rssKib) } : undefined }} />
       <PerformanceSourceNote source={source} />
       <button type="button" className="performance-run-summary performance-overview-runs" onClick={() => onInspectResources('runs')}>
         <span className="performance-run-summary__label">
           <strong>Agent Runs</strong>
-          <small data-partial={coverage && coverage.missingRoots > 0}>{coverage ? coverage.trackedRuns ? `${coverage.observedRoots} / ${coverage.trackedRuns} roots observed` : 'No tracked Runs' : 'Coverage unavailable'}</small>
+          <RunCoverage totals={totals} current={observing && observation?.process.state === 'available'} />
         </span>
         <span className="performance-run-summary__value"><strong>{cpu(totals?.cpuPercent)}</strong><small>CPU · 10s peak</small></span>
         <span className="performance-run-summary__value"><strong>{memory(totals?.rssKib)}</strong><small>RSS incl. children</small></span>

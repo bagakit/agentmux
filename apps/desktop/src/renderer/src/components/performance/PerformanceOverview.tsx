@@ -7,6 +7,7 @@ import { ToolkitActions } from '../toolkit/ToolkitActions'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
 import { PerformanceResourceDetails, type ResourceScope } from './PerformanceResourceDetails'
 import { PerformanceReclaim } from './PerformanceReclaim'
+import { usePerformanceAppTrend } from './use-performance-app-trend'
 import { PerformanceLiveOverview } from './PerformanceLiveOverview'
 import { performanceReadingTime as readingTime } from './performance-format'
 import { ToolkitPopoverSurface } from './PerformancePopover'
@@ -71,6 +72,7 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
     inspect('resources')
   }
   const observation = snapshot?.observation, source = observation?.app
+  const trend = usePerformanceAppTrend(snapshot, paused)
   const waiting = pending || Boolean(error)
   const status = paused ? 'paused' : error ? 'failed' : pending ? 'starting' : snapshot?.state ?? 'unknown'
   const state = paused ? 'Paused here' : error ? 'Observation unavailable' : pending ? 'Starting…' : snapshot?.state === 'observing' ? 'Observing' : snapshot?.state === 'starting' ? 'Starting…' : snapshot?.state === 'stopping' ? 'Stopping…' : snapshot?.state === 'paused' ? 'Observation stopped' : snapshot?.state === 'failed' ? 'Observation failed' : snapshot?.state === 'unknown' ? 'Unconfirmed' : 'No observation'
@@ -98,7 +100,7 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
         <button type="button" className="performance-inline-action" disabled={recovering} onClick={startNewObservation}>{recovering ? 'Starting new observation…' : 'Start new observation'}</button>
       </div> : null}
       <section role="tabpanel" id={navigationId + '-panel-overview'} aria-labelledby={navigationId + '-overview'} hidden={section !== 'overview'} data-performance-section="overview">
-        <PerformanceLiveOverview snapshot={snapshot} paused={paused} waiting={waiting} onInspectResources={inspectResources}
+        <PerformanceLiveOverview snapshot={snapshot} trend={trend} paused={paused} waiting={waiting} onInspectResources={inspectResources}
           onDiagnose={() => inspect('diagnostics')} onArtifacts={() => inspect('artifacts')} />
         {statusMetrics?.length ? <details className="performance-disclosure performance-status-details">
           <summary>Status bar metrics <ThemeNavigationDownIcon size={12} /></summary>
@@ -106,18 +108,16 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
         </details> : null}
       </section>
       <section role="tabpanel" id={navigationId + '-panel-resources'} aria-labelledby={navigationId + '-resources'} hidden={section !== 'resources'} data-performance-section="resources">
-        <PerformanceResourceDetails snapshot={snapshot} paused={paused} waiting={waiting} scope={scope} setScope={setScope} active={section === 'resources'} onNavigate={close} />
+        <PerformanceResourceDetails snapshot={snapshot} trend={trend} paused={paused} waiting={waiting} scope={scope} setScope={setScope} active={section === 'resources'} onNavigate={close} />
       </section>
       <section role="tabpanel" id={navigationId + '-panel-reclaim'} aria-labelledby={navigationId + '-reclaim'} hidden={section !== 'reclaim'} data-performance-section="reclaim">
         <PerformanceReclaim snapshot={snapshot} active={section === 'reclaim'} onInspectResources={() => inspectResources('runs')} />
       </section>
       <section role="tabpanel" id={navigationId + '-panel-diagnostics'} aria-labelledby={navigationId + '-diagnostics'} hidden={section !== 'diagnostics'} data-performance-section="diagnostics">
-        <div className="performance-page-heading"><h3>Diagnose this window</h3><p>Explicit, short investigations of the original Renderer. Opening this view does not start a capture.</p></div>
         <PerformanceCapture observation={observation} externalBusy={scene?.busy || heap?.busy} onBusyChange={onSingleCaptureBusyChange} />
         {heap ? <PerformanceHeapSnapshot state={heap} observation={observation} externalBusy={singleCaptureBusy || scene?.busy === true} /> : null}
       </section>
       <section role="tabpanel" id={navigationId + '-panel-artifacts'} aria-labelledby={navigationId + '-artifacts'} hidden={section !== 'artifacts'} data-performance-section="artifacts">
-        <div className="performance-page-heading"><h3>Scenes &amp; saved originals</h3><p>Keep the original source and capture receipts. Historical files remain separate from the current window.</p></div>
         {scene ? <PerformanceScene state={scene} observation={observation} externalBusy={singleCaptureBusy || heap?.busy === true} /> : null}
         <PerformanceProfileImport />
       </section>

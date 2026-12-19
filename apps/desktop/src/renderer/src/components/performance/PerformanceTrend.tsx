@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
+import { performanceCPU, performanceMemory } from './performance-format'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 
 const Previous = semanticIconComponent('navigation.back')
@@ -6,6 +7,12 @@ const Next = semanticIconComponent('navigation.forward')
 
 type Point = { id: string; at: number; value: number | null; bar?: number; reports?: number; detail?: ReactNode }
 export type TrendSelection = Pick<Point, 'id' | 'at'>
+export function useTrendCursor() {
+  const [selected, onSelect] = useState<TrendSelection | null>(null)
+  const [hover, onHover] = useState<TrendSelection | null>(null)
+  return { selected, onSelect, hover, onHover }
+}
+
 type Bins = {
   ticks: string[]; reference: number; peakIndex: number; durationMs: number; barColor?: string
   selected: TrendSelection | null; onSelect(point: TrendSelection | null): void
@@ -16,17 +23,16 @@ const available = (value: number | null): value is number => value !== null && N
 const sampleTime = (at: number) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 })
 
 /** A local reader of the original owner's bounded samples; it never collects history. */
-export function PerformanceTrend({ points, color, label, unit, bins, compact = false, live = false, emptyLabel = 'Collecting history' }: {
+export function PerformanceTrend({ points, color, label, unit, bins, linked, compact = false, live = false, emptyLabel = 'Collecting history' }: {
   points: Point[]; color: string; label: string; unit: '%' | 'KiB' | 'tok/s'; compact?: boolean; live?: boolean; emptyLabel?: string | undefined
-  bins?: Bins
+  bins?: Bins; linked?: ReturnType<typeof useTrendCursor>
 }) {
   const detailId = useId()
   const gradientId = useId().replace(/:/g, '')
   const chart = useRef<SVGSVGElement>(null)
-  const [local, setLocal] = useState<TrendSelection | null>(null)
-  const selected = bins ? bins.selected : local
-  const setSelected = bins?.onSelect ?? setLocal
-  const [hover, setHover] = useState<TrendSelection | null>(null)
+  const local = useTrendCursor()
+  const { selected, onSelect: setSelected } = bins ?? linked ?? local
+  const { hover, onHover: setHover } = linked ?? local
   const reading = selected ?? hover
   const at = reading?.at ?? null
   const index = reading === null ? -1 : points.findIndex(point => point.id === reading.id)
@@ -36,14 +42,22 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
   let latestIndex = -1
   for (let index = points.length - 1; index >= 0; index--) if (available(points[index]!.value)) { latestIndex = index; break }
   // Paired bars share the cursor and the bin centres, but have their own scale.
-  const width = bins ? 216 : unit === 'tok/s' ? 320 : 180
+  const width = bins ? 216 : linked ? 240 : 320
   const barColor = bins?.barColor
   const barBase = 69, barSize = 16
   const baseline = barColor ? barBase : 43
   const reportMax = bins ? Math.max(0, ...points.map(point => point.reports ?? 0)) : 0
   const height = bins ? baseline + 10 : 48
-  const peak = bins && points[bins.peakIndex]
-  const ceiling = Math.max(unit === 'tok/s' ? 0 : 1, ...valid.map(point => point.value!))
+  // A load history is ordered by observation, not divided into equal time bins.
+  let peakIndex = bins?.peakIndex ?? -1
+  if (linked && valid.length > 1) {
+    for (let i = 0; i < points.length; i++) {
+      const reading = points[i]!.value
+      if (available(reading) && reading > 0 && reading >= (points[peakIndex]?.value ?? 0)) peakIndex = i
+    }
+  }
+  const peak = points[peakIndex]
+  const ceiling = Math.max(0, ...valid.map(point => point.value!))
   const levels = ceiling ? [ceiling, ceiling / 2, 0] : [0]
   const max = (ceiling || 1) * 1.12
   const step = width / Math.max(1, points.length)
@@ -96,7 +110,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
     <svg ref={chart} className="performance-trend" viewBox={`0 0 ${width} ${height}`} role="group" aria-roledescription="sample chart" tabIndex={points.length ? 0 : undefined}
       aria-label={`${label} history`} aria-describedby={detailId}
       onPointerMove={event => {
-        if (bins && event.currentTarget.hasPointerCapture(event.pointerId)) pin(nearest(event))
+        if ((bins || linked) && event.currentTarget.hasPointerCapture(event.pointerId)) pin(nearest(event))
         else if (selected === null && event.pointerType !== 'touch') {
           const next = points[nearest(event)]
           if (next?.id !== hover?.id) setHover(next ?? null)
@@ -105,7 +119,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
       onPointerLeave={() => setHover(null)}
       onPointerDown={event => {
         if (event.button !== 0 || event.isPrimary === false) return
-        if (bins) event.currentTarget.setPointerCapture(event.pointerId)
+        if (bins || linked) event.currentTarget.setPointerCapture(event.pointerId)
         inspect(nearest(event))
       }}
       onFocus={() => { if (selected === null) setHover(points.at(-1) ?? null) }} onBlur={() => setHover(null)}
@@ -119,7 +133,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
       }}>
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="currentColor" stopOpacity={bins ? .45 : .24} />
+          <stop offset="0" stopColor="currentColor" stopOpacity={bins || linked ? .45 : .24} />
           <stop offset="1" stopColor="currentColor" stopOpacity="0" />
         </linearGradient>
         {barColor && <linearGradient id={gradientId + '-bars'} x1="0" y1="0" x2="0" y2="1">
@@ -129,6 +143,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
       </defs>
       <path className="performance-trend__grid" d={bins ? levels.map(n => `M0 ${y(n)}H${width}`).join(' ') :
         `M0 8H${width} M0 25H${width} M0 43H${width}`} />
+      {linked && <path className="performance-trend__divisions" d="M60 1V43 M120 1V43 M180 1V43" />}
       {bins && <>
         {bins.ticks.slice(1, -1).map((tick, i) => <path key={tick} className="performance-trend__minutes"
           d={`M${width * (i + 1) / (bins.ticks.length - 1)} 2V${baseline}`} />)}
@@ -155,8 +170,8 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
         <circle className="performance-trend__latest-halo" cx={x(latestIndex)} cy={y(points[latestIndex]!.value!)} r="5" />
         <circle cx={x(latestIndex)} cy={y(points[latestIndex]!.value!)} r="2" />
       </g> : null}
-      {bins && peak && available(peak.value) && <g className="performance-trend__peak" aria-hidden="true"
-        transform={`translate(${x(bins.peakIndex)} ${y(peak.value)})`}>
+      {peak && available(peak.value) && <g className="performance-trend__peak" aria-hidden="true"
+        transform={`translate(${x(peakIndex)} ${y(peak.value)})`}>
         <circle r="5" opacity=".14" />
         <path d="M0 -2.7 L2.7 0 0 2.7 -2.7 0 Z" />
       </g>}
@@ -172,11 +187,20 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
     </div>}
     {bins && <div className="performance-trend-ticks" aria-hidden="true">{bins.ticks.map(tick => <span key={tick}>{tick}</span>)}</div>}
     <div className="performance-trend-detail" id={detailId} data-sample-state={expired ? 'expired' : selected !== null ? 'selected' : point ? 'preview' : 'idle'} aria-live={selected !== null ? 'polite' : 'off'}>
-      <span>{detail?.detail ?? value}</span>
-      <small>{period ?? (at === null ? 'Hover or use ← → to inspect' :
-        `${selected === null ? 'Preview' : expired ? 'Left retained history' : 'Selected'} · ${sampleTime(at)}`)}
-        {detail?.reports !== undefined && <> · {detail.reports ? detail.reports.toLocaleString() + (detail.reports === 1 ? ' report' : ' reports') : 'No reports'}</>}</small>
-      {selected === null && bins && peak && <button type="button" className="performance-trend-inspect" onClick={() => inspect(bins.peakIndex)}>Inspect peak</button>}
+      {linked && !reading
+        ? <span>{valid.length} {valid.length === 1 ? 'reading' : 'readings'}</span>
+        : <>
+          <span>{detail?.detail ?? value}</span>
+          <small>{period ?? (at === null ? 'Hover or use ← → to inspect' :
+            linked && !selected ? sampleTime(at) :
+            `${selected === null ? 'Preview' : expired ? 'Left retained history' : 'Selected'} · ${sampleTime(at)}`)}
+            {detail?.reports !== undefined && <> · {detail.reports ? detail.reports.toLocaleString() + (detail.reports === 1 ? ' report' : ' reports') : 'No reports'}</>}</small>
+        </>}
+      {linked && !selected && peak && <button type="button" className="performance-sample-peak"
+        aria-label={`Inspect ${label} peak`} onClick={() => inspect(peakIndex)}>
+        High {unit === '%' ? performanceCPU(peak.value) : performanceMemory(peak.value)}
+      </button>}
+      {selected === null && bins && peak && <button type="button" className="performance-trend-inspect" onClick={() => inspect(peakIndex)}>Inspect peak</button>}
       {bins && selected && point && <div className="performance-trend-steps">
         <button type="button" aria-label="Previous sample" disabled={index === 0} onClick={() => inspect(index - 1)}><Previous size={14} /></button>
         <button type="button" aria-label="Next sample" disabled={index === points.length - 1} onClick={() => inspect(index + 1)}><Next size={14} /></button>

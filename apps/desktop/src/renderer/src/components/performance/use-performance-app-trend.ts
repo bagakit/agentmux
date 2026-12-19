@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
 
-export function usePerformanceAppTrend(snapshot: ToolkitMetricsSnapshot | null, paused: boolean, observationKey: string) {
+export type AppTrend = ReturnType<typeof usePerformanceAppTrend>
+
+export function usePerformanceAppTrend(snapshot: ToolkitMetricsSnapshot | null, paused: boolean) {
+  const observationKey = JSON.stringify([snapshot?.executionId, snapshot?.run?.hostId, snapshot?.run?.runId, snapshot?.observation?.scope.hostId])
   const [trend, setTrend] = useState<{ key: string; lastSourceAt: number | null; resumePending: boolean; points: ToolkitMetricsSnapshot['trend'] }>({ key: '', lastSourceAt: null, resumePending: false, points: [] })
   useEffect(() => {
     if (!snapshot) return
@@ -16,16 +19,17 @@ export function usePerformanceAppTrend(snapshot: ToolkitMetricsSnapshot | null, 
         }
         return { key: observationKey, lastSourceAt, resumePending: paused, points: incoming }
       }
-      if (paused) {
-        if (previous.resumePending) return previous
-        return { ...previous, resumePending: true, points: previous.points.length ? [...previous.points,
-          { observedAt: snapshot.observedAt ?? previous.lastSourceAt ?? 0, appCpuPercent: null, appRssKib: null }].slice(-60) : previous.points }
-      }
+      if (paused) return previous.resumePending ? previous : { ...previous, resumePending: true }
       const fresh = incoming.filter(point => numeric(point) && (previous.lastSourceAt === null || point.observedAt > previous.lastSourceAt))
       if (previous.resumePending) {
         const latest = fresh.at(-1)
-        return latest ? { key: observationKey, lastSourceAt: latest.observedAt, resumePending: false,
-          points: [...previous.points, latest].slice(-60) } : previous
+        if (!latest) return previous
+        // A reader may mount already paused. Insert the break only once fresh data arrives.
+        const last = previous.points.at(-1)
+        const points = previous.points.slice()
+        if (last && numeric(last)) points.push({ observedAt: last.observedAt, appCpuPercent: null, appRssKib: null })
+        points.push(latest)
+        return { key: observationKey, lastSourceAt: latest.observedAt, resumePending: false, points: points.slice(-60) }
       }
       let anchor = -1
       for (let index = incoming.length - 1; index >= 0; index--) {
@@ -44,5 +48,9 @@ export function usePerformanceAppTrend(snapshot: ToolkitMetricsSnapshot | null, 
       return points.length === previous.points.length ? previous : { key: observationKey, lastSourceAt, resumePending: false, points: points.slice(-60) }
     })
   }, [observationKey, snapshot?.trend, paused])
-  return trend.key === observationKey ? trend.points : []
+  return useMemo(() => ({
+    observationKey,
+    samples: trend.key === observationKey
+      ? trend.points.map(point => ({ at: point.observedAt, cpu: point.appCpuPercent, rss: point.appRssKib })) : []
+  }), [observationKey, trend.key, trend.points])
 }
