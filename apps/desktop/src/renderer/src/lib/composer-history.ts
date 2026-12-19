@@ -5,10 +5,12 @@ export type HistoryState = {
   stash: string | null // the live draft, saved when the user first arrows up off it
 }
 
+export type ComposerHistoryBoundary = { captured?: string; native?: string }
+
 export type ComposerHistoryNavigation = Omit<HistoryState, 'entries'> & {
   sessionId: string
   entries?: readonly string[]
-  olderBefore?: string | null
+  olderBefore?: ComposerHistoryBoundary
 }
 
 // A Mote can keep its authored draft across a Main change. Its history page belongs to one Session.

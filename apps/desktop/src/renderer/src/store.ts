@@ -2532,7 +2532,7 @@ export type AppState = GitReadingActions & {
   clearBrowserAnnotations(browserId: string): void
   recordAgentComposerHistory(sessionId: string, text: string, draftOwner?: string): void
   updateBrowsingDraft(sessionId: string, previous: string, next: string, moteDraftKey?: string): boolean
-  recallAgentComposerHistory(sessionId: string, direction: 'older' | 'newer', draft: string, entries?: readonly string[], moteDraftKey?: string, olderBefore?: string | null): string | null
+  recallAgentComposerHistory(sessionId: string, direction: 'older' | 'newer', draft: string, entries?: readonly string[], moteDraftKey?: string, olderBefore?: ComposerHistoryNavigation['olderBefore']): string | null
   setAgentComposerDraft(sessionId: string | null, text: string, moteDraftKey?: string): void
   /**
    * 写启动对话框的一格名字。`field` 只有 'agentName' | 'tabName' 两种，两格共用一条 action：

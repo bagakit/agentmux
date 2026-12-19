@@ -13,10 +13,43 @@ import { copyTextToClipboard } from './clipboard-copy'
 import { useWorkfaceField } from './use-observed-app-store'
 import { useSessionUserMessages } from './session-user-messages'
 import { userInputHistoryMessages } from './user-input-history'
-import { projectSessionInputs } from '@agentmux/core/conversation'
+import { projectSessionInputs, type SessionInputGroup } from '@agentmux/core/conversation'
+import type { ComposerHistoryBoundary } from './composer-history'
 
 const EMPTY: readonly string[] = Object.freeze([])
 const EMPTY_MESSAGES: readonly AgentSessionUserMessage[] = Object.freeze([])
+type RecallPages = ReturnType<typeof useAgentInputHistory>['pages']
+type RecallApply = (entries: readonly string[], olderBefore?: ComposerHistoryBoundary) => void
+
+// Groups are oldest first. Freeze only the overlap covered by every paged
+// source. An earlier page in one source can still precede the other's tail.
+// Remember each original record at the cut, even when Core grouped aliases.
+function recallWindow(records: readonly SessionInputGroup[], pages: RecallPages, before?: ComposerHistoryBoundary | null) {
+  const end = { captured: records.length, native: records.length }
+  for (const { source } of pages) {
+    const id = before?.[source]
+    if (id !== undefined) end[source] = records.findIndex(group => group.messages.some(message => message.source.kind === source && message.id === id))
+  }
+  const remaining = before ? records.filter((group, index) => group.messages.every(message => index < end[message.source.kind])) : records
+  const exhausted: RecallPages[number][] = []
+  let start = 0
+  for (const page of pages) {
+    if (!page.cursor && !page.retry?.restart) continue
+    const oldest = remaining.findIndex(group => group.messages.some(message => message.source.kind === page.source))
+    if (oldest < 0) exhausted.push(page)
+    else start = Math.max(start, oldest)
+  }
+  const boundary = { ...before }
+  const entries = remaining.slice(start).map(group => {
+    const message = group.primary!
+    return restoreComposerInput(message.content, message.inputImages)
+  })
+  for (let index = remaining.length - 1; index >= start; index--) {
+    for (const message of remaining[index]!.messages) boundary[message.source.kind] = message.id
+  }
+  return { entries, boundary, exhausted }
+}
+
 /** A fixed original reader supplies data only; it is never a Session or input grant. */
 export type ComposerInputReading = {
   skills(): Promise<import('@agentmux/core').AgentSkill[]>
@@ -57,8 +90,8 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     })
   }, [reference?.hostId, sid, originalReading])
   const [recall, setRecall] = useState<{
-    scope: string; editor: ComposerInsertionHandle | null; before: string | null; cursors: Set<string>
-    apply(entries: readonly string[], olderBefore?: string): void
+    scope: string; editor: ComposerInsertionHandle | null; before: ComposerHistoryBoundary | null
+    cursors: Set<string>; apply: RecallApply
     release(): void
   }>()
   const recalling = recall?.scope === scope && !readOnly
@@ -112,14 +145,10 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   const local = useWorkfaceField('agentComposerHistory', history => Object.hasOwn(history, sessionId)
     ? history[sessionId] ?? EMPTY : EMPTY, visible)
   const records = useMemo(() => groups.filter(group => group.primary?.contentParts.every(part => part.kind === 'text')).reverse(), [groups])
-  const entries = useMemo(() => [...records.map(record => {
-    const message = record.primary!
-    return restoreComposerInput(message.content, message.inputImages)
-  }), ...local], [local, records])
-  const olderBefore = !reference || mailboxOpen && recallHistory.complete ? undefined : records[0]?.id ?? null
+  const batch = useMemo(() => recallWindow(records, recallHistory.pages, recall?.before), [records, recallHistory.pages, recall?.before])
+  const entries = useMemo(() => recalling ? EMPTY : [...batch.entries, ...local], [recalling, batch.entries, local])
+  const olderBefore = !reference || mailboxOpen && recallHistory.complete ? undefined : batch.boundary
   const localEntries = useMemo(() => local.map((text, index) => ({ id: `local:${scope}:${index}`, text })).reverse(), [local, scope])
-  // Skip the opening render: a retained empty page is not the result of this read.
-  const wasEnabled = useRef(false)
   const watching = useRef<(() => void) | null>(null)
   const cancelRecall = useCallback(() => {
     if (!watching.current) return
@@ -134,33 +163,26 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   }, [cancelRecall])
   useEffect(() => () => watching.current?.(), [])
   useEffect(() => {
-    const reading = enabled && (recalling || !history.query)
-    const opening = reading && !wasEnabled.current
-    wasEnabled.current = reading
     if (!recall || watching.current !== recall.release) return
     const current = visible && recalling && recall.editor === insertion.current
     if (!current) return cancelRecall()
-    const continuing = recallHistory.pages.some(page => page.cursor)
-    if (opening && !continuing || recallHistory.loading || native.loading) return
-    const end = recall.before === null ? records.length : records.findIndex(record => record.id === recall.before)
-    if (end <= 0 && continuing) {
-      let requested = false
-      for (const page of recallHistory.pages) {
-        if (!page.cursor) continue
-        const cursor = JSON.stringify([page.source, page.cursor])
-        if (recall.cursors.has(cursor)) continue
-        recall.cursors.add(cursor)
-        recallHistory.loadMore(page.source)
-        requested = true
-      }
-      if (requested) return
+    if (recallHistory.loading || native.loading) return
+    let requested = false
+    for (const { source, cursor } of batch.exhausted) {
+      // One attempt per position per keypress, including a null cursor for
+      // an expired read. A genuinely advancing empty page still has work.
+      const position = JSON.stringify([source, cursor])
+      if (recall.cursors.has(position)) continue
+      recall.cursors.add(position)
+      recallHistory.loadMore(source)
+      requested = true
     }
+    if (requested) return
     cancelRecall()
-    if (end > 0 || end === 0 && recallHistory.complete)
-      recall.apply(entries.slice(0, end), recallHistory.complete ? undefined : records[0]?.id)
-  }, [enabled, history.query, recall, visible, recalling, insertion, recallHistory, native.loading, entries, records, cancelRecall])
-  function requestRecall(before: string | null, observeDraft: (cancel: () => void) => () => void,
-    apply: (entries: readonly string[], olderBefore?: string) => void) {
+    if (batch.entries.length || recallHistory.complete)
+      recall.apply(batch.entries, recallHistory.complete ? undefined : batch.boundary)
+  }, [recall, visible, recalling, insertion, recallHistory, native.loading, batch, cancelRecall])
+  function requestRecall(before: ComposerHistoryBoundary | null, observeDraft: (cancel: () => void) => () => void, apply: RecallApply) {
     if (watching.current) return
     const release = observeDraft(cancelRecall)
     watching.current = release
