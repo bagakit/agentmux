@@ -687,6 +687,75 @@ function endedMainRuntime(f: Awaited<ReturnType<typeof fixture>>, options: {prep
 }
 
 const recoveryThread = { operationId: 'main-question-recovery', prompt: 'Continue exactly once' }
+
+async function confirmResumedMain(sample: Pick<Awaited<ReturnType<typeof createMoteInputFixture>>, 'store'>, runtime: ReturnType<typeof endedMainRuntime>) {
+  const kernel = runtime.core.kernel
+  const status = kernel.status.bind(kernel)
+  kernel.status = vi.fn(async (id: string) => {
+    const run = await status(id)
+    return id === runtime.recovered.runId ? { ...run, pid: 1234 } : run
+  })
+  const session = (await sample.store.readMetadata('primary'))!
+  expect(session.run).toEqual(runtime.recovered)
+  await sample.store.compareAndSwapMetadata(session, { ...session,
+    nativeBinding: { source: 'native-hook', run: session.run, observedAt: session.updatedAt } })
+}
+
+it('binds the first Thread to a coherent live status when manual resume wins before route claim', async () => {
+  const sample = await fixture(), runtime = endedMainRuntime(sample)
+  const originalStatus = sample.client.statusAgent.bind(sample.client)
+  const manual = { agentSessionId: 'primary', expectedRun: { runId: 'run-primary' }, trigger: 'manual' as const, operationId: 'manual-early' }
+  vi.spyOn(sample.client, 'statusAgent').mockImplementationOnce(async sessionId => {
+    expect((await sample.client.ensureAgentContinuity(manual)).kind).toBe('resumed')
+    await confirmResumedMain({ store: runtime.core.store }, runtime)
+    return originalStatus(sessionId)
+  })
+  const result = await sample.rpc.call('space.mote.dialogue.input.submit', { target: sample.target, thread: recoveryThread })
+  expect(result.route?.key.expectedRun).toEqual(runtime.recovered)
+  expect(result.route?.recoveryOperationId).toBeUndefined()
+  expect(result.input?.key).toEqual(result.route!.key)
+  await vi.waitFor(() => expect(sample.writes.map(write => write.key)).toEqual([result.route!.key]), { timeout: 5000 })
+  expect(runtime.started).toHaveLength(1)
+})
+
+it.each(['current', 'stale-read', 'before-admission'] as const)('first delivers the original Thread question when manual resume wins at %s', async scenario => {
+  const sample = await fixture()
+  const runtime = endedMainRuntime(sample)
+  const { core, started, recovered } = runtime
+  const original = await core.store.readMetadata('primary')
+  const ensure = sample.client.ensureAgentContinuity.bind(sample.client)
+  const manual = { agentSessionId: 'primary', expectedRun: original.run, trigger: 'manual' as const, operationId: 'manual-main-recovery' }
+  const request = { target: sample.target, thread: recoveryThread }
+  const inspect = { target: sample.target, operationId: recoveryThread.operationId, thread: true as const }
+  vi.spyOn(sample.client, 'ensureAgentContinuity').mockImplementationOnce(async (input, context) => {
+    const prior = await core.store.readMetadataForContinuity('primary', input.operationId)
+    expect((await ensure(manual)).kind).toBe('resumed')
+    if (scenario !== 'current') vi.spyOn(core.store, 'readMetadataForContinuity').mockResolvedValueOnce(prior)
+    if (scenario === 'before-admission') vi.spyOn(core.registry, 'refresh').mockResolvedValueOnce(original)
+    return ensure(input, context)
+  })
+  const result = await sample.rpc.call('space.mote.dialogue.input.submit', request)
+  expect(result.recovery).toMatchObject({ kind: 'conflict', reason: 'session-run-changed', launchInput: { state: 'not-applied' } })
+  expect(result.route?.key).toEqual({ kind: 'prompt', agentSessionId: 'primary', expectedRun: original.run, submissionId: recoveryThread.operationId })
+  expect(result.input?.key).toEqual(result.route!.key)
+  expect(result.input?.persistence).toBe('confirmed')
+  const current = await sample.client.readAgentSession('primary')
+  expect(current?.run).toEqual(recovered)
+  expect(current?.continuity?.operationId).toBe(manual.operationId)
+  expect(sample.writes).toHaveLength(0)
+  await confirmResumedMain({ store: core.store }, runtime)
+  await sample.rpc.call('agent.input.rejoin', { ref: result.input!.ref, scope: 'wake-only' })
+  await Promise.all([sample.rpc.call('space.mote.dialogue.input.submit', request), sample.rpc.call('space.mote.dialogue.input.inspect', inspect)])
+  await vi.waitFor(async () => {
+    const final = await sample.rpc.call('space.mote.dialogue.input.inspect', inspect)
+    expect(final.input?.status).toBe('admitted')
+    expect(final.record?.run).toEqual(recovered)
+    expect(final.record?.admission?.intent?.message?.userContent).toBe(recoveryThread.prompt)
+  }, { timeout: 5000 })
+  expect(started).toHaveLength(1)
+  expect(sample.writes.map(write => write.key)).toEqual([{ ...result.route!.key, expectedRun: recovered }])
+  expect(core.kernel.stop).not.toHaveBeenCalled()
+})
 async function legacyThread(f: Awaited<ReturnType<typeof fixture>>, foreign = false) {
   const main = await f.main.readCurrentMoteMain(f.target)
   const { operationId, prompt } = recoveryThread
@@ -1090,4 +1159,311 @@ it('explicit main entry qualifies the resource Host and restores through the act
   expect(ensure).toHaveBeenCalledTimes(1);expect(hostedEnsure).toHaveBeenCalledTimes(1);expect(ensure.mock.calls[0]![0]).toMatchObject({agentSessionId:'primary',moteMainEntry:{reference,target:f.target}})
   expect(runtime.started).toHaveLength(1);expect(f.writes).toEqual([])
   expect(await rpc.call('space.mote.dialogue.recovery.inspect',request)).toEqual(result)
+})
+
+async function hostedMainInputFixture() {
+  const resource = await fixture()
+  const execution = await createMoteInputFixture()
+  closes.push(execution.close)
+  const cut = await execution.store.admitRecoveryInputCut({ operationId: 'execution-restore', sourceSHA256: 'a'.repeat(64) })
+  if (cut.state !== 'admitted') throw Error('Expected an isolated execution input epoch')
+  await execution.inner.registry.load('local')
+  const runtime = endedMainRuntime(await fixtureFrom(execution))
+  const local = await resource.main.readCurrentMoteMain(resource.target)
+  const reference = { ...local.current!, hostId: 'execution-host' }
+  await writeFile(resource.motePath, serializeMoteQuickMode('', { conversation: reference }))
+  const main = await resource.main.readCurrentMoteMain(resource.target)
+  const { DeviceAuthority } = await import('../src/device-authority.js')
+  const resourceDevices = await DeviceAuthority.open(join(resource.root, 'devices.json'))
+  closes.push(async () => { resourceDevices.close(); await resourceDevices.flush() })
+  const executionDevices = await DeviceAuthority.open(join(execution.root, 'devices.json'))
+  closes.push(async () => { executionDevices.close(); await executionDevices.flush() })
+  const publicKey = Buffer.alloc(32, 64).toString('base64')
+  const device = await executionDevices.authorizeKey(publicKey)
+  const principal = { kind: 'device' as const, id: `${executionDevices.hostId}:${device.deviceId}` }
+  const sourceDevice = executionDevices.operationSource(principal)!
+  const user = { kind: 'user' as const, id: `local-user:${process.getuid?.() ?? 'current'}` }
+  const executionDesktop = executionDevices.operationSource(user)!
+  expect(executionDesktop.hostId).not.toBe(resourceDevices.hostId)
+  const assertCurrent = () => executionDevices.assertCurrentKey(device, publicKey)
+  const socketPath = join(resource.root, 'main-input.sock')
+  const { AgentMuxHostedRuntimeService } = await import('../src/hosted-runtime-service.js')
+  const { connectHostedAgentMux } = await import('../src/hosted-client.js')
+  const { hostedTestOwner } = await import('./helpers/hosted-runtime-port.js')
+  const owner = { ...hostedTestOwner(execution.client), runtimeId: 'execution-runtime', ownerInstanceId: 'execution-instance' }
+  const service = new AgentMuxHostedRuntimeService(execution.client, execution.store.path, () => owner)
+  closes.push(() => service.dispose())
+  const hostCalls = vi.spyOn(service, 'call')
+  const target = new AgentMuxControlServer({
+    socketPath: join(execution.root, 'execution.sock'), coreClients: execution.coreClients, hostedRuntime: () => service,
+    forwardingPeer: { authoritySocketPath: socketPath,
+      bindAuthority: actor => actor.kind === 'device' ? executionDevices.bindForwardedDevice(actor) : undefined },
+    operationSource: context => executionDevices.operationSource(context.principal)
+  })
+  await target.start()
+  closes.push(() => target.stop())
+  const transport = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: target.path } })
+  closes.push(() => transport.dispose())
+  const hosted = await connectHostedAgentMux({ rpc: transport, expectedRuntimeId: owner.runtimeId, waitForReady: false,
+    forwardRpc: (method, params, context = {}) => {
+      if (context.principal?.kind === 'device' && !context.forwarding) throw new AgentMuxError('Missing device grant', 'CONTROL_UNAVAILABLE')
+      return transport.call(method, params, {
+        ...(context.runtimeFence ? { runtimeFence: context.runtimeFence } : {}),
+        ...(context.signal ? { signal: context.signal } : {}),
+        ...(context.principal?.kind === 'device' ? { forwarding: context.forwarding! } : {})
+      })
+    } })
+  closes.push(() => hosted.dispose())
+  const originalEnsure = execution.client.ensureAgentContinuity.bind(execution.client)
+  const ensure = vi.spyOn(execution.client, 'ensureAgentContinuity')
+  const localEnsure = vi.spyOn(resource.client, 'ensureAgentContinuity')
+  const server = new AgentMuxControlServer({
+    socketPath, spatialState: resource.spatial, moteDialogue: resource.dialogue, moteQuickPreferences: resource.quick,
+    coreClients: () => [...resource.coreClients(), { hostId: reference.hostId, client: hosted }],
+    operationSource: context => resourceDevices.operationSource(context.principal),
+    http: { host: '127.0.0.1', port: 0, authorize(request) {
+      if (request.headers.get('authorization') !== 'Bearer fixture-phone') return null
+      return { principal, assertCurrent }
+    } }
+  })
+  await server.start()
+  closes.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  closes.push(() => rpc.dispose())
+  const phone = await connectAgentMuxRpc({ endpoint: { transport: 'http', url: `http://127.0.0.1:${server.httpAddress!.port}/`, token: 'fixture-phone' } })
+  closes.push(() => phone.dispose())
+  const base = mainPrompt(main.roleRevision!, resource.target, 'hosted-question')
+  const input = { ...base.input, inputEpoch: cut.inputEpoch, admissionIntent: { kind: 'manual-actor' as const }, sourceChannel: 'message-tool' as const }
+  const exact = { ...base, input, recovery: { operationId: 'hosted-question-recovery' } }
+  const thread = { target: resource.target, thread: { operationId: input.operationId, prompt: input.prompt, sourceChannel: input.sourceChannel } }
+  const inspect = { target: resource.target, operationId: input.operationId }
+  return { resource, execution, runtime, local, reference, sourceDevice, executionDesktop, principal, hostCalls,
+    owner, hosted, originalEnsure, ensure, localEnsure, rpc, phone, exact, thread, inspect, revoke: () => executionDevices.revoke(device.deviceId) }
+}
+
+it('Hosted Main input rejects an extra recovery context and a wire-supplied device before Start', async () => {
+  const fixture = await hostedMainInputFixture()
+  const { input, recovery } = fixture.exact
+  const intent = { agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, operationId: recovery.operationId,
+    trigger: 'input' as const, inputEpoch: input.inputEpoch, input: { submissionId: input.operationId, prompt: input.prompt,
+      authorHuman: true as const, sourceChannel: input.sourceChannel } }
+  await expect(Reflect.apply(fixture.hosted.ensureAgentContinuity, fixture.hosted, [intent, {}]))
+    .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  expect(fixture.ensure).not.toHaveBeenCalled()
+  expect(fixture.runtime.started).toHaveLength(0)
+  await expect(fixture.hosted.ensureAgentContinuity({ ...intent, input: { ...intent.input, sourceDevice: fixture.sourceDevice } }))
+    .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  expect(fixture.ensure).not.toHaveBeenCalled()
+  expect(fixture.runtime.started).toHaveLength(0)
+  expect((await fixture.execution.client.readAgentSession(input.agentSessionId))?.continuityOperations?.[recovery.operationId]).toBeUndefined()
+})
+
+it.each(['exact', 'thread'] as const)('Hosted Main input recovers the %s question once on the execution Host and reads its original route after a role change', async mode => {
+  const fixture = await hostedMainInputFixture()
+  const { resource, execution, runtime, exact, thread, rpc, phone } = fixture
+  const request = mode === 'thread' ? thread : exact
+  const origin = mode === 'thread' ? phone : rpc
+  const sourceDevice = mode === 'thread' ? fixture.sourceDevice : fixture.executionDesktop
+  const inspect = { ...fixture.inspect, ...(mode === 'thread' ? { thread: true as const } : {}) }
+  const accepted = await origin.call('space.mote.dialogue.input.submit', request)
+  const { operationId, expectedRun, agentSessionId, inputEpoch, prompt, sourceChannel } = exact.input
+  if (mode === 'thread') expect(fixture.hostCalls).toHaveBeenCalledWith('runtime.invoke', expect.objectContaining({
+    invocation: { method: 'ensureAgentContinuity', args: [expect.objectContaining({ agentSessionId, expectedRun, inputEpoch })] }
+  }), expect.objectContaining({ principal: fixture.principal, sourceDevice, assertCurrent: expect.any(Function) }))
+  expect(accepted.route).toMatchObject({ operationId, reference: fixture.reference, runtimeId: fixture.owner.runtimeId, inputEpoch,
+    key: { agentSessionId, expectedRun, submissionId: operationId } })
+  if (mode === 'exact') expect(accepted.route!.recoveryOperationId).toBe(exact.recovery.operationId)
+  expect(accepted.recovery, accepted.recovery?.error).toMatchObject({ kind: 'resumed', trigger: 'input', operationId: accepted.route!.recoveryOperationId,
+    agentSessionId, previousRun: expectedRun, newRun: runtime.recovered, inputEpoch })
+  const launch = moteThreadLaunchReceipt(accepted, operationId, prompt)
+  expect(launch).toMatchObject({ state: 'launch-carried', inputEpoch,
+    key: { agentSessionId, expectedRun: runtime.recovered, submissionId: operationId },
+    input: { prompt, sourceChannel, sourceDevice, authorHuman: true }, message: { sourceDevice, sourceChannel, userContent: prompt } })
+  expect(await execution.client.inspectAgentPromptSubmission(launch!.key!)).toEqual(accepted.record)
+  expect(await resource.client.inspectAgentPromptSubmission(launch!.key!)).toBeNull()
+  await writeFile(resource.motePath, serializeMoteQuickMode('', { conversation: fixture.local.current! }))
+  expect((await resource.main.readCurrentMoteMain(resource.target)).current).toEqual(fixture.local.current)
+  expect(await rpc.call('space.mote.dialogue.input.inspect', inspect)).toEqual(accepted)
+  expect(await origin.call('space.mote.dialogue.input.submit', request)).toEqual(accepted)
+  const replacement = vi.spyOn(fixture.hosted, 'runtimeOwnerIdentity').mockReturnValue({ ...fixture.owner, runtimeId: 'another-runtime' })
+  await expect(rpc.call('space.mote.dialogue.input.inspect', inspect)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  replacement.mockRestore()
+  expect(await rpc.call('space.mote.dialogue.input.inspect', inspect)).toEqual(accepted)
+  expect(fixture.ensure).toHaveBeenCalledOnce()
+  expect(fixture.localEnsure).not.toHaveBeenCalled()
+  expect(runtime.started).toHaveLength(1)
+  expect(execution.writes).toEqual([])
+  expect(resource.writes).toEqual([])
+  expect((await resource.client.readAgentSession(agentSessionId))?.run).toEqual(expectedRun)
+})
+
+it.each(['conflict', 'lost reply', 'changed epoch', 'unknown claim'] as const)('Hosted Main input keeps the original phone, epoch and key when another recovery wins on the execution Host (%s)', async scenario => {
+  const fixture = await hostedMainInputFixture()
+  const { resource, execution, reference, runtime, phone, rpc, thread, inspect, exact, sourceDevice, originalEnsure } = fixture
+  const { agentSessionId, expectedRun, inputEpoch, operationId, prompt, sourceChannel } = exact.input
+  const key = { kind: 'prompt' as const, agentSessionId, expectedRun, submissionId: operationId }
+  const manual = { agentSessionId, expectedRun, trigger: 'manual' as const, operationId: 'other-hosted-resume' }
+  fixture.ensure.mockImplementationOnce(async (request, context) => {
+    expect((await originalEnsure(manual)).kind).toBe('resumed')
+    await confirmResumedMain(execution, runtime)
+    if (scenario === 'unknown claim') throw new AgentMuxError('Interrupted before input recovery admission', 'CONTROL_UNAVAILABLE')
+    const result = await originalEnsure(request, context)
+    if (scenario !== 'conflict') throw new AgentMuxError('Lost original recovery reply', 'CONTROL_UNAVAILABLE')
+    return result
+  })
+  const first = phone.call('space.mote.dialogue.input.submit', thread)
+  const observation = { ...inspect, thread: true as const }
+  const retry = { ...thread, retryRecovery: true as const }
+  if (scenario !== 'conflict') {
+    await expect(first).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    const held = await phone.call('space.mote.dialogue.input.inspect', observation)
+    expect(held).toMatchObject({ route: { reference, key, inputEpoch }, input: null, record: null })
+    if (scenario === 'unknown claim') {
+      expect(held.recovery).toBeNull()
+      expect(held.retryRecovery).toBeUndefined()
+      expect((await phone.call('space.mote.dialogue.input.submit', retry)).input).toBeNull()
+      expect(await execution.queue.inspectInput({ key })).toBeNull()
+      expect(runtime.started).toHaveLength(1)
+      expect(execution.writes).toEqual([])
+      expect(execution.inner.kernel.input).not.toHaveBeenCalled()
+      return
+    }
+    expect(held).toMatchObject({ retryRecovery: true, recovery: { kind: 'conflict', launchInput: { state: 'not-applied' } } })
+    expect((await rpc.call('space.mote.dialogue.input.inspect', observation)).retryRecovery).toBeUndefined()
+    expect((await rpc.call('space.mote.dialogue.input.submit', retry)).input).toBeNull()
+    expect((await phone.call('space.mote.dialogue.input.submit', thread)).input).toBeNull()
+    expect(await execution.queue.inspectInput({ key })).toBeNull()
+    expect(execution.inner.kernel.input).not.toHaveBeenCalled()
+    if (scenario === 'changed epoch') {
+      const next = await execution.store.admitRecoveryInputCut({ operationId: 'later-restore', sourceSHA256: 'b'.repeat(64) })
+      if (next.state !== 'admitted') throw Error('Expected another execution input epoch')
+      expect(next.inputEpoch).not.toBe(inputEpoch)
+      expect((await phone.call('space.mote.dialogue.input.inspect', observation)).retryRecovery).toBeUndefined()
+      expect((await phone.call('space.mote.dialogue.input.submit', retry)).input).toBeNull()
+      expect(await execution.queue.inspectInput({ key })).toBeNull()
+      expect(runtime.started).toHaveLength(1)
+      expect(execution.writes).toEqual([])
+      expect(execution.inner.kernel.input).not.toHaveBeenCalled()
+      return
+    }
+  }
+  const accepted = scenario === 'conflict' ? await first : await phone.call('space.mote.dialogue.input.submit', retry)
+  expect(accepted.route).toMatchObject({ reference, key, inputEpoch, runtimeId: fixture.owner.runtimeId })
+  expect(accepted.recovery).toMatchObject({ kind: 'conflict', reason: 'session-run-changed', inputEpoch,
+    launchInput: { state: 'not-applied', inputEpoch, input: { sourceDevice, submissionId: operationId, prompt } } })
+  expect(accepted.input).toMatchObject({ key, persistence: 'confirmed' })
+  expect(execution.inner.kernel.input).not.toHaveBeenCalled()
+  expect(await execution.queue.inspectInput({ key })).toMatchObject({ intent: {
+    key, admissionIntent: { kind: 'session-conversation', expectedRun, inputEpoch }, source: { sourceDevice, sourceChannel, prompt, authorHuman: true }
+  } })
+  await writeFile(resource.motePath, serializeMoteQuickMode('', { conversation: fixture.local.current! }))
+  await vi.waitFor(async () => {
+    const observed = await rpc.call('space.mote.dialogue.input.inspect', { ...inspect, thread: true })
+    expect(observed.route).toEqual(accepted.route)
+    expect(observed.input).toMatchObject({ key, status: 'admitted' })
+    expect(observed.record).toMatchObject({ run: runtime.recovered, admission: { intent: { message: { sourceDevice, userContent: prompt } } } })
+  }, { timeout: 5000 })
+  expect((await phone.call('space.mote.dialogue.input.submit', thread)).route).toEqual(accepted.route)
+  expect((await execution.client.readAgentSession(agentSessionId))?.continuity?.operationId).toBe(manual.operationId)
+  expect(await resource.queue.inspectInput({ key })).toBeNull()
+  expect(runtime.started).toHaveLength(1)
+  expect(fixture.ensure).toHaveBeenCalledOnce()
+  expect(execution.writes.map(write => write.key)).toEqual([{ ...key, expectedRun: runtime.recovered }])
+  expect(execution.inner.kernel.input).not.toHaveBeenCalled()
+  expect(resource.writes).toEqual([])
+  expect(execution.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('Hosted Main input forwards a healthy Thread to the original device-authorized execution journal and reads it across a Main change', async () => {
+  const { resource, execution, reference, runtime, phone, rpc, thread, inspect, exact, sourceDevice, ensure } = await hostedMainInputFixture()
+  const member = { ...reference, sessionId: 'member', tabId: 'tab-member', regionId: 'region-member' }
+  await writeFile(resource.motePath, serializeMoteQuickMode('', { conversation: member }))
+  const key = execution.key(thread.thread.operationId)
+  const saved = await phone.call('space.mote.dialogue.input.submit', thread)
+  expect(saved.route).toMatchObject({ reference: member, key })
+  expect(saved.input).toMatchObject({ key, persistence: 'confirmed' })
+  expect(await execution.queue.inspectInput({ key })).toMatchObject({ intent: {
+    admissionIntent: { kind: 'session-conversation', inputEpoch: exact.input.inputEpoch },
+    source: { sourceDevice, sourceChannel: thread.thread.sourceChannel, prompt: thread.thread.prompt, authorHuman: true }
+  } })
+  await vi.waitFor(async () => {
+    const receipt = await execution.client.inspectAgentInput({ key })
+    expect(receipt, JSON.stringify(receipt?.control.waiting)).toMatchObject({ status: 'admitted' })
+  }, { timeout: 5000 })
+  await writeFile(resource.motePath, serializeMoteQuickMode('', { conversation: reference }))
+  const observed = await rpc.call('space.mote.dialogue.input.inspect', { ...inspect, thread: true })
+  expect(observed.route).toEqual(saved.route)
+  expect(observed.input).toMatchObject({ key, status: 'admitted' })
+  expect((await phone.call('space.mote.dialogue.input.submit', thread)).route).toEqual(saved.route)
+  expect(await resource.queue.inspectInput({ key })).toBeNull()
+  expect(execution.writes.map(write => write.key)).toEqual([key])
+  expect(resource.writes).toEqual([])
+  expect(ensure).not.toHaveBeenCalled()
+  expect(runtime.started).toHaveLength(0)
+})
+
+it('Hosted Main input rejects a different target, forged device, managed Agent and revoked grant before consuming the question', async () => {
+  const fixture = await hostedMainInputFixture()
+  const { resource, execution, rpc, phone, exact, thread, inspect, runtime } = fixture
+  const unauthorized = { credentials: resource.credentials }
+  const wrongTarget = { ...thread.target, expectedResource: { ...thread.target.expectedResource, hostId: fixture.reference.hostId } }
+  await expect(rpc.call('space.mote.dialogue.input.submit', { ...thread, target: wrongTarget }))
+    .rejects.toMatchObject({ code: 'MOTE_MAIN_CHANGED' })
+  await expect(rpc.call('space.mote.dialogue.input.submit', { ...exact,
+    input: { ...exact.input, agentSessionId: 'member', expectedRun: { runId: 'run-member' } } }))
+    .rejects.toMatchObject({ code: 'MOTE_MAIN_CHANGED' })
+  const forged = { ...thread, thread: { ...thread.thread, sourceDevice: fixture.executionDesktop } }
+  await expect(phone.call('space.mote.dialogue.input.submit', forged)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  await expect(rpc.call('space.mote.dialogue.input.submit', thread, unauthorized)).rejects.toMatchObject({ code: 'MANAGED_AGENT_PROMPT_FORBIDDEN' })
+  await expect(rpc.call('space.mote.dialogue.input.inspect', { ...inspect, thread: true }, unauthorized))
+    .rejects.toMatchObject({ code: 'MANAGED_AGENT_PROMPT_FORBIDDEN' })
+  await fixture.revoke()
+  await expect(phone.call('space.mote.dialogue.input.submit', exact)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(await rpc.call('space.mote.dialogue.input.inspect', { ...inspect, thread: true })).toEqual({ route: null, record: null, input: null })
+  expect(fixture.ensure).not.toHaveBeenCalled()
+  expect(fixture.localEnsure).not.toHaveBeenCalled()
+  expect(runtime.started).toHaveLength(0)
+  expect(execution.writes).toEqual([])
+  expect(resource.writes).toEqual([])
+})
+
+it('Hosted Main input rechecks the device grant after the original Thread route is saved and before recovery', async () => {
+  const fixture = await hostedMainInputFixture()
+  const { phone, thread, rpc, inspect, runtime, execution } = fixture
+  const claim = DurableAgentMuxMessageQueue.prototype.claimMoteMainInputRoute
+  vi.spyOn(DurableAgentMuxMessageQueue.prototype, 'claimMoteMainInputRoute').mockImplementationOnce(async function (this: DurableAgentMuxMessageQueue, route) {
+    const claimed = await claim.call(this, route)
+    await fixture.revoke()
+    return claimed
+  })
+  await expect(phone.call('space.mote.dialogue.input.submit', thread)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const retained = await rpc.call('space.mote.dialogue.input.inspect', { ...inspect, thread: true })
+  expect(retained.route).toMatchObject({ reference: fixture.reference, operationId: inspect.operationId })
+  expect(retained.input).toBeNull()
+  expect(retained.record).toBeNull()
+  expect(fixture.ensure).not.toHaveBeenCalled()
+  expect(fixture.localEnsure).not.toHaveBeenCalled()
+  expect(runtime.started).toHaveLength(0)
+  expect(execution.writes).toEqual([])
+})
+
+it('Hosted Main input honors device revocation at the execution Host after preparation and before Start', async () => {
+  const { execution, phone, thread, rpc, inspect, sourceDevice, runtime, revoke } = await hostedMainInputFixture()
+  const prepare = execution.store.prepareResume.bind(execution.store)
+  const prepared = vi.spyOn(execution.store, 'prepareResume').mockImplementationOnce(async (...args) => {
+    const reservation = await prepare(...args)
+    await revoke()
+    return reservation
+  })
+  const outcome = await phone.call('space.mote.dialogue.input.submit', thread).then(value => ({ value }), error => ({ error }))
+  expect(prepared).toHaveBeenCalledOnce()
+  expect(runtime.started.length).toBe(0)
+  if ('error' in outcome) throw outcome.error
+  const held = outcome.value
+  expect(held.recovery).toMatchObject({ kind: 'pending', reason: 'input-before-start', errorCode: 'CONTROL_PERMISSION_DENIED',
+    launchInput: { state: 'prepared', input: { sourceDevice, submissionId: thread.thread.operationId } } })
+  expect(await rpc.call('space.mote.dialogue.input.inspect', { ...inspect, thread: true })).toEqual(held)
+  expect(runtime.started).toHaveLength(0)
+  expect(execution.writes).toEqual([])
+  expect(execution.inner.kernel.stop).not.toHaveBeenCalled()
 })

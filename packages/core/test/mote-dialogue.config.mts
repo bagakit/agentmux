@@ -3,6 +3,11 @@ import original from './a2a-resumed-inbox.config.mts'
 import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 const variants = {
+  'thread-stale-read': ['packages/core/src/agent-session-recovery/continuity-attempt.ts', 'input.input ? undefined : current.run', 'current.run'],
+  'thread-replace-winner': ['packages/core/src/agent-session-recovery/continuity-attempt.ts', '...(supersededInput ? {} : { continuity: next })', 'continuity: next'],
+  'thread-ignore-author': ['packages/core/src/public-rpc-service.ts', 'mayContinue && sameRole && sameAuthor &&', 'mayContinue && sameRole &&'],
+  'thread-assume-unclaimed': ['packages/core/src/client.ts', "if (await this.store.agentCreationKeyRole?.(lifecycle, key.agentSessionId) !== 'unclaimed') return false", ''],
+  'thread-skip-start-author': ['packages/core/src/agent-session-recovery/lifecycle.ts', 'await assertContinuityInputAuthor(continuity.launchInput, author)', 'void author'],
   'thread-unsafe-recovery-id': ['packages/core/src/public-rpc-service.ts', "id: 'mote-thread-resume-' + digest", "id: 'mote-thread-resume:' + digest"],
   'thread-skip-repair': ['packages/core/src/public-rpc-service.ts', 'const corrected = retryRecovery && this.correctedThreadRecovery(route)', 'const corrected = undefined'],
   'handson-drop-rejection': ['packages/core/src/mote/dialogue-store.ts', "state: rejection === null ? 'pending' : 'rejected', address: null, agent: null, issue: rejection", "state: 'pending', address: null, agent: null, issue: null"],
@@ -22,7 +27,7 @@ const variants = {
   'legacy-reclassify': ['packages/core/src/public-rpc-service.ts', 'if (prior.input || prior.record || priorRecovery)', 'if (false)'],
   'route-gap-replay': ['packages/core/src/public-rpc-service.ts', '!firstIntake && !explicitPreparationRetry', 'false'],
   'capture-note-replaced': ['packages/core/src/agent-input-context-capture-resolve.ts', 'JSON.stringify(proof) !== JSON.stringify({ reference: expected.reference, binding: expected.binding, intentDigest: expected.intentDigest })', 'false'],
-  'recovery-replay': ['packages/core/src/public-rpc-service.ts', 'if (submit && (firstIntake || recovery?.reconcile === true))', 'if (submit)'],
+  'recovery-replay': ['packages/core/src/public-rpc-service.ts', 'if (recoveryId && submit && (firstIntake || recovery?.reconcile === true))', 'if (recoveryId && submit)'],
   'recovery-wrong-carrier': ['packages/core/src/public-rpc-service.ts', 'const key = retained?.launchInput?.key', 'const key = route.key'],
   'focus-retry-recomposed': ['packages/core/src/public-rpc-service.ts', 'agentInputGuidance(input,original)', 'agentInputGuidance(input)'],
   'drop-combined-source': ['packages/core/src/agent-outbound-message.ts', "reference: source ? source.reference + '\\n' : ''", "reference: ''"],
