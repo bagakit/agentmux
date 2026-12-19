@@ -13,6 +13,8 @@
     "native:add:android": "cap add android",
     "native:sync": "cap sync",
     "build:standalone": "tsc --noEmit && vite build --mode standalone --outDir dist-web",
+    "build:static": "pnpm run build:standalone && node scripts/precompress-standalone.mjs",
+    "test:gateway": "pnpm run build:static && vitest run --config scripts/fixtures/mobile-gateway/config.mts",
     "verify:standalone": "node scripts/verify-standalone.mjs"
   },
   "dependencies": {
