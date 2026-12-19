@@ -1,16 +1,18 @@
 import { AgentMuxError, currentAgentSemanticStatus, type AgentMuxAgentRuntimeStatus, type AgentMuxClientEvent, type AgentMuxRpcCallContext } from '@agentmux/core'
-import { demandExecutionReferences, demandHandoffDestinations, latestDemandProgress, demandResponsibilityScope, sameDemandExecution, type Demand, type DemandStore,
+import { demandExecutionKey, demandExecutionReferences, demandHandoffDestinations, latestDemandProgress, demandResponsibilityScope, sameDemandExecution, type Demand, type DemandStore,
   type DemandProgressInput, type DemandReceipt, type DemandStoreChanges, type DemandStoreSnapshot } from '@agentmux/demand'
 import type { GoalDelegationAuthority, GoalDelegationResult } from '@agentmux/core/goal-delegation'
 import { currentGoalExecutionStatus, goalResponsibilityBasis, observeGoalExecution, type GoalExecutionFacts, type GoalResponsibilityObservation,
   type GoalSupervisorObservation } from '@agentmux/core/goal-responsibility'
 import { goalPlanAttemptState, isClosedGoalPlanAttempt } from '@agentmux/demand/goal-plan'
+import type { GoalRuntimePort } from './goal-runtime.js'
 import { goalSupervisorHost, isGoalSupervisor } from './goal-supervisor-identity.js'
 import { hostGoalPlan } from './goal-projection.js'
 
 export interface GoalResponsibilityRuntime {
   locateGoalAgentHost(agentSessionId: string): string
   observeGoalAgent(hostId: string, agentSessionId: string): Promise<AgentMuxAgentRuntimeStatus>
+  observeOriginalRun?: GoalRuntimePort['observeOriginalRun']
   resolveGoalAgent(agentSessionId: string): Promise<{ hostId: string; status: AgentMuxAgentRuntimeStatus }>
   observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void): () => void
 }
@@ -55,7 +57,7 @@ export class GoalResponsibilityOwner {
   private disposed = false
   private startupIssue: string | undefined
   private revision = -1
-  private readonly indexed = new Map<string, { remove(): void; supervisorRun?: { id: string; release: (() => void) | undefined } }>()
+  private readonly indexed = new Map<string, { remove(): void; supervisorRun?: string; resumedRuns: Map<string, string>; observedRuns: Map<string, (() => void) | undefined> }>()
   constructor(private readonly demands: DemandStore, private readonly runtime: GoalResponsibilityRuntime,
     private readonly read: (goalId: string, context: AgentMuxRpcCallContext, purpose: 'refresh' | 'handoff') => Promise<Pick<GoalDelegationResult, 'responsibility'>>,
     private readonly changed: (goalIds: string[]) => void) {}
@@ -76,14 +78,18 @@ export class GoalResponsibilityOwner {
     let deadlinesChanged = false
     for (const [goalId, goal] of records) {
       const previous = this.indexed.get(goalId)
-      previous?.supervisorRun?.release?.(); previous?.remove(); this.indexed.delete(goalId)
+      previous?.remove(); this.indexed.delete(goalId)
       if (!goal) { this.versions.delete(goalId); this.observations.delete(goalId); deadlinesChanged = this.deadlines.delete(goalId) || deadlinesChanged; continue }
       const removals: Array<() => void> = []
       const add = (index: Map<string, Set<string>>, id: string) => {
         const release = register(index, id, goalId)
         if (release) removals.push(release)
       }
-      this.indexed.set(goalId, { remove: () => { for (const remove of removals) remove() } })
+      const resumedRuns = new Map<string, string>(), observedRuns = new Map<string, (() => void) | undefined>()
+      this.indexed.set(goalId, { resumedRuns, observedRuns, remove: () => {
+        for (const remove of removals) remove()
+        for (const release of observedRuns.values()) release?.()
+      } })
       const version = demandResponsibilityScope(goal), changed = this.versions.get(goal.id) !== version
       this.versions.set(goal.id, version)
       const work = goal.status === 'done' || goal.status === 'cancelled' ? undefined : currentResponsibilityWork(goal)
@@ -93,20 +99,36 @@ export class GoalResponsibilityOwner {
       for (const ref of refs) {
         if ('target' in ref) continue // Full qualified records remain in read(); no immediate Host/SID event alias exists.
         add(this.sessions, key(ref.hostId, ref.agentSessionId)); add(this.runs, key(ref.hostId, ref.runId)); add(this.hosts, ref.hostId)
+        if (previous?.resumedRuns.size) {
+          const origin = demandExecutionKey(ref), route = previous.resumedRuns.get(origin)
+          if (route) resumedRuns.set(origin, route)
+        }
       }
       for (const delegation of work.delegations) add(this.sources, key(delegation.hostId, delegation.sourceMessageId))
       if (typeof goal.supervisorSessionId === 'string') add(this.managers, goal.supervisorSessionId)
-      if (!changed && previous?.supervisorRun) this.watchSupervisorRun(goalId, previous.supervisorRun.id)
+      this.watchRuns(goalId, undefined, changed ? undefined : previous?.supervisorRun)
       if (changed) queueMicrotask(() => { void this.refresh(goal.id) })
     }
     if (deadlinesChanged) this.schedule()
   }
-  private watchSupervisorRun(goalId: string, id: string): void {
+  private watchRuns(goalId: string, observation?: GoalResponsibilityObservation, previousSupervisor?: string): void {
     const entry = this.indexed.get(goalId)
-    if (!entry || entry.supervisorRun?.id === id) return
-    entry.supervisorRun?.release?.()
-    // A finite Start or live Ticket may already own this exact Run registration.
-    entry.supervisorRun = { id, release: register(this.runs, id, goalId) }
+    if (!entry) return
+    const { agentSessionId, hostId, runId } = observation?.supervisor ?? {}
+    if (agentSessionId && hostId && runId && this.managers.get(agentSessionId)?.has(goalId))
+      entry.supervisorRun = key(hostId, runId)
+    else if (previousSupervisor) entry.supervisorRun = previousSupervisor
+    for (const row of observation?.executions ?? []) {
+      if ('target' in row.execution || !row.resumedRunId && !entry.resumedRuns.size) continue
+      const origin = demandExecutionKey(row.execution)
+      if (row.phase === 'handed-off') entry.resumedRuns.delete(origin)
+      else if (row.resumedRunId) entry.resumedRuns.set(origin, key(row.execution.hostId, row.resumedRunId))
+      else if (row.observation) entry.resumedRuns.delete(origin)
+    }
+    const ids = new Set(entry.resumedRuns.values())
+    if (entry.supervisorRun) ids.add(entry.supervisorRun)
+    for (const [id, release] of entry.observedRuns) if (!ids.has(id)) { release?.(); entry.observedRuns.delete(id) }
+    for (const id of ids) if (!entry.observedRuns.has(id)) entry.observedRuns.set(id, register(this.runs, id, goalId))
   }
   private event(hostId: string, event: AgentMuxClientEvent): void {
     const ids = new Set<string>()
@@ -144,10 +166,8 @@ export class GoalResponsibilityOwner {
   private remember(goalId: string, value: GoalResponsibilityObservation): void {
     const before = this.observations.get(goalId)
     if (this.disposed || before && before.observedAt > value.observedAt || this.versions.get(goalId) !== value.scope) return
-    const { agentSessionId, hostId, runId } = value.supervisor
     // A read gap keeps the last exact wake-up route, never a claim about liveness.
-    if (agentSessionId && hostId && runId && this.managers.get(agentSessionId)?.has(goalId))
-      this.watchSupervisorRun(goalId, key(hostId, runId))
+    this.watchRuns(goalId, value)
     const meaning = (observation: GoalResponsibilityObservation | undefined) => observation && JSON.stringify({
       ...observation, observedAt: undefined, executions: observation.executions.map(row => ({ ...row, observation: row.observation && { ...row.observation, observedAt: undefined } })) })
     this.observations.set(goalId, value)
@@ -256,10 +276,14 @@ export class GoalResponsibilityOwner {
     if (!manager && ('target' in input.execution || authority.actor.id !== input.execution.agentSessionId || authority.hostId !== input.execution.hostId || authority.runId !== input.execution.runId))
       throw new AgentMuxError('Progress requires the authenticated original worker Run or current management authority. Native input remains available.', 'CONTROL_PERMISSION_DENIED')
     let observed: AgentMuxAgentRuntimeStatus | undefined
-    if (!('target' in input.execution)) {
-      try { observed = await this.runtime.observeGoalAgent(input.execution.hostId, input.execution.agentSessionId) } catch { /* A blocked/progress declaration remains possible with unknown observation. */ }
-      if (observed && (observed.session.agentSessionId !== input.execution.agentSessionId || observed.session.run.runId !== input.execution.runId || observed.run.runId !== input.execution.runId)) observed = undefined
-    }
+    const { execution } = input
+    if (!('target' in execution)) try {
+      const status = await this.runtime.observeGoalAgent(execution.hostId, execution.agentSessionId)
+      const facts: GoalExecutionFacts = { execution, status, inputConfirmed: false }
+      if (manager && status.run.runId !== execution.runId && this.runtime.observeOriginalRun)
+        facts.originalRun = await this.runtime.observeOriginalRun(execution.hostId, execution.runId)
+      observed = currentGoalExecutionStatus(facts)
+    } catch { /* A blocked/progress declaration remains possible with unknown observation. */ }
     if (input.phase === 'handed-off' && input.handoffExecution) {
       const target = await this.read(goalId, { principal }, 'handoff')
       if (!target.responsibility?.executions.some(row => sameDemandExecution(row.execution, input.handoffExecution!) && row.binding === 'confirmed'))

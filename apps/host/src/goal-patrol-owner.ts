@@ -381,14 +381,9 @@ export class GoalPatrolOwner {
       if (original?.report && (!observed?.communication || !observed.communication.replies.some(reply => reply.envelope.messageId === original.report!.replyMessageId)))
         throw new AgentMuxError('The original worker reply is not confirmed at its Core source. Keep its report and inspect it before collection.', 'CONTROL_UNAVAILABLE')
     }
-    const bases = new Map(await Promise.all(report.progress.map(async update => {
-      if ('target' in update.execution) return [JSON.stringify(update.execution), null] as const
-      try { const status = await this.runtime.observeGoalAgent(update.execution.hostId, update.execution.agentSessionId)
-        return [JSON.stringify(update.execution), status.session.run.runId === update.execution.runId ? {
-          stateEnteredAt: status.session.semanticStatus?.stateEnteredAt ?? null, activityRevision: status.session.semanticStatus?.currentActivityRevision ?? null,
-          inputSubmissionId: status.session.promptCompletionAdmission?.submissionId ?? status.session.terminalPromptSubmission?.submissionId ?? null } : null] as const
-      } catch { return [JSON.stringify(update.execution), null] as const }
-    })))
+    const observation = originalWork.responsibility
+    const executions = observation?.scope === patrol.expectedScope ? observation.executions : []
+    const bases = new Map(executions.map(row => [JSON.stringify(row.execution), row.basis]))
     await this.demands.recordPatrolReport(goalId, patrolId, report, { agentSessionId: authority.actor.id, runId: authority.runId }, bases)
     this.changed([goalId])
   }
