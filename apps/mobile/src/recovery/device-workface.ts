@@ -192,8 +192,10 @@ export function parseDraftRecord(value: unknown): DraftRecord {
       const intent = record(attempt.admissionIntent, ['kind'])
       if (intent.kind !== 'session-conversation' || attempt.explicit !== true) throw invalid()
     }
+    const waitOwner = attempt.mainThread ?? attempt.manualInput
+    const waitFields = ['stopIntent', 'stopReceipt'].filter(key => Object.hasOwn(waitOwner ?? {}, key))
     if (attempt.mainThread !== undefined) {
-      const thread = record(attempt.mainThread, ['target', 'identity'])
+      const thread = record(attempt.mainThread, ['target', 'identity', ...waitFields])
       const target = parseMotePreferencesTarget(thread.target), identity = parseMoteDialogueIdentity(thread.identity)
       if (target.expectedResource.hostId !== identity.hostId || attempt.explicit !== true || attempt.runId !== null ||
           attempt.manualInput !== undefined || attempt.request !== undefined || attempt.moteMain !== undefined ||
@@ -215,15 +217,18 @@ export function parseDraftRecord(value: unknown): DraftRecord {
     if (attempt.originalHostId !== undefined && !(attempt.originalHostId === null || id(attempt.originalHostId))) throw invalid()
     if (attempt.manualInput !== undefined) {
       if (attempt.request !== undefined || attempt.explicit !== true) throw invalid()
-      const input = record(attempt.manualInput, ['agentSessionId', 'expectedRun', 'runtimeId',
-        ...['stopIntent', 'stopReceipt'].filter(key => Object.hasOwn(attempt.manualInput ?? {}, key))])
+      const input = record(attempt.manualInput, ['agentSessionId', 'expectedRun', 'runtimeId', ...waitFields])
       const binding = validateAgentPromptInputBinding({ expectedRun: input.expectedRun, admissionIntent: { kind: 'manual-actor' } })
       if (!id(input.agentSessionId) || binding.expectedRun.runId !== attempt.runId || !(input.runtimeId === null || id(input.runtimeId))) throw invalid()
       if (attempt.moteMain !== undefined && parseMobileMoteMainInput(attempt.moteMain).reference.sessionId !== input.agentSessionId) throw invalid()
+    }
+    if (waitOwner !== undefined) {
+      const input = waitOwner as Record<string, unknown>
       const checkRef = (value: unknown) => {
         const ref = record(value, ['key', 'waitGeneration']), key = validateAgentPromptInputKey(ref.key)
-        if (key.kind !== 'prompt' || key.agentSessionId !== input.agentSessionId || key.submissionId !== attempt.operationId ||
-            key.expectedRun.runId !== attempt.runId || !Number.isSafeInteger(ref.waitGeneration) || Number(ref.waitGeneration) < 1) throw invalid()
+        if (key.kind !== 'prompt' || key.submissionId !== attempt.operationId ||
+            attempt.manualInput && (key.agentSessionId !== input.agentSessionId || key.expectedRun.runId !== attempt.runId) ||
+            !Number.isSafeInteger(ref.waitGeneration) || Number(ref.waitGeneration) < 1) throw invalid()
       }
       if (input.stopIntent !== undefined) {
         const stop = record(input.stopIntent, ['ref', 'cancelOperationId']); checkRef(stop.ref)

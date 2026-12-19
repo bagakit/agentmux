@@ -5,9 +5,9 @@ import { isHostedAgentSessionSummary } from '@agentmux/core/hosted'
 import type { AgentInputMoteSource, AgentInputSubmissionReceipt, AgentMuxAgentSession, AgentTimelineSnapshot } from '@agentmux/core'
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { agentPromptCondition, agentPromptNotApplied, validateAgentPromptCondition } from '@agentmux/core/prompt-condition'
+import { parseAgentInputSubmissionReceipt } from '@agentmux/core/agent-input-receipt'
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
-import { originalInputAcceptance, originalInputCanRejoin, originalInputDeliveryConfirmed, projectInputReceipt } from '@agentmux/core/input-receipt-projection'
-import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery-presentation'
+import { canWakeOwnedInput, isOriginalInputWaitStopped, originalInputAcceptance, originalInputCanRejoin, originalInputDeliveryConfirmed, projectInputReceipt, sameOriginalInputWait } from '@agentmux/core/input-receipt-projection'
 import { ClientDeliveryDiagnostics, startDeliveryAttempt, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
 import { deliveryOutcome, errorMessage } from './delivery'
 import { mobileMainThreadScope, mobileManualInputKey, mobilePromptConflictVisible, visiblePromptAttempts, type createLocalDrafts, type PromptAttempt } from './local-drafts'
@@ -19,7 +19,7 @@ import { useMobileWebDispatchedOperations, useMobileWebUpdatePendingAction } fro
 import { getDeviceWorkface, type AttachmentDraft } from '../recovery/device-workface'
 import { sameMotePreferencesTarget, sameMoteQuickDefaults } from '@agentmux/core/mote-preferences'
 import { agentPromptSubmissionOutcome, moteThreadLaunchReceipt, parseMoteDialogueResult, sameMoteDialogue, type MoteDialogueInputInspection } from '@agentmux/core/mote-dialogue'
-import { inspectMobileMoteMain, submitMobileMoteMain, type MobileMoteMainInput, type MobileMoteRolloverQuery } from './mote-main-input'
+import { inspectMobileMoteMain, promptWaitControl, submitMobileMoteMain, type MobileMoteMainInput, type MobileMoteRolloverQuery } from './mote-main-input'
 
 class MainPromptNotApplied extends Error {}
 
@@ -38,20 +38,22 @@ export function originalPromptNeedsCheck(original: PromptAttempt): boolean {
 
 function originalWaitStatus(original: PromptAttempt) {
   const receipt = original.inputReceipt
-  if (receipt?.status === 'waiting' && isOriginalInputWaitStopped(receipt, original.manualInput?.stopReceipt)) return 'stopped'
+  if (receipt?.status === 'waiting' && isOriginalInputWaitStopped(receipt, promptWaitControl(original).stopReceipt)) return 'stopped'
   return receipt?.status
 }
 
 function promptSelection(original: PromptAttempt) {
   const receipt = original.inputReceipt, status = originalWaitStatus(original)
-  return JSON.stringify([original.operationId, receipt?.ref.waitGeneration, status, receipt?.persistence,
+  return JSON.stringify([original.operationId, original.originalHostId, receipt?.key.agentSessionId, receipt?.key.expectedRun.runId,
+    receipt?.ref.waitGeneration, status, receipt?.persistence,
     status === 'stopped' ? null : receipt?.continuation, originalInputAcceptance(receipt)])
 }
 
 function dispatchedPromptIdentity(original: PromptAttempt): string {
   const input = original.manualInput
   return JSON.stringify([original.operationId, original.runId, original.draft, original.originalRuntimeId,
-    original.originalHostId, original.explicit, original.request, original.moteSource, original.agentMuxNote, original.moteMain, original.mainThread,
+    original.originalHostId, original.explicit, original.request, original.moteSource, original.agentMuxNote, original.moteMain,
+    original.mainThread && [original.mainThread.identity, original.mainThread.target],
     input && [input.agentSessionId, input.expectedRun, input.runtimeId], original.textSource, original.admissionIntent])
 }
 
@@ -261,9 +263,9 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       }
     })
   }
-  const savePendingAction = async (action: PendingInputAction) => {
+  const savePendingAction = async (action: PendingInputAction, requirement?: 'durable') => {
     action.saving = true
-    try { return await local.save() } finally { action.saving = false }
+    try { return await local.save(requirement) } finally { action.saving = false }
   }
   const trackDispatchedPrompt = (originalKey: string, original: PromptAttempt) => {
     const identity = dispatchedPromptIdentity(original), recordId = getDeviceWorkface().recordIdentity()
@@ -298,7 +300,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     if (mounted.current) redraw(value => value + 1)
   }
   function observeInputReceipt(key: string, original: PromptAttempt, next: AgentInputSubmissionReceipt) {
-    const input = original.manualInput, target = next.key
+    const input = original.mainThread ? original.inputReceipt?.key : original.manualInput, target = next.key
     if (!mounted.current || !heldPrompt(key, original) || !input || target.kind !== 'prompt' ||
         target.agentSessionId !== input.agentSessionId || target.expectedRun.runId !== input.expectedRun.runId ||
         target.submissionId !== original.operationId) return false
@@ -312,7 +314,8 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     if (receipt === original.inputReceipt && original.inputRequested === true) return true
     original.inputRequested = true
     original.inputReceipt = receipt
-    if (receipt.persistence === 'confirmed' && (receipt.status === 'terminal-confirmed' || receipt.status === 'admitted')) {
+    if (receipt.persistence === 'confirmed' && (receipt.status === 'terminal-confirmed' || receipt.status === 'admitted' ||
+        original.mainThread && receipt.status === 'launch-carried')) {
       confirmPrompt(key, original)
       return true
     }
@@ -330,9 +333,10 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       new Error('当前连接的不是这条消息所在的 Mac，不会改发到别处。'), { code: 'STALE_AGENT_SESSION' })
     return originalClient
   }
-  function manualSeed(original: PromptAttempt) {
-    return Object.freeze({ ...startDeliveryAttempt({ agentSessionId: original.manualInput!.agentSessionId, operationId: original.operationId,
-      hostId: original.originalHostId ?? null, prompt: expandSemanticReferences(original.draft) }), expectedRunId: original.runId, execution: 'immediate' as const })
+  function inputSeed(original: PromptAttempt) {
+    const target = original.inputReceipt?.key ?? original.manualInput
+    return Object.freeze({ ...startDeliveryAttempt({ agentSessionId: target?.agentSessionId ?? null, operationId: original.operationId,
+      hostId: original.originalHostId ?? null, prompt: expandSemanticReferences(original.draft) }), expectedRunId: target?.expectedRun.runId ?? original.runId, execution: 'immediate' as const })
   }
   async function observeThreadQuestion(source: MobileConversationClient, key: string, original: PromptAttempt, send: boolean,
     stillCurrent: () => boolean, originalVisit: () => boolean) {
@@ -349,20 +353,27 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       const params = { target: address.target, operationId: original.operationId, thread: true as const }
       result = parseMoteDialogueResult('space.mote.dialogue.input.inspect', await source.forwardRpc('space.mote.dialogue.input.inspect', params), params)
     }
-    if (!stillCurrent() || !mounted.current || !heldPrompt(key, original)) return
+    if (!stillCurrent() || !mounted.current || !heldPrompt(key, original) ||
+        source.runtimeOwnerIdentity?.()?.runtimeId !== original.originalRuntimeId) return
     const route = result.route
     if (result.setup && !sameMoteDialogue(result.setup.identity, address.identity) ||
         route && (!sameMoteDialogue(route.identity, address.identity) || route.operationId !== original.operationId))
       throw new Error('收到的是另一条主对话消息的确认。')
     const receipt = result.input
-    if (receipt?.key.kind === 'prompt' && route?.key.submissionId === receipt.key.submissionId) original.inputReceipt = projectInputReceipt(original.inputReceipt, receipt)
+    if (receipt && route) {
+      if ((original.inputReceipt || original.threadDraftReleased) && original.originalHostId && original.originalHostId !== route.reference.hostId)
+        throw new Error('主对话回执的原执行端已改变，未采用本次结果。')
+      original.inputReceipt = projectInputReceipt(original.inputReceipt, receipt)
+      original.originalHostId = route.reference.hostId
+      delete original.retryThreadRecovery
+    }
     const carried = moteThreadLaunchReceipt(result, original.operationId, expandSemanticReferences(original.draft))
     if (carried || originalInputDeliveryConfirmed(original.inputReceipt)) {
       confirmPrompt(key, original, carried?.state === 'launch-carried' ? '恢复启动已携带原消息，Agent 是否接受尚未确认。' : undefined)
-    } else if (result.retryRecovery && !original.movedToDraft) {
+    } else if (result.retryRecovery && !original.movedToDraft && !original.inputReceipt) {
       // Checking a saved question never sends it. The user can now explicitly continue this same route.
       original.retryThreadRecovery = true
-      original.message = '上次恢复未启动，可继续发送原消息。'
+      original.message = '已确认原消息未发送，可以继续发送这条消息。'
       redraw(value => value + 1)
     } else {
       original.phase = original.inputReceipt?.persistence === 'confirmed' && original.inputReceipt.status === 'not-applied' ? 'rejected' : 'unknown'
@@ -375,6 +386,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     if (mounted.current && result.setup?.binding === 'confirmed' && result.setup.reference && stillCurrent() && originalVisit() &&
         current.current.threadClient === source)
       current.current.onThreadSetup?.(result.setup.reference)
+    return result
   }
 
   async function sendOriginalPrompt(source: MobileConversationClient, original: PromptAttempt, input: Parameters<NonNullable<MobileConversationClient['submitAgentPrompt']>>[0]) {
@@ -446,9 +458,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
           : observed.status === 'waiting' && observed.ref.waitGeneration === 1
       }
       if (!stillSelected() || original.movedToDraft) return
-      if (observed && !(originalInputCanRejoin(observed) ||
-          observed.status === 'waiting' && observed.observation === 'owned' && observed.control.state === 'enabled' &&
-            !observed.admission && !observed.admissionFailure ||
+      if (observed && !(originalInputCanRejoin(observed) || canWakeOwnedInput(observed) ||
           observed.status === 'stopped' && intent === 'resume')) return
       if (!observed && original.moteMain && original.inputRequested !== false) { original.message = '已核对，主对话消息仍没确认送达，不会重复发送。'; await local.save(); return }
       if (!await savePendingAction(action) || !heldPrompt(key, original)) return
@@ -481,11 +491,60 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       if (!receipt || 'inputKey' in receipt) throw Object.assign(new Error('还没收到这条消息的送达确认。'), { code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
       if (!observeInputReceipt(key, original, receipt)) throw Object.assign(
         new Error('返回的是另一条消息的确认，没有采用。'), { code: 'CONTROL_PROTOCOL_ERROR' })
-    } catch (error) { if (!action.cancelled) await retainFailure(original, manualSeed(original), error, 'input-observation', client, key, true) }
+    } catch (error) { if (!action.cancelled) await retainFailure(original, inputSeed(original), error, 'input-observation', client, key, true) }
+  }
+  async function controlThreadWait(key: string, original: PromptAttempt, action: PendingInputAction, intent: 'check' | 'wake' | 'resume' | 'stop') {
+    const source = threadClient, selected = original.inputReceipt, visit = captureThreadVisit()
+    if (!source || !selected || !original.mainThread) return
+    const sourceInstance = source.runtimeOwnerIdentity?.()?.ownerInstanceId
+    const currentSelection = () => !action.cancelled && mounted.current && visit() && current.current.threadClient === source &&
+      source.runtimeOwnerIdentity?.()?.runtimeId === original.originalRuntimeId && source.runtimeOwnerIdentity?.()?.ownerInstanceId === sourceInstance &&
+      heldPrompt(key, original) &&
+      promptSelection(original) === action.selection
+    try {
+      if (intent === 'check') action.allowUpdate()
+      const result = await observeThreadQuestion(source, key, original, false, () => !action.cancelled, () => false)
+      if (!currentSelection()) return
+      const observed = result?.input, route = result?.route
+      if (!route || !observed) throw new Error('暂未读到原主对话输入回执，请稍后核对。')
+      if (intent === 'check') return
+      if (!sameOriginalInputWait(observed.ref, selected.ref) || observed.persistence !== 'confirmed' ||
+          observed.status !== originalWaitStatus(original) || originalInputAcceptance(original.inputReceipt)) return
+      if (intent === 'stop' && observed.status !== 'waiting') return
+      if (intent === 'resume' && observed.status !== 'stopped' && !(observed.status === 'not-applied' && originalInputCanRejoin(observed))) return
+      if (intent === 'wake' && !originalInputCanRejoin(observed) && !canWakeOwnedInput(observed)) return
+      const execution = route.runtimeId && client?.runtimeOwnerIdentity?.()?.runtimeId === route.runtimeId ? client : source
+      const owner = execution.runtimeOwnerIdentity?.()
+      if (!owner || route.runtimeId !== null && owner.runtimeId !== route.runtimeId) throw new Error('还没连上这条主对话消息的原执行端。')
+      const target = await readSession(execution, observed.key.agentSessionId)
+      const stillSelected = () => currentSelection() && (execution === source || current.current.client === execution) &&
+        execution.runtimeOwnerIdentity?.()?.runtimeId === owner.runtimeId &&
+        execution.runtimeOwnerIdentity?.()?.ownerInstanceId === owner.ownerInstanceId
+      if (!stillSelected()) return
+      if (target.hostId !== route.reference.hostId || target.agentSessionId !== observed.key.agentSessionId)
+        throw new Error('这条主对话消息的原执行端不匹配，没有操作其他对话。')
+      if (intent === 'stop') {
+        await stopOriginalWait(key, original, action, execution, observed, stillSelected)
+        return
+      }
+      if (!await savePendingAction(action, 'durable') || !stillSelected()) return
+      const pending = mobileCapability(execution, 'rejoinAgentInputWaiting')({ ref: selected.ref,
+        ...(intent === 'resume' ? {} : { scope: 'wake-only' as const }) })
+      action.dispatched = true
+      action.allowUpdate()
+      redraw(value => value + 1)
+      const receipt = parseAgentInputSubmissionReceipt(await pending)
+      if (!observeInputReceipt(key, original, receipt)) throw new Error('接回结果不属于这条主对话消息，没有采用。')
+    } catch (error) {
+      if (!action.cancelled) await retainFailure(original, inputSeed(original), error, intent === 'stop' ? 'input-stop' : 'input-observation', source, key, true)
+    }
   }
   function promptActions(key: string, original: PromptAttempt) {
     const selection = promptSelection(original), status = originalWaitStatus(original)
     const current = () => attempts.current.get(key) === original && promptSelection(original) === selection
+    const threadReceipt = original.mainThread && original.inputReceipt
+    const control = (intent: 'check' | 'wake' | 'resume' | 'stop') => protectPendingAction(original, intent === 'stop' ? 'stop' : 'retry',
+      action => controlThreadWait(key, original, action, intent))
     const cancel = (kind: 'retry' | 'stop') => {
       const action = pendingActions.current[kind].get(original)
       return action && !action.cancelled && !action.dispatched ? () => cancelPendingAction(original, kind, action) : undefined
@@ -495,51 +554,59 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       cancelRetry: cancel('retry'),
       cancelStop: cancel('stop'),
       stopped: status === 'stopped',
-      retry: () => current() && retryOriginalPrompt(key, status === 'stopped' ? 'resume' : 'retry'),
-      check: () => current() && checkOriginalPrompt(key),
-      resend: () => current() && submit(true, original, key),
+      canContinue: !threadReceipt || originalInputCanRejoin(threadReceipt) || canWakeOwnedInput(threadReceipt) ||
+        status === 'stopped' && threadReceipt.persistence === 'confirmed',
+      retry: () => current() && (threadReceipt ? control(status === 'stopped' ? 'resume' : 'wake')
+        : retryOriginalPrompt(key, status === 'stopped' ? 'resume' : 'retry')),
+      check: () => current() && (threadReceipt ? control('check') : checkOriginalPrompt(key)),
+      resend: () => current() && (threadReceipt ? control('resume') : submit(true, original, key)),
       stop: () => current() && status === 'waiting' && scopedAttempt(key) === original &&
-        protectPendingAction(original, 'stop', action => stopManualInputOriginal(key, original, action))
+        (threadReceipt ? control('stop') : protectPendingAction(original, 'stop', action => stopManualInputOriginal(key, original, action)))
     }
   }
   async function stopManualInputOriginal(key: string, original: PromptAttempt, action: PendingInputAction) {
     try {
-      const source = originalManualClient(original), input = original.manualInput!
+      const source = originalManualClient(original)
       const receipt = original.inputReceipt ?? await inspectOriginalManual(source, original)
       if (action.cancelled) return
       if (!receipt) throw Object.assign(new Error('还没确认等待状态，没有发起停止。'), { code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
       if (!observeInputReceipt(key, original, receipt)) throw Object.assign(
         new Error('返回的是另一次等待的结果，没有采用。'), { code: 'CONTROL_PROTOCOL_ERROR' })
-      const ref = receipt.ref
-      const previousStop = input.stopIntent
-      const stop = previousStop && previousStop.ref.waitGeneration === ref.waitGeneration ? previousStop
-        : { ref: structuredClone(ref), cancelOperationId: randomClientRequestId() }
-      input.stopIntent = stop
-      const retained = await savePendingAction(action)
+      await stopOriginalWait(key, original, action, source, receipt, () => promptSelection(original) === action.selection)
+    } catch (error) { if (!action.cancelled) await retainFailure(original, inputSeed(original), error, 'input-stop', client, key, true) }
+  }
+  async function stopOriginalWait(key: string, original: PromptAttempt, action: PendingInputAction, source: MobileConversationClient,
+    receipt: AgentInputSubmissionReceipt, stillSelected: () => boolean) {
+    const input = promptWaitControl(original), ref = receipt.ref
+    const previousStop = input.stopIntent
+    const stop = previousStop && sameOriginalInputWait(previousStop.ref, ref) ? previousStop
+      : { ref: structuredClone(ref), cancelOperationId: randomClientRequestId() }
+    input.stopIntent = stop
+    const retained = await savePendingAction(action, original.mainThread ? 'durable' : undefined)
+    if (action.cancelled || !retained || !heldPrompt(key, original) || !stillSelected()) {
       if (action.cancelled) {
         if (heldPrompt(key, original) && input.stopIntent === stop) {
           if (previousStop === undefined) delete input.stopIntent; else input.stopIntent = previousStop
           await local.save()
         }
-        return
       }
-      if (!retained || !heldPrompt(key, original) || promptSelection(original) !== action.selection) return
-      const pending = mobileCapability(source, 'stopAgentInputWaiting')(stop)
-      action.dispatched = true; action.allowUpdate(); if (mounted.current) redraw(value => value + 1)
-      const stopped = await pending
-      if (!heldPrompt(key, original) || input.stopIntent !== stop) return
-      const stoppedKey = stopped.ref.key, originalKey = mobileManualInputKey(original.operationId, input)
-      if (stopped.cancelOperationId !== stop.cancelOperationId || stopped.ref.waitGeneration !== stop.ref.waitGeneration ||
-          stoppedKey.kind !== 'prompt' || stoppedKey.agentSessionId !== originalKey.agentSessionId ||
-          stoppedKey.expectedRun.runId !== originalKey.expectedRun.runId || stoppedKey.submissionId !== originalKey.submissionId) {
-        throw Object.assign(new Error('停止结果不属于这条消息，没有采用。'), { code: 'CONTROL_PROTOCOL_ERROR' })
-      }
-      input.stopReceipt = stopped
-      void local.save(); redraw(value => value + 1)
-      // The stop ACK stands independently if this follow-up observation is unavailable.
-      const after = await inspectOriginalManual(source, original)
-      if (after) observeInputReceipt(key, original, after)
-    } catch (error) { if (!action.cancelled) await retainFailure(original, manualSeed(original), error, 'input-stop', client, key, true) }
+      return
+    }
+    const pending = mobileCapability(source, 'stopAgentInputWaiting')(stop)
+    action.dispatched = true; action.allowUpdate(); if (mounted.current) redraw(value => value + 1)
+    const stopped = await pending
+    if (!heldPrompt(key, original) || input.stopIntent !== stop) return
+    if (stopped.cancelOperationId !== stop.cancelOperationId || !sameOriginalInputWait(stopped.ref, ref)) {
+      throw Object.assign(new Error('停止结果不属于这条消息，没有采用。'), { code: 'CONTROL_PROTOCOL_ERROR' })
+    }
+    input.stopReceipt = stopped
+    void local.save(); if (mounted.current) redraw(value => value + 1)
+    if (original.mainThread) {
+      if (threadClient) await observeThreadQuestion(threadClient, key, original, false, () => true, () => false)
+      return
+    }
+    const after = await inspectOriginalManual(source, original)
+    if (after) observeInputReceipt(key, original, after)
   }
   useEffect(() => {
     if (!client || !agentSessionId || !visible || connection.state !== 'connected') return
@@ -551,7 +618,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         if (!original.manualInput || original.manualInput.runtimeId !== null && currentRuntimeId && original.manualInput.runtimeId !== currentRuntimeId) continue
         void Promise.resolve().then(() => inspectOriginalManual(client, original)).then(receipt => {
           if (live && receipt) observeInputReceipt(key, original, receipt)
-        }).catch(error => { if (live) void retainFailure(original, manualSeed(original), error, 'input-observation', client, key, true) })
+        }).catch(error => { if (live) void retainFailure(original, inputSeed(original), error, 'input-observation', client, key, true) })
       }
     }
     const unlisten = client.onEvent?.(event => {
@@ -562,7 +629,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       for (const [key, original] of scopedAttempts()) {
         if (!original.manualInput || original.manualInput.runtimeId !== null && currentRuntimeId && original.manualInput.runtimeId !== currentRuntimeId) continue
         try { observeInputReceipt(key, original, event.receipt) }
-        catch (error) { void retainFailure(original, manualSeed(original), error, 'input-observation', client, key, true) }
+        catch (error) { void retainFailure(original, inputSeed(original), error, 'input-observation', client, key, true) }
       }
     })
     inspect()

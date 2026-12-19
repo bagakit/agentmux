@@ -1,6 +1,6 @@
 import { inputKeys, isSettled, receiptFacts } from './agent-input-engine.js'
 import { orderReceipts, sameWait } from '@agentmux/message-engine'
-import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt } from './agent-input-wait.js'
+import type { AgentInputSubmissionReceipt, AgentInputWaitRef, AgentInputWaitStopReceipt } from './agent-input-wait.js'
 
 /** Author display resources belong to the original Core record, not this input-control projection. */
 function inputControlReceipt(receipt: AgentInputSubmissionReceipt): AgentInputSubmissionReceipt {
@@ -67,9 +67,13 @@ export function canWakeOwnedInput(value: AgentInputSubmissionReceipt | undefined
     value.control.state === 'enabled' && !value.admission && !value.admissionFailure && !originalInputAcceptance(value)
 }
 
+export function sameOriginalInputWait(left: AgentInputWaitRef, right: AgentInputWaitRef): boolean {
+  return sameWait(inputKeys, left, right)
+}
+
 export function isOriginalInputWaitStopped(input: AgentInputSubmissionReceipt | undefined, stop: AgentInputWaitStopReceipt | undefined): boolean {
   return !!input && stop?.outcome === 'stopped-before-dispatch' && input.admission === null &&
-    input.control.state !== 'dispatch-authorized' && sameWait(inputKeys, stop.ref, input.ref)
+    input.control.state !== 'dispatch-authorized' && sameOriginalInputWait(stop.ref, input.ref)
 }
 
 /** A dispatched input with no continuation can only be inspected by its original key. */

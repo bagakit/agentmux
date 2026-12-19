@@ -4,6 +4,11 @@ import { parseMoteDialogueIdentity, parseMoteDialogueResult, sameMoteDialogue,
 import { parseMoteDefaultConversation, parseMotePreferencesTarget, sameMotePreferencesTarget,
   type MoteDefaultConversation, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { AgentInputSubmit } from '@agentmux/core'
+import type { PromptAttempt, PromptWaitControl } from './local-drafts'
+
+export function promptWaitControl(original: PromptAttempt): PromptWaitControl {
+  return original.manualInput ?? original.mainThread ?? {}
+}
 
 export type MobileMoteRolloverQuery = { decision: import('@agentmux/core/mote-dialogue').MoteMainRolloverDecision; prompt: string; draft: string;
   textSource?: { key: string; recordId: string | null }; confirm(result: import('@agentmux/core/mote-dialogue').MoteMainSetupResult): Promise<void> }

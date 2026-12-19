@@ -1,10 +1,9 @@
 import { describeError } from './error-presentation.js'
 import type { ClientDeliveryLog } from './delivery-diagnostics.js'
-import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import { readAgentPromptPreparationWait } from '@agentmux/core/prompt-preparation'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt, AgentSessionUserMessage } from '@agentmux/core'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
-import { originalInputAcceptance, originalInputIsInspectionOnly, originalInputUnavailableImage } from '@agentmux/core/input-receipt-projection'
+import { isOriginalInputWaitStopped, originalInputAcceptance, originalInputIsInspectionOnly, originalInputUnavailableImage } from '@agentmux/core/input-receipt-projection'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 
 // The action belongs to the caller. Error codes describe failures and cannot identify what the user clicked.
@@ -45,15 +44,6 @@ export type MessageDeliveryDiagnostic = {
 
 function fields(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
-}
-
-/** An exact stop covers one original input and waiting generation. */
-export function isOriginalInputWaitStopped(input: AgentInputSubmissionReceipt | undefined, stop: AgentInputWaitStopReceipt | undefined): boolean {
-  if (!input || stop?.outcome !== 'stopped-before-dispatch' || stop.ref.waitGeneration !== input.ref.waitGeneration ||
-      input.admission !== null || input.control.state === 'dispatch-authorized') return false
-  const key = input.ref.key, stopped = stop.ref.key
-  return stopped.kind === key.kind && stopped.agentSessionId === key.agentSessionId &&
-    stopped.expectedRun.runId === key.expectedRun.runId && agentPromptInputId(stopped) === agentPromptInputId(key)
 }
 
 /** Presentation only: no input admission, error-string protocol interpretation or replay decision. */

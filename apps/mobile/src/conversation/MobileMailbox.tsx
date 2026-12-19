@@ -14,6 +14,7 @@ import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { InputHistoryList, InputHistoryOriginalRecords, sameOriginalReading, type InputHistoryLocalEntry } from '@agentmux/client-ui/components/InputHistoryList'
 import { useAgentInputHistory, type InputHistoryRead, type InputHistoryReading } from '@agentmux/client-ui/use-agent-input-history'
 import { mobilePromptInputGroupId, type PromptAttempt } from './local-drafts'
+import { promptWaitControl } from './mote-main-input'
 import { MobileSheetHeader } from '../navigation/MobileSheetHeader'
 
 const ThemeObjectMailboxIcon = semanticIconComponent('object.mailbox')
@@ -151,7 +152,7 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
                 inputUnconfirmed={!attempt.inputReceipt && attempt.phase === 'unknown'}
                 nativeAdmitted={nativeAdmitted}
                 logId={attempt.logId} log={attempt.logId ? diagnostics?.get(attempt.logId) : undefined}
-                inputReceipt={attempt.inputReceipt} inputStopReceipt={attempt.manualInput?.stopReceipt}
+                inputReceipt={attempt.inputReceipt} inputStopReceipt={promptWaitControl(attempt).stopReceipt}
                 originalRecord={attempt.inputReceipt ? undefined : <small className="mobile-message-tools__attempt-meta">
                   操作 {attempt.operationId}{attempt.runId ? ` · 运行 ${attempt.runId}` : ''}
                 </small>}

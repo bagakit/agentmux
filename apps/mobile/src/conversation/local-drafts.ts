@@ -7,6 +7,11 @@ import { DeviceProjectionError } from '../recovery/device-storage-lock'
 import { isTextBucket, type TextBucket } from '../recovery/device-draft-pages'
 import { readAttachmentDraft, DeviceWorkfaceRecordChangedError, getDeviceWorkface, conversationBuckets, type ConversationCommit, type ConversationConflict, type ConversationEdit, type ConversationValue, type DraftRecord, type DeviceWorkface, type UnstoredConversationDraft } from '../recovery/device-workface'
 
+export type PromptWaitControl = {
+  stopIntent?: { ref: AgentInputWaitRef; cancelOperationId: string }
+  stopReceipt?: AgentInputWaitStopReceipt
+}
+
 export type PromptAttempt = {
   operationId: string
   runId: string | null
@@ -21,7 +26,7 @@ export type PromptAttempt = {
   agentMuxNote?: string
   /** Frozen before original logical-main intake; old generic operations stay generic. */
   moteMain?: MobileMoteMainInput
-  mainThread?: Pick<MobileMoteMainInput, 'target' | 'identity'>
+  mainThread?: Pick<MobileMoteMainInput, 'target' | 'identity'> & PromptWaitControl
   /** This attempt took custody of the last edit; identical text can be a later draft. */
   threadDraftReleased?: true
   /** Live Core inspection only. Reopening requires a fresh read before an explicit retry. */
@@ -30,8 +35,7 @@ export type PromptAttempt = {
   message: string
   request?: { condition: AgentPromptCondition; execution: 'default' | 'immediate'; explicit: boolean; runtimeId: string | null }
   /** A new explicit producer, frozen before its first intake. Old exact requests stay exact. */
-  manualInput?: { agentSessionId: string; expectedRun: { runId: string }; runtimeId: string | null;
-    stopIntent?: { ref: AgentInputWaitRef; cancelOperationId: string }; stopReceipt?: AgentInputWaitStopReceipt }
+  manualInput?: { agentSessionId: string; expectedRun: { runId: string }; runtimeId: string | null } & PromptWaitControl
   /** Live projection only. Cold readers inspect the original Core key instead of restoring authority. */
   inputReceipt?: AgentInputSubmissionReceipt
   /** Live original Core observation; never serialized as cold authority. */
