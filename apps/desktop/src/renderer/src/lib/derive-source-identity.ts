@@ -18,6 +18,11 @@ export function deriveRuntimeId(state: AppState, hostId: string) {
   return deriveRuntimeRoutes(state).get(hostId)
 }
 
+/** Once a Runtime was confirmed, the original route must still identify it at delivery. */
+export function matchesDeriveRuntime(state: AppState, target: { hostId: string; runtimeId?: string | undefined }) {
+  return target.runtimeId === undefined || target.runtimeId === deriveRuntimeId(state, target.hostId)
+}
+
 /** Always protect the original Host/SID. A confirmed Runtime also identifies its other routes. */
 export function deriveSourceMatcher(sources: readonly AgentDeriveSource[], runtimeByHost?: ReadonlyMap<string, string>) {
   const excluded = new Set<string>()

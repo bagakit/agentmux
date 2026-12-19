@@ -3,7 +3,7 @@ import { allowsAgentDerivedExecutor, type AgentDeriveSource } from '@agentmux/co
 import { useAppStore, type AppState } from '../store'
 import { createAgentDirectorySelector, filterAgentDirectory } from '../lib/agent-directory'
 import { createConversationSpeakerMetadataReader } from '../lib/conversation-sender-details'
-import { deriveRuntimeRoutes, deriveSourceMatcher } from '../lib/derive-source-identity'
+import { deriveRuntimeRoutes, deriveSourceMatcher, matchesDeriveRuntime } from '../lib/derive-source-identity'
 import { originalSessionNameMetadata } from '../lib/session-name-metadata'
 import { selectedAgentSession, type ExistingAgentTarget } from '../lib/session-presentation'
 import { SelectionField } from './SelectionField'
@@ -28,6 +28,7 @@ const key = (hostId: string, sid: string) => JSON.stringify([hostId, sid])
 function currentLabel(target: ExistingAgentTarget) {
   let previous: unknown[] = [], label: string | undefined
   return (state: AppState) => {
+    if (!matchesDeriveRuntime(state, target)) return
     const agent = selectedAgentSession(state.sessions, target)
     if (!agent) return
     const timeline = state.timelines[agent.id]
@@ -66,7 +67,7 @@ export function ExistingAgentField({ sources, target, onSelect, container, busy,
       const { hostId, agentSessionId, presentationSessionId, name, searchText, hostLabel, workspacePath } = entry
       const value = key(hostId, agentSessionId)
       if (excluded(hostId, agentSessionId, entry.runtimeId ?? undefined)) return []
-      const target = { hostId, sessionId: agentSessionId, presentationSessionId }
+      const target = { hostId, sessionId: agentSessionId, presentationSessionId, ...(entry.runtimeId ? { runtimeId: entry.runtimeId } : {}) }
       const agent = selectedAgentSession(sessions, target)
       // A published reference grants no input capability. Sending still requires the owner's validation.
       const reason = entry.origin === 'source' ? text.sourceOnly : !agent ? text.missingSession
@@ -77,7 +78,8 @@ export function ExistingAgentField({ sources, target, onSelect, container, busy,
     })
   }, [entries, sessions, excluded, allowedExecutorIds, text])
   const value = target && key(target.hostId, target.sessionId)
-  const selected = options.find(option => option.value === value && option.target.presentationSessionId === target?.presentationSessionId)
+  const selected = options.find(option => option.value === value && option.target.presentationSessionId === target?.presentationSessionId &&
+    (target?.runtimeId === undefined || target.runtimeId === option.target.runtimeId))
   const closed = label && target && value && !excluded(target.hostId, target.sessionId) ? [{ value, label }] : []
   const warning = selected?.reason ?? (selected || closed.length ? null : text.unavailable)
   return <div className="existing-agent-field">
@@ -88,7 +90,7 @@ export function ExistingAgentField({ sources, target, onSelect, container, busy,
       emptyMessage={options.length ? text.noMatch : text.empty}
       onValueChange={value => {
         const option = options.find(option => option.value === value)
-        if (option && !option.disabled) onSelect(option.target)
+        if (option && !option.disabled && matchesDeriveRuntime(useAppStore.getState(), option.target)) onSelect(option.target)
       }} />
     {target ? <small role="status">{[warning, target.hostId, target.sessionId].filter(Boolean).join(' · ')}</small>
       : open && !options.length ? <small role="status">{text.empty}</small> : null}

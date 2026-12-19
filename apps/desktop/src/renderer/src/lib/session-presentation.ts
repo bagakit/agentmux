@@ -111,7 +111,7 @@ export function recoveryPresentation(sessions: readonly SessionSnapshot[], hostI
   return matches.length === 1 && match.hostId === hostId && uniqueSessionPresentation(sessions, match.id) === match ? match : null
 }
 
-export type ExistingAgentTarget = { hostId: string; sessionId: string; presentationSessionId: string }
+export type ExistingAgentTarget = { hostId: string; sessionId: string; presentationSessionId: string; runtimeId?: string | undefined }
 
 /** A recipient is selected by its original control identity inside one exact presentation.
  * Input admission and any Run-specific requirements remain with the operation owner. */

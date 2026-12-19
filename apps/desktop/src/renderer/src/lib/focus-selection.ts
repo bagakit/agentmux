@@ -1,6 +1,6 @@
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { agentRelationKey } from '@agentmux/core/agent-derived-actions'
-import { deriveRuntimeId } from './derive-source-identity'
+import { deriveRuntimeId, matchesDeriveRuntime } from './derive-source-identity'
 import { formatSessionAddress } from './agent-address'
 import { focusContextIdentityKey } from './focus-context-identity'
 import type { FocusContext } from './focus-context'
@@ -33,9 +33,10 @@ export function focusSelectionReferences(selection: ReadonlyMap<string, AgentMux
 
 export function focusRecipients(selection: ReadonlyMap<string, SelectedFocusAgent>) {
   const agents = new Map<string, SelectedFocusAgent>()
+  const state = useAppStore.getState()
   for (const [key, agent] of selection) {
     const identity = agent.sid ? agentRelationKey({ hostId: agent.hostId, agentSessionId: agent.sid },
-      agent.source?.runtimeId ?? agent.runtimeId) : key
+      agent.source ? agent.source.runtimeId ?? undefined : agent.runtimeId ?? deriveRuntimeId(state, agent.hostId)) : key
     if (!agents.has(identity)) agents.set(identity, agent)
   }
   return [...agents.values()]
@@ -84,8 +85,7 @@ export function queueFocusQuery(agents: readonly SelectedFocusAgent[], text: str
           { taskDelivery: true, onAdmitted: capture(session.control.run.runId), originalSession: session, originalMember: member })
       } else {
         const session = selectedAgentSession(state.sessions, { hostId, sessionId: sid, presentationSessionId: contextId })
-        const runtimeId = agent.runtimeId && deriveRuntimeId(state, hostId)
-        if (!session || runtimeId && runtimeId !== agent.runtimeId) continue
+        if (!session || !matchesDeriveRuntime(state, agent)) continue
         queued = state.send(session.id, text, reject, 'manual', undefined, { taskDelivery: true, onAdmitted: capture(session.control.run.runId) })
       }
       if (queued) results.set(agent, 'Queued')

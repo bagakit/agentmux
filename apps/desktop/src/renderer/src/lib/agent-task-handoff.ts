@@ -1,5 +1,5 @@
 import { allowsAgentDerivedExecutor, type AgentDeriveSource } from '@agentmux/core/agent-derived-actions'
-import { isDeriveSource } from './derive-source-identity'
+import { isDeriveSource, matchesDeriveRuntime } from './derive-source-identity'
 import { moteConnectionTarget } from './mote-connection-default'
 import { moteEntryDraftKey } from './mote-entry-hold'
 import type { MoteWorkfaceScope } from './mote-workface'
@@ -73,8 +73,9 @@ export async function handoffMoteTask(scope: MoteWorkfaceScope, createTask: (hos
 
 export function handoffAgentTask(reference: ExistingAgentTarget, task: PreparedAgentTask,
   onRejected: (issue: AgentTaskDeliveryIssue) => void, sources: readonly AgentDeriveSource[], allowedExecutorIds?: string[]): AgentTaskHandoff {
-  const session = selectedAgentSession(useAppStore.getState().sessions, reference)
-  if (!session ||
+  const state = useAppStore.getState()
+  const session = selectedAgentSession(state.sessions, reference)
+  if (!session || !matchesDeriveRuntime(state, reference) ||
     isTaskSource(sources, reference) ||
     allowedExecutorIds && !allowsAgentDerivedExecutor({ allowedExecutorIds }, session.executorId)) {
     return { ...task, state: 'not-queued', detail: '无法确认原 Agent，任务未发送。请重新选择会话。' }
