@@ -1,6 +1,7 @@
 import { checkParts, checkResource, isStyledHistory, type ContextHistoryFormat, type ContextMessagePart } from './message-content.js'
 import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
+import { parseSearch, parseSearchResult, type ContextSearch, type ContextSearchResult } from './search.js'
 import { discoveryLimits, isConversationName, type ConversationPage } from './discovery.js'
 import { rpcRecord } from '../rpc-data.js'
 import { contextCapabilities, contextEvents, hookStatuses, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
@@ -44,6 +45,7 @@ type ContextAccount = Pick<ContextSource, 'adapterId' | 'accountId'>
 type SourceMutation = { source: ContextSource; expectedRevision?: string }
 type SourcePolicy = Pick<HumanSource, 'enabled' | 'retention'>
 export type HumanSourceParamsMap = {
+  'context.search': ContextSearch
   'context.query': ContextQuery
   'context.around': ContextAround
   'context.discover': ContextAccount & (
@@ -63,6 +65,7 @@ export type HumanSourceParamsMap = {
   'context.resource': { source: ContextSource; sequence: number; resourceId: string; purpose?: 'preview' }
 }
 export type HumanSourceResultMap = {
+  'context.search': ContextSearchResult
   'context.query': ContextQueryResult
   'context.around': ContextAroundResult
   'context.discover': ContextAccount & ConversationPage & { refine?: true }
@@ -80,7 +83,7 @@ export type HumanSourceResultMap = {
 }
 export type HumanSourceMethod = keyof HumanSourceParamsMap
 export const HUMAN_SOURCE_METHODS = {
-  'context.query':'short', 'context.around':'short', 'context.discover':'long',
+  'context.search':'short', 'context.query':'short', 'context.around':'short', 'context.discover':'long',
   'context.accounts': 'short', 'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
   'context.background-source': 'long', 'context.collect': 'long', 'context.history': 'short', 'context.item': 'short', 'context.resource': 'long'
 } as const satisfies Record<HumanSourceMethod, 'short' | 'long'>
@@ -99,7 +102,7 @@ const fields = {
   'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich'],
   'context.item': ['source', 'sequence', 'rich'],
   'context.resource': ['source', 'sequence', 'resourceId', 'purpose']
-} as const satisfies Record<Exclude<HumanSourceMethod,'context.query'|'context.around'>, readonly string[]>
+} as const satisfies Record<Exclude<HumanSourceMethod,'context.search'|'context.query'|'context.around'>, readonly string[]>
 
 function checkPolicy(p: Record<string, unknown>, code: Code) {
   if ('continuous' in p && (typeof p.continuous !== 'boolean' || p.continuous && !p.enabled)) invalid(code)
@@ -108,6 +111,7 @@ function checkPolicy(p: Record<string, unknown>, code: Code) {
 
 export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, value: unknown): HumanSourceParamsMap[M] {
   const code = 'INVALID_CONTROL_REQUEST'
+  if (method==='context.search') return parseSearch(value) as HumanSourceParamsMap[M]
   if (method==='context.query') return parseQuery(value) as HumanSourceParamsMap[M]
   if (method==='context.around') return parseAround(value) as HumanSourceParamsMap[M]
   const p = rpcRecord(value, fields[method as keyof typeof fields], code)
@@ -258,6 +262,7 @@ function recentPreview(value: unknown, bodies = false, rich?: ContextHistoryForm
 export function parseHumanSourceResult<M extends HumanSourceMethod>(
   method: M, value: unknown, input: HumanSourceParamsMap[M]
 ): HumanSourceResultMap[M] {
+  if (method==='context.search') return parseSearchResult(value,input as ContextSearch) as HumanSourceResultMap[M]
   if (method==='context.query') return parseQueryResult(value,input as ContextQuery) as HumanSourceResultMap[M]
   if (method==='context.around') return parseAroundResult(value,input as ContextAround) as HumanSourceResultMap[M]
   if (method==='context.discover') {
