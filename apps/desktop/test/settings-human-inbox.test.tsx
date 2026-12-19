@@ -897,3 +897,62 @@ it('gives an explicit earlier page priority over a slow background check and dis
     expect(history.mock.calls[2]![0].after).toBe(latest.sequence)
   } finally { vi.useRealTimers() }
 })
+
+it.each(['failed activity', 'failed reconnect', 'saved', 'paused', 'before the timer'])(
+  'reconciles one history read after collection with a pending update (%s)', async outcome => {
+    const watch = vi.spyOn(api.userContext, 'onChange')
+    const local = Promise.withResolvers<UserContextResultMap['context.collect']>()
+    collect.mockReturnValueOnce(local.promise)
+    history.mockResolvedValueOnce({ source: first, events: [latest], next: null })
+      .mockResolvedValue({ source: first, events: [{ ...latest, hooks: [receipt] }], next: null })
+    await dom.render(<HumanInbox />)
+    await act(async () => rail()[0]!.click())
+    await click('Collect now')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const [notify, state] = watch.mock.calls[0]!
+      const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      for (let n = 0; n < 8; n++) {
+        if (outcome === 'failed reconnect') state('ready')
+        else notify({ kind: 'activity', source: first, scopeId: 'home', subscriptionId: 'original' })
+      }
+      if (outcome !== 'before the timer') await tick()
+      expect(history).toHaveBeenCalledOnce()
+      if (outcome === 'paused') await click('Pause')
+      await act(async () => {
+        if (outcome.startsWith('failed')) local.reject(Error('Unconfirmed page'))
+        else local.resolve({ ...base, source: first, revision: 'new', page: { received: 1, written: 1 },
+          ...(outcome === 'paused' && { more: true, coverage: 'partial' as const }) })
+      })
+      await tick()
+      expect(log()).toContain('Outcome unknown')
+      if (outcome.startsWith('failed')) expect(log()).toContain('Unconfirmed page')
+      if (outcome === 'paused') expect(log()).toContain('Paused')
+      expect(history).toHaveBeenCalledTimes(2)
+      expect(collect).toHaveBeenCalledOnce()
+      expect(configure).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+it('never spends a pending collection update on a different account with the same channel', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const local = Promise.withResolvers<UserContextResultMap['context.collect']>()
+  collect.mockReturnValueOnce(local.promise)
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Collect now')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    watch.mock.calls[0]![0]({ kind: 'activity', source: first, scopeId: 'home', subscriptionId: 'original' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    await act(async () => rail()[1]!.click())
+    await act(async () => local.reject(Error('Unconfirmed page')))
+    expect(log()).not.toContain('Unconfirmed page')
+    expect(history.mock.calls.map(([request]) => request.source)).toEqual([first, second])
+    history.mockResolvedValueOnce({ source: first, events: [{ ...latest, hooks: [receipt] }], next: null })
+    await act(async () => rail()[0]!.click())
+    expect(log()).toContain('Outcome unknown')
+    expect(history.mock.calls.map(([request]) => request.source)).toEqual([first, second, first])
+    expect(collect).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})
