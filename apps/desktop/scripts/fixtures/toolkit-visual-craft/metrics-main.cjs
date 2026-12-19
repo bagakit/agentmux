@@ -184,6 +184,22 @@ app.whenReady().then(async () => {
     await waitUntil("document.querySelector('.toolkit-status-metric-details')?.textContent.includes('128.0 GiB')")
     await capture('toolkit-status-narrow-performance.png', 420, 460, 'dark', 'performance')
     await capture('toolkit-performance-overview.png', 920, 820, 'dark', 'performance')
+    const compactWidth = await read("document.querySelector('.performance-popover').clientWidth")
+    await read(`document.querySelector('.performance-live [aria-label="Inspect App CPU peak"]').click()`)
+    await waitUntil(`document.querySelectorAll('.performance-live .performance-trend__cursor').length === 2`)
+    await capture('toolkit-performance-inspect.png', 920, 820, 'dark', 'load')
+    await read(`document.querySelector('.performance-live [aria-label="Clear App CPU sample selection"]').click()`)
+    for (const id of ['resources', 'reclaim', 'diagnostics', 'artifacts']) {
+      await read(`document.querySelector('[data-performance-section-tab="${id}"]').click()`)
+      await waitUntil(`document.querySelector('[data-performance-section="${id}"]')?.clientHeight > 0`)
+      if (id === 'reclaim') await waitUntil("document.querySelector('.performance-cache-bar')?.clientWidth > 0")
+      await capture('toolkit-performance-' + id + '.png', 920, 820, 'dark', id)
+      assert.equal(await read(`(() => {
+        const body = document.querySelector('.performance-body')
+        return body.scrollWidth <= body.clientWidth + 1
+      })()`), true, id + ' fits the Performance reader')
+    }
+    await read(`document.querySelector('[data-performance-section-tab="overview"]').click()`)
     await read("document.querySelector('.performance-status-details > summary').click()")
     await waitUntil("document.querySelector('.performance-status-details[open] .toolkit-status-metric-details')?.clientHeight > 0")
     await read("document.querySelector('.performance-status-details > summary').click()")
@@ -200,6 +216,8 @@ app.whenReady().then(async () => {
     await read(`document.querySelector('[aria-label="Compact Performance"]').click()`)
     await waitUntil("document.querySelector('.performance-workbench[data-expanded=false]')")
     await capture('toolkit-performance-still.png', 920, 820, 'light', 'performance')
+    assert.equal(await read("document.querySelector('.performance-popover').clientWidth"), compactWidth,
+      'First open and return from expanded mode share the same compact width')
     await restoreMotion()
     await read("document.querySelector('[data-toolkit-close]').click()")
     win.setContentSize(420, 460)

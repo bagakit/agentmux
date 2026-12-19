@@ -1,6 +1,8 @@
 import { AGENT_OBSERVATION_TOOL_ID, OUTPUT_BUCKET_MS, outputThroughput } from '@agentmux/core/output-throughput'
 import { BuiltinAgentObservationSettings } from '../../../src/renderer/src/components/settings/BuiltinAgentObservationSettings'
 import { DEFAULT_AGENT_OBSERVATION_PREFERENCES } from '../../../src/shared/toolkit-preferences'
+import { offlineProfiles, offlineSnapshot } from '../performance-reclaim/offline-data'
+import { parseRendererCacheResult } from '@agentmux/core/control'
 import { usageSample } from './usage-sample'
 import { createRoot } from 'react-dom/client'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
@@ -49,6 +51,21 @@ readings.observation!.diagnostics = { state: 'available', observedAt: now, lastS
     ] })
   }
 } }
+api.browser.listProfiles = async () => structuredClone(offlineProfiles)
+api.browser.listTargets = async () => ({ targets: [], coverage: 'complete' })
+api.browser.onTargetsChanged = () => () => {}
+api.browser.inspectProfileStorage = async profileId => ({
+  snapshot: { ...offlineSnapshot(profileId), observedAt: now }, receipt: null, pending: []
+})
+api.performance.inspectCache = async input => parseRendererCacheResult({
+  ...input, schema: 'agentmux.renderer-cache.v1', scope: 'renderer-process-platform-cache', units: 'bytes',
+  action: 'inspect', status: 'completed', timing: { requestedAt: now, finishedAt: now },
+  sourceVerified: { before: true, after: true }, clear: { requested: false, completed: false },
+  before: { sampledAt: now, usage: Object.fromEntries(Object.entries({
+    images: 27, scripts: 16, fonts: 4, cssStyleSheets: 2, xslStyleSheets: 0, other: 1
+  }).map(([name, mib]) => [name, { count: mib, sizeBytes: mib * 2 ** 20, decodedBytes: 0 }])) },
+  after: null, issues: []
+}, input, 'inspect')
 const definition: ToolkitInlineToolConfiguration = { id: 'quota', name: 'Quota', icon: 'gauge', enabled: true, revision: 'test-version',
   showStatusMetric: true, statusBar: 'icon', autoStart: false, workspacePath: '/', script: 'test()', args: [] }
 const execution: ToolkitConfirmedResult = { definition, executionId: 'test-execution', invocationId: 'test-execution',
