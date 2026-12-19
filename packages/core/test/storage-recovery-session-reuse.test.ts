@@ -9,6 +9,8 @@ import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../s
 import { readCurrentSessionDatabase, sessionDatabaseFile } from '../src/agent-session-database.js'
 import { AgentMuxStorageRecovery, type RecoveryGeneration } from '../src/storage-recovery.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
+import { BackupScheduler } from '../src/storage-backup-scheduler.js'
+import * as snapshot from '../src/storage-snapshot.js'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -17,7 +19,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-async function fixture(unrelatedBytes = 0, retention = 5) {
+async function fixture(unrelatedBytes = 0, retention = 5, extra: snapshot.RecoverySource[] = []) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-session-reuse-')))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const store = new AgentMuxFileAgentSessionStore(join(root, 'agent-sessions.json'))
@@ -34,7 +36,7 @@ async function fixture(unrelatedBytes = 0, retention = 5) {
   })
   const source = sessionRecoverySource(store)
   const makeOwner = () => {
-    const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-namespace', [source], retention)
+    const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-namespace', [source, ...extra], retention)
     cleanups.push(() => owner.dispose())
     return owner
   }
@@ -68,6 +70,200 @@ async function nextAutomatic(owner: AgentMuxStorageRecovery) {
   expect(owner.status().state).toBe('capturing')
   return await owner.capture({ changedOnly: true })
 }
+
+it.each(['carry', 'publication', 'failed publication'] as const)(
+  'charges actual Session object reads during %s without recapturing the original', async phase => {
+    let revision = 0
+    let replace: (() => Promise<void>) | undefined
+    const draft: snapshot.RecoverySource = { id: 'draft', async capture(directory) {
+      if (phase !== 'carry') await replace?.()
+      const file = join(directory, 'draft')
+      await writeFile(file, String(++revision), { mode: 0o600 })
+      return { revision: String(revision), gaps: [], members: [
+        { id: 'draft', target: f.store.path + '.draft', kind: 'file', file, capturedAt: Date.now() }
+      ] }
+    } }
+    const f = await fixture(0, 5, [draft])
+    const first = await f.owner.capture()
+    const member = await f.database(first), path = f.owner.blobPath(member.sha256)
+    replace = async () => {
+      const bytes = await readFile(path)
+      if (phase === 'failed publication') bytes[0] = 0
+      await writeFile(path + '.new', bytes, { mode: 0o600 })
+      await rename(path + '.new', path)
+    }
+    const reads = vi.spyOn(snapshot, 'hashRecoveryFile')
+    const finish = vi.spyOn(BackupScheduler.prototype, 'finish')
+    enableAutomaticCapture()
+    if (phase === 'carry') await replace()
+    f.owner.changed(draft.id)
+    const pending = nextAutomatic(f.owner)
+    if (phase === 'failed publication') {
+      await expect(pending).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+      expect(f.owner.status().lastGeneration?.generationId).toBe(first.generationId)
+    } else expect((await pending).gaps).toEqual([])
+    expect(reads.mock.calls.filter(([file]) => file === path)).toHaveLength(1)
+    const paid = finish.mock.calls.at(-1)![0]!
+    expect(paid?.selected).toEqual(new Set([draft.id]))
+    expect(paid.costs.get(f.source.id)?.hashedBytes).toBe(member.bytes)
+    expect(f.captures).toHaveBeenCalledTimes(1)
+    if (phase === 'failed publication') return
+    replace = undefined
+    reads.mockClear()
+    f.owner.changed(draft.id)
+    const warm = await nextAutomatic(f.owner)
+    expect(reads).not.toHaveBeenCalledWith(path)
+    expect(finish.mock.calls.at(-1)![0]!.costs.get(f.source.id)?.hashedBytes).toBe(0)
+    expect(await f.retainedReceipt(warm)).toBe('original-ack')
+    expect(f.owner.status().pending).toBe(false)
+    expect((await f.owner.capture()).gaps).toEqual([])
+    expect(finish.mock.calls.at(-1)![0]).toBeUndefined()
+  })
+
+it.each(['RECOVERY_SPACE_UNAVAILABLE', 'EIO'])(
+  'recovers after an unselected Session falls back to its original and encounters %s', async code => {
+    let revision = 0
+    const draft: snapshot.RecoverySource = { id: 'draft', async capture() {
+      return { revision: String(++revision), members: [], gaps: [] }
+    } }
+    const f = await fixture(31 * 1024 ** 2, 5, [draft])
+    const first = await f.owner.capture(), cut = await f.sessionCut(first)
+    const database = cut.members.find(member => member.id === 'database')!
+    const object = f.owner.blobPath(database.sha256)
+    // Rechecking the replaced database costs more than a normal batch.
+    // A missing sibling then forces a fresh snapshot from the Session Store.
+    await copyFile(object, object + '.new')
+    await rename(object + '.new', object)
+    await unlink(f.owner.blobPath(cut.members.find(member => member.id === 'incarnation')!.sha256))
+    f.captures.mockRejectedValueOnce(Object.assign(Error('temporary snapshot failure'), { code }))
+    const published = vi.spyOn(BackupScheduler.prototype, 'published')
+    enableAutomaticCapture()
+    f.owner.changed(draft.id)
+    const gap = await nextAutomatic(f.owner)
+    expect(gap.gaps).toEqual([{ sourceId: f.source.id, code }])
+    expect(f.captures).toHaveBeenCalledTimes(2)
+    expect(published.mock.calls[0]![2].get(f.source.id)?.hashedBytes).toBe(database.bytes)
+    const retry = code === 'RECOVERY_SPACE_UNAVAILABLE'
+    expect(f.owner.status().pending).toBe(retry)
+    const deadline = Math.ceil(database.bytes * 1000 / 1024 ** 2)
+    vi.advanceTimersByTime(deadline - 1)
+    expect(f.owner.status().state).not.toBe('capturing')
+    vi.advanceTimersByTime(1)
+    if (!retry) {
+      expect(f.owner.status().pending).toBe(false)
+      f.owner.changed(draft.id)
+      vi.advanceTimersByTime(30_000)
+    }
+    expect(f.owner.status().state).toBe('capturing')
+    const recovered = await f.owner.capture({ changedOnly: true })
+    expect(recovered.gaps).toEqual([])
+    expect(f.captures).toHaveBeenCalledTimes(3)
+    expect(f.owner.status().pending).toBe(false)
+    expect(await f.retainedReceipt(first)).toBe('original-ack')
+    expect(await f.retainedReceipt(recovered)).toBe('original-ack')
+  })
+
+it('keeps the pending Session retry deadline when a draft batch also has to fall back', async () => {
+  const draft: snapshot.RecoverySource = { id: 'draft', async capture() {
+    return { revision: 'draft', members: [], gaps: [] }
+  } }
+  const f = await fixture(0, 5, [draft])
+  const first = await f.owner.capture(), cut = await f.sessionCut(first)
+  const issue = { sourceId: f.source.id, code: 'RECOVERY_SPACE_UNAVAILABLE' }
+  const read = f.source.captureIncremental!.bind(f.source)
+  f.source.captureIncremental = async (...args) => ({ ...await read(...args), gaps: [issue] })
+  enableAutomaticCapture()
+  f.owner.changed(f.source.id)
+  // Two consecutive resource gaps leave a retry due in 60 seconds.
+  expect((await nextAutomatic(f.owner)).gaps).toEqual([issue])
+  expect((await nextAutomatic(f.owner)).gaps).toEqual([issue])
+  f.source.captureIncremental = read
+  await unlink(f.owner.blobPath(cut.members.find(member => member.id === 'incarnation')!.sha256))
+  f.captures.mockRejectedValueOnce(Object.assign(Error('temporary snapshot failure'), { code: issue.code }))
+  f.owner.changed(draft.id)
+  vi.advanceTimersByTime(30_000)
+  expect(f.owner.status().state).toBe('capturing')
+  const interim = await f.owner.capture({ changedOnly: true })
+  expect(interim.gaps).toEqual([issue, { sourceId: f.source.id, code: snapshot.pendingCapture }])
+  vi.advanceTimersByTime(29_999)
+  expect(f.owner.status().state).not.toBe('capturing')
+  vi.advanceTimersByTime(1)
+  expect(f.owner.status().state).toBe('capturing')
+  const recovered = await f.owner.capture({ changedOnly: true })
+  expect(recovered.gaps).toEqual([])
+  expect(await f.retainedReceipt(recovered)).toBe('original-ack')
+  expect(f.owner.status().pending).toBe(false)
+})
+
+it.each([0, 16])('charges cold retirement to the replacing Provider group with %i unrelated groups', async unrelated => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-retained-cost-')))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  let round = 0
+  const source: snapshot.RecoverySource = { id: snapshot.providerSource, async capture(directory) {
+    const step = ++round
+    const members: snapshot.RecoverySourceMember[] = []
+    const add = async (session: string, name: string) => {
+      const file = join(directory, session + '-' + name)
+      await writeFile(file, session + name + step, { mode: 0o600 })
+      members.push({ id: JSON.stringify([session, name]), target: join(root, session + '-' + name),
+        file, kind: 'file', capturedAt: Date.now() })
+    }
+    if (step <= 2) await add('original', 'history')
+    if (step === 2) {
+      await add('original', 'summary')
+      for (let i = 0; i < unrelated; i++) await add('other-' + i, 'history')
+    }
+    return { revision: String(step), gaps: [{ sourceId: this.id, code: 'EIO' }], members }
+  } }
+  const openOwner = () => {
+    const owner = new AgentMuxStorageRecovery(join(root, 'store'), 'original-namespace', [source], 2)
+    cleanups.push(() => owner.dispose())
+    return owner
+  }
+  const writer = openOwner(), first = await writer.capture(), second = await writer.capture()
+  await writer.dispose()
+  const owner = openOwner()
+  const reads = vi.spyOn(snapshot, 'hashRecoveryFile')
+  const published = vi.spyOn(BackupScheduler.prototype, 'published')
+  enableAutomaticCapture()
+  owner.changed()
+  await nextAutomatic(owner)
+  const expected = ['originalhistory2', 'originalsummary2']
+  expect(reads.mock.calls.map(([path]) => path)).toEqual(expected.map(value => owner.blobPath(snapshot.recoveryDigest(value))))
+  expect(published.mock.calls[0]![2].get(source.id)?.hashedBytes).toBe(Buffer.byteLength(expected.join('')))
+  const ids = (await owner.list()).map(item => item.generationId)
+  expect(ids).toContain(second.generationId)
+  expect(ids).not.toContain(first.generationId)
+})
+
+it('paces a rechecked source without waking it or sliding a pending capture or retry', () => {
+  enableAutomaticCapture()
+  const session = snapshot.sessionSource, draft = 'draft', cuts: string[][] = []
+  const sources = new Map([session, draft].map(id => [id, { id, async capture() { throw Error('unexpected I/O') } }]))
+  const scheduler = new BackupScheduler(sources, () => {
+    const selected = scheduler.begin(true, true)!
+    cuts.push([...selected])
+    scheduler.published(selected, [], new Map())
+    scheduler.finish({ selected, costs })
+  })
+  const costs = new Map([[session, { hashedBytes: 64 * 1024 ** 2, elapsedMs: 0 }]])
+  try {
+    scheduler.finish({ selected: new Set([draft]), costs })
+    expect(scheduler.pending).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    scheduler.changed(session)
+    scheduler.changed(draft)
+    vi.advanceTimersByTime(63_999)
+    expect(cuts).toEqual([[draft]])
+    vi.advanceTimersByTime(1)
+    expect(cuts).toEqual([[draft], [session]])
+    scheduler.published(new Set([session]), [{ sourceId: session, code: 'RECOVERY_SPACE_UNAVAILABLE' }], new Map())
+    scheduler.finish({ selected: new Set([draft]), costs })
+    vi.advanceTimersByTime(30_000)
+    expect(cuts).toEqual([[draft], [session], [session]])
+    expect(scheduler.pending).toBe(false)
+  } finally { scheduler.dispose() }
+})
 
 // A second SQLite connection in this process would share SQLite's lock table.
 // Ask the kernel from another process whether the writer still owns RESERVED.

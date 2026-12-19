@@ -32,7 +32,7 @@ function run(args, overrides = {}) {
   assert.equal(result.error, undefined, 'The selected gate must actually finish')
   return result
 }
-async function tests(label, mutation, pattern, config = testConfig) {
+async function tests(label, mutation, pattern, config = testConfig, focusedCount) {
   const output = join(evidence, label + '.private.json'), loads = join(evidence, label + '.loads.private.ndjson'), dependencies = join(evidence, label + '.dependencies.private.ndjson'), cold = join(evidence, label + '.cold.private.ndjson')
   for (const path of [loads, dependencies, cold]) await writeFile(path, '', { mode: 0o600 })
   const selected = mutation && mode === '--capture' && config === testConfig
@@ -54,7 +54,7 @@ async function tests(label, mutation, pattern, config = testConfig) {
   }
   for (const name of ['agent-session-store.ts', 'storage-recovery.ts', 'storage-snapshot.ts', 'storage-recovery-sources.ts']) assert.ok(sources.some(source => source.path === join(root, 'packages/core/src', name)), 'The actual owner must be consumed: ' + name)
   const nativeIdentity = ['reread-native-identities', 'reuse-rewritten-native-identity', 'accept-unqualified-native-cut'].includes(mutation)
-  if (mode === '--capture' && (!mutation || nativeIdentity)) {
+  if (mode === '--capture' && ((!mutation && config === testConfig) || nativeIdentity)) {
     for (const path of ['core/src/providers/native-session-catalog-files.ts', 'core/src/native-jsonl-history-reader.ts',
       'providers/src/codex/native-catalog.ts', 'providers/src/claude/native-catalog.ts'])
       assert.ok(sources.some(source => source.path === join(root, 'packages', path)), 'Native owner source was not loaded: ' + path)
@@ -67,11 +67,14 @@ async function tests(label, mutation, pattern, config = testConfig) {
       !failure.failureMessages.some(message => /timed out|Failed to resolve|mutation anchor changed/isu.test(message))), 'No setup failure may masquerade as a causal rejection')
     assert.ok(sources.some(source => source.mutation === mutation), 'The bearing source mutation actually executed')
   } else {
-    assert.equal(result.status, 0, result.stdout + result.stderr); assert.equal(report.numTotalTests, expectedCount); assert.equal(report.numPassedTests, expectedCount)
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    if (focusedCount === undefined) assert.equal(report.numTotalTests, expectedCount)
+    assert.equal(report.numPassedTests, focusedCount ?? expectedCount)
     assert.equal(report.numFailedTests, 0); assert.equal(report.success, true)
   }
   receipt.phases.push({ label, mutation: mutation ?? null, exitCode: result.status, passed: report.numPassedTests, failed: report.numFailedTests, output, loads, dependencies, cold })
-  console.log(label + ': ' + (mutation ? 'business mutation rejected' : expectedCount + '/' + expectedCount + ' passed'))
+  const count = focusedCount ?? expectedCount
+  console.log(label + ': ' + (mutation ? 'business mutation rejected' : count + '/' + count + ' passed'))
   return report
 }
 try {
@@ -165,6 +168,18 @@ try {
   }
   if (mode === '--capture') {
     const coverage = 'storage-recovery-coverage.config.mts'
+    const reuse = 'storage-recovery-session-reuse.config.mts'
+    await tests('verification-costs', null,
+      'charges actual Session object reads|charges cold retirement|paces a rechecked source|recovers after an unselected Session|keeps the pending Session retry deadline', reuse, 9)
+    variants.push(['lose-fallback-retry', 'recovers after an unselected Session.*RECOVERY_SPACE_UNAVAILABLE', reuse],
+      ['move-pending-retry', 'keeps the pending Session retry deadline', reuse],
+      ['permanent-cooldown', 'recovers after an unselected Session.*EIO', reuse],
+      ['skip-carry-cost', 'charges actual Session object reads during carry', reuse],
+      ['skip-publication-cost', 'charges actual Session object reads during .*publication', reuse],
+      ['misattribute-retirement', 'charges cold retirement', reuse],
+      ['skip-verification-delay', 'paces a rechecked source', reuse],
+      ['slide-verification-delay', 'paces a rechecked source', reuse],
+      ['wake-unselected', 'paces a rechecked source', reuse])
     variants.push(['forget-overdue-history', 'keeps an expired maintenance deadline', coverage],
       ['reject-replaced-object', 'rechecks the replacement inode once', coverage],
       ['capture-after-disposal', 'runs a queued full capture only', coverage])
@@ -172,6 +187,13 @@ try {
       ['lose-cold-history', 'rediscovers older private history', coverage],
       ['ignore-older-database', 'superseded private Session database', coverage],
       ['starve-history', 'advances retained history before', coverage],
+      ['skip-archived-prefix', 'shares only a verified archived prefix after append', coverage],
+      ['trust-archive-growth', 'shares only a verified archived prefix after rewrite', coverage],
+      ['trust-unproven-sharing', 'requires physical sharing after truncation', coverage],
+      ['freeze-prefix-miss', 'reconsiders a prefix mismatch', coverage],
+      ['unbounded-failed-prefix', 'bounds a failed prefix proof', coverage],
+      ['freeze-sharing-status', 'rechecks transient sharing', coverage],
+      ['retry-useless-compression', 'avoids repeating a no-gain', coverage],
       ['skip-history-sharing', 'shares a reused original on APFS', coverage],
       ['trust-cached-history-path', 'without reopening a previously reused Provider path', coverage],
       ['leave-history-backlog', 'drains retained objects without new captures', coverage])
@@ -204,7 +226,8 @@ try {
     receipt.sourceHashes[path] = sha(await readFile(join(root, path)))
   }
   const verificationPaths = ['packages/core/scripts/helpers/recovery-dependency-proof.mjs','packages/core/scripts/verify-recovery-backup.mjs', 'packages/core/test/storage-recovery-capture.config.mts', 'packages/core/test/storage-restore.config.mts', 'packages/core/test/storage-recovery-capture.test.ts', 'packages/core/test/storage-recovery-idle.test.ts', 'packages/core/test/storage-restore.test.ts', 'packages/core/test/helpers/prompt-receipt-source-loader.mjs', 'packages/core/test/helpers/storage-recovery-source-cli.ts', 'packages/core/test/helpers/storage-recovery-staging-writer.mjs', 'packages/core/test/helpers/prompt-receipt-reader.mjs', 'packages/core/test/helpers/prompt-receipt-process.ts', 'packages/core/test/helpers/storage-spatial-reader.mjs', process.execPath]
-  if (mode === '--capture') verificationPaths.push('packages/core/test/storage-recovery-coverage.config.mts', 'packages/core/test/storage-recovery-coverage.test.ts',
+  if (mode === '--capture') verificationPaths.push('packages/core/test/storage-recovery-session-reuse.config.mts', 'packages/core/test/storage-recovery-session-reuse.test.ts',
+    'packages/core/test/storage-recovery-coverage.config.mts', 'packages/core/test/storage-recovery-coverage.test.ts',
     'packages/core/test/storage-recovery-compaction-lifecycle.test.ts', 'packages/core/test/storage-recovery-session-witness.test.ts')
   if (mode === '--capture') verificationPaths.push('packages/core/test/storage-recovery-retention.config.mts', 'packages/core/test/storage-recovery-retention.test.ts')
   for (const path of verificationPaths) receipt.verificationHashes[path] = sha(await readFile(isAbsolutePath(path) ? path : join(root, path)))

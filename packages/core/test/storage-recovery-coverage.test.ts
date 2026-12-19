@@ -213,7 +213,7 @@ async function objectStorage(path: string) {
   return { ino, ctimeNs, bytes: Number(size), allocated: Number(blocks * 512n), mode: Number(mode & 0o7777n) }
 }
 
-async function physicalStorageFixture(bodies: Buffer[], shared = false) {
+async function physicalStorageFixture(bodies: Buffer[], shared = false, retention = 2, sparse = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-physical-')))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const identity = (name: string) => ({ id: JSON.stringify(['original-agent', name]), target: join(root, name), kind: 'file' as const })
@@ -224,20 +224,23 @@ async function physicalStorageFixture(bodies: Buffer[], shared = false) {
   let carried: RecoveryCaptureMember[] | undefined
   const native = { id: 'provider.native', ...recoverySourceCapture(async (output, reuse) => {
     const members: RecoveryCaptureMember[] = carried?.slice() ?? []
-    if (!carried) for (const { member } of originals) {
+    if (!carried) for (const { member, bytes } of originals) {
       const file = join(output, recoveryDigest(member.id))
       if (reuse || shared) members.push(await captureRecoveryFile(member, file, 'file', reuse))
       else {
         const revision = await recoveryFileRevision(member.target)
         if (!revision) throw Error('Missing original Provider file revision')
-        await writeFile(file, await readFile(member.target), { mode: 0o600 })
+        if (sparse) {
+          const empty = await open(file, 'wx', 0o600)
+          try { await empty.truncate(bytes.length) } finally { await empty.close() }
+        } else await writeFile(file, await readFile(member.target), { mode: 0o600 })
         members.push({ ...member, file, revision, capturedAt: Date.now() })
       }
     }
     members.push(await captureRecoveryFile(note, join(output, 'note'), 'file', reuse))
     return { members, revision: directoryRevision(members), gaps: [] }
   }) }
-  const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [native])
+  const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [native], retention)
   const attempts = vi.spyOn(await import('node:child_process'), 'spawn')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   cleanups.push(async () => { attempts.mockRestore(); vi.useRealTimers() }, () => owner.dispose())
@@ -261,7 +264,8 @@ async function physicalStorageFixture(bodies: Buffer[], shared = false) {
     const sha256 = recoveryDigest(bytes), path = owner.blobPath(sha256), before = await objectStorage(path)
     expect(retained).toContainEqual(expect.objectContaining({ ...member, sha256, bytes: bytes.length, revision: await recoveryFileRevision(member.target) }))
     expect(before).toMatchObject({ bytes: bytes.length, mode: 0o600 })
-    expect(before.allocated).toBeGreaterThanOrEqual(bytes.length)
+    if (sparse) expect(before.allocated).toBeLessThan(bytes.length)
+    else expect(before.allocated).toBeGreaterThanOrEqual(bytes.length)
     return { path, target: member.target, before }
   }))
   const publish = async (change: 'reuse' | 'retire' | 'cached' | 'manual') => {
@@ -291,6 +295,87 @@ async function physicalStorageFixture(bodies: Buffer[], shared = false) {
 describe.runIf(process.platform === 'darwin')('automatic Provider storage', () => {
   const history = Buffer.alloc(2 * 1024 * 1024, '{"text":"kept"}\n')
   const offsets = [0n, 1024n * 1024n, BigInt(history.length - 4096)]
+
+  it.each(['append', 'rewrite then append'] as const)('shares only a verified archived prefix after %s', async change => {
+    const old = randomBytes(2 * 1024 * 1024 + 37)
+    const fixture = await physicalStorageFixture([old])
+    const { target, path, before } = fixture.objects[0]!
+    const next = Buffer.concat([old, randomBytes(16384)])
+    if (change === 'rewrite then append') next[123456] = next[123456]! ^ 1
+    await writeFile(target, next)
+    const second = await fixture.publish('reuse')
+    const newer = fixture.owner.blobPath(recoveryDigest(next))
+    const current = await objectStorage(path)
+    expect(fixture.attempts).not.toHaveBeenCalled()
+    expect((await readFile(path)).equals(old)).toBe(true)
+    if (change === 'append') {
+      expect(current.allocated).toBeLessThanOrEqual(before.allocated)
+      expect(current.ino).not.toBe(before.ino)
+      expect(current.ino).not.toBe((await objectStorage(newer)).ino)
+      expect(await deviceOffsets(path, offsets)).toEqual(await deviceOffsets(newer, offsets))
+    } else {
+      expect(current).toEqual(before)
+    }
+    await writeFile(target, 'replacement')
+    expect((await readFile(newer)).equals(next)).toBe(true)
+    expect((await fixture.owner.readManifest(second.generationId, true)).hash).toBe(second.manifestHash)
+    await fixture.reopen()
+  })
+
+  it('preserves a sparse old file when the same prefix is dense in the new archive', async () => {
+    const old = Buffer.alloc(history.length + 37)
+    const fixture = await physicalStorageFixture([old], false, 2, true)
+    const { target } = fixture.objects[0]!
+    const next = Buffer.concat([old, randomBytes(16384)])
+    await writeFile(target, next)
+    await fixture.publish('reuse')
+    expect((await objectStorage(fixture.owner.blobPath(recoveryDigest(next)))).allocated).toBeGreaterThanOrEqual(next.length)
+    await fixture.unchanged()
+    await fixture.reopen()
+  })
+
+  it('requires physical sharing after truncation and retries a transient failure', async () => {
+    const old = randomBytes(history.length + 37)
+    const fixture = await physicalStorageFixture([old], false, 3)
+    const { target, path } = fixture.objects[0]!
+    const next = Buffer.concat([old, randomBytes(16384)])
+    await writeFile(target, next)
+    const proof = vi.spyOn(await import('../src/native-file-clone.js'), 'sharesFirstDarwinBlock').mockReturnValue(false)
+    try {
+      await fixture.publish('reuse')
+      await fixture.unchanged()
+      expect(proof).toHaveBeenCalled()
+    } finally { proof.mockRestore() }
+    await fixture.publish('reuse')
+    expect(await deviceOffsets(path, offsets)).toEqual(await deviceOffsets(fixture.owner.blobPath(recoveryDigest(next)), offsets))
+    await fixture.reopen()
+  })
+
+  it('bounds a failed prefix proof to one full read candidate per turn', async () => {
+    const fixture = await physicalStorageFixture([randomBytes(history.length), randomBytes(history.length)])
+    for (const { target } of fixture.objects) await appendFile(target, randomBytes(8192))
+    const proof = vi.spyOn(await import('../src/native-file-clone.js'), 'sharesFirstDarwinBlock').mockReturnValue(false)
+    try {
+      await fixture.publish('reuse')
+      expect(proof).toHaveBeenCalledTimes(1)
+      await fixture.unchanged()
+    } finally { proof.mockRestore() }
+    await fixture.reopen()
+  })
+
+  it('reconsiders a prefix mismatch when a different archive extends the original', async () => {
+    const old = randomBytes(history.length + 37)
+    const fixture = await physicalStorageFixture([old], false, 3)
+    const { target, path } = fixture.objects[0]!
+    const next = Buffer.concat([old, randomBytes(16384)])
+    await writeFile(target, randomBytes(next.length))
+    await fixture.publish('reuse')
+    await fixture.unchanged()
+    await writeFile(target, next)
+    await fixture.publish('reuse')
+    expect(await deviceOffsets(path, offsets)).toEqual(await deviceOffsets(fixture.owner.blobPath(recoveryDigest(next)), offsets))
+    await fixture.reopen()
+  })
 
   it('shares a reused original on APFS and preserves the old bytes after a live write', async () => {
     const fixture = await physicalStorageFixture([history])
@@ -358,6 +443,41 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     await fixture.publish('retire')
     await fixture.unchanged()
     expect(await deviceOffsets(path, offsets)).toEqual(extents)
+    await fixture.reopen()
+  })
+
+  it('rechecks transient sharing after a later publication without rehashing shared objects', async () => {
+    const fixture = await physicalStorageFixture([history], false, 3)
+    const { path } = fixture.objects[0]!
+    const sharing = vi.spyOn(await import('../src/native-file-clone.js'), 'nativeFileAllocation')
+      .mockReturnValueOnce({ kind: 'shared', cloneId: 1n })
+    const reads = vi.spyOn(await import('../src/storage-snapshot.js'), 'hashRecoveryFile')
+    try {
+      await fixture.publish('retire')
+      expect(sharing).toHaveBeenCalled()
+      expect(reads).not.toHaveBeenCalledWith(path)
+      expect(fixture.attempts).not.toHaveBeenCalled()
+    } finally {
+      sharing.mockRestore()
+      reads.mockRestore()
+    }
+    await fixture.publish('retire')
+    expect(fileFlags(path)).toContain('compressed')
+    await fixture.reopen()
+  })
+
+  it('avoids repeating a no-gain compression when the live clone is unavailable', async () => {
+    const fixture = await physicalStorageFixture([randomBytes(history.length)], false, 3)
+    const support = vi.spyOn(await import('../src/native-file-clone.js'), 'canCloneDarwinData').mockReturnValue(false)
+    try {
+      await fixture.publish('reuse')
+      expect(fixture.attempts).toHaveBeenCalledTimes(1)
+      support.mockClear()
+      await fixture.publish('reuse')
+      expect(support).toHaveBeenCalled()
+      expect(fixture.attempts).toHaveBeenCalledTimes(1)
+      await fixture.unchanged()
+    } finally { support.mockRestore() }
     await fixture.reopen()
   })
 

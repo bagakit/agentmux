@@ -8,7 +8,7 @@ type Edits = { file: string; edits: [string, string][] }
 const changes: Record<string, Edits | Edits[]> = {
   'renew-unbound-consent': { file: 'storage-recovery-coverage.ts', edits: [['!manifest.retainedProviderCoverage || unproven', '!manifest.retainedProviderCoverage']] },
   'lose-gap-carrier': { file: 'storage-recovery-coverage.ts', edits: [['for (const source of gapDependents)', 'for (const source of [])']] },
-  'trust-retiring-cohort': { file: 'storage-recovery.ts', edits: [['for (const members of replacementGroups)', 'for (const members of [])']] },
+  'trust-retiring-cohort': { file: 'storage-recovery.ts', edits: [['for (const [members, sourceId] of replacementGroups)', 'for (const [members, sourceId] of [])']] },
   'rehash-unrelated-groups': { file: 'storage-recovery.ts', edits: [
     ['if (incompleteSources.has(source.id) && manifest.gaps.some', 'if (false && manifest.gaps.some'],
     ['if (!contribution?.latestComplete) continue', 'if (!contribution) continue']
@@ -21,12 +21,58 @@ const changes: Record<string, Edits | Edits[]> = {
   'rehash-cold-inventory': { file: 'storage-recovery.ts', edits: [['automatic && !this.objectChecks.has(member.sha256)', 'false']] },
   'trust-cold-replacement': { file: 'storage-recovery.ts', edits: [
     ['if (!contribution?.latestComplete) continue', 'if (true) continue'],
-    ['for (const members of replacementGroups)', 'for (const members of [])']
+    ['for (const [members, sourceId] of replacementGroups)', 'for (const [members, sourceId] of [])']
   ] },
   'lose-cold-history': { file: 'storage-recovery.ts', edits: [['if (archives) collectArchive(archives, source.id, member)', '']] },
   'ignore-older-database': { file: 'storage-recovery.ts', edits: [['if (history || olderDatabase)', 'if (history)']] },
   'starve-history': { file: 'storage-backup-scheduler.ts', edits: [['captureDelay / 2', 'captureDelay']] },
   'forget-overdue-history': { file: 'storage-backup-scheduler.ts', edits: [['this.maintenanceDue ? 0 :', '']] },
+  'skip-archived-prefix': { file: 'storage-recovery.ts', edits: [['work.longer && { path:', 'false && { path:']] },
+  'trust-archive-growth': { file: 'storage-recovery-compression.ts', edits: [
+    ['if (digest.bytes !== expected.bytes || digest.sha256 !== expected.sha256)', 'if (!prefix && (digest.bytes !== expected.bytes || digest.sha256 !== expected.sha256))']
+  ] },
+  'trust-unproven-sharing': { file: 'storage-recovery-compression.ts', edits: [
+    ['!sharesFirstDarwinBlock(file, live.handle)', 'false']
+  ] },
+  'freeze-prefix-miss': { file: 'storage-recovery.ts', edits: [
+    ['check?.prefixMiss === work.longer.sha256', 'check?.prefixMiss']
+  ] },
+  'unbounded-failed-prefix': { file: 'storage-recovery.ts', edits: [
+    ['cost.hashedBytes !== initialHashed || ', '']
+  ] },
+  'lose-fallback-retry': { file: 'storage-recovery.ts', edits: [
+    ['if (automatic && selected && !this.scheduler?.pendingSource(source.id)) selected.add(source.id)', '']
+  ] },
+  'move-pending-retry': { file: 'storage-recovery.ts', edits: [
+    ['if (automatic && selected && !this.scheduler?.pendingSource(source.id)) selected.add(source.id)', 'if (automatic && selected) selected.add(source.id)']
+  ] },
+  'permanent-cooldown': { file: 'storage-backup-scheduler.ts', edits: [
+    ['this.pendingSource(id) || this.sourceDue(id) > performance.now()', 'this.sourceSchedule.has(id)']
+  ] },
+  'skip-carry-cost': { file: 'storage-recovery.ts', edits: [
+    ['await this.verifyObject(member, false, carried)', 'await this.verifyObject(member)']
+  ] },
+  'skip-publication-cost': { file: 'storage-recovery.ts', edits: [
+    ["this.describe(generationId, 'published', automaticCosts)", "this.describe(generationId, 'published')"]
+  ] },
+  'misattribute-retirement': { file: 'storage-recovery.ts', edits: [
+    ['await verify(sourceId, member)', 'await verify(providerSource + "-foreign", member)']
+  ] },
+  'skip-verification-delay': { file: 'storage-backup-scheduler.ts', edits: [
+    ['if (verification) for (const [id, cost]', 'if (false) for (const [id, cost]']
+  ] },
+  'slide-verification-delay': { file: 'storage-backup-scheduler.ts', edits: [
+    ['this.dirtySources.has(id) || previous.due >= due', 'previous.due >= due']
+  ] },
+  'wake-unselected': { file: 'storage-backup-scheduler.ts', edits: [
+    ['const due = performance.now() + cooldown', 'this.dirtySources.add(id); const due = performance.now() + cooldown']
+  ] },
+  'freeze-sharing-status': { file: 'storage-recovery.ts', edits: [
+    ["if (result === 'skip') continue", "if (result === 'skip') { checked.storage = 'compressed'; continue }"]
+  ] },
+  'retry-useless-compression': { file: 'storage-recovery-compression.ts', edits: [
+    ["if (noCompressionGain) return 'no-gain'", "if (false) return 'no-gain'"]
+  ] },
   'skip-history-sharing': { file: 'storage-recovery.ts', edits: [['work.original, cost, controller.signal', 'undefined, cost, controller.signal']] },
   'trust-cached-history-path': { file: 'storage-recovery.ts', edits: [['reused?.has(prior) && member.revision', 'reused && member.revision']] },
   'leave-history-backlog': { file: 'storage-recovery.ts', edits: [['this.scheduleNativeWork((nativeCost?.hashedBytes ?? 0) + (nativeCost?.archiveReadBytes ?? 0))', '']] },
@@ -53,7 +99,7 @@ const changes: Record<string, Edits | Edits[]> = {
   'recopy-idle-journals': { file: 'storage-snapshot.ts', edits: [['if (automatic && before && reuse)', 'if (false)']] },
   'journal-observation-as-version': { file: 'storage-snapshot.ts', edits: [['members.map(member => [member.id, member.revision])', 'members.map(member => [member.id, member.revision ?? member.capturedAt])']] },
   'ignore-journal-sidecars': { file: 'storage-snapshot.ts', edits: [["for (const suffix of ['-wal', '-journal'])", "for (const suffix of [])"]] },
-  'lose-first-notification': { file: 'storage-recovery.ts', edits: [['this.scheduler?.finish()', 'scheduler?.finish()']] },
+  'lose-first-notification': { file: 'storage-recovery.ts', edits: [['this.scheduler?.finish(', 'scheduler?.finish(']] },
   'repeat-subscription-gap': { file: 'storage-recovery.ts', edits: [['(gap.memberId !== undefined || gap.code !== watchIssue)', 'true']] },
   'hide-member-gap': { file: 'storage-recovery.ts', edits: [['(gap.memberId !== undefined || gap.code !== watchIssue)', 'gap.code !== watchIssue']] },
   'miss-reattached-source': { file: 'storage-backup-scheduler.ts', edits: [['if (this.failedSubscriptions.get(id) !== issue) this.dirtySources.add(id)', '']] },
@@ -193,7 +239,7 @@ const changes: Record<string, Edits | Edits[]> = {
   'changed-session-as-witness': { file: 'storage-recovery-coverage.ts', edits: [["role === 'witness' || gaps.length", 'gaps.length']] },
   'ignore-native-file-target': { file: 'storage-recovery-coverage.ts', edits: [["=> id + '\\0' + target", '=> id']] },
   'ignore-previous-binding': { file: 'agent-session-store.ts', edits: [[', previous: history.previousNativeHandle', '']] },
-  'weak-manifest-ack': { file: 'storage-recovery.ts', edits: [["JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: true })\n        verified = await this.describe(generationId)", "JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: false })\n        verified = await this.describe(generationId)"]] },
+  'weak-manifest-ack': { file: 'storage-recovery.ts', edits: [["JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: true })\n        verified = await this.describe(generationId, 'published', automaticCosts)", "JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: false })\n        verified = await this.describe(generationId, 'published', automaticCosts)"]] },
   'accept-corrupt-object': { file: 'storage-recovery.ts', edits: [['actual.sha256 !== member.sha256 || actual.bytes !== member.bytes', 'false']] },
   'format-rebind': { file: 'agent-session-store.ts', edits: [[" || member.kind !== (member.id === 'database' ? 'session-database' : 'file')", '']] },
   'native-subject-rebind': { file: '../../providers/src/claude/native-catalog.ts', edits: [['original.source.nativeHandle.sessionId !== context.source.nativeSessionId', 'false']] },
