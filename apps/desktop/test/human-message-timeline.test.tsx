@@ -1643,6 +1643,71 @@ it.each([false, true])('keeps a failed archive check retryable after explicit co
   expect(history.mock.calls.map(([request]) => request.after)).toEqual([undefined, undefined, undefined, 21, ...(retry ? [21] : []), undefined, 21])
 })
 
+it('pauses the old archive query during edits and restores its results, cursor and reading position', async () => {
+  const { scroll } = laidOutLog()
+  const slow = Promise.withResolvers<UserContextResultMap['context.history']>()
+  const events = Array.from({ length: 8 }, (_, index) => row('note-' + index, 8 - index))
+  history.mockResolvedValueOnce({ source, events, next: 1 })
+    .mockResolvedValueOnce({ source, events, next: 1 }).mockReturnValueOnce(slow.promise)
+    .mockResolvedValueOnce({ source, events: [row('older', 10, { at: 1 })], next: null })
+    .mockResolvedValueOnce({ source, events: [], next: null })
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  const view = dom.container.querySelector<HTMLElement>(archiveResults)!
+  await scroll(90, view)
+  const edit = (selector: string, value: string) => act(async () => {
+    const input = dom.container.querySelector<HTMLInputElement>('.hi-archive-search ' + selector)!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await edit('[aria-label="Search saved messages"]', 'older')
+  expect(archiveStatus()).toContain('Restore previous filters')
+  expect(view.closest('[hidden]')).not.toBeNull()
+  await act(async () => slow.resolve({ source, events: [row('late', 20, { at: 1 })], next: 20 }))
+  expect(history).toHaveBeenCalledTimes(3)
+  await dom.click(archiveAction)
+  expect(archiveStatus()).toContain('8 checked')
+  expect(view.closest('[hidden]')).toBeNull()
+  expect(view.scrollTop).toBe(90)
+  await dom.click(archiveAction)
+  expect(history).toHaveBeenLastCalledWith(expect.objectContaining({ after: 1, beforeAt: 1000 }))
+  expect(messages(archiveResults).at(-1)).toBe('message older')
+  await edit('[aria-label="From sender"]', 'someone else')
+  expect(view.closest('[hidden]')).not.toBeNull()
+  await edit('[aria-label="From sender"]', '')
+  expect(view.closest('[hidden]')).toBeNull()
+  const year = new Date().getFullYear() - 1
+  await edit('input[type=date]', year + '-01-01')
+  expect(view.closest('[hidden]')).not.toBeNull()
+  expect(history).toHaveBeenCalledTimes(4)
+  await dom.click('.hi-archive-search button[type=submit]')
+  expect(history.mock.calls.at(-1)?.[0].range?.from).toBe(new Date(year, 0, 1).getTime())
+  expect(history.mock.calls.at(-1)?.[0].after).toBeUndefined()
+})
+
+it.each(['chat', 'thread'])('lets only the in-flight %s search page finish after hiding the reader', async mode => {
+  const slow = Promise.withResolvers<UserContextResultMap['context.history']>()
+  const reply = row('reply', 9, { parentId: 'absent' })
+  history.mockResolvedValueOnce({ source, events: [reply], next: 9 }).mockReturnValueOnce(slow.promise)
+  const render = (hidden: boolean) => dom.render(<MessageTimeline item={item} hidden={hidden} collected={false} />)
+  await render(false)
+  if (mode === 'thread') {
+    await dom.click('.hi-quote')
+    await dom.click('.hi-thread .hi-earlier')
+  } else {
+    await write('absent')
+    await searchKey('Enter')
+  }
+  await render(true)
+  await act(async () => slow.resolve({ source, events: [row('other', 8)], next: 8 }))
+  await render(false)
+  expect(history).toHaveBeenCalledTimes(2)
+  history.mockResolvedValueOnce({ source, events: [row('absent', 7)], next: null })
+  await dom.click(mode === 'thread' ? '.hi-thread .hi-earlier' : '[aria-label="Search earlier messages"]')
+  expect(history).toHaveBeenLastCalledWith(expect.objectContaining({ after: 8, beforeAt: 8000 }))
+  expect(messages(mode === 'thread' ? '.hi-thread' : '.hi-log')).toContain('message absent')
+})
+
 const topicButton = '.hi-context-reader .hi-topic-lookup button'
 const topicReads = () => history.mock.calls.flatMap(([input]) => input.topicId ? [input.after] : [])
 
