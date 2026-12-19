@@ -813,3 +813,55 @@ it('preserves the accepted directory format and loaded conversations on an inval
   expect(rail()).toHaveLength(1)
   expect(dom.container.textContent).toContain('Invalid cursor')
 })
+
+it('reopens only loaded pages on a live update and never reads message bodies for a different account', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const watch = vi.spyOn(api.userContext, 'onChange')
+    history.mockImplementation(async ({ source, after }) => after === undefined
+      ? { source, events: [latest], next: latest.sequence }
+      : { source, events: [{ ...latest, sequence: latest.sequence - 1, id: 'old', text: 'Older record' }], next: null })
+    await dom.render(<HumanInbox />)
+    const notify = watch.mock.calls[0]![0]
+    await act(async () => rail()[0]!.click())
+    await click('Earlier messages')
+    expect(log()).toContain('Older record')
+    expect(history).toHaveBeenCalledTimes(2)
+    sources = [{ ...rows[0]!, displayName: 'Changed elsewhere' }, rows[1]!]
+    for (let index = 0; index < 100; index++) notify({ kind: 'source', source: second })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(directory).toHaveBeenCalledTimes(2)
+    expect(rail()[1]!.textContent).toContain('Changed elsewhere')
+    expect(history).toHaveBeenCalledTimes(2)
+    history.mockResolvedValueOnce({ source: first, events: [{ ...latest, text: 'Cross-window update' }], next: latest.sequence })
+    notify({ kind: 'collection', source: first })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(history).toHaveBeenCalledTimes(4)
+    expect(log()).toContain('Cross-window update')
+    expect(log()).toContain('Older record')
+    expect(collect).not.toHaveBeenCalled()
+    expect(configure).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('gives an explicit earlier page priority over a slow background check and discards its stale reply', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const slow = Promise.withResolvers<UserContextResultMap['context.history']>()
+  const firstPage = { source: first, events: [latest], next: latest.sequence }
+  const older = { source: first, events: [{ ...latest, id: 'prior', sequence: latest.sequence - 1, text: 'Prior record' }], next: null }
+  history.mockResolvedValueOnce(firstPage).mockReturnValueOnce(slow.promise).mockResolvedValueOnce(older)
+    .mockResolvedValueOnce(firstPage).mockResolvedValueOnce(older)
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    watch.mock.calls[0]![0]({ kind: 'collection', source: first })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(history).toHaveBeenCalledTimes(2)
+    await click('Earlier messages')
+    expect(log()).toContain('Prior record')
+    await act(async () => slow.resolve({ source: first, events: [], next: null }))
+    expect(log()).toContain('Prior record')
+    expect(history.mock.calls[2]![0].after).toBe(latest.sequence)
+  } finally { vi.useRealTimers() }
+})

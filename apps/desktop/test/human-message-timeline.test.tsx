@@ -1356,3 +1356,23 @@ it('ignores unrelated truncated messages before reading full bodies without losi
   expect(messages('.hi-archive-results')).toEqual(['message local'])
   expect(body).not.toHaveBeenCalled()
 })
+
+it('refreshes the visible archive and located messages for a live change without losing the filter', async () => {
+  let text = 'First version'
+  history.mockImplementation(async () => ({ source, events: [row('original', 1, { text })], next: null }))
+  const render = (liveKey: number) => dom.render(<MessageTimeline item={item} collected={false} liveKey={liveKey} />)
+  await render(0)
+  await dom.click('.hi-open-archive')
+  const filter = dom.container.querySelector<HTMLInputElement>('[aria-label="Search saved messages"]')!
+  filter.focus()
+  const count = history.mock.calls.length
+  text = 'Changed elsewhere'
+  await render(1)
+  expect(history).toHaveBeenCalledTimes(count + 1)
+  expect(dom.container.querySelector('.hi-archive-results')?.textContent).toContain(text)
+  expect(document.activeElement).toBe(filter)
+  await dom.click('.hi-archive-results .hi-show-chat')
+  text = 'Current original'
+  await render(2)
+  expect(dom.container.querySelector('.hi-context-reader')?.textContent).toContain(text)
+})
