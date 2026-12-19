@@ -220,6 +220,28 @@ test('counts unreadable legacy rows once across pages alongside real zero timest
   expect(dated).not.toHaveProperty('skipped')
 })
 
+test('never emits a damaged timestamp as the continuation at the scan boundary', async () => {
+  const { sample, db } = persistent()
+  sample.append(first,[message('healthy',1), message('damaged',2),
+    ...Array.from({ length: 99 }, (_,index) => message(`miss-${index}`,3,{ text: '其他消息' }))])
+  db.exec("UPDATE personal_signals SET data=json_set(data,'$.at',1.5) WHERE native='damaged'")
+  const input = { sources: [first], text: '海报' }
+  const page = await sample.search(input)
+  expect(page).toMatchObject({ checked: 99, items: [], next: { at: 3, sequence: 3 } })
+  expect(page).not.toHaveProperty('skipped')
+  expect(await sample.search({ ...input, cursor: page.next! })).toMatchObject({
+    checked: 2, skipped: 1, items: [{ ref: { sequence: 1 } }], next: null
+  })
+  db.exec("UPDATE personal_signals SET data=json_set(data,'$.at',2.5) WHERE seq>2")
+  await expect(sample.search(input)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(await sample.search({ ...input, range: { from: 1, to: 2 } })).toMatchObject({
+    checked: 2, skipped: 1, items: [{ ref: { sequence: 1 } }], next: null
+  })
+  expect(await sample.search({ ...input, range: { from: 2, to: 3 } })).toEqual({
+    checked: 99, skipped: 99, sourceCount: 1, items: [], next: null
+  })
+})
+
 test('continues after 100 misses through equal milliseconds and the inclusive lower bound', async () => {
   const sample = fixture()
   sample.configure(first)
