@@ -1,5 +1,5 @@
 import { PerformanceSourceNote } from './PerformanceSourceNote'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { RunTools, ToolReview } from './PerformanceRunTools'
 import type { RunUsage, ToolkitAgentCard as AgentCard, ToolkitAgentCardField } from '@agentmux/core/control'
@@ -55,7 +55,6 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
   const [all, setAll] = useState(false)
   const [selectedRun, setSelectedRun] = useState<string | null>(null)
   const [lockedOrder, setLockedOrder] = useState<string[] | null>(null)
-  const openRuns = useRef(new Set<string>())
   const list = useRef<HTMLDivElement>(null)
   const [runTrend, setRunTrend] = useState<{ key: string; lastSourceAt: number | null; points: { at: number; cpu: number | null; rss: number | null }[] }>({ key: '', lastSourceAt: null, points: [] })
   const observation = snapshot?.observation
@@ -95,12 +94,14 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
   const trend = usePerformanceAppTrend(snapshot, paused, observationKey)
   const selectScope = (next: typeof scope) => { setScope(next); setAll(false) }
   const lock = () => setLockedOrder(previous => previous ?? ranked.map(runKey))
+  const unlockIfIdle = (focus: Node | null = list.current?.ownerDocument.activeElement ?? null) => {
+    if (!list.current?.contains(focus) && !list.current?.querySelector('[data-run-id][open]')) setLockedOrder(null)
+  }
+  // Removing a row or switching scopes unmounts <details> without a closing toggle.
+  useLayoutEffect(() => { if (lockedOrder) unlockIfIdle() }, [lockedOrder, scope, visibleCardSignature])
   const toggleRun = (key: string, open: boolean) => {
-    if (open) { openRuns.current.add(key); lock(); setSelectedRun(key) }
-    else {
-      openRuns.current.delete(key)
-      if (!openRuns.current.size && !list.current?.contains(document.activeElement)) setLockedOrder(null)
-    }
+    if (open) { lock(); setSelectedRun(key) }
+    else unlockIfIdle()
   }
   useEffect(() => {
     const source = observation?.process, at = source?.observedAt
@@ -167,7 +168,7 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
           <div className="performance-section-heading"><strong>Run processes</strong><div className="performance-sort" role="group" aria-label="Sort contributors">
             <button type="button" aria-pressed={sort === 'cpu'} onClick={() => setSort('cpu')}>CPU</button><button type="button" aria-pressed={sort === 'rss'} onClick={() => setSort('rss')}>RSS</button></div></div>
           <div className="performance-table-head"><span>Run</span><span>CPU</span><span>RSS</span></div>
-          <div ref={list} className="performance-run-list" onFocusCapture={lock} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node) && !openRuns.current.size) setLockedOrder(null) }}>
+          <div ref={list} className="performance-run-list" onFocusCapture={lock} onBlurCapture={event => unlockIfIdle(event.relatedTarget)}>
             {rows.map(run => <RunRow key={runKey(run)} run={run} active={active} current={current}
               facts={cardFacts.get(toolkitAgentCardKey({ kind: 'run', hostId: run.hostId, runId: run.runId }))} onToggle={toggleRun} onNavigate={navigate}
               navigationError={navigationError?.key === runKey(run) ? navigationError.message : undefined} basis={observation?.units.cpuBasis} />)}</div>
