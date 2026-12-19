@@ -58,6 +58,13 @@ const argsField = '[aria-label="Executor arguments"]'
 const select = (id: string) => dom.click(`[data-resource-row="${id}"]`)
 const permissionStatus = () => dom.container.querySelector('.settings-launch-config .settings-launch-action [role="status"]')?.textContent
 
+async function stageSpareDeletion() {
+  await select('spare')
+  await dom.click('[data-resource-editor="spare"] .settings-executor-remove button')
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toContain('spare')
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Delete executor"]')!.click())
+}
+
 async function press(text: string) {
   const button = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === text)
   expect(button, text).toBeDefined()
@@ -80,8 +87,7 @@ it('saves only the selected executor’s saved launch arguments and preserves ev
   const f = await settings()
   await select('neighbor')
   await fill(nameField, 'Neighbor draft')
-  await select('spare')
-  await dom.click('[data-resource-editor="spare"] .settings-executor-remove button')
+  await stageSpareDeletion()
   await select('primary')
   await fill(nameField, 'Primary draft')
   await fill(argsField, '--model "unsaved model"')
@@ -202,8 +208,7 @@ it('keeps the conflict baseline of arguments edited before an external update th
 
 it('keeps an unsaved deletion on its original baseline when bulk permissions observe an external argument edit', async () => {
   const f = await settings()
-  await select('spare')
-  await dom.click('[data-resource-editor="spare"] .settings-executor-remove button')
+  await stageSpareDeletion()
   const changed = ['--model', 'external spare model']
   await f.update('spare', { args: changed }, { args: f.executors.spare.args })
   await act(async () => useAppStore.getState().setConfig(f.owner.current))
@@ -260,8 +265,7 @@ it.each(['replaced arguments', 'removed executor'])('checks the owner receipt ev
 
 it('applies the bulk action to saved arguments only, including a record with an unsaved deletion', async () => {
   const f = await settings()
-  await select('spare')
-  await dom.click('[data-resource-editor="spare"] .settings-executor-remove button')
+  await stageSpareDeletion()
   await select('primary')
   await fill(nameField, 'Primary draft')
   await press('Enable YOLO for supported executors')

@@ -117,8 +117,14 @@ app.whenReady().then(async () => {
         assert.notEqual(created, target)
         assert.equal(await read(`(() => {const n=document.querySelector(${JSON.stringify(nameSelector)});return n.selectionStart===0&&n.selectionEnd===n.value.length})()`), true)
         result.interactions.push({ kind: 'native-renderer-create', created, createdFocus })
-        if (section === 'agents') await click(`${pane} .settings-executor-remove button`)
-        else {
+        if (section === 'agents') {
+          await click(`${pane} .settings-executor-remove button`)
+          await until('document.querySelector("[data-confirm-label=\'Discard draft\']")')
+          assert.ok((await read('document.querySelector(".confirmation-dialog__subject").textContent')).includes(created))
+          assert.equal(await read('document.activeElement.classList.contains("confirmation-dialog__cancel")'), true)
+          await click('[data-confirm-label="Discard draft"]')
+          await until('!document.querySelector(".confirmation-dialog")')
+        } else {
           await click(`${pane} [data-resource-editor] .icon-button--danger`)
           await until('document.querySelector("[role=dialog]")')
           assert.ok((await read('document.querySelector("[role=dialog]").textContent')).includes('0 linked workspace registrations'))

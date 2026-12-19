@@ -188,6 +188,12 @@ it('identity: new configurations use opaque short identities without reusing a r
   await click('Add executor'); const second = editor().dataset.resourceEditor!
   expect(second).not.toBe(first)
   await dom.click('.settings-executor-remove button')
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toContain(second)
+  expect(document.querySelector('[data-confirm-label="Delete executor"]')).toBeNull()
+  expect(editor().dataset.resourceEditor).toBe(second)
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Discard draft"]')!.click())
+  expect(dom.container.querySelector(`[data-resource-row="${second}"]`)).toBeNull()
+  expect(dom.container.querySelector(`[data-resource-row="${first}"]`)).toBeTruthy()
   await click('Add executor'); const third = editor().dataset.resourceEditor!
   expect(third, 'New Executor identity must not reuse the removed Provider sequence').not.toBe(second)
   for (const id of [first, second, third]) expect(id).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/)
@@ -242,6 +248,7 @@ it.each(['draft', 'config', 'expected'] as const)('rerolls a forced short code c
   } else {
     config = { ...config, executors: { [reserved]: { ...Object.values(config.executors)[0]!, label: 'Keep the reserved configuration', providerId: provider.id } } }
     await render(); await dom.click('.settings-executor-remove button')
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Delete executor"]')!.click())
     if (kind === 'expected') {
       // A local deletion keeps its authored baseline when a concurrent writer removes the saved object.
       config = { ...config, executors: {} }; await render()

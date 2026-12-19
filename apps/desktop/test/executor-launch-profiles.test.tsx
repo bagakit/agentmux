@@ -53,6 +53,23 @@ const toggle = (name: string) => dom.click(`[aria-label="${name}"]`)
 const order = () => [...dom.container.querySelectorAll<HTMLElement>('[data-profile-id]')].map(row => row.dataset.profileId)
 const commit = () => dom.click('.settings-host-executors .agent-settings-card .primary-button')
 
+async function profileAction(index: number, action: string) {
+  const trigger = dom.container.querySelectorAll<HTMLButtonElement>('.launch-profiles__actions')[index]!
+  await act(async () => {
+    trigger.focus()
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(row => row.textContent === action)
+  expect(item, action).toBeTruthy()
+  await act(async () => item!.click())
+  return trigger
+}
+
+async function confirmRemoval(cancel = false) {
+  const selector = cancel ? '.confirmation-dialog__cancel' : '[data-confirm-label="Remove profile"]'
+  await act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
+}
+
 it('saves authored overrides in list order, with stable identities, through the real Settings module and config owner', async () => {
   await dom.render(<Templates />)
   expect(order()).toEqual([])
@@ -82,7 +99,7 @@ it('saves authored overrides in list order, with stable identities, through the 
     expect(profiles.querySelector('button ' + icon('object.executor-' + strategy))).toBeTruthy()
     expect(dom.container.querySelector('.launch-profiles__controls')?.textContent).toContain(strategy === 'least-active' ? 'Fewest active sessions' : 'In order')
   }
-  await toggle('Move profile up')
+  await profileAction(1, 'Move up')
   expect(order()).toEqual([custom, base])
   await toggle('Edit West')
   expect(dom.container.querySelector('.launch-profiles')?.outerHTML).not.toContain('private wrapper')
@@ -133,11 +150,135 @@ it('returns to the exact invalid profile, preserves the draft and permits pausin
   await fill('Profile environment', '{}')
   await save()
   expect((await api.config.get()).executors.review!.rotation!.profiles.map(item => item.disabled)).toEqual([true, true])
-  await toggle('Remove profile')
-  await toggle('Edit Base')
-  await toggle('Remove profile')
+  await profileAction(1, 'Remove profile…')
+  expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('All remaining profiles are paused')
+  await confirmRemoval()
+  await profileAction(0, 'Remove profile…')
+  expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('use the base settings only')
+  await confirmRemoval()
+  expect(order()).toEqual([])
+  await dom.click('.launch-profiles__removed button')
+  await dom.click('.launch-profiles__removed button')
+  expect(order()).toEqual((await api.config.get()).executors.review!.rotation!.profiles.map(item => item.id))
+  await profileAction(0, 'Remove profile…')
+  await confirmRemoval()
+  await profileAction(0, 'Remove profile…')
+  await confirmRemoval()
   await save()
   expect((await api.config.get()).executors.review).toEqual(config.executors.review)
+})
+
+it('confirms the exact row among equal labels, supports isolated undo and saves only the intended removal', async () => {
+  const first = { id: 'a', label: 'Team', command: 'first' }
+  const second = { id: 'b', label: 'Team', args: [], env: { PROFILE: 'private' }, disabled: true as const }
+  const last = { id: 'c', label: 'Last', args: ['a b'] }
+  const rotation = { strategy: 'priority' as const, fallback: false, profiles: [first, second, last] }
+  const review = { ...config.executors.review!, rotation }
+  const saved = await api.config.save({ ...config, executors: { ...config.executors, review } }, config)
+  useAppStore.setState({ config: saved })
+  const write = vi.spyOn(api.config, 'save')
+  await dom.render(<Templates />)
+  await profileAction(0, 'Remove profile…')
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toContain('01 · Team')
+  await confirmRemoval(true)
+  expect(order()).toEqual(['a', 'b', 'c'])
+  await profileAction(1, 'Edit profile')
+  await fill('Profile environment', '{"PROFILE":"edited"}')
+  await profileAction(1, 'Remove profile…')
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toContain('02 · Team')
+  await confirmRemoval()
+  expect(order()).toEqual(['a', 'c'])
+  expect(document.querySelector('.launch-profiles')?.outerHTML).not.toContain('PROFILE')
+  await toggle('Edit Last')
+  await fill('Profile name', 'Updated')
+  await dom.click('[data-resource-row="writer"]')
+  expect(dom.container.querySelector('.launch-profiles__removed')).toBeNull()
+  await dom.click('[data-resource-row="review"]')
+  await dom.click('.launch-profiles__removed button')
+  expect(order()).toEqual(['a', 'b', 'c'])
+  expect(field('Profile environment').value).toBe('{"PROFILE":"edited"}')
+  expect(field('Profile arguments').value).toBe('')
+  expect(field('Enable Team')).toBeTruthy()
+  await profileAction(2, 'Move up')
+  await profileAction(0, 'Remove profile…')
+  await confirmRemoval()
+  expect(write).not.toHaveBeenCalled()
+  expect(order()).toEqual(['c', 'b'])
+  await save()
+  expect(write).toHaveBeenCalledOnce()
+  expect(dom.container.querySelector('.launch-profiles__removed')).toBeNull()
+  expect((await api.config.get()).executors).toEqual({ ...config.executors, review: { ...review, rotation: {
+    ...rotation, profiles: [{ ...last, label: 'Updated' }, { ...second, env: { PROFILE: 'edited' } }]
+  } } })
+})
+
+it('closes hidden actions and never transfers private undo history to a recreated executor', async () => {
+  const rotation = { strategy: 'priority' as const, fallback: false, profiles: [{ id: 'a', label: 'Base' }] }
+  const review = { ...config.executors.review!, rotation }
+  const original = { ...config, executors: { review } }
+  const persist = vi.fn()
+  await dom.render(<AgentSettingsPane config={original} onSave={persist} />)
+  await add()
+  await fill('Profile environment', '{"PROFILE":"local-only"}')
+  await profileAction(1, 'Remove profile…')
+  await dom.render(<AgentSettingsPane config={original} onSave={persist} active={false} />)
+  expect(document.querySelector('.confirmation-dialog')).toBeNull()
+  await dom.render(<AgentSettingsPane config={original} onSave={persist} />)
+  expect(document.querySelector('.confirmation-dialog')).toBeNull()
+  await profileAction(1, 'Remove profile…')
+  await confirmRemoval()
+  expect(dom.container.querySelector('.launch-profiles__removed')).toBeTruthy()
+  await dom.render(<AgentSettingsPane config={{ ...config, executors: {} }} onSave={persist} />)
+  await dom.render(<AgentSettingsPane config={original} onSave={persist} />)
+  expect(order()).toEqual(['a'])
+  expect(dom.container.querySelector('.launch-profiles__removed')).toBeNull()
+  expect(persist).not.toHaveBeenCalled()
+})
+
+it('keeps the authored Provider until a reused executor ID is explicitly reviewed', async () => {
+  const rotation = { strategy: 'priority' as const, fallback: false, profiles: [{ id: 'a', label: 'Base' }, { id: 'b', label: 'Work' }] }
+  const review = { ...config.executors.review!, rotation }
+  const original = { ...config, executors: { review } }
+  const persist = vi.fn().mockRejectedValue(Object.assign(new Error('Provider changed'), { code: 'CONFIG_CONFLICT' }))
+  await dom.render(<AgentSettingsPane config={original} onSave={persist} />)
+  await profileAction(1, 'Remove profile…')
+  await confirmRemoval()
+  const replacement = { ...config, executors: { review: { ...review, providerId: 'other-provider' } } }
+  await dom.render(<AgentSettingsPane config={replacement} onSave={persist} />)
+  await save()
+  expect(persist).toHaveBeenCalledWith(expect.objectContaining({
+    review: expect.objectContaining({ providerId: review.providerId })
+  }), original.executors)
+  await dom.click('[data-settings-conflict-action="keep-mine"]')
+  expect(order()).toEqual(['a', 'b'])
+  expect(dom.container.querySelector('.launch-profiles__removed')).toBeNull()
+  expect(dom.container.querySelector<HTMLButtonElement>('[data-settings-save-bar] button')!.disabled).toBe(true)
+})
+
+it('retires only the submitted removals, keeping later undo and failed saves in the draft', async () => {
+  let release!: () => void
+  const receipt = new Promise<void>(resolve => { release = resolve })
+  const persist = vi.fn().mockImplementationOnce(() => receipt).mockRejectedValue(new Error('Save failed'))
+  await dom.render(<AgentSettingsPane config={config} onSave={persist} />)
+  await add()
+  await add()
+  const [base, second] = order()
+  await profileAction(2, 'Remove profile…')
+  await confirmRemoval()
+  await save()
+  await profileAction(1, 'Remove profile…')
+  await confirmRemoval()
+  // Publish the actual submitted snapshot, as the configuration owner does
+  // before acknowledging a write. Keep later changes in the mounted editor.
+  const committed = { ...config, executors: persist.mock.calls[0]![0] }
+  await dom.render(<AgentSettingsPane config={committed} onSave={persist} />)
+  await act(async () => { release(); await receipt })
+  expect(order()).toEqual([base])
+  await save()
+  expect(dom.container.querySelector('[data-settings-save-bar]')?.textContent).toContain('Save failed')
+  await dom.click('.launch-profiles__removed button')
+  expect(order()).toEqual([base, second])
+  expect(dom.container.querySelector('.launch-profiles__removed')).toBeNull()
 })
 
 it('keeps later edits to the same profile when a save finishes', async () => {
@@ -165,6 +306,11 @@ it('registers explicit profiles only on the selected Host and keeps private over
   await add()
   await fill('Profile environment', '{"PROFILE":"private-name"}')
   await toggle('Pause Base')
+  await profileAction(1, 'Remove profile…')
+  expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('on registration')
+  await confirmRemoval()
+  expect(register).not.toHaveBeenCalled()
+  await dom.click('.launch-profiles__removed button')
   await commit()
   expect(register).toHaveBeenCalledWith('local', expect.objectContaining({ executorId: 'agent', config: expect.objectContaining({
     rotation: { strategy: 'round-robin', fallback: true, profiles: [
