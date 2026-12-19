@@ -45,7 +45,9 @@ Report through the original channel.
 
 - Page `message events --message-id MID --latest` for either participant's recent
   changes. Select broadcasts by original operation. Keep scope, incarnation and
-  `throughSequence`. See `message events --help` for direction.
+  `throughSequence`. Pass `nextBeforeSequence` as `--before-sequence` for older events.
+  When available, `senderRunId` and `recipientRunId` identify the original sending
+  and targeted Runs. They do not identify a later notification or prove receipt.
 - `message read --notification-id ID` selects a notice for the MID and recipient.
   A mismatch leaves the body readable. Journal times `preparedAt` and
   `resultRecordedAt` may be null. `submitted` confirms notice submission only.
