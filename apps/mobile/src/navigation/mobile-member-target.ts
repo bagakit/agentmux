@@ -20,11 +20,22 @@ export function parseMobileMemberSelection(value: unknown): MobileMemberSelectio
   return { sourceRuntimeId: p.sourceRuntimeId as string | null, ...(target ? { target } : {}), ...(p.issue === undefined ? {} : { issue: p.issue as string }) }
 }
 
+/** The visible directory already indexes its exact catalog. Other callers resolve one selection. */
+type MemberDirectory = {
+  regionsByPosition: ReadonlyMap<string, AgentMuxSpaceCatalog['regions']>
+  regionsBySession: ReadonlyMap<string, AgentMuxSpaceCatalog['regions']>
+  tabsById: ReadonlyMap<string, AgentMuxSpaceCatalog['tabs'][number]>
+  ownersByZone: ReadonlyMap<string, ReadonlySet<string>>
+}
 export function mobileMemberSelection(client: AgentMuxHostedClient | null, catalog: AgentMuxSpaceCatalog,
-  id: string, place?: AgentMuxSpaceAddress, expectedHostId?: string, knownSource?: ReturnType<AgentMuxHostedClient['agentSession']>): MobileMemberSelection | undefined {
+  id: string, place?: AgentMuxSpaceAddress, expectedHostId?: string, knownSource?: ReturnType<AgentMuxHostedClient['agentSession']>,
+  directory?: MemberDirectory): MobileMemberSelection | undefined {
   const sourceRuntimeId = client?.runtimeOwnerIdentity?.()?.runtimeId ?? null
   const unavailable = (issue: string): MobileMemberSelection => ({ sourceRuntimeId, issue })
-  const regions = catalog.regions.filter(region => region.agentSessionId === id && (!expectedHostId || region.execution?.hostId === expectedHostId) && (!place ||
+  const candidates = !directory ? catalog.regions : place
+    ? directory.regionsByPosition.get(JSON.stringify([place.tabId, place.regionId])) ?? []
+    : directory.regionsBySession.get(id) ?? []
+  const regions = candidates.filter(region => region.agentSessionId === id && (!expectedHostId || region.execution?.hostId === expectedHostId) && (!place ||
     region.regionId === place.regionId && region.tabId === place.tabId))
   // Local spelling is relative to this Source. A concrete host also needs its
   // original Session on the connected Runtime, not a matching host label alone.
@@ -49,9 +60,13 @@ export function mobileMemberSelection(client: AgentMuxHostedClient | null, catal
     : unavailable('原执行端的成员位置尚未确认，未改用本机同名对话。')
   const region = regions.length === 1 ? regions[0] : undefined
   if (!region) return unavailable('原成员的执行位置不唯一，请选择准确位置；没有改用本机同名对话。')
-  const spaces = place?.spaceId ? [place.spaceId] : catalog.bindings.filter(binding =>
-    binding.zoneId === catalog.tabs.find(tab => tab.tabId === region.tabId)?.zoneId).map(binding => binding.spaceId)
-  const spaceId = [...new Set(spaces)].length === 1 ? spaces[0] : undefined
+  let spaceId = place?.spaceId
+  if (!spaceId) {
+    const tab = directory ? directory.tabsById.get(region.tabId) : catalog.tabs.find(value => value.tabId === region.tabId)
+    const spaces = directory ? tab?.zoneId ? directory.ownersByZone.get(tab.zoneId) : undefined
+      : new Set(catalog.bindings.filter(binding => binding.zoneId === tab?.zoneId).map(binding => binding.spaceId))
+    if (spaces?.size === 1) spaceId = spaces.values().next().value
+  }
   const runtimeId = region.execution?.runtimeId, operationId = region.association?.operationId ?? region.creationOperationId
   if (!sourceRuntimeId || !spaceId || !runtimeId || !operationId) return unavailable('原成员的 Source、执行身份或 C/L 尚未确认，原对话引用仍保留。')
   const identity = { reference: { runtimeId: sourceRuntimeId, spaceId }, regionId: region.regionId, runtimeId,

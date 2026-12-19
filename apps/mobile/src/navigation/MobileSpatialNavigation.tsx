@@ -221,25 +221,42 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     const appearances = new Map<string, NonNullable<Catalog['appearance']>[number]>()
     const zonesByOwner = new Map<string, Set<string>>()
     const ownersByZone = new Map<string, Set<string>>()
+    const zonesById = new Map<string, Catalog['zones']>()
+    const tabsByZone = new Map<string, Catalog['tabs']>()
     const tabsByOwner = new Map<string, Catalog['tabs']>()
     const tabsById = new Map<string, Catalog['tabs'][number]>()
     const regionsByTab = new Map<string, Region[]>()
+    const regionsByPosition = new Map<string, Region[]>()
+    const regionsBySession = new Map<string, Region[]>()
     const locationIndex = mobileAgentLocations(catalog)
     const occurrences = new Map<string, AgentMuxSpaceAddress[]>()
     for (const owner of catalog?.spaces ?? []) if (!owners.has(owner.spaceId)) owners.set(owner.spaceId, owner)
     for (const mote of catalog?.motePresentation ?? []) if (!motes.has(mote.spaceId)) motes.set(mote.spaceId, mote)
     for (const appearance of catalog?.appearance ?? []) if (!appearances.has(appearance.spaceId)) appearances.set(appearance.spaceId, appearance)
+    for (const zone of catalog?.zones ?? []) {
+      const zones = zonesById.get(zone.zoneId) ?? []
+      zones.push(zone); zonesById.set(zone.zoneId, zones)
+    }
     for (const binding of catalog?.bindings ?? []) {
       const zones = zonesByOwner.get(binding.spaceId) ?? new Set<string>(); zones.add(binding.zoneId); zonesByOwner.set(binding.spaceId, zones)
       const spaces = ownersByZone.get(binding.zoneId) ?? new Set<string>(); spaces.add(binding.spaceId); ownersByZone.set(binding.zoneId, spaces)
     }
     for (const tab of catalog?.tabs ?? []) {
       if (!tabsById.has(tab.tabId)) tabsById.set(tab.tabId, tab)
-      if (tab.zoneId !== null) for (const owner of ownersByZone.get(tab.zoneId) ?? []) {
+      if (tab.zoneId === null) continue
+      const tabs = tabsByZone.get(tab.zoneId) ?? []
+      tabs.push(tab); tabsByZone.set(tab.zoneId, tabs)
+      for (const owner of ownersByZone.get(tab.zoneId) ?? []) {
         const values = tabsByOwner.get(owner) ?? []; values.push(tab); tabsByOwner.set(owner, values)
       }
     }
     for (const region of catalog?.regions ?? []) {
+      const key = JSON.stringify([region.tabId, region.regionId]), matches = regionsByPosition.get(key) ?? []
+      matches.push(region); regionsByPosition.set(key, matches)
+      if (region.agentSessionId) {
+        const members = regionsBySession.get(region.agentSessionId) ?? []
+        members.push(region); regionsBySession.set(region.agentSessionId, members)
+      }
       const values = regionsByTab.get(region.tabId) ?? []; values.push(region); regionsByTab.set(region.tabId, values)
     }
     for (const location of catalog?.locations ?? []) {
@@ -250,7 +267,8 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       const tabIssues = owner.kind === 'mote' ? (tabsByOwner.get(owner.spaceId) ?? []).map(tab => tab.issue) : []
       return [...new Set([owner.issue, motes.get(owner.spaceId)?.issue, appearances.get(owner.spaceId)?.issue, ...tabIssues].filter((value): value is string => Boolean(value)))].map(message => ({ source: owner.name, message, kind: owner.kind }))
     })
-    return { rows, owners, motes, appearances, zonesByOwner, tabsByOwner, tabsById, regionsByTab, locationIndex, occurrences, issues }
+    return { rows, owners, motes, appearances, zonesByOwner, ownersByZone, zonesById, tabsByZone, tabsByOwner, tabsById,
+      regionsByTab, regionsByPosition, regionsBySession, locationIndex, occurrences, issues }
   }, [catalog])
   const reference = (id: string, focus = false, hostId?: string | null): SessionReference => {
     const candidate = sessionById.get(id), row = directory.rows.get(id, hostId)
@@ -275,7 +293,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
   }
   const matchingSpaces = spaces.filter(item => item.spaceId === spaceId)
   const space = matchingSpaces.length === 1 ? matchingSpaces[0] : undefined
-  const matching = (value: string) => value.toLocaleLowerCase().includes(focusQuery.trim().toLocaleLowerCase())
+  const search = focusQuery.trim().toLocaleLowerCase()
   const locationGroup = (id: string, hostId?: string | null) => {
     const groups = directory.locationIndex.bySession.get(id) ?? []
     if (hostId === null) return directory.locationIndex.byAgent.get(agentLocationKey(null, id))
@@ -297,7 +315,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     const context = choice?.place ?? (occurrence === null ? undefined : occurrence ?? (candidates.length === 1 ? candidates[0] : undefined))
     const owner = context?.spaceId ? directory.owners.get(context.spaceId) : undefined
     const member = choice ? choice.member : catalog ? mobileMemberSelection(client, catalog, session.agentSessionId, context,
-      row?.hostId ?? session.hostId ?? undefined, sessionById.get(session.agentSessionId)) : undefined
+      row?.hostId ?? session.hostId ?? undefined, sessionById.get(session.agentSessionId), directory) : undefined
     return { name: row?.name ?? '名称未确认', project: row?.project ?? owner?.name ?? '项目未确认',
       ...(context ? { context } : {}), ...(member ? { member } : {}), ...(owner?.kind === 'mote' ? { mote: moteIdentity(owner) } : {}) }
   }
@@ -337,7 +355,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
   const presentationIssues = directory.issues.filter(owner => home === 'mote' ? owner.kind === 'mote' : home === 'space' ? owner.kind !== 'mote' : true)
   const tabs = directory.tabsByOwner.get(spaceId ?? '') ?? []
   const openContent = (owner: Catalog['spaces'][number], tab: Catalog['tabs'][number], region: Region) => {
-    const key = contentKey(owner.spaceId, tab.zoneId, region), zones = catalog?.zones.filter(zone => zone.zoneId === tab.zoneId) ?? []
+    const key = contentKey(owner.spaceId, tab.zoneId, region), zones = tab.zoneId === null ? [] : directory.zonesById.get(tab.zoneId) ?? []
     setVisited(values => values.some(value => value.key === key) ? values : [...values, { key, spaceId: owner.spaceId, spaceName: owner.name,
       tabId: tab.tabId, tabName: tab.name || '标签', zoneId: tab.zoneId, region: { ...region, ...(region.file ? { file: { ...region.file } } : {}) },
       ...(zones.length === 1 ? { zone: { ...zones[0]! } } : {}) }])
@@ -346,12 +364,12 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
   useEffect(() => {
     if (!contentVisible || selectedKey || !space || !context.tabId || !context.regionId) return
     const matchingTabs = tabs.filter(tab => tab.tabId === context.tabId && tab.regionIds.includes(context.regionId!))
-    const regions = catalog?.regions.filter(region => region.tabId === context.tabId && region.regionId === context.regionId) ?? []
+    const regions = directory.regionsByPosition.get(JSON.stringify([context.tabId, context.regionId])) ?? []
     if (matchingTabs.length === 1 && regions.length === 1 && ['file', 'browser'].includes(regions[0]!.kind)) openContent(space, matchingTabs[0]!, regions[0]!)
   }, [catalog, context.spaceId, context.tabId, context.regionId, selectedKey, contentVisible, home])
   const selected = visited.find(value => value.key === selectedKey)
-  const current = catalog?.regions.find(value => value.tabId === context.tabId && value.regionId === context.regionId)
-  const currentZone = catalog?.zones.find(value => value.zoneId === selected?.zoneId)
+  const current = selected && directory.regionsByPosition.get(JSON.stringify([context.tabId, context.regionId]))?.[0]
+  const currentZone = selected?.zoneId ? directory.zonesById.get(selected.zoneId)?.[0] : undefined
   const selectionChanged = Boolean(selected && (!space || !current || contentKey(selected.spaceId, selected.zoneId, current) !== selected.key
     || !tabs.some(tab => tab.tabId === selected.tabId && tab.zoneId === selected.zoneId && tab.regionIds.includes(selected.region.regionId))
     || selected.zone && (!currentZone || currentZone.hostId !== selected.zone.hostId || currentZone.workspaceId !== selected.zone.workspaceId || currentZone.directoryPath !== selected.zone.directoryPath)))
@@ -377,12 +395,15 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       const facts = directory.motes.get(owner.spaceId)
       const members = new Map<string, { session: SessionReference; hostId: string | null; places: AgentMuxSpaceAddress[] }>()
       let unconfirmedAgent = false
-      for (const tab of ownerTabs) for (const region of directory.regionsByTab.get(tab.tabId) ?? []) {
-        if (region.kind !== 'agent' || !tab.regionIds.includes(region.regionId)) continue
-        if (!region.agentSessionId) { unconfirmedAgent = true; continue }
-        const id = region.agentSessionId, key = agentLocationKey(region.execution?.hostId ?? null, id), member = members.get(key) ?? { session: reference(id, false, region.execution?.hostId ?? null), hostId: region.execution?.hostId ?? null, places: [] }
-        member.places.push(...directory.occurrences.get(JSON.stringify([owner.spaceId, region.tabId, region.regionId])) ?? [])
-        members.set(key, member)
+      for (const tab of ownerTabs) {
+        const regionIds = new Set(tab.regionIds)
+        for (const region of directory.regionsByTab.get(tab.tabId) ?? []) {
+          if (region.kind !== 'agent' || !regionIds.has(region.regionId)) continue
+          if (!region.agentSessionId) { unconfirmedAgent = true; continue }
+          const id = region.agentSessionId, key = agentLocationKey(region.execution?.hostId ?? null, id), member = members.get(key) ?? { session: reference(id, false, region.execution?.hostId ?? null), hostId: region.execution?.hostId ?? null, places: [] }
+          member.places.push(...directory.occurrences.get(JSON.stringify([owner.spaceId, region.tabId, region.regionId])) ?? [])
+          members.set(key, member)
+        }
       }
       return <div className="mobile-mote-contents">
         <div className="mobile-mote-agents-heading"><h3>Agents</h3>{onCreateAgent && <IconButton className="mobile-icon-button" aria-label={`在 ${owner.name} 新建 Agent`} onClick={() => onCreateAgent({ spaceId: owner.spaceId, ...(facts?.content && ownerZones.has(facts.content.zoneId) ? { zoneId: facts.content.zoneId } : {}) })}><SemanticIcon name="action.create-agent" size={16} /></IconButton>}</div>
@@ -393,19 +414,19 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     }
     return <>
       {[...ownerZones].map(zoneId => <section className="mobile-spatial-zone" key={zoneId} data-zone-id={zoneId}>
-        {catalog?.zones.find(zone => zone.zoneId === zoneId)?.kind === 'worktree' && <h3 className="mobile-spatial-zone-name">{catalog.zones.find(zone => zone.zoneId === zoneId)?.branch ?? 'Worktree'}</h3>}
-        {ownerTabs.filter(tab => tab.zoneId === zoneId).map(tab => {
-          const singleMatches = tab.regionIds.length === 1 ? catalog?.regions.filter(region => region.tabId === tab.tabId && region.regionId === tab.regionIds[0]) ?? [] : []
+        {directory.zonesById.get(zoneId)?.[0]?.kind === 'worktree' && <h3 className="mobile-spatial-zone-name">{directory.zonesById.get(zoneId)?.[0]?.branch ?? 'Worktree'}</h3>}
+        {directory.tabsByZone.get(zoneId)?.map(tab => {
+          const singleMatches = tab.regionIds.length === 1 ? directory.regionsByPosition.get(JSON.stringify([tab.tabId, tab.regionIds[0]])) ?? [] : []
           const sole = singleMatches.length === 1 ? singleMatches[0] : undefined
           const repeatedName = sole?.agentSessionId || sole?.kind === 'file' && tab.name === sole.file?.path.split('/').at(-1)
           const heading = sole ? !repeatedName && tab.name || null : tab.name || (tab.regionIds.length > 1 ? '多个工作面' : '内容待确认')
           return <section className="mobile-spatial-tab" key={tab.tabId}>{heading && <h3>{heading}</h3>}
         <ul className="mobile-session-list">{tab.regionIds.map(id => {
-          const matches = catalog?.regions.filter(region => region.tabId === tab.tabId && region.regionId === id) ?? []
+          const matches = directory.regionsByPosition.get(JSON.stringify([tab.tabId, id])) ?? []
           return matches.length === 1 ? matches[0] : undefined
         }).filter(region => region !== undefined).map(region => {
           const session = region.agentSessionId ? reference(region.agentSessionId, false, region.execution?.hostId ?? null) : undefined
-          const occurrences = catalog?.locations.filter(value => value.spaceId === owner.spaceId && value.tabId === tab.tabId && value.regionId === region.regionId) ?? []
+          const occurrences = directory.occurrences.get(JSON.stringify([owner.spaceId, tab.tabId, region.regionId])) ?? []
           const currentContent = home === 'space' && !selectionChanged && context.spaceId === owner.spaceId && context.tabId === tab.tabId && context.regionId === region.regionId && selectedKey === contentKey(owner.spaceId, tab.zoneId, region)
           return session ? sessionRow(session, JSON.stringify([region.execution?.hostId, tab.tabId, region.regionId]), occurrences.length === 1 ? occurrences[0] : null, tab.regionIds.length === 1 ? tab.name : undefined, occurrences, region.execution?.hostId ?? null)
             : <li key={region.regionId}>{region.kind === 'launcher' && onCreateAgent ? <button type="button" aria-label="在此启动位新建 Agent" onClick={() => onCreateAgent({ spaceId: owner.spaceId, zoneId, tabId: tab.tabId, regionId: region.regionId })}>
@@ -416,9 +437,10 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       {!ownerTabs.length && <p className="mobile-spatial-empty">这个空间还没有绑定 Tab。</p>}
     </>
   }
-  const filteredSessions = (values: SessionReference[]) => values.filter(session => {
-    const object = identity(session, undefined, focusRowById.get(session.agentSessionId, session.hostId))
-    return matching(object.name + ' ' + object.project + ' ' + session.providerId)
+  const filteredSessions = (values: SessionReference[]) => !search ? values : values.filter(session => {
+    const row = focusRowById.get(session.agentSessionId, session.hostId)
+    const object = row?.project !== undefined ? row : identity(session, undefined, row)
+    return (object.name + ' ' + object.project + ' ' + session.providerId).toLocaleLowerCase().includes(search)
   })
   const availableSessions = !focusConfirmed ? filteredSessions(metadata.sessions.filter(session => !focusRowById.get(session.agentSessionId, session.hostId))) : []
   const focusIssues = [...(issue ? [{ source: '空间目录', message: issue }] : !focusConfirmed ? [{ source: 'Focus', message: connected ? '原 Focus 呈现资料尚未返回。' : '连接暂不可用。' }] : []), ...(metadata.issue ? [{ source: '会话目录', message: metadata.issue }] : []), ...directory.issues]

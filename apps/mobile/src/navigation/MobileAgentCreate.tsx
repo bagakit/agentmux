@@ -39,8 +39,8 @@ export function MobileAgentCreate({ client, connected, visible, target, platform
   if (original.current.client !== client || original.current.visible !== visible || original.current.connected !== connected || original.current.targetKey !== targetKey) original.current = { client, visible, connected, targetKey }
   const form = original.current, busy = flights.current.has(form)
   const owner = getDeviceWorkface()
-  const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId, deviceHostId = owner.snapshotIdentity().host?.hostId ?? null
-  const intents = visible ? (owner.snapshot().record.agentCreates ?? []).filter(item => item.runtimeId === runtimeId && item.deviceHostId === deviceHostId) : []
+  const runtimeId = visible ? client?.runtimeOwnerIdentity?.()?.runtimeId : undefined
+  const { deviceHostId, intents } = visible ? owner.snapshotAgentCreates(runtimeId) : { deviceHostId: null, intents: [] }
   const pending = intents.find(item => item.phase !== 'confirmed')
   const markEdited = () => { localForm.current.edited = true; localForm.current.revision++ }
   useEffect(() => {

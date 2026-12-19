@@ -55,14 +55,45 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
           event.type === 'connection-state' && event.state === 'restored') void mailbox.refresh()
     })
   }, [client, open, visible, session?.agentSessionId, mailbox.refresh])
-  const readings = useMemo(() => [{ messages, ...(captured ? { captured } : {}), ...(inputs ? { inputs } : {}) }],
-    [messages, captured, inputs])
-  const history = useAgentInputHistory({ scope: historyScope, enabled: open && visible, read: readHistory, readings })
+  const active = open && visible
+  const readings = useMemo(() => active ? [{ messages, ...(captured ? { captured } : {}), ...(inputs ? { inputs } : {}) }] : [],
+    [active, messages, captured, inputs])
+  const history = useAgentInputHistory({ scope: historyScope, enabled: active, read: readHistory, readings })
   const originalHostId = sourceHostId && history.sourceHostId && sourceHostId !== history.sourceHostId
     ? undefined : history.sourceHostId ?? sourceHostId
-  const groups = useMemo(() => projectSessionInputs({ hostId, agentSessionId: session?.agentSessionId ?? '',
+  const groups = useMemo(() => active ? projectSessionInputs({ hostId, agentSessionId: session?.agentSessionId ?? '',
     ...(originalHostId ? { sourceHostId: originalHostId } : {}), messages: history.messages,
-    ...(inputs ? { inputs } : {}), mailbox: mailbox.items }), [session?.agentSessionId, originalHostId, history.messages, inputs, mailbox.items])
+    ...(inputs ? { inputs } : {}), mailbox: mailbox.items }) : null, [active, session?.agentSessionId, originalHostId, history.messages, inputs, mailbox.items])
+  useEffect(() => {
+    action.current?.abort()
+    return () => { action.current?.abort() }
+  }, [historyScope])
+  const changeOpen = useCallback((next: boolean) => {
+    if (!next) action.current?.abort()
+    setOpen(next)
+  }, [])
+  useLayoutEffect(() => {
+    if (!open || !visible || !onBackChange) return
+    onBackChange(() => changeOpen(false))
+    return () => onBackChange(null)
+  }, [open, visible, onBackChange, changeOpen])
+  useEffect(() => { if (!visible) changeOpen(false) }, [visible, changeOpen])
+  const state = session?.semanticStatus?.state
+  const stateLabels: Readonly<Record<string, string>> = { working: '执行中', running: '状态未确认', starting: '启动中', waiting: '等待输入', blocked: '需要处理', done: '已完成', error: '出错', exited: '已结束', disconnected: '状态未知' }
+  // Preserve this entry's existing disclosure priority for both visible and spoken status.
+  const presentation = !connected ? { state: 'disconnected', label: '连接中断 · 最近状态保留' } as const
+    : session?.pendingInteraction ? { state: 'waiting', label: '需要回应' } as const
+      : { state: state ?? 'unknown', label: stateLabels[state ?? ''] ?? '状态未知' } as const
+  const { label } = presentation
+  const trigger = <Dialog.Trigger className="mobile-message-tools__trigger" aria-label={`输入历史与通信记录 · ${label}`} title="输入历史与通信记录">
+      <ThemeObjectMailboxIcon size={18} /><span className="mobile-visually-hidden">历史</span>
+      <span className="mobile-mailbox-presence" data-state={presentation.state} aria-hidden="true">
+        <SemanticIcon name={`status.presence-${presentation.state}`} size={12} />
+      </span>
+    </Dialog.Trigger>
+  // Keep the reader (including the query and original selection) mounted. Its
+  // transcript, journal links and local attempts are only needed in the sheet.
+  if (!groups) return <Dialog.Root open={open} onOpenChange={changeOpen}>{trigger}</Dialog.Root>
   const selectedOriginal = selection?.scope === historyScope ? selection.message : null
   const selectedGroup = selectedOriginal ? groups.find(group => group.messages.some(message => sameOriginalReading(message, selectedOriginal))) : undefined
   const groupedMessages = [
@@ -84,20 +115,6 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
   // A history query may match an original contribution absent from the journal body.
   const matchedMailbox = { ...mailbox, items: mailbox.items.filter(item => !history.query ||
     mailboxGroups.get(inputMailboxItemKey(hostId, item))?.messages.length || inputMailboxPresentation(item).text?.includes(history.query)) }
-  useEffect(() => {
-    action.current?.abort()
-    return () => { action.current?.abort() }
-  }, [historyScope])
-  const changeOpen = useCallback((next: boolean) => {
-    if (!next) action.current?.abort()
-    setOpen(next)
-  }, [])
-  useLayoutEffect(() => {
-    if (!open || !visible || !onBackChange) return
-    onBackChange(() => changeOpen(false))
-    return () => onBackChange(null)
-  }, [open, visible, onBackChange, changeOpen])
-  useEffect(() => { if (!visible) changeOpen(false) }, [visible, changeOpen])
   function originalAction<T>(message: AgentSessionUserMessage, run: (message: AgentSessionUserMessage, signal: AbortSignal) => Promise<T>) {
     action.current?.abort()
     const controller = new AbortController(); action.current = controller
@@ -120,20 +137,8 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
   const unrecordedAttempts = promptAttempts.filter(([, attempt]) =>
     !(attempt.inputReceipt && attempt.originalHostId && recordedKeys.has(inputMailboxKey(attempt.originalHostId, attempt.inputReceipt.key))) &&
     (attempt.inputReceipt || attempt.logId || attempt.phase !== 'confirmed'))
-  const state = session?.semanticStatus?.state
-  const stateLabels: Readonly<Record<string, string>> = { working: '执行中', running: '状态未确认', starting: '启动中', waiting: '等待输入', blocked: '需要处理', done: '已完成', error: '出错', exited: '已结束', disconnected: '状态未知' }
-  // Preserve this entry's existing disclosure priority for both visible and spoken status.
-  const presentation = !connected ? { state: 'disconnected', label: '连接中断 · 最近状态保留' } as const
-    : session?.pendingInteraction ? { state: 'waiting', label: '需要回应' } as const
-      : { state: state ?? 'unknown', label: stateLabels[state ?? ''] ?? '状态未知' } as const
-  const { label } = presentation
   return <Dialog.Root open={open} onOpenChange={changeOpen}>
-    <Dialog.Trigger className="mobile-message-tools__trigger" aria-label={`输入历史与通信记录 · ${label}`} title="输入历史与通信记录">
-      <ThemeObjectMailboxIcon size={18} /><span className="mobile-visually-hidden">历史</span>
-      <span className="mobile-mailbox-presence" data-state={presentation.state} aria-hidden="true">
-        <SemanticIcon name={`status.presence-${presentation.state}`} size={12} />
-      </span>
-    </Dialog.Trigger>
+    {trigger}
     <Dialog.Portal container={platform.overlayContainer()}><Dialog.Overlay className="mobile-sheet-backdrop" /><Dialog.Content className="mobile-sheet mobile-message-tools" aria-describedby="mobile-message-tools-description">
       <MobileSheetHeader onClose={() => changeOpen(false)} title="输入历史与通信记录" closeLabel="关闭通信记录" />
       <Dialog.Description id="mobile-message-tools-description">{session?.providerId ?? 'Agent'} · {label}</Dialog.Description>

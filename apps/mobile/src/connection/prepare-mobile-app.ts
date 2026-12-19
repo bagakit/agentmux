@@ -1,5 +1,20 @@
-/** One product module preparation; a rejected import is recovered by the original page reload owner. */
+import { deferMobileSurface } from '../navigation/defer-mobile-surface'
+import { getDeviceWorkface } from '../recovery/device-workface'
+import { mobileUpdateFragment } from './reload-identity'
+
+export const MobileConversation = deferMobileSurface('对话', () => import('../conversation/conversation-content'))
+
+/** Start both downloads together for a returning device. Do not read navigation before the reload transaction. */
 let preparation: Promise<typeof import('../MobileApp')> | undefined
 export function prepareMobileApp() {
-  return preparation ??= import('../MobileApp')
+  if (preparation) return preparation
+  const app = import('../MobileApp')
+  const restoring = location.hash === mobileUpdateFragment
+  if (restoring || getDeviceWorkface().hasConversationWorkface()) {
+    const conversation = MobileConversation.prepare()
+    if (restoring) return preparation = Promise.all([app, conversation]).then(([module]) => module)
+    // A missing conversation chunk has its own recovery UI and must not block other workfaces.
+    void conversation.catch(() => {})
+  }
+  return preparation = app
 }

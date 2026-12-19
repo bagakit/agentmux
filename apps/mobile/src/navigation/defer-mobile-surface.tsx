@@ -33,8 +33,19 @@ export function LoadFailure({ active, label, failure, onReturn }: { active: bool
 /** Prepare a panel on first use, then retain its original mounted instance while hidden. */
 /** `menu`: a top-level directory keeps the shell's menu in its header while its chunk loads. */
 export function deferMobileSurface<P extends object>(label: string, load: () => Promise<{ default: ComponentType<P> }>, { menu = false }: { menu?: boolean } = {}) {
-  const Surface = lazy(load)
-  return function DeferredMobileSurface({ loadWhen, onLoadReturn, loadingReturn = true, loadingLabel = label, fallbackTarget, ...props }: P & { loadWhen: boolean; onLoadReturn(): void; loadingReturn?: boolean; loadingLabel?: string; fallbackTarget?: HTMLElement | null }) {
+  let preparation: ReturnType<typeof load> | undefined
+  let prepared: ComponentType<P> | undefined
+  function prepare() {
+    return preparation ??= load().then(module => {
+      prepared = module.default
+      return module
+    })
+  }
+  const Lazy = lazy(prepare)
+  function DeferredMobileSurface({ loadWhen, onLoadReturn, loadingReturn = true, loadingLabel = label, fallbackTarget, ...props }: P & { loadWhen: boolean; onLoadReturn(): void; loadingReturn?: boolean; loadingLabel?: string; fallbackTarget?: HTMLElement | null }) {
+    // A completed preload can mount synchronously inside the reload transaction.
+    // Keep the same component type for this mount, including across hidden states.
+    const [Surface] = useState(() => prepared ?? Lazy)
     const [visited, setVisited] = useState(loadWhen)
     if (loadWhen && !visited) setVisited(true)
     if (!visited && !loadWhen) return null
@@ -48,4 +59,5 @@ export function deferMobileSurface<P extends object>(label: string, load: () => 
       <Suspense fallback={fallbackTarget ? createPortal(loading, fallbackTarget) : loading}><Surface {...props as P} /></Suspense>
     </LoadBoundary>
   }
+  return Object.assign(DeferredMobileSurface, { prepare })
 }

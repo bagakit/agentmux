@@ -24,6 +24,7 @@ export function observedTerminalPalette(value: unknown): ITheme {
 /** One read lease on the existing Host transport; no local theme storage or Runtime event owner. */
 export function useHostAppearance(client: AgentMuxHostedClient | null, connectionState: string) {
   const [issue, setIssue] = useState<string | null>(null)
+  const [diagnostic, setDiagnostic] = useState<string>()
   const [terminalPalette, setTerminalPalette] = useState<ITheme | undefined>()
   const [appIcon, setAppIcon] = useState<AppIconId>(DEFAULT_APP_ICON)
   const [conversationDetailLevel, setConversationDetailLevel] = useState<ConversationDetailLevel>(CONVERSATION_DETAIL_LEVEL_DEFAULT)
@@ -47,6 +48,7 @@ export function useHostAppearance(client: AgentMuxHostedClient | null, connectio
     const controller = new AbortController()
     let subscription: Awaited<ReturnType<NonNullable<AgentMuxHostedClient['subscribeRpc']>>> | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
+    let failures = 0
     let reader: object | undefined
     let previous: AgentMuxAppearanceObservation | undefined
     const accept = (raw: AgentMuxAppearanceObservation) => {
@@ -55,6 +57,8 @@ export function useHostAppearance(client: AgentMuxHostedClient | null, connectio
       try {
         const snapshot = parseAppearanceObservation(raw, previous)
         // Advance the protocol cursor even for an unsupported client document. Never reapply stale data.
+        failures = 0
+        setDiagnostic(undefined)
         previous = snapshot
         const values = snapshot.values
         setConversationDetailLevel(resolveConversationDetailLevel(values.conversationDetailLevel))
@@ -78,8 +82,9 @@ export function useHostAppearance(client: AgentMuxHostedClient | null, connectio
     }
     const reopen = (cause: unknown) => {
       if (controller.signal.aborted || retry) return
-      setIssue(`主题同步暂时不可用。${retained} 将自动重试。${cause instanceof Error ? cause.message : ''}`)
-      retry = setTimeout(() => { retry = undefined; void open() }, 1000)
+      setIssue('主题同步暂时不可用，保留当前外观并自动重试。')
+      setDiagnostic(cause instanceof Error ? cause.message : undefined)
+      retry = setTimeout(() => { retry = undefined; void open() }, 1000 * 2 ** Math.min(failures++, 5))
     }
     const open = async () => {
       if (controller.signal.aborted) return
@@ -97,5 +102,5 @@ export function useHostAppearance(client: AgentMuxHostedClient | null, connectio
     void open()
     return () => { controller.abort(); reader = undefined; if (retry) clearTimeout(retry); void subscription?.dispose() }
   }, [client, connectionState, mounted])
-  return { issue, terminalPalette, appIcon, conversationDetailLevel, conversationShowSendReceipts, conversationConfirmedSendReceipt }
+  return { issue, diagnostic, terminalPalette, appIcon, conversationDetailLevel, conversationShowSendReceipts, conversationConfirmedSendReceipt }
 }

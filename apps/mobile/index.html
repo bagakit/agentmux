@@ -10,7 +10,12 @@
     <title>AgentMux</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="mobile-startup" aria-live="polite" aria-busy="true">
+        <strong>正在准备工作面</strong>
+        <div class="mobile-startup-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
+      </main>
+    </div>
     <div id="mobile-overlays"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
