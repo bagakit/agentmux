@@ -1,9 +1,10 @@
 import { admitAgentTimelineAppendPreview, admitAgentTimelineEvent, capturedTimelineExcerpt as excerpt, retainAgentTimelineWindows,
   type AgentTimelineAppendPreview } from '@agentmux/core/timeline'
 import { conversationRevision } from '@agentmux/core/conversation'
+import { projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import { directoryPromptText } from '@agentmux/core/session-directory'
 import { stepTitle } from '@agentmux/client-ui/activity-step-summary'
-import type { AgentTimelineItem, AgentTimelineSnapshot, RuntimeEvent } from '../../../shared/contracts'
+import type { AgentTimelineItem, DesktopAgentTimelineSnapshot as AgentTimelineSnapshot, RuntimeEvent } from '../../../shared/contracts'
 
 type CapturedEvent = Extract<RuntimeEvent['event'], { type: 'agent-timeline' }>
 type DisplayItem = AgentTimelineItem & {
@@ -24,6 +25,18 @@ export function capturedClipHints(item: DisplayItem) {
 
 /** Compare and display compact observations without offering them as original bodies. */
 export type CapturedTimelinePresentation = Omit<AgentTimelineSnapshot, 'items'> & { bodyAvailable?: false; items: DisplayItem[] }
+
+export function timelineBelongsToHost(timeline: AgentTimelineSnapshot, hostId: string) {
+  return timeline.routeHostId === undefined
+    ? timeline.sourceHostId === undefined || timeline.sourceHostId === hostId
+    : timeline.routeHostId === hostId && timeline.sourceHostId === 'local'
+}
+
+export function originalTimelineTimes(control: { hostId: string; agentSessionId: string }, timeline: AgentTimelineSnapshot, now: number) {
+  const target = timeline.routeHostId === control.hostId && timeline.sourceHostId === 'local'
+    ? { ...control, hostId: timeline.sourceHostId } : control
+  return projectAgentTimelineTimes(target, timeline, undefined, now)
+}
 
 function compactItem(item: AgentTimelineItem, root: string): DisplayItem {
   const { id, agentSessionId, kind, status, source, createdAt, updatedAt, activityState, turnOutcome,

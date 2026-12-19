@@ -224,7 +224,7 @@ import { observeAgentInputOccupation } from './lib/continuous-progress-input'
 import type { DesktopWorkbenchObservation } from '../../shared/client-observation'
 import type { MoteContextOperations } from '../../shared/mote-context-observation'
 import { observeMoteContextOperation } from './lib/mote-context-observation'
-import { sessionPresentationById, uniqueSessionPresentation, recoveryPresentation, selectedAgentSession, agentSessionPresentationIndex, replaceSessionPresentation, sessionPresentationReplacementPosition } from './lib/session-presentation'
+import { sessionPresentationById, uniqueSessionPresentation, recoveryPresentation, recoveryCandidateFor, selectedAgentSession, agentSessionPresentationIndex, replaceSessionPresentation, sessionPresentationReplacementPosition } from './lib/session-presentation'
 import { SessionTimelineGaps } from './lib/session-timeline-gaps'
 import { observeFocusHistoryIdentity } from './lib/focus-history-identity'
 import { restoreTimelineScales, timelineCompression, type TimelineSurface } from './lib/timeline-scale'
@@ -344,7 +344,7 @@ import {
   scratchTopicIdFromWorkspacePath,
   workspaceOwnsSessionPath
 } from '@agentmux/host/mote-model'
-import { RUNTIME_CONNECTION_STEP, CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, isFolderWorkspace, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget, type WorkspaceFolderCheck } from '../../shared/contracts'
+import { RUNTIME_CONNECTION_STEP, CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, isFolderWorkspace, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, retainedTaskTimes, type WorkspaceSshFileTarget, type WorkspaceFolderCheck } from '../../shared/contracts'
 import { applyWorkspacePathRebind } from './lib/workspace-path-recovery'
 import { bookmarkFileNameFromTitle, bookmarkKindForPath, emitWebloc, parseBookmarkUrl } from '../../shared/bookmark-file'
 import { reconcileNotesStorageResources, reconcileNotesLauncherDrafts, reobserveNotesStorageResources } from './lib/notes-storage-reconciliation'
@@ -2982,6 +2982,7 @@ export function recoveryCandidateSession(
     providerId: candidate.providerId,
     executorId: candidate.executorId,
     ...projectNativeSourceFacts(candidate),
+    ...retainedTaskTimes(candidate),
     ...(candidate.nativeSessionId === undefined ? {} : { nativeSessionId: candidate.nativeSessionId }),
     capabilities: candidate.capabilities,
     agentSessionUpdatedAt: candidate.updatedAt,
@@ -5100,7 +5101,7 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
           // This slot already received an independent successful read. The batch
           // can still reconcile input and contribute a later durable revision.
           const accepted = state.timelines[original.id]
-          if (!accepted || !('timeline' in result) || result.timeline.sourceHostId !== accepted.sourceHostId ||
+          if (!accepted || !('timeline' in result) || result.timeline.routeHostId !== accepted.routeHostId || result.timeline.sourceHostId !== accepted.sourceHostId ||
               result.timeline.stream?.epoch !== accepted.stream?.epoch || result.timeline.revision <= accepted.revision) {
             if (accepted && reconcile) completed.push({ sessionId: original.id, control: active.control })
             continue
@@ -5391,12 +5392,14 @@ function startSessionMembershipRead(
             if (slots.length !== 1) continue
             const position = slots[0]!, held = sessions[position]!
             if (held.kind !== 'agent' || !held.runUnobserved || held.hostId !== candidate.hostId ||
-              held.workspacePath !== candidate.workspacePath || held.agentSessionUpdatedAt >= candidate.updatedAt ||
-              held.control.run.runId === candidate.run.runId) continue
+              held.workspacePath !== candidate.workspacePath || held.agentSessionUpdatedAt > candidate.updatedAt) continue
+            const sameRun = held.control.run.runId === candidate.run.runId
+            if (held.agentSessionUpdatedAt === candidate.updatedAt && (!sameRun ||
+              recoveryCandidateFor(state.recoveryCandidates, candidate.hostId, candidate.agentSessionId) === candidate)) continue
             if (sessions === projected.sessions) sessions = sessions.slice()
-            sessions[position] = { ...recoveryCandidateSession(candidate, {
-              kind: 'pending', detail: agentContinuityDetail(candidate.continuity)
-            }), id: held.id }
+            const refreshed = recoveryCandidateSession(candidate, { kind: 'pending', detail: agentContinuityDetail(candidate.continuity) })
+            sessions[position] = sameRun ? { ...refreshed, id: held.id, status: held.status, updatedAt: Math.max(held.updatedAt, candidate.updatedAt),
+              ...(held.timelineObservation ? { timelineObservation: held.timelineObservation } : {}) } : { ...refreshed, id: held.id }
           }
           projected = { ...projected, recoveryCandidates, sessions }
           for (const { candidate, sessionId } of startupCandidates) {

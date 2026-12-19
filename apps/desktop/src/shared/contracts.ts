@@ -1144,6 +1144,12 @@ export type DesktopContinuityFacts = {
 }
 
 export type DesktopRecoverySession = Omit<AgentMuxAgentSession, keyof DesktopContinuityFacts> & DesktopContinuityFacts
+type RetainedTaskTimes = Pick<AgentMuxAgentSession, 'retainedTaskActivityAt' | 'retainedTaskCompletedAt'>
+
+export function retainedTaskTimes({ retainedTaskActivityAt, retainedTaskCompletedAt }: RetainedTaskTimes): RetainedTaskTimes {
+  return { ...(retainedTaskActivityAt === undefined ? {} : { retainedTaskActivityAt }),
+    ...(retainedTaskCompletedAt === undefined ? {} : { retainedTaskCompletedAt }) }
+}
 export type DesktopCreationInspection = Exclude<AgentMuxAgentCreationInspection, AgentMuxAgentSession> | DesktopRecoverySession
 export type DesktopContinuityControlResult = Extract<AgentMuxContinuityControlResult, { state: 'retired' }> |
   (Omit<Extract<AgentMuxContinuityControlResult, { state: 'active' }>, 'session'> & { session: DesktopRecoverySession })
@@ -1152,10 +1158,14 @@ export type DesktopAgentSessionDisplay = Omit<DesktopRecoverySession, 'promptCom
   promptCompletionAdmission?: import('@agentmux/core/hosted').AgentMuxHostedPromptAdmissionSummary
   workPlacement?: AgentWorkPlacement
 }
-export type DesktopRuntimeEvent = Exclude<AgentMuxClientEvent, { type: 'agent-session' | 'terminal-output' | 'terminal-snapshot' }> |
+type TimelineRoute = { routeHostId?: string }
+export type DesktopAgentTimelineSnapshot = AgentTimelineSnapshot & TimelineRoute
+
+export type DesktopRuntimeEvent = Exclude<AgentMuxClientEvent, { type: 'agent-session' | 'agent-timeline' | 'terminal-output' | 'terminal-snapshot' }> |
   (Omit<Extract<AgentMuxClientEvent, { type: 'terminal-snapshot' }>, 'replay'> & Pick<TerminalByteSnapshot, 'replay'>) |
   Omit<Extract<AgentMuxClientEvent, { type: 'terminal-output' }>, 'data'> |
-  import('@agentmux/core/timeline').AgentTimelineAppendPreview |
+  (Extract<AgentMuxClientEvent, { type: 'agent-timeline' }> & TimelineRoute) |
+  (import('@agentmux/core/timeline').AgentTimelineAppendPreview & TimelineRoute & { item: Pick<AgentTimelineItem, 'turnOutcome'> }) |
   (Omit<Extract<AgentMuxClientEvent, { type: 'agent-session' }>, 'session'> & { session: DesktopAgentSessionDisplay })
 
 /** Events delivered only to views observing this exact Run. */
@@ -1170,7 +1180,7 @@ export function terminalEventRunId(event: DesktopRuntimeEvent | AgentMuxClientEv
 }
 
 export type SessionSnapshot = SessionSnapshotBase & (
-  | {
+  | RetainedTaskTimes & {
       kind: 'agent'
       providerId: AgentProviderId
       executorId: AgentExecutorId
@@ -1398,9 +1408,9 @@ export type RuntimeSnapshot = {
 
 export type SessionTimelineObservation = {
   source: SessionHistoryReference
-} & ({ timeline: AgentTimelineSnapshot } | { issue: { code: string; message: string } })
+} & ({ timeline: DesktopAgentTimelineSnapshot } | { issue: { code: string; message: string } })
 
-export type AgentSessionRecoveryCandidate = {
+export type AgentSessionRecoveryCandidate = RetainedTaskTimes & {
   inputEpoch?: string
   workPlacement?: AgentWorkPlacement
   toolExecution?: NonNullable<AgentMuxAgentSession['toolExecution']>
@@ -1441,7 +1451,7 @@ export type AgentLaunchResult = {
   created: DesktopRecoverySession
   creation?: NonNullable<AgentMuxAgentSession['creation']>
   session?: Extract<SessionSnapshot, { kind: 'agent' }>
-  timeline?: AgentTimelineSnapshot
+  timeline?: DesktopAgentTimelineSnapshot
   projectionFailures: Array<{ step: 'session' | 'timeline'; message: string }>
 }
 
@@ -2391,7 +2401,7 @@ export type AgentMuxDesktopApi = {
     historySource(reference: SessionHistorySourceReference): Promise<SessionHistorySourceObservation>
     historySources(): Promise<SessionHistoryDescriptor[]>
     historySources(options: SessionHistorySourcesRequest): Promise<SessionHistorySourcesObservation>
-    timeline(session: SessionHistoryReference): Promise<AgentTimelineSnapshot>
+    timeline(session: SessionHistoryReference): Promise<DesktopAgentTimelineSnapshot>
     timelineObservations(sources: readonly SessionHistoryReference[]): Promise<SessionTimelineObservation[]>
     timelineBodyDemand(input: { generation: number; sources: readonly SessionHistoryReference[] | null } | null): Promise<number | null>
     dispatches(session: SessionHistoryReference, options?: SessionDispatchPageOptions): Promise<AgentMuxRpcResult<'message.dispatch.ls'>>

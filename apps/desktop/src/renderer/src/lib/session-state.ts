@@ -4,14 +4,14 @@ import type {
   AppConfig,
   AgentSessionControl,
   AgentSessionRecoveryCandidate,
-  AgentTimelineSnapshot,
+  DesktopAgentTimelineSnapshot as AgentTimelineSnapshot,
   RuntimeEvent,
   RuntimeEndpointWarning,
   RuntimeSnapshot,
   SessionControl,
   SessionSnapshot
 } from '../../../shared/contracts'
-import { runInterruptionFact } from '../../../shared/contracts'
+import { retainedTaskTimes, runInterruptionFact } from '../../../shared/contracts'
 import { nativeActivityConflicted, nativeBindingKey, pickNativeSourceFacts } from '../../../shared/agent-native-source'
 import { configValuesEqual } from '../../../shared/config-edit'
 import type { AgentMuxEvidence, AgentMuxRunRef, AgentMuxAttachmentGapObservation, AgentMuxOutputGapCauses, AgentMuxLifecycleDiagnosticSource } from '@agentmux/core'
@@ -647,7 +647,7 @@ export function reduceTimelineSnapshots(
       (control && (session.control.hostId !== control.hostId || id !== control.agentSessionId))) continue
     const retained = changed[sessionId] ?? state.timelines[sessionId]
     // Revisions only order observations from the same original history source.
-    const current = retained?.agentSessionId === id && (retained.sourceHostId === undefined ||
+    const current = retained?.agentSessionId === id && retained.routeHostId === timeline.routeHostId && (retained.sourceHostId === undefined ||
       timeline.sourceHostId === undefined || retained.sourceHostId === timeline.sourceHostId) ? retained : undefined
     if (!current || timeline.revision >= current.revision) {
       const items = current && configValuesEqual(current.items, timeline.items) ? current.items : timeline.items
@@ -820,6 +820,7 @@ function advanceRecoveryCandidate(candidates: Candidates, previous: SessionContr
     hostId, agentSessionId, run, workspacePath: session.workspacePath, providerId: session.providerId,
     executorId: session.executorId, capabilities: session.capabilities, label: session.label,
     createdAt: session.createdAt, updatedAt: session.agentSessionUpdatedAt, ...pickNativeSourceFacts(session),
+    ...retainedTaskTimes(session),
     ...(session.inputEpoch !== undefined ? { inputEpoch: session.inputEpoch } : {}),
     ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
     ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}),
@@ -1108,6 +1109,8 @@ export function projectRuntimeEvent(
       completedInteractionResponse: _completedInteractionResponse,
       interactionResponseUnavailableReason: _interactionResponseUnavailableReason,
       semanticStatus: _semanticStatus,
+      retainedTaskActivityAt: _retainedTaskActivityAt,
+      retainedTaskCompletedAt: _retainedTaskCompletedAt,
       retainedTaskIdle: _retainedTaskIdle,
       currentActivity: _currentActivity,
       mainSessionActivity: _mainSessionActivity,
@@ -1155,6 +1158,7 @@ export function projectRuntimeEvent(
       ...current,
       providerId: core.session.providerId,
       ...pickNativeSourceFacts(core.session),
+      ...retainedTaskTimes(core.session),
       ...(core.session.workPlacement ? { workPlacement: core.session.workPlacement } : {}),
       ...(core.session.toolExecution ? { toolExecution: core.session.toolExecution } : {}),
       ...(core.session.hookIngressObservation ? { hookIngressObservation: core.session.hookIngressObservation } : {}),
@@ -1251,7 +1255,7 @@ export function projectRuntimeEvent(
     if (!changed) return { state }
     if (incoming) Object.assign(next, structuredClone(incoming))
     const sessions = replaceSessionPresentationAt(state.sessions, target.position, next)
-    if (!sameProcess && state.recoveryCandidates?.length) state = { ...state,
+    if ((!sameProcess || item.runUnobserved) && state.recoveryCandidates?.length) state = { ...state,
       recoveryCandidates: advanceRecoveryCandidate(state.recoveryCandidates, item.control, next) }
     return { state: { ...state, sessions, ...(next.status.state !== 'working' || next.pendingInteraction ||
       !sameRun(item.control.run, next.control.run) || next.semanticStatus?.stateEnteredAt !== item.semanticStatus?.stateEnteredAt
@@ -1262,7 +1266,8 @@ export function projectRuntimeEvent(
   if (core.type === 'agent-timeline' || core.type === 'agent-timeline-append-preview') {
     if (target?.session.kind !== 'agent') return { state }
     const session = target.session
-    const previous = state.timelines[session.id]
+    const held = state.timelines[session.id]
+    const previous = held?.routeHostId === core.routeHostId ? held : undefined
     const retained = previous ?? { agentSessionId: core.agentSessionId, revision: 0, items: [] }
     const wantsBody = readTimelineBody(session)
     const source = wantsBody ? retained : compactCapturedTimeline(retained, session.workspacePath)
@@ -1282,7 +1287,7 @@ export function projectRuntimeEvent(
     }
     if (applied.snapshot === source) return { state }
     const liveTool = core.type === 'agent-timeline' ? projectLiveTool(previous, session, event as AgentTimelineRuntimeEvent) : retainedLiveTool(previous, session)
-    const next = { ...applied.snapshot, ...(liveTool ? { liveTool } : {}) }
+    const next = { ...applied.snapshot, ...(core.routeHostId ? { routeHostId: core.routeHostId } : {}), ...(liveTool ? { liveTool } : {}) }
     if (previous && !applied.inputsChanged) preserveTimelineInputs(previous, next)
     const updatedAt = Math.max(session.updatedAt, core.evidence.observedAt)
     const sessions = updatedAt === session.updatedAt ? state.sessions

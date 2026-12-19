@@ -101,7 +101,7 @@ import type {
   SessionQuestionReplyInput,
   TerminalLaunchInput
 } from '../shared/contracts.js'
-import { RUNTIME_CONNECTION_STEP, CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
+import { RUNTIME_CONNECTION_STEP, CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, ORIGINAL_FILE_HOST_CHANGED, retainedTaskTimes, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
 import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead, type DesktopStorageRetentionApi } from '../shared/storage-recovery.js'
 import { projectNativeSourceFacts } from '../shared/agent-native-source.js'
 import {
@@ -330,6 +330,7 @@ function projectSession(
       providerId: subject.providerId,
       executorId: subject.executorId,
       ...projectNativeSourceFacts(subject.agentSession),
+      ...retainedTaskTimes(subject.agentSession),
       ...(subject.agentSession.toolExecution ? { toolExecution: structuredClone(subject.agentSession.toolExecution) } : {}),
       ...workPlacementFor(subject.hostId, subject.agentSession.toolExecution),
       ...(subject.agentSession.hookIngressObservation
@@ -1065,6 +1066,7 @@ export class RuntimeController {
           providerId: session.providerId,
           executorId: session.executorId,
           ...projectNativeSourceFacts(session),
+          ...retainedTaskTimes(session),
           ...(session.toolExecution ? { toolExecution: structuredClone(session.toolExecution) } : {}),
           ...workPlacementFor(hostId, session.toolExecution),
           ...(session.nativeHandle ? { nativeSessionId: session.nativeHandle.sessionId } : {}),
@@ -1143,11 +1145,10 @@ export class RuntimeController {
       if (entries.some(entry => entry.hostId !== 'local')) {
         throw new AgentMuxError('Saved Session names belong to another Host.', 'CONTROL_PROTOCOL_ERROR')
       }
-      return { sessionNameMetadata: entries.map(({ agentSessionId, providerId, executorId, workspacePath, state, promptTitle, retainedTaskActivityAt, retainedTaskCompletedAt }) => {
+      return { sessionNameMetadata: entries.map(entry => {
+        const { agentSessionId, providerId, executorId, workspacePath, state, promptTitle } = entry
         const original = { agentSessionId, hostId, providerId, executorId, workspacePath, state }
-        return { ...original, label: agentFallbackLabel(config, original), ...(promptTitle === undefined ? {} : { promptTitle }),
-          ...(retainedTaskActivityAt === undefined ? {} : { retainedTaskActivityAt }),
-          ...(retainedTaskCompletedAt === undefined ? {} : { retainedTaskCompletedAt }) }
+        return { ...original, label: agentFallbackLabel(config, original), ...(promptTitle === undefined ? {} : { promptTitle }), ...retainedTaskTimes(entry) }
       }) }
     } catch (error) {
       return { sessionNameMetadataWarning: {
@@ -1497,7 +1498,7 @@ export class RuntimeController {
         if (timeline.agentSessionId !== created.agentSessionId) {
           throw new Error(`Agent launch returned a Timeline for another Session: ${timeline.agentSessionId}`)
         }
-        result.timeline = timeline
+        result.timeline = { ...timeline, ...this.timelineRoute(hostId, timeline.sourceHostId) }
       } catch (error) {
         result.projectionFailures.push({ step: 'timeline', message: error instanceof Error ? error.message : String(error) })
       }
@@ -1661,6 +1662,10 @@ export class RuntimeController {
     return options?.observation ? { sources, warnings: [...warnings.values()], ...(next.length ? { next } : {}) } : sources
   }
 
+  private timelineRoute(hostId: string, sourceHostId: string | undefined) {
+    return sourceHostId === 'local' && this.hosts.get(hostId)?.config.kind === 'ssh' ? { routeHostId: hostId } : undefined
+  }
+
   async sessionTimeline(control: SessionHistoryReference) {
     const host = this.hosts.get(control.hostId)
     if (!host) throw new Error(`Runtime host is not configured: ${control.hostId}`)
@@ -1669,7 +1674,8 @@ export class RuntimeController {
     if (timeline.agentSessionId !== control.agentSessionId) {
       throw new AgentMuxError(`Timeline snapshot belongs to another Session: ${timeline.agentSessionId}`, 'TIMELINE_IDENTITY_MISMATCH')
     }
-    return timeline
+    const route = this.timelineRoute(control.hostId, timeline.sourceHostId)
+    return route ? { ...timeline, ...route } : timeline
   }
 
   async sessionTimelineObservations(sources: readonly SessionHistoryReference[]): Promise<SessionTimelineObservation[]> {
@@ -4096,7 +4102,9 @@ export class RuntimeController {
       ? this.terminalEventReaders.get(runKey)
       : this.clients
     if (!recipients) return
-    const projectedEvent = projectDesktopRuntimeEvent(event)
+    let projectedEvent = projectDesktopRuntimeEvent(event)
+    const route = event.type === 'agent-timeline' && this.timelineRoute(hostId, event.sourceHostId)
+    if (route && projectedEvent.type === 'agent-timeline') projectedEvent = { ...projectedEvent, ...route }
     if (projectedEvent.type === 'agent-session') {
       const { session } = projectedEvent
       projectedEvent.session = { ...session, hostId,
@@ -4115,9 +4123,9 @@ export class RuntimeController {
         const usePreview = readers !== undefined && timelineSource !== undefined && !readers.has(timelineSource)
         if (usePreview && preview === undefined && event.type === 'agent-timeline') {
           const projected = agentTimelineAppendPreview(event)
-          if (projected && event.mutation.type === 'append' && event.mutation.item.turnOutcome)
-            Object.assign(projected.item, { turnOutcome: event.mutation.item.turnOutcome })
-          preview = projected ? { ...runtimeEvent, event: projected } : null
+          const turnOutcome = event.mutation.type === 'append' && event.mutation.item.turnOutcome
+          preview = projected ? { ...runtimeEvent, event: { ...projected, ...route,
+            item: turnOutcome ? { ...projected.item, turnOutcome } : projected.item } } : null
         }
         client.send(SESSION_EVENT_CHANNEL, usePreview && preview ? preview : runtimeEvent)
       } catch (error) {
