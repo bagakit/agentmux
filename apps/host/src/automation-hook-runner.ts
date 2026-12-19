@@ -16,7 +16,7 @@ import { denied, type ContextStore } from './context/store.js'
 
 type Threads = ReturnType<typeof createMoteScheduleThreads>
 export type HookDestination = {
-  threads: Pick<Threads,'isDispatching'|'dispatch'|'inspectOccurrence'|'reconcileOccurrence'|'readHistory'> & Partial<Pick<Threads,'ownsInput'|'executionFacts'|'validateDestination'|'resumeWaiting'|'withPreparation'|'waitingForInput'>>
+  threads: Pick<Threads,'isDispatching'|'dispatch'|'inspectOccurrence'|'reconcileOccurrence'|'readHistory'> & Partial<Pick<Threads,'readInputEpoch'|'ownsInput'|'executionFacts'|'validateDestination'|'resumeWaiting'|'withPreparation'|'waitingForInput'>>
   resource(work:MoteAutomationWork):Promise<{path:string}>
 }
 type Execution = Pick<ReturnType<ContextStore['hooks']['execution']>, 'id'|'schedule'|'at'|'threadId'|'status'|'agentSessionId'>
@@ -250,7 +250,12 @@ export class HookRunner {
         rules.postpone(id,cursor,'Native event classification unavailable. Verify conversation type and account permissions.',Date.now()+60000)
         return
       }
-      rules.page(sub,scopeKey(sub.target,mote),cursor,page.cursor,page.more,events)
+      let inputEpoch: string | undefined
+      if (events.some(event => event.automationEvent && !event.deleted && !event.edited)) {
+        inputEpoch = await this.destination!.threads.readInputEpoch?.()
+        await check()
+      }
+      rules.page(sub,scopeKey(sub.target,mote),cursor,page.cursor,page.more,events,inputEpoch)
     } catch (error) {
       if (this.stop.signal.aborted || !this.store.receiving(id,revision)) return
       if (cursor && more && error instanceof AgentMuxError && error.code==='CONTEXT_CONTINUATION_INVALID') {
@@ -380,7 +385,9 @@ export class HookRunner {
                 action:sequence===undefined?'hits':'hit',request:JSON.stringify({...receipt,sequence})})
             : rule.access ? '\n'+renderAmuxProtocol('schedule-input','mote-event-access',{
                 request:JSON.stringify(receipt),access:rule.access}) : ''
-          const result = await dispatch(work,rule.prompt+'\n\n'+note+guide,{scheduleId,occurrenceAt,operationId},check,false,path,
+          const result = await dispatch(work,rule.prompt+'\n\n'+note+guide,{scheduleId,occurrenceAt,operationId,
+            ...(batch.inputEpoch != null && { inputEpoch:batch.inputEpoch }),
+            ...(batch.status === 'unknown' && { recheck:'pending' })},check,false,path,
             undefined,undefined,undefined,async agentSessionId => {
               await this.privateAgent(sub.target,{hostId:'local',agentSessionId},check)
               await check()
@@ -404,7 +411,8 @@ export class HookRunner {
         // Only a negative due value still authorizes preparation of this input.
         const retryAt = error instanceof Error && 'retryAt' in error && typeof error.retryAt === 'number'
           ? error.retryAt : undefined
-        rules.settlePreparation(id,revoked,error instanceof ManualInputYield ? error.message : checkingVersions ? versionIssue : undefined,retryAt)
+        const explain = error instanceof ManualInputYield || error instanceof AgentMuxError && error.code === 'AGENT_PROMPT_INPUT_UNCONFIRMED'
+        rules.settlePreparation(id,revoked,explain ? error.message : checkingVersions ? versionIssue : undefined,retryAt)
       } else rules.retry(batch)
     } finally { if (admitted) this.delivering.delete(id) }
   }

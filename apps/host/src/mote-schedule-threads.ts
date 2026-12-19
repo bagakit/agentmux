@@ -164,7 +164,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     const changed = write(db => db.prepare(`UPDATE inputs SET body=?
       WHERE schedule=? AND occurrence=? AND accepted=0 AND body=?`)
       .run(JSON.stringify(next), scheduleId, at, JSON.stringify(original)).changes)
-    return changed ? next : claimAt(scheduleId, at)
+    return changed ? next : null
   }
 
   async function waitForSubmissionReceipt(claim: Claim, operationId: string) {
@@ -520,6 +520,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           const source = await client().inspectAgentCreation(id)
           if (source.kind !== 'agent' || source.agentSessionId !== id || source.workspacePath !== original.path)
             return unconfirmed('The original conversation has no confirmed current Session in this Home.')
+          assertScheduleInputEpoch(tick.inputEpoch, source.inputEpoch)
           preparation.bind(id, source.run)
           const restored = await rejoinSession(address,source,()=>assertDispatchAllowed(id))
           if (restored.kind !== 'resumed' && restored.kind !== 'reattachable' || restored.session.agentSessionId !== id)
@@ -562,13 +563,13 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       const core = client()
       let receipt = await core.inspectAgentInput({ key: key(claim,operationId) })
       await assertCurrent()
-      if (!receipt && !claim.submission) assertScheduleInputEpoch(tick.inputEpoch, claim.inputEpoch)
       let sessionId = claim.sessionId
       if (!receipt && tick.recheck && claim.submission?.phase === 'authorizing') {
         const released = releaseStaleSubmission(scheduleId, occurrenceAt, claim)
         if (!released) return unconfirmed('The original Thread preparation changed. Check the original input.')
         claim = released
       }
+      if (!receipt && !claim.submission) assertScheduleInputEpoch(tick.inputEpoch, claim.inputEpoch)
       if (!receipt && claim.submission) {
         // The scheduler already retries this key with backoff outside the destination queue.
         if (tick.recheck) return unconfirmed('The original Host reserved this submission. Its Core receipt is unavailable. The same input will be checked again.')

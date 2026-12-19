@@ -22,7 +22,7 @@ export function decodeRule(body: string): Rule {
   return conversationEnabled === undefined ? rule : { ...rule, enabled:conversationEnabled }
 }
 type Row = { id:string; subscription:string; event:Rule['event']; body:string; start:number; managed:number }
-type Batch = { id:number; at:number; schedule:string; submission:string; subscription:string; revision:number; event:Rule['event']; status:AutomationHookExecution['status']; size:number }
+type Batch = { id:number; at:number; schedule:string; submission:string; subscription:string; revision:number; event:Rule['event']; status:AutomationHookExecution['status']; size:number; inputEpoch?:string|null }
 const denied = (): never => { throw new AgentMuxError('Check the original live grant, delegation and adapter.', 'CONTROL_PERMISSION_DENIED') }
 const conflict = (): never => { throw new AgentMuxError('Read the current event rules before editing this revision.', 'INVALID_CONTROL_REQUEST') }
 
@@ -48,7 +48,7 @@ export const ruleSchema = `
   CREATE INDEX IF NOT EXISTS hook_next ON hook_watches(due);
   CREATE TABLE IF NOT EXISTS hook_batches (id INTEGER PRIMARY KEY REFERENCES context_ready(id), rule TEXT NOT NULL,
     event TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, due INTEGER NOT NULL, size INTEGER NOT NULL,
-    threadId TEXT, agentSessionId TEXT, issue TEXT);
+    threadId TEXT, agentSessionId TEXT, issue TEXT, inputEpoch TEXT);
   CREATE INDEX IF NOT EXISTS hook_due ON hook_batches(status,due);
   CREATE INDEX IF NOT EXISTS hook_preparing ON hook_batches(rule) WHERE status='unknown' AND due<0;
   CREATE UNIQUE INDEX IF NOT EXISTS hook_open ON hook_batches(rule) WHERE status='pending';
@@ -226,7 +226,7 @@ export class AutomationRules {
   // Keep unsubmitted preparations in one indexed range. -1 is the initial
   // preparation, -time is a delayed check. Zero stays receipt-only.
   preparing(now:number) {
-    return this.db.prepare(`SELECT r.id,r.at,r.schedule,r.submission,r.subscription,b.revision,b.event,b.status,b.size
+    return this.db.prepare(`SELECT r.at,r.schedule,r.submission,r.subscription,b.*
       FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='unknown' AND b.due BETWEEN ? AND -1 LIMIT 8`).all(-now) as Batch[]
   }
 
@@ -280,7 +280,7 @@ export class AutomationRules {
     else this.db.prepare('UPDATE hook_watches SET due=? WHERE subscription=? AND cursor IS ?').run(due,sub,cursor)
   }
 
-  page(sub:ContextSubscription, scope:string, prior:string|null, cursor:string, more:boolean, events:ContextSignal[]) {
+  page(sub:ContextSubscription, scope:string, prior:string|null, cursor:string, more:boolean, events:ContextSignal[], inputEpoch?:string) {
     let written = 0, withdrawn = 0, matched = false, issueChanged = false
     const saved = this.transaction(db => {
       const key = sourceKey(sub.source), id = sub.subscriptionId
@@ -311,7 +311,7 @@ export class AutomationRules {
           const saved:ContextSignal = JSON.parse(String(signal.data))
           if (saved.deleted || saved.edited || saved.at !== event.at || saved.senderId !== event.senderId ||
               saved.updatedAt !== event.updatedAt || saved.updatedAtUs !== event.updatedAtUs) continue
-          this.match(row,scope,Number(signal.seq),now)
+          this.match(row,scope,Number(signal.seq),now,inputEpoch)
           matched = true
         }
         db.prepare('UPDATE hook_watches SET cursor=?,more=?,due=?,issue=NULL WHERE subscription=?')
@@ -338,17 +338,18 @@ export class AutomationRules {
     return saved
   }
 
-  private match(row:Row,scope:string,seq:number,now:number) {
+  private match(row:Row,scope:string,seq:number,now:number,inputEpoch?:string) {
     const db = this.db, rule = decodeRule(row.body)
-    const open = db.prepare(`SELECT b.id,r.at FROM hook_batches b JOIN context_ready r USING(id)
+    const open = db.prepare(`SELECT b.*,r.at FROM hook_batches b JOIN context_ready r USING(id)
       WHERE b.rule=? AND b.status='pending'`).get(row.id)
     let batch:number
-    if (open) {
+    if (open && (open.inputEpoch ?? undefined) === inputEpoch) {
       batch = Number(open.id)
       db.prepare('UPDATE hook_batches SET size=size+1,due=? WHERE id=?')
         .run(Math.min(Number(open.at)+rule.maxWaitMs,now+rule.debounceMs),batch)
       db.prepare('UPDATE context_ready SET through=max(through,?) WHERE id=?').run(seq,batch)
     } else {
+      if (open) db.prepare("UPDATE hook_batches SET status='unknown',due=-max(1,due) WHERE id=? AND status='pending'").run(open.id!)
       // Multiple pages can close in the same clock millisecond.
       const last = db.prepare('SELECT at FROM context_ready WHERE subscription=? AND schedule=? ORDER BY id DESC LIMIT 1').get(row.subscription,row.id)
       const at = Math.max(now,Number(last?.at ?? 0)+1)
@@ -356,6 +357,11 @@ export class AutomationRules {
         VALUES (?,?,?,?,?,?)`).run(scope,at,row.subscription,row.id,moteScheduleInputOperationId(row.id,at),seq).lastInsertRowid)
       db.prepare(`INSERT INTO hook_batches(id,rule,event,revision,status,due,size) VALUES (?,?,?,?,'pending',?,1)`)
         .run(batch,row.id,row.event,rule.revision,now+rule.debounceMs)
+      if (inputEpoch !== undefined) {
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('hook_batches') WHERE name='inputEpoch'").get())
+          db.exec('ALTER TABLE hook_batches ADD COLUMN inputEpoch TEXT')
+        db.prepare('UPDATE hook_batches SET inputEpoch=? WHERE id=?').run(inputEpoch,batch)
+      }
       if (rule.destination) db.prepare('UPDATE hook_batches SET destination=? WHERE id=?').run(JSON.stringify(rule.destination),batch)
     }
     db.prepare('INSERT INTO hook_hits VALUES (?,?,?)').run(row.subscription,seq,batch)
@@ -369,7 +375,7 @@ export class AutomationRules {
 
   // A second window lets unrelated destinations pass four deferred heads.
   ready(now:number) {
-    return this.db.prepare(`SELECT r.id,r.at,r.schedule,r.submission,r.subscription,b.revision,b.event,b.status,b.size
+    return this.db.prepare(`SELECT r.at,r.schedule,r.submission,r.subscription,b.*
       FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='pending' AND b.due<=? ORDER BY b.due,b.id LIMIT 8`).all(now) as Batch[]
   }
 
