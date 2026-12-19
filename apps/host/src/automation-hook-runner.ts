@@ -255,6 +255,7 @@ export class HookRunner {
       }
       let inputEpoch: string | undefined
       if (events.some(event => event.automationEvent && !event.deleted && !event.edited)) {
+        rules.changes(sub,events)
         inputEpoch = await this.destination!.threads.readInputEpoch?.()
         await check()
       }

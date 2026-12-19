@@ -3,7 +3,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { AgentMuxError, parseAutomationConversationTarget, validateAgentPromptInputKey, type ContinuousProgressInputReference, type AutomationHook, type AutomationHookExecution, type AutomationHookParamsMap,
   type AutomationHookRule, type ContextSignal, type ContextSubscription, type DelegatedHookObservation } from '@agentmux/core'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
-import { appendSignals } from './context/human/signals.js'
+import { allowsSummaryText, appendSignals, restrictExistingSummaries } from './context/human/signals.js'
 import type { ContextChanges } from './context/changes.js'
 import { sourceKey } from './context/human/sources.js'
 import type { ContextPageRunner, ContextQuotaAdmission } from './context/store.js'
@@ -392,11 +392,13 @@ export class AutomationRules {
   // Neither admits new messages, advances a cursor, nor promotes personal history.
   changes(sub:ContextSubscription,events:ContextSignal[]) {
     const changed = events.filter(e=>e.deleted || e.edited || e.updatedAtUs!==undefined || (e.updatedAt ?? e.at)>e.at)
-    if (!changed.length) return
+    const restricted = events.filter(event => !event.deleted && !allowsSummaryText(event))
+    if (!changed.length && !restricted.length) return
     const updated = this.transaction(db=>{
       const source = sourceKey(sub.source)
       const known = db.prepare('SELECT 1 FROM signals WHERE source=? AND native=?')
-      return appendSignals(db,source,sub,changed.filter(e=>known.get(source,e.id)))
+      return appendSignals(db,source,sub,changed.filter(event=>known.get(source,event.id))) +
+        restrictExistingSummaries(db,source,restricted)
     })
     if (updated) this.notifications.publish({ kind: 'collection', source: sub.source })
   }

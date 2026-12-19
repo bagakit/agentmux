@@ -94,6 +94,23 @@ function summaryRestrictions(db: DatabaseSync, key: string) {
   }
 }
 
+export function restrictExistingSummaries(db: DatabaseSync, key: string, events: ContextSignal[]) {
+  if (!events.length) return 0
+  const current = db.prepare(`SELECT seq,data FROM signals WHERE source=? AND native=?
+    UNION ALL SELECT seq,data FROM personal_signals WHERE source=? AND native=?`)
+  const restrict = db.prepare('INSERT INTO signal_summary_limits(seq) VALUES (?) ON CONFLICT DO NOTHING')
+  let changed = 0
+  for (const event of events) {
+    const row = current.get(key,event.id,key,event.id)
+    if (!row) continue
+    const saved: ContextSignal = JSON.parse(String(row.data))
+    if (saved.deleted || saved.at !== event.at || saved.kind !== event.kind || saved.senderId !== event.senderId ||
+        revision(saved) !== revision(event) || !!saved.edited !== !!event.edited || !allowsSummaryText(saved)) continue
+    changed += Number(restrict.run(row.seq!).changes)
+  }
+  return changed
+}
+
 // Same native version, same original payload. A fuller projection can supply
 // missing attributes, never replace existing evidence or classify a live event.
 const personalDetails = ['senderName','threadId','parentId','mentions','mentionLabels'] as const
