@@ -23,6 +23,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { calendarDayWindow, calendarHourWindows } from '../src/renderer/src/lib/calendar-windows'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import { scheduleDefinitionKey, scheduleDraftFor } from '../src/renderer/src/lib/schedule-draft'
 import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
 import { deferred } from './helpers/deferred'
 import { composerDOM } from './helpers/composer-dom-fixture'
@@ -53,6 +54,7 @@ beforeEach(() => {
 })
 afterEach(async () => { await fixture?.dispose(); fixture = undefined })
 const idleThread = {
+  readInputEpoch: async () => undefined,
   dispatch: async () => { throw new Error('Calendar has no live Thread executor.') },
   reportingInput: async () => null,
   isDispatching: () => false,
@@ -986,12 +988,17 @@ describe('Mote calendar original schedule consumer', () => {
     expect(thumbnail.querySelectorAll('[data-beat]')).toHaveLength(1)
     expect(thumbnail.querySelector('strong')?.textContent).toBe('09:00')
     await edit('Schedule Thread', 'per-occurrence', form)
+    const entry = scheduleDefinitionKey(offered.reference)
+    const originalDraft = () => Object.values(useLauncherState.getState().drafts)
+      .map(draft => scheduleDraftFor(draft.schedule, entry)).find(Boolean)
+    expect(originalDraft()?.subscriptionForm).toMatchObject({ cadence: 'weekly', thread: 'per-occurrence' })
     const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
     await act(async () => { submit.focus(); submit.click() })
     await vi.waitFor(() => expect(document.activeElement).toBe(dialog().querySelector('[aria-label="View Daily work plan subscription"]')))
     expect(vi.mocked(api.schedule.subscribe).mock.calls[0]?.[0]).toMatchObject({ mote: { target: moteTarget, thread: 'per-occurrence' },
       definition: { scheduleId: 'daily-work-plan' }, timing: { calendar: { kind: 'weekly', weekday: 1, time: '09:00', timezone: 'UTC' } } })
     expect(dialog().querySelector('form')).toBeNull()
+    expect(originalDraft()).toBeUndefined()
 
     const savedId = fixture!.manager.list()[0]!.loopId
     await act(async () => dialog().querySelector<HTMLButtonElement>('[aria-label="Add another Daily work plan subscription"]')!.click())
