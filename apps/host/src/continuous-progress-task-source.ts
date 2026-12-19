@@ -61,7 +61,7 @@ export async function readContinuousProgressTaskSource(source: ContinuousProgres
 export type GoalProgressRecord = Pick<Demand, 'id' | 'title' | 'description' | 'status' | 'sessionIds' | 'assigneeSessionIds' | 'supervisorSessionId' |
   'alignment' | 'workRound' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'decisionRequests' | 'grounding' | 'groundingWorkRound' | 'acceptedGroundingSource' | 'closures' | 'cancelledAt' | 'discussionInputs'> & Partial<Pick<Demand, 'projectId' | 'participations'>>
 export type GoalProgressReader = (goalId: string) => Promise<GoalProgressRecord | null>
-export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string; goalResultCheck?: string; goalRecoveryCheck?: string; pauseReason?: 'goal-wait' }
+export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string; goalResultCheck?: string; goalRecoveryCheck?: string; goalRecoveryMembers?: string[]; pauseReason?: 'goal-wait' }
 
 export function goalLoopPrompt(source: Extract<ContinuousProgressTaskSource, { kind: 'goal' }>, work: string, instruction?: string): string {
   return [renderAmuxProtocol('goal-task', 'loop', { goal: source.goalId, revision: String(source.alignmentRevision) }), work,
@@ -70,7 +70,7 @@ export function goalLoopPrompt(source: Extract<ContinuousProgressTaskSource, { k
 
 /** Main interprets the original Goal snapshot; this does not live in Core's scheduler. */
 export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskSource, { kind: 'goal' }>, goal: GoalProgressRecord | null | undefined, lastGoalResultCheck?: string, supervisorHostId?: string,
-  observation?: GoalResponsibilityObservation, lastRecovery?: string): GoalProgressDecision {
+  observation?: GoalResponsibilityObservation, lastRecovery?: string, lastRecoveryMembers?: string[]): GoalProgressDecision {
   if (!goal || goal.id !== source.goalId) return { action: 'pause', reason: 'The original Goal is unavailable; its loop and Agent are retained.' }
   const prefix = `Goal ${source.goalId}: `
   if (goalWorkEnded(goal.status) || (goal.workRound ?? 0) !== (source.workRound ?? 0)) return { action: 'stop', reason: prefix + 'the original work round ended; the Agent Run is kept.' }
@@ -81,7 +81,7 @@ export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskS
     const projection = projectGoalPlan(goal.plan, goal.delegations ?? [], goal.alignment.criteria, undefined, goal.alignment.revision)
     const progress = prefix + `plan r${projection.revision} ${projection.done}/${projection.total} done; `
     if (pendingId || !goalPlanNeedsResult(goal, projection))
-      return decideGoalPlanProgress(progress, goal, projection, source, supervisorHostId, observation, lastRecovery, pendingId)
+      return decideGoalPlanProgress(progress, goal, projection, source, supervisorHostId, observation, lastRecovery, lastRecoveryMembers, pendingId)
     if (currentGoalWorkStatus(goal, projection) === 'in_progress')
       return { action: 'continue', reason: progress + 'independent execution still needs attention. Inspect its original responsibility.' }
     return goalResultProgress(progress, goal, source, lastGoalResultCheck, projection)
@@ -149,8 +149,20 @@ function goalResultProgress(prefix: string, goal: GoalProgressRecord, source: Go
 
 type Intervention = { kind: 'recover' | 'inspect-input' | 'inspect-report'; phase: string; workerRunId: string; delegationOperationId: string; basis?: GoalResponsibilityObservation['executions'][number]['basis'] }
 
+function recoveriesByTicket(confirmed: ReadonlySet<string> | undefined) {
+  const previous = new Map<string, { key: string; operationId: string; runId: string }>()
+  for (const key of confirmed ?? []) {
+    try {
+      const [id, step] = JSON.parse(key)
+      if (step?.kind === 'recover' && typeof step.workerRunId === 'string' && typeof step.delegationOperationId === 'string')
+        previous.set(id, { key, operationId: step.delegationOperationId, runId: step.workerRunId })
+    } catch { continue }
+  }
+  return previous
+}
+
 function executionFeedback(observation: GoalResponsibilityObservation | undefined, goal: GoalProgressRecord) {
-  const actions = new Map<string, Intervention>()
+  const actions = new Map<string, { runId: string | undefined; action: Intervention | undefined }>()
   if (!observation || observation.scope !== demandResponsibilityScope(goal)) return actions
   for (const row of observation.executions) {
     const ref = row.execution
@@ -159,9 +171,10 @@ function executionFeedback(observation: GoalResponsibilityObservation | undefine
       : row.binding !== 'confirmed' ? 'inspect-input'
       : row.phase === 'ended' || row.alert === 'error' || row.phase === 'stalled' || row.phase === 'needs-input' ? 'recover'
       : row.phase === 'unknown' ? 'inspect-input' : undefined
-    if (kind) actions.set(JSON.stringify([ref.operationId, ref.hostId, ref.agentSessionId, ref.runId]), {
-      kind, phase: row.phase, workerRunId: ref.runId, delegationOperationId: ref.operationId,
-      ...(kind === 'recover' && row.phase !== 'ended' ? { basis: row.basis } : {}) })
+    const runId = row.resumedRunId ?? (row.observation ? ref.runId : undefined)
+    actions.set(JSON.stringify([ref.operationId, ref.hostId, ref.agentSessionId, ref.runId]), { runId, action: kind ? {
+      kind, phase: row.phase, workerRunId: runId ?? ref.runId, delegationOperationId: ref.operationId,
+      ...(kind === 'recover' && row.phase !== 'ended' ? { basis: row.basis } : {}) } : undefined })
   }
   return actions
 }
@@ -173,18 +186,29 @@ const priority: Record<GoalTicketStep['kind'] | Intervention['kind'], number> = 
 
 /** Freeze only references from the qualifying snapshot. Keep plan order and identify one first action. */
 function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projection: GoalPlanProjection, source: GoalSource, supervisorHostId?: string,
-  observation?: GoalResponsibilityObservation, lastRecovery?: string, pendingId?: string): GoalProgressDecision {
+  observation?: GoalResponsibilityObservation, lastRecovery?: string, lastRecoveryMembers?: string[], pendingId?: string): GoalProgressDecision {
   const scope = goalScopeReview(goal, projection)
   const feedback = executionFeedback(observation, goal)
   const latest = latestDemandProgress(goal)
+  const recoveryCheck = (keys: string[], question?: string) => createHash('sha256').update(JSON.stringify([source.goalId, source.workRound ?? 0,
+    source.alignmentRevision, ...(question ? [question] : []), keys
+  ])).digest('hex')
+  const confirmed = Array.isArray(lastRecoveryMembers) && recoveryCheck(lastRecoveryMembers) === lastRecovery
+    ? new Set(lastRecoveryMembers) : undefined
+  const previous = recoveriesByTicket(confirmed)
+  const retained: string[] = []
   const nodes = projection.nodes.flatMap(item => {
     let next: GoalTicketStep | Intervention | undefined = goalTicketStep(goal, item, latest, scope)
     if (!next) return []
     const attempt = item.delegation
-    if (attempt && (next.kind === 'observe' || next.kind === 'wait' && next.phase !== 'handed-off')) {
-      const observed = feedback.get(JSON.stringify([attempt.operationId, delegationWorkerHostId(attempt), attempt.workerAgentSessionId, attempt.workerRunId]))
-      if (observed && (next.kind === 'observe' || observed.phase === 'ended' || observed.kind === 'inspect-report' ||
-          next.phase === 'waiting-external' && observed.kind === 'recover')) next = observed
+    if (attempt && !(next.kind === 'wait' && next.phase === 'handed-off')) {
+      const current = feedback.get(JSON.stringify([attempt.operationId, delegationWorkerHostId(attempt), attempt.workerAgentSessionId, attempt.workerRunId]))
+      const observed = current?.action
+      if (observed && (next.kind === 'observe' || next.kind === 'wait' && (observed.phase === 'ended' || observed.kind === 'inspect-report' ||
+          next.phase === 'waiting-external' && observed.kind === 'recover'))) next = observed
+      const prior = previous.get(item.node.id)
+      if (prior && prior.operationId === attempt.operationId && (!current?.runId || prior.runId === current.runId) &&
+          (pendingId || next.kind !== 'recover')) retained.push(prior.key)
     }
     // A pending choice leaves independent reports actionable. It cannot authorize another assignment.
     if (pendingId && next.kind !== 'collect' && next.kind !== 'review' && next.kind !== 'inspect-review' && next.kind !== 'inspect-report') return []
@@ -207,12 +231,20 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
   }
   // One confirmed request for a given failure or scope must leave room for independent work.
   const recoveries = pendingId ? nodes : nodes.filter(item => item.next.kind === 'recover' || item.next.kind === 'review-scope')
-  const goalRecoveryCheck = recoveries.length ? createHash('sha256').update(JSON.stringify([source.goalId, source.workRound ?? 0,
-    source.alignmentRevision, ...(pendingId ? [pendingId] : []), recoveries.map(item => JSON.stringify([item.id, item.next])).sort()
-  ])).digest('hex') : undefined
-  if (pendingId && goalRecoveryCheck === lastRecovery) return waitForAnswer(prefix, pendingId)
-  const available = goalRecoveryCheck && goalRecoveryCheck === lastRecovery
-    ? nodes.filter(item => item.next.kind !== 'recover' && item.next.kind !== 'review-scope' && item.next.kind !== 'wait') : nodes
+  const member = (item: typeof nodes[number]) => JSON.stringify([item.id, item.next])
+  const visible = recoveries.map(member)
+  const decision = pendingId && recoveryCheck(visible.sort(), pendingId)
+  const decisionMember = decision && JSON.stringify([pendingId, decision])
+  const members = [...retained, ...(decisionMember ? [decisionMember] : visible)].sort()
+  const goalRecoveryCheck = members.length ? recoveryCheck(members) : undefined
+  if (pendingId && (decision === lastRecovery || goalRecoveryCheck === lastRecovery || decisionMember && confirmed?.has(decisionMember)))
+    return waitForAnswer(prefix, pendingId)
+  const available = visible.length && lastRecovery && !pendingId ? nodes.filter(item => {
+    if (item.next.kind !== 'recover' && item.next.kind !== 'review-scope') return item.next.kind !== 'wait'
+    if (goalRecoveryCheck === lastRecovery) return false
+    const key = member(item)
+    return confirmed ? !confirmed.has(key) : recoveryCheck([key]) !== lastRecovery
+  }) : nodes
   if (!available.length && recoveries[0]?.next.kind === 'review-scope')
     return { action: 'pause', pauseReason: 'goal-wait', reason: prefix + 'Review the existing Goal evidence for Ticket ' + recoveries[0].id + ' before assigning more work.' }
   if (!available.length)
@@ -226,7 +258,8 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
     return ids.length ? [state + ': ' + ids.join(', ')] : []
   })
   const unknown = nodes.some(item => item.state === 'unknown')
-  return { action: 'continue', ...(goalRecoveryCheck ? { goalRecoveryCheck } : {}), reason: prefix + parts.join('; ') + '.' +
+  const requestsRecovery = pendingId || available.some(item => item.next.kind === 'recover' || item.next.kind === 'review-scope')
+  return { action: 'continue', ...(goalRecoveryCheck && requestsRecovery ? { goalRecoveryCheck, goalRecoveryMembers: members } : {}), reason: prefix + parts.join('; ') + '.' +
     (unknown ? ' Reconcile unknown nodes from their original delegation receipts before acting on them.' : ''),
     continuation: renderAmuxProtocol('goal-task', 'continuation', {
       goal: source.goalId, revision: String(source.alignmentRevision),

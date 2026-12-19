@@ -55,6 +55,19 @@ type MoteWorkOwner = {
 export type GoalProgressStart = ContinuousProgressTarget & { goalId: string; alignmentRevision: number; intervalMs: number; operationId: string; prompt: string; inputEpoch?: string; creationRequestDigest?: string; goalInstruction?: string }
 export type GoalLoopDefinition = { intervalMs?: number; instruction?: string }
 
+type GoalChecks = Pick<GoalProgressDecision, 'goalResultCheck' | 'goalRecoveryCheck' | 'goalRecoveryMembers'>
+
+function goalChecks(decision: GoalChecks): GoalChecks {
+  return { ...(decision.goalResultCheck ? { goalResultCheck: decision.goalResultCheck } : {}),
+    ...(decision.goalRecoveryCheck ? { goalRecoveryCheck: decision.goalRecoveryCheck } : {}),
+    ...(decision.goalRecoveryMembers ? { goalRecoveryMembers: decision.goalRecoveryMembers } : {}) }
+}
+
+function confirmedGoalChecks(delivery?: GoalChecks) {
+  return { ...(delivery?.goalResultCheck ? { lastGoalResultCheck: delivery.goalResultCheck } : {}),
+    ...(delivery?.goalRecoveryCheck ? { lastGoalRecoveryCheck: delivery.goalRecoveryCheck, lastGoalRecoveryMembers: delivery.goalRecoveryMembers } : {}) }
+}
+
 export type FutureProgressInputOwner = {
   saveFutureIntent(loop: ContinuousProgressLoop, active: boolean, context?: AgentMuxRpcCallContext): Promise<void>
   inspectFutureIntent?(loop: ContinuousProgressLoop): Promise<{ active: boolean }>
@@ -622,8 +635,7 @@ export class ContinuousProgressLoopManager {
       const {inputEpoch:_currentEpoch,...originalCondition}=agentPromptCondition(observation.session)
       const work = decision.continuation ? input.prompt + '\n\n' + decision.continuation : input.prompt
       const initialDelivery = { operationId: input.operationId, prompt: goalLoopPrompt(source, work, input.goalInstruction),
-        ...(decision.goalResultCheck ? { goalResultCheck: decision.goalResultCheck } : {}),
-        ...(decision.goalRecoveryCheck ? { goalRecoveryCheck: decision.goalRecoveryCheck } : {}),
+        ...goalChecks(decision),
         condition: { ...originalCondition, ...optionalInputEpoch(input.inputEpoch) }, state: 'prepared' as const, startedAt: this.now() }
       assertCurrent()
       const loop = this.scheduler.create({ ...input, taskSource: source, initialDelivery })
@@ -680,8 +692,7 @@ export class ContinuousProgressLoopManager {
       if (phase === 'begin' && !isDeepStrictEqual(current, loop))
         throw new AgentMuxError('The original Goal loop changed before delivery. Its current pause and input are retained.', 'CONTROL_REQUEST_CONFLICT')
       if (receipt === 'confirmed') {
-        const checked = { ...(initial.goalResultCheck ? { lastGoalResultCheck: initial.goalResultCheck } : {}),
-          ...(initial.goalRecoveryCheck ? { lastGoalRecoveryCheck: initial.goalRecoveryCheck } : {}) }
+        const checked = confirmedGoalChecks(initial)
         const decision = await this.goalSource({ ...current, ...checked }), latest = this.require(loopId)
         const stopped = latest.status === 'stopped' || decision.action === 'stop'
         const activate = !stopped && decision.action === 'continue' && !latest.lastMutation &&
@@ -877,10 +888,10 @@ export class ContinuousProgressLoopManager {
     } catch (error) { return { action: 'defer', reason: 'Reading the original Goal is unconfirmed. This occurrence is skipped; the original arrangement and manual input are kept for the next source check. ' + (error instanceof Error ? error.message : String(error)) } }
     return this.goalDecision(loop, goal)
   }
-  private goalDecision(loop: ContinuousProgressLoop, goal: GoalProgressRecord | null | undefined): GoalProgressDecision {
+  private goalDecision(loop: ContinuousProgressLoop & ReturnType<typeof confirmedGoalChecks>, goal: GoalProgressRecord | null | undefined): GoalProgressDecision {
     if (loop.taskSource?.kind !== 'goal') return { action: 'continue', reason: '' }
     const source = decideGoalProgressSource(loop.taskSource, goal, loop.lastGoalResultCheck, loop.hostId,
-      this.goals?.responsibility?.(loop.taskSource.goalId), loop.lastGoalRecoveryCheck)
+      this.goals?.responsibility?.(loop.taskSource.goalId), loop.lastGoalRecoveryCheck, loop.lastGoalRecoveryMembers)
     if (source.action === 'stop') return source
     if (goal && !goal.sessionIds.includes(loop.agentSessionId)) return { action: 'pause', reason: 'The exact Session is no longer associated with this Goal. Original input and Agent are retained.' }
     const readingOriginal = loop.initialDelivery?.state === 'confirmed' && loop.pendingCompletion && loop.lastOutcome === 'unknown'
@@ -2315,7 +2326,7 @@ export class ContinuousProgressLoopManager {
     let pending = claim.loop.pendingCompletion
     let outcome: LoopTickOutcome = pending && claim.loop.lastOutcome === 'unknown' ? 'unknown' : 'skipped'
     let goalContinuation: string | undefined
-    let goalResultCheck: string | undefined, goalRecoveryCheck: string | undefined
+    let checks: GoalChecks = {}
     let newCheckInClaim = false
     let preparationSaveFailure: { error: unknown } | undefined
     const markDispatched = () => { deliveryState.inputStarted = true }
@@ -2329,8 +2340,7 @@ export class ContinuousProgressLoopManager {
         if (!isCurrent()) break delivery
         if (source.action !== 'continue') { await this.pauseForSource(claim.loop, source); break delivery }
         goalContinuation = source.continuation
-        goalResultCheck = source.goalResultCheck
-        goalRecoveryCheck = source.goalRecoveryCheck
+        checks = goalChecks(source)
       }
       if (claim.loop.managedSource && !await this.admitMaintenance(claim.loop, checkAt, controller.signal, isCurrent)) break delivery
       if (pending && claim.loop.lastOutcome === 'unknown') {
@@ -2414,7 +2424,7 @@ export class ContinuousProgressLoopManager {
               prompt = original.message.userContent
               agentMuxNote = original.message.systemContext
             }
-            pending = { ...(goalRecoveryCheck ? { goalRecoveryCheck } : {}), ...(goalResultCheck ? { goalResultCheck } : {}), id: futureIntent ? `${futureIntent.intentId}@${futureIntent.occurrenceAt}` : opportunityId, operationId: claim.tickId,
+            pending = { ...checks, id: futureIntent ? `${futureIntent.intentId}@${futureIntent.occurrenceAt}` : opportunityId, operationId: claim.tickId,
               condition: (()=>{const {inputEpoch:_current,...condition}=agentPromptCondition(observation.session);return {...condition,...optionalInputEpoch(claim.loop.inputEpoch)}})(), inputByte: observation.inputByte,
               prompt, ...(agentMuxNote === undefined ? {} : { agentMuxNote }), ...(futureIntent ? { futureIntent } : {}),
               ...(restoredFrom === undefined ? {} : { restoredFrom }) }
@@ -2494,8 +2504,7 @@ export class ContinuousProgressLoopManager {
           settled.lastDecision = 'This follow-up was not delivered. The original due occurrence remains available.'
         }
         if (outcome === 'sent') {
-          if (pending?.goalRecoveryCheck) settled.lastGoalRecoveryCheck = pending.goalRecoveryCheck
-          if (pending?.goalResultCheck) settled.lastGoalResultCheck = pending.goalResultCheck
+          Object.assign(settled, confirmedGoalChecks(pending))
           if (current.taskSource && settled.lastDecision) settled.lastDecision += ' Host accepted the request; a new Agent turn is not yet confirmed.'
           else delete settled.lastDecision
           if (isAgentSchedule(current) && pending?.futureIntent) {
@@ -2733,8 +2742,7 @@ export class ContinuousProgressLoopManager {
     }
     const { pendingCompletion: _, ...rest } = loop
     const settled: ContinuousProgressLoop = { ...rest, lastOutcome: outcome === 'sent' ? 'sent' : 'skipped',
-      ...(outcome === 'sent' && pending.goalRecoveryCheck ? { lastGoalRecoveryCheck: pending.goalRecoveryCheck } : {}),
-      ...(outcome === 'sent' && pending.goalResultCheck ? { lastGoalResultCheck: pending.goalResultCheck } : {}),
+      ...(outcome === 'sent' ? confirmedGoalChecks(pending) : {}),
       ...(outcome === 'sent' && pending.restoredFrom === undefined ? { lastCompletionId: pending.id } : {}) }
     if (loop.pause?.reason === 'input-unconfirmed') settled.lastDecision = outcome === 'sent'
       ? 'The original automatic input was confirmed.' : 'Core confirmed that the original automatic input was not delivered.'
