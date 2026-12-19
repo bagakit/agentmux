@@ -43,6 +43,34 @@ it('authenticates the selected user and fetches only a bounded anonymous thumbna
   expect(requests.mock.calls[2]![1]).toEqual({ redirect:'error', credentials:'omit', signal })
 })
 
+it('keeps only verified sender fields from the existing batch when a thumbnail fails', async () => {
+  const limit = '名'.repeat(256)
+  requests.mockResolvedValueOnce(reply({ open_id: source.accountId }))
+    .mockResolvedValueOnce(reply({ items: [
+      { open_id: 'ou_first', name: ' Maya ', en_name: ' May ', job_title: ' Editor ', avatar: { avatar_72: avatar },
+        email: 'private', mobile: 'private', access_token: 'private', nickname: 'private' },
+      { open_id: 'ou_second', name: 'bad\n', en_name: limit, job_title: limit + 'x' },
+      { open_id: 'ou_third', name: limit + 'x', en_name: '\u0085hidden', job_title: limit },
+      { open_id: 'ou_fourth', name: limit, en_name: limit + 'x', job_title: 'bad\u0000title' },
+      { open_id: 'ou_empty', name: '  ', en_name: {}, job_title: 123 },
+      { open_id: 'ou_other', en_name: 'foreign', job_title: 'foreign', avatar: { avatar_72: avatar } },
+      { open_id: 'ou_first', en_name: 'duplicate', job_title: 'duplicate', avatar: { avatar_72: avatar } }
+    ] })).mockRejectedValueOnce(Error('image unavailable'))
+  const ids = ['ou_first', 'ou_second', 'ou_third', 'ou_fourth', 'ou_empty', 'ou_missing', 'ou_last']
+  const channel = createFeishuContextChannel(dir)
+  expect(await channel.senderProfiles!(source, [...ids, 'ou_first', 'system'], current, signal)).toEqual([
+    { senderId: 'ou_first', name: 'Maya', alternateName: 'May', jobTitle: 'Editor' },
+    { senderId: 'ou_second', alternateName: limit },
+    { senderId: 'ou_third', jobTitle: limit },
+    { senderId: 'ou_fourth', name: limit }
+  ])
+  expect(requests).toHaveBeenCalledTimes(3)
+  const batch = new URL(String(requests.mock.calls[1]![0]))
+  expect(batch.pathname).toBe('/open-apis/contact/v3/users/batch')
+  expect(batch.searchParams.getAll('user_ids')).toEqual(ids)
+  expect(requests.mock.calls[2]![1]).toEqual({ redirect: 'error', credentials: 'omit', signal })
+})
+
 it('uses the selected CLI profile for chat metadata and sends no credentials to the CDN', async () => {
   vi.stubEnv('LARKSUITE_CLI_CONFIG_DIR',dir)
   vi.stubEnv('HOME',dir)
@@ -58,7 +86,10 @@ if (args[0] === 'whoami') console.log(JSON.stringify({
 else {
   require('node:fs').readFileSync(0)
   const data = args[2] === '/open-apis/authen/v1/user_info' ? {open_id:'ou_user'} :
-    args[2] === '/open-apis/im/v1/chats/oc_room' ? {avatar:'${avatar}'} : null
+    args[2] === '/open-apis/im/v1/chats/oc_room' ? {avatar:'${avatar}'} :
+    args[2] === '/open-apis/contact/v3/users/batch' ? {items:[
+      {open_id:'ou_writer', en_name:'Ada', job_title:'Writer', mobile:'private', email:'private'}
+    ]} : null
   console.log(JSON.stringify({ok:true,identity:'user',data}))
 }
 `,{mode:0o700})
@@ -66,6 +97,8 @@ else {
   const channel = createFeishuCliContextChannel()
   const cli = { ...source, adapterId:'feishu-cli',accountId:'feishu:work:cli_work:ou_user' }
   expect(await channel.conversationAvatar!(cli,current,signal)).toBe('data:image/png;base64,' + png)
+  expect(await channel.senderProfiles!(cli, ['ou_writer'], current, signal))
+    .toEqual([{ senderId: 'ou_writer', alternateName: 'Ada', jobTitle: 'Writer' }])
   expect(requests).toHaveBeenCalledOnce()
   expect(requests.mock.calls[0]![1]).toEqual({ redirect:'error',credentials:'omit',signal })
   await expect(channel.conversationAvatar!({...cli,accountId:'feishu:work:cli_work:ou_other'},current,signal))
