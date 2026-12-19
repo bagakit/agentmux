@@ -78,7 +78,15 @@ The shared Session can see earlier inputs in that Thread. Use a dedicated Thread
 prompts need separate histories. Each rule retains its own receipts in `schedule history`.
 Choose `per-occurrence` to open a fresh Thread each time. The original Host selects the
 Executor when due. The same Mote destination works with schedule create.
-Direct Session scheduling accepts the complete Agent target and its original input epoch. Optional `timing` overrides the definition's
+For a direct Session supply the complete Agent target. Before either `create` or
+`subscribe`, read `agent input epoch --host HOST` on the original execution Host.
+For Mote work use the Host of the original Mote resource. Include the returned
+`inputEpoch` at the top level unless the value is confirmed null. Keep that value
+or absence and the same operation ID on retries, even when the Thread changes.
+After storage recovery inspect the original operation. New work requires a separate
+arrangement with a new operation ID and the current input epoch.
+
+Optional `timing` overrides the definition's
 default with a repeating `{calendar}` or `{everyMs}`. Save holds the definition version and
 digest. The schedule already contains its input and original identity. Inspect by the original
 operation after an unknown save. Use the saved schedule's original pause, resume and cancel.
