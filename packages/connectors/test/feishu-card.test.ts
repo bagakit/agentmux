@@ -63,6 +63,24 @@ it('reads only display labels from static controls inside an action group', () =
   expect(() => feishuResourceType({...event,resources:['img_visible','img_private']},'img_private')).toThrow()
 })
 
+it('keeps overflow menu captions read-only inside an action group or a standalone localized form', () => {
+  const hidden = {tag:'img',img_key:'img_private'}
+  const menu = {tag:'overflow',property:{options:[
+    {text:{tag:'plain_text',property:{i18nContent:{zh_cn:'详情',en_us:'Details'}}},actions:[{type:'open_url',action:{url}}]},
+    {text:plain(url),value:hidden,actions:[{type:'callback',action:{url,value:hidden}}]},
+    {text:plain('Archive'),disabled:true},{value:'private-label',url}
+  ]}}
+  for (const wrapper of [{tag:'action',property:{actions:[menu]}},{tag:'form',elements:[menu]}]) {
+    const {event,styled} = read({i18n_elements:{zh_cn:[wrapper],en_us:[hidden]}})
+    const labels = ['详情',url,'Archive']
+    const captions = (attrs:object) => labels.flatMap(value => [{...text(value),...attrs},text('\n')]).slice(0,-1)
+    expect(styled).toEqual(captions({style:{role:'action'}}))
+    expect(feishuMessageParts(event,true)).toEqual(captions({format:'literal'}))
+    expect(feishuMessageParts(event,false)).toEqual([text(labels.join('\n'))])
+    expect(event.resources).toBeUndefined()
+  }
+})
+
 it('keeps the Markdown body columns from a native reply on both styled readers', () => {
   const {event} = read(feishuReplyCard(`| 项目 | 进度 |\n|---|---|\n| **报告** | [计划](${url}) |`))
   const table = {kind:'table',header:['项目','进度'],rows:[['**报告**',`[计划](${url})`]]}
