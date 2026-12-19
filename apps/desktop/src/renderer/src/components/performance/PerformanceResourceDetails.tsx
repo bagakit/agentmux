@@ -16,6 +16,7 @@ import { performanceCPU as cpu, performanceMemory as memory, performanceBytes as
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 const ThemeObjectRunsIcon = semanticIconComponent('object.runs')
 const RUN_FIELDS: ToolkitAgentCardField[] = ['avatar', 'name', 'status', 'provider', 'workspace']
+const NO_RUNS: RunUsage[] = []
 const runKey = (run: Pick<RunUsage, 'hostId' | 'runId'>) => JSON.stringify([run.hostId, run.runId])
 
 
@@ -60,14 +61,19 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
   const observation = snapshot?.observation
   const observationKey = JSON.stringify([snapshot?.executionId, snapshot?.run?.hostId, snapshot?.run?.runId, observation?.scope.hostId])
   const app = observation?.app.data
-  const runs = observation?.process.data ?? []
+  const runs = scope === 'runs' ? observation?.process.data ?? NO_RUNS : NO_RUNS
   const ranked = useMemo(() => [...runs].sort((a, b) => ((sort === 'cpu' ? b.cpuPercent : b.rssKib) ?? -1) - ((sort === 'cpu' ? a.cpuPercent : a.rssKib) ?? -1) || runKey(a).localeCompare(runKey(b))), [runs, sort])
   const ordered = useMemo(() => {
     if (!lockedOrder) return ranked
     const byKey = new Map(ranked.map(run => [runKey(run), run]))
-    return [...lockedOrder.flatMap(key => byKey.has(key) ? [byKey.get(key)!] : []), ...ranked.filter(run => !lockedOrder.includes(runKey(run)))]
+    const kept: RunUsage[] = []
+    for (const key of lockedOrder) {
+      const run = byKey.get(key)
+      if (run) { kept.push(run); byKey.delete(key) }
+    }
+    return [...kept, ...byKey.values()]
   }, [ranked, lockedOrder])
-  const activeRun = runs.find(run => runKey(run) === selectedRun) ?? null
+  const activeRun = selectedRun ? runs.find(run => runKey(run) === selectedRun) ?? null : null
   const rows = all ? ordered : ordered.slice(0, 5)
   const cardDocument = snapshot?.document?.agentCards
   // Local presentation resolves every visible Run, even when the public card budget omitted it.
@@ -89,9 +95,10 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
     setNavigationError(null); onNavigate?.()
   }
   const totals = observation?.runTotals
-  const current = !paused && !waiting && snapshot?.state === 'observing' && observation?.process.state === 'available'
+  const observing = !paused && !waiting && snapshot?.state === 'observing'
+  const current = observing && observation?.process.state === 'available'
   const source = scope === 'app' ? observation?.app : scope === 'runs' ? observation?.process : observation?.runtime
-  const trend = usePerformanceAppTrend(snapshot, paused, observationKey)
+  const trend = usePerformanceAppTrend(scope === 'app' && active ? snapshot : null, paused, observationKey)
   const selectScope = (next: typeof scope) => { setScope(next); setAll(false) }
   const lock = () => {
     // A new Run can join the visible rows while another row is still expanded.
@@ -111,7 +118,7 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
     const source = observation?.process, at = source?.observedAt
     if (!selectedRun || !source || !observation) return
     const key = JSON.stringify([observationKey, selectedRun])
-    const gap = paused || !active || scope !== 'runs' || source.state !== 'available' || !activeRun || at == null
+    const gap = !current || !active || scope !== 'runs' || !activeRun || at == null
     setRunTrend(previous => {
       const points = previous.key === key ? previous.points : []
       const lastSourceAt = previous.key === key ? previous.lastSourceAt : null
@@ -124,7 +131,7 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
       if (lastSourceAt === at) return previous
       return { key, lastSourceAt: at!, points: [...points, { at: at!, cpu: activeRun!.cpuPercent, rss: activeRun!.rssKib }].slice(-60) }
     })
-  }, [observation?.process, observation?.observedAt, activeRun, selectedRun, paused, scope, active, observationKey])
+  }, [observation?.process, observation?.observedAt, activeRun, selectedRun, current, scope, active, observationKey])
   const runSourceKey = JSON.stringify([observationKey, selectedRun])
   const selectedTrend = activeRun && runTrend.key === runSourceKey ? runTrend.points : []
   const renderRuntimeFacts = () => <>
@@ -168,7 +175,7 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
               <Metric label="Selected resident memory" value={memory(activeRun.rssKib)} hint="Latest · root + descendants" points={selectedTrend.map(point => ({ id: JSON.stringify(point), at: point.at, value: point.rss }))} sourceKey={runSourceKey} unit="KiB" color="var(--blue)" /></div></> : null}</>}
         {scope === 'app' ? <PerformanceSourceNote source={source} /> : null}
         {scope === 'app' && app && app.cpuPercent === null ? <p className="performance-state">CPU unavailable · waiting for a valid interval</p> : null}
-        {scope === 'app' ? <><PerformanceAttribution observation={observation} paused={paused} /></> : <>
+        {scope === 'app' ? <><PerformanceAttribution observation={observation} paused={!observing} /></> : <>
           <div className="performance-section-heading"><strong>Run processes</strong><div className="performance-sort" role="group" aria-label="Sort contributors">
             <button type="button" aria-pressed={sort === 'cpu'} onClick={() => setSort('cpu')}>CPU</button><button type="button" aria-pressed={sort === 'rss'} onClick={() => setSort('rss')}>RSS</button></div></div>
           <div className="performance-table-head"><span>Run</span><span>CPU</span><span>RSS</span></div>

@@ -140,12 +140,44 @@ function CurrentWindow({ observation, paused }: { observation: MetricsObservatio
   </section>
 }
 
+type GroupProps = {
+  app: AppUsage; group: AppUsage['groups'][number]; observation: MetricsObservation; available: boolean; paused: boolean
+}
+function ProcessDetails({ app, group, observation, available, paused }: GroupProps) {
+  const { role } = group, renderer = observation.renderer.data, basis = observation.units.cpuBasis
+  const processes = app.processes.filter(value => value.role === role).sort((a, b) => a.pid - b.pid || a.creationTime - b.creationTime)
+  const processRss = Math.max(1, ...processes.map(value => value.rssKib))
+  const matchedWindow = role === 'renderer' && renderer && observation.window && renderer.process.pid !== null &&
+    renderer.window.windowId === observation.window.windowId && renderer.window.webContentsId === observation.window.webContentsId &&
+    renderer.window.generation === observation.window.generation && renderer.process.creationTime !== null && processes.some(value =>
+    value.pid === renderer.process.pid && value.creationTime === renderer.process.creationTime)
+  return <div className="performance-processes">
+    <p className="performance-note">Process CPU is the latest interval average, not the group’s 10s peak. Values use independent intensity; do not add peaks.</p>
+    {processes.map(value => <div className="performance-resource-row performance-process-row" key={`${value.pid}:${value.creationTime}`} data-process-pid={value.pid} data-process-created={value.creationTime}>
+      <span className="performance-process-name"><strong>PID {value.pid}</strong><small>{value.type}{value.intervalMs === null ? ' · CPU interval unavailable' : ` · ${(value.intervalMs / 1000).toFixed(1)}s interval`}</small></span>
+      <CpuCell value={value.cpuPercent} basis={basis} available={available} /><span className="performance-heat-cell" style={heat(value.rssKib, processRss, available, '--blue')}>{resident(value.rssKib)}</span>
+    </div>)}
+    {processes.length < group.processCount ? <p className="performance-note">{group.processCount - processes.length} process details omitted in this group.</p> : null}
+    {role === 'renderer' ? matchedWindow ? <CurrentWindow observation={observation} paused={paused} />
+      : <p className="performance-note">Current window measurements could not be matched to a Renderer process instance. Heap and work attribution remain unknown.</p> : null}
+  </div>
+}
+
+function ProcessGroup({ maximumRss, ...props }: GroupProps & { maximumRss: number }) {
+  const { group, observation, available } = props
+  const [expanded, setExpanded] = useState(false)
+  return <details className="performance-resource-group" data-performance-role={group.role} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary className="performance-resource-row"><span className="performance-process-name"><ThemeNavigationDownIcon size={12} /><strong>{processRoles[group.role]}</strong><small>{group.processCount}</small></span>
+      <CpuCell value={group.cpuPercent} basis={observation.units.cpuBasis} available={available} /><span className="performance-heat-cell" style={heat(group.rssKib, maximumRss, available, '--blue')}>{resident(group.rssKib)}</span></summary>
+    {expanded && <ProcessDetails {...props} />}
+  </details>
+}
+
 export function PerformanceAttribution({ observation, paused = false }: { observation: MetricsObservation | null | undefined; paused?: boolean }) {
   const app: AppUsage | null | undefined = observation?.app.data
   if (!app || !observation) return null
   const basis = observation.units.cpuBasis, available = !paused && observation.app.state === 'available'
   const maximumRss = Math.max(1, ...app.groups.map(group => group.rssKib))
-  const renderer = observation.renderer.data
   return <section className="performance-attribution" aria-label="Process heatmap">
     <div className="performance-section-heading"><strong>Process heatmap</strong><span>{app.processCount ?? '—'} processes</span></div>
     <p className="performance-note">{basis === 'one-logical-core' ? '100% = 1 logical core' : 'CPU basis unknown'}{app.logicalCpuCount === null ? ' · host capacity unknown' : ` · ${app.logicalCpuCount} logical cores on host`}. CPU shade saturates at 1 core; RSS shade is relative to the largest row at each level.</p>
@@ -153,28 +185,9 @@ export function PerformanceAttribution({ observation, paused = false }: { observ
     {roleOrder.flatMap(role => {
       const group = app.groups.find(value => value.role === role)
       if (!group || group.processCount === 0) return []
-      const processes = app.processes.filter(value => value.role === role).sort((a, b) => a.pid - b.pid || a.creationTime - b.creationTime)
-      const processRss = Math.max(1, ...processes.map(value => value.rssKib))
-      const matchedWindow = role === 'renderer' && renderer && observation.window && renderer.process.pid !== null &&
-        renderer.window.windowId === observation.window.windowId && renderer.window.webContentsId === observation.window.webContentsId &&
-        renderer.window.generation === observation.window.generation && renderer.process.creationTime !== null && processes.some(value =>
-        value.pid === renderer.process.pid && value.creationTime === renderer.process.creationTime)
-      return [<details className="performance-resource-group" data-performance-role={role} key={role}>
-        <summary className="performance-resource-row"><span className="performance-process-name"><ThemeNavigationDownIcon size={12} /><strong>{processRoles[role]}</strong><small>{group.processCount}</small></span>
-          <CpuCell value={group.cpuPercent} basis={basis} available={available} /><span className="performance-heat-cell" style={heat(group.rssKib, maximumRss, available, '--blue')}>{resident(group.rssKib)}</span></summary>
-        <div className="performance-processes">
-          <p className="performance-note">Process CPU is the latest interval average, not the group’s 10s peak. Values use independent intensity; do not add peaks.</p>
-          {processes.map(value => <div className="performance-resource-row performance-process-row" key={`${value.pid}:${value.creationTime}`} data-process-pid={value.pid} data-process-created={value.creationTime}>
-            <span className="performance-process-name"><strong>PID {value.pid}</strong><small>{value.type}{value.intervalMs === null ? ' · CPU interval unavailable' : ` · ${(value.intervalMs / 1000).toFixed(1)}s interval`}</small></span>
-            <CpuCell value={value.cpuPercent} basis={basis} available={available} /><span className="performance-heat-cell" style={heat(value.rssKib, processRss, available, '--blue')}>{resident(value.rssKib)}</span>
-          </div>)}
-          {processes.length < group.processCount ? <p className="performance-note">{group.processCount - processes.length} process details omitted in this group.</p> : null}
-          {role === 'renderer' ? matchedWindow ? <CurrentWindow observation={observation} paused={paused} />
-            : <p className="performance-note">Current window measurements could not be matched to a Renderer process instance. Heap and work attribution remain unknown.</p> : null}
-        </div>
-      </details>]
+      return [<ProcessGroup key={role} app={app} group={group} observation={observation} maximumRss={maximumRss} available={available} paused={paused} />]
     })}
     {app.omittedProcesses > 0 ? <p className="performance-state">{app.omittedProcesses} process details omitted · group totals remain complete.</p> : null}
-    {!available ? <p className="performance-note">Heat is paused for this {paused ? 'paused' : observation.app.state} source; values above are previous readings.</p> : null}
+    {!available ? <p className="performance-note">Previous readings · live comparison unavailable.</p> : null}
   </section>
 }
