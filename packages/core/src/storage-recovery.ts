@@ -835,7 +835,7 @@ export class AgentMuxStorageRecovery {
     const complete = fullCuts.find(entry => entry.manifest.gaps.length === 0)
     if (complete) retained.add(complete.generationId)
     const session = this.sources.get(sessionSource), confirm = session?.confirmProviderCoverage
-    const { publications, reasonsByGeneration, sourcesByGeneration } = await planRecoveryCoverage(entries, retained, compactProviderCoverage && confirm ? async (original, newer, sessionIds) => {
+    const { publications, reasonsByGeneration, sourcesByGeneration, replacementGroups, incompleteSources } = await planRecoveryCoverage(entries, retained, compactProviderCoverage && confirm ? async (original, newer, sessionIds) => {
       if (newer.target !== session.ownedPaths?.[0]) return false
       const { database, bindingDigests } = original
       if (database) await verify(database)
@@ -854,24 +854,29 @@ export class AgentMuxStorageRecovery {
       reasons.add('latest-complete'); reasonsByGeneration.set(generationId, reasons)
     }
     if (automatic) {
-      // Only a complete cut or a same-or-newer member group can protect a
-      // retiring source. Include whole contributing sources, even on a tie.
       // Per-source witnesses can come from different cuts. They cannot
       // substitute for the last jointly complete point.
       if (complete && fullCuts.some(cut => !retained.has(cut.generationId) && !cut.manifest.gaps.length))
         for (const source of complete.manifest.sources) for (const member of source.members) await verify(member)
-      const retiring = new Map<string, number>()
+      // One newer cut must cover the entire retired Provider group. Other
+      // groups from that source may be unrelated cold history.
+      for (const members of replacementGroups) for (const member of members) await verify(member)
+      // A partial source with a still-open gap relies only on its actual
+      // replacement cohorts. An unrelated earlier complete cut cannot cover it.
+      const retiring = new Set<string>()
       for (const { manifest } of entries) if (!retained.has(manifest.generationId)) {
-        for (const source of manifest.sources) if (source.members.length)
-          retiring.set(source.id, Math.min(retiring.get(source.id) ?? Infinity, manifest.createdAt))
+        for (const source of manifest.sources) {
+          if (!source.members.length) continue
+          if (incompleteSources.has(source.id) && manifest.gaps.some(gap => gap.sourceId === source.id)) continue
+          retiring.add(source.id)
+        }
       }
       for (const { manifest } of entries) if (retained.has(manifest.generationId)) {
         const contributions = sourcesByGeneration.get(manifest.generationId)
         for (const source of manifest.sources) {
-          const since = retiring.get(source.id)
-          if (since === undefined) continue
+          if (!retiring.has(source.id)) continue
           const contribution = contributions?.find(value => value.sourceId === source.id)
-          if (!contribution || (!contribution.latestComplete && manifest.createdAt < since)) continue
+          if (!contribution?.latestComplete) continue
           for (const member of source.members) await verify(member)
         }
       }

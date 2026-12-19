@@ -68,8 +68,9 @@ function originalBindings(manifest: RecoveryManifest, bindingDigests?: Record<st
 
 /** File IDs can recur across many manifests. Parse the original [Session, Provider file] once. */
 function providerFileGroups(members: RecoveryMember[], owners: Map<string, string>) {
-  const groups = new Map<string, string[]>()
-  for (const { id, target } of members) {
+  const groups = new Map<string, RecoveryMember[]>()
+  for (const member of members) {
+    const { id } = member
     let owner = owners.get(id)
     if (!owner) {
       let key: unknown
@@ -79,42 +80,49 @@ function providerFileGroups(members: RecoveryMember[], owners: Map<string, strin
       owner = key[0]
       owners.set(id, owner)
     }
-    // A Provider can reuse a file ID after switching transcripts. The
-    // validated JSON ID cannot contain a literal NUL.
-    const file = id + '\0' + target
     const group = groups.get(owner)
-    if (group) group.push(file)
-    else groups.set(owner, [file])
+    if (group) group.push(member)
+    else groups.set(owner, [member])
   }
   return groups
 }
 
-type ProviderGroup = { files: Set<string>; digest: string | undefined }
+// A Provider can reuse a file ID after switching transcripts. A validated
+// JSON ID cannot contain a literal NUL.
+const fileKey = ({ id, target }: RecoveryMember) => id + '\0' + target
+type ProviderGroup = { files: Set<string>; digest: string | undefined; members: RecoveryMember[] }
 
 /** A Session import, for example, says nothing about any other source.
  * Replay ordinary observations oldest first so a gap survives omissions and
  * only a later confirmed capture of that source can clear it. */
-function latestSourceGaps(ordinary: readonly Entry[]) {
+function latestSourceGaps(ordered: readonly Pick<Entry, 'manifest'>[]) {
   // Provider supplements may outlive every ordinary observation of that source.
-  const incomplete = new Set<string>([providerSource])
-  for (let i = ordinary.length - 1; i >= 0;) {
-    const end = i, timestamp = ordinary[i]!.manifest.createdAt
+  const incomplete = new Map<string, RecoveryManifest | undefined>([[providerSource, undefined]])
+  for (let i = ordered.length - 1; i >= 0;) {
+    const end = i, timestamp = ordered[i]!.manifest.createdAt
     // Random generation IDs cannot prove that a complete capture happened
     // after a failed or deferred capture at the same instant.
     do {
-      for (const source of ordinary[i]!.manifest.sources) incomplete.delete(source.id)
+      const cut = ordered[i]!.manifest
+      // A supplement preserves the original gaps, never a fresh success.
+      if (!cut.retainedProviderCoverage) for (const source of cut.sources) incomplete.delete(source.id)
       i--
-    } while (i >= 0 && ordinary[i]!.manifest.createdAt === timestamp)
-    for (let j = end; j > i; j--) for (const gap of ordinary[j]!.manifest.gaps) incomplete.add(gap.sourceId)
+    } while (i >= 0 && ordered[i]!.manifest.createdAt === timestamp)
+    for (let j = end; j > i; j--) {
+      const cut = ordered[j]!.manifest
+      for (const gap of cut.gaps) if (!retainedProviderCoverageGap(gap)) incomplete.set(gap.sourceId, cut)
+    }
   }
   return incomplete
 }
 
 /** Several partial captures cannot replace one coherent set of files. */
-function uncoveredGroups(groups: Map<string, string[]>, newer: Map<string, ProviderGroup[]>, bindings?: Record<string, string>) {
+function uncoveredGroups(groups: Map<string, RecoveryMember[]>, newer: Map<string, ProviderGroup[]>,
+  replacements: Set<RecoveryMember[]>, bindings?: Record<string, string>) {
   const sessions = new Set<string>()
   let memberCount = 0
-  for (const [session, group] of groups) {
+  for (const [session, members] of groups) {
+    const group = members.map(fileKey)
     // Only compare against cuts containing the least common file in this group.
     let candidates = newer.get(group[0]!)
     for (const id of group) {
@@ -124,8 +132,12 @@ function uncoveredGroups(groups: Map<string, string[]>, newer: Map<string, Provi
     }
     // A newer capture can observe a different native binding at the same path.
     const digest = bindings?.[session]
-    if (candidates?.some(cut => (digest === undefined || digest === cut.digest) && group.every(id => cut.files.has(id)))) continue
-    const cut = { digest, files: new Set(group) }
+    const replacement = candidates?.find(cut => (digest === undefined || digest === cut.digest) && group.every(id => cut.files.has(id)))
+    if (replacement) {
+      replacements.add(replacement.members)
+      continue
+    }
+    const cut = { digest, files: new Set(group), members }
     for (const id of group) {
       const cuts = newer.get(id)
       if (cuts) cuts.push(cut)
@@ -142,8 +154,9 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   confirm?: (original: ProviderBindingEvidence<RecoveryMember>, newer: RecoveryMember, sessionIds: readonly string[]) => Promise<boolean>,
   independent: ReadonlySet<string> = new Set(), unbound: ReadonlySet<string> = new Set()) {
   // Keep the original observation of a projected source, including its real gaps.
-  const ordinary = entries.filter(({ manifest }) => !manifest.retainedProviderCoverage)
-  const incompleteSources = latestSourceGaps(ordinary)
+  const incompleteSources = latestSourceGaps(entries)
+  const gapDependents = new Set<string>()
+  const replacementsByGeneration = new Map<string, Set<RecoveryMember[]>>()
   let sessionWitness: { createdAt: number; database: RecoveryMember } | undefined
   const byId = new Map(entries.map(entry => [entry.manifest.generationId, entry]))
   // Process an interrupted publication after its exact parent, even when both
@@ -156,7 +169,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     else dateCounts.set(manifest.createdAt, (dateCounts.get(manifest.createdAt) ?? 0) + 1)
   }
   const owners = new Map<string, string>(), newerGroups = new Map<string, ProviderGroup[]>()
-  const covered = new Set<string>(), coveredMembers = new Map<string, Set<string>>(), publications: RecoveryManifest[] = []
+  const covered = new Set<string>(), coveredMembers = new Map<string, Map<string, RecoveryMember[]>>(), publications: RecoveryManifest[] = []
   const reasonsByGeneration = new Map<string, Set<RecoveryRetentionReason>>()
   const sourcesByGeneration = new Map<string, RecoveryRetentionSource[]>()
   const ordered = [...entries].sort((a, b) => b.manifest.createdAt - a.manifest.createdAt ||
@@ -165,7 +178,8 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   for (const { manifest, hash } of ordered) {
     const sources: RecoveryRetentionSource[] = []
     const reasons = new Set<RecoveryRetentionReason>()
-    let groups: Map<string, string[]> | null = null
+    const witnesses = new Set<RecoveryMember[]>()
+    let groups: Map<string, RecoveryMember[]> | null = null
     let needed: ReturnType<typeof uncoveredGroups> | undefined
     for (const source of manifest.sources) {
       // Reused bytes in a pending cut cannot supersede a real capture.
@@ -175,19 +189,25 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       if (source.id === providerSource && (incomplete || latestComplete)) groups = providerFileGroups(source.members, owners)
       let memberCount = 0
       if (incomplete && source.id === providerSource && groups) {
-        needed = uncoveredGroups(groups, newerGroups, source.bindingDigests)
+        needed = uncoveredGroups(groups, newerGroups, witnesses, source.bindingDigests)
         memberCount = needed.memberCount
       } else if (incomplete) {
-        const seen = coveredMembers.get(source.id) ?? new Set<string>()
+        const seen = coveredMembers.get(source.id) ?? new Map<string, RecoveryMember[]>()
         const before = seen.size
-        for (const member of source.members) seen.add(member.id)
+        for (const member of source.members) {
+          const replacement = seen.get(member.id)
+          if (replacement) witnesses.add(replacement)
+          else seen.set(member.id, source.members)
+        }
         coveredMembers.set(source.id, seen)
         memberCount = seen.size - before
       }
       if (latestComplete) { covered.add(source.id); reasons.add('source-coverage') }
       if (memberCount) reasons.add('member-coverage')
+      if (memberCount && !latestComplete) gapDependents.add(source.id)
       if (latestComplete || memberCount) sources.push({ sourceId: source.id, latestComplete, memberCount })
     }
+    if (witnesses.size && !retained.has(manifest.generationId)) replacementsByGeneration.set(manifest.generationId, witnesses)
     if (sources.length) sourcesByGeneration.set(manifest.generationId, sources)
     const keep = () => {
       retained.add(manifest.generationId)
@@ -228,6 +248,8 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       const database = sessionDatabase(manifest, 'witness')
       if (database) sessionWitness = { createdAt: manifest.createdAt, database }
     }
+    // If no group is needed at all, a supplement expires on exactly the
+    // same coverage as the original. Shrinking a still-needed cut is separate.
     if (!sources.length) continue
     const providerCuts = manifest.sources.filter(source => source.id === providerSource)
     const provider = providerCuts.length === 1 ? providerCuts[0] : undefined
@@ -244,7 +266,11 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       !manifest.sources.some(source => source.id === sessionSource || source.members.some(member => member.kind !== 'file')) &&
       provider.bindingDigests === undefined && missingSnapshot.length === 1 && missingSnapshot[0]!.memberId === undefined &&
       ['RECOVERY_SQLITE_STALLED', 'RECOVERY_SPACE_UNAVAILABLE'].includes(missingSnapshot[0]!.code)
-    if (!legacy && !manifest.retainedProviderCoverage) {
+    // A failed snapshot without binding digests stays unproven after an
+    // explicit reduction. This also covers already published v1 supplements.
+    const unproven = !provider.bindingDigests && missingSnapshot.some(gap =>
+      gap.code === 'RECOVERY_SQLITE_STALLED' || gap.code === 'RECOVERY_SPACE_UNAVAILABLE')
+    if (!legacy && (!manifest.retainedProviderCoverage || unproven)) {
       if (!confirm) { keep(); continue }
       // Check every original binding, including superseded peers.
       const original = originalBindings(manifest, provider.bindingDigests)
@@ -269,5 +295,36 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       retainedProviderCoverage: { generationId: manifest.generationId, manifestHash: hash } }
     publish(supplemental)
   }
-  return { publications, reasonsByGeneration, sourcesByGeneration }
+  // Omitting the last unresolved observation could turn an older or tied
+  // success into proof of completeness on the next sweep. A projection
+  // already carries that observation, including all its original gaps.
+  const projected = new Map(publications.map(cut => [coverageOrigin(cut)!.generationId, cut]))
+  const candidates = new Map<string, string>()
+  for (const source of gapDependents) {
+    const carrier = incompleteSources.get(source)?.generationId
+    if (carrier && !retained.has(carrier) && !projected.has(carrier)) candidates.set(source, carrier)
+  }
+  // An older retained failure can already preserve the gap. In particular,
+  // never pin an unrelated database merely because it repeated the failure.
+  // Adding one cut can affect several sources, so replay after each addition.
+  while (candidates.size) {
+    const survivors = entries.flatMap(({ manifest }) => {
+      const cut = retained.has(manifest.generationId) ? manifest : projected.get(manifest.generationId)
+      return cut ? [{ manifest: cut }] : []
+    })
+    const gaps = latestSourceGaps(survivors)
+    const missing = [...candidates].find(([source, id]) => !retained.has(id) && !gaps.has(source))
+    if (!missing) break
+    const [source, id] = missing
+    candidates.delete(source)
+    retained.add(id)
+    reasonsByGeneration.set(id, new Set(['source-coverage']))
+  }
+  // Ordinary sources can have cross-file restore dependencies. Verify the
+  // whole contributing source once, even if it replaced many earlier members.
+  const replacementGroups = new Set<RecoveryMember[]>()
+  for (const [id, groups] of replacementsByGeneration) {
+    if (!retained.has(id)) for (const group of groups) replacementGroups.add(group)
+  }
+  return { publications, reasonsByGeneration, sourcesByGeneration, replacementGroups, incompleteSources }
 }
