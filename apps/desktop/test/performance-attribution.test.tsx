@@ -27,9 +27,35 @@ async function openRenderer() {
   expect(details.closest<HTMLElement>('[role="tabpanel"]')?.hidden).toBe(false)
   await act(async () => {
     details.open = true
+    details.dispatchEvent(new Event('toggle'))
     details.querySelector<HTMLElement>('summary')!.focus()
   })
 }
+
+it('only reads process instances in expanded groups and only ranks Runs in their own scope', async () => {
+  const snapshot = structuredClone(samples.fresh)
+  const observation = snapshot.observation!
+  let processReads = 0, runReads = 0
+  observation.app.data!.processes = observation.app.data!.processes.map(process => new Proxy(process, { get(target, key) {
+    if (key === 'role') processReads++
+    return Reflect.get(target, key)
+  } }))
+  observation.process.data = observation.process.data!.map(run => new Proxy(run, { get(target, key) {
+    if (key === 'cpuPercent') runReads++
+    return Reflect.get(target, key)
+  } }))
+  await render(snapshot)
+  await act(async () => node<HTMLButtonElement>('[data-performance-section-tab="resources"]').click())
+  expect([processReads, runReads]).toEqual([0, 0])
+  await openRenderer()
+  expect(processReads).toBeGreaterThan(0)
+  expect(container.querySelector('[data-performance-role="main"] [data-process-pid]')).toBeNull()
+  await act(async () => node<HTMLButtonElement>('[data-settings-target="runtime"]').click())
+  expect(runReads).toBe(0)
+  await act(async () => node<HTMLButtonElement>('[data-settings-target="runs"]').click())
+  expect(runReads).toBeGreaterThan(0)
+  expect(node('[data-run-id]').textContent).toContain('%')
+})
 
 it('lazily discloses exact lifetime event types and preserves them as previous readings when paused or stale', async () => {
   let mono = 0
@@ -102,6 +128,9 @@ it('stale and paused sources retain values without live heat; new envelope does 
   expect(node('[data-performance-role="renderer"] > summary .performance-heat-cell').getAttribute('style')).toContain('--heat-intensity')
   await render(samples.stale)
   expect(node('.performance-reading-time').textContent).toContain('30s old')
+  expect(node('[data-performance-role="renderer"] > summary').textContent).toContain('126.0%')
+  expect(node('[data-performance-role="renderer"] > summary .performance-heat-cell').getAttribute('style') ?? '').not.toContain('--heat-intensity')
+  await render({ ...samples.fresh, state: 'failed' })
   expect(node('[data-performance-role="renderer"] > summary').textContent).toContain('126.0%')
   expect(node('[data-performance-role="renderer"] > summary .performance-heat-cell').getAttribute('style') ?? '').not.toContain('--heat-intensity')
   await render(samples.fresh, true)
