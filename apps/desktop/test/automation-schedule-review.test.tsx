@@ -333,6 +333,28 @@ it('keeps an edit in the Session while the message copy is waiting for input qua
   expect(draft()?.form).toMatchObject({ prompt: message, delay: '17' })
 })
 
+it('releases an unsent preparation on close and ignores its late qualification after a new save', async () => {
+  const first = deferred<string | null>()
+  const replacement = deferred<string | null>()
+  const reader = vi.spyOn(api.sessions, 'readInputEpoch').mockReturnValueOnce(first.promise).mockReturnValueOnce(replacement.promise)
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request => saved(request))
+  const form = <CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />
+  await dom.render(form)
+  await click(submit)
+  await click(submit)
+  await dom.render(null)
+  await dom.render(form)
+  await change(prompt, 'Updated message')
+  await click(submit)
+  await click(submit)
+  expect(reader).toHaveBeenCalledTimes(2)
+  await act(async () => first.resolve(null))
+  expect(create).not.toHaveBeenCalled()
+  await act(async () => replacement.resolve(null))
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'Updated message' }))
+  expect(draft()?.pending).toBeUndefined()
+})
+
 it.each([false, true])('preserves a newer draft with identical text when another view retries a lost receipt (reload=%s)', async reload => {
   const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(Error('Lost reply'))
     .mockImplementation(async request => saved(request))

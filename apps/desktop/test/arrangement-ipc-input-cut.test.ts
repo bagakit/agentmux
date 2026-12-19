@@ -15,6 +15,9 @@ import { api, createRendererScheduleApi } from '../src/renderer/src/lib/api'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { ContinuousProgressControl } from '../src/renderer/src/components/ContinuousProgressControl'
 import { ScheduleCreateForm } from '../src/renderer/src/components/ScheduleCreateForm'
+import { useAppStore } from '../src/renderer/src/store'
+import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
+import AutomationWindow from '../src/renderer/src/components/automation/AutomationWindow'
 
 const dom = composerDOM()
 const cleanup:Array<()=>Promise<void>>=[]
@@ -67,6 +70,52 @@ it('actual preload IPC never upgrades a legacy schedule request, while a new exa
  expect(f.manager.list().find(record => record.loopId === fresh.schedule.loopId)?.status).toBe('active')
  expect(await f.client.readAgentFuturePromptIntent('recipient',fresh.schedule.futureIntentId!)).toMatchObject({active:true,inputEpoch,operationId:'new-explicit-request'})
  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('creates one arrangement when the same message is confirmed in both views during qualification', async () => {
+  const instance = await fixture()
+  const owner = createRendererScheduleApi(bridge.api!.schedule)
+  const session = { ...composerSession('recipient'), workspacePath: instance.root }
+  useAppStore.setState({ sessions: [session] })
+  useLauncherState.setState({ drafts: {}, persistenceIssue: null })
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
+  vi.spyOn(api.automation, 'workspace').mockResolvedValue({ rows: [], coverage: [], asOf: 1 })
+  vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  const slow = Promise.withResolvers<string | null>()
+  const reader = vi.spyOn(api.sessions, 'readInputEpoch').mockReturnValueOnce(slow.promise)
+    .mockImplementation(bridge.api!.sessions.readInputEpoch)
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(owner.create)
+  const message = 'Review message'
+  await dom.render(createElement(AutomationWindow, { session, draft: message, name: session.label, opener: null, onClose: vi.fn() }))
+  const submit = '.calendar-schedules__form button[type="submit"]'
+  const click = async (selector: string, parent: ParentNode = document) => {
+    await act(async () => parent.querySelector<HTMLButtonElement>(selector)!.click())
+  }
+  await click(submit)
+  await click(submit)
+  expect(reader).toHaveBeenCalledOnce()
+  await click('.automation-window__target header button')
+  await click('.aw-create')
+  const field = document.querySelector<HTMLSelectElement>('[aria-label="Automation destination"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(field, JSON.stringify(instance.target))
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const globalForm = field.closest('.automation-window__body')!
+  expect(globalForm.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!.value).toBe(message)
+  await click(submit, globalForm)
+  await click(submit, globalForm)
+  expect(reader).toHaveBeenCalledOnce()
+  expect(create).not.toHaveBeenCalled()
+  await act(async () => {
+    slow.resolve(instance.cut.inputEpoch)
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce())
+    await create.mock.results[0]!.value
+  })
+  const original = create.mock.calls[0]![0]
+  expect(original).toMatchObject({ target: instance.target, prompt: message, inputEpoch: instance.cut.inputEpoch })
+  expect(await instance.store.load()).toMatchObject([{ creationOperationId: original.operationId, prompt: message, status: 'active' }])
+  expect(instance.inner.kernel.input).not.toHaveBeenCalled()
 })
 
 it.each([false, true])('retries the original one-time save after expiry through registered IPC (Host received it %s)', async received => {
