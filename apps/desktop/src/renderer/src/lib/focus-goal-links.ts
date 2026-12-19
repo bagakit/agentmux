@@ -55,7 +55,8 @@ function merge(confirmed: readonly IndexedRelation[] = [], unconfirmed: readonly
  * can establish a relation while the owner is unable to confirm that Ticket's current state. */
 function qualifyTickets(goal: DemandRecord, qualified: DemandRelations['qualified']): RelationRows {
   const { plan, address, planStateIssue } = goal
-  if (goalWorkEnded(goal.status) || !plan?.nodes.length && !planStateIssue) return qualified
+  if (!plan?.nodes.length && !planStateIssue) return qualified
+  const ended = goalWorkEnded(goal.status)
   const planState = !planStateIssue && goal.planState?.revision === plan?.revision ? goal.planState : undefined
   const states = new Map(planState?.nodes.map(node => [node.id, node]))
   const attempts = new Map(goal.delegations?.map(attempt => [attempt.operationId, attempt]))
@@ -63,23 +64,23 @@ function qualifyTickets(goal: DemandRecord, qualified: DemandRelations['qualifie
   let incomplete = !planState
   for (const node of plan?.nodes ?? []) {
     const state = states.get(node.id)
-    if (node.cancelled || state?.state === 'done' || state?.state === 'cancelled') continue
+    const active = !ended && !node.cancelled && state?.state !== 'done' && state?.state !== 'cancelled'
     const attempt = state?.attempt && attempts.get(state.attempt.delegationOperationId)
     const missing = !state || Boolean(state.attempt && (!attempt || attempt.planNodeId !== node.id))
-    if (missing) incomplete = true
+    if (active && missing) incomplete = true
     const executor = attempt?.planNodeId === node.id
       ? { hostId: delegationWorkerHostId(attempt), agentSessionId: attempt.workerAgentSessionId }
       : node.executor
     if (!executor) continue
     const key = demandRelationKey(executor.hostId, executor.agentSessionId)
     const tickets = byAgent.get(key) ?? []
-    if (state && !missing) tickets.push({ id: node.id, title: node.title, state: state.state, unknown: state.unknown })
+    if (active && state && !missing) tickets.push({ id: node.id, title: node.title, state: state.state, unknown: state.unknown })
     byAgent.set(key, tickets)
   }
   const original = { goalId: goal.id, title: goal.title, status: goal.status, roles: EMPTY_ROLES }
   const reading = { ...(plan ? { plan } : {}), ...(planState ? { planState } : {}), ...(address ? { address } : {}), incomplete }
   return new Map([...new Set([...qualified.keys(), ...byAgent.keys()])].map(key => [
-    key, [{ ...(qualified.get(key)?.[0] ?? original), ticketReading: { ...reading, items: byAgent.get(key) ?? [] } }]
+    key, [{ ...(qualified.get(key)?.[0] ?? original), ...(!ended ? { ticketReading: { ...reading, items: byAgent.get(key) ?? [] } } : {}) }]
   ]))
 }
 
