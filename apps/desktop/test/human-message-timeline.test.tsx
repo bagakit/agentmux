@@ -1590,12 +1590,14 @@ it('retires an archive media preview on a retention change and keeps it through 
   expect(resource).toHaveBeenCalledOnce()
 })
 
-it('keeps a failed archive check retryable after a successful explicit continuation', async () => {
+it.each([false, true])('keeps a failed archive check retryable after explicit continuation (retry %s)', async retry => {
   const events = Array.from({ length: 20 }, (_, i) => row('saved-' + i, 40 - i))
   const first = { source, events, next: 21 }
   const earlier = { source, events: [row('earlier', 20)], next: null }
   history.mockResolvedValueOnce({ source, events: [], next: null }).mockResolvedValueOnce(first)
-    .mockRejectedValueOnce(Error('Check interrupted')).mockResolvedValueOnce(earlier)
+    .mockRejectedValueOnce(Error('Check interrupted'))
+  if (retry) history.mockRejectedValueOnce(Error('Continuation interrupted'))
+  history.mockResolvedValueOnce(earlier)
     .mockResolvedValueOnce({ ...first, events: [row('updated', 40), ...events.slice(1)] }).mockResolvedValueOnce(earlier)
   await renderArchive(0)
   await dom.click('.hi-open-archive')
@@ -1603,6 +1605,14 @@ it('keeps a failed archive check retryable after a successful explicit continuat
   expect(archiveStatus()).toContain('Check interrupted')
   const actions = [...dom.container.querySelectorAll<HTMLButtonElement>(archiveAction)]
   await act(async () => actions.find(button => button.textContent === 'Search earlier')!.click())
+  if (retry) {
+    expect(archiveStatus()).toContain('Check interrupted')
+    expect(archiveStatus()).toContain('Continuation interrupted')
+    const retryButton = [...dom.container.querySelectorAll<HTMLButtonElement>(archiveAction)]
+      .find(button => button.textContent === 'Retry search')
+    await act(async () => retryButton!.click())
+    expect(archiveStatus()).not.toContain('Continuation interrupted')
+  }
   expect(messages(archiveResults).at(-1)).toBe('message earlier')
   expect(archiveStatus()).toContain('Check interrupted')
   expect(archiveStatus()).toContain('Retry')
@@ -1610,5 +1620,5 @@ it('keeps a failed archive check retryable after a successful explicit continuat
   expect(archiveStatus()).not.toContain('Check interrupted')
   expect(messages(archiveResults)[0]).toBe('message updated')
   expect(messages(archiveResults).at(-1)).toBe('message earlier')
-  expect(history.mock.calls.map(([request]) => request.after)).toEqual([undefined, undefined, undefined, 21, undefined, 21])
+  expect(history.mock.calls.map(([request]) => request.after)).toEqual([undefined, undefined, undefined, 21, ...(retry ? [21] : []), undefined, 21])
 })
