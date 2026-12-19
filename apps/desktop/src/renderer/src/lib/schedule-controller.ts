@@ -181,6 +181,12 @@ async function expiredCreationRefused(request: ScheduleRequest, code: unknown) {
   return true
 }
 
+const scheduleChanges = new Set<() => void>()
+export function observeScheduleChanges(listener: () => void) {
+  scheduleChanges.add(listener)
+  return () => { scheduleChanges.delete(listener) }
+}
+
 /** One original UI operation per arrangement/form. Unknown work never blocks other rows. */
 export function useScheduleOperation(draftKey: string, accept: (record: ContinuousProgressLoop) => void,
   onConfirmed?: (record: ContinuousProgressLoop, request: ScheduleRequest, current: boolean) => void, entryKey?: string, showPersistenceIssue = true) {
@@ -334,8 +340,9 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
           if (onConfirmed) onConfirmed(receipt.schedule, request, true)
           else if (original?.action === 'editOccurrence') setError('Original edit confirmed. The current arrangement is shown.')
         }
-        finish(request)
+        if (!finish(request)) return receipt.schedule
       }
+      for (const changed of scheduleChanges) changed()
       return receipt.schedule
     } catch (failure) {
       if (flight.current === token && (!token.operationId || sameRequest(currentPending(), request))) setError(presentError(failure))

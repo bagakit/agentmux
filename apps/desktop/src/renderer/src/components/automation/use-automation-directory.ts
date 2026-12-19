@@ -5,6 +5,7 @@ import { AUTOMATION_PAGE_LIMIT, automationRuleKey, type Page, type Row } from '@
 import type { AutomationHostView, AutomationReceipt } from '@agentmux/client-ui/automation'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
+import { observeScheduleChanges } from '../../lib/schedule-controller'
 import { desktopUserFragments } from '../../lib/desktop-user-state'
 import { createAutomationBatches, desktopBatchJournal } from '../../lib/automation-batches'
 import { useAppStore } from '../../store'
@@ -112,6 +113,8 @@ export function useAutomationDirectory() {
     for (const [hostId, connection] of connections.current) if (connection.connected) void fetch(hostId)
   }, [fetch])
 
+  useLayoutEffect(() => observeScheduleChanges(() => { void fetch('local') }), [fetch])
+
   useLayoutEffect(() => {
     changed.add(refresh)
     return () => {
@@ -166,5 +169,5 @@ export function useAutomationDirectory() {
     const host = hosts.find(host => host.hostId === id)
     if (host?.page?.nextCursor && !host.loading) void fetch(id, host.page)
   }
-  return { hosts, refresh, more, historyIssue, batch: { ...batches.controller, receipts } }
+  return { hosts, refresh, refreshHost: fetch, more, historyIssue, batch: { ...batches.controller, receipts } }
 }

@@ -99,7 +99,7 @@ function Original({ row, homes, onOpenHooks, onExit }: {
 export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   onClose(): void; onBack: (() => void) | undefined; onOpenHooks(field: string): void
 }) {
-  const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory()
+  const { hosts, batch, refresh, refreshHost, more, historyIssue } = useAutomationDirectory()
   const [saved, showSaved] = useState('')
   const [destination, preselect] = useState<Row>()
   const [editor, open] = useState<Row | 'create'>()
@@ -123,7 +123,10 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   useLayoutEffect(() => {
     if (editor && editor !== 'create' && !hosts.some(host => host.hostId === editor.ref.hostId && host.page)) open(undefined)
   }, [editor, hosts])
-  function back() { open(undefined); if (editor !== 'create') refresh() }
+  function back() {
+    open(undefined)
+    if (editor && editor !== 'create' && editor.ref.kind === 'progress') void refreshHost(editor.ref.hostId)
+  }
   return <>
     {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
@@ -141,8 +144,8 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
                 initialAgent={destination?.target.kind === 'agent' && destination.ref.hostId === 'local' && destination.ref.kind !== 'event'
                   ? automationSession(useAppStore.getState().sessions, destination) : undefined}
                 initialHome={destination?.target.kind === 'mote' ? exactHome(homes, destination)?.id : undefined}
-                onSaved={() => { showSaved('Message scheduled.'); open(undefined); refresh() }}
-                onLateSaved={destination => { showSaved('Message scheduled for ' + destination + '.'); refresh() }} />
+                onSaved={() => { showSaved('Message scheduled.'); open(undefined) }}
+                onLateSaved={destination => showSaved('Message scheduled for ' + destination + '.')} />
                 : <Original row={editor} homes={homes} onExit={onClose} onOpenHooks={onOpenHooks} />}
             </div>
           </div>
