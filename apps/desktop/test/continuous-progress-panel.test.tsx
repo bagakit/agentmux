@@ -186,6 +186,47 @@ describe('continuous progress panel', () => {
     expect(dom.container.querySelector('.continuous-progress-panel__summary')?.textContent).toContain('Next check')
   })
 
+  it('checks only the retained operation and keeps an independent pending creation and its draft', async () => {
+    const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+    vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue(null)
+    const create = vi.spyOn(api.continuousProgress, 'create').mockRejectedValue(new Error('Lost reply'))
+    await dom.render(<ContinuousProgressControl session={composerSession()} />)
+    await edit('textarea', 'First intent')
+    await submit()
+    const original = held()!.progressRequest!
+    const keep = () => act(async () => [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Keep unknown request and edit')!.click())
+    await keep()
+    await edit('textarea', 'Another retained intent')
+    await submit()
+    const other = held()!.progressRequest!
+    await keep()
+    await edit('textarea', 'Next intent')
+    await submit()
+    const next = held()!
+    expect(next.progressDraftOperationId).toBe(create.mock.calls[2]![0].operationId)
+    const check = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Check retained request')!
+    expect(check).toBeDefined()
+    await act(async () => { check.closest('details')!.open = true })
+    const receipt = { target, operationId: original.input.operationId, requestDigest: continuousProgressRequestDigest(original.input) }
+    list.mockClear()
+    list.mockRejectedValueOnce(new Error('Original Host unavailable'))
+      .mockResolvedValueOnce({ loops: [] })
+      .mockResolvedValueOnce({ loops: [], creationReceipt: { ...receipt, requestDigest: continuousProgressRequestDigest(next.progressRequest!.input) } })
+      .mockResolvedValueOnce({ loops: [], creationReceipt: receipt })
+    for (const notice of ['Original Host unavailable', 'still unconfirmed', 'still unconfirmed']) {
+      await act(async () => check.click())
+      expect(held()).toEqual(next)
+      expect(check.closest('details')!.textContent).toContain(notice)
+    }
+    await act(async () => check.click())
+    expect(held()?.unconfirmedProgressRequests).toEqual([other])
+    expect(held()?.progressRequest).toBe(next.progressRequest)
+    expect(held()?.progressDraft).toBe(next.progressDraft)
+    expect(held()?.progressDraftOperationId).toBe(next.progressDraftOperationId)
+    expect(list.mock.calls).toEqual(Array(4).fill([target, original.input.operationId]))
+    expect(create).toHaveBeenCalledTimes(3)
+  })
+
   it.each(['saved', 'reverted'] as const)('keeps an unsubmitted task source after a second prompt update and reopening when %s', async mode => {
     const creation = deferred<void>(), updating = deferred<void>()
     vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue(null)
@@ -463,6 +504,49 @@ describe('continuous progress panel', () => {
     expect(peer.textContent).not.toContain('Old review failed')
     expect(peer.textContent).toContain('Changes saved.')
     expect(held()?.progressUpdate).toBeUndefined()
+  })
+
+  it.each(['success', 'failure', 'reopen'])('retires an older conflict review after a newer save on %s', async outcome => {
+    const original = saved()
+    const latest = { ...original, prompt: 'Another author', revision: 2 }
+    const accepted = { ...latest, prompt: 'Newly saved draft', revision: 3 }
+    const delayed = deferred<{ loops: ContinuousProgressLoop[] }>()
+    const refusal = Object.assign(new Error('Changed settings'), { code: 'CONTROL_REQUEST_CONFLICT' })
+    const update = vi.spyOn(api.continuousProgress, 'update').mockRejectedValue(refusal)
+    await mount(original)
+    await edit('textarea', 'Before review')
+    await submit()
+    const list = vi.mocked(api.continuousProgress.list).mockResolvedValue({ loops: [latest] })
+    list.mockReturnValueOnce(delayed.promise)
+    const review = () => act(async () => [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Review latest settings')!.click())
+    await review()
+    expect(list).toHaveBeenCalledTimes(2)
+    if (outcome === 'reopen') {
+      await dom.render(null)
+      await dom.render(<ContinuousProgressControl session={composerSession()} />)
+      await submit()
+    }
+    await review()
+    await edit('textarea', accepted.prompt)
+    update.mockResolvedValueOnce(confirmed(accepted))
+    await submit()
+    expect(update.mock.calls.at(-1)![0].expectedLoop).toEqual(latest)
+    expect(held()?.progressDraft).toBeUndefined()
+    list.mockResolvedValue({ loops: [accepted] })
+    await act(async () => {
+      if (outcome === 'failure') delayed.reject(new Error('Earlier review failed'))
+      else delayed.resolve({ loops: [latest] })
+      await delayed.promise.catch(() => {})
+    })
+    expect(held()?.progressDraft).toBeUndefined()
+    expect(dom.container.textContent).not.toContain('Earlier review failed')
+    expect(dom.container.textContent).toContain('Changes saved.')
+    expect(dom.container.querySelector('[data-progress-details="configuration"]')?.textContent).toContain(accepted.prompt)
+    await dom.render(null)
+    await useLauncherState.persist.rehydrate()
+    await dom.render(<ContinuousProgressControl session={composerSession()} />)
+    await showProgressEditor()
+    expect(dom.container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!.value).toBe(accepted.prompt)
   })
 
   it.each([1, 20])('publishes a save without reading or rendering %i unrelated editors', async count => {

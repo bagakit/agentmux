@@ -465,6 +465,61 @@ it.each(['create', 'update'] as const)('settles a late Host %s without erasing a
   } finally { release.resolve() }
 }, 20_000)
 
+it.each(['late reply', 'stored receipt'])('settles a retained creation from its %s without replacing the live loop or new draft', async recovery => {
+  const invoke = bridge.invoke.getMockImplementation()!
+  const received = deferred<void>(), release = deferred<void>()
+  bridge.invoke.mockImplementation(async (channel, ...args) => {
+    const result = await invoke(channel, ...args)
+    if (channel === 'continuousProgress:create') {
+      received.resolve()
+      if (recovery === 'stored receipt') throw new Error('Lost creation reply')
+      await release.promise
+    }
+    return result
+  })
+  const reopen = async () => {
+    await act(async () => root.render(null))
+    await useLauncherState.persist.rehydrate()
+    await openSessionAutomation()
+  }
+  try {
+    const enable = await prepareOriginalProgress('First intent')
+    await act(async () => { enable.click(); await received.promise })
+    const request = originalProgressDraft()!.progressRequest!
+    const loop = manager.list()[0]!
+    expect(loop.creationOperationId).toBe(request.input.operationId)
+    await act(async () => { await api.continuousProgress.action(target(), loop.loopId, 'pause', loop, mintObjectId()) })
+    await reopen()
+    await act(async () => originalRequestAction('Keep unknown request and edit').click())
+    await prepareOriginalProgress('Next draft')
+    await checkpointLauncherState()
+    expect((await persistedProgressState()).unconfirmedProgressRequests).toEqual([request])
+    if (recovery === 'stored receipt') await reopen()
+    const checks = () => bridge.invoke.mock.calls.filter(([channel, , id]) => channel === 'continuousProgress:list' && id)
+    expect(checks()).toEqual([])
+    await act(async () => {
+      if (recovery === 'stored receipt') {
+        const check = [...container.querySelectorAll('button')].find(button => button.textContent === 'Check retained request')
+        expect(check).toBeDefined()
+        check!.closest('details')!.open = true
+        check!.click()
+      } else release.resolve()
+      await vi.waitFor(() => expect(originalProgressDraft()?.unconfirmedProgressRequests ?? []).toEqual([]))
+    })
+    await checkpointLauncherState()
+    const persisted = await persistedProgressState()
+    expect(persisted.unconfirmedProgressRequests ?? []).toEqual([])
+    expect(persisted.progressDraft.prompt).toBe('Next draft')
+    expect(container.textContent).not.toContain(request.input.operationId)
+    expect(container.textContent).not.toContain('remains unconfirmed')
+    expect(container.querySelector('[data-progress-state]')?.getAttribute('data-progress-state')).toBe('paused')
+    expect(checks()).toEqual(recovery === 'stored receipt' ? [['continuousProgress:list', target(), request.input.operationId]] : [])
+    expect(bridge.invoke.mock.calls.filter(([channel]) => channel === 'continuousProgress:create')).toHaveLength(1)
+    expect(manager.list()).toMatchObject([{ loopId: loop.loopId, status: 'paused', prompt: 'First intent' }])
+    expect(writes).toEqual([])
+  } finally { release.resolve() }
+})
+
 it('retains the original create request after the actual Host response is lost and only queries that operation', async () => {
   let savedBeforeDispatch: unknown
   const original = bridge.invoke.getMockImplementation()!
@@ -554,6 +609,7 @@ it.each(['prepared', 'started'] as const)('does not dispatch a create when retai
   await act(async () => edit.click())
   expect(originalProgressDraft()?.progressRequest).toBeUndefined()
   expect(originalProgressDraft()?.unconfirmedProgressRequests).toEqual([retained])
+  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Check retained request')).toBe(false)
   const prompt = container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(prompt, 'A new explicit value after storage recovery')
