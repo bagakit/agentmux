@@ -126,8 +126,10 @@ it('discovers image choices without reading unrelated control values or option l
       get alt() { reads++; return plain('Other') },
       get text() { reads++; return plain('Other') }
     }))
-    const card = {elements:[{tag:'select_img',options:[{image_key:'img_selected'},...options]}]}
-    expect([...feishuResources('card',card)]).toEqual([['img_selected','image']])
+    for (const choices of [options,options.map(property => ({property}))]) {
+      const card = {elements:[{tag:'select_img',options:[{property:{image_key:'img_selected'}},...choices]}]}
+      expect([...feishuResources('card',card)]).toEqual([['img_selected','image']])
+    }
     expect(reads).toBe(0)
   }
 })
@@ -184,6 +186,15 @@ it('selects a valid table by shape without materializing any of its rows during 
   }
 })
 
+it('uses the same decoded text and named people inside native Markdown table cells', () => {
+  const data = {tag:'markdown',property:{elements:[
+    plain('A &amp; B<br/>'),{tag:'person_list',persons:[{user_id:'@_user_1'}]},
+    {tag:'code_span',property:{content:'&lt;raw&gt;'}}
+  ]}}
+  const {styled} = read({elements:[{tag:'table',columns:[{name:'team'}],rows:[{team:{data}}]}]})
+  expect(styled).toEqual([{kind:'table',header:['team'],rows:[['A & B\n@Taylor<raw>']]}])
+})
+
 it('reads compact user cards by row, keeping title, link label, mention and line breaks', () => {
   const {event,styled} = read({title:'Report', elements:[
     [{tag:'text',text:'See '},{tag:'a',href:url,text:'brief'},{tag:'text',text:' for '},{tag:'at',user_id:'@_user_1'}],
@@ -209,7 +220,8 @@ it('counts emitted parts of nested panels without merging inner or outer text wi
     elements:[plain('Start'),inner,plain('After')]}}
   const {event,styled} = read({schema:'2.0',newBody:{tag:'body',property:{elements:[plain('Before'),outer,plain('Tail')]}}})
   const chart = {kind:'image',resourceId:'img_chart'}
-  expect(styled).toEqual([text('Before\n'),heading('影响\n范围',6),text('\nStart\n'),heading('Inside',3,true),
+  expect(styled).toEqual([text('Before\n'),{...heading('影响',6),disclosure:{size:6,expanded:false,titleSize:3}},
+    text('\n'),{kind:'link',text:'范围',href:url,style:{role:'title'}},text('\nStart\n'),heading('Inside',3,true),
     text('\n'),chart,text('\nEnd'),text('\nAfter'),text('\nTail')])
   expect(event.resources).toEqual(['img_chart'])
   expect(feishuResourceType(event,'img_chart')).toBe('image')
@@ -231,9 +243,20 @@ it('keeps the prefix before a collapse divider visible and separates folded cont
   ]}
   const adjacent = {tag:'collapsible_panel',expanded:'true',header:{title:{tag:'link',text:plain('Next'),url}},
     elements:[plain('Last'),{tag:'br'}]}
-  const {styled} = read({elements:[panel,adjacent,plain('Outside')]})
-  expect(styled).toEqual([text('Always\n'),heading('Details',2),text('\n'),{...text(url),style:{role:'action'}},
-    text('\n'),heading('Next',1),text('\nLast\n'),text('Outside')])
+  const {event,styled} = read({elements:[panel,adjacent,plain('Outside')]})
+  expect(styled).toEqual([text('Always\n'),{...heading('Details',2),format:'markdown'},text('\n'),{...text(url),style:{role:'action'}},
+    text('\n'),{...heading('Next',1),kind:'link',href:url},text('\nLast\n'),text('Outside')])
+  for (const rich of [false,true]) expect(feishuMessageParts(event,rich)?.map(part=>'text' in part && part.text).join(''))
+    .toBe('Always\nDetails\n'+url+'\nNext\nLast\nOutside')
+})
+
+it('keeps authored markup in a panel heading and ignores a break-only heading when selecting a language', () => {
+  const panel = (content:string) => ({tag:'collapsible_panel',header:{title:{tag:'markdown',content}},elements:[plain('Body')]})
+  const content = `**本周** [计划](${url}) &amp; 数字`
+  expect(read({elements:[panel(content)]}).styled).toEqual([{...heading(content,1),format:'markdown'},text('\nBody')])
+  const {event,styled} = read({i18n_elements:{zh_cn:[{...panel('<br/>'),elements:[]}],en_us:[{tag:'img',img_key:'img_cover'}]}})
+  expect(event.resources).toEqual(['img_cover'])
+  expect(styled).toEqual([{kind:'image',resourceId:'img_cover'}])
 })
 
 it('keeps empty and unnamed panels readable without adding empty folds or dropping their controls', () => {
