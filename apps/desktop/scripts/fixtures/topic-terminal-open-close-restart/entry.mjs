@@ -27,6 +27,8 @@ if (setup.phase === 'seed') window.localStorage.setItem(floatingStorageKey, JSON
 }))
 window.topicTerminalSavedFloating = () => JSON.parse(window.localStorage.getItem(floatingStorageKey) ?? 'null')
 window.topicTerminalFloatingAtStartup = window.topicTerminalSavedFloating()
+window.topicTerminalClose = request => useAppStore.getState().executeWorkbenchClose(request)
+api.workbenchClose.call = (method, input) => request('workbench-close', method, input)
 api.config.get = async () => setup.config
 api.spatial.read = () => request('spatial-read')
 api.spatial.commit = input => request('spatial-commit', input)
@@ -36,9 +38,9 @@ api.providers.list = async options => options?.observation ? { catalog: [], warn
 api.demands.list = async () => []
 api.sessions.snapshot = async () => request('snapshot')
 api.sessions.launchTerminal = async input => request('launch', input)
-api.sessions.attach = async (control, afterByte) => request('attach', control, afterByte)
+api.sessions.attach = async (control, afterByte, reading) => request('attach', control, afterByte, reading)
 api.sessions.detach = async id => request('detach', id)
-api.sessions.replay = async (id, afterByte) => request('replay', id, afterByte)
+api.sessions.replay = async (id, afterByte, throughByte) => request('replay', id, afterByte, throughByte)
 api.sessions.resize = async (id, cols, rows) => request('resize', id, cols, rows)
 api.sessions.write = async (control, data, source) => request('write', control, data, source)
 api.sessions.stop = async control => request('stop', control)
@@ -49,7 +51,7 @@ const onEvent = createRendererSessionEvents(listener => window.topicTerminalBoun
     const id = event.event.run.runId; window.topicEventCounts.raw[id] = (window.topicEventCounts.raw[id] ?? 0) + 1
   }
   listener(event)
-}))
+}), (hostId, runId, active) => { void request('terminal-demand', hostId, runId, active) })
 api.sessions.onEvent = (listener, control) => onEvent(event => {
   if (window.topicEventCounts.tracking && event.event.type === 'terminal-output') {
     const id = event.event.run.runId; window.topicEventCounts.delivered[id] = (window.topicEventCounts.delivered[id] ?? 0) + 1

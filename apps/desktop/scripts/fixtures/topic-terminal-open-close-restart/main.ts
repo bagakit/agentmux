@@ -3,8 +3,11 @@ import { localRuntimeConnector } from '../../../test/helpers/local-runtime-conne
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app, BrowserWindow, ipcMain } from 'electron'
-import { AgentMuxFileAgentSessionStore } from '@agentmux/core'
+import { createDesktopWorkbenchCloseOwner } from '../../../src/main/workbench-close-owner'
+import { DesktopControlIpcBridge } from '../../../src/main/control-ipc-bridge'
+import { AgentMuxFileAgentSessionStore, AgentMuxRpcService, parseSpaceCloseParams } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { DEFAULT_CONFIG } from '../../../src/main/config-store'
 import { RuntimeController } from '../../../src/main/runtime-controller'
 import { ScratchTopics } from '../../../src/main/scratch-topics'
 import { SpaceObjectImages } from '../../../src/main/space-object-images'
@@ -12,15 +15,14 @@ import { WorkspaceFiles } from '../../../src/main/workspace-files'
 import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 const [html, privateRoot, phase, preload, resultDirectory, nodeExecutable] = process.argv.slice(2)
+assert.ok(html && privateRoot && phase && preload && resultDirectory && nodeExecutable, 'Private restart arguments are required')
 app.setPath('userData', path.join(privateRoot, 'user-data'))
 app.setPath('sessionData', path.join(privateRoot, 'session-data'))
 process.env.AGENTMUX_RUNTIME_DIRECTORY = path.join(privateRoot, 'runtime')
 process.env.AGENTMUX_STATE_DIRECTORY = path.join(privateRoot, 'runtime', 'state')
 process.env.AGENTMUX_MESSAGE_QUEUE_PATH = path.join(privateRoot, 'messages.ndjson')
 const scratch = { id: '__scratch__', hostId: 'local', name: 'Topics', path: path.join(privateRoot, 'scratch'), kind: 'folder' as const }
-const config = { version: 9, hosts: [{ id: 'local', kind: 'local' as const, label: 'Private fixture' }], executors: {},
-  workspaces: [scratch], appearance: { terminalTheme: 'graphite' },
-  browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
+const config = { ...DEFAULT_CONFIG, workspaces: [scratch] }
 const topics = new ScratchTopics()
 const images = new SpaceObjectImages(async target => {
   assert.equal(target.kind, 'topic', 'Only private Topic images belong to this fixture')
@@ -29,14 +31,45 @@ const images = new SpaceObjectImages(async target => {
   const identity = await topics.topicAppearanceIdentity(scratch, target.topicId, target.objectKey)
   return { hostId: scratch.hostId, directoryPath: identity.physicalDirectoryPath }
 })
-const runtime = new RuntimeController(new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json')), localRuntimeConnector, topics)
+let core: AgentMuxRpcService
+const runtime = new RuntimeController(new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json')), async (host, store) => {
+  assert.equal(host.id, 'local')
+  const client = await localRuntimeConnector(host, store)
+  core = new AgentMuxRpcService({ coreClients: () => [{ hostId: host.id, client }] })
+  return client
+}, topics)
 const spatial = new AgentMuxSpatialStateStore(path.join(privateRoot, 'spatial-state.json'))
-const knowledge = new TopicKnowledgeOwner(topics, new WorkspaceFiles(() => config.hosts[0]!), () => scratch)
+const knowledge = new TopicKnowledgeOwner(topics, new WorkspaceFiles(id => runtime.executionHost(id)), () => scratch)
 knowledge.setSpatialPort(new TopicSpatialOwner({ state: spatial, workspace: () => scratch,
   topics: () => knowledge.listTopicSnapshots(), categories: () => knowledge.listCategories(),
   ensureDefaultCategory: () => knowledge.ensureDefaultCategoryContent() }))
 const calls: { operation: string; args: any[]; at: number }[] = []
 let win: BrowserWindow
+// Exercise the native close journal and original Core receipt. The browser
+// preview port has no authority over the private Terminal.
+const bridge = new DesktopControlIpcBridge({
+  isAvailable: () => !win.isDestroyed(),
+  sendRequest: request => {
+    const { requestId } = request
+    void win.webContents.executeJavaScript(`window.topicTerminalClose(${JSON.stringify(request)})`).then(
+      result => bridge.accept({ requestId, ok: true, result }),
+      error => bridge.accept({ requestId, ok: false, error: { code: 'CONTROL_UNAVAILABLE', message: String(error) } }))
+  },
+  sendCancellation: () => {}
+})
+const closeOwner = createDesktopWorkbenchCloseOwner({
+  store: { path: path.join(privateRoot, 'workbench.json') }, bridge,
+  authority: () => ({ ownerId: 'private-workbench', endpoint: 'private-local', documentGeneration: phase }),
+  closeBrowser: async () => { throw new Error('Unexpected Browser close') },
+  runtime: {
+    prepareWorkbenchCloseTerminal: runtime.prepareWorkbenchCloseTerminal.bind(runtime),
+    callOriginalCore: async (hostId, method, params, context) => {
+      assert.equal(hostId, 'local')
+      calls.push({ operation: method, args: [params], at: Date.now() })
+      return core.call(method, params, context)
+    }
+  }
+})
 let disposeSpatial: (() => void) | undefined
 const result: Record<string, any> = { passed: false, phase, pid: process.pid,
   boundary: 'Actual App/Store/SessionPane/TerminalView/xterm, Electron restart, filesystem Topic and public RuntimeController/Core/ctxmux private Terminal Runs. Private topology seed only; no user App/Run.' }
@@ -45,14 +78,22 @@ ipcMain.handle('topic-terminal:request', async (event, operation, ...args) => {
   calls.push({ operation, args, at: Date.now() })
   switch (operation) {
     case 'setup': return { config, phase }
+    case 'workbench-close': {
+      const actor = { kind: 'user' as const, id: 'private-user' }
+      const assertCurrent = () => assert.equal(event.sender, win.webContents)
+      return closeOwner.call(args[0], parseSpaceCloseParams(args[0], args[1]), {
+        actor, assertCurrent, originalContext: { principal: actor, transport: 'unix', assertCurrent }
+      })
+    }
     case 'spatial-read': return spatial.readForLayout()
     case 'spatial-commit': return spatial.commit(args[0])
     case 'spatial-labels': return spatial.retainDisplayLabels(args[0])
     case 'snapshot': return runtime.snapshot(config)
     case 'launch': return runtime.launchTerminal({ ...args[0], shellCommand: `'${nodeExecutable}' '${path.join(privateRoot, 'producer.cjs')}'` }, config)
-    case 'attach': return runtime.attachSession(event.sender.id, args[0], args[1] ?? 0, config)
+    case 'terminal-demand': return runtime.setTerminalEventDemand(event.sender, args[0], args[1], args[2])
+    case 'attach': return runtime.attachSession(event.sender.id, args[0], args[1] ?? 0, config, undefined, args[2])
     case 'detach': return runtime.detachSession(event.sender.id, args[0])
-    case 'replay': return runtime.readSessionReplay(event.sender.id, args[0], args[1])
+    case 'replay': return runtime.readSessionReplay(event.sender.id, args[0], args[1], args[2])
     case 'resize': return runtime.resizeSessionAttachment(event.sender.id, args[0], args[1], args[2])
     case 'write': return runtime.write(args[0], args[1], args[2])
     case 'stop': return runtime.stopSession(args[0])
@@ -117,7 +158,7 @@ app.whenReady().then(async () => {
     assert.equal(result.initial.state.tabs['mote-launcher-tab'].regions['mote-launcher-region'].kind, 'launcher', 'The earlier same-Mote Tab remains a genuine non-running workface')
     assert.equal(result.initial.state.layouts.__scratch__.groups[0].activeTabId, ids.tabId, 'Saved-open floating target cannot change main Topic selection')
     assert.equal(result.initial.ui.sessionPanes, 4, 'Each original Region must own exactly one SessionPane')
-    assert.deepEqual(result.initial.ui.regions, [ids.regionId, 'secondary-region', 'mote-launcher-region', 'mote-region', 'close-region'].sort())
+    assert.deepEqual(result.initial.ui.regions, [ids.regionId, 'secondary-region', 'mote-region', 'close-region'].sort())
     assert.equal(new Set(result.initial.ui.terminals.map((terminal: any) => terminal.regionId)).size, 4)
     if (phase === 'seed') assert.equal(calls.filter(call => call.operation === 'launch').length, 4, 'Rapid opening plus three explicit extra Terminals')
     else {
@@ -129,9 +170,15 @@ app.whenReady().then(async () => {
     await until(`window.topicTerminalUi().terminals.find(one => one.regionId === ${JSON.stringify(ids.regionId)})?.baseY > 800`)
     await win.webContents.executeJavaScript(`window.originalTopicTerminal = window.terminals.find(one => one.element?.closest('[data-workbench-region-id]')?.dataset.workbenchRegionId === ${JSON.stringify(ids.regionId)}); window.originalMoteTerminal = window.terminals.find(one => one.element?.closest('[data-workbench-region-id]')?.dataset.workbenchRegionId === 'mote-region'); true`)
     await until('document.getElementById(topicTerminalMoteSlotId("mote-floating-tab-slot"))?.contains(window.originalMoteTerminal.element)')
-    assert.equal(await win.webContents.executeJavaScript('document.querySelectorAll("[data-workbench-region-id=mote-launcher-region]").length'), 1, 'Earlier launcher is retained once; no healthy workface is removed')
+    assert.equal(await win.webContents.executeJavaScript('document.querySelectorAll("[data-workbench-region-id=mote-launcher-region]").length'), 0, 'The unopened launcher retains its Region without mounting a background reader')
+    // The main workbench still shows the Topic. App retains the unselected
+    // Mote in its exact hidden occurrence until the user opens it again.
+    const waitForParkedMote = () => until(`!window.topicTerminalUi().floating.open &&
+      !window.topicTerminalUi().floating.saved.open &&
+      document.getElementById(topicTerminalMoteSlotId("mote-floating-tab-slot"))?.contains(window.originalMoteTerminal.element) &&
+      window.topicTerminalUi().terminals.find(one => one.regionId === "mote-region")?.visible === false`)
     await win.webContents.executeJavaScript('topicTerminalCloseFloat()')
-    await until('document.getElementById(topicTerminalMoteSlotId("workbench-tab-slot"))?.contains(window.originalMoteTerminal.element)')
+    await waitForParkedMote()
     assert.deepEqual((await state()).focus.execution, result.initial.state.focus.execution, 'Closing saved-open floating target keeps original execution focus')
     await delay(300)
     await win.webContents.executeJavaScript('window.topicEventCounts.tracking = true; true')
@@ -200,7 +247,7 @@ app.whenReady().then(async () => {
     assert.deepEqual((await state()).focus.execution, result.inputFocus, 'Shortcut closing preserves the original execution focus and history')
     await win.webContents.executeJavaScript('window.topicTerminalWorkbench()')
     await win.webContents.executeJavaScript('window.topicTerminalRestoreWorkspace()')
-    await until('document.getElementById(topicTerminalMoteSlotId("workbench-tab-slot"))?.contains(window.originalMoteTerminal.element)')
+    await waitForParkedMote()
     assert.equal((await ui()).sessionPanes, 4)
     assert.equal(await win.webContents.executeJavaScript('window.originalTopicTerminal.element?.isConnected'), true)
     result.originalViewportAfterFloat = await win.webContents.executeJavaScript('window.originalTopicTerminal.buffer.active.viewportY')
@@ -217,8 +264,8 @@ app.whenReady().then(async () => {
       // Exercise the actual close affordance after verifying the original persisted workface.
       await win.webContents.executeJavaScript('document.querySelector("[data-workbench-tab-id=close-tab] .workbench-tab__close").click()')
       await until('window.topicTerminalState().tabs["close-tab"] === undefined')
-      assert.equal(calls.filter(call => call.operation === 'stop').length, 1)
-      assert.equal(calls.find(call => call.operation === 'stop')!.args[0].runId, ids.closeId)
+      assert.equal(calls.filter(call => call.operation === 'terminal.stop').length, 1)
+      assert.equal(calls.find(call => call.operation === 'terminal.stop')!.args[0].target.run.runId, ids.closeId)
       assert.equal((await state()).drafts['untouched-draft'], 'An unsent draft remains')
       result.afterClose = await state()
       assert.equal(result.afterClose.tabs[ids.tabId].regions[ids.regionId].sessionId, ids.sessionId)
@@ -244,6 +291,7 @@ app.whenReady().then(async () => {
     result.calls = calls
     if (win && !win.isDestroyed()) result.observationAtFailure = await win.webContents.executeJavaScript('({ state: window.topicTerminalState?.(), ui: window.topicTerminalUi?.() })').catch(() => null)
   } finally {
+    bridge.dispose()
     disposeSpatial?.()
     await runtime.dispose().catch(error => { result.cleanupFailure = String(error); result.passed = false })
     await fs.writeFile(path.join(resultDirectory, `${phase}.json`), JSON.stringify(result, null, 2))
