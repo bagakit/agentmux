@@ -777,11 +777,13 @@ export class DeviceWorkfaceStore {
     this.durable = { raw, record: next, base: original.base, index: draftPageIndex(JSON.parse(raw))! }
     this.lastRaw = raw
   }
-  private exclusive<T>(action: () => { value: T; readOnly?: boolean }, signal?: AbortSignal, replace = false): Promise<T> {
+  private confirmStorage() {
+    this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
+  }
+  private exclusive<T>(action: () => T, signal?: AbortSignal, replace = false): Promise<T> {
     const storage = this.storage()
     const native = typeof Storage !== 'undefined' && storage instanceof Storage
     const preparing: PreparedDraft = { recordId: this.value.recordId ?? null }
-    let readOnly = false
     return withDeviceStorageLock(committed => {
       this.lockedRaw = native && !replace ? committed : undefined
       if (native && committed) {
@@ -789,12 +791,7 @@ export class DeviceWorkfaceStore {
         if (prior) confirmDraftPublication(storage, prior.publication)
       }
       this.preparing = native ? preparing : undefined
-      try {
-        const result = action()
-        readOnly = result.readOnly === true
-        // The lock also delivers this exact value in DeviceProjectionError.committed.
-        return result.value
-      } finally { this.preparing = undefined; this.lockedRaw = undefined }
+      try { return action() } finally { this.preparing = undefined; this.lockedRaw = undefined }
     }, signal, native ? { prepared: () => preparing.raw, publish: raw => {
       const previous = storage.getItem(DEVICE_WORKFACE_KEY)
       if (previous !== raw) storage.setItem(DEVICE_WORKFACE_KEY, raw)
@@ -803,10 +800,6 @@ export class DeviceWorkfaceStore {
       if (!index.changes.length && (raw === preparing.raw || previous !== raw)) collectDraftGeneration(storage, index)
     } } : undefined).then(result => {
       preparing.confirmed?.()
-      // A successful locked read republishes the committed head, but cannot confirm a failed write.
-      if (!readOnly || this.writeUnavailable === 'publication') {
-        this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
-      }
       return result
     })
   }
@@ -861,7 +854,7 @@ export class DeviceWorkfaceStore {
   }
   // Recheck unchanged projections under the lock. Only an explicit save retries an earlier write failure.
   private unchangedProjection(value: DeviceWorkface): DeviceWorkface | null {
-    return this.writeUnavailable ? value : null
+    return this.writeUnavailable === 'commit' ? value : null
   }
   private update<T = void>(change: (value: DeviceWorkface) => DeviceWorkface | null, expectedRecordId?: string | null,
     acknowledge?: (committed: DeviceWorkface) => T, signal?: AbortSignal, publishOptimistic = true, conversation?: () => readonly ConversationEdit[] | undefined): Promise<T> {
@@ -889,6 +882,7 @@ export class DeviceWorkfaceStore {
       if (signal.aborted) cancelWait()
       else signal.addEventListener('abort', cancelWait, { once: true })
     })
+    let readOnly = false
     const execution = previous.then(() => this.exclusive(() => {
       if (this.issue && !this.writeUnavailable) throw new Error(this.issue)
       const raw = this.lockedRaw ?? this.storage().getItem(DEVICE_WORKFACE_KEY)
@@ -900,9 +894,9 @@ export class DeviceWorkfaceStore {
       const next = changed ?? latest
       const pages = conversation?.()
       const modified = conversation ? latest.conversation !== next.conversation : changed !== null
-      const retry = conversation && this.writeUnavailable && pages?.length !== 0
+      const retry = conversation && this.writeUnavailable === 'commit' && pages?.length !== 0
       // A synchronous copy still needs its first IndexedDB commit, even without edits.
-      const readOnly = !modified && !retry && !(this.preparing && this.lockedRaw === undefined)
+      readOnly = !modified && !retry && !(this.preparing && this.lockedRaw === undefined)
       if (pages && modified) this.writeText(latest, next, pages)
       else if (readOnly) this.lastRaw = raw
       else this.write(next)
@@ -910,8 +904,12 @@ export class DeviceWorkfaceStore {
       releasePending()
       this.value = this.projectPending(next)
       this.temporary = this.pending.length > 0
-      return { value: acknowledged, readOnly }
-    }, signal))
+      return acknowledged
+    }, signal)).then(result => {
+      // A locked read republishes the committed head, but cannot confirm a failed write.
+      if (!readOnly || this.writeUnavailable === 'publication') this.confirmStorage()
+      return result
+    })
     const work = (cancelled ? Promise.race([execution, cancelled]) : execution).catch(error => {
       releasePending()
       if (error instanceof DOMException && error.name === 'AbortError') {
@@ -928,7 +926,7 @@ export class DeviceWorkfaceStore {
         this.temporary = this.pending.length > 0
       }
       if (!domainFailure && (!this.issue || this.writeUnavailable)) {
-        this.writeUnavailable = error instanceof DeviceProjectionError && this.writeUnavailable !== 'commit' ? 'publication' : 'commit'
+        this.writeUnavailable = error instanceof DeviceProjectionError && !(readOnly && this.writeUnavailable === 'commit') ? 'publication' : 'commit'
         this.issue = error instanceof DeviceProjectionError ? error.message : '操作尚未持久保存在这台手机上，先前记录仍保留。可以继续使用，但刷新保障不足，请导出备份，存储恢复后重试保存。'
       }
       throw error
@@ -1402,8 +1400,9 @@ export class DeviceWorkfaceStore {
       const drafts = [...this.recordReplacementListeners.values()].flatMap(read => read?.() ?? [])
       const adopted = this.applyConversationEdits(replacement, drafts.map(draft => ({ bucket: 'drafts', ...draft })), replacement.recordId)
       this.write(adopted)
-      return { value: adopted }
+      return adopted
     }, undefined, true)).then(adopted => {
+      this.confirmStorage()
       this.value = adopted; this.temporary = false
       this.refresh()
       this.recordReplacementVersion++
