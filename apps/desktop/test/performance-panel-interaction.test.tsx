@@ -33,7 +33,7 @@ const delta = (before: typeof cost) => Object.fromEntries(Object.entries(cost).m
 
 let initial: ReturnType<typeof useAppStore.getState>, container: HTMLDivElement, root: Root
 let publish: (snapshot: ToolkitSnapshot) => void, release: ReturnType<typeof vi.fn>
-let observation: ToolkitSnapshot
+let observation: typeof performanceSnapshot
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   Object.assign(cost, { app: 0, panel: 0, overview: 0, projections: 0, visits: 0 })
@@ -270,6 +270,29 @@ it('resumes current ranking only after the last expanded Run leaves the observed
   await renderOverview()
   expect(second.isConnected).toBe(false)
   expect(firstRun().dataset.runId).toBe('preparation-run-4')
+})
+
+it('keeps a newly expanded fifth Run in place when a hotter sixth Run arrives', async () => {
+  const remaining = observation.observation!.process.data!.splice(4)
+  await renderOverview()
+  await click('.performance-overview-runs')
+  await click('[data-run-id="preparation-run-1"] > summary')
+  const first = firstRun()
+  const addRun = async (index: number, cpuPercent: number) => {
+    observation = structuredClone(observation)
+    observation.observation!.process.data!.push({ ...remaining[index]!, cpuPercent })
+    await renderOverview()
+  }
+  await addRun(0, 65)
+  const fifth = node<HTMLDetailsElement>('[data-run-id="preparation-run-5"]')
+  await click('[data-run-id="preparation-run-5"] > summary')
+  await addRun(1, 90)
+  expect(firstRun()).toBe(first)
+  expect(node('.performance-run-list > :nth-child(5)')).toBe(fifth)
+  expect(fifth.open).toBe(true)
+  await click('[data-run-id="preparation-run-1"] > summary')
+  await click('[data-run-id="preparation-run-5"] > summary')
+  expect(firstRun().dataset.runId).toBe('preparation-run-6')
 })
 
 it('selected Run 来源时间独立于 gap marker；cached available 不追加旧点，fresh 才开始新段', async () => {
