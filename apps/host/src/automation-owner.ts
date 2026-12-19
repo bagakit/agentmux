@@ -20,7 +20,7 @@ export function createAutomationAgentOwner(client: () => AgentMuxClient) {
     return { agentId: binding.agentId, target: {
       agentSessionId: selected.agentSessionId, hostId: selected.hostId, providerId: scope.providerId, workspacePath: scope.workspacePath
     }, ...(scope.inputEpoch === undefined ? {} : { inputEpoch: scope.inputEpoch }),
-    ...(selected.kind === 'retired-agent' ? { retired: true as const } : {}) }
+    ...(selected.kind === 'agent' ? { retired: false as const, run: selected.run } : { retired: true as const }) }
   }
   return {
     readIdentity(sessionId: string) { return client().readAgentIdentityForSession(sessionId) },

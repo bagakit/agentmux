@@ -1,6 +1,6 @@
 import type { BatchMutation } from './automation-batches.js'
 import type { TimingSource } from './automation-catalog.js'
-import { agentContentionTarget, assertScheduleInputEpoch, conversationContentionTarget, ManualInputYield } from './automation-conversation.js'
+import { agentContentionTarget, assertScheduleInputEpoch, conversationContentionTarget, createInputPreparations, ManualInputYield } from './automation-conversation.js'
 import type { AutomationTarget } from '@agentmux/cadence'
 import { isAutomationTime } from '@agentmux/automation'
 import { AutomationRuntime } from '@agentmux/automation/runtime'
@@ -145,6 +145,11 @@ const SCHEDULE_CATALOG_REFRESH_MS = 60_000
 type ScheduleThreads = Pick<ReturnType<typeof createMoteScheduleThreads>,
   'resource' | 'readInputEpoch' | 'dispatch' | 'reportingInput' | 'readHistory' |
   'inspectOccurrence' | 'reconcileOccurrence' | 'isDispatching' | 'yieldToInput'>
+type ActiveDelivery = {
+  controller: AbortController
+  inputStarted: boolean
+  preparation?: ReturnType<ReturnType<typeof createInputPreparations>['begin']>
+}
 type AutomationIdentity = import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity
 type AutomationTransfer = import('@agentmux/core/agent-takeover').TakeoverAutomationReceipt
 type PreparedAutomationTransfer = { receipt: AutomationTransfer; candidates: ContinuousProgressLoop[] }
@@ -311,7 +316,8 @@ export class ContinuousProgressLoopManager {
   private readonly listeners = new Set<(loop: ContinuousProgressLoop) => void>()
   private readonly initialDeliveries = new Map<string, AbortController>()
   private readonly activations = new Map<string, Set<AbortController>>()
-  private readonly activeDeliveries = new Map<string, { controller: AbortController; inputStarted: boolean }>()
+  private readonly activeDeliveries = new Map<string, ActiveDelivery>()
+  private readonly progressPreparations = createInputPreparations()
   private readonly adoptingDefinitions = new Set<string>()
   /** This Host will not dispatch either generation while its exact write is unknown. */
   private readonly unconfirmedArrangementWrites = new Map<string, PendingArrangementWrite>()
@@ -869,11 +875,14 @@ export class ContinuousProgressLoopManager {
   /** Manual input can yield a competing check before its original input owner takes it. */
   cancelTarget(target: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>, run?: { runId: string }): string[] {
     const heartbeats: string[] = []
-    if (target.hostId === 'local' && run) this.moteThreads?.yieldToInput(target.agentSessionId, run)
+    if (target.hostId === 'local' && run) {
+      this.moteThreads?.yieldToInput(target.agentSessionId, run)
+      this.progressPreparations.yieldToInput(target.agentSessionId, run)
+    }
     for (const loop of this.list(target)) {
       if (loop.status !== 'active' || loop.threadSpace || loop.moteWork?.kind === 'internal') continue
       const delivery = this.activeDeliveries.get(loop.loopId)
-      if (!delivery || delivery.inputStarted) continue
+      if (!delivery || delivery.inputStarted || run && delivery.preparation) continue
       delivery.controller.abort()
       if (loop.managedSource) heartbeats.push(loop.loopId)
     }
@@ -2114,7 +2123,7 @@ export class ContinuousProgressLoopManager {
       const initial = waitingGoalInitial(selected)
       const reconciling = hasHeldLoopInput(selected) || selected.status === 'paused' && !initial
       const target = reconciling ? undefined : this.contentionTarget(selected)
-      const delivery = { controller, inputStarted: selected.pendingCompletion !== undefined }
+      const delivery: ActiveDelivery = { controller, inputStarted: selected.pendingCompletion !== undefined }
       this.activeDeliveries.set(selected.loopId, delivery)
       const run = async () => {
         if (reconciling) {
@@ -2127,6 +2136,7 @@ export class ContinuousProgressLoopManager {
       }
       // Publish the active check before any provider or persistence callback runs.
       const checking = this.automation.dispatch(target, run, controller.signal).finally(() => {
+        delivery.preparation?.release()
         if (this.checks.get(selected.loopId) === checking) this.checks.delete(selected.loopId)
         if (this.activeDeliveries.get(selected.loopId) === delivery) this.activeDeliveries.delete(selected.loopId)
       })
@@ -2170,12 +2180,15 @@ export class ContinuousProgressLoopManager {
       if (current && waitingGoalInitial(current) && !signal.aborted) this.deferCheck(loop.loopId, Math.max(checkAt, this.now()))
     }
   }
-  private async resolveProgressExecution(loop: ContinuousProgressLoop, checkAt: number, signal: AbortSignal): Promise<ContinuousProgressLoop | null> {
+  private async resolveProgressExecution(loop: ContinuousProgressLoop, checkAt: number, delivery: ActiveDelivery): Promise<ContinuousProgressLoop | null> {
     const { loopId } = loop
+    const { signal } = delivery.controller
+    delivery.preparation = this.progressPreparations.begin(delivery.controller)
     const preparingCurrent = () => this.running && !signal.aborted && isDeepStrictEqual(this.scheduler.get(loopId), loop)
     let current: Awaited<ReturnType<ContinuousProgressLoopManager['currentAutomationExecution']>>
     try {
       current = await this.currentAutomationExecution(loop, loop.targetAgentId)
+      delivery.preparation.bind(current.target.agentSessionId, current.run)
     } catch (error) {
       if (preparingCurrent()) {
         this.deferCheck(loopId, checkAt)
@@ -2217,13 +2230,13 @@ export class ContinuousProgressLoopManager {
     return binding
   }
 
-  private async runLoop(loopId: string, checkAt: number, now: number | undefined, deliveryState: { controller: AbortController; inputStarted: boolean }): Promise<void> {
+  private async runLoop(loopId: string, checkAt: number, now: number | undefined, deliveryState: ActiveDelivery): Promise<void> {
     const { controller } = deliveryState
     const original = this.scheduler.get(loopId)
     const loop = original && original.status === 'active' && original.nextCheckAt <= checkAt && !isAgentSchedule(original) &&
         !original.pendingCompletion && !this.unconfirmedArrangementWrites.has(loopId) &&
         (original.targetAgentId || this.automationAgents && original.hostId === 'local' && original.taskSource?.kind !== 'goal')
-      ? await this.resolveProgressExecution(original, checkAt, controller.signal) : original
+      ? await this.resolveProgressExecution(original, checkAt, deliveryState) : original
     if (!loop || loop.status !== 'active' || loop.nextCheckAt > checkAt) return
     if (this.adoptingDefinitions.has(loopId) || this.unconfirmedArrangementWrites.has(loopId) || loop.guidanceAdoptions?.some(value => value.publishedAt !== undefined && value.state !== 'adopted')) return
     const preparingCurrent = () => this.running && !controller.signal.aborted && isDeepStrictEqual(this.scheduler.get(loopId), loop)
@@ -2330,7 +2343,10 @@ export class ContinuousProgressLoopManager {
     let checks: GoalChecks = {}
     let newCheckInClaim = false
     let preparationSaveFailure: { error: unknown } | undefined
-    const markDispatched = () => { deliveryState.inputStarted = true }
+    const markDispatched = () => {
+      deliveryState.inputStarted = true
+      deliveryState.preparation?.release()
+    }
     // Until a pending send is saved and handed to the input owner, a failure proves nothing was
     // sent: the tick is skipped and the next one retries. Afterwards the result stays unknown.
     let dispatched = Boolean(pending)

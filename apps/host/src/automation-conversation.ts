@@ -13,32 +13,44 @@ export class ManualInputYield extends Error {
   constructor() { super('Manual input took priority on this Run. The original occurrence remains due.') }
 }
 
-export function createThreadPreparations() {
+export function createInputPreparations() {
   const preparing = new Map<string, Set<AbortController>>()
+  const recent = new Map<string, number>()
+  let resolving = 0
+  let sequence = 0
   const address = (session: string, run: { runId: string }) => JSON.stringify([session, run.runId])
   return {
     yieldToInput(session: string, run: { runId: string }) {
-      for (const controller of preparing.get(address(session, run)) ?? []) controller.abort(new ManualInputYield())
+      const target = address(session, run)
+      if (resolving) recent.set(target, ++sequence)
+      for (const controller of preparing.get(target) ?? []) controller.abort(new ManualInputYield())
     },
-    begin() {
-      const controller = new AbortController()
+    begin(controller = new AbortController()) {
+      const started = sequence
+      resolving++
       let current: string | undefined
+      let released = false
+      function resolved() {
+        if (--resolving === 0) recent.clear()
+      }
       function release() {
-        if (!current) return
+        if (released) return
+        released = true
+        if (!current) return resolved()
         const group = preparing.get(current)!
         group.delete(controller)
         if (!group.size) preparing.delete(current)
-        current = undefined
       }
       return {
         bind(session: string, run: { runId: string }) {
-          const next = address(session, run)
-          if (next === current) return
-          release()
-          current = next
-          const group = preparing.get(next) ?? new Set<AbortController>()
+          if (released || current) return
+          current = address(session, run)
+          const interrupted = (recent.get(current) ?? 0) > started
+          resolved()
+          const group = preparing.get(current) ?? new Set<AbortController>()
           group.add(controller)
-          preparing.set(next, group)
+          preparing.set(current, group)
+          if (interrupted) controller.abort(new ManualInputYield())
         },
         signal: controller.signal,
         release
