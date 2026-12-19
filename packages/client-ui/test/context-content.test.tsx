@@ -86,6 +86,38 @@ it('follows the displayed row and column order for Markdown and HTML tables with
   expect(content?.text).toBe(reader(parts).text)
 })
 
+it('finds and highlights details summaries in order without exposing closed bodies or their links', () => {
+  const parts: ContextMessagePart[] = [{ kind: 'text', format: 'markdown', text: [
+    '开头',
+    '<details><summary>第<b>一</b><a href="https://example.org/one">节</a></summary>',
+    '[隐藏](https://example.org/hidden)',
+    '</details>',
+    '<details open><summary>第<a href="https://example.org/two">二节</a></summary>',
+    '[正文](https://example.org/body)',
+    '</details>',
+    '结尾'
+  ].join('\n\n') }]
+  const content = readContextContent(card, parts)
+  expect(content).toEqual({
+    text: '开头\n第一节\n第二节\n正文\n结尾',
+    links: ['https://example.org/one', 'https://example.org/two', 'https://example.org/body'], media: []
+  })
+  const reading = reader(parts)
+  expect(reading.text).toBe(content?.text)
+  expect(reading.links.map(link => link.href)).toEqual(content?.links)
+  const view = new Window()
+  try {
+    const root = view.document.createElement('div')
+    const open = vi.fn(async () => {})
+    for (const term of ['第一节', '第二节', '正文', '结尾']) {
+      root.innerHTML = renderToStaticMarkup(<ConversationParts reading={reading} term={term} openLink={open} renderResource={() => null} />)
+      expect(Array.from(root.querySelectorAll('details'), panel => panel.open)).toEqual([false, true])
+      expect(Array.from(root.querySelectorAll(term.endsWith('节') ? 'summary mark' : 'p mark'), mark => mark.textContent).join('')).toBe(term)
+    }
+    expect(open).not.toHaveBeenCalled()
+  } finally { view.close() }
+})
+
 it('keeps every selected attachment position and checks the current resource list on each read', () => {
   const parts: ContextMessagePart[] = [
     { kind: 'image', resourceId: 'photo' }, { kind: 'text', text: '请看' },

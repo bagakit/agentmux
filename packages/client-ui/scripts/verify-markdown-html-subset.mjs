@@ -79,7 +79,7 @@ const mutations = [
   { mode: 'table-row-rescanned', witness: 'keeps table width work linear',
     path: renderer, from: "const Cell = cell.header ? 'th' : 'td'", to: "entry.cells.map(entry => entry.width?.endsWith('%') ? Number.parseFloat(entry.width) : NaN).reduce((sum, value) => sum + value, 0); const Cell = cell.header ? 'th' : 'td'" },
   { mode: 'closed-details-searchable', witness: 'offers deferred find only',
-    path: reading, from: 'if (node.kind === \'details\') return node.open ? project(node.children) : []', to: "if (node.kind === 'details') return project(node.children)" },
+    path: reading, from: 'node.open ? project(node.children) : []', to: 'project(node.children)' },
   { mode: 'readme-anchor-inert', witness: 'navigates from README.zh-CN.md',
     path: renderer, from: "navigateWithinMarkdown(event.currentTarget, 'data-md-anchor', target.anchor)", to: 'undefined' },
   { mode: 'readme-file-inert', witness: 'navigates from README.md',

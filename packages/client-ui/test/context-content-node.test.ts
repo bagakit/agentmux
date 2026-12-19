@@ -1,5 +1,5 @@
 import type { ContextMessagePart, ContextSignal } from '@agentmux/core'
-import { readContextContent } from '@agentmux/client-ui/agent-markdown'
+import { isStructuredContextMessage, readContextContent } from '@agentmux/client-ui/agent-markdown'
 import { afterEach, expect, it, vi } from 'vitest'
 import { markdownReadingGrammar } from '../src/lib/markdown-source.js'
 import * as tokens from '../src/lib/terminal-path-link.js'
@@ -11,6 +11,44 @@ vi.mock('react-dom', () => { throw new Error('A context read loaded React DOM') 
 const message: ContextSignal = { id: 'message', senderId: 'author', at: 1, kind: 'text', text: '' }
 
 afterEach(() => { vi.restoreAllMocks() })
+
+it('reads unstructured notices and file captions literally without turning resource IDs into media', () => {
+  const parse = vi.spyOn(markdownReadingGrammar, 'parse')
+  for (const [kind, text] of [
+    ['other', '[deploy] **发布** https://example.org/build。'],
+    ['other', '{name} joined https://example.org/build'],
+    ['file', '可读文件说明 https://example.org/build']
+  ] as const) {
+    for (const parts of [undefined, []]) {
+      expect(readContextContent({ ...message, kind, text, resources: ['unused'] }, parts)).toEqual({
+        text, links: ['https://example.org/build'], media: []
+      })
+    }
+  }
+  expect(parse).not.toHaveBeenCalled()
+})
+
+it('keeps structured originals out of plain message text and links, even when the projection is empty', () => {
+  const payload = '{"callback":"https://example.org/private"}'
+  for (const text of [` \n${payload}`, `[ ${payload}]`, `["hidden"]`, `[0,${payload}]`, '{"callback":']) {
+    const original = { ...message, kind: 'other' as const, text }
+    expect(readContextContent(original, undefined)).toBeUndefined()
+    expect(readContextContent(original, [])).toBeUndefined()
+    expect(readContextContent(original, [{ kind: 'text', text: '已选择' }])).toEqual({ text: '已选择', links: [], media: [] })
+  }
+  expect(readContextContent({ ...message, text: payload }, undefined)?.text).toBe(payload)
+  expect(readContextContent({ ...message, kind: 'image' }, undefined)).toBeUndefined()
+})
+
+it('respects a projected directory caption without treating it as a selected original body', () => {
+  const original = { ...message, kind: 'post' as const, text: '["内容"]' }
+  expect(isStructuredContextMessage(original)).toBe(true)
+  expect(isStructuredContextMessage({ ...original, projected: true })).toBe(false)
+  expect(isStructuredContextMessage({ ...original, deleted: true })).toBe(false)
+  expect(isStructuredContextMessage({ ...original, retained: 'metadata' })).toBe(false)
+  const caption = { ...original, projected: true as const }
+  expect(readContextContent(caption, undefined)).toBeUndefined()
+})
 
 it('preserves empty and literal text without Markdown work or a fallback to hidden structured data', () => {
   const parse = vi.spyOn(markdownReadingGrammar, 'parse')
