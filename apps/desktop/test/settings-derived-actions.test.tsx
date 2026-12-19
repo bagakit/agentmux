@@ -4,7 +4,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
-import { AGENT_TASK_PRESETS } from '@agentmux/core/agent-derived-actions'
+import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
+import { AGENT_MATERIAL_PRESETS, AGENT_TASK_PRESETS } from '@agentmux/core/agent-derived-actions'
 import { agentTaskPresetPrompt } from '../src/renderer/src/lib/agent-task-presets'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { useAppStore } from '../src/renderer/src/store'
@@ -59,11 +60,97 @@ it('Focus presets expose original task instructions and save only the chosen mul
   expect(pane().querySelector('.derived-actions__preset-text')?.textContent).toBe(agentTaskPresetPrompt('learn', 'new-agent'))
 })
 
+const selectionStates = () => [...pane().querySelectorAll<HTMLElement>('[aria-label="Example selections"] [data-eligible]')]
+  .map(item => [item.textContent?.replace(/^–/, ''), item.dataset.eligible])
+const input = (label: string) => pane().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+const citations = () => pane().querySelector<HTMLInputElement>('.derive-inputs__citations input')!
+
+it('copies an excerpt preset with its original instruction, distinguishes same-author versions and validates before saving', async () => {
+  const open = vi.spyOn(api.spatial, 'openAgent').mockRejectedValue(new Error('Unexpected creation'))
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  for (const preset of AGENT_MATERIAL_PRESETS) {
+    await act(async () => row(`material:${preset.id}`).click())
+    expect(pane().querySelector('.derived-actions__preset-text')?.textContent).toBe(getAmuxProtocolTemplate('focus-task', preset.id))
+    expect(pane().querySelector('[data-derived-editor] input')).toBeNull()
+  }
+  await act(async () => row('material:compare-versions').click())
+  const examples = [['1 item · 1 Agent', 'false'], ['2 items · 1 Agent', 'true'], ['2 items · 2 Agents', 'false']]
+  expect(selectionStates()).toEqual(examples)
+  await act(async () => button('Customize a copy').click())
+  expect(selectionStates()).toEqual(examples)
+  expect(citations().checked).toBe(true)
+  expect(pane().querySelector('button[aria-label="Default Executor"]')).toBeNull()
+  expect(pane().querySelector('fieldset.derived-actions__agent')?.textContent).toContain('existing Agent')
+  expect(pane().querySelector('[aria-label="Single Agent menu preview"]')).toBeNull()
+  await fill(input('Maximum items'), '1')
+  expect(button('Save actions').disabled).toBe(true)
+  expect(pane().querySelector('.settings-inline-error')?.textContent).toBeTruthy()
+  expect((await f.disk()).agentDerivedActions).toBeUndefined()
+  await fill(input('Maximum items'), '3')
+  await dom.click('[data-derived-editor] input[value="multiple"]')
+  expect(selectionStates().map(([, available]) => available)).toEqual(['false', 'false', 'true'])
+  await dom.click('[data-derived-editor] input[value="fork"]')
+  expect(pane().querySelector('.derive-inputs')).toBeNull()
+  await dom.click('[data-derived-editor] input[value="new-agent"]')
+  expect(input('Maximum items').value).toBe('3')
+  expect(citations().checked).toBe(true)
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([{
+    id: expect.any(String), label: 'Compare versions · Copy', base: 'new-agent', sourceCount: 'multiple',
+    instruction: getAmuxProtocolTemplate('focus-task', 'compare-versions'),
+    inputConditions: { scope: 'excerpts', minItems: 2, maxItems: 3, citations: true }
+  }])
+  await act(async () => row('material:compare-versions').click())
+  expect(selectionStates()).toEqual(examples)
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('edits mixed inputs, removes inactive citations and clears the range without overwriting the legacy shape', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  await act(async () => button('Review this work').click())
+  await dom.click('[data-derived-editor] input[value="excerpts"]')
+  await act(async () => citations().click())
+  await fill(input('Minimum items'), '3')
+  await dom.click('[data-derived-editor] input[value="mixed"]')
+  expect(citations()).toBeNull()
+  await save()
+  const { inputConditions, ...original } = (await f.disk()).agentDerivedActions!.actions![0]!
+  expect(inputConditions).toEqual({ scope: 'mixed', minItems: 3 })
+  await openMatrix()
+  const row = matrixRow('custom:review-this-work')
+  expect(row.cells[0]!.textContent).toContain('3+ items')
+  expect(row.cells[1]!.textContent).toMatch(/With excerpts.*Existing Agent.*Send task/)
+  expect(row.cells[1]!.textContent).not.toContain('New Agent')
+  expect(row.cells[2]!.textContent).toContain('Not supported')
+  await backToActions()
+  await fill(input('Minimum items'), '')
+  await dom.click('[data-derived-editor] input[value="references"]')
+  expect(pane().querySelector('[aria-label="Single Agent menu preview"]')).toBeTruthy()
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([original])
+})
+
+it('previews the actual menu for a minimum of three references and refuses impossible single-Agent limits', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  await act(async () => button('Review this work').click())
+  await fill(input('Minimum items'), '3')
+  expect(button('Save actions').disabled).toBe(true)
+  expect(pane().querySelector('.settings-inline-error')?.textContent).toContain('only one conversation reference')
+  await dom.click('[data-derived-editor] input[value="both"]')
+  expect(button('Save actions').disabled).toBe(false)
+  expect(selectionStates()).toEqual([['1 item · 1 Agent', 'false'], ['3 items · 3 Agents', 'true']])
+  expect(pane().querySelector('[aria-label="Single Agent menu preview"]')).toBeNull()
+  expect(pane().querySelector('[aria-label="Multiple Agent menu preview"] [data-derive-previewing]')?.textContent).toContain('Review this work')
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions?.[0]).toMatchObject({ sourceCount: 'both', inputConditions: { scope: 'references', minItems: 3 } })
+})
+
 it('lists the official actions read only and saves a hidden one without touching other settings', async () => {
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
-  expect([...pane().querySelectorAll<HTMLElement>('[data-derived-action-id]')].map(item => item.dataset.derivedActionId)).toEqual(['take-over', 'fork', 'pass-on-experience', 'preset:organize', 'preset:analyze', 'preset:learn'])
+  expect([...pane().querySelectorAll<HTMLElement>('[data-derived-action-id]')].map(item => item.dataset.derivedActionId)).toEqual(['take-over', 'fork', 'pass-on-experience', 'preset:organize', 'preset:analyze', 'preset:learn',
+    'material:reply-summary', 'material:compare-versions', 'material:cross-review'])
   const count = () => pane().querySelector('.settings-resource-count')?.textContent
-  expect(count()).toBe('6 actions')
+  expect(count()).toBe('9 actions')
   await act(async () => row('pass-on-experience').click())
   expect(pane().querySelector('[data-derived-editor="pass-on-experience"] textarea')).toBeNull()
   const before = await f.disk()
@@ -71,7 +158,7 @@ it('lists the official actions read only and saves a hidden one without touching
   await save()
   const after = await f.disk()
   expect(after.agentDerivedActions).toEqual({ hidden: ['pass-on-experience'] })
-  expect(count()).toBe('6 actions')
+  expect(count()).toBe('9 actions')
   expect({ ...after, agentDerivedActions: undefined }).toEqual({ ...before, agentDerivedActions: undefined })
   // Showing it again returns to the default, which is not written to disk at all.
   await act(async () => pane().querySelector<HTMLInputElement>('[data-derived-editor="pass-on-experience"] input[type="checkbox"]')!.click())
@@ -252,8 +339,14 @@ it('compares the complete catalog and separates hidden, changed and default hand
   await act(async () => pane().querySelector<HTMLInputElement>('[data-derived-editor="fork"] input[type="checkbox"]')!.click())
   await openMatrix()
   expect([...pane().querySelectorAll<HTMLElement>('[data-derive-definition]')].map(tr => tr.dataset.deriveDefinition)).toEqual([
-    'built-in:take-over', 'built-in:fork', 'built-in:pass-on-experience', 'preset:organize', 'preset:analyze', 'preset:learn'
+    'built-in:take-over', 'built-in:fork', 'built-in:pass-on-experience', 'preset:organize', 'preset:analyze', 'preset:learn',
+    'material:reply-summary', 'material:compare-versions', 'material:cross-review'
   ])
+  expect(matrixRow('material:compare-versions').cells[1]!.textContent).toMatch(/Existing Agent.*Send task/)
+  expect(matrixRow('material:compare-versions').cells[2]!.textContent).toContain('Not supported')
+  expect(matrixRow('material:cross-review').cells[1]!.textContent).toContain('Not supported')
+  expect(matrixRow('material:cross-review').cells[2]!.textContent).toMatch(/Existing Agent.*Send task/)
+  expect(matrixRow('material:reply-summary').textContent).not.toMatch(/Mote|New Agent|Launcher/)
   const takeover = matrixRow('built-in:take-over')
   expect(takeover.cells[0]!.textContent).toContain('Transfer Automation (default)')
   expect(takeover.cells[0]!.textContent).toContain('Close original session after handoff')

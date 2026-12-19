@@ -48,6 +48,26 @@ describe('derived actions through the sole Main owner', () => {
     expect((await list(f.owner)).at(-1)?.value).toEqual(review)
   })
 
+  it('edits input conditions as one field, protects concurrent changes and restores legacy defaults with null', async () => {
+    const f = await configOwnerFixture()
+    const inputConditions = { scope: 'excerpts', minItems: 2, maxItems: 4, citations: true }
+    await execute(request({ operation: 'settings.resource.add', resource: 'derived-actions', id: 'review', value: { ...review, inputConditions } }), f.owner)
+    const update = (next: Record<string, string | number | boolean> | null, expected: typeof inputConditions | null) => execute(request({
+      operation: 'settings.resource.update', resource: 'derived-actions', id: 'review', changes: { inputConditions: next }, expected: { inputConditions: expected }
+    }), f.owner)
+    expect((await list(f.owner)).at(-1)?.value).toEqual({ ...review, inputConditions })
+    const bytes = await f.bytes()
+    await expect(update({ ...inputConditions, maxItems: 1 }, inputConditions)).rejects.toMatchObject({ code: 'INVALID_SETTING_VALUE' })
+    await expect(update({ ...inputConditions, scope: 'mixed' }, inputConditions)).rejects.toMatchObject({ code: 'INVALID_SETTING_VALUE' })
+    await expect(update(null, null)).rejects.toBeInstanceOf(ConfigConflict)
+    expect(await f.bytes()).toBe(bytes)
+    const next = { ...inputConditions, minItems: 3 }
+    await expect(update(next, inputConditions)).resolves.toMatchObject({ changed: true, item: { value: { inputConditions: next } } })
+    await expect(update(null, inputConditions)).rejects.toBeInstanceOf(ConfigConflict)
+    await expect(update(null, next)).resolves.toMatchObject({ changed: true })
+    expect((await new ConfigStore(f.store.filePath).readSaved()).agentDerivedActions?.actions).toEqual([{ id: 'review', ...review }])
+  })
+
   it('discovers and changes only the handoff defaults supported by the original action', async () => {
     const f = await configOwnerFixture()
     const update = (id: string, choices: string[], expected?: string[]) => execute(request({
