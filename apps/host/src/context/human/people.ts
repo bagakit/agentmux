@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { observeRead, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
+import { observeRead, type ContextHistoryFormat, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
 import { validProfileAvatar } from './profile.js'
 import { historyPage } from './signals.js'
 import { sourceKey, type PersonalSources } from './sources.js'
@@ -26,6 +26,38 @@ function image(value: unknown): value is string {
   return typeof value === 'string' && !!value && value.length <= avatarLimit && validProfileAvatar(value)
 }
 
+function profileText(value: unknown) {
+  return typeof value === 'string' && value.length <= 256 && !/\p{Cc}/u.test(value) && value.trim() || null
+}
+
+function directoryDetails(db: DatabaseSync, account: string, ids: string[]) {
+  const details = new Map<string, { observed: number; alternateName: string | null; jobTitle: string | null }>()
+  if (!ids.length) return details
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='personal_people_details'").get()) return details
+    const rows = db.prepare(`SELECT sender,observed,alternate_name,job_title FROM personal_people_details
+      JOIN personal_people USING(account,sender,observed)
+      WHERE account=? AND sender IN (${ids.map(() => '?').join(',')})`).all(account, ...ids)
+    for (const row of rows) details.set(String(row.sender), {
+      observed: Number(row.observed), alternateName: profileText(row.alternate_name), jobTitle: profileText(row.job_title)
+    })
+  } catch {}
+  return details
+}
+
+function detailWriter(db: DatabaseSync) {
+  try {
+    db.exec(`CREATE TABLE IF NOT EXISTS personal_people_details (
+      account TEXT NOT NULL, sender TEXT NOT NULL, observed INTEGER NOT NULL, alternate_name TEXT, job_title TEXT,
+      PRIMARY KEY(account,sender), FOREIGN KEY(account,sender) REFERENCES personal_people(account,sender) ON DELETE CASCADE
+    ) WITHOUT ROWID`)
+    return db.prepare(`INSERT INTO personal_people_details(account,sender,observed,alternate_name,job_title)
+      SELECT account,sender,checked,?,? FROM personal_people WHERE account=? AND sender=? AND checked=?
+      ON CONFLICT(account,sender) DO UPDATE SET
+      observed=excluded.observed,alternate_name=excluded.alternate_name,job_title=excluded.job_title`)
+  } catch { return undefined }
+}
+
 // Personal display data only. No joining on names, aliases, or bot identities.
 // Deliberately separate from the archive version, grants and Hook cursors.
 export class PersonalPeople {
@@ -34,27 +66,35 @@ export class PersonalPeople {
   constructor(private readonly db: DatabaseSync, private readonly sources: PersonalSources,
     private readonly stopped: AbortSignal, private readonly quota?: number) {}
 
-  read(source: ContextSource, events: readonly Evidence[]): People {
+  read(source: ContextSource, events: readonly Evidence[], rich?: ContextHistoryFormat): People {
     const local = authors(events)
     if (!local.size) return []
     // Old archives and quota-limited Hosts can still show the evidence already
     // on the page. Never open a connector or write to the database on a read.
     const people = new Map<string, People[number]>()
-    for (const [senderId, row] of local)
-      people.set(senderId, { senderId, observedAt: row.at, ...(row.senderName && { name: row.senderName }) })
+    for (const [senderId, row] of local) {
+      const name = profileText(row.senderName)
+      people.set(senderId, { senderId, observedAt: row.at, ...(name && { name }) })
+    }
     try {
       if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='personal_people'").get()) return [...people.values()]
+      const account = accountKey(source)
+      const ids = [...local.keys()]
       const rows = this.db.prepare(`SELECT sender,name,observed,image FROM personal_people
-        WHERE account=? AND sender IN (${Array(local.size).fill('?').join(',')})`).all(accountKey(source), ...local.keys())
+        WHERE account=? AND sender IN (${ids.map(() => '?').join(',')})`).all(account, ...ids)
+      const details = rich === 'styled' ? directoryDetails(this.db, account, ids) : undefined
       let budget = 256 * 1024
       for (const row of rows) {
         const senderId = String(row.sender)
         const observedAt = Number(row.observed)
         if (!Number.isSafeInteger(observedAt) || observedAt < 0 || !local.has(senderId)) continue
-        const name = typeof row.name === 'string' && row.name.length <= 256 && !/[\p{Cc}]/u.test(row.name) && row.name.trim()
+        const name = profileText(row.name) ?? people.get(senderId)?.name
+        const detail = details?.get(senderId)
+        const current = detail?.observed === observedAt ? detail : undefined
         const avatarDataUrl = image(row.image) && row.image.length <= budget ? row.image : undefined
         if (avatarDataUrl) budget -= avatarDataUrl.length
-        people.set(senderId, { senderId, observedAt, ...(name && { name }), ...(avatarDataUrl && { avatarDataUrl }) })
+        people.set(senderId, { senderId, observedAt, ...(name && { name }), ...(avatarDataUrl && { avatarDataUrl }),
+          ...(current?.alternateName && { alternateName: current.alternateName }), ...(current?.jobTitle && { jobTitle: current.jobTitle }) })
       }
     } catch { /* An unavailable directory must not block local history. */ }
     return [...people.values()]
@@ -77,11 +117,13 @@ export class PersonalPeople {
         account TEXT NOT NULL, sender TEXT NOT NULL, name TEXT, observed INTEGER NOT NULL,
         image TEXT, checked INTEGER, PRIMARY KEY(account,sender)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS by_personal_image ON personal_people(checked) WHERE image IS NOT NULL`)
-      const values = [...authorsOnPage.values()]
-      db.prepare(`INSERT INTO personal_people(account,sender,name,observed) VALUES ${values.map(() => '(?,?,?,?)').join(',')}
+      const page = [...authorsOnPage.values()]
+      const confirmed = directoryDetails(db, account, page.filter(row => row.senderName).map(row => row.senderId))
+      const values = page.filter(row => !confirmed.has(row.senderId))
+      if (values.length) db.prepare(`INSERT INTO personal_people(account,sender,name,observed) VALUES ${values.map(() => '(?,?,?,?)').join(',')}
         ON CONFLICT(account,sender) DO UPDATE SET name=excluded.name,observed=excluded.observed
         WHERE excluded.name IS NOT NULL AND (name IS NULL OR observed<excluded.observed)`)
-        .run(...values.flatMap(row => [account, row.senderId, row.senderName ?? null, row.at]))
+        .run(...values.flatMap(row => [account, row.senderId, profileText(row.senderName), row.at]))
       // No backlog. A saturated Host still keeps local names and may try again
       // on a later explicit check. Profile requests never own the page receipt.
       if (!directory || this.batches >= 2) return
@@ -124,14 +166,28 @@ export class PersonalPeople {
       this.sources.writeCache(source, claim, db => {
         const write = db.prepare(`UPDATE personal_people SET name=coalesce(?,name),image=coalesce(?,image),observed=?
           WHERE account=? AND sender=? AND checked=?`)
+        const details = directoryDetails(db, account, ids)
+        const save = detailWriter(db)
         const allowed = new Set(ids)
         let addedImage = false
-        for (const { senderId, name, avatarDataUrl } of records) {
-          if (!allowed.delete(senderId)) continue
-          const label = typeof name === 'string' && name.length <= 256 && !/[\p{Cc}]/u.test(name) && name.trim() || null
+        for (const record of records) {
+          if (!record || !allowed.delete(record.senderId)) continue
+          const { senderId, avatarDataUrl } = record
+          const label = profileText(record.name)
+          const alternateName = profileText(record.alternateName)
+          const jobTitle = profileText(record.jobTitle)
           const avatar = image(avatarDataUrl) ? avatarDataUrl : null
-          if (avatar) addedImage = true
-          if (label || avatar) write.run(label,avatar,now,account,senderId,now)
+          if (!label && !avatar && !alternateName && !jobTitle) continue
+          const prior = details.get(senderId)
+          let savedDetails = false
+          if (save && (prior || label || alternateName || jobTitle)) {
+            try {
+              savedDetails = !!save.run(alternateName ?? prior?.alternateName ?? null, jobTitle ?? prior?.jobTitle ?? null,
+                account, senderId, now).changes
+            } catch {}
+          }
+          if (!label && !avatar && !savedDetails) continue
+          if (write.run(label, avatar, now, account, senderId, now).changes && avatar) addedImage = true
         }
         // Cap thumbnail bytes independently of text profiles and source ordering.
         if (addedImage) db.exec(`UPDATE personal_people SET image=NULL,checked=NULL WHERE (account,sender) IN
