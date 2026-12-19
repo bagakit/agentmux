@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Textarea, TextInput } from '@agentmux/client-ui/input'
 import type { ContextActionReceipt, ContextSource, ContextSubscription, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
@@ -16,7 +16,6 @@ import { useContextRead } from './useContextRead'
 
 type Approval = UserContextParamsMap['context.approve']
 type ReceiptRef = UserContextParamsMap['context.inspect']
-type Original = UserContextResultMap['context.read']
 type Grants = UserContextResultMap['context.ls']
 
 const statuses = {
@@ -83,32 +82,21 @@ export function ReceiptLookup({ receipts }: { receipts: ReceiptRef[] }) {
   </section>
 }
 
-function Originals({ subscriptionId, onChoose }: { subscriptionId: string; onChoose(item: Original): void }) {
+function Originals({ subscriptionId, onChoose }: { subscriptionId: string; onChoose(sequence: number): void }) {
   const [after, move] = useState(0)
-  const active = useRef(false)
-  useLayoutEffect(() => {
-    active.current = true
-    return () => { active.current = false }
-  }, [])
   const { page, error, reload } = useContextRead(true, 'context.events', { subscriptionId, after })
-  const action = useSettingsSave()
   if (error) return <p role="alert">{error} <Button onClick={reload}>Try again</Button></p>
   if (!page) return <p role="status">Loading messages…</p>
-  return <fieldset disabled={action.saving}>
+  return <fieldset>
     {!page.events.length ? <p>No messages in this reading range.</p> :
       <ol className="context-history">{page.events.map(event =>
         <li key={event.sequence}>
           <div className="context-line">
             <strong>#{event.sequence}</strong>
-            {!event.deleted && !event.retained && <Button data-original={event.sequence} onClick={() => void action.run(async () => {
-              const item = await api.userContext.call('context.read', { subscriptionId, sequence: event.sequence })
-              if (item.event.deleted || item.event.retained) throw new Error('The original message is no longer available.')
-              if (active.current) onChoose(item)
-            })}>Use original</Button>}
+            {!event.deleted && !event.retained && <Button data-original={event.sequence} onClick={() => onChoose(event.sequence)}>Use original</Button>}
           </div>
           <MessageBody event={event} truncated={event.truncated} />
         </li>)}</ol>}
-    {action.error && <p role="alert">{action.error}</p>}
     <div className="context-actions">
       {after > 0 && <Button onClick={() => move(0)}>First messages</Button>}
       {page.next && <Button onClick={() => move(page.next!)}>Next messages</Button>}
@@ -163,26 +151,30 @@ function Draft({ destination, home, remember, session, source }: DraftProps & {
   session: Session; source: ContextSubscription | undefined
 }) {
   const [browse, setBrowse] = useState(false)
-  const [original, setOriginal] = useState<Original>()
   const draft: ApprovalDraft = session.current ?? { text: '' }
   const { text, request, result, origin, saving } = draft
   const { subscriptionId } = destination
   const disclose = !!origin && !result
   const unavailable = session.source && (!source || source.receiving === false)
 
-  useLayoutEffect(() => {
-    if (unavailable || original?.sequence !== origin?.sequence) setOriginal(undefined)
-  }, [unavailable, origin, original])
+  // Keep only the reference in a draft. The selected version can disappear
+  // while its subscription stays valid. Never substitute the edited message.
+  const actionable = !result || result.status === 'disclosed'
+  const reference = !unavailable && origin && (browse || actionable)
+    ? { subscriptionId: origin.subscriptionId, sequence: origin.sequence } : undefined
+  const original = useContextRead(!!reference, 'context.read', reference)
+  const event = original.page?.event
+  const missing = !!reference && (!event || !!event.deleted || !!event.retained)
 
-  function choose(item: Original) {
-    const { subscriptionId, sequence, source } = item
-    setOriginal(item)
-    const reference = { subscriptionId, sequence, source }
+  function choose(sequence: number) {
+    if (!source) return
+    const { subscriptionId } = source
+    const reference = { subscriptionId, sequence, source: source.source }
     session.choose(subscriptionId, session.drafts.get(draftKey(reference)) ?? { origin: reference, text: '' })
   }
 
   async function submit(inspect: boolean) {
-    if (draft.saving || !inspect && unavailable) return
+    if (draft.saving || !inspect && (unavailable || missing)) return
     const input = request ?? {
       subscriptionId, operationId: crypto.randomUUID(), source: destination.source, text,
       ...(origin && { origin: { subscriptionId: origin.subscriptionId, sequence: origin.sequence } })
@@ -221,8 +213,11 @@ function Draft({ destination, home, remember, session, source }: DraftProps & {
         : 'Original access unconfirmed. Refresh access or choose another source.'}</p>}
       {origin ? <>
         <p>Original #{origin.sequence} · <code>{origin.subscriptionId}</code></p>
-        {!unavailable && original?.sequence === origin.sequence && <MessageBody event={original.event} />}
-        {!request && source && <Button onClick={() => { setOriginal(undefined); setBrowse(true); session.choose(session.source) }}>
+        {missing && (original.error || event ? <p role="alert">
+          {original.error || 'The original message is no longer available.'} <Button onClick={original.reload}>Check original</Button>
+        </p> : <p role="status">Checking original…</p>)}
+        {browse && !missing && event && <MessageBody event={event} />}
+        {!request && source && <Button onClick={() => { setBrowse(true); session.choose(session.source) }}>
           Choose another message
         </Button>}
       </> : source && !unavailable && (browse ? <Originals subscriptionId={source.subscriptionId} onChoose={choose} />
@@ -235,10 +230,10 @@ function Draft({ destination, home, remember, session, source }: DraftProps & {
           <Textarea aria-label="Exact message" value={text} rows={3} maxLength={4096} onChange={event => session.edit({ ...draft, text: event.target.value })} />
         </label>
       </>}
-      {(!result || result.status === 'disclosed') && <div className="context-line">
+      {actionable && <div className="context-line">
         <p>{disclose ? 'Allow this exact text to be shared with the destination. Approve sending separately.'
           : <>Allow <strong>{home.name}</strong> to send this exact message once as you. Approval alone does not send it.</>}</p>
-        <Button variant="primary" disabled={!!unavailable || !text.trim() || text.includes('\0')} onClick={() => void submit(false)}>
+        <Button variant="primary" disabled={!!unavailable || missing || !text.trim() || text.includes('\0')} onClick={() => void submit(false)}>
           {disclose ? 'Allow disclosure' : 'Approve this message'}
         </Button>
       </div>}
