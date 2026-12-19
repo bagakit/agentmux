@@ -1,0 +1,159 @@
+import { contextScopeId } from '@agentmux/core/mote-preferences'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { createInterface } from 'node:readline'
+import { expect, it, vi } from 'vitest'
+import { AgentMuxControlServer, connectAgentMuxRpc, type UserContextChange } from '@agentmux/core'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { fixture, person, ref, source, target } from './helpers/context-heartbeat.js'
+import { ContextStore } from '../src/context/store.js'
+import { scopeKey } from '../src/automation-hook-journal.js'
+
+const grant = { ...ref, scopeId: contextScopeId(target), source }
+const change = { kind: 'subscription', ...grant }
+const setting = { source, retention: 'full', enabled: true } as const
+
+it('watches commits from a second CLI, a user and a heartbeat without opening storage or sharing their contents', async () => {
+  const f = fixture(), root = dirname(f.path)
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'watch.sock'), userContext: f.host.owner,
+    automationHooks: f.host.automationHooks })
+  await server.start()
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  const env = objectCliEnvironment(root), args = ['--endpoint', 'unix:' + server.path, 'context']
+  const cli = spawn(process.execPath, [resolve(import.meta.dirname, '../../../packages/core/bin/amux'), ...args, 'watch'],
+    { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const exit = new Promise<number | null>((done, fail) => { cli.once('exit', done); cli.once('error', fail) })
+  let errors = '', opened = false
+  cli.stderr.on('data', text => { errors += text })
+  const frames: UserContextChange[] = [], hints: UserContextChange[] = []
+  createInterface({ input: cli.stdout }).on('line', line => {
+    const frame = JSON.parse(line)
+    if (frame.result?.method === 'context.watch' && frame.result.subscriptionId) opened = true
+    if (frame.params?.event?.type === 'change') frames.push(frame.params.event.data)
+  })
+  try {
+    await expect(rpc.subscribe('context.watch', { target } as never, { onInitial() {}, onEvent() {} }))
+      .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    const observer = await rpc.subscribe('context.watch', {}, {
+      onInitial: initial => expect(initial).toEqual({}),
+      onEvent: event => { if (event.type === 'change') hints.push(event.data) }
+    })
+    await vi.waitFor(() => expect(opened, errors).toBe(true), { timeout: 15000 })
+    expect(existsSync(f.path)).toBe(false)
+    const received = await runCompiledObjectCli([...args, 'source', '--input', '-'], env, JSON.stringify(setting))
+    expect(received.code, received.stdout + received.stderr).toBe(0)
+    await f.grant()
+    await f.grant()
+    await f.set(true)
+    await f.set(true)
+    f.batch('one')
+    await f.tick('heartbeat')
+    await rpc.call('context.review', { ...ref, sequence: 1 })
+    await rpc.call('context.review', { ...ref, sequence: 1 })
+    const pause = { target, ...ref, receiving: false, expectedRevision: 0 }
+    await rpc.call('context.delivery', pause)
+    await rpc.call('context.delivery', pause)
+    await expect(rpc.call('context.delivery', { ...pause, receiving: true })).rejects.toThrow()
+    await rpc.call('context.sharing', {})
+    await f.history()
+    await rpc.call('context.revoke', ref)
+    const expected = [{ kind: 'source', source }, change, { kind: 'hook', ...grant }, { kind: 'collection', source },
+      { kind: 'activity', ...grant }, change, change, change]
+    await vi.waitFor(() => { expect(hints).toEqual(expected); expect(frames).toEqual(expected) })
+    await observer.dispose()
+    await rpc.call('context.source', { ...setting, displayName: 'private name' })
+    await vi.waitFor(() => expect(frames).toEqual([...expected, { kind: 'source', source }]))
+    expect(hints).toEqual(expected)
+    cli.kill('SIGINT')
+    expect(await exit).toBe(0)
+    expect((await rpc.call('context.sources', { source })).sources[0]?.displayName).toBe('private name')
+    expect((await rpc.call('context.sharing', {})).items).toEqual([])
+  } finally {
+    if (cli.exitCode === null) cli.kill('SIGINT')
+    await exit
+    await rpc.dispose()
+    await server.stop()
+  }
+}, 60000)
+
+it('publishes a committed Hook batch once, ignores idle pages and does not feed history reads back into activity', () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(5)
+  const store = new ContextStore(':memory:')
+  try {
+    const sub = store.grant({ ...ref, source, target, userId: 'local' }, 'mote')
+    const rule = { event: 'mention', thread: 'shared', prompt: 'private task', debounceMs: 0, maxWaitMs: 1000, revision: 0 } as const
+    store.hooks.set({ ...ref, target, enabled: true, rule }, 'mote', () => true)
+    const rules = store.hooks.rules!, scope = scopeKey(target, 'mote')
+    const hints: UserContextChange[] = [], stop = new AbortController()
+    store.changes.watch(data => { hints.push(data) }, () => {}, stop.signal)
+    rules.page(sub, scope, null, 'idle', false, [])
+    expect(hints).toEqual([])
+    rules.postpone(sub.subscriptionId, 'idle', 'check account', 1)
+    rules.postpone(sub.subscriptionId, 'idle', 'check account', 2)
+    rules.page(sub, scope, 'idle', 'ready', false, [])
+    expect(hints.splice(0)).toEqual([{ kind: 'hook', ...grant }, { kind: 'hook', ...grant }])
+    const signal = { id: 'item', senderId: 'sender', kind: 'text', text: 'private', at: 5, automationEvent: 'mention' } as const
+    expect(() => rules.page(sub, scope, 'stale', 'failed', false, [signal])).toThrow()
+    expect(hints).toEqual([])
+    rules.page(sub, scope, 'ready', 'matched', false, [signal])
+    const activity = { kind: 'activity', ...grant }
+    expect(hints.splice(0)).toEqual([{ kind: 'collection', source }, activity])
+    const [batch] = rules.ready(Number.MAX_SAFE_INTEGER)
+    expect(rules.claim(batch!)).toBe(true)
+    rules.finish(batch!.id, 'accepted')
+    rules.finish(batch!.id, 'accepted')
+    expect(hints.splice(0)).toEqual([activity, activity])
+    // Resolving the address of a changed batch takes one indexed read per
+    // commit. More windows do not multiply the database work.
+    const queries = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    try {
+      rules.finish(batch!.id, 'accepted', undefined, 'waiting')
+      const one = queries.mock.calls.length
+      const releases = Array.from({ length: 32 }, () => store.changes.watch(() => {}, () => {}, new AbortController().signal))
+      queries.mockClear()
+      rules.finish(batch!.id, 'accepted')
+      expect(queries.mock.calls.length).toBe(one)
+      expect(hints.splice(0)).toEqual([activity, activity])
+      for (const release of releases) release()
+      stop.abort()
+      queries.mockClear()
+      rules.finish(batch!.id, 'completed')
+      expect(queries.mock.calls.length).toBeLessThan(one)
+    } finally { queries.mockRestore() }
+    expect(rules.execution(batch!.id)?.status).toBe('completed')
+    expect(hints).toEqual([])
+    rules.page(sub, scope, 'matched', 'another', false, [{ ...signal, id: 'another' }])
+    const [pending] = rules.ready(Number.MAX_SAFE_INTEGER)
+    store.changes.watch(data => { hints.push(data) }, () => {}, new AbortController().signal)
+    store.delivery({ ...ref, target, receiving: false, expectedRevision: 0 })
+    expect(rules.execution(pending!.id)?.status).toBe('cancelled')
+    expect(hints).toEqual([change, activity])
+  } finally { clock.mockRestore(); store.close() }
+})
+
+it('reports scheduled personal collection after commit and isolates a failed reader from healthy work', async () => {
+  vi.useFakeTimers({ now: 1 })
+  try {
+    const f = fixture()
+    const hints: UserContextChange[] = [], ended = vi.fn()
+    const stop = new AbortController()
+    f.host.owner.watch(() => { throw Error('closed') }, ended, stop.signal)
+    f.host.owner.watch(change => {
+      const db = new DatabaseSync(f.path, { readOnly: true })
+      try {
+        // A second connection cannot see the new entry before the write commits.
+        const table = change.kind === 'source' ? 'personal_sources' : 'personal_signals'
+        if (db.prepare('SELECT 1 FROM ' + table + ' LIMIT 1').get()) hints.push(change)
+      } finally { db.close() }
+    }, () => {}, stop.signal)
+    f.batch('new')
+    await f.host.owner.call('context.source', { ...setting, continuous: true }, person)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(hints).toEqual([{ kind: 'source', source }, { kind: 'collection', source }])
+    expect(ended).toHaveBeenCalledOnce()
+    expect(f.collect).toHaveBeenCalledOnce()
+    stop.abort()
+  } finally { vi.useRealTimers() }
+})

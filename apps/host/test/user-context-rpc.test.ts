@@ -111,6 +111,7 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   const enable = { ...ref, target, enabled: true }
   await expect(asMain.call('automation.hook',enable)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   const controls = {executable:true,delegated:false,rules:[],context:{receiving:true,read:'full',retention:'full',archive:false}}
+  await expect(asMain.subscribe('context.watch', {}, { onInitial() {}, onEvent() {} })).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   await expect(asMain.call('context.sharing',{})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   const off = {...ref,target,receiving:false,expectedRevision:0}
   await expect(asMain.call('context.delivery',off)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
