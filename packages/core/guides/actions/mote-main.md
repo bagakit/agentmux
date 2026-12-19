@@ -55,7 +55,10 @@ supplied receipts and use authorized `dialogue read`, `dialogue link` and
   The Host selects, resumes or binds the recipient before admitting that question.
   Inspect with `{target,operationId,thread:true}`. Only if inspection returns
   `retryRecovery:true` may the person explicitly continue the unchanged submission
-  with `retryRecovery:true` beside `target` and `thread`. Never retry automatically.
+  with `retryRecovery:true` beside `target` and `thread`. Core checks the original
+  author, role, execution owner, input epoch and claims again. A concurrent manual
+  resume can leave a refused launch and an accepted input for the same question.
+  Keep the original input key and follow its receipt. Never retry automatically.
 - **Exact Session input.** Freeze `{target,expectedRoleRevision,input}` using the
   original role and input operation. The Host verifies that role and records its
   exact Host, Session, Run and key. A UI observation alone cannot qualify the prompt.
