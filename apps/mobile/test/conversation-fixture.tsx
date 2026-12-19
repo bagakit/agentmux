@@ -103,8 +103,12 @@ export async function acceptedPrompt(input: Parameters<AgentMuxHostedClient['sub
 export const mounted: Array<{ root: Root; element: HTMLElement }> = []
 /** Wait only for an actually requested conversation, never unrelated lazy panels. */
 async function settleConversation(element: ParentNode) {
-  if (!element.querySelector('.mobile-conversation-panel [aria-busy="true"][aria-label="正在加载 对话"]')) return
-  await act(async () => { await import('../src/conversation/conversation-content') })
+  if (element.querySelector('.mobile-conversation-panel [aria-busy="true"][aria-label="正在加载 对话"]')) {
+    await act(async () => { await import('../src/conversation/conversation-content') })
+  }
+  if (element.querySelector('.mobile-editor-wait[aria-busy="true"]')) {
+    await act(async () => { await (await import('../src/connection/load-mobile-editor')).loadMobileEditor() })
+  }
 }
 export async function mount(content: ReactNode, { waitForConversation = true } = {}) {
   const element = document.createElement('div'); document.body.appendChild(element)

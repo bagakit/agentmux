@@ -22,11 +22,12 @@ const OFFER = 'agentmux.connection-offer.v2'
 const offer = (): ConnectionOffer => ({ v: 2, serverId: 'host-original', daemonPublicKeyB64: Buffer.alloc(32, 7).toString('base64'), relay: { endpoint: location.host, useTls: location.protocol === 'https:' } })
 let moduleGate: ReturnType<typeof deferred<void>>
 let clientGate: ReturnType<typeof deferred<void>>
+let editorGate: ReturnType<typeof deferred<void>>
 let moduleFailure: Error | null
 const moduleStarted = vi.fn()
 beforeEach(async () => {
   vi.resetModules(); localStorage.clear(); sessionStorage.clear(); history.replaceState(null, '', '/')
-  moduleGate = deferred<void>(); clientGate = deferred<void>(); moduleFailure = null; moduleStarted.mockClear(); ports.connect.mockReset()
+  editorGate = deferred<void>(); moduleGate = deferred<void>(); clientGate = deferred<void>(); moduleFailure = null; moduleStarted.mockClear(); ports.connect.mockReset()
   ports.beforeRender = null
   vi.doUnmock('../src/recovery/device-storage-lock')
   vi.doMock('../src/MobileApp', async original => { moduleStarted(); await moduleGate.promise; if (moduleFailure) throw moduleFailure; return original() })
@@ -34,7 +35,8 @@ beforeEach(async () => {
   await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
 })
 afterEach(async () => {
-  await act(async () => { clientGate.resolve(); moduleGate.resolve(); await vi.dynamicImportSettled(); for (const root of ports.roots.splice(0)) root.unmount() })
+  await act(async () => { clientGate.resolve(); moduleGate.resolve(); editorGate.resolve(); await vi.dynamicImportSettled(); for (const root of ports.roots.splice(0)) root.unmount() })
+  vi.doUnmock('../src/conversation/mobile-composer-editor')
   document.body.replaceChildren(); vi.doUnmock('../src/mobile-client'); vi.doUnmock('../src/MobileApp'); vi.doUnmock('../src/conversation/conversation-content'); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 async function entry(url: string, mode: 'main' | 'standalone' = 'main') {
@@ -47,6 +49,15 @@ function holdStandaloneClient() {
   vi.doMock('../src/mobile-client', async original => { client(); await clientGate.promise; return original() })
   vi.doMock('../src/conversation/conversation-content', async original => { content(); await moduleGate.promise; return original() })
   return { client, content }
+}
+function holdEditor() {
+  const started = vi.fn()
+  vi.doMock('../src/conversation/mobile-composer-editor', async original => {
+    started()
+    await editorGate.promise
+    return original()
+  })
+  return started
 }
 async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 5000, interval: 10 }) }
 async function action(name: string) {
@@ -102,7 +113,10 @@ it('starts the saved conversation in parallel with the shell and mounts one read
   expect(read).not.toHaveBeenCalled()
   await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
   await wait(() => expect(document.body.textContent).toContain('原生回答'))
-  expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('Saved on this device')
+  const reader = document.querySelector('.mobile-conversation')
+  expect(reader).not.toBeNull()
+  await wait(() => expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('Saved on this device'))
+  expect(document.querySelector('.mobile-conversation')).toBe(reader)
   expect(read).toHaveBeenCalledOnce()
   expect(read.mock.calls[0]![0].agentSessionId).toBe('session-original')
   expect(loaded).toHaveBeenCalledOnce()
@@ -130,9 +144,15 @@ it.each(['paged', 'inline'] as const)('standalone starts %s conversation assets 
   expect(base).toContain('session-original')
   vi.resetModules() // New document owner over the original saved device.
   const { client, content } = holdStandaloneClient()
+  const editor = holdEditor()
+  if (format === 'inline') {
+    const loader = await import('../src/connection/load-mobile-editor')
+    vi.spyOn(loader, 'loadMobileEditor').mockRejectedValueOnce(new Error('Editor download interrupted'))
+  }
   const parse = vi.spyOn(JSON, 'parse')
   await entry(location.origin + '/', 'standalone')
   await wait(() => { expect(client).toHaveBeenCalledOnce(); expect(moduleStarted).toHaveBeenCalledOnce(); expect(content).toHaveBeenCalledOnce() })
+  expect(editor).not.toHaveBeenCalled()
   expect(ports.connect).not.toHaveBeenCalled()
   expect(read).not.toHaveBeenCalled()
   expect(localStorage.getItem(DEVICE_WORKFACE_KEY)).toBe(head)
@@ -141,14 +161,45 @@ it.each(['paged', 'inline'] as const)('standalone starts %s conversation assets 
   expect(read).not.toHaveBeenCalled()
   expect(parse.mock.calls.filter(([raw]) => raw === base), 'decode the original device base once').toHaveLength(1)
   parse.mockRestore()
-  await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
+  expect(editor).not.toHaveBeenCalled()
+  await act(async () => moduleGate.resolve())
   await wait(() => expect(document.body.textContent).toContain('原生回答'))
-  expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('Latest draft')
+  const reader = document.querySelector('.mobile-conversation')
+  expect(reader).not.toBeNull()
+  expect(document.querySelector('[contenteditable=true]')).toBeNull()
+  expect(read).toHaveBeenCalledOnce()
+  if (format === 'inline') {
+    await wait(() => expect(document.body.textContent).toContain('输入框未加载'))
+    expect(document.body.textContent).not.toContain('保全并重开')
+    await action('重试')
+  }
+  await wait(() => expect(editor).toHaveBeenCalledOnce())
+  expect(document.body.textContent).toContain('正在加载输入框')
+  await act(async () => { editorGate.resolve(); await vi.dynamicImportSettled() })
+  expect(document.querySelector('.mobile-conversation')).toBe(reader)
+  await wait(() => expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('Latest draft'))
   if (format === 'paged') expect(localStorage.getItem(DEVICE_WORKFACE_KEY), 'reopening the same paired conversation must retain its draft pages').toBe(head)
   expect(content).toHaveBeenCalledOnce()
   expect(read).toHaveBeenCalledOnce()
   expect(read.mock.calls[0]![0].agentSessionId).toBe('session-original')
   expect(f.submit).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it('keeps the original conversation under Topics without downloading its hidden editor', async () => {
+  const owner = (await import('../src/recovery/device-workface')).getDeviceWorkface()
+  await owner.updatePresentation({ selectedSessionId: 'session-original', hostUrl: '', panel: 'conversation' },
+    { primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null,
+      topics: { context: { categoryId: 'original-category', topicId: null, mode: 'discussion' }, sources: [] } })
+  const f = connected(), editor = vi.fn()
+  vi.doMock('../src/conversation/mobile-composer-editor', async original => { editor(); return original() })
+  localStorage.setItem(OFFER, JSON.stringify(offer()))
+  await entry(location.origin + '/')
+  await wait(() => expect(ports.connect).toHaveBeenCalledOnce())
+  await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
+  await wait(() => expect(document.querySelector('.mobile-conversation-panel[hidden] .mobile-conversation')).not.toBeNull())
+  expect(owner.snapshotNavigation().workface.selectedSessionId).toBe('session-original')
+  expect(editor).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
 })
 
 it('standalone never trusts the opening selection when storage changes during download', async () => {
@@ -181,7 +232,7 @@ it.each(['empty', 'damaged'] as const)('standalone skips speculative content on 
   const { client, content } = holdStandaloneClient()
   await entry(location.origin + '/', 'standalone')
   await wait(() => expect(client).toHaveBeenCalledOnce())
-  await act(async () => { clientGate.resolve(); moduleGate.resolve(); await vi.dynamicImportSettled() })
+  await act(async () => { clientGate.resolve(); moduleGate.resolve(); editorGate.resolve(); await vi.dynamicImportSettled() })
   await wait(() => expect(document.querySelector('.mobile-app')).not.toBeNull())
   expect(content).not.toHaveBeenCalled()
   expect(ports.connect).not.toHaveBeenCalled()
@@ -208,6 +259,7 @@ it.each(['main', 'standalone'] as const)('actual %s waits for the real product m
   const originalRead = owner.snapshotNavigation.bind(owner), firstReads: number[] = []
   vi.spyOn(owner, 'snapshotNavigation').mockImplementation(() => { firstReads.push(active); return originalRead() })
   ports.connect.mockReturnValue(new Promise(() => {}))
+  const editor = holdEditor()
   const held = mode === 'standalone' ? holdStandaloneClient() : null
   const head = localStorage.getItem(DEVICE_WORKFACE_KEY)!, parse = vi.spyOn(JSON, 'parse')
   await entry(location.origin + '/#amux-update', mode)
@@ -220,7 +272,10 @@ it.each(['main', 'standalone'] as const)('actual %s waits for the real product m
   parse.mockRestore()
   await wait(() => expect(moduleStarted).toHaveBeenCalledOnce())
   expect(firstReads).toEqual([]); expect(document.querySelector('.mobile-app')).toBeNull(); expect(ports.connect).not.toHaveBeenCalled()
-  await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
+  await act(async () => moduleGate.resolve())
+  await wait(() => expect(editor).toHaveBeenCalledOnce())
+  expect(firstReads).toEqual([])
+  await act(async () => { editorGate.resolve(); await vi.dynamicImportSettled() })
   await wait(() => expect(document.querySelector('.mobile-app')).not.toBeNull())
   expect(firstReads.length).toBeGreaterThan(0); expect(firstReads[0], 'Actual MobileApp loadWorkface reads inside the original real IDB transaction').toBeGreaterThan(0)
   expect(owner.recordIdentity()).toBe(record.recordId)

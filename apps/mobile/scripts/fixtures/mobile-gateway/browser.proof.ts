@@ -76,16 +76,6 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       await network.send('Network.enable')
       await network.send('Network.emulateNetworkConditions', { offline: false, latency: 100,
         downloadThroughput: 500000, uploadThroughput: 125000, connectionType: 'cellular4g' })
-      // Register before navigation so driver scheduling does not count towards first readable text.
-      await page.addInitScript((text: string) => {
-        const observer = new MutationObserver(() => {
-          const conversation = document.querySelector('.mobile-conversation')
-          if (!conversation?.textContent?.includes(text) || !conversation.getClientRects().length) return
-          observer.disconnect()
-          requestAnimationFrame(() => performance.mark('mobile-answer'))
-        })
-        observer.observe(document, { childList: true, subtree: true, characterData: true })
-      }, '已核对原会话的消息。')
       return page
     }
     let page = await launch()
@@ -116,7 +106,7 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       const keyed = await metrics()
       expect(keyed.js).toBeLessThan(120000)
       expect(await page.evaluate(() => performance.getEntriesByType('resource').some(r =>
-        /\/(conversation-content|mobile-client|MobileApp|mobile-editing|mobile-reading)-/u.test(r.name)))).toBe(false)
+        /\/(conversation-content|mobile-client|MobileApp|mobile-editing|mobile-composer-editor|mobile-reading)-/u.test(r.name)))).toBe(false)
       const token = randomBytes(32).toString('hex')
       const f = await actualRelayOwner({ outboundRelay: { relay: { endpoint: await listen(upstream), useTls: false },
         publisherToken: token, allowedClientKeys: [key] } })
@@ -176,17 +166,36 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       await shot('conversation')
       await page.context().close()
       page = await launch()
+      // Mark both independently before driver scheduling can affect either reading.
+      await page.addInitScript(() => {
+        for (const [selector, text, mark] of [
+          ['.mobile-conversation', '已核对原会话的消息。', 'mobile-answer'],
+          ['.mobile-conversation [contenteditable=true]', '回到原来的草稿', 'mobile-draft']
+        ] as const) {
+          const observer = new MutationObserver(() => {
+            const element = document.querySelector(selector)
+            if (!element?.textContent?.includes(text) || !element.getClientRects().length) return
+            observer.disconnect()
+            requestAnimationFrame(() => performance.mark(mark))
+          })
+          observer.observe(document, { childList: true, subtree: true, characterData: true, attributeFilter: ['hidden', 'contenteditable'] })
+        }
+      })
       async function restore(mode: 'warm' | 'cold' | 'brotli') {
         await page.goto(origin)
         await page.locator('.mobile-conversation').getByText('已核对原会话的消息。').first().waitFor()
-        await page.waitForFunction(() => performance.getEntriesByName('mobile-answer').length > 0)
+        await page.waitForFunction(() => ['mobile-answer', 'mobile-draft'].every(name => performance.getEntriesByName(name).length > 0))
         const timing = await page.evaluate(() => {
-          const js = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
-            .filter(r => r.name.endsWith('.js')).map(r => ({
-              script: new URL(r.name).pathname.split('/').pop()!,
-              start: Math.round(r.startTime), end: Math.round(r.responseEnd), bytes: r.transferSize
-            }))
-          return { answerMs: Math.round(performance.getEntriesByName('mobile-answer')[0]!.startTime), js }
+          const answer = performance.getEntriesByName('mobile-answer')[0]!.startTime
+          const draft = performance.getEntriesByName('mobile-draft')[0]!.startTime
+          const scripts = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter(r => r.name.endsWith('.js'))
+          const js = scripts.map(r => ({
+            script: new URL(r.name).pathname.split('/').pop()!,
+            start: Math.round(r.startTime), end: Math.round(r.responseEnd), bytes: r.transferSize
+          }))
+          // A transfer still in flight at first reply must count towards the full startup budget below.
+          const completedJsBytesAtAnswer = scripts.reduce((sum, r) => sum + (r.responseEnd <= answer ? r.transferSize : 0), 0)
+          return { answerMs: Math.round(answer), draftMs: Math.round(draft), completedJsBytesAtAnswer, js }
         })
         console.log(mode, JSON.stringify(timing))
         expect(await page.locator('[contenteditable=true]:visible').first().innerText()).toContain('回到原来的草稿')
@@ -204,11 +213,15 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       const renderer = cold.js.find(({ script }) => script.startsWith('index-'))
       expect(client!.start, 'start SDK before the renderer finishes downloading').toBeLessThan(renderer!.end)
       // Completion of the transport SDK must never be a prerequisite for the saved reader.
-      for (const name of ['MobileApp-', 'conversation-content-', 'mobile-editing-', 'mobile-reading-']) {
+      for (const name of ['MobileApp-', 'conversation-content-', 'mobile-reading-']) {
         const asset = cold.js.find(({ script }) => script.startsWith(name))
         expect(asset?.bytes, name).toBeGreaterThan(0)
         expect(asset?.start, name).toBeLessThan(client!.end)
       }
+      const composer = cold.js.find(({ script }) => script.startsWith('mobile-composer-editor-'))
+      expect(composer?.bytes).toBeGreaterThan(0)
+      expect(composer!.start, 'defer the editor until the transport SDK has downloaded').toBeGreaterThanOrEqual(client!.end)
+      expect(composer!.end).toBeLessThanOrEqual(cold.draftMs)
       const transfer = (result: typeof cold) => result.js.reduce((sum, item) => sum + item.bytes, 0)
       expect(transfer(cold)).toBeLessThan(1_150_000)
       preferBrotli = true

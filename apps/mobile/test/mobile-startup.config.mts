@@ -23,6 +23,9 @@ const mutation = mutant ? variants[mutant] : null
 const targetFile = mutation?.file ?? connection
 const owners = new Set([connection, standalone, startup, 'apps/mobile/src/mobile-client.tsx', 'apps/mobile/src/connection/load-mobile-modules.ts',
   'apps/mobile/src/recovery/device-draft-index.ts', 'apps/mobile/src/recovery/device-draft-pages.ts',
+  'apps/mobile/src/connection/load-mobile-editor.ts', 'apps/mobile/src/conversation/mobile-editor.tsx',
+  'apps/mobile/src/conversation/mobile-composer-editor.ts', 'apps/mobile/src/conversation/mote-composer.tsx',
+  'packages/client-ui/src/components/ComposerBinding.tsx', 'packages/client-ui/src/components/ComposerHost.tsx',
   'apps/mobile/src/connection/prepare-mobile-app.ts', 'apps/mobile/src/main.tsx', 'apps/mobile/src/MobileApp.tsx',
   'apps/mobile/src/navigation/defer-mobile-surface.tsx', 'apps/mobile/src/recovery/device-storage-lock.ts', 'apps/mobile/src/recovery/device-workface.ts', 'apps/mobile/src/recovery/workface.ts',
   'apps/mobile/test/mobile-startup.test.tsx', 'apps/mobile/test/mobile-update-workface.test.tsx', 'apps/mobile/test/mobile-update-connection.test.tsx', 'apps/mobile/test/short-connection-entry.test.tsx'])

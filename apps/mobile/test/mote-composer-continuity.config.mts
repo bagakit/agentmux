@@ -16,7 +16,7 @@ const mutations: Record<string, { file: string; edits: [string, string][]; test:
   'wrong-text-source': { file: mobile + 'conversation/MobileConversationSurface.tsx',
     edits: [['textDraft: composer?.text', 'textDraft: undefined']], test: 'sends its own text' },
   'wrong-attempt-key': { file: mobile + 'conversation/use-mobile-prompt-controller.ts',
-    edits: [["const draftKey = JSON.stringify(['draft', agentSessionId])", "const draftKey = textDraft?.key ?? JSON.stringify(['draft', agentSessionId])"]], test: 'sends its own text' },
+    edits: [["const originalKey = logicalQuestion ? JSON.stringify(['mote-main-prompt', original.operationId])", "const originalKey = logicalQuestion ? textDraftKey"]], test: 'sends its own text' },
   'lost-text-custody': { file: mobile + 'conversation/local-drafts.ts',
     edits: [['...(intent.textSource ? { textSource: structuredClone(intent.textSource) } : {}),', '...{},']], test: 'sends its own text' },
   'stale-source-actions': { file: mobile + 'conversation/mote-composer.tsx',
@@ -29,7 +29,7 @@ const mutations: Record<string, { file: string; edits: [string, string][]; test:
   'main-manual-bypass': { file: mobile + 'conversation/use-mobile-prompt-controller.ts',
     edits: [[": explicit && originalMain ? { kind: 'session-conversation' as const } : undefined", ': undefined']], test: 'new B on session-conversation' },
   'draft-aba': { file: mobile + 'conversation/use-mobile-prompt-controller.ts',
-    edits: [['if (!producer || draftEdits.current !== producer.revision) return', 'if (!producer) return']], test: 'after A to B to A' },
+    edits: [['if (!mounted.current || !producer || draftEdits.current !== producer.revision) return', 'if (!mounted.current || !producer) return']], test: 'after A to B to A' },
   'lost-attachment-owner': { file: mobile + 'conversation/MobileConversationSurface.tsx',
     edits: [['<MobileAttachments owner={attachmentOwner}', '<MobileAttachments']], test: 'original selected attachment bytes' }
 }
@@ -40,6 +40,8 @@ const owners = new Set([
   ...Object.values(mutations).map(item => item.file), mobile + 'MobileApp.tsx', mobile + 'navigation/MobileMoteConversationStart.tsx',
   mobile + 'conversation/mote-main-input.ts', mobile + 'recovery/device-workface.ts', 'packages/client-ui/src/components/ComposerHost.tsx',
   mobile + 'conversation/MobileAttachments.tsx', mobile + 'mobile-web/update-safety.ts',
+  'packages/client-ui/src/components/ComposerBinding.tsx', mobile + 'conversation/mobile-editor.tsx',
+  mobile + 'conversation/mobile-composer-editor.ts', mobile + 'connection/load-mobile-editor.ts',
   'packages/client-ui/src/components/AgentComposer.tsx'
 ])
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')

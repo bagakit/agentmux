@@ -24,8 +24,8 @@ afterEach(async () => {
 })
 async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 12_000, interval: 20 }) }
 async function actualMote({ delayed = false, draft = 'Alpha omega', sessionDraft = 'Original Session B draft', initialRuntime = 'continuity-runtime' as string | null,
-  providerId = 'claude' as 'claude' | 'codex', savedManual = false } = {}) {
-  const host = await createMoteConversationStartFixture({ providerId }); closing.push(host.close)
+  providerId = 'claude' as 'claude' | 'codex', nativeStartup = false, savedManual = false } = {}) {
+  const host = await createMoteConversationStartFixture({ providerId, nativeStartup }); closing.push(host.close)
   // Existing exact Main, without manufacturing a delivered first Query.
   await host.start('existing-main'); const setup = await host.setup('existing-main')
   expect(setup.binding, setup.issue ?? '').toBe('confirmed')
@@ -79,6 +79,52 @@ async function replaceText(panel: HTMLElement, text: string) {
   const node = editor(panel)
   await act(async () => selectText(node, 0, node.textContent!.length))
   await paste(panel, text)
+}
+
+async function sendThread(f: Awaited<ReturnType<typeof actualMote>>, prompt: string) {
+  const main = await f.host.main.readCurrentMoteMain(f.host.target)
+  const submit = vi.spyOn(f.host.h.client, 'submitAgentPrompt'), held = f.holdInput()
+  await wait(() => expect(f.panel().querySelector('.composer__editor')?.getAttribute('data-placeholder')).toBe('发消息'))
+  await click(button(f.panel(), 'Send'))
+  const submissions = () => f.rpc.mock.calls.filter(([method]) => method === 'space.mote.dialogue.input.submit')
+  await wait(() => expect(submissions()).toHaveLength(1))
+  const index = f.rpc.mock.calls.findIndex(([method]) => method === 'space.mote.dialogue.input.submit')
+  const packet = f.rpc.mock.calls[index]![1]
+  expect(packet).toEqual({ target: f.host.target, thread: { operationId: expect.any(String), prompt } })
+  const operationId: string = packet.thread.operationId
+  const attempt = () => new Map(f.owner.snapshot().record.conversation.attempts).get(JSON.stringify(['mote-main-prompt', operationId]))
+  expect(attempt()).toMatchObject({ operationId, draft: prompt, runId: null, inputRequested: true,
+    mainThread: { target: f.host.target, identity: main.identity }, admissionIntent: { kind: 'session-conversation' },
+    textSource: { key: f.key, recordId: f.owner.recordIdentity() } })
+  const inspect = () => f.host.rpc.call('space.mote.dialogue.input.inspect', { target: f.host.target, operationId, thread: true })
+  async function release() {
+    await act(async () => { held.resolve(); await f.rpc.mock.results[index]!.value })
+    expect(submissions()).toHaveLength(1)
+    expect(submit).toHaveBeenCalledOnce()
+    expect(submit.mock.calls[0]![0]).toMatchObject({ operationId, prompt, agentSessionId: f.ref.sessionId,
+      expectedRun: f.session.run, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+    const observed = await inspect()
+    expect(observed.route?.key).toEqual({ kind: 'prompt', agentSessionId: f.ref.sessionId, expectedRun: f.session.run, submissionId: operationId })
+    expect(observed.input?.key).toEqual(observed.route!.key)
+  }
+  async function releaseConfirmed() {
+    await release()
+    // A retained first reply can predate the actual terminal ACK. Recheck that same operation through the UI.
+    await vi.waitFor(async () => expect((await inspect()).input).toMatchObject({ status: 'terminal-confirmed', persistence: 'confirmed' }),
+      { timeout: 12_000, interval: 100 })
+    if (attempt()?.phase !== 'confirmed') {
+      const details = () => f.panel().querySelector<HTMLDetailsElement>(`[data-original-operation="${operationId}"] .mobile-delivery-details`)
+      await wait(() => expect(details()).toBeTruthy())
+      const disclosure = details()!
+      await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
+      await click(button(disclosure, '核对主对话消息'))
+      await wait(() => expect(f.rpc).toHaveBeenCalledWith('space.mote.dialogue.input.inspect', { target: f.host.target, operationId, thread: true }))
+    }
+    await wait(() => expect(attempt()?.phase).toBe('confirmed'))
+    expect(submissions()).toHaveLength(1)
+    expect(submit).toHaveBeenCalledOnce()
+  }
+  return { operationId, attempt, inspect, release, releaseConfirmed }
 }
 
 it('actual Mobile Mote continuity keeps one editor, mid-text selection and IME through late original Main facts', async () => {
@@ -173,38 +219,23 @@ it('actual Mobile Mote continuity keeps later text when its original Device save
 })
 
 it('actual Mobile Mote continuity sends its own text through the original Session ledger and a late owned receipt cannot clear later C', async () => {
-  const f = await actualMote(), original = editor(f.panel()), held = f.holdInput()
-  await wait(() => expect(f.panel().querySelector('.composer__editor')?.getAttribute('data-placeholder')).toBe('发消息'))
-  await click(button(f.panel(), 'Send'))
-  await wait(() => expect(f.rpc.mock.calls.filter(([method]) => method === 'space.mote.dialogue.input.submit')).toHaveLength(1))
-  const packet = f.rpc.mock.calls.find(([method]) => method === 'space.mote.dialogue.input.submit')![1]
-  const inputResult = f.rpc.mock.results[f.rpc.mock.calls.findIndex(([method]) => method === 'space.mote.dialogue.input.submit')]!.value
-  expect(packet.input.prompt).toBe('Alpha omega'); expect(packet.input.agentSessionId).toBe(f.ref.sessionId)
-  expect(packet.input.admissionIntent).toEqual({ kind: 'session-conversation' })
-  expect(new Map(f.owner.snapshot().record.conversation.attempts).get(f.sessionKey)).toMatchObject({
-    operationId: packet.input.operationId, draft: 'Alpha omega', textSource: { key: f.key, recordId: f.owner.recordIdentity() }
-  })
+  const f = await actualMote(), original = editor(f.panel()), pending = await sendThread(f, 'Alpha omega')
   await act(async () => selectText(original, 5)); await paste(f.panel(), ' later C')
-  await act(async () => { held.resolve(); await inputResult })
+  await pending.releaseConfirmed()
   await wait(() => expect(new Map(f.owner.snapshot().record.conversation.drafts).get(f.key)).toBe('Alpha later C omega'))
   expect(editor(f.panel())).toBe(original)
+  expect(original.textContent).toBe('Alpha later C omega')
   expect(new Map(f.owner.snapshot().record.conversation.drafts).get(f.sessionKey)).toBe('Original Session B draft')
-  const observed = await f.host.rpc.call('space.mote.dialogue.input.inspect', { target: f.host.target, operationId: packet.input.operationId })
-  expect(observed.route?.key).toMatchObject({ agentSessionId: f.ref.sessionId, expectedRun: f.session.run, submissionId: packet.input.operationId })
   expect(f.host.h.started).toHaveLength(1); expect(f.host.h.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
 it.each(['mote', 'session'] as const)('actual Mobile %s preserves a later A after A to B to A edits and the original delayed receipt', async source => {
   let panel: () => HTMLElement, key: string, owner = getDeviceWorkface(), release: () => Promise<void>, operation: () => string
   if (source === 'mote') {
-    const f = await actualMote(), gate = f.holdInput()
+    const f = await actualMote(), pending = await sendThread(f, 'Alpha omega')
     panel = f.panel; key = f.key
-    await wait(() => expect(panel().querySelector('.composer__editor')?.getAttribute('data-placeholder')).toBe('发消息'))
-    await click(button(panel(), 'Send'))
-    await wait(() => expect(f.rpc.mock.calls.filter(([method]) => method === 'space.mote.dialogue.input.submit')).toHaveLength(1))
-    const index = f.rpc.mock.calls.findIndex(([method]) => method === 'space.mote.dialogue.input.submit')
-    operation = () => f.rpc.mock.calls[index]![1].input.operationId
-    release = async () => { gate.resolve(); await f.rpc.mock.results[index]!.value }
+    operation = () => pending.operationId
+    release = pending.releaseConfirmed
   } else {
     const f = fixture(), gate = deferred<void>(); closing.push(async () => gate.resolve())
     key = JSON.stringify(['draft', 'session-original'])
@@ -214,42 +245,51 @@ it.each(['mote', 'session'] as const)('actual Mobile %s preserves a later A afte
     panel = () => view.element
     await click(button(panel(), 'Send')); await wait(() => expect(f.submit).toHaveBeenCalledOnce())
     operation = () => f.submit.mock.calls[0]![0].operationId!
-    release = async () => gate.resolve()
+    release = async () => { await act(async () => gate.resolve()) }
   }
-  await replaceText(panel(), 'Later B'); await replaceText(panel(), 'Alpha omega')
+  await replaceText(panel(), 'Later B')
+  await wait(() => expect(new Map(owner.snapshot().record.conversation.drafts).get(key)).toBe('Later B'))
+  await replaceText(panel(), 'Alpha omega')
   await wait(() => expect(new Map(owner.snapshot().record.conversation.drafts).get(key)).toBe('Alpha omega'))
-  await act(release)
+  await release()
   await wait(() => expect([...new Map(owner.snapshot().record.conversation.attempts).values()].find(value => value.operationId === operation())?.phase).toBe('confirmed'))
   expect(editor(panel()).textContent).toBe('Alpha omega')
   expect(new Map(owner.snapshot().record.conversation.drafts).get(key)).toBe('Alpha omega')
 })
 
 it('actual Mobile Mote continuity keeps new B on session-conversation while the running Main still awaits native initialization', async () => {
-  const f = await actualMote({ providerId: 'codex', draft: 'New B while initialization waits' })
+  const draft = 'New B while initialization waits'
+  const f = await actualMote({ providerId: 'codex', nativeStartup: true, draft })
   const main = await f.host.main.readCurrentMoteMain(f.host.target)
   await f.host.rpc.call('space.mote.dialogue.input.submit', { target: f.host.target, expectedRoleRevision: main.roleRevision!, input: {
     agentSessionId: f.ref.sessionId, expectedRun: f.session.run, operationId: 'original-waiting-A', prompt: 'Original A waits',
     admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' } })
   await vi.waitFor(async () => {
     const a = await f.host.rpc.call('space.mote.dialogue.input.inspect', { target: f.host.target, operationId: 'original-waiting-A' })
-    expect(a.input?.status).toBe('waiting'); expect(a.input?.control.waiting?.reason).toBe('native-session-starting')
+    expect(a.input?.status).toBe('waiting')
+    expect(a.input?.control.waiting).toMatchObject({ phase: 'session', reason: 'native-session-starting', wake: 'session-restored' })
   })
   expect(f.host.h.inner.kernel.input).not.toHaveBeenCalled()
-  await wait(() => expect(f.panel().querySelector('.composer__editor')?.getAttribute('data-placeholder')).toBe('发消息'))
-  await click(button(f.panel(), 'Send'))
-  await wait(() => expect(f.rpc.mock.calls.filter(([method]) => method === 'space.mote.dialogue.input.submit')).toHaveLength(1))
-  const index = f.rpc.mock.calls.findIndex(([method]) => method === 'space.mote.dialogue.input.submit'), packet = f.rpc.mock.calls[index]![1]
-  expect(packet.input.admissionIntent).toEqual({ kind: 'session-conversation' })
-  expect(packet.input.prompt).toBe('New B while initialization waits')
-  await f.rpc.mock.results[index]!.value
+  const pending = await sendThread(f, draft)
+  expect(pending.operationId).not.toBe('original-waiting-A')
+  expect(editor(f.panel()).textContent).toBe(draft)
+  await pending.release()
   await vi.waitFor(async () => {
-    const b = await f.host.rpc.call('space.mote.dialogue.input.inspect', { target: f.host.target, operationId: packet.input.operationId })
-    expect(b.input?.status).toBe('waiting'); expect(b.input?.control.waiting).toBeDefined()
+    const b = await pending.inspect()
+    expect(b.input).toMatchObject({ persistence: 'confirmed', status: 'waiting' })
+    expect(b.input?.control.waiting?.reason).toBeDefined()
+    expect(b.record).toBeNull()
   })
+  await wait(() => expect(pending.attempt()).toMatchObject({ draft, phase: 'unknown', inputRequested: true, threadDraftReleased: true }))
   expect(f.host.h.inner.kernel.input).not.toHaveBeenCalled()
+  expect(f.host.h.rawInput).not.toHaveBeenCalled()
+  expect(f.host.h.started).toHaveLength(1); expect(f.host.h.inner.kernel.stop).not.toHaveBeenCalled()
   expect((await f.host.h.client.readAgentSession(f.ref.sessionId))?.run).toEqual(f.session.run)
   expect(new Map(f.owner.snapshot().record.conversation.drafts).get(f.sessionKey)).toBe('Original Session B draft')
-  expect(editor(f.panel()).textContent).toBe('New B while initialization waits')
+  expect(editor(f.panel()).textContent).toBe('')
+  await paste(f.panel(), 'Later C')
+  await wait(() => expect(new Map(f.owner.snapshot().record.conversation.drafts).get(f.key)).toBe('Later C'))
+  expect(pending.attempt()?.draft).toBe(draft)
 })
 
 it('actual Mobile Mote continuity preserves the binding of an original saved manual producer', async () => {
@@ -287,19 +327,28 @@ it('actual Mobile Mote continuity selects the welcome Source while the original 
 it('actual Mobile Mote continuity keeps an undispatched input after a later same-Session welcome choice', async () => {
   const f = await actualMote(), gate = deferred<void>(); closing.push(async () => gate.resolve())
   await wait(() => expect(f.panel().querySelector('.composer__editor')?.getAttribute('data-placeholder')).toBe('发消息'))
-  const read = f.f.client.readAgentSession.bind(f.f.client); let held = false
-  vi.spyOn(f.f.client, 'readAgentSession').mockImplementation(async id => {
-    const value = await read(id)
-    if (!held && id === f.ref.sessionId) { held = true; await gate.promise }
-    return value
+  // Hold the device ACK between retaining this Thread intent and checking its target again before dispatch.
+  const write = f.owner.editConversation.bind(f.owner)
+  let operationId = ''
+  vi.spyOn(f.owner, 'editConversation').mockImplementation(async (...args) => {
+    const saved = await write(...args)
+    const retained = saved.conversation.attempts.find(([, value]) => value.mainThread && value.inputRequested && value.draft === 'Alpha omega')
+    if (!operationId && retained) { operationId = retained[1].operationId; await gate.promise }
+    return saved
   })
-  await click(button(f.panel(), 'Send')); await wait(() => expect(held).toBe(true))
+  await click(button(f.panel(), 'Send')); await wait(() => expect(operationId).not.toBe(''))
+  const attempt = () => new Map(f.owner.snapshot().record.conversation.attempts).get(JSON.stringify(['mote-main-prompt', operationId]))
+  expect(attempt()).toMatchObject({ operationId, inputRequested: true, mainThread: { target: f.host.target }, draft: 'Alpha omega' })
   await click(button(f.view.element, '当前对话操作'))
   await wait(() => expect(document.body.querySelector('button[aria-label="新一轮"]')).toBeTruthy()); await click(button(document.body, '新一轮'))
   await wait(() => expect(f.panel().querySelector('.mote-start[data-mode="new"]')).toBeTruthy())
   await act(async () => gate.resolve())
-  await wait(() => expect(new Map(f.owner.snapshot().record.conversation.attempts).get(f.sessionKey)).toMatchObject({ phase: 'rejected', inputRequested: false }))
+  await wait(() => expect(attempt()).toMatchObject({ operationId, phase: 'rejected', inputRequested: false, draft: 'Alpha omega' }))
   expect(f.rpc.mock.calls.filter(([method]) => method === 'space.mote.dialogue.input.submit')).toHaveLength(0)
+  expect(f.rpc.mock.calls.filter(([method]) => method === 'agent.open')).toHaveLength(0)
+  expect(f.f.submit).not.toHaveBeenCalled()
+  expect(await f.host.rpc.call('space.mote.dialogue.input.inspect', { target: f.host.target, operationId, thread: true }))
+    .toMatchObject({ route: null, input: null, record: null })
   expect(new Map(f.owner.snapshot().record.conversation.drafts).get(f.key)).toBe('Alpha omega')
   expect(new Map(f.owner.snapshot().record.conversation.drafts).get(f.sessionKey)).toBe('Original Session B draft')
 })
