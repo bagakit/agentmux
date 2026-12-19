@@ -341,6 +341,66 @@ function originalRequestAction(label: string) {
   return actions[0]!
 }
 
+it('creates once across a slow epoch read and keeps the unsubmitted source on disk through an independent update', async () => {
+  const release = deferred<void>()
+  const readEpoch = api.sessions.readInputEpoch.bind(api.sessions)
+  const reader = vi.spyOn(api.sessions, 'readInputEpoch').mockImplementationOnce(async hostId => {
+    await release.promise
+    return readEpoch(hostId)
+  })
+  const reopen = async () => {
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Close Automation"]')!.click())
+    await openSessionAutomation()
+  }
+  const form = () => container.querySelector<HTMLFormElement>('form[aria-label="Continuous progress setup"]')!
+  try {
+    const submit = await prepareOriginalProgress('Original intent')
+    await act(async () => submit.click())
+    await vi.waitFor(() => expect(reader).toHaveBeenCalledOnce())
+    await reopen()
+    await showProgressForm()
+    expect(form().querySelector('textarea')!.value).toBe('Original intent')
+    await act(async () => form().querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    expect(reader).toHaveBeenCalledOnce()
+    expect(manager.list()).toEqual([])
+    await act(async () => form().querySelector<HTMLElement>('[aria-label="Optional task source"] summary')!.click())
+    await act(async () => form().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+    const feature = form().querySelector<HTMLInputElement>('[aria-label="Feature ID"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(feature, 'f-next')
+      feature.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      release.resolve()
+      await vi.waitFor(() => {
+        expect(manager.list()).toHaveLength(1)
+        expect(originalProgressDraft()?.progressRequest).toBeUndefined()
+      }, { timeout: 5000 })
+    })
+    await reopen()
+    const update = await prepareOriginalProgress('New prompt')
+    await act(async () => {
+      update.click()
+      await vi.waitFor(() => {
+        expect(manager.list()[0]?.prompt).toBe('New prompt')
+        expect(originalProgressDraft()?.progressUpdate).toBeUndefined()
+      }, { timeout: 5000 })
+    })
+    await checkpointLauncherState()
+    expect((await persistedProgressState()).progressDraft).toEqual({ source: { enabled: true, id: 'f-next' } })
+    await reopen()
+    await showProgressForm()
+    expect(form().querySelector('[aria-label="Task source draft"]')?.textContent).toContain('f-next')
+    const loops = await ContinuousProgressLoopStore.forUserData(directory).load()
+    expect(loops).toHaveLength(1)
+    expect(loops[0]?.taskSource).toBeUndefined()
+    expect(loops[0]?.prompt).toBe('New prompt')
+    expect(bridge.invoke.mock.calls.filter(([channel]) => channel === 'continuousProgress:create')).toHaveLength(1)
+    expect(bridge.invoke.mock.calls.filter(([channel]) => channel === 'continuousProgress:update')).toHaveLength(1)
+    expect(writes).toEqual([])
+  } finally { release.resolve() }
+}, 20_000)
+
 it.each(['create', 'update'] as const)('settles a late Host %s without erasing a draft edited in a reopened window on disk', async kind => {
   if (kind === 'update') {
     await create()
@@ -600,8 +660,10 @@ it('keeps a started request with no Host record unknown and offers an explicit i
   })
   await act(async () => container.querySelector<HTMLButtonElement>('form[aria-label="Continuous progress setup"] button[type="submit"]')!.click())
   await vi.waitFor(() => expect(manager.list()[0]?.prompt).toBe('A separately authorized new intent'))
+  await vi.waitFor(() => expect(container.querySelector('[data-progress-state]')?.getAttribute('data-progress-state')).toBe('active'))
   expect(manager.list()[0]?.creationOperationId).not.toBe(request.input.operationId)
   expect(originalProgressDraft()?.unconfirmedProgressRequests).toEqual([request])
+  expect(container.textContent).toContain(request.input.operationId)
   expect(writes).toEqual([])
 })
 
