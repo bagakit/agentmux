@@ -9,12 +9,16 @@ import type { HistoryPage, useEarlierPages } from './earlierPages'
 import type { Message } from './inboxPages'
 import type { Anchor } from './readingPosition'
 
+export function senderLabels(row: Message) {
+  return [row.senderId, row.senderName, row.person?.name, row.person?.alternateName]
+}
+
 function messageMatcher(term: string, hooks: boolean) {
   const expression = term && readingQuery(term)
   return (row: Message) => {
     if (hooks && !row.hooks?.length) return false
     if (!expression) return true
-    return [row.senderId, row.senderName, row.person?.name, row.id].some(text => text && text.search(expression) >= 0) ||
+    return senderLabels(row).some(text => text && text.search(expression) >= 0) || row.id.search(expression) >= 0 ||
       messageLabel(row).search(expression) >= 0 ||
       !!row.parts?.length && messageLinks(row).some(link => link.href.search(expression) >= 0)
   }

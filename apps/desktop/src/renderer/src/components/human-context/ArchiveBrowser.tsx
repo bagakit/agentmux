@@ -6,7 +6,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextRange, HumanSource } from '@agentmux/core'
 import { api } from '../../lib/api'
 import { HumanMessage } from './HumanMessage'
-import { matchesMessage } from './MessageSearch'
+import { matchesMessage, senderLabels } from './MessageSearch'
 import { MatchTerm, mediaRevision, MessageContent, MessageMediaScope, messageLinks } from './MessageContent'
 import { readHistory, type Message } from './inboxPages'
 import { useMessageWindow } from './messageWindow'
@@ -46,7 +46,7 @@ function matchesEnvelope(message: Message, filter: Filter, self: string | undefi
     if (message.senderId !== filter.author.id) return false
   } else if (sender === 'you' || sender === '我') {
     if (message.senderId !== self) return false
-  } else if (sender && ![message.senderId, message.senderName, message.person?.name].some(value => value?.toLowerCase().includes(sender))) return false
+  } else if (sender && !senderLabels(message).some(value => value?.toLowerCase().includes(sender))) return false
   if (section === 'Threads' && !message.threadId && !message.parentId) return false
   return section !== 'Hooks' || !!message.hooks?.length
 }
@@ -62,8 +62,9 @@ const day = new Intl.DateTimeFormat(undefined, { year:'numeric',month:'short',da
 
 // Read the original sent-order cursor. Do not retain the pages that failed the
 // filter, or create another index of personal text in the renderer.
-function ResultsList({ item, filter, open, visible }: {
+function ResultsList({ item, filter, open, visible, findSender }: {
   item: HumanSource; filter: Filter; open(row: Message): void; visible: boolean
+  findSender(id: string, label: string): void
 }) {
   const [result, publish] = useState(empty)
   const log = useRef<HTMLDivElement>(null)
@@ -143,7 +144,7 @@ function ResultsList({ item, filter, open, visible }: {
       </p>}
       <MatchTerm.Provider value={filter.text}><div style={window.style}>{window.map((event,index,layout) => <div key={event.sequence} {...layout}>
         {(!index || day.format(event.at)!==day.format(result.matches[index-1]!.at)) && <div className="hi-day">{day.format(event.at)}</div>}
-        <HumanMessage source={source} event={event} revision={mediaRevision(item)} self={item.selfSenderId}
+        <HumanMessage source={source} event={event} revision={mediaRevision(item)} self={item.selfSenderId} findSender={findSender}
           continuation={false} showInChat={() => { run(false);open(event) }}>
           {resultBody(event)}
         </HumanMessage>
@@ -182,13 +183,14 @@ export function ArchiveBrowser({ item, initial, open, close, visible, snapshot }
         {draft.author ? <Button type="button" aria-label={'Clear sender · ' + draft.author.label}
           title={'Exact sender · ' + draft.author.id} onClick={() => submit({ ...draft, author: undefined })}>
           <bdi style={{overflow:'hidden',textOverflow:'ellipsis'}}>From {draft.author.label}</bdi> ×
-        </Button> : <TextInput aria-label="From sender" placeholder="Sender or ID" value={draft.sender}
+        </Button> : <TextInput aria-label="From sender" placeholder="Name, alias or ID" value={draft.sender}
           onChange={e => edit({ ...draft, sender:e.currentTarget.value })} />}
         <label>From <input type="date" value={draft.from} onChange={e=>edit({...draft,from:e.currentTarget.value})}/></label>
         <label>To <input type="date" value={draft.until} onChange={e=>edit({...draft,until:e.currentTarget.value})}/></label>
         <Button type="submit" variant="primary">Search</Button>
       </div>
     </form>
-    <ResultsList key={run + ':' + snapshot} item={item} filter={filter} open={open} visible={visible} />
+    <ResultsList key={run + ':' + snapshot} item={item} filter={filter} open={open} visible={visible}
+      findSender={(id, label) => submit({ text: '', section: 'Messages', sender: '', author: { id, label }, from: '', until: '' })} />
   </section>
 }

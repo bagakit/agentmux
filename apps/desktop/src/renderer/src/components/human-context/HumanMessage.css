@@ -59,8 +59,16 @@
   text-decoration: underline dotted var(--neutral-2); text-underline-offset: 3px;
 }
 .hi-profile-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--green); text-decoration: underline; }
-.hi-profile-card { display: grid; gap: var(--sp-3); color: var(--hi-muted); font-size: var(--fs-body); font-weight: 400; overflow-wrap: anywhere; }
-.hi-profile-card > div { display: flex; align-items: center; gap: var(--sp-4); color: var(--text); font-size: var(--fs-title); }
-.hi-profile-card > button { min-height: 28px; background: var(--green-bg); color: var(--green-text); }
-.hi-profile-card .hi-sender-avatar { flex-shrink: 0; }
+.hi-profile-card {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1);
+  color: var(--text-2); font-size: var(--fs-meta); font-weight: 400; overflow-wrap: anywhere;
+}
+.hi-profile-heading {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  gap: var(--sp-3); margin-block: var(--sp-1) var(--sp-2);
+}
+.hi-profile-heading strong { display: block; color: var(--text); font-size: var(--fs-title); }
+.hi-profile-heading > div > bdi { display: block; color: var(--text); font-size: var(--fs-body); }
+.hi-profile-card > span > bdi { color: var(--text); }
+.hi-profile-card > button { min-height: 28px; margin-top: var(--sp-3); background: var(--green-bg); color: var(--green-text); }
 .hi-profile-card code { user-select: text; }

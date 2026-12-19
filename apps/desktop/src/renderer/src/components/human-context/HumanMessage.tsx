@@ -86,16 +86,21 @@ function HookActivity({ event }: { event: Message }) {
   </>
 }
 
-function senderLabel({ senderId, senderName, person }: Message, self: string | undefined) {
+function recordedName({ senderName, person }: Message) {
+  return senderName?.trim() || person?.name || person?.alternateName
+}
+
+function senderLabel(event: Message, self: string | undefined) {
+  const { senderId } = event
   if (senderId === self) return 'You'
-  if (senderName?.trim()) return senderName.trim()
-  if (person?.name) return person.name
+  const name = recordedName(event)
+  if (name) return name
   const chars = Array.from(senderId)
   return chars.length <= 16 ? senderId : chars.slice(0, 5).join('') + '…' + chars.slice(-5).join('')
 }
 
 function Avatar({ event, self }: { event: Message; self: string | undefined }) {
-  const name = event.senderName?.trim() || event.person?.name
+  const name = recordedName(event)
   const sender = name || event.senderId.trim()
   const chars = Array.from(sender)
   const words = sender.split(/\s+/u, 2)
@@ -111,18 +116,33 @@ type SenderSearch = { findSender?: ((id: string, label: string) => void) | undef
 
 function Sender({ event, self, source, findSender }: SenderSearch & { event: Message; self: string | undefined; source: ContextSource }) {
   const label = senderLabel(event, self)
-  const recorded = event.senderName?.trim() || event.person?.name
+  const recorded = recordedName(event)
   const caption = <bdi title={recorded && recorded !== event.senderId ? recorded + ' · ' + event.senderId : event.senderId}>
     <MatchText text={label} />
   </bdi>
-  if (!event.person) return caption
-  const { name, observedAt } = event.person
-  return <ConversationProfileTrigger className="hi-profile-trigger" label={'View profile · ' + label} title="Sender profile"
+  if (!event.person && (!findSender || !event.rich || event.deleted || event.retained || event.kind === 'document' || event.senderId === 'system')) return caption
+  const signature = event.senderName?.trim()
+  const { name, alternateName, jobTitle, avatarDataUrl, observedAt } = event.person ?? {}
+  const heading = name || signature || alternateName
+  const origin = signature && heading === signature ? 'On this message' : !name && alternateName ? 'Alias' : undefined
+  const profile = !!(name || alternateName || jobTitle || avatarDataUrl)
+  const details = name && name !== signature || alternateName || jobTitle || avatarDataUrl
+  return <ConversationProfileTrigger className="hi-profile-trigger" label={(profile ? 'View profile · ' : 'View sender · ') + label}
+    title={profile ? 'Sender profile' : 'Message sender'}
     profile={close => <div className="hi-profile-card">
-      <div><Avatar event={event} self={self} /><strong><bdi>{name ?? event.senderName ?? label}</bdi></strong></div>
-      {name && event.senderName && name !== event.senderName && <span>On this message · <bdi>{event.senderName}</bdi></span>}
-      <span>{source.adapterId} · <code>{event.senderId}</code></span>
-      <span>Last observed · {new Date(observedAt).toLocaleString()}</span>
+      <div className="hi-profile-heading">
+        <Avatar event={event} self={self} />
+        <div>
+          <strong><bdi>{heading || (event.senderId === self ? 'You' : 'Sender')}</bdi></strong>
+          {origin && <span>{origin}</span>}
+          {jobTitle && <bdi>{jobTitle}</bdi>}
+        </div>
+      </div>
+      {alternateName && alternateName !== heading && <span>Alias · <bdi>{alternateName}</bdi></span>}
+      {signature && signature !== heading && <span>On this message · <bdi>{signature}</bdi></span>}
+      {!heading && !details && <span>No profile details available</span>}
+      <span><bdi>{source.adapterId}</bdi> · <code dir="auto">{event.senderId}</code></span>
+      {details && observedAt !== undefined && <span>Last observed · {new Date(observedAt).toLocaleString()}</span>}
       {findSender && <Button onClick={() => { close(); findSender(event.senderId, label) }}>Messages from this person</Button>}
     </div>}>
     {caption}
