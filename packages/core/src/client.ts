@@ -14017,8 +14017,10 @@ export class AgentMuxClient {
             const next = await this.updateExactAgentSession(current.agentSessionId, current.run, saved => {
               displayAccepted = false; unattributedInitialSnapshot = false; otherTurn = undefined
               if (watch.controller.signal.aborted || saved.providerId !== session.providerId || !sameNativeHandle(saved.nativeHandle, session.nativeHandle)) return saved
-              const resume = observation.initialSnapshot && [...Object.values(saved.continuityOperations ?? {}), saved.continuity].find(operation =>
-                operation?.kind === 'resumed' && operation.agentSessionId === saved.agentSessionId && operation.newRun?.runId === saved.run.runId)
+              const resume = observation.initialSnapshot && ([...Object.values(saved.continuityOperations ?? {}), saved.continuity].find(operation =>
+                operation?.kind === 'resumed' && operation.agentSessionId === saved.agentSessionId && operation.newRun?.runId === saved.run.runId) ??
+                (saved.reopenedFrom && saved.reopenedFrom.run.runId === saved.retiredRuns.at(-1)?.runId
+                  ? { admittedAt: saved.reopenedFrom.observedAt } : undefined))
               if (resume) {
                 const predecessor = saved.nativePromptPredecessor
                 const exactPredecessor = predecessor?.run.runId === saved.run.runId && predecessor.previousRun.runId === saved.retiredRuns.at(-1)?.runId
@@ -14032,16 +14034,22 @@ export class AgentMuxClient {
                   if (!currentTurnEnded) { unattributedInitialSnapshot = true; return saved }
                 }
               }
+              const sameScope = nativeTurnEndScopeMatches(saved)
+              const turnScope: NonNullable<AgentMuxStoredAgentSession['nativeTurnEnds']> = sameScope ? saved.nativeTurnEnds! : {
+                run: { ...saved.run }, providerId: saved.providerId, nativeHandle: structuredClone(saved.nativeHandle!), turns: {} }
+              if (!sameScope && saved.nativeStatusPosition) {
+                const { nativeStatusPosition: _previous, ...rest } = saved
+                saved = rest
+              }
               const previousEnd = agentNativeTurnEnd(saved, observation.nativeTurnId)
               if (ended) {
-                const previous = nativeTurnEndScopeMatches(saved) ? saved.nativeTurnEnds!.turns : {}
                 const end = previousEnd ?? {
                   recordId: observation.recordId, observedAt: Date.now(),
                   ...(observation.sequence === undefined || observation.sequence < 1 ? {} : { sequence: observation.sequence }),
                   ...(observation.endReason === undefined ? {} : { endReason: observation.endReason }),
                   ...(observation.nativeObservedAt === undefined ? {} : { nativeObservedAt: observation.nativeObservedAt }) }
-                if (!previousEnd) saved = { ...saved, nativeTurnEnds: { run: { ...saved.run }, providerId: saved.providerId,
-                  nativeHandle: structuredClone(saved.nativeHandle!), turns: { ...previous, [observation.nativeTurnId]: end } } }
+                if (!previousEnd) saved = { ...saved, nativeTurnEnds: { ...turnScope,
+                  turns: { ...turnScope.turns, [observation.nativeTurnId]: end } } }
                 const pending = saved.pendingInteraction
                 const finishPermission = (request: AgentMuxInteractionRequest): AgentMuxInteractionRequest => {
                   const end = request.kind === 'permission' ? permissionNativeTurnEnd(saved, request) : undefined
@@ -14056,12 +14064,36 @@ export class AgentMuxClient {
               if (nativeTargetSourceUnconfirmed(saved)) return saved
               // Suppress a prior turn's current display, without discarding its exact historical end.
               const previousStatus = saved.semanticStatus
+              const position = previousStatus?.source === 'native-transcript' &&
+                saved.nativeStatusPosition?.nativeTurnId === previousStatus.nativeTurnId ? saved.nativeStatusPosition : undefined
+              const { sourcePosition, sequence } = observation
+              const previousPosition = position?.sourcePosition
+              // A byte position belongs to one exact append stream. Never
+              // compare it with an ordinal, or authorize idle after rotation.
+              const changedStream = previousPosition && sourcePosition && previousPosition.sourceId !== sourcePosition.sourceId
+              if (sourcePosition && (!Number.isSafeInteger(sourcePosition.offset) || sourcePosition.offset < 0 ||
+                  typeof sourcePosition.sourceId !== 'string' || !sourcePosition.sourceId.trim()) ||
+                  changedStream && (ended || observation.initialSnapshot)) {
+                otherTurn = 'unconfirmed'
+                return saved
+              }
+              const appended = previousPosition && sourcePosition && !changedStream
+                ? sourcePosition.offset > previousPosition.offset : undefined
+              if (previousStatus?.nativeTurnId === observation.nativeTurnId && previousPosition && sourcePosition &&
+                  !changedStream && sourcePosition.offset < previousPosition.offset) {
+                otherTurn = 'prior'
+                return saved
+              }
               let newerSequence = false
               if (previousStatus?.nativeTurnId && previousStatus.nativeTurnId !== observation.nativeTurnId) {
                 const currentEnd = agentNativeTurnEnd(saved, previousStatus.nativeTurnId)
-                const currentSequence = previousStatus.source === 'native-transcript' ? currentEnd?.sequence : undefined
-                if (currentSequence !== undefined && observation.sequence !== undefined) {
-                  newerSequence = Number.isSafeInteger(observation.sequence) && observation.sequence > currentSequence
+                const currentSequence = previousStatus.source === 'native-transcript' ? position?.sequence ?? currentEnd?.sequence : undefined
+                const laterOrdinal = !changedStream && currentSequence !== undefined && sequence !== undefined
+                  ? Number.isSafeInteger(sequence) && sequence > currentSequence : undefined
+                if (laterOrdinal !== undefined && appended !== undefined && laterOrdinal !== appended) {
+                  otherTurn = 'unconfirmed'
+                } else if (laterOrdinal !== undefined || appended !== undefined) {
+                  newerSequence = laterOrdinal === true || appended === true
                   if (!newerSequence) otherTurn = 'prior'
                   else if (previousEnd && (!ended || previousEnd.recordId !== observation.recordId ||
                     previousEnd.sequence !== observation.sequence || previousEnd.endReason !== observation.endReason)) otherTurn = 'unconfirmed'
@@ -14080,13 +14112,25 @@ export class AgentMuxClient {
               const sameState = saved.semanticStatus?.nativeTurnId === observation.nativeTurnId &&
                 saved.semanticStatus.state === observation.state &&
                 JSON.stringify(saved.semanticStatus.failure) === JSON.stringify(observation.failure)
-              if (sameState && (observation.state !== 'working' || observation.nativeObservedAt === undefined ||
-                observation.nativeObservedAt <= saved.semanticStatus!.observedAt)) return saved
               if (observation.state === 'working' && saved.semanticStatus?.source === 'native-hook' &&
                 (observation.nativeObservedAt === undefined || observation.nativeObservedAt <= saved.semanticStatus.observedAt)) return saved
               // Reading retained records never renews the native activity clock, including idle ends.
-              if (observation.initialSnapshot && observation.state === 'working' && (observation.nativeObservedAt === undefined ||
+              if (!sameState && observation.initialSnapshot && observation.state === 'working' && (observation.nativeObservedAt === undefined ||
                 !newerSequence && observation.nativeObservedAt <= (saved.semanticStatus?.observedAt ?? 0))) return saved
+              const sequenced = sequence !== undefined && Number.isSafeInteger(sequence) && sequence >= 0
+              const advancesPosition = observation.state === 'working'
+                ? !position || changedStream || appended || sequenced && (position.sequence === undefined || sequence > position.sequence)
+                : !previousPosition && previousEnd?.recordId === observation.recordId
+              if ((sourcePosition || sequenced && !ended) && (!sameState || advancesPosition)) {
+                saved = { ...saved, nativeTurnEnds: ended ? saved.nativeTurnEnds! : turnScope,
+                  nativeStatusPosition: { nativeTurnId: observation.nativeTurnId, ...(sequenced ? { sequence } : {}),
+                    ...(sourcePosition ? { sourcePosition } : {}) } }
+              } else if (!sameState && saved.nativeStatusPosition) {
+                const { nativeStatusPosition: _previous, ...rest } = saved
+                saved = rest
+              }
+              if (sameState && (observation.state !== 'working' || observation.nativeObservedAt === undefined ||
+                observation.nativeObservedAt <= saved.semanticStatus!.observedAt)) return saved
               publishedState = observation.state
               const revision = nextActivityEvidenceRevision(saved)
               const eventAt = ended && previousEnd?.recordId === observation.recordId ? previousEnd.nativeObservedAt : observation.nativeObservedAt
@@ -14152,7 +14196,7 @@ export class AgentMuxClient {
             }
             const retained = next.semanticStatus
             if (source === observations && !nativeTargetSourceUnconfirmed(next) && retained?.source === 'native-transcript' &&
-                (displayAccepted || retained.state === observation.state && retained.nativeTurnId === observation.nativeTurnId ||
+                (displayAccepted || !otherTurn && retained.state === observation.state && retained.nativeTurnId === observation.nativeTurnId ||
                   otherTurn === 'prior' && previouslyConfirmed?.state === retained.state && previouslyConfirmed.nativeTurnId === retained.nativeTurnId &&
                   previouslyConfirmed.evidenceRevision === retained.evidenceRevision)) {
               source.confirmed = retained

@@ -26,7 +26,7 @@ export function taskHistoryRunId(session: ActivityEvidence) {
   return session.activityCommit?.retiredTasks?.restricted ? session.run.runId : undefined
 }
 
-function excludeRetiredTasks(commit: AgentActivityCommit): StoredActivityCommit {
+function excludeRetiredTasks({ sourceConflict: _conflict, ...commit }: StoredActivityCommit): StoredActivityCommit {
   return { ...commit, retiredTasks: { restricted: true, keys: [] } }
 }
 
@@ -117,7 +117,7 @@ function legacyPredecessors(session: ActivityEvidence, lookup: ActivityLookup, l
 
 function semanticTask(session: ActivityEvidence, now: number): AgentActivityObservation | undefined {
   const status = session.semanticStatus
-  if (!status?.stateEnteredAt) return
+  if (!status) return
   const { source, state, observedAt, stateEnteredAt, nativeTurnId } = status
   const time = agentTaskStateTime({ source, state, observedAt, stateEnteredAt, nativeTurnId }, now)
   if (!time) return
@@ -125,14 +125,14 @@ function semanticTask(session: ActivityEvidence, now: number): AgentActivityObse
   if (latest?.source === source && latest.activityState.run.runId === session.run.runId &&
     'state' in latest.activityState && latest.activityState.state === state && latest.activityState.stateEnteredAt === time) return
   return { id: JSON.stringify(['semantic-status', session.run.runId, source, observedAt]), source, createdAt: observedAt,
-    ...(time > stateEnteredAt && nativeTurnId ? { nativeTurnId } : {}),
-    activityState: { run: session.run, state, stateEnteredAt } }
+    ...(time === observedAt && time !== stateEnteredAt && nativeTurnId ? { nativeTurnId } : {}),
+    activityState: { run: session.run, state, ...(stateEnteredAt === undefined ? {} : { stateEnteredAt }) } }
 }
 
-function semanticDelivery(session: ActivityEvidence): AgentActivityCommit | undefined {
-  if (session.activityCommit || session.semanticStatus?.state !== 'done' || nativeActivitySourceConflicted(session)) return
+function semanticCommit(session: ActivityEvidence): AgentActivityCommit | undefined {
+  if (session.activityCommit || nativeActivitySourceConflicted(session)) return
   const latest = semanticTask(session, Date.now())
-  return latest && { latest, latestCommitted: false }
+  if (latest && (session.semanticStatus?.state === 'done' || latest.nativeTurnId)) return { latest, latestCommitted: false }
 }
 
 function compactTasks(previous: ActivityEvidence, commit: AgentActivityCommit, lookup: ActivityLookup, replaced: boolean) {
@@ -160,17 +160,27 @@ function compactTasks(previous: ActivityEvidence, commit: AgentActivityCommit, l
 }
 
 export function retainTaskEvidence(previous: ActivityEvidence | null | undefined, next: AgentMuxStoredAgentSession, lookup: ActivityLookup) {
-  const prior = previous?.activityCommit, commit = next.activityCommit
   if (!previous || previous.hostId !== next.hostId || previous.agentSessionId !== next.agentSessionId) return next
+  const prior = previous.activityCommit
+  if (prior && previous.run.runId !== next.run.runId && next.retiredRuns.at(-1)?.runId === previous.run.runId &&
+      next.activityCommit?.latest.activityState.run.runId !== next.run.runId) {
+    next = { ...next, activityCommit: prior }
+  }
+  const commit = next.activityCommit
   if (nativeActivitySourceConflicted(previous)) {
     if (!commit || previous.run.runId === next.run.runId) return next
     return { ...next, activityCommit: excludeRetiredTasks(commit) }
   }
   const status = previous.semanticStatus
-  const replaced = status?.stateEnteredAt !== undefined && (status.stateEnteredAt !== next.semanticStatus?.stateEnteredAt ||
-    status.state !== next.semanticStatus.state || status.source !== next.semanticStatus.source)
+  // Progress is independent of the state-entry clock. Only compact it when a
+  // replacement would discard it, never for an ordinary in-turn refresh.
+  const current = next.semanticStatus
+  const progress = status?.source === 'native-transcript' && status.state === 'working' && !!status.nativeTurnId
+  const replaced = !!status && (status.stateEnteredAt !== undefined || progress) &&
+    (!current || status.stateEnteredAt !== current.stateEnteredAt || status.state !== current.state || status.source !== current.source ||
+      progress && (!current.nativeTurnId || current.observedAt < status.observedAt))
   if (!commit) {
-    const activityCommit = replaced && semanticDelivery(previous)
+    const activityCommit = replaced && semanticCommit(previous)
     return activityCommit ? { ...next, activityCommit } : next
   }
   const advanced = commit.latest.id !== prior?.latest.id
@@ -199,7 +209,7 @@ function qualifyRetiredTasks(session: ActivityEvidence, commit: AgentActivityCom
 export function retiredActivity(session: AgentMuxStoredAgentSession, lookup: ActivityLookup) {
   const commit = session.activityCommit
   if (!commit) {
-    const activityCommit = semanticDelivery(session)
+    const activityCommit = semanticCommit(session)
     return activityCommit ? { activityCommit } : {}
   }
   if (nativeActivitySourceConflicted(session)) return { activityCommit: excludeRetiredTasks(commit) }

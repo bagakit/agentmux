@@ -12,6 +12,7 @@ type CodexSessionStatus = {
   nativeRecordId?: string
   initialSnapshot?: true
   sequence?: number
+  sourcePosition?: { sourceId: string; offset: number }
   state: 'working' | 'done' | 'error' | 'unknown'
   endReason?: NonNullable<CodexPromptEvidence['endReason']>
   nativeObservedAt?: number
@@ -60,6 +61,7 @@ function status(evidence: CodexPromptEvidence | null, context: CodexEvidenceCont
     ...(evidence.turnModelId ? { turnModelId: evidence.turnModelId } : {}),
     ...(evidence.nativeRecordId ? { nativeRecordId: evidence.nativeRecordId } : {}),
     ...(evidence.nativeOrdinal === undefined ? {} : { sequence: evidence.nativeOrdinal }),
+    ...(evidence.recordOffset === undefined ? {} : { sourcePosition: { sourceId: evidence.sourceId, offset: evidence.recordOffset } }),
     state: evidence.state === 'working' ? 'working' : evidence.endReason === 'failed' ? 'error' : evidence.endReason === 'completed' ? 'done' : 'unknown',
     ...(evidence.endReason ? { endReason: evidence.endReason } : {}),
     ...(evidence.observedAt === undefined ? {} : { nativeObservedAt: evidence.observedAt }),

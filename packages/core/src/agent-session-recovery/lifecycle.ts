@@ -27,7 +27,7 @@ import { reopenedPriorRuns, type AgentMuxLifecycleReservation, type AgentMuxPrep
 import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
 import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityRunEvidence, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult } from './continuity-contract.js'
 import { type AgentLifecycleHookBinding as AgentHookBinding } from '../hook-server.js'
-import type { AgentCapabilitySnapshot, AgentLaunchPromptInputPlan, AgentMuxAgentSession, AgentPromptMessageContent, AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
+import type { AgentCapabilitySnapshot, AgentLaunchPromptInputPlan, AgentMuxAgentSession, AgentPromptMessageContent, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentSessionHistoryPageOptions } from '../types.js'
 import { agentCreationIntentDigest } from '../agent-creation-authority.js'
 import type { AgentMuxAgentResumeInput, AgentMuxAgentReopenInput, AgentMuxAgentResumeOperationInput } from './resume-contract.js'
 import { captureLaunchPath, runRef, safeId, terminalHandshakeOperationIdentity, terminalInitialPromptReadinessIdentity, terminalEnvironment } from '../agent-runtime-helpers.js'
@@ -653,6 +653,16 @@ export class AgentSessionRunLifecycle {
       // starts; an unknown observation never prevents healthy native restoration.
       const nativePromptEvidence = provider.readPromptExecutionEvidence
         ? await (async () => {
+          const handle = retirement?.history?.nativeHandle
+          if (handle?.kind === 'provider') {
+            const options: AgentSessionHistoryPageOptions = handle.transcriptPath ? {}
+              : await this.ports.executors.sessionExecutorOptions(current, {}, current.agentSessionId)
+            return await provider.readPromptExecutionEvidence!({
+              ...(oldRun ? this.ports.providers.providerLaunch(current, oldRun) : { args: options.args ?? [] }),
+              ...(options.env ? { env: options.env } : {}),
+              workspacePath: current.workspacePath, nativeHandle: handle, requireCompleteNativeSnapshot: true
+            })
+          }
           const context = await this.ports.providers.providerNativeContext(current, oldRun ?? undefined)
           // Freeze the original machine cut, not the old Run's initial-idle projection.
           const { nativePromptPredecessor: _previousProjection, ...sourceContext } = context

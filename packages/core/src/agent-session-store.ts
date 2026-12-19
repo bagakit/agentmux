@@ -1558,6 +1558,19 @@ export function normalizeStoredAgentSession(value: unknown): AgentMuxStoredAgent
 function decodeStoredAgentSession(value: unknown, own: <T>(value: T) => T): AgentMuxStoredAgentSession {
   const source = record(value, 'Agent Session')
   const session = decodeAgentSession(source, 'stored', own)
+  let nativeStatusPosition: AgentMuxStoredAgentSession['nativeStatusPosition']
+  if (source.nativeStatusPosition !== undefined && source.nativeTurnEnds !== undefined) {
+    try {
+      const status = record(source.nativeStatusPosition, 'nativeStatusPosition')
+      const position = status.sourcePosition === undefined ? undefined : record(status.sourcePosition, 'sourcePosition')
+      if (position || status.sequence !== undefined) nativeStatusPosition = {
+        nativeTurnId: string(status.nativeTurnId, 'status native turn'),
+        ...(status.sequence === undefined ? {} : { sequence: timestamp(status.sequence, 'status sequence') }),
+        ...(position ? { sourcePosition: { sourceId: string(position.sourceId, 'status source'),
+          offset: timestamp(position.offset, 'status offset') } } : {})
+      }
+    } catch { /* An unreadable position cannot establish order or prevent Session access. */ }
+  }
   let nativeChildCheckpoint: AgentMuxStoredAgentSession['nativeChildCheckpoint']
   if (source.nativeChildCheckpoint !== undefined) {
     try {
@@ -1588,6 +1601,7 @@ function decodeStoredAgentSession(value: unknown, own: <T>(value: T) => T): Agen
     ...(source.nativeActor === undefined ? {} : { nativeActor: normalizePrivateNativeActor(source.nativeActor) }),
     ...(source.continuityExecutors === undefined ? {} : { continuityExecutors: own(source.continuityExecutors) }),
     ...(source.executorInvocation === undefined ? {} : { executorInvocation: own(source.executorInvocation) }),
+    ...(nativeStatusPosition ? { nativeStatusPosition } : {}),
     ...(source.nativeTurnEnds === undefined ? {} : { nativeTurnEnds: nativeTurnEnds(source.nativeTurnEnds) }),
     ...(source.nativeInteractionEnds === undefined ? {} : { nativeInteractionEnds: nativeInteractionEnds(source.nativeInteractionEnds) }),
     ...(source.interactionOperations === undefined ? {} : { interactionOperations: interactionOperations(source.interactionOperations, source.agentSessionId) }),

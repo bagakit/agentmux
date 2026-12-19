@@ -586,6 +586,8 @@ export type AgentProviderSessionStatus = {
   /** Reading a retained snapshot does not prove fresh activity. */
   initialSnapshot?: true
   sequence?: number
+  /** Exact append position. Offsets are comparable only within the same verified source generation. */
+  sourcePosition?: { sourceId: string; offset: number }
   nativeTurnId: string
   state: 'working' | 'done' | 'error' | 'unknown'
   /** Exact native end; unknown state alone never closes a turn or its child scope. */
@@ -1724,6 +1726,8 @@ export type AgentMuxStoredAgentSession = Omit<AgentMuxAgentSession, 'hookIngress
   /** Original response operation index. Retained after the live request settles; never broadcast. */
   interactionOperations?: Record<string, AgentMuxInteractionOperationReceipt>
 
+  /** Private order of the accepted transcript status, scoped by nativeTurnEnds alongside it. */
+  nativeStatusPosition?: Pick<AgentProviderSessionStatus, 'nativeTurnId' | 'sequence' | 'sourcePosition'>
   /** Exact ends for the original native-status source; private, independent of the current display state. */
   nativeTurnEnds?: {
     run: AgentMuxRunRef

@@ -1,5 +1,6 @@
 import type { TerminalMetadataWrite } from './prompt-submission-record.js'
 import { optionalInputEpoch } from './agent-prompt-condition.js'
+import { retainTaskEvidence } from './session-directory-time.js'
 import type { AgentMuxAgentStopProgress, AgentMuxAgentStopRecord, AgentMuxStopSupersededResume } from './agent-stop-receipt.js'
 import type { ResumeResolutionRequest } from './agent-prepared-resume.js'
 import type { ExecutorCreationIntent } from './executor-rotation.js'
@@ -452,14 +453,15 @@ export class AgentMuxAgentSessionRegistry {
   /** The acknowledged Run remains usable while its original prepared commit is unconfirmed. */
   async rememberStartedResume(reservation: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>,
     value: AgentMuxStoredAgentSession): Promise<AgentMuxStoredAgentSession> {
-    const session = normalizeStoredAgentSession(value), prepared = reservation.preparedSession
+    const proposed = normalizeStoredAgentSession(value), prepared = reservation.preparedSession
     const [original, canonical] = await Promise.all([
       this.store.loadResumeCorrelation(reservation.agentSessionId, reservation.operationId), this.store.readMetadata(reservation.agentSessionId)
     ])
     if (!original || original.reservationId !== reservation.reservationId || original.ownerId !== reservation.ownerId ||
-      !isDeepStrictEqual(original.preparedSession, prepared) || !canonical || !this.matchesStartedResume(reservation, session, canonical)) {
+      !isDeepStrictEqual(original.preparedSession, prepared) || !canonical || !this.matchesStartedResume(reservation, proposed, canonical)) {
       throw new AgentMuxError('The acknowledged resume no longer matches its original prepared owner.', 'STALE_AGENT_SESSION')
     }
+    const session = retainTaskEvidence(canonical, proposed, () => undefined)
     const previous = this.sessions.get(session.agentSessionId)
     if (previous && !sameRun(previous.run, reservation.expectedRun) && !sameRun(previous.run, session.run)) throw new AgentMuxError('The resume projection has another current Run.', 'STALE_AGENT_SESSION')
     this.assertAvailable(session)
