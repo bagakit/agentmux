@@ -711,6 +711,30 @@ it.each(['prefix', 'picker', 'failed'])('waits for the chosen reference before c
   expect(queue).not.toHaveBeenCalled()
 })
 
+it('keeps a second editor from handing off the draft while the selected reference resolves', async () => {
+  const note = slowNote()
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  await dom.render(<>
+    <AgentSessionComposer sessionId="agent-1" />
+    <section aria-label="Peer"><AgentSessionComposer sessionId="agent-1" renderDraftAction={renderScheduleCopy} /></section>
+  </>)
+  await text('Review &Plan')
+  await choose(button => !!button.textContent?.includes('Plan'))
+  await wait(() => expect(document.body.textContent).toContain('Preparing reference'))
+  const peer = dom.container.querySelector('[aria-label="Peer"]')!
+  const clock = peer.querySelector<HTMLButtonElement>('.composer-delivery-action')!
+  const submit = peer.querySelector<HTMLButtonElement>('.composer-send:not(.composer-send--working)')!
+  await act(async () => submit.click())
+  expect(send).not.toHaveBeenCalled()
+  expect(clock.disabled).toBe(true)
+  await act(async () => note.finish())
+  await wait(() => expect(clock.disabled).toBe(false))
+  expect(send).not.toHaveBeenCalled()
+  await act(async () => submit.click())
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]![1]).toContain('amux://recall/today?library=work')
+})
+
 it.each(['prefix', 'picker'])('does not hand off the draft before a chosen Recall resolves via %s', async via => {
   const note = slowNote()
   const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(true)

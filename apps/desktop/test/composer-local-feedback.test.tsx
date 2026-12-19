@@ -261,6 +261,46 @@ it.each(['send', 'queue'] as const)('keeps the current draft and its preparing i
   expect(dom.draft(sid)).toBeUndefined()
 })
 
+it('shares screenshot preparation only with editors of the same draft and releases it on close', async () => {
+  const session = composerSession(), other = composerSession('other-agent')
+  useAppStore.setState({ sessions: [{ ...session, status: { ...session.status, state: 'working' } }, other],
+    agentComposerDrafts: { [session.id]: 'Pending screenshot', [other.id]: 'Independent work' } })
+  const capture = deferred<string | null>()
+  const take = vi.spyOn(api.ui, 'captureScreenshot').mockReturnValue(capture.promise)
+  const queue = vi.spyOn(useAppStore.getState(), 'enqueueAgentSteer').mockReturnValue(false)
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  const list = vi.spyOn(api.schedule, 'list')
+  const render = (open: boolean) => dom.render(<>
+    {open && <AgentSessionComposer sessionId={session.id} renderDraftAction={renderScheduleCopy} />}
+    <section aria-label="Peer"><AgentSessionComposer sessionId={session.id} renderDraftAction={renderScheduleCopy} /></section>
+    <section aria-label="Other"><AgentSessionComposer sessionId={other.id} renderDraftAction={renderScheduleCopy} /></section>
+  </>)
+  await render(true)
+  await dom.click('.composer-tool--mode')
+  await dom.click('[aria-label="Capture a screen region"]')
+  expect(take).toHaveBeenCalledOnce()
+  const peer = dom.container.querySelector('[aria-label="Peer"]')!
+  const editor = peer.querySelector<HTMLElement>('[role="textbox"]')!
+  const clock = peer.querySelector<HTMLButtonElement>('.composer-delivery-action')!
+  await dom.press('Enter', {}, editor)
+  await dom.press('Enter', { metaKey: true }, editor)
+  await act(async () => clock.click())
+  expect(queue).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+  expect(list).not.toHaveBeenCalled()
+  expect(clock.disabled).toBe(true)
+  expect(dom.draft()).toBe('Pending screenshot')
+  await dom.click('[aria-label="Other"] .composer-send')
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]![0]).toBe(other.id)
+  await render(false)
+  expect(clock.disabled).toBe(false)
+  await act(async () => capture.resolve(null))
+  expect(queue).not.toHaveBeenCalled()
+  await dom.press('Enter', {}, editor)
+  expect(queue).toHaveBeenCalledOnce()
+})
+
 it('holds Send, Queue and Schedule until the screenshot is inserted or cancelled', async () => {
   const session = composerSession()
   useAppStore.setState({ sessions: [{ ...session, status: { ...session.status, state: 'working' } }] })
