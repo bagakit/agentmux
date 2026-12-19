@@ -177,7 +177,7 @@ function SessionObservation({ scope, active, revision, open, metricName, ...view
           <div className="usage-speed__head"><span>{turn.ended ? 'Measured average' : paused ? 'Waiting' : 'Recent speed'}</span>
             <strong>{measured.value ?? '—'}</strong></div>
           {turn.samples.length > 1 && <PerformanceTrend key={turn.id} live={!turn.ended && !paused && !current?.expired} color="var(--green)" unit="tok/s" label="Estimated speed"
-            points={turn.samples.map(point => ({ id: String(point.at), at: point.at, value: Number(point.rate.toFixed(1)) }))} />}
+            points={turn.samples.map(point => ({ id: String(point.at), at: point.at, value: point.rate, detail: format.format(point.rate) + ' tok/s' }))} />}
           <dl>{[['Output', turn.outputTokens], ['Avg · tok/s', average], ['Peak · tok/s', last && Math.max(...turn.samples.map(s => s.rate))]].map(([label, value]) =>
             <div key={label}><dt>{label}</dt><dd>{typeof value === 'number' ? (label === 'Output' ? count : format).format(value) : '—'}</dd></div>)}</dl>
           <p className="performance-note">{measured.detail}{turn.measuredMs > 0 && <> · {count.format(turn.measuredTokens)} tokens in {format.format(turn.measuredMs / 1000)}s measured</>}</p>

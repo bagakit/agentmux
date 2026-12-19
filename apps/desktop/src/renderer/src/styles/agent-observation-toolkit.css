@@ -5,7 +5,6 @@
 .usage-speed dl > div + div { border-left: 1px solid var(--line); padding-left: var(--sp-4); }
 .usage-speed dt { color: var(--text-2); font-size: var(--fs-meta); }
 .usage-speed dd { margin: 2px 0 0; font-size: var(--fs-title); font-weight: 550; }
-.usage-speed .performance-trend { height: 68px; }
 
 .performance-popover:has(.fleet-output) {
   width: min(586px,var(--toolkit-available-width,calc(100vw - 24px)));
@@ -47,7 +46,7 @@
 .fleet-output__legend small { margin-inline-start: auto; font-size: inherit; }
 .fleet-output .performance-trend-reader { display: grid; grid-template-columns: minmax(0,1fr) 4.6em; row-gap: var(--sp-3); }
 .fleet-output .performance-trend {
-  display: block; height: auto; margin: 0;
+  margin: 0;
   background: radial-gradient(circle, var(--line-soft) .7px, transparent .9px) 0 0 / 8px 8px;
 }
 .performance-trend-scales { position: relative; font-size: var(--fs-micro); color: var(--green-text); }

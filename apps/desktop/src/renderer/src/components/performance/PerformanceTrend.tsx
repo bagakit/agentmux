@@ -36,14 +36,14 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
   let latestIndex = -1
   for (let index = points.length - 1; index >= 0; index--) if (available(points[index]!.value)) { latestIndex = index; break }
   // Paired bars share the cursor and the bin centres, but have their own scale.
-  const width = bins ? 216 : 180
+  const width = bins ? 216 : unit === 'tok/s' ? 320 : 180
   const barColor = bins?.barColor
   const barBase = 69, barSize = 16
   const baseline = barColor ? barBase : 43
   const reportMax = bins ? Math.max(0, ...points.map(point => point.reports ?? 0)) : 0
   const height = bins ? baseline + 10 : 48
   const peak = bins && points[bins.peakIndex]
-  const ceiling = Math.max(bins ? 0 : 1, ...valid.map(point => point.value!))
+  const ceiling = Math.max(unit === 'tok/s' ? 0 : 1, ...valid.map(point => point.value!))
   const levels = ceiling ? [ceiling, ceiling / 2, 0] : [0]
   const max = (ceiling || 1) * 1.12
   const step = width / Math.max(1, points.length)
@@ -82,7 +82,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
     'Last ' + bins.durationMs / 1000 + 's')
   const value = point ? available(point.value) ? `${String(point.value)}${unit === '%' ? '%' : ' ' + unit}` : 'Unavailable' : expired ? 'Sample expired' : 'Explore samples'
   return <div className="performance-trend-reader" style={{ color }} data-compact={compact || undefined} data-live={live || undefined}>
-    <svg ref={chart} className="performance-trend" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio={unit === 'tok/s' && !bins ? 'none' : undefined} role="group" aria-roledescription="sample chart" tabIndex={points.length ? 0 : undefined}
+    <svg ref={chart} className="performance-trend" viewBox={`0 0 ${width} ${height}`} role="group" aria-roledescription="sample chart" tabIndex={points.length ? 0 : undefined}
       aria-label={`${label} history`} aria-describedby={detailId} data-toolkit-local-escape={selected !== null || hover !== null ? '' : undefined}
       onPointerMove={event => {
         if (bins && event.currentTarget.hasPointerCapture(event.pointerId)) pin(nearest(event))
