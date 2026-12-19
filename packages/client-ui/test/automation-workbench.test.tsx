@@ -278,7 +278,6 @@ function batch(rows: Row[]) {
   const plan: AutomationPreview = {
     id: 'original',
     action: 'pause',
-    expiresAt: Date.now() + minute,
     items: rows.map((row, index) => ({ row, ready: index === 0, ...(index && { reason: 'Managed by Goal' }) })),
   }
   const preview = vi.fn(async () => plan)
@@ -347,10 +346,10 @@ it('can reconcile a retained request from history without creating a plan or app
   expect(controller.apply).not.toHaveBeenCalled()
 })
 
-it('rejects expired previews and does not apply on dismissal', async () => {
+it('shows a controller refusal without resubmitting an expired preview on dismissal', async () => {
   const rows = [rule('Release')]
   const controller = batch(rows)
-  controller.plan.expiresAt = Date.now() - 1
+  controller.apply.mockRejectedValueOnce(Object.assign(new Error('Preview expired'), { undispatched: true }))
   props = { ...props, hosts: [host('host-a', rows)], batch: controller }
   draw()
   await click(action('Batch actions'))
@@ -359,7 +358,7 @@ it('rejects expired previews and does not apply on dismissal', async () => {
   await click(action('Pause future checks · 1'))
   expect(find('[role=alert]').textContent).toContain('expired')
   await click(action('Close'))
-  expect(controller.apply).not.toHaveBeenCalled()
+  expect(controller.apply).toHaveBeenCalledExactlyOnceWith(controller.plan)
   expect(controller.inspect).not.toHaveBeenCalled()
 })
 

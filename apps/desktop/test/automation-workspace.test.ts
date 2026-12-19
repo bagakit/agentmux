@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
+import { AgentMuxControlServer, connectAgentMuxRpc, type AgentMuxRpcCallContext } from '@agentmux/core'
 import type { BatchApply, BatchPreview, Row } from '@agentmux/automation'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { arrangement, workspaceFixture } from '../../host/test/automation-workspace-fixture'
@@ -90,6 +90,46 @@ it('rejects route injection, corrupt journal keys and failed checkpoints before 
 
 const localRule: Row = { ref: { kind: 'schedule', hostId: 'local', scheduleId: 'daily' }, basis: 'v1',
   target: { kind: 'agent', id: 'a', label: 'Agent' }, state: 'active', actions: ['pause'], title: 'Daily', ruleLabel: 'daily', origin: 'manual' }
+
+it.each(['ready', 'expired', 'revoked'])('lets the original Hosts decide eligibility across opposite clock offsets (%s)', async mode => {
+  const user: AgentMuxRpcCallContext = { transport: 'unix', principal: { kind: 'user', id: 'viewer' } }
+  const skew = 180_000
+  const now = vi.spyOn(Date, 'now').mockReturnValue(skew + 100)
+  onTestFinished(() => now.mockRestore())
+  const hosts = new Map<string, Awaited<ReturnType<typeof workspaceFixture>>>()
+  const rows: Row[] = []
+  for (const [id, delta] of [['local', skew], ['behind', 0], ['ahead', 2 * skew]] as const) {
+    const root = await mkdtemp(join(tmpdir(), 'owner-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const owner = await workspaceFixture(root, [arrangement('same', { nextCheckAt: 5 * skew })])
+    onTestFinished(owner.stop)
+    owner.advance(delta)
+    hosts.set(id, owner)
+    const page = await owner.automation.call('automation.list', { scope: { kind: 'authorized' }, view: 'all' }, user)
+    const row = page.rows[0]!
+    rows.push({ ...row, ref: { ...row.ref, hostId: id } })
+  }
+  let revoked = false
+  const call: Call = (host, method, input) => hosts.get(host)!.automation.call(method, input,
+    revoked && host === 'ahead' ? { ...user, principal: { kind: 'device', id: 'viewer' } } : user)
+  const { controller } = createAutomationBatches(call, { load: async () => [], save: vi.fn() }, vi.fn(), routes)
+  const plan = await controller.preview('pause', rows)
+  expect(plan.items.every(item => item.ready)).toBe(true)
+  if (mode === 'expired') hosts.get('ahead')!.advance(120_000)
+  revoked = mode === 'revoked'
+  const receipt = await controller.apply(plan)
+  const accepted = mode === 'ready'
+  expect(receipt.items.map(item => item.status)).toEqual(['confirmed', 'confirmed', accepted ? 'confirmed' : 'unknown'])
+  if (!accepted) expect(receipt.items[2]?.reason).toContain(revoked ? 'permission denied' : 'Preview expired')
+  for (const [id, owner] of hosts) {
+    const changed = accepted || id !== 'ahead'
+    expect(await owner.store.load()).toMatchObject([{ status: changed ? 'paused' : 'active', revision: changed ? 2 : 1 }])
+    const saved = await owner.automation.call('automation.batch.inspect', { batchId: plan.id }, user)
+    expect(!!saved).toBe(changed)
+    expect(owner.probes).toEqual([])
+  }
+})
+
 function ready({ batchId, items }: BatchPreview) {
   return { hostId: 'local', batchId, planId: 'plan', expiresAt: Date.now() + 60000,
     items: items.map(({ itemId }) => ({ itemId, eligibility: 'ready', effect: 'pause-future' })) }
