@@ -70,17 +70,28 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-it.each(['same page', 'another page'])('a failed full save never retries text already confirmed before a later edit (%s)', async mode => {
+it.each([
+  ['same page', 'oversized first'], ['another page', 'oversized first'],
+  ['same page', 'earlier full ACK'], ['another page', 'earlier full ACK']
+])('a failed full save never retries text already confirmed before a later edit (%s, %s)', async (mode, order) => {
   const local = createLocalDrafts(), large = 'x'.repeat(65537), other = 'other-draft'
   local.drafts.set(draftKey, 'v0')
   await local.saveText(draftKey, undefined)
-  local.drafts.set(other, large)
-  await local.saveText(other, undefined)
-  expect(local.hasUnconfirmedSave).toBe(true)
+  const oversized = () => {
+    local.drafts.set(other, large)
+    return local.saveText(other, undefined)
+  }
+  const earlier = order === 'earlier full ACK' ? local.save('durable') : undefined
+  if (!earlier) {
+    await oversized()
+    expect(local.hasUnconfirmedSave).toBe(true)
+  }
   local.drafts.set(draftKey, 'v1')
   const written = local.saveText(draftKey, 'v0')
+  if (earlier) expect(await earlier).toBe(true)
+  const pending = earlier && oversized()
   const failed = local.save('durable')
-  await written
+  await Promise.all([written, pending])
   expect(await failed).toBe(false)
   expect(createLocalDrafts().drafts.get(draftKey)).toBe('v1')
   const writer = mode === 'another page' ? createLocalDrafts() : local
