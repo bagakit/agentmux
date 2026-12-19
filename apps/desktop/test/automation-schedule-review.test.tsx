@@ -484,7 +484,7 @@ it('rechecks a stale control revision and lets the user explicitly act on the ne
   expect(element(toggle).textContent).toBe('Resume')
 })
 
-it.each(['before back', 'after back', 'lost reply'])('refreshes only the schedule owner on confirmed pause %s', async order => {
+it.each(['before back', 'after back', 'lost reply', 'manual check', 'conflict'])('refreshes only the schedule owner on confirmed pause %s', async order => {
   const schedule = { ...saved({ target, everyMs: 300000, prompt: message, operationId: 'creation' }).schedule, targetAgentId: 'durable' }
   const peer = { id: 'peer', kind: 'ssh' as const, hostname: 'remote', label: 'Remote' }
   useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, peer] },
@@ -508,6 +508,23 @@ it.each(['before back', 'after back', 'lost reply'])('refreshes only the schedul
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
   await click('.aw-rule')
   await click('.aw-detail section button')
+  if (order === 'manual check' || order === 'conflict') {
+    current = { ...schedule, revision: 2, status: 'paused' }
+    vi.mocked(api.schedule.inspect).mockResolvedValue(receipt(current))
+    if (order === 'conflict') {
+      pause.mockRejectedValueOnce(refusal('SCHEDULE_REVISION_CONFLICT'))
+      await click('.schedule-arrangement__toggle')
+      expect(pause).toHaveBeenCalledOnce()
+    } else {
+      await click('.schedule-arrangement__details .calendar-schedules__actions button')
+      expect(pause).not.toHaveBeenCalled()
+    }
+    expect(element('.schedule-arrangement__toggle').textContent).toBe('Resume')
+    await click('.automation-window__target header button')
+    expect(element('.aw-detail section').textContent).toContain('Paused')
+    expect(list.mock.calls.map(([host]) => host)).toEqual(['local', 'peer', 'local'])
+    return
+  }
   await click('.schedule-arrangement__toggle')
   expect(pause).toHaveBeenCalledOnce()
   const back = () => click('.automation-window__target header button')
