@@ -57,6 +57,29 @@ async function refreshVisible() {
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
 }
 
+it.each(['overview', 'calendar', 'list'])('keeps controls and adjacent schedules when %s dates are unrepresentable', async mode => {
+  const { calendar: _calendar, ...base } = saved()
+  const broken = parseScheduleRecord({ ...base, afterMs: 60000, nextCheckAt: Number.MAX_SAFE_INTEGER, lastOccurrenceAt: Number.MAX_SAFE_INTEGER - 1 })
+  const neighbor = saved({ loopId: 'healthy' })
+  const pause = vi.spyOn(api.schedule, 'pause').mockImplementation(async ({ operationId, expectedRevision }) =>
+    receipt({ ...broken, status: 'paused', revision: 2, lastMutation: { operationId, expectedRevision, action: 'pause' } }))
+  const accepted = vi.fn()
+  const props = { timezone: calendar.timezone, now: neighbor.nextCheckAt, onReceipt: accepted,
+    quickActions: mode === 'overview', calendarSummary: mode === 'calendar' }
+  await dom.render(<ol>
+    <ScheduleArrangementRow schedule={broken} {...props} />
+    <ScheduleArrangementRow schedule={neighbor} {...props} />
+  </ol>)
+  const row = dom.container.querySelector('[data-schedule-id="saved-calendar"]')!
+  expect(row.textContent).toContain('Time unavailable')
+  expect(row.querySelector('time')).toBeNull()
+  expect(row.textContent).not.toMatch(/left|Invalid Date/)
+  expect(dom.container.querySelector('[data-schedule-id="healthy"] time')?.getAttribute('datetime')).toBe(new Date(neighbor.nextCheckAt).toISOString())
+  await clickText(props.quickActions ? 'Pause' : 'Pause arrangement')
+  await vi.waitFor(() => expect(accepted).toHaveBeenCalledWith(expect.objectContaining({ loopId: broken.loopId, status: 'paused' })))
+  expect(pause).toHaveBeenCalledWith(expect.objectContaining({ scheduleId: broken.loopId, expectedRevision: broken.revision }))
+})
+
 describe('original Thread occurrence', () => {
   const mote = { spaceId: 'home', zoneId: 'home-zone', expectedResource: {
     hostId: target.hostId, workspaceId: 'workspace', workspacePath: target.workspacePath } }
