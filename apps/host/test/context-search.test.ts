@@ -335,6 +335,8 @@ test('seeks both sent indexes and fetches just the winning body as unrelated arc
   const all = await measure({ ...input, sources: 'all' })
   expect(all.projected).toEqual(['c'])
   expect(all.bodies).toHaveLength(1)
+  const allNext = await measure({ ...input, sources: 'all', cursor: all.page.next! })
+  expect(allNext.projected).toEqual(['b'])
   const changes = () => Number(db.prepare('SELECT total_changes() AS total').get()!.total)
   const before = changes()
   const add = db.prepare('INSERT INTO channels(source) VALUES (?)')
@@ -342,12 +344,21 @@ test('seeks both sent indexes and fetches just the winning body as unrelated arc
   const record = ['signals','personal_signals'].map(table => db.prepare(`INSERT INTO ${table} VALUES (?,?,?,?)`))
   db.exec('BEGIN')
   const extra = 512
+  const keys: string[] = []
   for (let index = 0; index < extra; index++) {
     const key = sourceKey({ ...second, channelId: String(index) })
     add.run(key)
     save.run(key)
-    record[index % 2]!.run(index + 4,key,'other',JSON.stringify(message('other',1)))
+    keys.push(key)
   }
+  db.exec('COMMIT')
+  const emptySources = await measure({ ...input, sources: 'all' })
+  const emptyNext = await measure({ ...input, sources: 'all', cursor: emptySources.page.next! })
+  expect(emptySources.page.sourceCount).toBe(extra + 1)
+  expect([emptySources.calls,emptyNext.calls]).toEqual([all.calls,allNext.calls])
+  db.exec('BEGIN')
+  const unrelated = JSON.stringify(message('other',1,{ text: '其他消息' }))
+  for (const [index,key] of keys.entries()) record[index % 2]!.run(index + 4,key,'other',unrelated)
   db.exec('COMMIT')
   expect(changes() - before).toBe(extra * 3)
   db.exec('DELETE FROM signals WHERE seq=4')
@@ -358,6 +369,12 @@ test('seeks both sent indexes and fetches just the winning body as unrelated arc
   expect(expanded.bodies).toEqual(all.bodies)
   expect(expanded.projected).toEqual(all.projected)
   expect(expanded.statements).toEqual(all.statements)
+  const expandedNext = await measure({ ...input, sources: 'all', cursor: expanded.page.next! })
+  expect(expandedNext.page).toMatchObject({ sourceCount: extra + 1, checked: 1, items: allNext.page.items })
+  expect(expandedNext.projected).toEqual(allNext.projected)
+  expect(expandedNext.bodies).toEqual(allNext.bodies)
+  expect(expanded.calls - all.calls).toBeLessThanOrEqual(extra - 1)
+  expect(expandedNext.calls - allNext.calls).toBeLessThanOrEqual(2 * (extra - 1))
   const plan = targeted.statements.flatMap(sql => db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(row => String(row.detail)))
   expect(plan.filter(step => /\bSCAN\b|TEMP B-TREE/.test(step) && !step.includes('context_identity'))).toEqual([])
   for (const index of ['by_channel','by_personal'])
@@ -367,4 +384,12 @@ test('seeks both sent indexes and fetches just the winning body as unrelated arc
     expect(seeks.some(step => step.includes('rowid<?'))).toBe(true)
     expect(seeks.some(step => step.includes('<expr><?'))).toBe(true)
   }
+  const sparse = { sources: 'all', text: '海报' } as const
+  let page = await sample.search(sparse)
+  expect(page.items.map(item => item.ref.sequence)).toEqual([3,2])
+  for (const sequence of [418,318,218,118,18]) {
+    expect(page).toMatchObject({ checked: 100, next: { at: 1, sequence } })
+    page = await sample.search({ ...sparse, cursor: page.next! })
+  }
+  expect(page).toMatchObject({ checked: 14, next: null, items: [{ ref: { source: first, sequence: 1 } }] })
 })
