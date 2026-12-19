@@ -230,3 +230,61 @@ it('hiding every presentation retains original DOM and draft without background 
   expect(useAppStore.getState().agentSteerQueues[sid] ?? []).toEqual([])
   for (const control of controls) expect(control).not.toHaveBeenCalled()
 })
+
+// A message shortcut and an explicit Derive selection share the same native menu.
+// Only the latter requires the exact public final answer of the current source.
+function derivePageItems(mode: 'final' | 'progress' | 'unconfirmed' | 'replaced' | 'read-only') {
+  session = { ...session, nativeHandle: { kind: 'provider', providerId: source.providerId,
+    sessionId: mode === 'replaced' ? 'other-native' : source.nativeSessionId } }
+  const neighbor = { ...session, id: 'neighbor-display', hostId: 'another-host', control: { ...session.control, hostId: 'another-host' },
+    nativeHandle: { kind: 'provider' as const, providerId: source.providerId, sessionId: source.nativeSessionId } }
+  useAppStore.setState({ sessions: [neighbor, session] })
+  page = { ...page, items: [{ ...nativeItem(), turnId: 'original-turn', messagePhase: mode === 'progress' ? 'progress' : 'final',
+    contentParts: [
+      { kind: 'text', text: 'Selected public answer', ...(mode === 'unconfirmed' ? {} : { contentEligibility: 'public' as const }) },
+      { kind: 'text', text: 'Do not transfer this unconfirmed part', contentEligibility: 'unconfirmed' }
+    ] }] }
+}
+async function openReplyMenu(location: HTMLElement) {
+  const trigger = location.querySelector<HTMLButtonElement>('[data-native-record-id="original-native-reply"] .conversation-actions-trigger')!
+  expect(trigger).not.toBeNull()
+  await act(async () => trigger.click())
+  const menu = document.querySelector<HTMLElement>('[role="menu"][aria-label="消息操作"]')!
+  expect(menu.textContent).toContain('复制完整消息')
+  const derive = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(node => node.textContent === '从整条回复派生')
+  return { trigger, derive }
+}
+
+it.each(['primary', 'secondary'] as const)('Derive from an exact final reply isolates only its %s Region and restores the unsent editor and focus', async placement => {
+  derivePageItems('final')
+  const location = await render({ primary: placement === 'primary', secondary: placement === 'secondary' })
+  const { trigger, derive } = await openReplyMenu(location)
+  const original = location.querySelector<HTMLElement>('.ProseMirror')!
+  const stack = original.closest<HTMLElement>('.agent-input-stack')!
+  expect(derive).toBeDefined()
+  await act(async () => derive!.click())
+  const stage = location.querySelector<HTMLElement>('[data-derived-page]')!
+  expect(stage).not.toBeNull()
+  expect(stage.textContent).toContain('Selected public answer')
+  expect(stage.textContent).not.toContain('Do not transfer')
+  expect(stage.contains(document.activeElement)).toBe(true)
+  expect(stack.inert).toBe(true)
+  expect(trigger.closest('[inert]')).not.toBeNull()
+  expect(stage.closest('[inert]')).toBeNull()
+  await act(async () => stage.querySelector<HTMLButtonElement>('[data-takeover-close]')!.click())
+  expect(stage.isConnected).toBe(false)
+  expect(document.activeElement).toBe(trigger)
+  expect(stack.inert).toBe(false)
+  expect(location.querySelector('.ProseMirror')).toBe(original)
+  expect(original.textContent).toBe(originalDraft)
+  expect(useAppStore.getState().agentComposerDrafts[sid]).toBe(originalDraft)
+  expect(useAppStore.getState().agentSteerQueues[sid] ?? []).toEqual([])
+  for (const control of controls) expect(control).not.toHaveBeenCalled()
+})
+it.each(['progress', 'unconfirmed', 'replaced', 'read-only'] as const)('Derive stays unavailable (%s) while the original menu remains usable', async mode => {
+  derivePageItems(mode)
+  const { derive } = await openReplyMenu(await render({ readOnly: mode === 'read-only' }))
+  expect(derive).toBeUndefined()
+  expect(useAppStore.getState().agentComposerDrafts[sid]).toBe(originalDraft)
+  for (const control of controls) expect(control).not.toHaveBeenCalled()
+})
