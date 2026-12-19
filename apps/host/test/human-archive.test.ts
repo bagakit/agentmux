@@ -4,6 +4,8 @@ import type { ContextSignal, UserContextChannel } from '@agentmux/core'
 import { appendSignals, historyPage, signalSchema } from '../src/context/human/signals.js'
 import { parseHumanSourceParams, parseHumanSourceResult } from '../../../packages/core/src/context/human-sources.js'
 import { feishuMessageParts, feishuResourceType } from '../../../packages/connectors/src/human/feishu-content.js'
+import { createFeishuContextChannel } from '../../../packages/connectors/src/human/feishu.js'
+import { createFeishuCliContextChannel } from '../../../packages/connectors/src/human/feishu-cli.js'
 import { messagePage } from '../../../packages/connectors/src/human/feishu-history.js'
 import { openHistoryWindow } from '../../../packages/connectors/src/human/history.js'
 import { fixture, person, ref, source as chat, target } from './helpers/context-heartbeat.js'
@@ -173,6 +175,41 @@ it('restores only visible native attachments on a personal reread and keeps the 
   expect(await download(1,'file_old')).toMatchObject({base64:Buffer.from('file').toString('base64')})
   expect(await download(2,'img_second')).toMatchObject({base64:Buffer.from('image').toString('base64')})
   expect(resource).toHaveBeenCalledTimes(2)
+})
+
+it.each([createFeishuContextChannel(),createFeishuCliContextChannel()])('rechecks a conflicting personal resource list from the same original with $adapterId', async channel => {
+  const collect = vi.fn<UserContextChannel['collect']>()
+  const resource = vi.fn<NonNullable<UserContextChannel['resource']>>(async (_source, event, key) => Buffer.from(feishuResourceType(event,key)))
+  const sample = fixture(false,chat.accountId,undefined,[{
+    adapterId:chat.adapterId, account:async()=>chat.accountId, collect, resource,
+    messageParts:channel.messageParts!, resourceKeys:channel.resourceKeys!
+  }])
+  const content = JSON.stringify({i18n_elements:{
+    zh_cn:[{tag:'select_img',options:[{img_key:'img_zh',value:{img_key:'img_private'}}]}],
+    en_us:[{tag:'img',img_key:'img_en'}]
+  }})
+  const source = chat
+  const record = {...row('om_pick',100), kind:'card' as const, text:content}
+  const call = sample.host.owner.call.bind(sample.host.owner)
+  const save = async (cursor:string, resources:string[]) => {
+    collect.mockResolvedValueOnce({cursor,more:false,events:[{...record,resources}]})
+    return (await call('context.collect',{source},person)).page?.written
+  }
+  await call('context.source',{source,enabled:true,retention:'full'},person)
+  expect(await save('previous',['img_en'])).toBe(1)
+  expect(await save('unverified',['img_private'])).toBe(0)
+  expect(await save('verified',['img_zh'])).toBe(1)
+  expect(await save('repeat',['img_zh'])).toBe(0)
+  sample.reopen()
+  const reopen = sample.host.owner.call.bind(sample.host.owner)
+  const item = await reopen('context.item',{source,sequence:1,rich:'styled'},person)
+  expect(item.event).toEqual({...record,resources:['img_zh']})
+  expect(item.parts).toEqual([{kind:'image',resourceId:'img_zh'}])
+  for (const resourceId of ['img_en','img_private'])
+    await expect(reopen('context.resource',{source,sequence:1,resourceId},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  expect(resource).not.toHaveBeenCalled()
+  await expect(reopen('context.resource',{source,sequence:1,resourceId:'img_zh'},person)).resolves.toMatchObject({resourceId:'img_zh'})
+  expect(resource).toHaveBeenCalledOnce()
 })
 
 it('reads a sparse topic across both archives in sent order, independent of unrelated rows and ties', () => {
