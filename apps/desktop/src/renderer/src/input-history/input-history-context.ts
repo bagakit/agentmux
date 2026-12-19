@@ -3,6 +3,7 @@ import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { AppState } from '../store'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { agentDisplayName } from '../lib/workbench-tabs'
+import { spatialDraftKeys } from '../lib/local-retained-inputs'
 import type { InputHistoryRecord } from './input-history-feed'
 
 export function inputHistoryMotes(graph: AgentMuxSpatialGraph | null) {
@@ -13,9 +14,11 @@ export function inputHistoryMotes(graph: AgentMuxSpatialGraph | null) {
   }
   const tabZones = new Map(graph?.tabs.map(tab => [tab.tabId, tab.zoneId]))
   const drafts = new Map<string, string | null>()
-  for (const { regionId, tabId } of graph?.regions ?? []) {
-    const zone = tabZones.get(tabId)
-    drafts.set(regionId, zone && !drafts.has(regionId) ? zoneMotes.get(zone) ?? null : null)
+  if (graph) for (const region of graph.regions) {
+    const zone = tabZones.get(region.tabId)
+    const mote = zone ? zoneMotes.get(zone) ?? null : null
+    for (const key of spatialDraftKeys(graph, region))
+      drafts.set(key, drafts.has(key) && drafts.get(key) !== mote ? null : mote)
   }
   return { names, drafts }
 }
@@ -28,11 +31,12 @@ export function inputHistoryContext(record: InputHistoryRecord, state: ContextSt
   const route = record.route
   const sourceHostId = record.sourceHostId ?? route?.hostId
   const local = Boolean(localHostId && sourceHostId === localHostId && route?.hostId === localHostId)
-  const agent = route ? agentSessionPresentationIndex(state.sessions).get(route.agentSessionId)
-    ?.find(session => session.hostId === route.hostId && session.control.agentSessionId === route.agentSessionId) : undefined
+  const agents = route ? agentSessionPresentationIndex(state.sessions).forAgent(route.hostId, route.agentSessionId) : []
+  const agent = agents.find(session => session.id === record.draftKey && session.hostId === route?.hostId) ??
+    agents.find(session => session.hostId === route?.hostId)
   const provider = record.providerId ?? agent?.providerId
   const providerName = provider ? builtInAgentProviderLabel(provider) : undefined
-  const userName = route && local ? state.agentNames[route.agentSessionId] : undefined
+  const userName = route && local ? state.agentNames[agent?.id ?? route.agentSessionId] : undefined
   const agentName = route ? agentDisplayName({
     userName,
     fallbackLabel: agent?.label || `Agent ${shortId(route.agentSessionId)}`,

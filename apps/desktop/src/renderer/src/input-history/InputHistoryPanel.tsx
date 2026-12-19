@@ -9,6 +9,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { DocumentOverlayPortal } from '../components/WindowOverlayHost'
 import { currentCoreSpatialGraph, saveInputHistoryBlockRule, useAppStore } from '../store'
 import { mainRegionReference, workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
+import { workbenchNavigationTabs } from '../lib/workbench-navigation-catalog'
 import { sameWorkbenchProjectionSelection, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { focusPrompts } from '../lib/focus-launch-input'
 import { useLauncherState } from '../lib/launcher-state'
@@ -31,13 +32,16 @@ const metrics: readonly { id: InputHistoryFilter; title: string }[] = [
 ]
 const dateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' })
 
-function draftLocations(state: ReturnType<typeof useAppStore.getState>) {
+function draftLocations(tabs: ReturnType<typeof workbenchNavigationTabs>, catalog: ReturnType<typeof workbenchSelectionCatalog>) {
   const exact = new Map<string, WorkbenchProjectionSelection | null>()
-  for (const location of workbenchSelectionCatalog(state).locations) {
-    const key = location.regionId
-    const region = state.tabs[location.tabId]?.regions[key]
-    if (state.agentComposerDrafts[key] && (region?.kind === 'agent' || region?.kind === 'launcher'))
-      exact.set(key, exact.has(key) ? null : location)
+  for (const location of catalog.locations) {
+    const region = tabs[location.tabId]?.regions[location.regionId]
+    if (region?.kind !== 'agent' && region?.kind !== 'launcher') continue
+    const keys = region.kind === 'agent' ? [region.regionId, region.sessionId] : [region.regionId]
+    for (const key of keys) {
+      const previous = exact.get(key)
+      exact.set(key, previous === undefined || sameWorkbenchProjectionSelection(previous, location) ? location : null)
+    }
   }
   return exact
 }
@@ -80,7 +84,9 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
   const local = useMemo(() => [...localRetainedInputs(drafts, queues, graph), ...focusPrompts(launches)],
     [drafts, queues, graph, launches])
   const records = useMemo(() => inputHistoryFeed(local, archive.entries, history.records), [local, archive.entries, history.records])
-  const draftTargets = useMemo(() => draftLocations(useAppStore.getState()), [drafts, graph])
+  const tabs = useAppStore(state => workbenchNavigationTabs(state.tabs))
+  const catalog = useAppStore(workbenchSelectionCatalog)
+  const draftTargets = useMemo(() => draftLocations(tabs, catalog), [tabs, catalog])
   const motes = useMemo(() => inputHistoryMotes(graph), [graph])
   const { visible, hidden } = useMemo(() => filterBlockedInputHistory(records, blockRules), [records, blockRules])
   const counts = useMemo(() => {
@@ -120,8 +126,9 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
     }
   }
   function continueDraft(key: string) {
-    const reference = draftLocations(useAppStore.getState()).get(key)
-    if (reference && onOpenLocation && onOpenLocation(reference) !== false &&
+    const state = useAppStore.getState()
+    const reference = draftLocations(state.tabs, workbenchSelectionCatalog(state)).get(key)
+    if (state.agentComposerDrafts[key] && reference && onOpenLocation && onOpenLocation(reference) !== false &&
       sameWorkbenchProjectionSelection(mainRegionReference(useAppStore.getState().workbenchSpaceSelection), reference)) onNavigated()
     else setIssue('The original draft location could not be opened. You can still read and copy its contents.')
   }

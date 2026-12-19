@@ -2,6 +2,7 @@ import { parseComposerDraft, selectedImageReference } from '@agentmux/client-ui/
 import { splitPastedImageReferences } from '@agentmux/client-ui/pasted-image-reference'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { AgentSteerQueueEntry } from '../store'
+import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
 
 export type LocalInputTarget = { hostId: string; agentSessionId: string }
 export type LocalRetainedInput = {
@@ -18,18 +19,27 @@ function exactTarget(candidates: readonly (LocalInputTarget | undefined)[]): Loc
   return first && known.every(value => value.hostId === first.hostId && value.agentSessionId === first.agentSessionId) ? first : undefined
 }
 
+export function spatialDraftKeys(graph: AgentMuxSpatialGraph, region: AgentMuxSpatialGraph['regions'][number]) {
+  const presentation = graph.resources && desktopAgentPresentationFromSpatial(graph, region)
+  const owner = region.kind === 'agent' ? presentation?.sessionId ?? region.agentSessionId : null
+  return owner && owner !== region.regionId ? [region.regionId, owner] : [region.regionId]
+}
+
 /** A reading projection of existing client owners. Missing bindings retain the original key. */
 export function localRetainedInputs(drafts: Readonly<Record<string, string>>, queues: Readonly<Record<string, readonly AgentSteerQueueEntry[]>>,
   graph: AgentMuxSpatialGraph | null): LocalRetainedInput[] {
-  const regions = new Map<string, LocalInputTarget[]>()
-  for (const region of graph?.regions ?? []) if (region.kind === 'agent' && region.agentSessionId && region.execution) {
-    const targets = regions.get(region.regionId) ?? []
-    targets.push({ hostId: region.execution.hostId, agentSessionId: region.agentSessionId })
-    regions.set(region.regionId, targets)
+  const owners = new Map<string, LocalInputTarget[]>()
+  if (graph) for (const region of graph.regions) if (region.kind === 'agent' && region.agentSessionId && region.execution) {
+    for (const key of spatialDraftKeys(graph, region)) {
+      if (!Object.hasOwn(drafts, key)) continue
+      const targets = owners.get(key) ?? []
+      targets.push({ hostId: region.execution.hostId, agentSessionId: region.agentSessionId })
+      owners.set(key, targets)
+    }
   }
   const inputs: LocalRetainedInput[] = []
   for (const [key, text] of Object.entries(drafts)) if (text) inputs.push({ kind: 'draft', key, text,
-    target: exactTarget(regions.get(key) ?? []) })
+    target: exactTarget(owners.get(key) ?? []) })
   for (const [key, queue] of Object.entries(queues)) for (const entry of queue) inputs.push({ kind: 'queue', key,
     text: entry.text, entry, target: exactTarget([entry.directInputControl, entry.resumeInputIntent?.control, entry.browserRecipient]) })
   return inputs
