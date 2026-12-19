@@ -1,12 +1,12 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { connectAgentMuxRpc, AgentMuxControlServer, type UserContextParamsMap } from '@agentmux/core'
+import { connectAgentMuxRpc, AgentMuxControlServer, type UserContextParamsMap, type UserContextPort } from '@agentmux/core'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands.js'
 import { agentMuxModuleSkill } from '../../../packages/core/src/agentmux-cli-module-skills.js'
 import { getAmuxProtocolTemplate } from '../../../packages/core/src/amux-protocol.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
-import { fixture, person, ref, source } from './helpers/context-heartbeat.js'
+import { fixture, person, ref, source, target } from './helpers/context-heartbeat.js'
 
 it('routes personal matches and private Main excerpts through distinct original Unix callers', async () => {
   const registry = await rpcOwnerFixture(['private'])
@@ -75,4 +75,47 @@ it('offers the actual context commands to the heartbeat reader', () => {
   const manual = agentMuxModuleSkill('context')
   for (const command of ['search','resolve','events']) expect(manual).toContain(`amux context ${command} --input`)
   expect(getAmuxProtocolTemplate('mote-task','heartbeat-source')).toContain('withContext:true')
+})
+
+it('checks the original role, private audience and delivery revision after the Host finishes a read', async () => {
+  const registry = await rpcOwnerFixture(['private'])
+  const sample = fixture()
+  const owner = sample.host.owner
+  let beforeReply: (() => void | Promise<void>) | undefined
+  const userContext: UserContextPort = {
+    async call(method, input, caller) {
+      const result = await owner.call(method,input,caller)
+      const change = beforeReply
+      beforeReply = undefined
+      await change?.()
+      return result
+    }
+  }
+  const server = new AgentMuxControlServer({socketPath:join(registry.root,'reply.sock'),coreClients:registry.coreClients,userContext})
+  try {
+    await sample.grant()
+    sample.batch('original')
+    await sample.sync()
+    await server.start()
+    const main = await connectAgentMuxRpc({endpoint:{transport:'unix',path:server.path},credentials:registry.credentials})
+    try {
+      const point = () => main.call('context.resolve',{...ref,sequence:1})
+      const page = () => main.call('context.events',{...ref,withContext:true})
+      beforeReply = async () => {
+        await owner.call('context.delivery',{...ref,target,receiving:false,expectedRevision:0},person)
+        await owner.call('context.delivery',{...ref,target,receiving:true,expectedRevision:1},person)
+      }
+      await expect(page()).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+      expect((await page()).subscription).toMatchObject({reviewed:0,deliveryRevision:2})
+      beforeReply = () => { sample.changeMain('other'); sample.changeMain('private') }
+      await expect(point()).rejects.toMatchObject({code:'MOTE_MAIN_CHANGED'})
+      beforeReply = () => { sample.assertOwnAgent.mockRejectedValueOnce(new Error('Audience changed')) }
+      await expect(point()).rejects.toThrow()
+      expect((await point()).items[0]?.text).toBe('private body')
+      expect(sample.collect).toHaveBeenCalledOnce()
+    } finally { main.dispose() }
+  } finally {
+    await server.stop()
+    await registry.close()
+  }
 })
