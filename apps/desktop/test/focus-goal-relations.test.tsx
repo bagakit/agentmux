@@ -212,6 +212,22 @@ describe('actual Focus Goal relationships', () => {
     expect(localCard.parentElement?.querySelector('.focus-goal__trigger')).not.toBeNull()
     expect(remoteCard.parentElement?.querySelector('.focus-goal__trigger')).toBeNull()
   })
+  it.each([['done', 'Marked done · Needs closeout'], ['cancelled', 'Cancelled · Historical Goal']] as const)(
+    'keeps the sole Ticket assignment linked without counting active work when the Goal becomes %s', async (status, label) => {
+      const node = ticket('review', 'Check result', first.control)
+      const assigned = goal('assigned', ticketPlan([node], [ticketState('review', 'ready', 0)]))
+      useAppStore.setState({ demands: { assigned } })
+      await mount()
+      expect(trigger().getAttribute('aria-label')).toContain('1 current Ticket')
+      const retired = ticketPlan([{ ...node, cancelled: true }], [ticketState('review', 'cancelled', 0)])
+      await act(async () => useAppStore.setState({ demands: { assigned: { ...assigned, ...retired, status } } }))
+      expect(trigger()?.getAttribute('aria-label')).toBe('1 Goal')
+      expect(trigger(other.id)).toBeNull()
+      await inspect()
+      expect(menu().textContent).toContain(label)
+      expect(menu().textContent).not.toContain('current Ticket')
+      expect(menu().querySelector('[data-focus-ticket-id]')).toBeNull()
+    })
   it('keeps marked work ended but awaiting closeout despite unknown activity', async () => {
     const marked = goal('marked', { status: 'done', participations: [participation('requirements-record', 'local', 'requirements')],
       ...ticketPlan([ticket('leftover', 'Former assignment', first.control)], [ticketState('leftover', 'working', 0)]) })
