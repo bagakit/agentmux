@@ -501,11 +501,13 @@ it('repairs a failed publication of an already committed input without creating 
   })
   expect(await local.save('durable')).toBe(false)
   expect(local.hasUnconfirmedSave).toBe(true)
+  expect(local.saveIssue).not.toBeNull()
   const head = writes.mock.calls.find(([key]) => key === DEVICE_WORKFACE_KEY)![1]
   writes.mockClear()
   expect(await local.save('durable')).toBe(true)
   expect(writes).toHaveBeenCalledExactlyOnceWith(DEVICE_WORKFACE_KEY, head)
   expect(retainedPages()).toHaveLength(retained)
+  expect(local.saveIssue).toBeNull()
   expect(local.hasUnconfirmedSave).toBe(false)
   expect(local.notice).toBeNull()
   expect(readDeviceWorkface().conversation.attempts[0]![1]).toMatchObject({ operationId: attempt.operationId, draft: body })
