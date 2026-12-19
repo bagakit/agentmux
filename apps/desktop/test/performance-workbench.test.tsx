@@ -184,6 +184,7 @@ it('reads one selected interface without summing duplicated VPN traffic or repla
   network.data!.interfaces = network.data!.interfaces.filter(item => item.name !== 'en0')
   await render(value)
   expect(node<HTMLSelectElement>('[aria-label="Network interface"]').value).toBe(JSON.stringify(['en0', 1]))
+  expect(node('[data-host-network] summary').textContent).toContain('Selected interface missing')
   expect(node('[data-host-network]').textContent).toContain('selected interface is missing')
   expect(node('.performance-network-rates').textContent).toBe('↓ Download—↑ Upload—')
   network.data!.interfaces.push({ name: 'en0', linkId: 3, receivedBytes: 1, sentBytes: 1, receiveBytesPerSecond: null, sendBytesPerSecond: null, intervalMs: null, unavailable: 'New interface interval' })
