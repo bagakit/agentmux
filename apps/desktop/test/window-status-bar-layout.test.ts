@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createMoteApp } from './fixtures/mote-app'
 import { useAppStore } from '../src/renderer/src/store'
 
@@ -22,8 +22,15 @@ it('keeps navigation and notices ahead of help and the single right-side Toolkit
     }
 
     const config = useAppStore.getState().config!
-    const automation = toolkit.querySelector('button[aria-label^="Automation"]')
+    const automation = toolkit.querySelector<HTMLButtonElement>('button[aria-label^="Automation"]')!
     expect(automation).not.toBeNull()
+    const reveal = vi.spyOn(automation, 'scrollIntoView')
+    await act(async () => automation.focus())
+    expect(reveal).not.toHaveBeenCalled()
+    await act(async () => automation.blur())
+    Object.defineProperty(automation.parentElement!, 'scrollWidth', { value: 120 })
+    await act(async () => automation.focus())
+    expect(reveal).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
     await act(async () => useAppStore.setState({ config: { ...config, toolkit: { tools: [] } } }))
     expect(toolkit.querySelector('[aria-label="Custom tools"]')).toBeNull()
     expect(toolkit.querySelector('.toolkit-statusbar__divider')).toBeNull()
