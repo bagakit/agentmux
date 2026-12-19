@@ -81,7 +81,9 @@
     "mailbox-window-cost": "packages/client-ui/test/input-mailbox-cost.test.tsx",
     "automation-workbench": "packages/client-ui/test/automation-workbench.test.tsx",
     "automation-targets": "packages/client-ui/test/automation-targets.test.tsx",
-    "nested-prompts": "apps/desktop/test/settings-prompts-nesting.test.tsx"
+    "nested-prompts": "apps/desktop/test/settings-prompts-nesting.test.tsx",
+    "composer-phone-follow-ups": "apps/mobile/test/mobile-follow-ups.test.tsx",
+    "composer-desktop-follow-ups": "apps/desktop/test/composer-follow-up-selection.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -204,7 +206,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "d4ad350143a46d263385021d69ea957f2bc8803a484ce453aa78aceda8ff6a89",
+  "revision": "a2ffb76534e558bc437145e64b09528e3617f5a13d8d12b51b9afb1dcb289d80",
   "benchmarks": {
     "composer-editing": {
       "config": "packages/client-ui/test/composer-editing.config.mts",

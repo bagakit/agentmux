@@ -494,7 +494,8 @@
     "machine-output": "packages/core/test/machine-output.test.ts",
     "output-throughput": "packages/core/test/output-throughput.test.ts",
     "usage-lookback": "packages/core/test/native-jsonl-recent-changes.test.ts",
-    "decode-timing": "packages/core/test/decode-timing.test.ts"
+    "decode-timing": "packages/core/test/decode-timing.test.ts",
+    "mobile-configuration-consumer": "apps/mobile/test/conversation-protocol-consumer.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -752,5 +753,5 @@
       "usage-lookback"
     ]
   },
-  "revision": "bf8e7ea73a0a5c9521cca7a2d126a02ba8ab0b154fa57c277faa6e62df509eb9"
+  "revision": "709ea54a67ba5a428ec23c813ec9618c076a31209bc0b903fa43f267208e5626"
 }

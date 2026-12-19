@@ -21,13 +21,26 @@
     "attachment-process-reopen": "apps/mobile/scripts/fixtures/mobile-product-redesign/attachment-draft.cjs",
     "draft-page-cost": "apps/mobile/test/device-draft-pages.test.ts",
     "manual-input-retry": "apps/mobile/test/manual-input-receipt.test.tsx",
-    "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx"
+    "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx",
+    "standalone-package": "apps/mobile/scripts/verify-standalone.mjs",
+    "standalone-wss-restart": "apps/mobile/scripts/fixtures/mobile-gateway/browser.test.ts",
+    "gateway-original-target": "apps/mobile/test/mobile-gateway-entry.test.tsx",
+    "appearance-backoff": "apps/mobile/test/host-appearance.test.tsx",
+    "mobile-model-receipts": "apps/mobile/test/mobile-model-picker.test.tsx",
+    "original-reply": "apps/mobile/test/mobile-follow-ups.test.tsx",
+    "mobile-interaction-cost": "apps/mobile/test/mobile-interaction-cost.test.tsx",
+    "session-startup": "apps/mobile/test/mobile-startup.test.tsx",
+    "relay-foreground-recovery": "apps/mobile/test/mobile-exact-first-read.test.tsx"
   },
   "coverage": {
     "performance": [
       "hidden-directory-cost",
       "terminal-reader",
-      "draft-page-cost"
+      "draft-page-cost",
+      "standalone-wss-restart",
+      "appearance-backoff",
+      "mobile-interaction-cost",
+      "session-startup"
     ],
     "fluency": {
       "gap": "缺少真实设备的帧与交互延迟对照。"
@@ -39,5 +52,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "babb7cf54051ef3aff5ea2a8bfaf65bd2b7076f041158795ecbf4023120a1cd1"
+  "revision": "3e46fe297a56e6a942de8dfa44b091cd25b0a86de1ec7098f74cd1ea67ee936d"
 }
