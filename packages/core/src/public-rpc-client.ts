@@ -421,9 +421,10 @@ class RpcClient implements AgentMuxRpcClient {
     let refusedOffer = false
     const credentials = options.credentials ?? this.credentials, runtimeFence = options.runtimeFence ?? this.runtimeFence
     if (credentials) { rpcRecord(credentials, ['agentSessionId', 'capability']); rpcString(credentials.agentSessionId, 'Caller Session ID'); rpcString(credentials.capability, 'Caller capability') }
-    const request: JSONRPCRequest = { jsonrpc: '2.0', id: mintObjectId(), method,
-      params: { ...body, ...(gzip ? { acceptSnapshotEncoding: 'gzip' } : {}), ...(messageRuns ? { acceptMessageRunIds: true } : {}),
-        ...(credentials ? { caller: credentials } : {}), ...(runtimeFence ? { runtimeFence } : {}) } }
+    // Decode events against the options sent at opening, even if the caller reuses its input.
+    const sent = { ...body, ...(gzip ? { acceptSnapshotEncoding: 'gzip' } : {}), ...(messageRuns ? { acceptMessageRunIds: true } : {}),
+      ...(credentials ? { caller: credentials } : {}), ...(runtimeFence ? { runtimeFence } : {}) }
+    const request: JSONRPCRequest = { jsonrpc: '2.0', id: mintObjectId(), method, params: sent }
     const controller = new AbortController()
     let opened = false, responseSeen = false, responseDelivered = false, subscriptionId: string | undefined, sequence = 0
     let appearancePrevious: Pick<import('./public-rpc-settings-observation.js').AgentMuxAppearanceObservation, 'sourceId' | 'revision'> | undefined
@@ -509,7 +510,7 @@ class RpcClient implements AgentMuxRpcClient {
           if (p.subscriptionId !== subscriptionId || p.method !== method || p.sequence !== sequence + 1) throw new AgentMuxError('Subscription notification identity or sequence is invalid.', 'CONTROL_PROTOCOL_ERROR')
           sequence++
           const payload = gzip ? unpackTerminalSnapshot(p.event) : p.event
-          const event = streamEvent(method as AgentMuxRpcStreamMethod, payload, initial, outputCursor, rpcRecord(params), appearancePrevious)
+          const event = streamEvent(method as AgentMuxRpcStreamMethod, payload, initial, outputCursor, sent, appearancePrevious)
           if (method === 'settings.appearance.watch' && event.type === 'snapshot') {
             const observation = event.data as import('./public-rpc-settings-observation.js').AgentMuxAppearanceObservation
             appearancePrevious = { sourceId: observation.sourceId, revision: observation.revision }
