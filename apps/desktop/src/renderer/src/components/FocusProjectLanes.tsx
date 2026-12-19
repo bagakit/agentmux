@@ -65,13 +65,14 @@ function FocusCollectionHeadingIcon({ lane, icons, resourceMenus }: { lane: Focu
 }
 
 
-export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, onLaunch }: {
+export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, onLaunch, onOpenDelivery }: {
   quietLanes?: ReadonlySet<string>; protectedLanes?: ReadonlySet<string>; forceExpanded?: boolean; revealedLaneIds?: ReadonlySet<string>
   /** Only a real resource consumer opts in; Settings examples remain static. */
   resourceMenus?: boolean
   pinnedFirst?: boolean
   renderDiscussion?(lane: FocusScanLane, state: FocusDiscussionSlot): ReactNode
   onLaunch?: import('react').ComponentProps<typeof FocusProjectLauncherButton>['onOpen']
+  onOpenDelivery?: ComponentProps<typeof FocusGroupHeader>['onOpenDelivery']
   leading?: ReactNode
   origins?: ReadonlyMap<string, FocusLaneOrigin>
   visible?: boolean
@@ -282,7 +283,7 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
           >
           <div className="focus-project-lanes__track">{renderLane(lane,
           <FocusGroupHeader project={frame.project} active={visible} compact={compact} name={frame.project ? name : lane.name}
-            activityAt={activityAt} interactionAt={time?.interactionAt} completedAt={time?.completedAt} includesTopics={!nested && !!first.orderTime?.topics}
+            activityAt={activityAt} interactionAt={time?.interactionAt} delivery={time?.delivery} onOpenDelivery={onOpenDelivery} includesTopics={!nested && !!first.orderTime?.topics}
             note={preference.note} collectionCount={lane.collection ? collectionCountLabel(lane) : undefined}
             identity={frame.project ? projectIdentity : lane.collection ? <>
               {resourceMenus && preference.pinned && preferenceKey ? pinHandle(preferenceKey, lane.name, category && !nested ? 'project' : 'group') : inheritedPin}

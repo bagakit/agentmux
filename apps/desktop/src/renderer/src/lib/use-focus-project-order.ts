@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { FocusContext } from './focus-context'
 import type { FocusScanLane } from './focus-collection-lanes'
 import { EMPTY_FOCUS_PROJECTS, type FocusProjectPreference } from '../../../shared/focus-project-preferences'
-import { focusCompletionTimes, focusOrderGroups, focusProjectRoute, placeFocusProjects, type FocusPosition, type FocusProjectFilter, type FocusProjectOrder } from './focus-project-order'
+import { focusDeliveries, focusOrderGroups, focusProjectRoute, placeFocusProjects, type FocusPosition, type FocusProjectFilter, type FocusProjectOrder } from './focus-project-order'
 
 export type { FocusProjectOrder } from './focus-project-order'
 
@@ -48,11 +48,11 @@ type FocusProjectOrderOptions = {
 export function useFocusProjectOrder({ lanes, visible, retainVisit, layout, pointer, preferences = EMPTY_FOCUS_PROJECTS,
   choice = defaultOrder, interactions, contexts, filter }: FocusProjectOrderOptions) {
   const { order, revision, pinnedFirst } = choice
-  const times = useMemo(() => order === 'delivery' && contexts ? focusCompletionTimes(contexts)
-    : order === 'interaction' ? interactions : undefined, [order, contexts, interactions])
+  const deliveries = useMemo(() => order === 'delivery' ? focusDeliveries(contexts ?? []) : undefined, [order, contexts])
+  const visits = order === 'interaction' ? interactions : undefined
   const committed = useRef<FocusPosition | null>(null)
   const [, release] = useReducer(value => value + 1, 0)
-  const model = useMemo(() => focusOrderGroups(lanes, preferences, order, times, filter), [lanes, preferences, order, times, filter])
+  const model = useMemo(() => focusOrderGroups(lanes, preferences, filter, deliveries, visits), [lanes, preferences, filter, deliveries, visits])
   const { desired, pinned, ranks, rank, refreshable } = focusProjectRoute(model, order, revision, committed.current, pinnedFirst)
   const root = layout.current
   const occupied = new Set<string>()

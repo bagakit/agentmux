@@ -4,7 +4,11 @@ import { FOCUS_BUCKETS, focusNeutralGroupSummary, type FocusBucket, type FocusCo
 import { FocusGroupAge } from './FocusInteractionAge'
 import { FOCUS_BUCKET_PRESENTATION, FocusGroupLabel } from './FocusContextState'
 import { FocusLayoutStatusTarget } from './FocusZoneLayoutToggle'
-import { FocusGroupDetails } from './FocusGroupDetails'
+import { FocusGroupDetails, FocusGroupDialog } from './FocusGroupDetails'
+import type { FocusDelivery } from '../lib/focus-project-order'
+import { focusTopicContextKey } from '../lib/focus-collection-lanes'
+import { createFocusTimeFormatters } from '../lib/focus-timeline-ruler'
+import { useAppStore } from '../store'
 
 type Members = {
   groups: Record<FocusBucket, readonly FocusContext[]>
@@ -20,7 +24,8 @@ type Props = {
   active: boolean
   compact: boolean
   activityAt: number | null
-  completedAt?: number | null | undefined
+  delivery?: FocusDelivery | null | undefined
+  onOpenDelivery?: ((context: FocusContext) => void) | undefined
   includesTopics?: boolean | undefined
   interactionAt?: number | undefined
   collectionCount?: string | undefined
@@ -30,9 +35,23 @@ type Props = {
   actions: ReactNode
 }
 
-type Inspection = { scope: FocusBucket | 'all'; anchor: HTMLButtonElement }
+type Inspection = { scope: FocusBucket | 'all' | FocusDelivery; anchor: HTMLButtonElement }
 
-export function FocusGroupHeader({ name, project, active, compact, activityAt, interactionAt, completedAt, includesTopics, collectionCount, identity, notice, note, actions }: Props) {
+function DeliveryMembers({ delivery, onOpen }: { delivery: FocusDelivery; onOpen(context: FocusContext): void }) {
+  const zone = useAppStore(state => state.focusTimelineRuler.timeZone)
+  return <>
+    <p>Last delivery · {createFocusTimeFormatters(zone).detailed(delivery.at)}</p>
+    {delivery.members.map(({ context, outsideFilter, topic }) =>
+      <button key={focusTopicContextKey(context.hostId, context.id)} type="button" className="focus-delivery-member"
+        onClick={() => onOpen(context)}>
+        <strong>{context.name}</strong>
+        <small>{[topic ?? context.workspaceName, context.hostId, context.control?.agentSessionId ?? context.id,
+          outsideFilter && 'Outside current filters'].filter(Boolean).join(' · ')}</small>
+      </button>)}
+  </>
+}
+
+export function FocusGroupHeader({ name, project, active, compact, activityAt, interactionAt, delivery, onOpenDelivery, includesTopics, collectionCount, identity, notice, note, actions }: Props) {
   const members = useContext(FocusGroupMembers)
   const feedback = useRef<HTMLDivElement>(null)
   const [inspection, inspect] = useState<Inspection | null>(null)
@@ -42,17 +61,20 @@ export function FocusGroupHeader({ name, project, active, compact, activityAt, i
   const summary = collectionCount ?? `All tasks · ${total}`
   const changeLabel = changed ? `Changed state this visit and not opened since · ${changed}` : undefined
   const preview = !note && compact ? members?.groups.attention[0]?.name : undefined
-  const open = active && inspection && members && (inspection.scope === 'all' || members.groups[inspection.scope].length) ? inspection : null
+  const open = active && inspection && members && (typeof inspection.scope === 'object'
+    ? delivery && onOpenDelivery : inspection.scope === 'all' || members.groups[inspection.scope].length) ? inspection : null
   useEffect(() => { if (inspection && !open) inspect(null) }, [inspection, open])
 
   function trigger(scope: Inspection['scope']) {
-    const expanded = open?.scope === scope
+    const expanded = typeof scope === 'object' ? typeof open?.scope === 'object' : open?.scope === scope
     return {
       'aria-haspopup': 'dialog' as const, 'aria-expanded': expanded, 'aria-controls': expanded ? detailsId : undefined,
       onClick: (event: MouseEvent<HTMLButtonElement>) => inspect(expanded ? null : { scope, anchor: event.currentTarget })
     }
   }
 
+  const clock = <FocusGroupAge activityAt={activityAt} interactionAt={interactionAt}
+    completedAt={delivery === null ? null : delivery?.at} includesTopics={includesTopics} active={active} />
   return <FocusLayoutStatusTarget.Provider value={feedback}>
     <header className="focus-project-lanes__title">
       <div className={project ? 'focus-project-frame__heading focus-project-lanes__heading' : 'focus-project-lanes__heading'}>
@@ -80,13 +102,18 @@ export function FocusGroupHeader({ name, project, active, compact, activityAt, i
           })}
         </div> : null}
         <span className="focus-project-lanes__activity">
-          <FocusGroupAge activityAt={activityAt} interactionAt={interactionAt} completedAt={completedAt} includesTopics={includesTopics} active={active} />
+          {members && delivery && onOpenDelivery
+            ? <button type="button" {...trigger(delivery)} className="focus-group-delivery" aria-label={`Show last delivery · ${name}`}>{clock}</button>
+            : clock}
         </span>
         {actions}
       </div>
     </header>
     <div ref={feedback} />
-    {members && open ? <FocusGroupDetails id={detailsId} name={name} groups={members.groups} changed={members.changed}
-      changeLabel={changeLabel} scope={open.scope} anchor={open.anchor} onDismiss={() => inspect(null)} /> : null}
+    {members && open ? <FocusGroupDialog id={detailsId} name={name} anchor={open.anchor} onDismiss={() => inspect(null)}>
+      {typeof open.scope === 'object'
+        ? <DeliveryMembers delivery={open.scope} onOpen={context => { inspect(null); onOpenDelivery?.(context) }} />
+        : <FocusGroupDetails groups={members.groups} changed={members.changed} changeLabel={changeLabel} scope={open.scope} />}
+    </FocusGroupDialog> : null}
   </FocusLayoutStatusTarget.Provider>
 }

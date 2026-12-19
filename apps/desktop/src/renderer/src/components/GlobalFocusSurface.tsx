@@ -301,11 +301,19 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const storedFocusExecutionSession = useAppStore((state) => state.focusExecutionSession)
   const executionTargets = useRef({ contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows })
   executionTargets.current = { contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows }
-  const focusExecutionSession = useCallback((id: string, reference?: WorkbenchProjectionSelection, click?: WorkfaceClickTiming) => {
+  const acceptTaskSelection = useCallback(() => {
     dismissProjectLauncher()
     clearReveal()
+    setMapAddress(null)
+    setSourceChoices(null)
+  }, [dismissProjectLauncher, clearReveal])
+  const selectSource = useCallback((access: FocusContextAccess) => {
+    acceptTaskSelection()
+    access.select()
+  }, [acceptTaskSelection])
+  const focusExecutionSession = useCallback((id: string, reference?: WorkbenchProjectionSelection, click?: WorkfaceClickTiming) => {
     const source = executionTargets.current.contexts.find(context => context.id === id)?.access
-    if (source && !reference) { source.select(); return }
+    if (source && !reference) return selectSource(source)
     const aliases = executionTargets.current.aliases.get(focusContextIdentityKey(executionTargets.current.ordinaryRows.find(context => context.id === id)?.hostId ?? '', id))
     if (!reference && aliases) {
       const current = useAppStore.getState()
@@ -313,24 +321,26 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         const region = current.tabs[location.tabId]?.regions[location.regionId]
         return (region?.kind === 'agent' || region?.kind === 'terminal') && region.sessionId === id
       })
-      if (!hasOriginalPosition) { aliases.select(); return }
+      if (!hasOriginalPosition) return selectSource(aliases)
     }
-    if (click && onSelectCard) onSelectCard(id, click)
-    else if (onSelectContext) return onSelectContext(id, reference)
-    else return storedFocusExecutionSession(id, reference, { placeRunning: !directoryIssue })
-  }, [clearReveal, onSelectContext, onSelectCard, storedFocusExecutionSession, directoryIssue, dismissProjectLauncher])
+    const applied = click && onSelectCard ? onSelectCard(id, click)
+      : onSelectContext ? onSelectContext(id, reference)
+      : storedFocusExecutionSession(id, reference, { placeRunning: !directoryIssue })
+    if (applied !== false) acceptTaskSelection()
+    return applied
+  }, [acceptTaskSelection, selectSource, onSelectContext, onSelectCard, storedFocusExecutionSession, directoryIssue])
   const selectCardExecutionSession = useCallback((id: string, click?: WorkfaceClickTiming) =>
-    { setMapAddress(null); focusExecutionSession(id, undefined, click) }, [focusExecutionSession])
+    focusExecutionSession(id, undefined, click), [focusExecutionSession])
   const selectTimelineContext = useCallback((context: FocusContext, click?: WorkfaceClickTiming) => {
-    if (context.access) { dismissProjectLauncher(); clearReveal(); context.access.select(); return }
+    if (context.access) return selectSource(context.access)
     focusExecutionSession(context.id, undefined, click)
-  }, [clearReveal, focusExecutionSession, dismissProjectLauncher])
-  const openPinnedAgent = useCallback((context: FocusContext, click?: WorkfaceClickTiming) => {
+  }, [selectSource, focusExecutionSession])
+  const openOriginalAgent = useCallback((context: FocusContext, click?: WorkfaceClickTiming) => {
     if (!context.access) {
       const state = useAppStore.getState(), original = sessionPresentationById(state.sessions).get(context.id)
       if (!context.control || original?.kind !== 'agent' || original.control.hostId !== context.control.hostId ||
           original.control.agentSessionId !== context.control.agentSessionId) {
-        state.reportError(new Error('This pinned Agent is unavailable. Its shortcut and your current work are kept.'), { kind: 'indeterminate' })
+        state.reportError(new Error('This original Agent is unavailable. Your current work is kept.'), { kind: 'indeterminate' })
         return
       }
     }
@@ -769,7 +779,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const selectSearchLocation = (location: import('../lib/focus-search').FocusSearchLocation) => {
     if (onSelectLocation) {
       const opened = onSelectLocation(location.reference)
-      if (mapMode && opened !== false) useAppStore.getState().setFocusView('list')
+      if (opened !== false) {
+        acceptTaskSelection()
+        if (mapMode) useAppStore.getState().setFocusView('list')
+      }
       return opened
     }
     if (location.sessionId) return focusExecutionSession(location.sessionId, location.reference)
@@ -856,7 +869,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     contexts={contexts} ordinary={ordinary} compareCards={compareSearchCards} observedGroupChange={observedGroupChange} unreadGroupChange={unreadGroupChange}
     heading={heading} metrics={laneMetrics} onGridMounted={onLaneGridMounted} replyLines={replyLines} topicPresentation={topicPresentation}
     pins={pinGroup && entries.length ? topics => <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name}
-      entries={entries} count={matches.entries.length} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} cardWidth={pinCardWidth} /> : undefined}
+      entries={entries} count={matches.entries.length} onOpen={openOriginalAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} cardWidth={pinCardWidth} /> : undefined}
     creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : searchKey}
     renderCards={(grouped, _columns, changes, topics, sections, creationRows, toggleCreation) => <FocusContextCards {...sharedCards}
       list={list} contexts={grouped} layoutReady={list || laneMetrics.measured} topics={topics} sections={sections}
@@ -972,6 +985,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         <FocusSavedHistory catalogue={catalogue} visible={taskScanVisible && documentActive}><div className="focus-project-board">
           <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" onClickCapture={rememberFocusCardPlacement} data-empty={!hasBoardLanes && !leadingResults || undefined}>
             {hasBoardLanes || leadingResults ? <FocusProjectLanes resourceMenus pinnedFirst={projectOrder.pinnedFirst} onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} selection={deriveSelection} origin={slot.origin} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
+              onOpenDelivery={openOriginalAgent}
               rowsOverlay={boardActive && (cardRelations?.edges.length || !list && selectedCreationKey && filteredIds.has(selectedCreationKey))
                 ? <FocusCardRelations list={list} /> : null} /> : null}
             {filtered.length === 0 && filteredRetainedProjects.length === 0 && sortedCoordination.length === 0 ? <p className="focus-project-lanes__empty">

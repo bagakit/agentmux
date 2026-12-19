@@ -1,6 +1,6 @@
 import type { FocusContext } from './focus-context'
 import type { FocusProjectPreference } from '../../../shared/focus-project-preferences'
-import { focusProjectFrames, focusScanOrderKey, focusTopicContextKey, type FocusGroupTime, type FocusScanLane } from './focus-collection-lanes'
+import { focusCollectionTopics, focusProjectFrames, focusScanOrderKey, focusTopicContextKey, type FocusGroupTime, type FocusScanLane } from './focus-collection-lanes'
 import { compareFocusWork } from '@agentmux/client-ui/focus-order'
 
 export type FocusProjectOrder = 'priority' | 'activity' | 'delivery' | 'interaction' | 'name'
@@ -13,31 +13,56 @@ export type FocusPosition = {
   visible: readonly string[]
 }
 
-/** Build only in delivery view, before filtering. Later work cannot stand in for a delivery. */
-export function focusCompletionTimes(contexts: readonly FocusContext[]) {
-  const times = new Map<string, number>()
-  for (const row of contexts) if (row.lastCompletedAt) times.set(focusTopicContextKey(row.hostId, row.id), row.lastCompletedAt)
-  return times
+export type FocusDelivery = {
+  at: number
+  members: readonly { context: FocusContext; outsideFilter: boolean; topic?: string | undefined }[]
 }
 
-function latestMemberTime(lanes: readonly FocusScanLane[], times?: ReadonlyMap<string, number>) {
-  let at = 0
-  if (times) for (const lane of lanes) for (const ref of lane.contextRefs)
-    at = Math.max(at, times.get(focusTopicContextKey(ref.hostId, ref.id)) ?? 0)
-  return at
+export function focusDeliveries(contexts: readonly FocusContext[]) {
+  const completed = new Map<string, FocusContext>()
+  for (const row of contexts) if (row.lastCompletedAt) completed.set(focusTopicContextKey(row.hostId, row.id), row)
+  return completed
 }
 
-function groupTime(order: FocusProjectOrder, activity: number, memberTime: number): FocusGroupTime {
-  const lastActivityAt = activity || null
-  if (order === 'delivery') return { lastActivityAt, completedAt: memberTime || null }
-  return { lastActivityAt, interactionAt: order === 'interaction' && memberTime > activity ? memberTime : undefined }
+function groupTime(lanes: readonly FocusScanLane[], visible: readonly FocusScanLane[],
+  deliveries?: ReadonlyMap<string, FocusContext>, interactions?: ReadonlyMap<string, number>): FocusGroupTime {
+  let activity = 0, interaction = 0, completedAt = 0
+  const latest = new Map<string, { context: FocusContext; lane: FocusScanLane }>()
+  for (const lane of lanes) {
+    activity = Math.max(activity, lane.lastActivityAt ?? 0)
+    if (!deliveries && !interactions) continue
+    for (const ref of lane.contextRefs) {
+      const key = focusTopicContextKey(ref.hostId, ref.id)
+      if (interactions) interaction = Math.max(interaction, interactions.get(key) ?? 0)
+      const context = deliveries?.get(key)
+      if (!context?.lastCompletedAt || context.lastCompletedAt < completedAt) continue
+      if (context.lastCompletedAt > completedAt) latest.clear()
+      completedAt = context.lastCompletedAt
+      latest.set(key, { context, lane })
+    }
+  }
+  const result: FocusGroupTime = { lastActivityAt: activity || null }
+  if (interaction > activity) result.interactionAt = interaction
+  if (deliveries) {
+    result.delivery = null
+    if (completedAt && visible.length) {
+      const shown = new Set(visible.flatMap(lane => lane.contextRefs.map(ref => focusTopicContextKey(ref.hostId, ref.id))))
+      const headings = new Map<FocusScanLane, ReturnType<typeof focusCollectionTopics>>()
+      const members = Array.from(latest, ([key, { context, lane }]) => {
+        if (!headings.has(lane)) headings.set(lane, focusCollectionTopics(lane))
+        return { context, outsideFilter: !shown.has(key), topic: headings.get(lane)?.get(key)?.name }
+      })
+      result.delivery = { at: completedAt, members }
+    } else if (completedAt) result.delivery = { at: completedAt, members: [] }
+  }
+  return result
 }
 
 type Group = FocusGroupTime & { lanes: FocusScanLane[]; priority: number; name: string }
 
 /** One sortable slot per displayed project. Keep the original sections and their preference keys. */
 export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: readonly FocusProjectPreference[],
-  order: FocusProjectOrder, times?: ReadonlyMap<string, number>, filter?: FocusProjectFilter) {
+  filter?: FocusProjectFilter, deliveries?: ReadonlyMap<string, FocusContext>, interactions?: ReadonlyMap<string, number>) {
   const groups = new Map<string, Group>()
   const owner = new Map<string, string>()
   for (const frame of focusProjectFrames(lanes)) {
@@ -46,16 +71,13 @@ export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: r
     const topics = frame.topics?.lanes ?? []
     const members = [...frame.lanes, ...topics]
     const visible = filter ? filter(members) : members
-    let activity = 0, priority = Infinity
+    let priority = Infinity
     for (const lane of members) {
       owner.set(focusScanOrderKey(lane), key)
-      activity = Math.max(activity, lane.lastActivityAt ?? 0)
       priority = Math.min(priority, lane.orderPriority ?? Infinity)
     }
-    const topicTime = latestMemberTime(topics, times)
-    const memberTime = Math.max(topicTime, latestMemberTime(frame.lanes, times))
-    const orderTime = { ...groupTime(order, activity, memberTime),
-      topics: topics.length ? groupTime(order, topics[0]!.lastActivityAt ?? 0, topicTime) : undefined }
+    const orderTime = { ...groupTime(members, visible, deliveries, interactions),
+      topics: topics.length ? groupTime(topics, visible, deliveries, interactions) : undefined }
     const rows = visible.map(lane => ({ ...lane, orderTime }))
     groups.set(key, { lanes: rows, priority, name, ...orderTime })
   }
@@ -73,8 +95,8 @@ type Groups = ReturnType<typeof focusOrderGroups>
 
 export function focusProjectRoute({ groups, pins }: Groups, order: FocusProjectOrder, revision: number, prior: FocusPosition | null, pinnedFirst: boolean) {
   const continuing = prior?.order === order && prior.revision === revision
-  const at = (group: Group) => group.completedAt !== undefined
-    ? group.completedAt ?? 0 : group.interactionAt ?? group.lastActivityAt ?? 0
+  const at = (group: Group) => order === 'delivery'
+    ? group.delivery?.at ?? 0 : group.interactionAt ?? group.lastActivityAt ?? 0
   const ranks = new Map<string, Rank>()
   const retained: string[] = [], incoming: string[] = []
   for (const [key, group] of groups) {
