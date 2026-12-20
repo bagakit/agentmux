@@ -87,13 +87,11 @@ export function observeMessageProjection(state: OriginalSpaceSelectionState,
   const key = spaceMountKey(tab.source.reference)
   const mount = mountedSpaceTarget(state.mountedSpaceInputs, key)
   const snapshot = state.mountedSpaceObservations?.[key]?.snapshot
-  if (!mount || !snapshot?.scope.space || !acceptsMountedSnapshot(mount, snapshot) ||
-      originalSourceWorkspaceId(mount) !== tab.workspaceId) return null
-  // Use the view only to name the requested occurrences. Core checks the live
-  // original membership. A sibling's display failure cannot veto one exact Region.
-  const { runtimeId, spaceId } = mount.reference
-  const { zoneId, workspaceId } = mount
-  const { tabId } = tab.source
+  if (!mount || !snapshot?.scope.space || !acceptsMountedSnapshot(mount, snapshot)) return null
+  // One carrier is saved per Space. Its navigation target can move to another
+  // Zone while this Tab stays attached. originalSourceProjectionAt checks each
+  // requested occurrence and Core confirms its live membership before signing.
+  const { reference: { runtimeId, spaceId }, zoneId, workspaceId, tabId } = tab.source
   const regions = []
   for (const displayRegionId of target.kind === 'tab' ? Object.keys(tab.regions) : [target.regionId]) {
     const surface = tab.regions[displayRegionId]
@@ -101,7 +99,7 @@ export function observeMessageProjection(state: OriginalSpaceSelectionState,
     if (!surface || surface.regionId !== displayRegionId || !reference) return null
     if (surface.kind === 'agent') {
       if (surface.phase !== 'attached' || !reference.agentSessionId ||
-          surface.sessionId !== originalSourceSessionId(mount, tabId, reference.regionId, reference.agentSessionId)) return null
+          surface.sessionId !== originalSourceSessionId(tab.source, tabId, reference.regionId, reference.agentSessionId)) return null
     } else if (reference.agentSessionId || surface.kind === 'launcher' && surface.sourceUnavailable?.kind === 'agent') return null
     regions.push({ regionId: reference.regionId, displayRegionId, agentSessionId: reference.agentSessionId ?? null, runId: reference.runId ?? null })
   }
