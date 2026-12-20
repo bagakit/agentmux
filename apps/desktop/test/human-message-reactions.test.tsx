@@ -96,3 +96,21 @@ it('does not ask older formats or non-body reads for reactions', async () => {
   await readHistory({ source, recent: true })
   expect(call.mock.calls).toEqual([['context.history', { ...request, rich: 'detailed' }], ['context.history', { source, recent: true }]])
 })
+
+it('refreshes and clears a late reaction without changing the saved message or source revision', async () => {
+  const initial = { source, events: [post], next: null }
+  const call = vi.spyOn(api.userContext, 'call').mockResolvedValue(initial)
+  const render = (liveKey: number) => dom.render(<MessageTimeline item={item} liveKey={liveKey} collected={false} />)
+  await render(1)
+  const original = dom.container.querySelector('.hi-log [data-message-id="a"]')
+  expect(original?.textContent).toContain(post.text)
+  expect(list(post.id)).toBeNull()
+  call.mockResolvedValue({ ...initial, reactions: [history.reactions![0]!] })
+  await render(2)
+  expect(list(post.id)?.textContent).toContain('❤️4')
+  call.mockResolvedValue(initial)
+  await render(3)
+  expect(list(post.id)).toBeNull()
+  expect(dom.container.querySelector('.hi-log [data-message-id="a"]')).toBe(original)
+  expect(call).toHaveBeenCalledTimes(3)
+})
