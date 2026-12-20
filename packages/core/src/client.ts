@@ -8378,6 +8378,8 @@ export class AgentMuxClient {
       if (operationId && (provider.hook.launchCarried || provider.hook.retainedRuntime)) {
         const use = { runtimeId: this.kernel.creationRuntimeIdentity().runtimeId, operationId }
         const runtime = await prepareManagedHookRuntime(this.hookInstaller.stateDirectory, undefined, use)
+        if (runtime.cleanupIssue) this.publisher.publish({ type: 'agent-error', agentSessionId, code: 'HOOK_RUNTIME_RECLAIM_UNCONFIRMED',
+          message: runtime.cleanupIssue, evidence: { source: 'agentmux', observedAt: Date.now() } })
         this.scheduleHookRuntimeReclamation()
         return { ready: true, runtime }
       }
