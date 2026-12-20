@@ -89,6 +89,7 @@ describe('compiled object CLI through a private RPC transport probe', () => {
       'connection.receiver.recover': JSON.stringify({ operationId: 'receiver-original', connectionId: 'connection-original', expectedRevision: 1, receiverRef: null }),
       'terminal.input': JSON.stringify({ ...terminalIntent, expectedByte: 0, dataBase64: 'YQ==' }),
       'terminal.interrupt': JSON.stringify(terminalIntent), 'terminal.stop': JSON.stringify(terminalIntent),
+      'app.mobile.snapshot.read': JSON.stringify({ hostId: 'local', readId: 'a'.repeat(32) }),
       'app.mobile.assets.inspect': JSON.stringify({ hostId: 'local' }),
       'app.mobile.assets.activate': JSON.stringify({ hostId: 'local', operationId: 'original-mobile-publication',
         candidatePath: 'apps/mobile/dist', candidateDigest: 'sha256:' + 'a'.repeat(64), expectedActiveRevision: 0 }),

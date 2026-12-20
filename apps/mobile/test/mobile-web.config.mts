@@ -7,6 +7,10 @@ import { defineConfig } from 'vitest/config'
 const root = resolve(import.meta.dirname, '../../..')
 const mutant = process.env.MOBILE_WEB_MUTANT, report = process.env.MOBILE_WEB_LOADED
 const variants: Record<string, { file: string; before: string; after: string }> = {
+  'disable-standalone-reports': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'client, !native && !deviceAccess, { assetsManaged:', after: "client, !native && !deviceAccess && import.meta.env.MODE !== 'standalone', { assetsManaged:" },
+  'manage-standalone-assets': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: "assetsManaged: import.meta.env.MODE !== 'standalone'", after: 'assetsManaged: true' },
+  'lose-catalog-failure': { file: 'apps/mobile/src/navigation/MobileSpatialNavigation.tsx', before: 'observeCatalog?.({ failure: error })', after: 'void 0' },
+  'lose-connection-code': { file: 'apps/mobile/src/mobile-web/reporter.ts', before: 'code: incidentCode(event.diagnostic)', after: 'code: null' },
   'read-issue-text': { file: 'apps/mobile/src/mobile-web/reporter.ts', before: "if (!Object.hasOwn(space, 'issue')) continue", after: 'if (!space.issue) continue' },
   'release-real-io': { file: 'apps/mobile/src/mobile-web/reporter.ts', before: 'this.waiting = []; this.client = client; this.connected = false', after: 'this.active = null; this.waiting = []; this.client = client; this.connected = false' },
   'native-controls-reporting': { file: 'apps/mobile/src/mobile-web/reporter.ts', before: "if (event.observationOrigin?.kind === 'runtime-connection' && event.observationOrigin.boundary === 'consumer-core') this.connected", after: 'if (true) this.connected' },
@@ -48,7 +52,8 @@ export default defineConfig({ root: resolve(root, 'apps/mobile'), cacheDir: reso
     }
     return code === original ? undefined : { code, map: null }
   } }],
-  test: { include: ['test/mobile-web.test.tsx', 'test/mobile-web-update.test.tsx'], env: { MOBILE_TEST_BUILD_ID: 'reviewed-page-build' },
+  test: { include: ['test/mobile-web.test.tsx', 'test/mobile-web-update.test.tsx', 'test/mobile-web-standalone.test.tsx',
+    'test/mobile-web-share.test.tsx', 'test/snapshot-editor.test.tsx'], env: { MOBILE_TEST_BUILD_ID: 'reviewed-page-build' },
     setupFiles: [resolve(root, 'apps/mobile/test/device-locks.ts'), resolve(root, 'apps/mobile/test/mobile-build-identity-setup.ts')],
     environment: 'happy-dom', passWithNoTests: false, maxWorkers: 1, fileParallelism: false, restoreMocks: true, testTimeout: 15000 }
 })

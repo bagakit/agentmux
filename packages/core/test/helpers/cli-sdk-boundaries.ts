@@ -23,6 +23,8 @@ export const CLI_SDK_BOUNDARIES = {
   'runtime.attachment-watch': 'Original attachment transport; terminal/agent output own their readers.',
   'runtime.replay-watch': 'SDK ordered-byte replay transport behind exact original readers.',
   'app.mobile.assets.loaded': 'Actual device page producer observation; CLI cannot prove page loading.',
+  'app.mobile.snapshot.share': 'Only the actual phone can confirm its selected screenshot.',
+  'app.mobile.snapshot.revoke': 'Only the sharing device can withdraw its screenshot.',
   'app.mobile.report': 'Actual mobile producer report; CLI diagnostics read the original report.',
   'message.delivery.report': 'Original delivery producer evidence; CLI cannot manufacture delivery.',
   'system.subscription.cancel': 'SDK reader cleanup on its own subscription, never Native lifecycle.'

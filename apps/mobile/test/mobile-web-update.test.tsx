@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxClientEvent } from '@agentmux/core'
 import type { MobileAssetsInspection, MobileAssetsLoadedReceipt } from '@agentmux/core/mobile-web'
 import { MobileConnectionRoot } from '../src/connection/MobileConnectionRoot'
+import { loadMobileShell } from '../src/connection/load-mobile-modules'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { button, click, deferred, fixture, mount, mounted, openAppMenu } from './conversation-fixture'
@@ -65,6 +66,9 @@ afterEach(async () => {
 })
 
 describe('mobile update through the actual connection root and App', () => {
+  // These assertions target the mounted workface. The page receipt can arrive before its module.
+  beforeEach(async () => { await loadMobileShell() })
+
   for (const version of ['current', 'unknown'] as const) it(`reopens ${version} version through the original safety owner without a diagnostic gate`, async () => {
     const f = product()
     if (version === 'current') f.setActive({ buildId: 'reviewed-page-build', digest: digest('a'), bytes: 100, fileCount: 2, revision: 1 })

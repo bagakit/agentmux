@@ -523,6 +523,10 @@ app.whenReady().then(async () => {
     await require('./quiet-run-status.cjs')({ read, until, resize, tap, button, capture, result })
     result.passed = true; return
   }
+  if (mode === 'snapshot-share') {
+    await require('./snapshot-share.cjs')({ win, read, until, resize, tap, button, capture, result })
+    result.passed = true; return
+  }
   if (mode === 'creation-update') {
     await require('./creation-update.cjs')({ read, until, resize, tap, button, capture, result })
     result.passed = true; return

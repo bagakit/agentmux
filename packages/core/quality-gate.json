@@ -621,7 +621,8 @@
     "app-page-permission": "packages/core/test/app-permission-contract.test.ts",
     "app-page-forwarding": "packages/core/test/app-permission-forwarding.test.ts",
     "app-page-navigation": "packages/core/test/app-windows.test.ts",
-    "member-question-authority": "packages/core/test/space-member-question.test.ts"
+    "member-question-authority": "packages/core/test/space-member-question.test.ts",
+    "mobile-snapshot-contract": "packages/core/test/mobile-snapshot.test.ts"
   },
   "coverage": {
     "performance": [
@@ -909,5 +910,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "94e1c991ca48118d7ffbb2fa99b2ea4a12b2e79d73521a220daa4d685861ad78"
+  "revision": "23255669f7368c83d1d8b5ce6a0de0b7d82f4502655863ed23201857f033bc71"
 }

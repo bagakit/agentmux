@@ -570,6 +570,13 @@ const client = {
   },
   forwardRpc: async (method: string, params: Record<string, unknown>, options?: { signal?: AbortSignal }) => {
     record(method, params)
+    if (method === 'app.mobile.snapshot.share') {
+      const receivedAt = Date.now()
+      if (!snapshotReplyLost) await new Promise<void>(resolve => { releaseSnapshot = resolve })
+      if (snapshotReplyLost) throw Error('Controlled loss of snapshot receipt')
+      return { shareId: params.shareId, readId: 'a'.repeat(32), hostId: 'local', producer: updateProducer, receivedAt, expiresAt: receivedAt + 600_000 }
+    }
+    if (method === 'app.mobile.snapshot.revoke') return { shareId: params.shareId, status: 'withdrawn' }
     if (topicReloadFixture && (method === 'topic.category.rename' || method === 'topic.knowledge.write')) {
       if (method === 'topic.category.rename') await new Promise<void>(resolve => { releaseTopicReloadWrite = resolve })
       if (method === 'topic.knowledge.write' && JSON.stringify(params.expectedResource) !== JSON.stringify(knowledgeResource))
@@ -781,7 +788,7 @@ if (composerFresh) {
 }
 const browserPlatform = createBrowserPlatform()
 const platform = { ...browserPlatform, copyText: async (text: string, reportError: (error: unknown) => void) => {
-  if (!agentMenuScene && !joinedNotice) return browserPlatform.copyText(text, reportError)
+  if (!snapshotClipboard && !agentMenuScene && !joinedNotice) return browserPlatform.copyText(text, reportError)
   record('fixture.copy', { text })
   if (copyFails) { reportError(new Error('原复制回执未确认，原正文保留，可直接重试。')); return false }
   copiedTexts.push(text)
@@ -801,6 +808,11 @@ const webUpdateObservation: MobileWebPageObservation = { page: updatePage, conne
       coverage: { lifetime: 'current-host-instance', operationsRetained: 0, operationsEvicted: 0, loadedRetained: 1, loadedRejected: 0 }, observedAt: 300 } },
   reporter: { inFlight: false, queuedCount: 0, queuedBytes: 0, droppedCount: 0, receipt: null, issue: null },
   refresh: async () => { record('fixture.mobile-assets.inspect') }, retryReports: () => {} }
+let releaseSnapshot: (() => void) | undefined
+let snapshotReplyLost = false, snapshotClipboard = false
+const gatewayObservation: MobileWebPageObservation = { ...webUpdateObservation, assetsManaged: false,
+  page: { ...updatePage, namespaceDigest: null }, loaded: { pending: false, issue: null, result: null },
+  inspection: { pending: false, issue: null, result: null } }
 const verifyWebUpdateConnection = async () => {
   record('fixture.update-connection-preflight')
   if (creationUpdateScene) await new Promise<never>((_resolve, reject) => { rejectUpdatePreflight = () => reject(new Error('Controlled original connection preflight remains unconfirmed.')) })
@@ -817,6 +829,7 @@ function Scene() {
   const [densityMount, remountDensity] = useState(0)
   const [unconfirmedClient, setUnconfirmedClient] = useState(false)
   const [alternateReload, setAlternateReload] = useState(false)
+  const [snapshotScene, setSnapshotScene] = useState(false)
   const [webUpdateScene, setWebUpdateScene] = useState(topicReloadFixture)
   const [connectScene, setConnectScene] = useState<MobileConnection | null>(null)
   Object.assign(window, { mobileProductScene: {
@@ -928,6 +941,8 @@ function Scene() {
     },
     replaceMoteMain: () => { waiting.pendingInteraction = undefined; moteDialogueCapture!.replaceMain() },
     unconfirmMoteDialogue: () => moteDialogueCapture!.unconfirm(),
+    releaseSnapshot: () => releaseSnapshot?.(),
+    prepareSnapshot: (loseReply = false) => { snapshotClipboard = true; snapshotReplyLost = loseReply; setSnapshotScene(true) },
     prepareWebUpdate: () => setWebUpdateScene(true),
     rejectTopicReloadWrite: () => { const release = releaseTopicReloadWrite; releaseTopicReloadWrite = undefined; release?.() },
     selectTopicReloadKnowledgeSource: (independent: boolean) => {
@@ -1220,7 +1235,7 @@ function Scene() {
   } })
   if (connectScene) return <MobileApp key={'connect-' + connectScene.state + String(connectScene.paired)} client={null} connection={connectScene} platform={platform}
     connectionPanel={connectScene.paired === false ? undefined : connectScene.state === 'unavailable' ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button">重新检查连接</button></> : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} />
-  const app = <MobileApp key={densityMount} restoreWorkface={restoreGoalDecision || attachmentDraftFixture || restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture || agentOperationDetailsFixture} client={unconfirmedClient ? null : alternateReload ? alternateReloadClient : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
+  const app = <MobileApp key={densityMount} restoreWorkface={restoreGoalDecision || attachmentDraftFixture || restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture || agentOperationDetailsFixture} client={unconfirmedClient ? null : alternateReload ? alternateReloadClient : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={snapshotScene ? gatewayObservation : webUpdateScene ? webUpdateObservation : null} />
   return webUpdateScene ? <MobileWebUpdateSafetyProvider verifyConnection={verifyWebUpdateConnection}>{app}{topicReloadFixture && <TopicReloadUpdateControl />}</MobileWebUpdateSafetyProvider> : app
 }
 createRoot(document.getElementById('root')!).render(<Scene />)

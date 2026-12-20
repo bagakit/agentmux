@@ -70,6 +70,7 @@ it.each(Object.entries({
   'message.federation.dispatch-intake': ['{event}', 'dispatchEvents', 'replyMessageId'],
   'message.federation.intake': ['packet:{envelope', 'sourceChannel', 'provenance'],
   'message.federation.export': ['{authority}', 'sourceIntentDigest'],
+  'app.mobile.snapshot.read': ['hostId,readId', 'jpegBase64', '10 minutes'],
   'app.mobile.assets.activate': ['candidateDigest', 'expectedActiveRevision'],
   'app.inspect': ['conversation:{hostId,agentSessionId', 'consumerId?', 'records?'],
   'browser.profile.bookmark.ls': ['folderId', 'operationId?', 'root'],

@@ -68,7 +68,7 @@ it('real encrypted device reports retain exact producer/build in the original Ho
   const first = await firstReport
   expect(first).toMatchObject({ hostId: 'local', accepted: true, producer: loaded.producer, recordRef: { domain: 'client.incident', logId: first.logId } })
   const connected = await phone.call('app.mobile.report', { ...base, occurrenceId: 'connection-original-occurrence',
-    observation: { kind: 'connection-state', source: 'connection-state', code: null, state: 'lost', boundary: 'core-ctxmux' } })
+    observation: { kind: 'connection-state', source: 'connection-state', code: 'CTXMUX_DISCONNECTED', state: 'lost', boundary: 'core-ctxmux' } })
   expect(connected.accepted).toBe(true)
   const env = { ...f.native.env, ...f.managedEnv }
   const input = { target: { domain: 'client.incident', hostId: 'local', recent: { limit: 8,
@@ -76,6 +76,7 @@ it('real encrypted device reports retain exact producer/build in the original Ho
   const recent = await runCompiledObjectCli(['--endpoint', 'unix:' + f.native.socketPath + '.desktop', 'system', 'diagnostics', 'inspect', '--input', '-'], env, JSON.stringify(input))
   expect(recent.code, recent.stderr).toBe(0)
   const page = JSON.parse(recent.stdout).result.reads[0].data
+  expect(page.items.find((item: any) => item.occurrenceId === 'connection-original-occurrence').code).toBe('CTXMUX_DISCONNECTED')
   expect(page.items.map((item: any) => item.occurrenceId).sort()).toEqual(['catalog-original-occurrence', 'connection-original-occurrence'])
   const detail = await runCompiledObjectCli(['--endpoint', 'unix:' + f.native.socketPath + '.desktop', 'system', 'diagnostics', 'inspect', '--input', '-'], env,
     JSON.stringify({ target: { domain: 'client.incident', hostId: first.hostId, logId: first.logId,
@@ -90,4 +91,40 @@ it('real encrypted device reports retain exact producer/build in the original Ho
   await expect(secondPhone.call('app.mobile.assets.inspect', { hostId: loaded.hostId, client: loaded.producer })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   await expect(phone.call('app.mobile.report', { ...partial, devicePrincipalId: 'forged' } as any)).rejects.toHaveProperty('code')
   expect((await f.client.statusAgent(f.session.agentSessionId)).run.runId).toBe(f.session.run.runId)
+})
+
+it('keeps a phone share off the incident stream and requires the original managed Host and exact code', async () => {
+  const f = await mobileWebFixture(); cleanup.push(f.close)
+  const phone = await f.relay()
+  const key = { shareId: '13'.repeat(16) }
+  const input = { ...key, documentId: 'standalone-page', buildId: 'gateway-build', namespaceDigest: null,
+    observedAt: Date.now(), jpegBase64: (await readFile(join(import.meta.dirname,
+      '../../../packages/client-ui/brand/illustrations/concepts/mesh-relay.jpg'))).toString('base64') }
+  await expect(phone.call('app.mobile.snapshot.share', { ...input, devicePrincipalId: 'forged' } as any)).rejects.toHaveProperty('code')
+  await expect(phone.call('app.mobile.snapshot.share', { ...input, jpegBase64: 'not-a-screenshot' })).rejects.toHaveProperty('code')
+  const receipt = await phone.call('app.mobile.snapshot.share', input)
+  const query = { readId: receipt.readId, hostId: 'local' }
+  expect(query.readId).toMatch(/^[a-f0-9]{32}$/u)
+  expect(query.readId).not.toBe(key.shareId)
+  expect(receipt).toMatchObject({ ...query, producer: { documentId: input.documentId, devicePrincipalId: expect.any(String) } })
+  expect(receipt).not.toHaveProperty('jpegBase64')
+  await expect(phone.call('app.mobile.snapshot.read', query)).rejects.toHaveProperty('code')
+  const env = { ...f.native.env, ...f.managedEnv }
+  const read = (target = query) => runCompiledObjectCli(['app', 'mobile', 'snapshot', 'read', '--input', '-'], env, JSON.stringify(target))
+  const other = await read({ ...query, hostId: 'other-host' })
+  expect(other.code).not.toBe(0)
+  const first = await read()
+  expect(first.code, first.stderr).toBe(0)
+  expect(JSON.parse(first.stdout).result).toEqual({ ...input, ...receipt, status: 'found' })
+  const recent = await runCompiledObjectCli(['system', 'diagnostics', 'inspect', '--input', '-'], env,
+    JSON.stringify({ target: { domain: 'client.incident', hostId: 'local', recent: { kind: 'mobile-web-observation' } } }))
+  expect(recent.code, recent.stderr).toBe(0)
+  expect(recent.stdout).not.toContain(query.readId)
+  expect(recent.stdout).not.toContain(key.shareId)
+  expect(recent.stdout).not.toContain(input.jpegBase64)
+  await expect(phone.call('app.mobile.snapshot.revoke', key)).resolves.toEqual({ ...key, status: 'withdrawn' })
+  const last = await read()
+  expect(last.code, last.stderr).toBe(0)
+  expect(JSON.parse(last.stdout).result).toEqual({ ...query, status: 'not-retained' })
+  await expect(phone.call('app.mobile.snapshot.share', input)).rejects.toHaveProperty('code')
 })

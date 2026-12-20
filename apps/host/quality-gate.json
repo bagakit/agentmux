@@ -87,7 +87,9 @@
     "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
     "context-channel-authority": "apps/host/test/context-channel-authority.test.ts",
     "context-reactions": "apps/host/test/context-reactions.test.ts",
-    "context-message-presentation": "apps/host/test/context-message-presentation.test.ts"
+    "context-message-presentation": "apps/host/test/context-message-presentation.test.ts",
+    "phone-snapshot-retention": "apps/host/test/mobile-snapshots.test.ts",
+    "mobile-web-delivery": "apps/host/test/mobile-web.test.ts"
   },
   "coverage": {
     "performance": [
@@ -164,5 +166,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "a8e590b18616c16e06ca6240ea92d64e924485913d7eeca3e6cd9d240d6ffdd7"
+  "revision": "8333692ad64d85f7e75189b32f221dda37ff2f4fe0405d67e6e7103f054b5ae2"
 }

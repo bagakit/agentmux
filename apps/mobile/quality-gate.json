@@ -42,7 +42,11 @@
     "session-startup": "apps/mobile/test/mobile-startup.test.tsx",
     "relay-foreground-recovery": "apps/mobile/test/mobile-exact-first-read.test.tsx",
     "question-reply-delivery": "apps/mobile/test/question-replies.test.tsx",
-    "question-retained-cost": "apps/mobile/test/question-observation-cost.test.tsx"
+    "question-retained-cost": "apps/mobile/test/question-observation-cost.test.tsx",
+    "gateway-diagnostics": "apps/mobile/test/mobile-web-standalone.test.tsx",
+    "screenshot-share": "apps/mobile/test/mobile-web-share.test.tsx",
+    "screenshot-privacy": "apps/mobile/test/snapshot-editor.test.tsx",
+    "screenshot-visual": "apps/mobile/scripts/fixtures/mobile-product-redesign/snapshot-share.cjs"
   },
   "coverage": {
     "performance": [
@@ -70,5 +74,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e8a04cca399b1d201d6faf757b4e0060f9a6c1ce68e91c2abff6e6565df3cd96"
+  "revision": "e8c8f72c7be51f7f4e360ba5299bbc6c2f0cc4d67be8077a1bad32e526c8969c"
 }
