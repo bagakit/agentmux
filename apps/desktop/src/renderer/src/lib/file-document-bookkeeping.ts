@@ -12,7 +12,8 @@ import {
   workbenchSurfaces,
   type FileWorkbenchSurface,
   type WorkbenchTab,
-  fileDocumentKey
+  fileDocumentKey,
+  fileDocumentWorkspace
 } from './workbench-tabs'
 
 /**
@@ -128,6 +129,37 @@ export function fileObservationConsumers(state: FileObservationState, workspaceI
   return {
     document: refs.has(key) || fileOpenRequests.has(key),
     native: pendingFileObservations.has(key) || [...refs.values()].some(ref => ref.native)
+  }
+}
+
+/** A restored View of a cached document skips file loading. Reattach its
+ * native observation on the first reader, whether opened here or elsewhere. */
+export function reconcileFileViewOwners(previous: AppState, next: AppState): void {
+  if (previous.tabs === next.tabs) return
+  const changedFiles = (from: AppState, to: AppState) => Object.values(from.tabs).filter(tab => {
+    const other = to.tabs[tab.id]
+    return other !== tab && workbenchSurfaces(tab).some(surface =>
+      surface.kind === 'file' && other?.regions[surface.regionId] !== surface)
+  })
+  // Reserved removals are released by their close operation after the draft check.
+  const leaving = changedFiles(previous, next).filter(tab => !previous.closingWorkbenchViews[tab.id])
+  if (leaving.length) void disposeClosedFileOwners({ ...previous, tabs: Object.fromEntries(leaving.map(tab => [tab.id, tab])) }, next)
+    .catch(error => next.reportError(error))
+
+  const entering = changedFiles(next, previous)
+  if (!entering.length) return
+  const observed = new Set<string>()
+  for (const { surface, native } of openFileRefs(previous).values())
+    if (native) observed.add(documentKey(surface.workspaceId, surface.path))
+  const tabs = Object.fromEntries(entering.map(tab => [tab.id, tab]))
+  for (const [key, { surface, native }] of openFileRefs({ ...next, tabs })) {
+    if (!native || !next.documents[key]) continue
+    const { workspaceId, path } = surface, nativeKey = documentKey(workspaceId, path)
+    if (observed.has(nativeKey) || pendingFileObservations.has(nativeKey) || hasFileDocumentConsumer(nativeKey)) continue
+    observed.add(nativeKey)
+    const watcher = beginFileObservation(workspaceId, path, key)
+    void watcher.observation.then(() => next.refreshDocument(fileDocumentWorkspace(surface), path))
+      .finally(() => watcher.finish()).catch(error => next.reportError(error))
   }
 }
 

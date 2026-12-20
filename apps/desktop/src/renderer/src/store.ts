@@ -457,6 +457,7 @@ import {
   advanceDocumentLifetime,
   beginFileObservation,
   disposeClosedFileOwners,
+  reconcileFileViewOwners,
   disposeObserversForRemovedWorkspaces,
   fileObservationConsumers,
   documentLifetime,
@@ -6574,14 +6575,7 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence, observing: 
     useAppStore.setState({tabs: projectFileSourceWorkspaces(projection.tabs, current.sourceFilesInputs, current.documents).tabs, layouts: projection.layouts, topicCategories:categoriesFromSpatial(graph),projectGroups:graph.projectGroups ?? [],spaceZoneBindings:desktopBindingsFromSpatial(graph,current.config),workbenchSpaceSelection,
       surveyZoneSelection:isSurveyPage(current.surveyZoneSelection)?current.surveyZoneSelection:reconcileResearchCompositionSelection(current.surveyZoneSelection,graph),
       recallZoneSelection:reconcileResearchCompositionSelection(current.recallZoneSelection,graph)})
-    // The close callback owns its reserved files. A confirmed removal
-    // observed later (including a lost reply) has no such callback left.
-    const next = useAppStore.getState()
-    const removed = Object.values(current.tabs).filter(tab => !current.closingWorkbenchViews[tab.id] &&
-      next.tabs[tab.id] !== tab && workbenchSurfaces(tab).some(surface =>
-        surface.kind === 'file' && !next.tabs[tab.id]?.regions[surface.regionId]))
-    if (removed.length) void disposeClosedFileOwners({ ...current, tabs: Object.fromEntries(removed.map(tab => [tab.id, tab])) }, next)
-      .catch(error => next.reportError(error))
+    reconcileFileViewOwners(current, useAppStore.getState())
     applyNameAcknowledgement(confirmed)
     if (deferredHosts && observing()) {
       const hosts = deferredHosts
@@ -13476,14 +13470,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         releaseNavigation()
         const targetGroupId = tabGroupId ?? layout.activeGroupId
 
-        const resumeObservation = !differentMainResource && mainFileReaderMatches(workspaceId, originalResource, path, existing.readSource) &&
-          !fileObservationConsumers(get(), workspaceId, path).native
+        const previous = get()
         set((state) => reduceFileOpened(state, workspaceId, path, existing, tabGroupId, topicId, placement, confirmedExistingSpace(state)))
-        if (resumeObservation && fileObservationConsumers(get(), workspaceId, path).native) {
-          const watcher = beginFileObservation(workspaceId, path, key)
-          void watcher.observation.then(() => get().refreshDocument(documentWorkspace, path))
-            .finally(() => watcher.finish()).catch(error => get().reportError(error))
-        }
+        if (!differentMainResource) reconcileFileViewOwners(previous, get())
         rememberPlacement()
         result.data = { kind: 'text', reason: null }
         selectProjection()
