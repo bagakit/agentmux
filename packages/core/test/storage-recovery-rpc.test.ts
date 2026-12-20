@@ -1,4 +1,5 @@
 /// <reference lib="es2024.promise" />
+import { fixturePath } from './helpers/fixture-values.js'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -44,6 +45,7 @@ function signingPort() {
     replace: vi.fn(async () => signingReceipt) }
 }
 const input = (method: StorageRecoveryMethod) => method === 'storage.backup.inspect' ? { generationId: sample.generationId }
+  : method === 'storage.backup.optimize' ? { cursor: 'b'.repeat(64) }
   : method === 'storage.signing.inspect' ? { operationId: signingRequest.operationId }
   : method === 'storage.signing.replace' ? signingRequest
   : method === 'storage.retention.preview' ? { ordinaryGenerations: retentionPlan.ordinaryGenerations }
@@ -58,7 +60,9 @@ const input = (method: StorageRecoveryMethod) => method === 'storage.backup.insp
 function exportPort() { return { inspect: vi.fn(async () => ({ revision: 'original-revision' })), capture: vi.fn(async (captureId: string) => ({ captureId, leaseId, revision: 'original-revision',
   members: [{ id: 'original-member', file: '/private/original-export/member', target: '/private/original-source', kind: 'file' as const, capturedAt: 1 }], gaps: [] })), release: vi.fn(async () => ({ released: true })), prepare: vi.fn(async (captureId: string, members: typeof originalMember[]) => ({ captureId, leaseId, result: { state: 'prepared' as const, members } })), restore: vi.fn(async () => 'restored' as const) } }
 const operation = { operationId: 'original-operation', generationId: sample.generationId, manifestHash: sample.manifestHash, state: 'prepared' as const, items: [] }
-function port() { return { restorePreflight: vi.fn(async () => operation), restoreApply: vi.fn(async () => operation), restoreInspect: vi.fn(async () => operation), importSessionBackup: vi.fn(async () => sample), capture: vi.fn(async () => sample), inventory: vi.fn(async () => ({ complete: true, generations: [{ ...sample, coverage: [{ sourceId: 'an-owner', memberId: 'original-file', kind: 'file' as const }] }] })), inspect: vi.fn(async () => sample),
+const optimization = { outcome: 'shared' as const, probed: 1, hashedBytes: 4096, archiveReadBytes: 0, nextCursor: 'e'.repeat(64) }
+function port() { return { optimizeNativeHistory: vi.fn(async () => optimization),
+  restorePreflight: vi.fn(async () => operation), restoreApply: vi.fn(async () => operation), restoreInspect: vi.fn(async () => operation), importSessionBackup: vi.fn(async () => sample), capture: vi.fn(async () => sample), inventory: vi.fn(async () => ({ complete: true, generations: [{ ...sample, coverage: [{ sourceId: 'an-owner', memberId: 'original-file', kind: 'file' as const }] }] })), inspect: vi.fn(async () => sample),
   retentionInspect: vi.fn(async () => retentionPolicy), retentionPreview: vi.fn(async () => retentionPlan), retentionApply: vi.fn(async () => retentionReceipt),
   status: vi.fn(() => ({ state: 'idle' as const, lastGeneration: sample, pending: false, issue: null })) } }
 
@@ -72,6 +76,7 @@ it.each(methods)('registers %s once with typed params, source CLI discovery and 
     : method === 'storage.source.prepare' || method === 'storage.source.restore' ? ['--input', data]
     : method === 'storage.restore.preflight' || method === 'storage.backup.import' || method === 'storage.signing.replace' ? ['--data', data]
     : method === 'storage.restore.apply' || method === 'storage.restore.inspect' ? ['--operation', 'original-operation']
+    : method === 'storage.backup.optimize' ? ['--cursor', 'b'.repeat(64)]
     : method === 'storage.backup.inspect' ? ['--generation', sample.generationId]
     : method === 'storage.source.capture' || method === 'storage.source.release' ? ['--capture', 'original-capture'] : retentionArgs
   if (method === 'storage.source.release') args.push('--lease', leaseId)
@@ -205,6 +210,36 @@ it('rejects a malformed retention confirmation, alternate count or contradictory
     expect(() => parseStorageRecoveryResult('storage.retention.preview', {
       plan: { ...retentionPlan, extraRetainedGenerations: [{ generationId: 'protected-point', createdAt: 1, reasons }] }
     }, { ordinaryGenerations: 3 })).toThrow()
+})
+
+it('binds the optimization cursor and cancellation to the original owner and rejects malformed work receipts', async () => {
+  const owner = port(), service = new AgentMuxRpcService({ storageRecovery: owner }), signal = new AbortController().signal
+  const method = 'storage.backup.optimize', cursor = 'b'.repeat(64)
+  for (const invalid of ['', '../outside', cursor.toUpperCase(), cursor.slice(1), null, [cursor]]) {
+    await expect(service.call(method, { cursor: invalid } as never, localUser)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  }
+  expect(owner.optimizeNativeHistory).not.toHaveBeenCalled()
+  await expect(service.call(method, { cursor }, { ...localUser, signal })).resolves.toEqual(optimization)
+  expect(owner.optimizeNativeHistory).toHaveBeenCalledWith({ cursor }, signal)
+  for (const malformed of [{ outcome: 'deleted' }, { outcome: 'unsupported' }, { probed: 0 }, { probed: 17 },
+    { outcome: 'confirmed', nextCursor: null }, { nextCursor: cursor }, { hashedBytes: -1 },
+    { archiveReadBytes: 0.5 }, { nextCursor: undefined }, { nextCursor: '../outside' }, { target: fixturePath('private/source') }]) {
+    expect(() => parseStorageRecoveryResult(method, { ...optimization, ...malformed }, { cursor })).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  }
+})
+
+it('runs explicit optimization through the source CLI and Unix owner without taking a new backup', async () => {
+  const root = await mkdtemp(fixturePath('tmp/amux-optimize-')), socket = join(root, 'control.sock')
+  const owner = new AgentMuxStorageRecovery(join(root, 'backups'), 'original-namespace', [])
+  const server = new AgentMuxControlServer({ socketPath: socket, storageRecovery: owner })
+  try {
+    await server.start()
+    const cli = await runStorageSourceCli(root, socket, ['storage', 'backup', 'optimize'])
+    expect(cli.code, cli.stderr).toBe(0)
+    expect(JSON.parse(cli.stdout).result).toEqual({ outcome: process.platform === 'darwin' ? 'skipped' : 'unsupported',
+      probed: 0, hashedBytes: 0, archiveReadBytes: 0, nextCursor: null })
+    expect(await owner.inventory()).toEqual({ complete: true, generations: [] })
+  } finally { await server.stop(); await owner.dispose(); await rm(root, { recursive: true, force: true }) }
 })
 
 it('reviews and applies recoverable history through the real source CLI and Unix owner', async () => {

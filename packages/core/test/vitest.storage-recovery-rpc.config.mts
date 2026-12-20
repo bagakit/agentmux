@@ -8,7 +8,7 @@ export default defineConfig({
     const path = id.split('?')[0]!, output = process.env.AGENTMUX_RECEIPT_SOURCE_LOADS
     const mutation = process.env.AGENTMUX_SOURCE_RESTORE_MUTATION
     const edits: Record<string, [string, string, string]> = {
-      'source-user-guard': ['public-rpc-service.ts', "context.transport !== 'unix'", 'false'],
+      'source-user-guard': ['public-rpc-service.ts', "if (isStorageRecoveryMethod(method)) {\n      if (context.transport !== 'unix' || ", "if (isStorageRecoveryMethod(method)) {\n      if ("],
       'source-frozen-target': ['storage-recovery-rpc.ts', 'member.target !== before.target', 'false'],
       'source-prepare-dispatch': ['public-rpc-service.ts', "await exports.prepare(captureId, (input as StorageRecoveryParamsMap['storage.source.prepare']).members)", "({captureId, leaseId: '121212121212', result: {state: 'prepared', members: (input as StorageRecoveryParamsMap['storage.source.prepare']).members}})"]
     }

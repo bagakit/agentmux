@@ -68,12 +68,14 @@ const changes: Record<string, Edits | Edits[]> = {
     ['const due = performance.now() + cooldown', 'this.dirtySources.add(id); const due = performance.now() + cooldown']
   ] },
   'freeze-sharing-status': { file: 'storage-recovery.ts', edits: [
-    ["if (result === 'skip') continue", "if (result === 'skip') { checked.storage = 'compressed'; continue }"]
+    ["if (result === 'compressed' || result === 'no-gain') checked.storage = result", "if (result === 'skip') checked.storage = 'compressed'; else if (result === 'compressed' || result === 'no-gain') checked.storage = result"]
   ] },
   'retry-useless-compression': { file: 'storage-recovery-compression.ts', edits: [
     ["if (noCompressionGain) return 'no-gain'", "if (false) return 'no-gain'"]
   ] },
-  'skip-history-sharing': { file: 'storage-recovery.ts', edits: [['work.original, cost, controller.signal', 'undefined, cost, controller.signal']] },
+  'rescan-optimization-catalog': { file: 'storage-recovery.ts', edits: [['cursor === undefined ? undefined : this.optimizationPlan', 'undefined']] },
+  'skip-optimization-donor': { file: 'storage-recovery.ts', edits: [['if (donor && donor.bytes > member.bytes)', 'if (false && donor && donor.bytes > member.bytes)']] },
+  'skip-history-sharing': { file: 'storage-recovery.ts', edits: [['work.original, cost, signal, work.longer', 'undefined, cost, signal, work.longer']] },
   'trust-cached-history-path': { file: 'storage-recovery.ts', edits: [['reused?.has(prior) && member.revision', 'reused && member.revision']] },
   'leave-history-backlog': { file: 'storage-recovery.ts', edits: [['this.scheduleNativeWork((nativeCost?.hashedBytes ?? 0) + (nativeCost?.archiveReadBytes ?? 0))', '']] },
   'reject-replaced-object': { file: 'storage-recovery.ts', edits: [['retry && before.ino !== after.ino', 'false']] },
@@ -204,7 +206,7 @@ const changes: Record<string, Edits | Edits[]> = {
   'skip-input-settlement': { file: 'storage-recovery-sources.ts', edits: [['await store.settlePromptAdmission(current, next)', '/* mutation: acknowledge without original settlement */']] },
   'accept-changed-manifest': { file: 'storage-restore.ts', edits: [["if ((await this.recovery.readManifest(op.generationId, true, new Set(actionable.map(item => JSON.stringify([item.sourceId, item.member.id]))))).hash !== op.manifestHash)", 'if (false)']] },
   'restore-permission-bypass': { file: 'public-rpc-service.ts', edits: [["if (context.transport !== 'unix' || context.principal?.kind !== 'user' || !context.principal.id || context.caller !== undefined || context.routeDelegation !== undefined)", 'if (false)']] },
-  'recopy-automatic-session': { file: 'agent-session-store.ts', edits: [["if (process.platform !== 'darwin') return", 'if (true) return']] },
+  'recopy-automatic-session': { file: 'agent-session-store.ts', edits: [["if (process.platform !== 'darwin') return\n", 'if (true) return\n']] },
   'partial-database': { file: 'agent-session-store.ts', edits: [['await verifyRecoverySqlite(file, async () => {', "{ const { DatabaseSync } = await import('node:sqlite'); const incomplete = new DatabaseSync(file); incomplete.exec('DROP TABLE IF EXISTS preservation_probe'); incomplete.close() } await verifyRecoverySqlite(file, async () => {"]] },
   'hold-save-lock': { file: 'agent-session-store.ts', edits: [
     ['finally { await lock.close() }\n      // Never hold the writer', 'finally {}\n      // Never hold the writer'],

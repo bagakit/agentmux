@@ -23,3 +23,18 @@ export function fixtureIso(offsetMs = 0) {
 export function fixtureEpoch(days, seconds = 0, milliseconds = 0) {
   return days * 24 * 60 * 60 * 1_000 + seconds * 1_000 + milliseconds
 }
+
+export function fixtureDay(days) {
+  return new Date(fixtureEpoch(days)).toISOString().slice(0, 10)
+}
+
+export function fixtureClock(hour, minute, second) {
+  const parts = second === undefined ? [hour, minute] : [hour, minute, second]
+  return parts.map(value => String(value).padStart(2, '0')).join(':')
+}
+
+export function fixtureDayLabel(days) {
+  return new Date(fixtureEpoch(days)).toLocaleDateString('en-US', {
+    timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric'
+  })
+}

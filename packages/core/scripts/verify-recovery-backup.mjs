@@ -194,7 +194,10 @@ try {
     variants.push(['forget-overdue-history', 'keeps an expired maintenance deadline', coverage],
       ['reject-replaced-object', 'rechecks the replacement inode once', coverage],
       ['capture-after-disposal', 'runs a queued full capture only', coverage])
+    if (process.platform === 'darwin') await tests('native-optimization', null, 'explicit native optimization', coverage, 9)
     if (process.platform === 'darwin') variants.push(
+      ['rescan-optimization-catalog', 'bounds metadata probes', coverage],
+      ['skip-optimization-donor', 'joins independent retained versions', coverage],
       ['lose-cold-history', 'rediscovers older private history', coverage],
       ['ignore-older-database', 'superseded private Session database', coverage],
       ['starve-history', 'advances retained history before', coverage],
