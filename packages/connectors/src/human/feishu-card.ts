@@ -136,13 +136,13 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
   let visibility = primary
   // Supplemental captions must not displace the visible body or language
   // which owns an already archived image. Try them only for an empty choice.
-  function select<T>(out: FeishuProjection, read: () => T) {
+  function select<T>(out: FeishuProjection, read: () => T, fallback?: Node) {
     const first = read()
     if (first != null || out.probe) return first
     visibility = supplemental
     const result = read()
     visibility = primary
-    return result
+    return result != null && fallback && visible(fallback, 0) ? undefined : result
   }
   function cellText(node: Node) {
     let value = ''
@@ -408,7 +408,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       next(images.filter(item => object(item) && (item.tag === 'img' || item.tag === 'image')))
     endDisclosure?.()
   }
-  visit(select(target, () => localized(body, value => visible(value, 0))) ?? body, 0, target)
+  visit(select(target, () => localized(body, value => visible(value, 0)), body) ?? body, 0, target)
 }
 
 const inlineTags = new Set(['text','plain_text','at','at_all','br','code_span','emoji','link','local_datetime',
