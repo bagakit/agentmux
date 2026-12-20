@@ -1,8 +1,8 @@
 /** Production mutations for the phone chrome; each must turn exactly its bearing test red through an assertion. */
 export const mobileChromeMutations = {
   'narrow-goal-menu-missing': { file: 'apps/mobile/src/MobileApp.tsx',
-    before: '{workface.selectedSessionId && <button type="button" className="mobile-menu-row mobile-goal-menu-entry" aria-label="目标与结果" onClick={event => { showConversationGoals(sessionActionsButton.current ?? event.currentTarget); setSheet(null) }}><ThemeObjectGoalIcon size={18} /><span>目标与结果</span></button>}',
-    after: '{null}',
+    before: '{workface.selectedSessionId && <button type="button" className="mobile-menu-row mobile-goal-menu-entry"',
+    after: '{false && <button type="button" className="mobile-menu-row mobile-goal-menu-entry"',
     target: 'opens the new narrow Goal via conversation actions' },
   'goals-create-missing': { file: 'apps/mobile/src/goals/MobileGoalsSurface.tsx',
     before: '<button type="button" className="mobile-icon-button mobile-goals-new" aria-label="新建目标" title="新建目标" aria-expanded={createOpen} onClick={() => setCreateOpen(value => !value)}><SemanticIcon name="action.add-item" size={20} /></button>',
@@ -10,8 +10,9 @@ export const mobileChromeMutations = {
     target: 'opens the original new Goal form from the header' },
   'avatar-notice-bottom': { file: 'apps/mobile/src/navigation/MobileSpatialNavigation.tsx',
     edits: [
-      { before: '{visible && <MobileAvatarNoticeOutlet header />}', after: '' },
-      { before: '</section></MobileNoticeScope>', after: '{visible && <MobileAvatarNoticeOutlet />}</section></MobileNoticeScope>' }
+      { before: '{contentVisible && <MobileAvatarNoticeOutlet header />}', after: '' },
+      { before: '</MobileWorkfacePane>\n    <MobileWorkfacePane className="mobile-space-content"',
+        after: '{contentVisible && <MobileAvatarNoticeOutlet />}</MobileWorkfacePane>\n    <MobileWorkfacePane className="mobile-space-content"' }
     ],
     testFile: 'mobile-avatar-notice-consumer.test.tsx', target: 'groups same-name Space failures into one notice' },
 
@@ -29,6 +30,6 @@ export const mobileChromeMutations = {
     before: "<MobileDrawerConnection indicator={indicator} appIcon={hostAppearance.appIcon} address={connectionAddress} onOpen={() => setSheet('connection')} />", after: '{null}',
     target: 'leads the drawer with the Mac connection card' },
   'terminal-second-row': { file: 'apps/mobile/src/MobileApp.tsx',
-    before: 'const moteContext = workspaceVisible && showSession && teamSpaceId && !workPanel ?', after: 'const moteContext = workspaceVisible && showSession && teamSpaceId ?',
+    before: 'const moteContext = workspaceVisible && current.session && teamSpaceId && !workPanel ?', after: 'const moteContext = workspaceVisible && current.session && teamSpaceId ?',
     target: 'keeps the terminal under its one header without the Mote context strip' }
 }
