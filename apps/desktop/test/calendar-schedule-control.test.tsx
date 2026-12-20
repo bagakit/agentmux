@@ -80,6 +80,136 @@ it.each(['overview', 'calendar', 'list'])('keeps controls and adjacent schedules
   expect(pause).toHaveBeenCalledWith(expect.objectContaining({ scheduleId: broken.loopId, expectedRevision: broken.revision }))
 })
 
+describe('read-only arrangement review', () => {
+  const at = saved().nextCheckAt
+  const prepared = parseScheduleRecord(saved({ status: 'paused', pause: { reason: 'preparation' }, lastOutcome: 'unknown' }))
+  const operationId = 'original-tick'
+  const reference = {
+    inputKey: { kind: 'prompt' as const, agentSessionId: target.agentSessionId, submissionId: operationId, expectedRun: { runId: 'original-run' } },
+    futureIntent: { intentId: prepared.futureIntentId!, occurrenceAt: at },
+    definitionOperationId: prepared.creationOperationId!, preparedAt: at
+  }
+  const held = parseScheduleRecord({ ...prepared, pause: { reason: 'input-unconfirmed' }, lastInputRef: reference,
+    lastTickId: operationId, lastTickAt: at, pendingCompletion: { operationId, id: operationId, futureIntent: reference.futureIntent,
+      condition: { expectedRun: reference.inputKey.expectedRun, afterSubmissionId: null } } })
+  const show = (schedule: ContinuousProgressLoop, onReceipt = vi.fn()) =>
+    dom.render(<ol><ScheduleArrangementRow schedule={schedule} quickActions now={at} timezone="UTC" onReceipt={onReceipt} /></ol>)
+  const visibleButtons = () => [...dom.container.querySelectorAll<HTMLButtonElement>('.schedule-arrangement button')]
+    .filter(node => !node.closest('details:not([open])'))
+  const inspect = 'Check original arrangement'
+
+  it('offers a read-only preparation check before resume and keeps the original action after failure', async () => {
+    const read = vi.spyOn(api.schedule, 'inspect').mockRejectedValueOnce(Error('Host offline'))
+      .mockResolvedValue({ schedule: prepared, executionScope: 'connected-host' })
+    const resume = vi.spyOn(api.schedule, 'resume').mockImplementation(async ({ operationId, expectedRevision }) =>
+      receipt(saved({ revision: 2, lastMutation: { operationId, expectedRevision, action: 'resume' } })))
+    const accepted = vi.fn()
+    await show(prepared, accepted)
+    expect(dom.container.textContent).toContain('Preparation unconfirmed')
+    expect(dom.container.textContent).not.toContain('Delivery unconfirmed')
+    expect(dom.container.textContent).toContain('Due messages may be sent immediately')
+    expect(visibleButtons().map(node => node.textContent)).toEqual([inspect, 'Resume'])
+    expect(read).not.toHaveBeenCalled()
+    await clickText(inspect)
+    expect(dom.container.textContent).toContain('Host offline')
+    expect(visibleButtons()[1]!.disabled).toBe(false)
+    expect(accepted).not.toHaveBeenCalled()
+    await clickText(inspect)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read).toHaveBeenLastCalledWith({ scheduleId: prepared.loopId })
+    expect(accepted).toHaveBeenCalledExactlyOnceWith(prepared)
+    expect(dom.container.textContent).toContain('cannot confirm delivery or completed work')
+    expect(dom.container.textContent).not.toMatch(/Host offline|Input accepted|Agent turn completed/)
+    expect(resume).not.toHaveBeenCalled()
+    await clickText('Resume')
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledWith(expect.objectContaining({
+      scheduleId: prepared.loopId, expectedRevision: prepared.revision })))
+  })
+
+  it('exposes the check in the Agent overview without mistaking a save issue for an input failure', async () => {
+    const schedule = parseScheduleRecord({ ...held, pause: { reason: 'persistence-unconfirmed' } })
+    vi.mocked(api.schedule.list).mockResolvedValue({ schedules: [schedule], executionScope: 'connected-host' })
+    const read = vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule, executionScope: 'connected-host',
+      input: { reference, status: 'confirmed', delivery: 'not-applied', nativeResult: { state: 'unknown' } } })
+    await dom.render(<CalendarScheduleControl target={target} unified />)
+    await vi.waitFor(() => expect(visibleButtons()[0]?.textContent).toBe(inspect))
+    await clickText(inspect)
+    expect(read).toHaveBeenCalledExactlyOnceWith({ scheduleId: schedule.loopId })
+    expect(dom.container.textContent).toContain('Save unconfirmed')
+    expect(dom.container.textContent).toContain('Not sent')
+    expect(dom.container.textContent).not.toContain('Delivery unconfirmed')
+  })
+
+  it('distinguishes transport, input acceptance and a confirmed turn on the same saved input', async () => {
+    const response = { schedule: held, executionScope: 'connected-host' as const }
+    const input = { reference, status: 'confirmed' as const, delivery: 'native-admitted' as const, nativeResult: { state: 'unknown' as const } }
+    const read = vi.spyOn(api.schedule, 'inspect')
+      .mockResolvedValueOnce({ ...response, input: { ...input, delivery: 'terminal-confirmed' } })
+      .mockResolvedValueOnce({ ...response, input })
+      .mockResolvedValueOnce({ ...response, input: { ...input, nativeResult: { state: 'completed', observedAt: at + 1 } } })
+      .mockResolvedValueOnce({ ...response, input })
+      .mockRejectedValueOnce(Error('Host offline'))
+    const history = vi.spyOn(api.schedule, 'history')
+    const resume = vi.spyOn(api.schedule, 'resume')
+    await show(held)
+    expect(dom.container.textContent).toContain('Delivery unconfirmed')
+    await clickText(inspect)
+    expect(dom.container.textContent).toContain('Sent to terminal · acceptance unconfirmed')
+    expect(dom.container.textContent).not.toContain('Input accepted')
+    await clickText(inspect)
+    expect(dom.container.textContent).toContain('Input accepted · Agent turn unconfirmed')
+    await clickText(inspect)
+    expect(dom.container.textContent).toContain('Agent turn completed')
+    expect(dom.container.textContent).toContain('Check the original work for results')
+    await clickText(inspect)
+    expect(dom.container.textContent).toContain('Showing the last confirmed receipt')
+    expect(dom.container.textContent).toContain('Agent turn completed')
+    await clickText(inspect)
+    expect(dom.container.textContent).toContain('Host offline')
+    expect(dom.container.textContent).toContain('Agent turn completed')
+    expect(read).toHaveBeenCalledTimes(5)
+    expect(history).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+  })
+
+  it('does not apply a previous input or late read to a different due time', async () => {
+    const result = { schedule: held, executionScope: 'connected-host' as const,
+      input: { reference, status: 'confirmed' as const, delivery: 'native-admitted' as const, nativeResult: { state: 'unknown' as const } } }
+    const { pendingCompletion: _pending, ...prior } = held
+    const next = { ...prior, nextCheckAt: at + 60_000 }
+    let finish!: (response: typeof result) => void
+    vi.spyOn(api.schedule, 'inspect').mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ ...result, schedule: next })
+    const accepted = vi.fn()
+    await show(held, accepted)
+    await clickText(inspect)
+    await show(next, accepted)
+    await act(async () => finish(result))
+    expect(accepted).not.toHaveBeenCalled()
+    await show(held, accepted)
+    expect(visibleButtons()[0]?.textContent).toBe(inspect)
+    expect(visibleButtons()[0]?.disabled).toBe(false)
+    await show(next, accepted)
+    await clickText(inspect)
+    expect(accepted).toHaveBeenCalledExactlyOnceWith(next)
+    expect(dom.container.textContent).not.toContain('Input accepted')
+  })
+
+  it('distinguishes an unconfirmed assignment from member delivery', async () => {
+    const { futureIntentId: _intent, ...base } = saved()
+    const mote = { spaceId: 'home', zoneId: 'zone', expectedResource: {
+      hostId: target.hostId, workspaceId: 'workspace', workspacePath: target.workspacePath } }
+    const schedule = parseScheduleRecord({ ...base, lastOutcome: 'unknown', lastTickAt: at, moteWork: { kind: 'group',
+      mote, groupId: 'work-group', recipients: [{ moteId: 'peer', generation: 'original' }] } })
+    vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule, executionScope: 'connected-host' })
+    await show(schedule)
+    expect(dom.container.textContent).toContain('Publication unconfirmed')
+    await clickText(inspect)
+    expect(dom.container.textContent).toContain('cannot confirm member delivery')
+    expect(dom.container.textContent).not.toMatch(/Input accepted|Delivery unconfirmed|Assignment published/)
+  })
+})
+
 describe('original Thread occurrence', () => {
   const mote = { spaceId: 'home', zoneId: 'home-zone', expectedResource: {
     hostId: target.hostId, workspaceId: 'workspace', workspacePath: target.workspacePath } }
