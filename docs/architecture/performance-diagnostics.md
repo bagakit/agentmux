@@ -56,6 +56,8 @@ Focus 导航、菜单和讨论入口共用原位置解析。选定原 Tab 与 Re
 
 重新交付等价的 Session Tab 快照时，原工作面可以保留。用[隐藏会话回归](../../apps/desktop/test/hidden-session-presentation.test.tsx)对照同一时段的真实 Run 移除、其他面板的提交和同址替换后的新内容。单凭长任务和某次提交落在同一采样区间，无法判定调用栈。
 
+Survey 和 Recall 退到后台后，主窗在同一布局内改变宽度，不应仅因窗口按钮被重新创建而刷新两边的列表。用[工作面切回试验](../../apps/desktop/test/survey-surface.test.tsx)分别核对主窗渲染次数、两边的标题栏渲染次数、原按钮节点和切回后的实际更新。这个计数只覆盖该触发条件，不能替代 Chromium 的样式、布局和无障碍更新时间。
+
 ## 函数样本的解释
 
 分析器保留原调用树和 `timeDeltas`。self 权重只分配到实际采样节点，inclusive 权重再沿树聚合；父子 inclusive 不能相加计算总工作。脚本热度按原 URL 聚合，属于生成脚本，不能从 bundle 名推断 React 组件或业务模块。
