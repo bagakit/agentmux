@@ -21,8 +21,9 @@ export { capturedOrderTimes, capturedOrderWork, readCapturedProcessHistory, read
 // These are tables in the original Session database, under its original transaction/flock.
 // Original headers survive body retirement. Heads and recent windows are indexes/queries.
 // Each Session has just one captured_streams row. Its epoch is immutable, and
-// cleanRecord removes versions before the stream. Check it in every lookup but
-// don't repeat it in both version indexes. Keep record_id even for exact reads:
+// cleanRecord removes heads and versions before the stream. Check the epoch
+// on the original rows. The head indexes grow in insertion order and support
+// reverse seeks for newest-first pages. Keep record_id even for exact reads:
 // a revision may recur many times on a different record from the requested one.
 export const capturedHistorySchema = `
  CREATE TABLE IF NOT EXISTS captured_streams (
@@ -34,8 +35,8 @@ export const capturedHistorySchema = `
   first_sequence INTEGER NOT NULL, latest_sequence INTEGER NOT NULL,
   kind TEXT NOT NULL, activity INTEGER NOT NULL,
   PRIMARY KEY(session_id,epoch,record_id));
- CREATE INDEX IF NOT EXISTS captured_first ON captured_record_heads(session_id,epoch,first_sequence DESC);
- CREATE INDEX IF NOT EXISTS captured_recent ON captured_record_heads(session_id,epoch,activity,kind,first_sequence DESC);
+ CREATE INDEX IF NOT EXISTS captured_first ON captured_record_heads(session_id,first_sequence);
+ CREATE INDEX IF NOT EXISTS captured_recent ON captured_record_heads(session_id,activity,kind,first_sequence);
  CREATE TABLE IF NOT EXISTS captured_record_versions (
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
   record_id TEXT NOT NULL, revision TEXT NOT NULL, timeline_revision INTEGER NOT NULL,
