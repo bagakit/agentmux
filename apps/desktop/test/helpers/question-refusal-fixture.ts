@@ -1,4 +1,5 @@
 import type { AgentMuxAgentSession } from '@agentmux/core'
+import { projectDesktopRuntimeEvent } from '../../src/main/session-continuity-display'
 import type { RuntimeEvent, SessionSnapshot } from '../../src/shared/contracts'
 
 /** Original Core refusal shape; the production decoder derives promptInputNotApplied. */
@@ -13,5 +14,5 @@ export function questionRefusalEvent(session: Extract<SessionSnapshot, { kind: '
       intent: { run: session.control.run, ownerInstanceId: 'private-refusal-owner', prompt: 'Original frozen answer', plan: { kind: 'single-phase', data: 'Original frozen answer\r' } }
     }
   }
-  return { type: 'core', hostId: session.control.hostId, event: { type: 'agent-session', session: core } }
+  return { type: 'core', hostId: session.control.hostId, event: projectDesktopRuntimeEvent({ type: 'agent-session', session: core }) }
 }
