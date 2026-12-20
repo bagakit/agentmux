@@ -1,4 +1,4 @@
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
@@ -234,6 +234,9 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     : ''
   const mode = current && collectionTiming(current)
   const pendingDates = current && hasPendingBackfill(current)
+  const timingId = useId()
+  const timing = mode === 'off' ? 'Collection off' : mode === 'on' ? 'On demand'
+    : pendingDates ? 'Waiting for backfill' : failedPage ? 'Check source' : 'Background'
   const canImport = current?.enabled && canBackfill && (!failedPage || !current.more && !pendingDates)
   const needsText = canImport && current.retention === 'metadata'
 
@@ -379,12 +382,13 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
               <h3 title={current.displayName || current.source.channelId}><bdi>{conversationTitle(current)}</bdi></h3>
               <CopyContextLink source={current.source} />
             </div>
-            <button className="hi-identity" aria-label="Conversation information and collection settings" title={[humanConnectorName(current.source.adapterId), current.source.accountId, current.source.channelId, current.collectedAt !== null &&
+            <button className="hi-identity" aria-label="Conversation information and collection settings" aria-describedby={timingId}
+              title={[humanConnectorName(current.source.adapterId), current.source.accountId, current.source.channelId, current.collectedAt !== null &&
                 'Checked ' + new Date(current.collectedAt).toLocaleString()].filter(Boolean).join(' · ')} aria-expanded={manage === key}
               onClick={() => settings(manage === key ? undefined : key)}>
               <span className="hi-scope">
                 <span title={current.source.accountId}>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi></span>
-                <span data-automatic={mode === 'background'}>{mode === 'off' ? 'Collection off' : mode === 'background' ? 'Background' : 'On demand'}</span>
+                <span id={timingId} className="hi-timing">{timing}</span>
                 <span>{isDocument ? 'Latest edit only' :
                   current.retention === 'metadata' ? 'Text saving off' : 'Text saving on'}</span>
                 {(manage !== key || isDocument) && current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">

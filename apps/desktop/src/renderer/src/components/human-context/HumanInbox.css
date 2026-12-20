@@ -68,9 +68,6 @@
 .hi-scope > span { display: inline-flex; max-width: 100%; align-items: center; gap: var(--sp-3); }
 .hi-scope > span[title] { word-break: keep-all; }
 .hi-scope > span:first-child bdi { min-width: 0; max-width: 17ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hi-scope > [data-automatic='true']::before {
-  content: ''; width: var(--sp-3); height: var(--sp-3); border-radius: 50%; background: var(--green);
-}
 .hi-scope > span + span { border-left: 1px solid var(--line); padding-left: var(--sp-4); }
 .hi-receipt { padding: var(--sp-2) var(--sp-5); color: var(--text-2); font-size: var(--fs-body); overflow-wrap: anywhere; }
 .hi-receipt[data-saved='true'] { color: var(--green); }
@@ -120,7 +117,7 @@
    down several lines on a narrow window. Collection state stays in view. */
 @media (max-width: 1120px) {
   .hi-identity[aria-expanded="false"] .hi-scope > span:first-child { display: none; }
-  .hi-identity[aria-expanded="false"] .hi-scope > span[data-automatic] { padding-left: 0; border-left: 0; }
+  .hi-identity[aria-expanded="false"] .hi-scope > .hi-timing { padding-left: 0; border-left: 0; }
 }
 @media (max-width: 970px) {
   .hi-identity[aria-expanded="false"] .hi-scope > span[title]:last-child { display: none; }
