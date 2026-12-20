@@ -486,6 +486,109 @@ it('splits pending events on recovery and freezes each epoch before the first di
   expect((await f.history()).events.map(event => event.execution?.count)).toEqual([1, 1])
 })
 
+it.each([false, true])('keeps a due Hook eligible after a deferral race (epoch changed: %s)', async changed => {
+  const { f, threads, edit, advance, page, poll, message } = live(source.accountId, new AutomationRuntime(() => 0))
+  const entered = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<boolean>()
+  const readInputEpoch = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(changed ? 'next' : undefined)
+  const waitingForInput = vi.fn(async () => false).mockImplementationOnce(() => {
+    entered.resolve()
+    return resume.promise
+  })
+  Object.assign(threads, { readInputEpoch, waitingForInput })
+  await f.grant()
+  await edit({ ...group, debounceMs: 0 })
+  advance(1)
+  page([message('first')])
+  await poll()
+  const first = (await f.history()).events[0]!
+  const deferring = poll(1)
+  try {
+    await Promise.race([entered.promise, deferring.then(() => { throw Error('Missing wait for the original recipient') })])
+    advance(17000)
+    page([message('second')])
+    await poll()
+  } finally {
+    resume.resolve(true)
+    await deferring
+  }
+  expect(readInputEpoch).toHaveBeenCalledTimes(2)
+  expect(threads.dispatch).not.toHaveBeenCalled()
+  const batches = (await f.history()).events
+  expect(batches.map(row => row.execution?.count)).toEqual(changed ? [1, 1] : [2])
+  await poll(20000)
+  await poll(20000)
+  const attempts = threads.dispatch.mock.calls.map(([, , tick]) => [tick.operationId, tick.inputEpoch])
+  expect(attempts).toEqual(changed ? [[first.submissionId, undefined], [batches[0]!.submissionId, 'next']] : [[first.submissionId, undefined]])
+})
+
+it.each(['busy', 'read-failed'])('keeps the updated debounce window after a same-epoch deferral race (%s)', async mode => {
+  const { f, threads, edit, advance, page, poll, message, start } = live(source.accountId, new AutomationRuntime(() => 0))
+  const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<boolean>()
+  const waitingForInput = vi.fn(async () => false).mockImplementationOnce(() => {
+    entered.resolve()
+    return resume.promise
+  })
+  Object.assign(threads, { waitingForInput })
+  await f.grant()
+  await edit({ ...group, maxWaitMs: 120000 })
+  advance(1)
+  page([message('first')])
+  await poll()
+  const first = (await f.history()).events[0]!
+  await poll(17000)
+  const deferring = poll(13000)
+  try {
+    await Promise.race([entered.promise, deferring.then(() => { throw Error('Missing wait for the original recipient') })])
+    advance(3000)
+    page([message('second')])
+    await poll()
+  } finally {
+    if (mode==='busy') resume.resolve(true)
+    else resume.reject(Error('Recipient observation failed'))
+    await deferring
+  }
+  expect(threads.dispatch).not.toHaveBeenCalled()
+  f.reopen()
+  start()
+  expect((await f.history()).events).toMatchObject([{ submissionId:first.submissionId,execution:{status:'pending',count:2} }])
+  await poll(29999)
+  expect(threads.dispatch).not.toHaveBeenCalled()
+  await poll(1)
+  expect(threads.dispatch.mock.calls.map(([, , tick]) => tick.operationId)).toEqual([first.submissionId])
+})
+
+it.each(['unsubmitted', 'already submitted', 'saved key', 'disabled', 'old key', 'old epoch', 'empty old columns'] as const)(
+  'checks the original evidence of an interrupted positive deadline after reopen (%s)', async state => {
+    const { f, threads, edit, advance, page, poll, message, start } = live()
+    Object.assign(threads, { readInputEpoch: async () => 'original' })
+    await f.grant()
+    await edit({ ...group, debounceMs: 0 })
+    advance(1)
+    page([message('first')])
+    await poll()
+    const first = (await f.history()).events[0]!
+    const db = new DatabaseSync(f.path)
+    try {
+      db.prepare("UPDATE hook_batches SET status='unknown',due=?,agentSessionId=? WHERE id=?")
+        .run(Date.now() + 1000, state === 'already submitted' ? 'worker' : null, first.id)
+      if (state === 'saved key') db.prepare('UPDATE hook_inputs SET inputKey=? WHERE id=?')
+        .run(JSON.stringify(originalInput(first.submissionId!)), first.id)
+      if (state === 'disabled') db.exec('DELETE FROM hook_watches')
+      if (state === 'old key' || state === 'empty old columns') db.exec('ALTER TABLE hook_batches ADD COLUMN inputKey TEXT')
+      if (state === 'old key') db.prepare('UPDATE hook_batches SET inputKey=?').run(JSON.stringify(originalInput(first.submissionId!)))
+      if (state === 'old epoch') db.exec("ALTER TABLE hook_batches ADD COLUMN inputEpoch TEXT; UPDATE hook_batches SET inputEpoch='other'")
+    } finally { db.close() }
+    f.reopen()
+    start()
+    await poll()
+    expect(threads.dispatch).not.toHaveBeenCalled()
+    await poll(1000)
+    await poll(1000)
+    expect(threads.dispatch.mock.calls.map(([, , tick]) => [tick.operationId, tick.inputEpoch]))
+      .toEqual(state === 'unsubmitted' || state === 'empty old columns' ? [[first.submissionId, 'original']] : [])
+  })
+
 it('checks only enabled subscriptions, merges while busy and recovers a preparation interrupted before input',async()=>{
   const {f,threads,start,edit,advance,poll,page,message} = live()
   await f.grant()

@@ -1476,3 +1476,70 @@ it('joins an existing clock Thread by exact local receipt through the Hook CLI a
     expect(f.inner.kernel.input).toHaveBeenCalledTimes(3)
   } finally {context.close(); await server.stop(); await f.close()}
 },30000)
+
+it.each([false, true])('retains an original event across a real Thread deferral race (epoch changed: %s)', async changed => {
+  const { instance, context, collect, row, poll, reopen, close } = await liveThread()
+  const ack = Promise.withResolvers<void>()
+  const entered = Promise.withResolvers<boolean>(), resume = Promise.withResolvers<void>()
+  const input = vi.mocked(instance.inner.kernel.input as (...args: unknown[]) => Promise<unknown>)
+  const write = input.getMockImplementation()!
+  input.mockImplementationOnce(async (...args) => {
+    const applied = await write(...args)
+    await ack.promise
+    return applied
+  })
+  try {
+    const time = vi.spyOn(Date, 'now').mockReturnValue(Date.now()+5)
+    await collect('first')
+    const original = row()
+    const cut = changed ? await instance.store.admitRecoveryInputCut({ operationId: 'new-epoch', sourceSHA256:'c'.repeat(64) }) : undefined
+    if (cut && cut.state !== 'admitted') throw Error('Expected admitted recovery')
+    await instance.inner.registry.load('local')
+    const threads = instance.open()
+    context.host.runner.start({ threads, resource: async () => ({ path: instance.root }) })
+    const scheduled = { ...occurrence('sibling', Date.now()), ...(cut && {inputEpoch:cut.inputEpoch}) }
+    const sibling = threads.dispatch({ ...instance.shared, mote:target }, 'Scheduled task', scheduled, current, false, instance.root)
+    await expect(sibling).rejects.toMatchObject({code:'MOTE_SCHEDULE_THREAD_UNCONFIRMED'})
+    await vi.waitFor(()=>expect(input).toHaveBeenCalledOnce(),{timeout:4000})
+    const waiting = threads.waitingForInput.bind(threads)
+    vi.spyOn(threads,'waitingForInput').mockImplementationOnce(async (...args) => {
+      const answer = await waiting(...args)
+      entered.resolve(answer)
+      await resume.promise
+      return answer
+    })
+    const deferring = poll()
+    try {
+      await expect(Promise.race([entered.promise, deferring.then(() => { throw Error('Missing recipient wait') })])).resolves.toBe(true)
+      time.mockReturnValue(Date.now()+17000)
+      await collect('second')
+    } finally {
+      resume.resolve()
+      await deferring
+    }
+    const latest = row()
+    expect(latest.size).toBe(changed ? 1 : 2)
+    expect(input).toHaveBeenCalledOnce()
+    ack.resolve()
+    await Reflect.get(instance.client, 'inputWaitingRecipients').waitForIdle()
+    reopen()
+    const submit = vi.spyOn(instance.client,'submitAgentPrompt')
+    for (let i=0;i<3;i++) {
+      time.mockReturnValue(Date.now()+60000)
+      await poll()
+      await Reflect.get(instance.client, 'inputWaitingRecipients').waitForIdle()
+    }
+    const history = (await context.history()).events
+    expect(input).toHaveBeenCalledTimes(2)
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operationId:latest.submission }), expect.anything())
+    expect(history.find(event => event.id===latest.id)?.execution).toMatchObject({status:'accepted',count:changed ? 1 : 2})
+    if (changed) expect(history.find(event => event.id===original.id)).toMatchObject({
+      submissionId:original.submission,execution:{status:'unknown',count:1,issue:expect.stringMatching(/epoch/)}
+    })
+  } finally {
+    resume.resolve()
+    ack.resolve()
+    vi.restoreAllMocks()
+    await close()
+  }
+}, 45000)
