@@ -393,6 +393,22 @@
         ]
       }
     },
+    "focus-message-reading": {
+      "config": "apps/desktop/test/vitest.focus-timeline-cost.config.mts",
+      "scenario": "Advance a live Session clock with message and derivation paths visible on both timeline layouts.",
+      "invariant": "Skip layout reads for equivalent connections and recompute after collapse and reveal.",
+      "adversary": "Reproject a fresh list for each observation without changing the range or the message endpoints.",
+      "samples": {
+        "cards": [
+          "updates",
+          "layoutReads"
+        ],
+        "list": [
+          "updates",
+          "layoutReads"
+        ]
+      }
+    },
     "focus-card-previews": {
       "config": "apps/desktop/test/vitest.focus-cards-viewport.config.mts",
       "scenario": "Open Focus, visit every card, then change only the preview snapshot.",
@@ -1357,6 +1373,7 @@
       "topic-activity-cost",
       "project-icon-discovery",
       "focus-placement-update",
+      "focus-message-reading",
       "focus-card-previews",
       "browser-profile-usage-cost",
       "run-tool-usage",
@@ -1717,6 +1734,7 @@
       "settings-host-drafts",
       "reviewed-toolkit-package",
       "focus-placement-update",
+      "focus-message-reading",
       "focus-card-previews",
       "run-tool-disclosure",
       "progress-input-product",
@@ -1867,5 +1885,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "287fb862e0648003234ab20d5bec5ec1cca82e2ef7f5bf771e918a6704039337"
+  "revision": "014726bd1d8c83f6df4846c22bcfc0ac346e2f03dc06ac92b4c691e029fa7194"
 }
