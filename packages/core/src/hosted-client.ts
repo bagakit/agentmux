@@ -287,7 +287,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       }
     }
     const inputProof = method === 'supersededScheduledInputWasUnclaimed' || method === 'promptRecoveryWasUnclaimed'
-    const inputRead = method === 'readScheduledPromptHistory' || inputProof
+    const inputRead = method === 'readScheduledPromptHistory' || inputProof || method === 'confirmGoalWorkerBinding'
     const conversationRead = method === 'readAgentConversation' || method === 'readConversationChanges'
     const sourceSignal = inputRead || conversationRead || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
       : method === 'sessionHistorySources' || method === 'agentCreationAuthority' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot'
@@ -979,6 +979,10 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     } } : {}),
     sessionObservation,
     sessionObservationScope: () => bootstrap?.sessionScope ? structuredClone(bootstrap.sessionScope) : null,
+    captureControlConnection: () => {
+      const epoch = controlEpoch
+      return () => !disposed && !controlOwnerRejected && epoch === controlEpoch && !!controlOwner
+    },
     runtimeOwnerIdentity: () => controlOwner ? structuredClone(controlOwner) : null,
     readRuntimeOwnerIdentity: async (options?: { signal?: AbortSignal }) => {
       options?.signal?.throwIfAborted()

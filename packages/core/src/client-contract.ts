@@ -232,6 +232,8 @@ export type AgentMuxClientOptions = {
 export type AgentMuxAgentRuntimeStatus = {
   session: AgentMuxAgentSession
   run: AgentMuxRun
+  /** Present for an observed terminal Run only. */
+  runReplacement?: import('./types.js').AgentRunReplacement
   /** Only when requested. An idle-queue opportunity is neither a reservation nor a delivery receipt. */
   assignmentOpportunity?: import('./agent-message-notification.js').AgentMuxAutomaticNotification | 'busy' | 'unconfirmed'
   /** Requested observation of an ended Run without an original native source or in-flight lifecycle reservation. */

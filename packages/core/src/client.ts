@@ -235,6 +235,7 @@ import {
 import { CTXMUX_COMMIT, CTXMUX_VERSION, CtxmuxRunAdapter, type CtxmuxAdapterAttachment, type CtxmuxAdapterEvent, type CtxmuxAdapterRun, type CtxmuxAdapterStopOperation, type CtxmuxEndpointObservation, type CtxmuxAdapterInputChannel } from './ctxmux-run-adapter.js'
 import { supportedCtxmuxArtifactPlatform } from './runtime-paths.js'
 import { AgentMuxError } from './errors.js'
+import { goalExecutionContinuity, type GoalWorkerBinding } from './goal-responsibility.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { createInputIntakeRetry, type InputIntakeRead, isInputStorageFailure, canWaitForInputStorage, inputStorageRetryDelay } from './agent-input-storage.js'
 import { parseAgentStopIdentity, type AgentMuxAgentStopAdmission, type AgentMuxAgentStopIdentity, type AgentMuxAgentStopInspection, type AgentMuxAgentStopReceipt,
@@ -6028,6 +6029,42 @@ export class AgentMuxClient {
       ...(cancelled ? { continuityCancelled: true } : restarting ? { restartInProgress: true } : {}) }
   }
 
+  /** A local reader captures a connection generation, never a terminal-output listener. */
+  captureControlConnection(): () => boolean {
+    const epoch = this.connectionEpoch
+    return () => epoch === this.connectionEpoch && this.connected && this.kernel.isConnected()
+  }
+
+  /** Check only committed ownership. The caller already holds the original
+   * Run's terminal receipt. No native probe, recovery or lifecycle mutation. */
+  async confirmGoalWorkerBinding(input: GoalWorkerBinding, read?: { signal?: AbortSignal }): Promise<boolean> {
+    read?.signal?.throwIfAborted()
+    const p = rpcRecord(input, ['agentSessionId', 'hostId', 'runId', 'originalRunId', 'retiredAt'])
+    const id = rpcString(p.agentSessionId, 'agentSessionId'), host = rpcString(p.hostId, 'hostId')
+    const runId = rpcString(p.runId, 'runId'), originalRunId = rpcString(p.originalRunId, 'originalRunId')
+    const binding = await this.store.readRunBinding?.(id, read?.signal)
+    if (!binding || binding.reservation || this.registry.isDurabilityUnconfirmed(id)) return false
+    const { session, retirement } = binding
+    if (p.retiredAt !== undefined) return !session && !!retirement && !retirement.recordDeletion &&
+      retirement.agentSessionId === id && retirement.hostId === host && retirement.run.runId === runId &&
+      runId === originalRunId && retirement.observedAt === p.retiredAt
+    return !retirement && !!session && session.agentSessionId === id && session.hostId === host &&
+      session.run.runId === runId && goalExecutionContinuity(id, originalRunId, this.projectSession(session)) !== 'unknown'
+  }
+
+  private async observeRunReplacement(session: AgentMuxAgentSession): Promise<import('./types.js').AgentRunReplacement> {
+    const { agentSessionId } = session
+    try {
+      const binding = await this.store.readRunBinding?.(agentSessionId)
+      if (!binding || binding.retirement) return 'unknown'
+      const { reservation, session: current } = binding
+      if (reservation) return reservation.kind === 'resume' || reservation.kind === 'reopen' ? 'pending' : 'unknown'
+      if (current?.agentSessionId !== agentSessionId || current.hostId !== session.hostId || !sameRun(current.run, session.run) ||
+          !isDeepStrictEqual(current.continuity, session.continuity) || this.registry.isDurabilityUnconfirmed(agentSessionId)) return 'unknown'
+      return 'none'
+    } catch { return 'unknown' }
+  }
+
   async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource?: true; inspectTakeover?: string; inspectAssignmentOpportunity?: true }): Promise<AgentMuxAgentRuntimeStatus> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
@@ -6084,6 +6121,7 @@ export class AgentMuxClient {
     const assignmentOpportunity = options?.inspectAssignmentOpportunity &&
       await this.inspectAssignmentOpportunity(stored, session, observation, run)
     return {
+      ...(projectedRun.state === 'running' ? {} : { runReplacement: await this.observeRunReplacement(session) }),
       ...(assignmentOpportunity ? { assignmentOpportunity } : {}),
       ...(nativeRecoverySourceUnavailable ? { nativeRecoverySourceUnavailable: true as const } : {}),
       ...(takeoverRecipient ? { takeoverRecipient } : {}),

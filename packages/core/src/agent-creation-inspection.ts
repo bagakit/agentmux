@@ -1,5 +1,5 @@
 import { dequal } from 'dequal'
-import { parseAgentCreationFact, normalizeSessionHistoryMetadata } from "./agent-session-codec.js";
+import { launchOptionSelection, parseAgentCreationFact, normalizeSessionHistoryMetadata } from "./agent-session-codec.js";
 import { parseRpcAgentSession } from "./agent-session-codec.js";
 import { parseCreationResolution, type AgentMuxCreationInspectParams, type AgentMuxCreationResolveParams } from './agent-creation-resolution.js'
 import { AgentMuxError } from './errors.js'
@@ -13,10 +13,11 @@ export function parseCreationInspection(value: unknown, target?: string | { crea
   let result: AgentMuxAgentCreationInspection
   if (source.kind === 'agent') result = parseRpcAgentSession(source)
   else if (source.kind === 'retired-agent') {
-    const r = rpcRecord(source, ['kind', 'agentSessionId', 'hostId', 'run', 'source', 'observedAt', 'history', 'recordDeletion', 'continuityControlReceipts', 'activityCommit', 'stop'])
+    const r = rpcRecord(source, ['kind', 'agentSessionId', 'hostId', 'run', 'source', 'observedAt', 'history', 'recordDeletion', 'continuityControlReceipts', 'activityCommit', 'stop', 'originalLaunchOptions'])
     const run = rpcRecord(r.run, ['runId'])
     if (r.source !== 'user' || typeof run.runId !== 'string' || !run.runId || !Number.isSafeInteger(r.observedAt) || Number(r.observedAt) < 0 ||
         typeof r.agentSessionId !== 'string' || !r.agentSessionId || typeof r.hostId !== 'string' || !r.hostId || !r.history) invalid()
+    if (r.originalLaunchOptions !== undefined && !dequal(launchOptionSelection(r.originalLaunchOptions), r.originalLaunchOptions)) invalid()
     const history = normalizeSessionHistoryMetadata(r.history)
     if (!dequal(history, r.history)) invalid()
     result = structuredClone(r) as unknown as AgentMuxAgentCreationInspection

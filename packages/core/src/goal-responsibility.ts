@@ -9,6 +9,7 @@ import type { Demand } from '@agentmux/demand/types'
 import type { AgentMuxAgentRuntimeStatus } from "./client-contract.js";
 import type { AgentMuxAgentSession } from './types.js'
 import { sessionSemanticResumeSourceRuns } from './agent-session-resume-sources.js'
+import { isStartupObservation } from './agent-session-recovery/startup-observation-contract.js'
 import { currentAgentSemanticStatus, nativeActivitySourceConflicted } from './agent-status-freshness.js'
 import type { AgentObservation } from './agent-status-freshness.js'
 import { parseAgentObservation } from './agent-observation-codec.js'
@@ -59,15 +60,80 @@ export type GoalExecutionFacts = {
 export function goalExecutionContinuity(agentSessionId: string, runId: string, session: AgentMuxAgentSession): 'original' | 'resumed' | 'unknown' {
   if (session.agentSessionId !== agentSessionId) return 'unknown'
   const recovery = session.continuity
-  if (recovery?.previousRun.runId === session.run.runId && (recovery.kind === 'starting' || recovery.kind === 'pending')) return 'unknown'
+  if (recovery?.previousRun.runId === session.run.runId && (recovery.kind === 'starting' ||
+      recovery.kind === 'pending' && (recovery.agentSessionId !== agentSessionId || !isStartupObservation(recovery)))) return 'unknown'
   if (session.run.runId === runId) return 'original'
   return !nativeActivitySourceConflicted(session) && sessionSemanticResumeSourceRuns(session).includes(runId) ? 'resumed' : 'unknown'
 }
+export type GoalWorkerTarget = { hostId: string; agentSessionId: string; runId: string; runtimeId?: string }
+export type GoalWorkerBinding = { hostId: string; agentSessionId: string; runId: string; originalRunId: string; retiredAt?: number }
+export type GoalWorkerCheck = { refresh(): Promise<void>; dispose(): void }
+
+/** The terminal Run receipt and the Session's current ownership are distinct.
+ * Keep the exact control generation through signing and the writer queue. */
+export async function checkEndedGoalWorker(
+  client: import('./client.js').AgentMuxClient | import('./hosted-client-contract.js').AgentMuxHostedClient,
+  target: GoalWorkerTarget, isCurrent: () => boolean, subscribe?: (check: () => void) => () => void
+): Promise<GoalWorkerCheck> {
+  const { hostId, agentSessionId, runId } = target
+  const unknown = new AgentMuxError('The original worker Session continuity is unconfirmed. Inspect the same Session and retry this Ticket.', 'CONTROL_UNAVAILABLE')
+  const connected = client.captureControlConnection()
+  let revoked = false
+  const checkRoute = () => { if (!isCurrent()) revoked = true }
+  const assertCurrent = () => {
+    checkRoute()
+    if (revoked || !connected()) throw unknown
+  }
+  const detach = subscribe?.(checkRoute)
+  const dispose = () => { revoked = true; detach?.() }
+  try {
+    const identity = 'runtimeOwnerIdentity' in client ? client.runtimeOwnerIdentity() : await client.agentCreationAuthority()
+    if (!identity?.runtimeId || target.runtimeId && identity.runtimeId !== target.runtimeId) throw unknown
+    assertCurrent()
+    const worker = await client.inspectAgentCreation(agentSessionId)
+    if (worker.agentSessionId !== agentSessionId || worker.hostId !== 'local' && worker.hostId !== hostId) throw unknown
+    if (worker.kind === 'retired-agent') {
+      if (worker.run.runId !== runId || worker.recordDeletion) throw unknown
+    } else if (worker.kind === 'agent') {
+      const continuity = goalExecutionContinuity(agentSessionId, runId, worker)
+      if (continuity === 'unknown') throw unknown
+      if (continuity === 'resumed') {
+        const { run } = await client.runtimeSubject({ kind: 'terminal-run', runId: worker.run.runId })
+        if (run.runId !== worker.run.runId) throw unknown
+        if (run.state === 'running') throw new AgentMuxError(
+          'The original worker resumed this Session and is still running. Keep this attempt and check its report.', 'CONTROL_REQUEST_CONFLICT')
+        if (run.state !== 'interrupted' && run.state !== 'exited') throw unknown
+      }
+    } else throw unknown
+    const binding = { agentSessionId, hostId: worker.hostId, originalRunId: runId, runId: worker.run.runId,
+      ...(worker.kind === 'retired-agent' && { retiredAt: worker.observedAt }) }
+    assertCurrent()
+    return { dispose, refresh: async () => {
+      assertCurrent()
+      // Only one indexed, read-only transaction at the writer. A stalled Host
+      // cannot hold the store indefinitely. A late response has no authority.
+      const controller = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const confirmed = await Promise.race([client.confirmGoalWorkerBinding(binding, { signal: controller.signal }),
+          new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 500) })])
+        if (confirmed !== true) throw unknown
+        assertCurrent()
+      } catch { throw unknown } finally { clearTimeout(timer); controller.abort() }
+    } }
+  } catch (error) {
+    dispose()
+    if (error instanceof AgentMuxError && error.code === 'CONTROL_REQUEST_CONFLICT') throw error
+    throw unknown
+  }
+}
+
 export function currentGoalExecutionStatus({ execution, originalRun, status }: GoalExecutionFacts): AgentMuxAgentRuntimeStatus | undefined {
   if (!status || 'target' in execution || status.session.agentSessionId !== execution.agentSessionId ||
       status.session.run.runId !== status.run.runId) return
   const sameRun = status.run.runId === execution.runId
   if (originalRun?.runId !== execution.runId || originalRun.state === 'running') return sameRun ? status : undefined
+  if (status.run.state !== 'running' && status.runReplacement !== 'none') return
   if (!sameRun && (status.session.hostId !== execution.hostId || status.run.agentSessionId !== execution.agentSessionId)) return
   if (goalExecutionContinuity(execution.agentSessionId, execution.runId, status.session) !== 'unknown') return status
 }

@@ -276,6 +276,12 @@ export type AgentMuxLifecycleClaim = {
   expiresAt: number
 }
 
+export type AgentRunBinding = {
+  session: AgentMuxStoredAgentSession | null
+  retirement: AgentMuxRetiredAgentSession | null
+  reservation: AgentMuxLifecycleReservation | null
+}
+
 export type AgentMuxRetiredAgentSession = {
   /** Qualified Goal links retain their original Core response after Stop. */
   interactionOperations?: NonNullable<AgentMuxStoredAgentSession['interactionOperations']>
@@ -502,6 +508,8 @@ export type AgentMuxAgentSessionStore = {
   releaseCreationResolutionOwner(original: AgentMuxClosedCreation): Promise<void>
   claimCreate(agentSessionId: string, operationId: string, intentDigest: string, claim: AgentMuxLifecycleClaim): Promise<Extract<AgentMuxLifecycleReservation, { kind: 'create' }> | null>
   /** Exact current lifecycle fact, including pending Stop; a failed read is never absence. */
+  /** A single committed observation. Independent reads cannot exclude an intervening resume. */
+  readRunBinding?(agentSessionId: string, signal?: AbortSignal): Promise<AgentRunBinding>
   readLifecycleReservation(agentSessionId: string): Promise<AgentMuxLifecycleReservation | null>
   loadResumeCorrelation(agentSessionId: string, operationId: string): Promise<Extract<AgentMuxLifecycleReservation, { kind: 'resume' }> | null>
   recordRestartStartNotApplied(reservation: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>, failure: { code: string; message: string; observedAt: number }): Promise<Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>>
@@ -2917,6 +2925,14 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
       this.retiredAgentSessions.find(session => session.agentSessionId === agentSessionId) ?? null, operationId)
   }
 
+  async readRunBinding(agentSessionId: string, signal?: AbortSignal): Promise<AgentRunBinding> {
+    signal?.throwIfAborted()
+    const session = this.sessions.get(agentSessionId)
+    return { session: session ? agentSessionMetadata(session) : null,
+      retirement: session ? null : structuredClone(this.retiredAgentSessions.find(item => item.agentSessionId === agentSessionId) ?? null),
+      reservation: structuredClone(this.reservations.get(agentSessionId) ?? null) }
+  }
+
   async readLifecycleReservation(agentSessionId: string): Promise<AgentMuxLifecycleReservation | null> {
     const reservation = this.reservations.get(agentSessionId)
     return reservation ? structuredClone(reservation) : null
@@ -4687,6 +4703,21 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       return continuityControlStoredResult(session, row ? retiredAgentSession(JSON.parse(String(row.json))) : null, operationId)
     }, document => continuityControlStoredResult(document.sessions.find(session => session.agentSessionId === agentSessionId) ?? null,
       document.retiredAgentSessions.find(session => session.agentSessionId === agentSessionId) ?? null, operationId), undefined, true)
+  }
+
+  async readRunBinding(agentSessionId: string, signal?: AbortSignal): Promise<AgentRunBinding> {
+    signal?.throwIfAborted()
+    string(agentSessionId, 'agentSessionId')
+    // A pending writer cannot be assumed to have committed. Read only the
+    // indexed original rows in one SQLite read transaction, without repair.
+    return this.withReadDatabase(db => {
+      const held = db.prepare('SELECT json FROM reservations WHERE id=?').get(agentSessionId)
+      const retired = db.prepare('SELECT json FROM retired_sessions WHERE id=?').get(agentSessionId)
+      return { session: this.sessionMetadata(db, agentSessionId),
+        retirement: retired ? retiredAgentSession(JSON.parse(String(retired.json))) : null,
+        reservation: held ? lifecycleReservation(JSON.parse(String(held.json))) : null }
+    }, () => { throw new AgentMuxError('The original Session binding is unconfirmed.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED') },
+    signal, 'observation')
   }
 
   async readLifecycleReservation(agentSessionId: string): Promise<AgentMuxLifecycleReservation | null> {

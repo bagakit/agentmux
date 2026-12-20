@@ -417,6 +417,12 @@ export class AgentMuxHostedRuntimeService {
     }
     if ((invocation.method === 'notifyMessages' || invocation.method === 'inspectMessageNotification') && (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))) throw new AgentMuxError(
       'Notification operations require a trusted user/device.', 'CONTROL_PERMISSION_DENIED')
+    if (invocation.method === 'confirmGoalWorkerBinding') {
+      if (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))
+        throw new AgentMuxError('Execution observation requires the original trusted Host or device.', 'CONTROL_PERMISSION_DENIED')
+      if (invocation.args.length !== 1) throw new AgentMuxError('Check exactly one original binding.', 'INVALID_CONTROL_REQUEST')
+      invocation.args[1] = context.signal ? { signal: context.signal } : {}
+    }
     if (invocation.method === 'supersededScheduledInputWasUnclaimed' || invocation.method === 'promptRecoveryWasUnclaimed') {
       if (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))
         throw new AgentMuxError('Original recovery requires its trusted Host or connected device.', 'CONTROL_PERMISSION_DENIED')

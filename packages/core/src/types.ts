@@ -1264,6 +1264,8 @@ export type AgentLaunchPromptInputPlan = Readonly<{
 }>
 
 /** Original creation facts survive explicit retirement without becoming an active Session. */
+/** At the observed binding only. Absence is not evidence of a free binding. */
+export type AgentRunReplacement = 'none' | 'pending' | 'unknown'
 export type AgentMuxAgentCreationInspection = AgentMuxAgentSession |
   ({ kind: 'retired-agent' } & Omit<import('./agent-session-store.js').AgentMuxRetiredAgentSession, 'executorInvocation' | 'nativeCreationKeys' | 'interactionOperations'>) |
   { kind: 'prepared-agent-creation' | 'closed-agent-creation'; agentSessionId: string; providerId: string; executorId: string;

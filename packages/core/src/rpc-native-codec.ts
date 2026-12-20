@@ -194,7 +194,7 @@ export function parseRpcHostedBootstrap(value: unknown, input: {sessions?: unkno
   return p
 }
 function status(value: unknown, expected?: ReturnType<typeof normalizeAgentSession>, routed = false): void {
-  const p = record(value, [...(routed ? ['routeHostId', 'lastActivity'] : []), 'session', 'run', 'capabilities', 'observation', 'interactionResponseUnavailableReason']), session = parseRpcAgentSession(p.session)
+  const p = record(value, [...(routed ? ['routeHostId', 'lastActivity'] : []), 'session', 'run', 'runReplacement', 'capabilities', 'observation', 'interactionResponseUnavailableReason']), session = parseRpcAgentSession(p.session)
   if (routed && !isDeepStrictEqual(p.lastActivity, agentDiscoveryActivity(session))) fail()
   const responseReason = session.pendingInteraction && agentInteractionResponseUnavailableReason(session.pendingInteraction)
   if (p.interactionResponseUnavailableReason !== (responseReason || undefined)) fail()
@@ -203,6 +203,10 @@ function status(value: unknown, expected?: ReturnType<typeof normalizeAgentSessi
     run.providerId !== session.providerId || run.executorId !== session.executorId || run.workspacePath !== session.workspacePath) fail()
   if (expected && (session.agentSessionId !== expected.agentSessionId || session.run.runId !== expected.run.runId)) fail()
   member(run.state, ['running', 'exited', 'interrupted'])
+  if (p.runReplacement !== undefined) {
+    if (run.state === 'running') fail()
+    member(p.runReplacement, ['none', 'pending', 'unknown'])
+  }
   for (const key of ['pid', 'cols', 'rows']) count(run[key], true)
   for (const key of ['observedAt', 'latestOutputBytes']) count(run[key])
   count(run.acceptedInputBytes, true)

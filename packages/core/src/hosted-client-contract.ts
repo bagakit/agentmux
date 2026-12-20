@@ -18,7 +18,7 @@ export const AGENTMUX_HOSTED_METHODS = [
   'agentCreationAuthority', 'attestAgentCreation', 'listTrustedCreationSources', 'trustCreationSource',
   'agentMessageAuthority', 'listTrustedMessageSources', 'trustMessageSource', 'prepareFederatedMessage', 'intakeFederatedMessage', 'prepareFederatedRead', 'exportFederatedThread',
   'readFederatedOutbox', 'recordFederatedDispatchEvent', 'intakeFederatedDispatchEvent', 'recordFederatedInboxReceipt',
-  'listRuns', 'runtimeProjection', 'runtimeSubject', 'observeAgentRun', 'statusAgent', 'refreshAgentSession', 'confirmAgentNativeSession',
+  'listRuns', 'runtimeProjection', 'runtimeSubject', 'observeAgentRun', 'statusAgent', 'confirmGoalWorkerBinding', 'refreshAgentSession', 'confirmAgentNativeSession',
   'recordExternalConversationMessage', 'readAgentMessageQueuePath', 'readAgentSession', 'readAgentSessionForInspection', 'readAgentSessions', 'readAgentFuturePromptIntent', 'listAgentFuturePromptIntents', 'sessionTimeline', 'sessionDirectory', 'readAgentSessionHistory', 'readAgentSessionUsage', 'inspectAgentSessionRecord', 'deleteAgentSessionRecord', 'readAgentConversation', 'releaseConversationView', 'listConversationSnapshots', 'releaseConversationSnapshot', 'sessionHistoryCheckpoint', 'readSessionHistoryChanges', 'conversationCheckpoint', 'readConversationChanges', 'sessionHistorySources', 'sessionHistoryPage', 'sessionHistoryResource', 'inspectManagedHooks',
   'inspectAgentExecutionOperation', 'prepareAgentExecutionHelper', 'prepareTerminal', 'createPreparedTerminal', 'inspectPreparedTerminal', 'terminalCreationRuntimeIdentity', 'retirePreparedTerminalCreation', 'observePreparedTerminalCreationRetirement', 'prepareTerminalStop', 'stopPreparedTerminal', 'controlTerminal', 'inspectTerminalControl', 'inspectTerminalCreation', 'retireTerminalCreation', 'createTerminal', 'recoverTerminal', 'attachTerminal', 'refreshRunAttachment', 'readRunReplay',
   'removeTerminal', 'releaseRunAttachment', 'writeTerminal', 'writeTerminalBytes', 'resizeTerminal', 'signalTerminal', 'stopTerminal',
@@ -85,6 +85,7 @@ export const AGENTMUX_HOSTED_PREPARATION = {
   runtimeSubject: 'runtime',
   observeAgentRun: 'runtime',
   statusAgent: 'runtime',
+  confirmGoalWorkerBinding: 'owner',
   refreshAgentSession: 'session-observation',
   confirmAgentNativeSession: 'session-observation',
   recordExternalConversationMessage: 'session-observation',
@@ -233,6 +234,8 @@ export type AgentMuxHostedClient<P extends AgentMuxHostedSessionProjection = 'fu
   sessionObservationScope(): import('./hosted-session-summary.js').AgentMuxHostedSessionScope | null
   /** Read-only whole-directory availability. No snapshot is not an empty directory. */
   sessionObservation(): import('./types.js').AgentMuxHostedSessionObservation
+  /** A definite owner change or disconnect revokes the original observation. */
+  captureControlConnection(): () => boolean
   runtimeOwnerIdentity(): AgentMuxRuntimeOwnerIdentity | null
   /** Recheck the admitted Relay event reader without retrying an operation. */
   recheckRelayReader?(): Promise<AgentMuxHostedRelayRecheck>
