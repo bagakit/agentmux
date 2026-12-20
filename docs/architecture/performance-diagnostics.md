@@ -48,6 +48,10 @@ Focus 导航、菜单和讨论入口共用原位置解析。选定原 Tab 与 Re
 
 分析时先以 PID 和线程锁定原 Renderer，按原时间戳核对 `ScheduleStyleInvalidationTracking`、`StyleRecalcInvalidationTracking` 和 `StyleInvalidatorInvalidationTracking` 的目标节点、原因、选择器片段与栈。再对照 `UpdateLayoutTree`、布局对象增删、屏外内容的跳过与恢复、后续 `RunAccessibilitySteps`。无障碍工作可能跨帧。首个调度点不能单独证明哪次修改放大了范围。用同一输入去掉单个触发因素再恢复验证，关闭额外追踪另测耗时。缺少某类事件时不推断该工作量为零。
 
+若样式阶段报告的元素很少而排版耗时较高，还要数同一线程上嵌套在 `Layout` 内的 `StyleResolver::ResolveStyle`。`Invalidation set invalidates subtree` 里的选择器可来自不同界面。用同一节点核对伪类、失效集合与受影响子树，在重新加载的页面上验证修改。无障碍序列化耗时和树中实际变化的节点数分别记录。
+
+Focus 的回归场景覆盖两种触发方式。等值改写分组的偏移、宽度和列数，核对网格几何与重算元素数。再勾选、取消同一张卡片，核对[工具条和末行空间](../design/presentation/focus-context.md)同步变化，且两次均不使看板整棵子树失效。
+
 显式 Renderer 时间线请求 Chromium 的 `devtools.timeline.stack`，在平台实际提供时保留脚本触发样式或布局的调用位置；它不是完整 CPU 采样，也不保证每个事件都有栈。节点级 invalidation tracking 不属于默认录制。回执的 `requestedCategories` 保存原 producer 当时请求的类别与顺序，不与当前 reader 的录制列表强制相等；读取旧原件不能补造当时没有的栈。调用栈中的名称和 URL 只随原显式材料导出，不写入普通安全诊断投影。
 
 各层沿原公共 owner 接线。分析器是无 IO 的便携纯函数，不持有 Session、进程、debugger 或历史；本机 CLI 只转换用户明确指定的导出文件，不创建另一套服务事实。[Performance 本机导入](../../apps/desktop/src/renderer/src/components/performance/PerformanceProfileImport.tsx)通过用户选择的 `File` 读取有界原字节，复用同一解析、加权分析和技术摘要；[共享视图](../../apps/desktop/src/renderer/src/components/performance/PerformanceProfileView.tsx)同时服务原现场和导入结果。文件选择与下载归 client，Core 不引入文件系统或 UI 服务。
