@@ -5,18 +5,18 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '../src/control-host.js'
-import { AGENT_OBSERVATION_TOOL_ID as toolId, outputThroughput } from '../src/output-throughput.js'
+import { AGENT_OBSERVATION_TOOL_ID as toolId, outputThroughput, type OutputEvent } from '../src/output-throughput.js'
 import type { ToolkitOutputSnapshot } from '../src/toolkit.js'
 import { ObjectCliProbe, objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 
 const cleanup: (() => void | Promise<void>)[] = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
 
-function snapshot(at: number): ToolkitOutputSnapshot {
-  const observation = outputThroughput([
-    { at, source: 'private', outputTokens: 70, inputTokens: 12, cachedInputTokens: 7, generationMs: 50 },
-    { at: at - 10000, source: 'private', outputTokens: 0, inputTokens: 0 }
-  ], at, 1, ['fixture'], false)
+function snapshot(at: number, events: OutputEvent[] = [
+  { at, source: 'private', outputTokens: 70, inputTokens: 12, cachedInputTokens: 7, generationMs: 50 },
+  { at: at - 10000, source: 'private', outputTokens: 0, inputTokens: 0 }
+]): ToolkitOutputSnapshot {
+  const observation = outputThroughput(events, at, 1, ['fixture'], false)
   return { schema: 'agentmux.toolkit.v1', kind: 'throughput', toolId, observation }
 }
 function original({ observation, ...tool }: ToolkitOutputSnapshot) {
@@ -85,6 +85,26 @@ it('isolates simultaneous v1 readers, keeps full CLI results and releases each U
   expect(cli.code, cli.stderr).toBe(0)
   expect(JSON.parse(cli.stdout).result.snapshot).toStrictEqual(first)
 }, 20000)
+
+it('keeps the original wire shape when an unadvertised watch gains input receipts', async () => {
+  // Strict input and report readers send the same request as the original reader.
+  // A successful opening with no input cannot establish support for either field.
+  const frames = [undefined, 0, 12].map((inputTokens, index) => {
+    const at = 600000 + index * 10000
+    return snapshot(at, [{ at, source: 'private', outputTokens: 1, ...(inputTokens !== undefined && { inputTokens }) }])
+  })
+  const { path, listeners } = await serve(frames[0]!)
+  const reader = raw(path, 'toolkit.watch', { toolId })
+  expect((await reader.next()).result.initial).toEqual({ toolId })
+  for (const [index, frame] of frames.entries()) {
+    if (index) for (const push of listeners) push(frame)
+    const { params } = await reader.next()
+    expect(params.sequence).toBe(index + 1)
+    expect(params.event.data).toStrictEqual(original(frame))
+  }
+  reader.close()
+  await vi.waitFor(() => expect(listeners.size).toBe(0))
+})
 
 it('retries only a refused offer and keeps negotiation out of the CLI watch frames', async () => {
   const data = original(snapshot(600000))
