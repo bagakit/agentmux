@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
+import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { syncSessionDatabase } from '../src/agent-session-database.js'
 import { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
@@ -148,6 +149,30 @@ it.for([0, 8])('confirms claim and receipt with %i queued Session writes under t
   Object.assign(task.meta, { benchmark: { ['queued-' + queued]: {
     claimMs, receiptMs, queueMs, transactionMs, syncMs, fileSyncs: io.file, directorySyncs: io.directory, overlaps: io.overlaps
   } } })
+})
+
+it('confirms a dispatch and idempotent mailbox recording without losing the original dispatch owner', async ({ task }) => {
+  const root = await mkdtemp(join(tmpdir(), 'am-prompt-journal-')); roots.push(root)
+  const queue = new DurableAgentMuxMessageQueue(join(root, 'messages.ndjson'))
+  const expectedRun = { runId: 'original-run' }
+  const key = { kind: 'prompt' as const, agentSessionId: 'original', expectedRun, submissionId: 'A' }
+  const original = (await queue.savePromptInput({ key, execution: 'immediate',
+    admissionIntent: { kind: 'manual-actor', expectedRun }, environment: { providerId: 'fixture', executorId: 'local' },
+    source: { kind: 'prompt', prompt: 'original', authorHuman: true, recoveryAuthorization: 'local-human' } }))!
+  io.database = queue.path
+  const started = performance.now()
+  const gate = await queue.authorizeInputDispatch(original.control.ref)
+  expect(gate?.gateId).toBeTruthy()
+  const dispatchMs = performance.now() - started
+  const accepted = performance.now()
+  await queue.recordInputSubmission(key, 100)
+  const recordingMs = performance.now() - accepted
+  expect(io).toMatchObject({ file: 2, directory: 2, overlaps: 2, opened: 0 })
+  const reopened = new DurableAgentMuxMessageQueue(queue.path)
+  const retained = await reopened.inspectInput({ key })
+  expect(retained?.sequence).toBe(original.sequence)
+  expect(retained?.control).toMatchObject({ state: 'dispatch-authorized', ...gate })
+  Object.assign(task.meta, { benchmark: { journal: { dispatchMs, recordingMs, fileSyncs: io.file, directorySyncs: io.directory, overlaps: io.overlaps } } })
 })
 
 it.each(['EMFILE', 'ENFILE'])('keeps publication and single-descriptor confirmation ordered under %s', async pressure => {

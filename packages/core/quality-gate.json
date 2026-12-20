@@ -344,10 +344,17 @@
     },
     "session-metadata-cas": {
       "config": "packages/core/test/vitest.session-prompt-cost.config.mts",
-      "scenario": "Claim and settle an exact native input while unrelated Session metadata writes share its durable Store.",
+      "scenario": "Measure dispatch and mailbox confirmation, then claim and settle a native input alongside unrelated Session writes.",
       "invariant": "Every in-place commit waits for both file and directory syncs in a single overlapping round before releasing its lease.",
       "adversary": "Queue additional writes, fail either handle or leave one spare descriptor. Confirm the same receipt on reopen.",
       "samples": {
+        "journal": [
+          "dispatchMs",
+          "recordingMs",
+          "fileSyncs",
+          "directorySyncs",
+          "overlaps"
+        ],
         "queued-0": [
           "claimMs",
           "receiptMs",
@@ -378,6 +385,7 @@
     "session-metadata-cas": "packages/core/test/session-admission-write-cost.test.ts",
     "message-route-restoration": "packages/core/test/queue-restoration-publication.test.ts",
     "message-journal-contract": "packages/core/test/agent-global-message-queue.test.ts",
+    "prompt-lane-timing": "packages/core/test/input-lane-evidence.test.ts",
     "message-queue-pressure": "packages/core/test/agent-global-message-queue-pressure.test.ts",
     "derive-original-context": "packages/core/test/agent-context.test.ts",
     "exact-takeover-recipient-observation": "packages/core/test/agent-takeover.test.ts",
@@ -610,6 +618,7 @@
       "routed-launch-authority",
       "session-metadata-cas",
       "derive-original-context",
+      "prompt-lane-timing",
       "message-queue-pressure",
       "exact-takeover-recipient-observation",
       "bounded-reading",
@@ -878,5 +887,5 @@
       "context-reactions"
     ]
   },
-  "revision": "23e36fd6d021f2501433d397773e9e70534364badff677f2db73a84d2d7c091a"
+  "revision": "a89cb1c8fb966da91ca5023c7dbebe5cb8ef4a4db835290312ca57716d4195d1"
 }

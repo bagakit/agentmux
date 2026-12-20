@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createInputPerformanceRecorder, type InputPerformanceSnapshot } from '../src/performance-diagnostics.js'
 import { parseClientPerformanceDiagnostics, parseMetricsObservation } from '../src/metrics.js'
 import { parseToolkitSnapshot } from '../src/toolkit.js'
+import type { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { hostedTestClient } from './helpers/hosted-runtime-port.js'
 import { deepMetricsSnapshot, hostResourceFixture } from './helpers/toolkit-metrics.js'
@@ -64,6 +65,15 @@ it.each(['same process', 'different process'] as const)('retains the original ru
   let ms = 0
   const inner = h.client as unknown as { inputPerformance: ReturnType<typeof createInputPerformanceRecorder>; providers: { get(id: string): AgentProvider } }
   inner.inputPerformance = createInputPerformanceRecorder(() => ms, () => 1000)
+  // Advance only at the real controlled dispatch, mailbox recording and native
+  // receipt. The two receipt intervals must accumulate inside one parent span.
+  const { messageQueue } = h.client as unknown as { messageQueue: DurableAgentMuxMessageQueue }
+  const dispatch = messageQueue.authorizeInputDispatch.bind(messageQueue)
+  const record = messageQueue.recordInputSubmission.bind(messageQueue)
+  const settle = h.store.settlePromptAdmission.bind(h.store)
+  vi.spyOn(messageQueue, 'authorizeInputDispatch').mockImplementation((...args) => { ms += 17; return dispatch(...args) })
+  vi.spyOn(messageQueue, 'recordInputSubmission').mockImplementation((...args) => { ms += 13; return record(...args) })
+  vi.spyOn(h.store, 'settlePromptAdmission').mockImplementation((...args) => { ms += 11; return settle(...args) })
   h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), pid: 123 }))
   const open = vi.mocked(h.inner.kernel.openInput as (id: string) => Promise<{ run: ReturnType<typeof h.run> }>).getMockImplementation()!
   h.inner.kernel.openInput = vi.fn(async (id: string) => {
@@ -123,7 +133,9 @@ it.each(['same process', 'different process'] as const)('retains the original ru
         .toMatchObject({ failure: { code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' } })
       return
     }
-    expect(retried[0]!.result).toBe('completed')
+    expect(retried[0]).toMatchObject({ result: 'completed', serviceMs: 41, phases: {
+      operation: 41, 'submission-store': 41, 'input-authority': 17, 'input-receipt': 24
+    } })
     for (const phase of ['submission-store', 'session-state', 'input-authority', 'input-claim', 'provider-verify', 'provider-send', 'provider-cleanup', 'input-receipt'] as const) {
       expect(retried[0]!.phases[phase], phase + ' must be measured at its real consumer').not.toBeNull()
     }
