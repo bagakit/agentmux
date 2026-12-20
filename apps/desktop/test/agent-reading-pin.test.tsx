@@ -34,6 +34,11 @@ async function scene(origin = true, active = true) {
 }
 async function open() { await scene(); await act(async () => row().focus()); expect(panel()).not.toBeNull(); await waitForAgentCardReading(() => expect(api.sessions.historyPage).toHaveBeenCalled()) }
 async function pin() { await act(async () => panel().querySelector<HTMLButtonElement>('.agent-information-reader__pin')!.click()) }
+async function closeReading(viewId: string) {
+  await act(async () => panel().querySelector<HTMLButtonElement>('.agent-information-reader__close')!.click())
+  await waitForAgentCardReading(() => expect(vi.mocked(api.conversation.releaseConversationView).mock.settledResults.some(result =>
+    result.type === 'fulfilled' && result.value.viewId === viewId && result.value.released)).toBe(true))
+}
 function selectReply() { const text = panel().querySelector('.focus-context-hover__recap p')!, range = document.createRange(); range.selectNodeContents(text); document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(range) }
 async function ready() { await waitForAgentCardReading(() => expect(panel().querySelector('[data-hover-input-id]')?.textContent).toContain('Original observed input')) }
 beforeEach(async () => {
@@ -61,7 +66,8 @@ it('keeps the same pinned reader through origin removal while neighbor hover and
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(neighbor.id, expect.objectContaining({ start: expect.any(Number) }))
   expect(panel()).toBe(original); expect(reading.scrollTop).toBe(97); expect(panel().querySelector('.focus-context-hover__recap p')).toBe(reply)
   expect(window.getSelection()!.toString()).toBe(selected); expect(api.sessions.historyPage).toHaveBeenCalledTimes(1)
-  await act(async () => panel().querySelector<HTMLButtonElement>('.agent-information-reader__close')!.click())
+  const frame = await vi.mocked(api.conversation.readAgentConversation).mock.results[0]!.value
+  await closeReading(frame.window.id)
   expect(panel()).toBeNull(); expect(document.activeElement).toBe(row(neighbor.id))
 })
 
@@ -77,7 +83,7 @@ it('lets the original in-flight input finish once after pin and releases its vie
   await act(async () => panel().querySelector<HTMLButtonElement>('.agent-information-reader__facts')!.click())
   await act(async () => panel().querySelector<HTMLButtonElement>('[aria-label="Back to original content"]')!.click())
   await pin(); expect(panel()).toBe(original); expect(api.sessions.historyPage).toHaveBeenCalledTimes(1)
-  await act(async () => panel().querySelector<HTMLButtonElement>('.agent-information-reader__close')!.click())
+  await closeReading(frame.window.id)
   await waitForAgentCardReading(() => expect(vi.mocked(api.conversation.releaseConversationView).mock.calls.some(([input]) => input.view === frame.window.view)).toBe(true))
   expect(dispose).toHaveBeenCalledTimes(vi.mocked(api.sessions.observeHistory).mock.calls.length)
 })
@@ -161,12 +167,16 @@ it('keeps selected bookmark inputs when the original in-flight native frame comp
   vi.mocked(api.sessions.historyPage).mockResolvedValueOnce({ ...native(), items: [] })
   const client = conversation.clientFor('local')
   const checkpoint = { agentSessionId: agent.id, source: native().source, cursor: 'original-card-source-next-cut' }
-  const pending = Promise.withResolvers<void>()
+  let deliver!: () => void
+  const pending = new Promise<void>(resolve => { deliver = resolve })
   // Captured delivery can supersede a request during the opening handoff.
   // Every reader at the same native cut must still see the original change.
   const changes = vi.mocked(client.readSessionHistoryChanges).mockImplementation(async (id, options) => {
     const seen = options.checkpoint.cursor === checkpoint.cursor
-    if (!seen) await pending.promise
+    if (!seen) {
+      expect(options.checkpoint.cursor).toBe('original-card-source-cut')
+      await pending
+    }
     return { hostId: 'local', agentSessionId: id, source: native().source, items: seen ? [] : native().items, checkpoint, more: false }
   })
   await open()
@@ -183,7 +193,7 @@ it('keeps selected bookmark inputs when the original in-flight native frame comp
   await act(async () => conversation.sync({ hostId: 'local', agentSessionId: agent.id }))
   expect([...panel().querySelectorAll('[data-hover-input-id]')]).toEqual(inputs)
   expect(window.getSelection()!.toString()).toBe(selected); expect(panel().textContent).not.toContain('LATER CAPTURED REQUEST')
-  await act(async () => pending.resolve())
+  await act(async () => deliver())
   // Captured changes can arrive first. Require the original native input through the public reader.
   await waitForAgentCardReading(() => {
     const completed = vi.mocked(api.conversation.readConversationChanges).mock.settledResults.find(result =>
@@ -197,9 +207,7 @@ it('keeps selected bookmark inputs when the original in-flight native frame comp
   expect(panel().textContent).not.toContain('Original observed input')
   expect(window.getSelection()!.toString()).toBe(selected)
   expect(api.sessions.historyPage).toHaveBeenCalledTimes(1); expect(onOpen).not.toHaveBeenCalled()
-  await act(async () => panel().querySelector<HTMLButtonElement>('.agent-information-reader__close')!.click())
-  await waitForAgentCardReading(() => expect(vi.mocked(api.conversation.releaseConversationView).mock.settledResults.some(result =>
-    result.type === 'fulfilled' && result.value.viewId === opening.window.id && result.value.released)).toBe(true))
+  await closeReading(opening.window.id)
 })
 
 it('ignores a late old-source input instead of attaching it to a pinned replacement Run', async () => {
