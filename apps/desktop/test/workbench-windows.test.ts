@@ -839,9 +839,11 @@ it('covers edits during the arrangement flush and keeps native close protection 
     await flush()
     order.push('arrangement saved')
   })
-  await expect(f.owner.prepareQuit(async () => { order.push('renderer save'); throw new Error('new edit not saved') }))
-    .rejects.toThrow('new edit not saved')
-  expect(order).toEqual(['arrangement saved', 'renderer save'])
+  await expect(f.owner.prepareQuit(async () => {
+    order.push('renderer save')
+    if (order.includes('arrangement saved')) throw new Error('new edit not saved')
+  })).rejects.toThrow('new edit not saved')
+  expect(order).toEqual(['renderer save', 'arrangement saved', 'renderer save'])
   f.main.close()
   expect(f.main.destroyed).toBe(false)
   expect(f.children[0]!.destroyed).toBe(false)
@@ -849,4 +851,77 @@ it('covers edits during the arrangement flush and keeps native close protection 
   expect(order.slice(-2)).toEqual(['arrangement saved', 'renderer retry'])
   f.main.close()
   expect(f.main.destroyed).toBe(true)
+})
+
+it('saves the latest child bounds when a move overtakes the original native Quit receipt', async () => {
+  const f = await fixture()
+  const openedChild = await opened(f)
+  const child = f.children[0]!
+  let captures = 0, notify!: () => void
+  const flushed = new Promise<void>(resolve => { notify = resolve })
+  const flush = f.store.flush.bind(f.store)
+  vi.spyOn(f.store, 'flush').mockImplementation(async () => { await flush(); notify() })
+  await f.owner.prepareQuit(async () => {
+    if (++captures === 1) {
+      await flushed
+      await new Promise<void>(resolve => setImmediate(resolve))
+      child.bounds.x = 407
+      child.emit('move')
+    }
+  })
+  child.close()
+  expect(child.destroyed).toBe(true)
+  const restored = await new WorkbenchWindowStore(f.store.path).load()
+  expect(restored.state.windows).toMatchObject([{ windowId: openedChild.windowId, geometry: { x: 407 } }])
+  expect(captures).toBe(2)
+})
+
+it('bounds a stalled native Quit flush, still saves the Renderer, and never grants late close permission', async () => {
+  const f = await fixture()
+  await opened(f)
+  const save = vi.fn(async () => {})
+  let release!: () => void, started!: () => void
+  const held = new Promise<void>(resolve => { release = resolve }), entered = new Promise<void>(resolve => { started = resolve })
+  vi.spyOn(f.store, 'flush').mockImplementationOnce(async () => { started(); await held })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const saving = f.owner.prepareQuit(save).then(() => null, error => error)
+    await entered
+    expect(save).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(await saving).toMatchObject({ message: expect.stringContaining('five seconds') })
+    release()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    f.main.close()
+    expect(f.main.destroyed).toBe(false)
+    expect(f.children[0]!.destroyed).toBe(false)
+    await f.owner.prepareQuit(save)
+    f.main.close()
+    expect(f.main.destroyed).toBe(true)
+  } finally { release(); vi.useRealTimers() }
+})
+
+it('restores native close protection after a cancelled Quit and rejects repeatedly moving child bounds', async () => {
+  const f = await fixture()
+  await opened(f)
+  const child = f.children[0]!
+  await f.owner.prepareQuit()
+  f.owner.cancelQuit()
+  f.main.close()
+  expect(f.main.destroyed).toBe(false)
+  expect(child.destroyed).toBe(false)
+  const move = vi.fn(async () => {
+    await new Promise<void>(resolve => setImmediate(resolve))
+    child.bounds.y += 10
+    child.emit('move')
+  })
+  await expect(f.owner.prepareQuit(move)).rejects.toThrow('positions changed again')
+  expect(move).toHaveBeenCalledTimes(2)
+  f.main.close()
+  expect(f.main.destroyed).toBe(false)
+  await f.owner.prepareQuit()
+  child.close()
+  f.main.close()
+  expect(f.main.destroyed).toBe(true)
+  expect((await new WorkbenchWindowStore(f.store.path).load()).state.windows[0]?.geometry.y).toBe(child.bounds.y)
 })

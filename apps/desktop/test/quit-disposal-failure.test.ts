@@ -55,7 +55,7 @@ it('actual Main owner disposal attempts updates, windows, IPC and Runtime exactl
 
 function quitHarness(disposeOwners: () => Promise<void>, overrides: {
   present?: boolean
-  windows?: Pick<WorkbenchWindows, 'prepareQuit'>
+  windows?: Pick<WorkbenchWindows, 'prepareQuit' | 'cancelQuit'>
   execute?: (script: string) => Promise<string | null>
   closeWith?: () => Promise<void>
   failDiagnostics?: boolean
@@ -132,7 +132,7 @@ it.each([true, false])('saves the original Renderer after the native arrangement
   const order: string[] = []
   const cleanup = vi.fn(async () => {})
   const f = quitHarness(cleanup, {
-    windows: { prepareQuit: async saveRenderer => {
+    windows: { cancelQuit: vi.fn(), prepareQuit: async saveRenderer => {
       order.push('windows')
       if (!success) throw new Error('window receipt missing')
       await saveRenderer?.()
