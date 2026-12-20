@@ -17,6 +17,7 @@ type Props = {
   pages: ReadonlyMap<Page, BrowserWorkbenchSurface | undefined>
   titles: ReadonlyMap<string, string>
   hints: ReadonlyMap<string, SurveyPageHint>
+  finderHints?(pages: readonly BrowserWorkbenchSurface[]): ReadonlyMap<string, SurveyPageHint>
   tabsByZone: ReadonlyMap<string, readonly string[]>
   tabs: Readonly<Record<string, WorkbenchTab>>
   onPage(page: Page): void
@@ -29,11 +30,24 @@ function openPages(props: Props) {
   if (!props.profileId) return choices
   const view = { kind: 'profile', profileId: props.profileId } as const
   const matches = (browser: BrowserWorkbenchSurface) => surveyBrowserProfileMatch(view, browser, undefined) === 'match'
-  function add(page: Page, browser: BrowserWorkbenchSurface, select: () => void, research?: string, hints = props.hints) {
+  const members = new Map<Page, { browser: BrowserWorkbenchSurface; zoneId: string; tabId: string; name: string }>()
+  for (const [zoneId, name] of props.titles) {
+    for (const tabId of props.tabsByZone.get(zoneId) ?? []) {
+      const tab = props.tabs[tabId]
+      if (!tab) continue
+      for (const browser of Object.values(tab.regions)) {
+        if (browser.kind !== 'browser' || !matches(browser)) continue
+        members.set({ regionId: browser.regionId, browserId: browser.browserId }, { browser, zoneId, tabId, name })
+      }
+    }
+  }
+  const hints = props.finderHints?.([...members.values()].map(item => item.browser))
+    ?? surveyPageHints([...members.keys()], page => members.get(page)?.browser)
+  function add(page: Page, browser: BrowserWorkbenchSurface, select: () => void, research?: string) {
     const value = surveyPageKey(page)
     if (choices.has(value)) return
     const label = surveyPageTitle(browser)
-    const hint = hints.get(value)
+    const hint = hints.get(value) ?? props.hints.get(value)
     const detail = hint?.label ?? [hint?.ordinal && '#' + hint.ordinal, surveyPageSite(browser)].filter(Boolean).join(' · ')
     const description = [detail, research?.includes('://') ? '' : research].filter(Boolean).join(' · ')
     choices.set(value, { value, label, description, select, icon: <SurveyPageFavicon src={browser.faviconDataUrl} /> })
@@ -41,20 +55,8 @@ function openPages(props: Props) {
   for (const [page, browser] of props.pages) {
     if (browser && matches(browser)) add(page, browser, () => props.onPage(page))
   }
-  for (const [zoneId, name] of props.titles) {
-    const members = new Map<Page, { browser: BrowserWorkbenchSurface; tabId: string }>()
-    for (const tabId of props.tabsByZone.get(zoneId) ?? []) {
-      const tab = props.tabs[tabId]
-      if (!tab) continue
-      for (const browser of Object.values(tab.regions)) {
-        if (browser.kind !== 'browser' || !matches(browser)) continue
-        members.set({ regionId: browser.regionId, browserId: browser.browserId }, { browser, tabId })
-      }
-    }
-    const hints = surveyPageHints([...members.keys()], page => members.get(page)?.browser)
-    for (const [page, { browser, tabId }] of members) {
-      add(page, browser, () => props.onResearch(zoneId, tabId, page), name, hints)
-    }
+  for (const [page, { browser, zoneId, tabId, name }] of members) {
+    add(page, browser, () => props.onResearch(zoneId, tabId, page), name)
   }
   return choices
 }

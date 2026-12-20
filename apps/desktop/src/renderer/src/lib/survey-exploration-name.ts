@@ -1,5 +1,6 @@
 import type { AgentMuxSpaceCatalog, AgentMuxSurveyOrganization } from '@agentmux/core/control'
 import { surveyOrganizationZoneIds } from './survey-list'
+import { surveyPageTitle } from './survey-page-labels'
 import { regionSurfaceLabel } from './region-display-name'
 import { titleWorkbenchSurface, type WorkbenchTab } from './workbench-tabs'
 
@@ -14,7 +15,9 @@ export function surveyExplorationName(name: string | undefined, tabs: readonly W
   if (name?.trim()) return name.trim()
   const labels = new Set(tabs.map(tab => {
     const surface = titleWorkbenchSurface(tab)
-    return tab.name?.trim() || (surface.kind === 'agent' ? 'Agent' : regionSurfaceLabel(surface, []))
+    if (tab.name?.trim()) return tab.name.trim()
+    if (surface.kind === 'browser' && surface.url !== 'about:blank') return surveyPageTitle(surface)
+    return surface.kind === 'agent' ? 'Agent' : regionSurfaceLabel(surface, [])
   }).filter(Boolean))
   // A shared confirmed description is usable; distinct members have no authoritative Zone title.
   return labels.size === 1 ? [...labels][0]! : 'Untitled exploration'

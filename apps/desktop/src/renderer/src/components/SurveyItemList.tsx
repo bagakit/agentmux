@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import type { SurveyContentDrag, SurveyPageDrop, SurveyTabDrop, SurveyContentReference, SurveyCompositionDropTarget } from '../lib/survey-composition-drag'
 import type { SurveyListOrganizationModel } from '../hooks/useSurveyListOrganization'
+import { useSurveySelection } from '../lib/survey-selection'
 import { moveSurveyListItem } from '../lib/survey-list'
 import { moveSurveyRecents, surveyPageOrderKey, surveyZoneOrderKey as itemKey, surveyGroupOrderKey as groupKey } from '../lib/survey-recents'
 import { reorderSurveyPages, type SurveyPageOrderDrop } from '../lib/survey-page-order'
@@ -89,8 +90,9 @@ class SurveyPointerSensor extends PointerSensor {
 const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
-export function SurveyItemList({ recent, groupActions, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
+export function SurveyItemList({ recent, selectionScope, groupActions, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
   recent?: RecentList | undefined
+  selectionScope?: string | undefined
   pageOrder?: { references: readonly AgentMuxSurveyPageReference[]; commit(next: readonly AgentMuxSurveyPageReference[], expected: readonly AgentMuxSurveyPageReference[]): void }
   groupActions?(zoneIds: string[], clear: () => void): ReactNode
   onCancelSelection?: (() => void) | undefined
@@ -121,11 +123,11 @@ export function SurveyItemList({ recent, groupActions, model, titles, renderItem
     const positions = new Map(peers.map((key, i) => [key, i]))
     groups.sort((a, b) => positions.get(groupKey(a.groupId))! - positions.get(groupKey(b.groupId))!)
   }
-  const [groupSelection, setGroupSelection] = useState<string[]>([])
-  const groupAnchor = useRef<string | null>(null)
+  const [groupSelection = [], setGroupSelection] = useSurveySelection<string>(selectionScope)
+  const groupAnchor = useMemo<{ current: string | null }>(() => ({ current: null }), [selectionScope])
   const picked = new Set(groupSelection)
   const pickedGroups = groups.filter(group => picked.has(group.groupId))
-  const clearGroups = () => { setGroupSelection([]); groupAnchor.current = null }
+  const clearGroups = () => { setGroupSelection(undefined); groupAnchor.current = null }
   function selectGroup(id: string, event: React.MouseEvent) {
     const additive = event.metaKey || event.ctrlKey
     const from = groups.findIndex(group => group.groupId === groupAnchor.current)
@@ -141,7 +143,7 @@ export function SurveyItemList({ recent, groupActions, model, titles, renderItem
     onCancelSelection?.()
     return true
   }
-  useEffect(() => { if (onCancelSelection && groupSelection.length) clearGroups() }, [Boolean(onCancelSelection), groupSelection.length])
+  useEffect(() => { if (onCancelSelection && groupSelection.length) clearGroups() }, [selectionScope, Boolean(onCancelSelection), groupSelection.length])
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
     const contentDrag = args.context.active?.data.current?.kind === 'content'
     const groupDrag = args.context.active?.data.current?.kind === 'group'
@@ -450,6 +452,8 @@ function SurveyListGroup({ group, model, children, visible, selected, compositio
   }, [model.renamingGroupId, group.groupId, group.name, model.stored, model.editable, edit])
   useEffect(() => { if (!visible) setMenuOpen(false) }, [visible])
   const cancel = () => { ++generation.current; setEdit(null); model.setRenamingGroupId(null) }
+  const current = selected && group.collapsed
+  const description = `${group.zoneIds.length} research ${group.zoneIds.length === 1 ? 'item' : 'items'}${current ? ' · Contains current item' : ''}`
   const edge = isOver ? collisions?.[0]?.data?.insertionEdge ?? (activeIndex < 0 || activeIndex === overIndex ? undefined : activeIndex < overIndex ? 'after' : 'before') : undefined
   return <section ref={setNodeRef} data-sort-edge={edge} className="survey-list-group"  data-survey-list-group={group.groupId} data-collapsed={group.collapsed} data-selected={selected || undefined} data-dragging={isDragging || undefined} data-drop-over={!edge && isOver && acceptsContainer(active?.data.current as Target | undefined, group.groupId) || undefined} style={{ transform: CSS.Translate.toString(transform), transition }}>
     <CompositionDestination target={{ kind: 'list-group', groupId: group.groupId }} composition={composition} visible={visible && !edit} label={group.name || 'Unnamed group'}><div className="survey-list-group-heading" data-survey-group-header={group.groupId} onPointerDown={event => {
@@ -478,7 +482,8 @@ function SurveyListGroup({ group, model, children, visible, selected, compositio
         <button type="submit" aria-label="Save group name" disabled={saving}><ConfirmIcon size={12} /></button>
         <button type="button" aria-label="Cancel group rename" onClick={cancel}><CancelIcon size={12} /></button>
       </form> : <>
-        <button type="button" className="survey-list-group-toggle" title={group.name || 'Unnamed group'} aria-pressed={picked} aria-expanded={!group.collapsed} aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} survey group: ${group.name}`} onClick={event => {
+        <button type="button" className="survey-list-group-toggle" title={`${group.name || 'Unnamed group'} · ${description}`}
+          aria-description={description} aria-current={current ? 'location' : undefined} aria-pressed={picked} aria-expanded={!group.collapsed} aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} survey group: ${group.name}`} onClick={event => {
           if (onSelectGroup(group.groupId, event)) return
           void model.commit({ ...model.editable, groups: model.editable.groups.map(original => original.groupId === group.groupId ? { ...original, collapsed: !original.collapsed } : original) }, model.stored)
         }}><DisclosureIcon size={12} />{picked && <span aria-hidden="true"><ConfirmIcon size={12} /></span>}<strong>{group.name || 'Unnamed group'}</strong><span>{group.zoneIds.length}</span></button>

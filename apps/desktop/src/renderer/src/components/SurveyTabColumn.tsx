@@ -5,6 +5,7 @@ import { surveyContentKey, useSurveyContentDrag } from '../lib/survey-compositio
 import { workReferenceHostId } from '../lib/agent-work-mode'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { documentKey, titleWorkbenchSurface, workbenchSurfaces, type WorkbenchTab, fileDocumentKey } from '../lib/workbench-tabs'
+import { surveyPageTitle } from '../lib/survey-page-labels'
 import { surveyBrowserControl } from '../lib/survey-workface'
 import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
 import { useWorkbenchTabNameMetadata, useWorkbenchTabRecord, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
@@ -22,7 +23,7 @@ const FileIcon = semanticIconComponent('file.text')
 const CloseIcon = semanticIconComponent('action.close')
 
 /** The same Tab naming owner as the workbench, scoped to this Tab's Sessions. */
-export function SurveyTabColumn({ tab, zoneId, order, selected, onSelect, onClose, unconfirmedBrowserRegionIds, compositionEnabled = false, selection, active = true }: { tab: WorkbenchTab; zoneId: string; order: readonly string[]; selected: boolean; onSelect(event: React.MouseEvent): void; onClose(title: string): void; unconfirmedBrowserRegionIds?: ReadonlySet<string> | undefined; compositionEnabled?: boolean; selection?: SurveyCompositionSelectionControl | undefined; active?: boolean }) {
+export function SurveyTabColumn({ tab, hint, zoneId, order, selected, onSelect, onClose, unconfirmedBrowserRegionIds, compositionEnabled = false, selection, active = true }: { tab: WorkbenchTab; hint?: string | undefined; zoneId: string; order: readonly string[]; selected: boolean; onSelect(event: React.MouseEvent): void; onClose(title: string): void; unconfirmedBrowserRegionIds?: ReadonlySet<string> | undefined; compositionEnabled?: boolean; selection?: SurveyCompositionSelectionControl | undefined; active?: boolean }) {
   const reference = { kind: 'tab' as const, tabId: tab.id }
   const { active: dragActive } = useDndContext()
   const source = (dragActive?.data.current as SurveyContentDrag | undefined)?.reference
@@ -39,7 +40,12 @@ export function SurveyTabColumn({ tab, zoneId, order, selected, onSelect, onClos
   const surface = titleWorkbenchSurface(tab)
   const document = useAppStore(state => surface.kind === 'file' ? state.documents[fileDocumentKey(surface)] : undefined)
   const noteName = useNoteFileName(surface.kind === 'file' ? surface.workspaceId : undefined, surface.kind === 'file' ? surface.path : undefined)
-  const title = workbenchTabDisplayName(tab, sessions, names, timelines, metadata, noteName)
+  const name = workbenchTabDisplayName(tab, sessions, names, timelines, metadata, noteName)
+  // A Browser fallback can be the whole URL. Keep user/Agent names and use the
+  // ordinary Survey label policy when the page itself supplied the title.
+  const pageTitle = surface.kind === 'browser' && !tab.name && (name === surface.url || name === surface.title?.trim())
+    ? surveyPageTitle(surface) : name
+  const title = hint ? `${pageTitle} · ${hint}` : pageTitle
   const agentFacts = tabMarkAgentFactsFor(sessions, config?.executors, config?.appearance.agentAvatars, config ? workReferenceHostId(config.hosts) : null)
   const marks = workbenchTabMarks(tab, agentFacts)
   const placeholders = new Map(workbenchSurfaces(tab).map(region => {
@@ -49,7 +55,7 @@ export function SurveyTabColumn({ tab, zoneId, order, selected, onSelect, onClos
       : <WorkbenchTabMarks marks={[mark]} />]
   }))
   const Icon = surface.kind === 'file' ? document && parseNoteFile(document).status === 'valid' ? NoteIcon : FileIcon : BrowserIcon
-  const drag = useSurveyContentDrag(reference, compositionEnabled, { title, icon: <span className="survey-page-favicon"><Icon size={14} />{surface.kind === 'browser' && surface.faviconDataUrl ? <img src={surface.faviconDataUrl} alt="" /> : null}</span> })
+  const drag = useSurveyContentDrag(reference, compositionEnabled, { title: hint ? `${hint} · ${pageTitle}` : title, icon: <span className="survey-page-favicon"><Icon size={14} />{surface.kind === 'browser' && surface.faviconDataUrl ? <img src={surface.faviconDataUrl} alt="" /> : null}</span> })
   const customPrimary = surface.kind === 'browser' || surface.kind === 'file'
   const primaryMarks = marks.filter(mark => mark.regionId === surface.regionId)
   const unknown = workbenchSurfaces(tab).some(region => region.kind === 'browser' && surveyBrowserControl(region, Boolean(unconfirmedBrowserRegionIds?.has(region.regionId))) === 'unknown')
@@ -71,7 +77,8 @@ export function SurveyTabColumn({ tab, zoneId, order, selected, onSelect, onClos
       {!customPrimary ? <WorkbenchTabMarks marks={primaryMarks} /> : null}
     </span>
     </SurveyTabPreview>
-    <span className="survey-tab-label"><span>{title}</span></span>
+    <span className="survey-tab-label"><span>{pageTitle}</span></span>
+    {hint && <span className="survey-tab-hint">{hint}</span>}
     {unknown ? <span className="survey-tab-status" aria-hidden="true">Unconfirmed</span> : null}
   </button><button type="button" className="survey-tab-close" aria-label={`Close survey tab: ${title}`} title={`Close ${title}`}
     onClick={() => onClose(title)}><CloseIcon size={12} /></button></div>
