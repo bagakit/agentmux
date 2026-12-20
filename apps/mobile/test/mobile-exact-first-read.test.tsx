@@ -508,6 +508,90 @@ it('the paired mobile healthy original reader cancels the standby when its respo
   } finally { originalReply.resolve(); standbyReply.resolve(); await unmount() }
 })
 
+it.each(['directory', 'same-Run refresh', 'status reply'])('a paired phone spends its owner connection on the saved answer despite a held %s', async heldRead => {
+  const f = await actualRelayOwner(), { keyPair, offer } = f.options
+  // The public gateway serves the standalone entry without a LAN build receipt.
+  vi.stubEnv('MODE', 'standalone')
+  const releasePage = held(), releaseDirectory = held()
+  const size = { width: browser.innerWidth, height: browser.innerHeight }
+  f.cleanup(() => browser.happyDOM.setWindowSize(size))
+  browser.happyDOM.setWindowSize({ width: 390, height: 844 })
+  ports.pair = keyPair
+  const owner = getDeviceWorkface(), draft: [string, string] = [JSON.stringify(['draft', 'caller']), 'Draft during slow first read']
+  await owner.replaceBackup({ ...emptyDeviceWorkface(), selectedSessionId: 'caller',
+    conversation: { version: 1, drafts: [draft], attempts: [], responses: [] } })
+  const first = await mountConnection({ ...offer, alternateRelays: [] })
+  await wait(() => expect(owner.snapshotIdentity().host?.runtimeId).toBeTruthy())
+  await wait(() => expect(document.querySelector('[contenteditable="true"]')?.textContent).toBe(draft[1]))
+  await first()
+  await wait(() => expect(f.activeSockets()).toHaveLength(0))
+  const binding = owner.snapshotIdentity()
+  const confirm = owner.confirmHost.bind(owner), releaseBinding = held()
+  const bindingWrite = vi.spyOn(owner, 'confirmHost').mockImplementation(async (...args) => {
+    await releaseBinding.promise
+    return confirm(...args)
+  })
+  const calls = f.requests.length, before = f.handshakes()
+  const requests = () => f.requests.slice(calls)
+  const method = (row: ReturnType<typeof requests>[number]) =>
+    (row.frame.params?.invocation as { method?: string } | undefined)?.method ?? row.frame.method
+  const list = f.host.client.readAgentSessions.bind(f.host.client)
+  vi.spyOn(f.host.client, 'readAgentSessions').mockImplementation(async () => { await releaseDirectory.promise; return list() })
+  const failRefresh = held(), releaseStatus = held()
+  let handshakes = 0
+  f.reply(async (frame, connection, send) => {
+    const row = requests().find(item => item.connection === connection && item.frame.id === frame.id)
+    if (row && method(row) === 'readAgentConversation') {
+      handshakes = f.handshakes() - before
+      await releasePage.promise
+    }
+    // No independent process-state event may rescue the first status check.
+    if (row && method(row) === 'listRuns') await releasePage.promise
+    if (row && method(row) === 'statusAgent') await releaseStatus.promise
+    await send(frame)
+  })
+  const close = await mountConnection()
+  try {
+    await wait(() => expect(bindingWrite).toHaveBeenCalled())
+    await act(async () => releaseBinding.resolve())
+    await wait(() => expect(handshakes).toBeGreaterThan(0))
+    const identity = requests().find(row => method(row) === 'runtime.owner.identity')!
+    const answer = requests().find(row => method(row) === 'readAgentConversation')!
+    expect(answer.connection, 'first answer reuses the authenticated owner connection').toBe(identity.connection)
+    expect(handshakes, 'no extra first-read handshake besides the independent event stream').toBeLessThanOrEqual(2)
+    await wait(() => expect(requests().map(method)).toEqual(expect.arrayContaining([
+      'readAgentSession', 'runtime.events', 'settings.appearance.watch', 'space.ls'
+    ])))
+    const reads = () => requests().filter(row => method(row) === 'readAgentSession').length
+    const statusRequests = () => requests().filter(row => method(row) === 'statusAgent').length
+    const checkStarted = () => vi.waitFor(() => expect(statusRequests()).toBe(1), { timeout: 3000 })
+    if (heldRead === 'status reply') await checkStarted()
+    if (heldRead !== 'directory') {
+      vi.spyOn(f.host.client, 'readAgentSession').mockImplementationOnce(async () => {
+        await failRefresh.promise
+        throw Error('The second point read is unavailable')
+      })
+      await act(async () => releaseDirectory.resolve())
+      await wait(() => expect(reads()).toBe(2))
+    }
+    if (heldRead !== 'status reply') await checkStarted()
+    if (heldRead !== 'directory') {
+      await act(async () => failRefresh.resolve())
+      await wait(() => expect(document.querySelector('[aria-description="对话信息待确认"]')).not.toBeNull())
+      await act(async () => releaseStatus.resolve())
+      await vi.waitFor(() => expect(reads(), 'status must still verify the Run').toBe(3), { timeout: 2500 })
+      expect(statusRequests()).toBe(heldRead === 'status reply' ? 2 : 1)
+    }
+    expect(requests().map(method)).not.toContain('device.hello')
+    expect(owner.snapshotIdentity()).toEqual(binding)
+    expect(owner.snapshot().record.conversation.drafts).toContainEqual(draft)
+    expect(f.rawInput).not.toHaveBeenCalled()
+  } finally {
+    releaseBinding.resolve(); releasePage.resolve(); releaseDirectory.resolve(); failRefresh.resolve(); releaseStatus.resolve()
+    await close()
+  }
+})
+
 it('actual main reads its original conversation and editable draft before the complete Host directory', async () => {
   const f = await actualRelayOwner(), entered = held(), release = held()
   f.cleanup(async () => { await act(async () => { for (const root of ports.roots.splice(0)) root.unmount() }) })

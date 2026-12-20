@@ -18,6 +18,11 @@ import { MobileApp } from '../src/MobileApp'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 
+const emptySessions = {
+  agentSessions: () => [],
+  sessionObservation: () => ({ state: 'ready' as const, hasSnapshot: true }),
+  onEvent: () => () => {}
+}
 const cleanup: Array<() => void | Promise<void>> = []
 let root: Root, container: HTMLDivElement, media: EventTarget & { matches: boolean }
 beforeEach(() => {
@@ -203,7 +208,7 @@ it('the actual MobileApp owns one root and consumes committed theme and semantic
   const { f, client, subscribeRpc } = await actualHost()
   // Only unrelated Session/navigation reads are finite; appearance is the real
   // Main ConfigOwner -> Core Unix RPC -> hosted SDK stream used by the product.
-  const hosted = { ...client, agentSessions: () => [], onEvent: () => () => {} } as unknown as AgentMuxHostedClient
+  const hosted = { ...client, ...emptySessions } as unknown as AgentMuxHostedClient
   const platform = createBrowserPlatform({ overlayContainer: () => container })
   await act(async () => root.render(<MobileApp client={hosted} connection={{ state: 'connected', message: 'Private original appearance transport' }} platform={platform} />))
   await until(() => subscribeRpc.mock.calls.length === 1)
@@ -245,7 +250,7 @@ it('the actual MobileApp passes the committed non-default brand to its retained 
   })
   await f.owner.update(config => ({ ...config, appearance: { ...config.appearance, appIcon: 'huihuan' } }))
   // Only appearance uses the real Unix Host stream here; no Mote creation/input is requested.
-  const hosted = { ...client, agentSessions: () => [], onEvent: () => () => {} } as unknown as AgentMuxHostedClient
+  const hosted = { ...client, ...emptySessions } as unknown as AgentMuxHostedClient
   await act(async () => root.render(<MobileApp client={hosted} connection={{ state: 'connected', message: 'Private original brand transport' }}
     platform={createBrowserPlatform({ overlayContainer: () => container })} restoreWorkface />))
   await act(async () => { await vi.dynamicImportSettled() })
@@ -253,7 +258,8 @@ it('the actual MobileApp passes the committed non-default brand to its retained 
   // The Mote owns one persistent editor shared by its welcome and discussion.
   const welcome = container.querySelector('.mobile-conversation-panel:not([hidden]) .mote-start')
   const editors = () => container.querySelectorAll('.mobile-conversation-panel:not([hidden]) .mobile-mote-composer [contenteditable=true]')
-  expect(editors()).toHaveLength(1)
+  // The welcome art and the lazy editor finish independently.
+  await until(() => editors().length === 1)
   const composer = editors().item(0)
   expect(welcome).not.toBeNull(); expect(composer).not.toBeNull()
   expect(welcome?.textContent).toContain('Brand test Mote')
@@ -266,7 +272,7 @@ it('the actual MobileApp passes the committed non-default brand to its retained 
 })
 
 it('actual MobileApp keeps its workface usable while reporting an unavailable appearance read service', async () => {
-  const client = { agentSessions: () => [], onEvent: () => () => {} } as unknown as AgentMuxHostedClient
+  const client = { ...emptySessions } as unknown as AgentMuxHostedClient
   await act(async () => root.render(<MobileApp client={client} connection={{ state: 'connected', message: 'Retained transport' }}
     platform={createBrowserPlatform({ overlayContainer: () => container })} />))
   const appearanceNotice = () => [...container.querySelectorAll('.mobile-service-notice')].find(node => node.textContent?.includes('这个 Mac 尚未提供主题同步'))

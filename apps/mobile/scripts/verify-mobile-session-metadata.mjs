@@ -14,7 +14,7 @@ const inputs = Object.fromEntries(await Promise.all(files.map(async file => [fil
 const receipt = { schema: 'agentmux.mobile-session-metadata.v1', passed: false, inputs, runs: [],
   scope: 'Actual Mobile metadata and prompt consumers over serialized Hosted SDK/service and original Core registry, memory SessionStore, history and input admission. Only Provider history/native witnesses and ctxmux transport leaves are controlled; no user Session or Run is used.' }
 try {
-  for (const label of ['baseline', 'cache-only', 'retired-as-unknown', 'sticky-issue', 'restored']) {
+  for (const label of ['baseline', 'drop-late-page-owner', 'refresh-races-startup', 'cache-only', 'retired-as-unknown', 'sticky-issue', 'restored']) {
     const mutated = !['baseline', 'restored'].includes(label), loaded = resolve(directory, label + '-loaded.jsonl'), report = resolve(directory, label + '-result.json')
     await writeFile(loaded, '')
     const env = { ...process.env, MOBILE_SESSION_METADATA_LOADED: loaded }; delete env.MOBILE_SESSION_METADATA_MUTATION
@@ -32,7 +32,7 @@ try {
       assert.ok(tests[0].failureMessages.some(message => message.includes('AssertionError')), 'The original bearing assertion must fail, not import/setup/hook timeout')
       assert.ok(evaluated.some(row => row.mutation === label && row.originalSHA256 === inputs[row.file] && row.loadedSHA256 !== row.originalSHA256), 'Mutated original source actually evaluated')
     } else {
-      assert.equal(run.code, 0, run.log); assert.equal(tests.length, 3); assert.equal(result.numPassedTests, 3); assert.equal(result.numFailedTests, 0)
+      assert.equal(run.code, 0, run.log); assert.equal(tests.length, 10); assert.equal(result.numPassedTests, tests.length); assert.equal(result.numFailedTests, 0)
       assert.ok(evaluated.every(row => row.loadedSHA256 === row.originalSHA256))
     }
     for (const [file, hash] of Object.entries(inputs)) assert.equal(sha(await readFile(resolve(root, file))), hash, 'Source unchanged: ' + file)

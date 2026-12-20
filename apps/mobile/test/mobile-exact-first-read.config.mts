@@ -11,6 +11,22 @@ const root = resolve(import.meta.dirname, '../../..'), trace = process.env.MOBIL
 const graph = process.env.MOBILE_EXACT_GRAPH
 const mutant = process.env.MOBILE_EXACT_MUTANT
 const variants: Record<string, { file: string; before: string; after: string; test: string }> = {
+  'lose-invalidated-status': { file: 'apps/mobile/src/conversation/use-hosted-conversation.ts',
+    before: 'if (sameRun && readingActivity) dirty = true', after: '',
+    test: '^a paired phone spends.*held status reply' },
+  'discard-startup-activity-reply': { file: 'apps/mobile/src/conversation/use-hosted-conversation.ts',
+    before: "if (result.metadata.state === 'unconfirmed') { patch({ activity: null }); return }",
+    after: "if (result.metadata.state === 'unconfirmed') { clearActivity(); return }",
+    test: '^a paired phone spends.*same-Run refresh' },
+  'drop-startup-activity': { file: 'apps/mobile/src/conversation/use-hosted-conversation.ts',
+    before: 'clearActivity(sameRun); void sessionMetadata()', after: 'clearActivity(); void sessionMetadata()',
+    test: '^a paired phone spends.*same-Run refresh' },
+  'release-before-device-binding': { file: 'apps/mobile/src/MobileApp.tsx',
+    before: 'if (released === client || client && !connected) return', after: 'if (released === client) return; if (client && !connected) { setReleased(client); return }',
+    test: '^a paired phone spends' },
+  'metadata-before-first-page': { file: 'apps/mobile/src/conversation/use-hosted-conversation.ts',
+    before: 'if (!preferFirstPage || view.snapshot || view.error) void sessionMetadata()', after: 'if (true) void sessionMetadata()',
+    test: '^a paired phone spends' },
   'wait-whole-directory': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'waitForReady: false', after: 'waitForReady: true', test: '^actual main reads' },
   'ignore-saved-mobile-standby': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx',
     before: 'if (reopenSavedWorkface) {',

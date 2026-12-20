@@ -52,6 +52,7 @@
       "appearance-backoff",
       "mobile-interaction-cost",
       "session-startup",
+      "relay-foreground-recovery",
       "conversation-save-cost"
     ],
     "fluency": {
@@ -64,5 +65,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "ebce04d8a62cc91ad81e07346ea45d67a66c0822b0d126cc2c95c9b90019ced4"
+  "revision": "8ea90d63c915de0f8a541b64b9463b717f746dd40e06e2549a4b2d511f921907"
 }

@@ -6,6 +6,12 @@ import { staleDistComplaint } from '../../../vitest.dist-freshness'
 
 const root = resolve(import.meta.dirname, '../../..'), variant = process.env.MOBILE_SESSION_METADATA_MUTATION, trace = process.env.MOBILE_SESSION_METADATA_LOADED
 const mutations: Record<string, { file: string; before: string; after: string; target: string }> = {
+  'drop-late-page-owner': { file: 'apps/mobile/src/conversation/use-hosted-conversation.ts',
+    before: 'if (retained && retained.snapshot === view.snapshot', after: 'if (false && retained && retained.snapshot === view.snapshot',
+    target: 'attaches delayed execution context' },
+  'refresh-races-startup': { file: 'apps/mobile/src/conversation/use-hosted-conversation.ts',
+    before: 'pendingMetadata.current?.() ?? readMetadata()', after: 'readMetadata()',
+    target: 'an explicit refresh takes over' },
   'event-per-read': { file: 'apps/mobile/src/conversation/use-hosted-conversation.ts',
     before: 'if (readingMetadata) { metadataDirty = true; metadataEpoch.current++; return }',
     after: '// Every event starts its own read.', target: 'coalesces 20 matching metadata events' },

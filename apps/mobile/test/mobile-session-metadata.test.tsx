@@ -105,8 +105,8 @@ async function fixture() {
 }
 
 type Observation = { reading: ReturnType<typeof useHostedConversation>; prompt: ReturnType<typeof useMobilePromptController> }
-function Consumer({ f, active, selectedId = sid, observed }: { f: Awaited<ReturnType<typeof fixture>>; active: boolean; selectedId?: string; observed(value: Observation): void }) {
-  const reading = useHostedConversation(f.client, selectedId, active), local = useMobileLocalDrafts()
+function Consumer({ f, active, selectedId = sid, observed, preferFirstPage }: { preferFirstPage: boolean; f: Awaited<ReturnType<typeof fixture>>; active: boolean; selectedId?: string; observed(value: Observation): void }) {
+  const reading = useHostedConversation(f.client, selectedId, active, undefined, preferFirstPage), local = useMobileLocalDrafts()
   const prompt = useMobilePromptController({ local, client: f.client, agentSessionId: selectedId, session: reading.session, sessionState: reading.metadata.state,
     timeline: reading.timeline, connection: { state: 'connected', message: 'Original connected Mac' }, disconnected: reading.disconnected, visible: active, refresh: reading.refresh })
   observed({ reading, prompt })
@@ -116,14 +116,55 @@ function Consumer({ f, active, selectedId = sid, observed }: { f: Awaited<Return
     <button disabled={!prompt.available} onClick={() => void prompt.submit()}>Send</button>
     <button onClick={() => void reading.refresh()}>Check original metadata</button></section>
 }
-async function consume(f: Awaited<ReturnType<typeof fixture>>) {
+async function consume(f: Awaited<ReturnType<typeof fixture>>, preferFirstPage = false) {
   let observation!: Observation, selected = f, selectedId = sid
-  const render = (active = true) => <Consumer f={selected} selectedId={selectedId} active={active} observed={value => { observation = value }} />
+  const render = (active = true) => <Consumer f={selected} preferFirstPage={preferFirstPage} selectedId={selectedId} active={active} observed={value => { observation = value }} />
   const view = await mount(render())
   return { ...view, observation: () => observation, visible: async (active: boolean) => view.render(render(active)),
     source: async (next: typeof f, id = sid) => { selected = next; selectedId = id; await view.render(render()) } }
 }
 async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 5000 }) }
+
+it('attaches delayed execution context to the same first frame without another page read', async () => {
+  const f = await fixture(), reply = f.holdMetadata()
+  f.holdActivity()
+  const view = await consume(f, true)
+  await reply.ready
+  await wait(() => expect(view.element.querySelector('article')?.textContent).toContain('Original retained conversation body'))
+  const { frame, pageOwner } = view.observation().reading
+  expect(pageOwner?.hostId).toBeUndefined()
+  const session = f.core.agentSession(sid)!
+  expect(frame?.sourceHostId).toBe(session.hostId)
+  await act(async () => reply())
+  await wait(() => expect(view.observation().reading.metadata.state).toBe('active'))
+  const accepted = view.observation().reading
+  expect(accepted.frame).toBe(frame)
+  expect(accepted.pageOwner?.client).toBe(f.client)
+  expect(accepted.pageOwner?.hostId).toBe(session.hostId)
+  expect(accepted.pageOwner?.workspacePath).toBe(session.workspacePath)
+})
+
+it('an explicit refresh takes over the scheduled metadata read while the first page is delayed', async () => {
+  const f = await fixture(), reply = f.holdMetadata(), page = deferred<void>()
+  f.holdActivity()
+  const read = f.client.readAgentConversation.bind(f.client)
+  vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (...args) => {
+    await page.promise
+    return read(...args)
+  })
+  try {
+    const view = await consume(f, true)
+    expect(f.metadataRequests).toHaveLength(0)
+    let refreshed!: Promise<void>
+    await act(async () => { refreshed = view.observation().reading.refresh() })
+    await reply.ready
+    await act(async () => page.resolve())
+    await wait(() => expect(view.element.querySelector('article')?.textContent).toContain('Original retained conversation body'))
+    await act(async () => { reply(); await refreshed })
+    await wait(() => expect(view.observation().reading.metadata.state).toBe('active'))
+    expect(f.metadataRequests).toEqual([sid])
+  } finally { page.resolve(); reply() }
+})
 
 it('coalesces 20 matching metadata events through the original Hosted/Core read with one trailing observation', async () => {
   const f = await fixture(), release = f.holdMetadata()
