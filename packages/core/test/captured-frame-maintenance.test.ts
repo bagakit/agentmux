@@ -312,6 +312,78 @@ it('discards an obsolete batch when another writer advances the stream protectio
   expect(body(3)).toBe(json[2])
 })
 
+it.for(['failed', 'absent', 'selected', 'restored', 'rollback'])('checks retired summaries only after a failed projection or an observed gap (%s)',
+  async (mode, { task, onTestFinished }) => {
+    const { path, db, store, id, tools } = await fixture(onTestFinished, 1)
+    const starts = Array.from({ length: mode === 'selected' ? 2 : 1 }, (_, i) => ({ ...tools[0]!, id: 'old-' + i, toolOutput: 'working' }))
+    const write = (item: AgentTimelineItem, target = store) => target.applyTimelineMutation({ agentSessionId: id, type: 'upsert', item })
+    const prior = []
+    for (const item of starts) prior.push((await write(item)).position)
+    if (mode === 'absent') db.exec('CREATE TEMP TABLE saved AS SELECT * FROM captured_process_headers; DELETE FROM captured_process_headers')
+    const fault = mode === 'failed' ? "ABORT,'projection failed'" : 'IGNORE'
+    db.exec(`CREATE TRIGGER keep_header BEFORE DELETE ON captured_process_headers BEGIN SELECT RAISE(${fault}); END`)
+    const finished = starts.map(item => ({ ...item, status: 'complete' as const, toolOutput: 'complete result' }))
+    for (const item of finished) await write(item)
+    db.exec('DROP TRIGGER keep_header')
+    // A previously absent summary that appears later cannot have enqueued
+    // cleanup solely because the earlier DELETE affected zero rows.
+    if (mode === 'absent') db.exec('INSERT INTO captured_process_headers SELECT * FROM saved')
+    const last = prior.at(-1)!.sequence
+    const summaries = () => db.prepare('SELECT sequence FROM captured_process_headers WHERE session_id=? AND sequence<=? ORDER BY sequence')
+      .all(id, last).map(row => row.sequence)
+    const stale = prior.map(position => position.sequence)
+    expect(summaries()).toEqual(stale)
+    const bytes = () => db.prepare(`SELECT coalesce(sum(octet_length(header_json)),0) AS bytes FROM captured_process_headers
+      WHERE session_id=? AND sequence<=?`).get(id, last)!.bytes
+    const before = bytes()
+    if (mode === 'selected') db.exec(`WITH RECURSIVE filler(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM filler WHERE n<512)
+      INSERT INTO captured_process_headers SELECT 'other','other',n,'other','old',hex(zeroblob(2048)),'old' FROM filler`)
+    const probe = await messageJournalIo()
+    onTestFinished(() => probe.close())
+    probe.target(path)
+    const original = mode === 'failed' || mode === 'absent'
+    const writer = original ? store : new AgentMuxFileAgentSessionStore(path)
+    const cut = { throughSequence: last, limit: starts.length }
+    probe.reset()
+    const gap = await new AgentMuxFileAgentSessionStore(path)[readCapturedProcessHistory](id, cut)
+    expect(gap.records).toMatchObject([...prior].reverse().map(position => ({ item: null, revision: position.revision })))
+    expect(gap.stream.gaps).toContainEqual(expect.objectContaining({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' }))
+    if (!original) expect(await writer[readCapturedProcessHistory](id, cut)).toEqual(gap)
+    const read = probe.stats()
+    expect(read).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
+    expect((await write(finished[0]!, writer)).changed).toBe(false)
+    expect(summaries()).toEqual(stale)
+    if (mode === 'restored') db.prepare('UPDATE captured_record_versions SET item_json=? WHERE sequence=?')
+      .run(JSON.stringify(starts[0]), stale[0]!)
+    if (mode === 'rollback') db.exec(`CREATE TRIGGER fail_cleanup BEFORE DELETE ON captured_process_headers
+      WHEN OLD.sequence=${stale[0]} BEGIN SELECT RAISE(ROLLBACK,'cleanup blocked'); END`)
+    probe.reset()
+    const publication = await write({ ...starts[0]!, id: 'publish' }, writer)
+    const writeCost = probe.stats()
+    if (mode === 'selected') {
+      expect(summaries()).toEqual([stale[0]])
+      await write({ ...starts[0]!, id: 'next' }, writer)
+      expect(db.prepare("SELECT count(*) AS n FROM captured_process_headers WHERE session_id='other'").get()?.n).toBe(512)
+    }
+    expect(summaries()).toEqual(mode === 'failed' || mode === 'selected' ? [] : stale)
+    const reader = new AgentMuxFileAgentSessionStore(path)
+    if (mode === 'restored') expect((await reader.readCapturedHistory(id, cut)).records[0]?.item).toEqual(starts[0])
+    else expect(await reader[readCapturedProcessHistory](id, cut)).toEqual(gap)
+    for (const item of finished) {
+      expect((await reader.readCapturedHistory(id, { recordId: item.id })).records[0]?.item).toEqual(item)
+      expect((await reader[readCapturedProcessHistory](id, { recordId: item.id })).records)
+        .toMatchObject([{ processHeader: { item: { id: item.id, status: 'complete' } } }])
+    }
+    const through = publication.stream.sequence
+    const current = await reader.readCapturedHistory(id, { throughSequence: through, order: { through, before: [] } })
+    expect(current.records[0]?.item?.id).toBe('publish')
+    expect(writeCost.failures).toBe(0)
+    expect(read.readBytes).toBeLessThan(256 * 1024)
+    expect(writeCost.readBytes).toBeLessThan(512 * 1024)
+    expect(writeCost.writeBytes).toBeLessThan(512 * 1024)
+    Object.assign(task.meta, { read, writeCost, summaryBytes: { before, after: bytes() } })
+  })
+
 it('stops reading ahead once the first two old tools fill the batch', async ({ task, onTestFinished }) => {
   const probe = await messageJournalIo()
   onTestFinished(() => probe.close())
