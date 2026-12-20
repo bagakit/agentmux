@@ -1,7 +1,10 @@
 .performance-popover:has(.phone-connection) { width:min(380px,calc(100vw - 24px)); max-height:min(760px,calc(100vh - 48px)); }
 .phone-connection { padding:0 var(--sp-5) var(--sp-3); }
 .phone-connection__connect { text-align:center; padding-bottom:16px; }
-.phone-connection__intro { margin:5px 0 4px; color:var(--text); font-size:var(--fs-body); }
+.phone-connection__methods { margin:var(--sp-3) auto var(--sp-5); }
+.phone-connection__gateways { width:100%; margin-bottom:var(--sp-5); }
+.phone-connection__buttons + .phone-link-card,
+.phone-connection__link + .phone-connection__buttons { margin-top:var(--sp-4); }
 .phone-connection__hint { margin:4px 0 12px; color:var(--text-3); font-size:var(--fs-meta); line-height:1.5; }
 .connection-link-code { display:flex; align-items:center; justify-content:center; width:fit-content; max-width:100%; min-height:100px; margin:18px auto 12px; border-radius:10px; overflow:hidden; background:#fff; color:#111715; }
 .connection-link-code > svg { display:block; max-width:100%; height:auto; }

@@ -1,4 +1,5 @@
-import { Textarea } from '@agentmux/client-ui/input'
+import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
+import { PhoneGatewayConnection } from './PhoneGatewayConnection'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 const ThemeObjectPhoneIcon = semanticIconComponent('object.phone')
@@ -15,7 +16,7 @@ import { MOBILE_CONNECTION_TOOL_ID } from '../../../../shared/toolkit-preference
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
 import { SettingsNavigation } from '../SettingsNavigation'
-import { DevicePresence, PhoneConnectionCard } from './PhoneConnectionVisuals'
+import { DevicePresence, PhoneConnectionCard, PhoneLinkDetails } from './PhoneConnectionVisuals'
 import { OpenInSurveyButton } from './ToolkitResultLink'
 import { continueToolkitRequest, CONTINUE_TOOLKIT_NOTICE } from './continue-toolkit-request'
 import { useToolkitScriptObservation } from './use-toolkit-script-observation'
@@ -28,6 +29,7 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
   const reading = useToolkitScriptObservation(api.toolkit, MOBILE_CONNECTION_TOOL_ID, active, true)
   const { snapshot } = reading
   const navigation = useContext(SettingsNavigation)
+  const [path, setPath] = useState<'local' | 'gateway'>('local')
   const [connection, setConnection] = useState<Connection | null>(null)
   const [devices, setDevices] = useState<{ document: ToolkitResultDocument; at: number } | null>(null)
   const [refreshing, setRefreshing] = useState(false), [continuing, setContinuing] = useState(false)
@@ -90,6 +92,13 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
     }
   }, [snapshot, copyRequest, active, reading.sourceReason, reading.error])
 
+  function selectPath(next: typeof path) {
+    if (next === path) return
+    retainCopy(null)
+    setNotice(''); setCopyError('')
+    setPath(next)
+  }
+
   async function refreshAndCopy() {
     if (!snapshot || !canEvaluate || pendingCopy.current) return
     const request: CopyRequest = { invocationId: mintObjectId(), expectedRevision: snapshot.definition.revision,
@@ -145,36 +154,40 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
       <button type="button" className="performance-icon-button" data-toolkit-close aria-label={`Close ${name}`} onClick={close}><ThemeActionCloseIcon size={15} /></button></header>
     <div className="performance-body phone-connection">
       <section className="phone-connection__connect" aria-label="Connect your phone">
-        <p className="phone-connection__intro">Your workspace, on your phone.</p>
-        <p className="phone-connection__hint">Connect both devices to the same local network.</p>
-        {connection ? <>
-          {!currentCode ? <p className="phone-connection__code-state">{evaluating || refreshing ? 'Updating connection details…' : 'Saved code · current details not confirmed'}</p> : null}
-          <PhoneConnectionCard url={connection.url} network={null} state={evaluating || refreshing ? 'updating' : currentCode ? 'current' : 'saved'} />
-          <p className="phone-connection__scan">Scan with your phone’s camera</p>
-          <div className="phone-connection__buttons"><Button type="button" variant="primary" disabled={!canEvaluate || Boolean(copyRequest)} onClick={() => void refreshAndCopy()}>{copyRequest ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCopyIcon size={14} />} {copyRequest ? 'Reading current link…' : 'Refresh & copy link'}</Button>
-            <OpenInSurveyButton url={connection.url} note="Opens your phone page in Survey on this Mac. It connects as another device." />
-            <Button type="button" disabled={!canEvaluate} onClick={() => void refresh()}>{evaluating || refreshing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionRefreshIcon size={14} />} Refresh</Button></div>
-          <p className="phone-connection__hint">Opening in Survey connects this Mac as another device. Choose a different network in Phone settings.</p>
-          <p className="phone-connection__updated">{connection.current ? 'Checked' : 'Saved'} <time dateTime={new Date(connection.result.endedAt).toISOString()}>{new Date(connection.result.endedAt).toLocaleString()}</time></p>
-          <details className="phone-connection__link"><summary>View full connection link</summary><Textarea aria-label="Phone connection link" rows={3} readOnly value={connection.url} onFocus={event => event.target.select()} /><Button type="button" onClick={() => void copy()}><ThemeActionCopyIcon size={14} /> Copy shown link</Button></details>
-        </> : <>
-          <div className="phone-connection__placeholder"><ThemeObjectConnectionCodeIcon size={48} strokeWidth={1.2} aria-hidden="true" /></div>
-          <p className="phone-connection__scan">{evaluating || reading.pending || refreshing ? 'Preparing your connection code…' : 'Connection code is not available yet'}</p>
-          {!(evaluating || reading.pending || refreshing) ? <Button type="button" variant="primary" className="phone-connection__generate" disabled={!canEvaluate} onClick={() => void refresh()}><ThemeActionRefreshIcon size={15} /> Refresh connection</Button> : null}
+        <SegmentedControl aria-label="Connection method" className="phone-connection__methods" value={path} onValueChange={selectPath}
+          options={[{ value: 'local', label: 'Local network' }, { value: 'gateway', label: 'Gateway' }]} />
+        <PhoneGatewayConnection active={active && path === 'gateway'} close={close} />
+        {path === 'local' && <>
+          <p className="phone-connection__hint">Connect both devices to the same local network.</p>
+          {connection ? <>
+            {!currentCode ? <p className="phone-connection__code-state">{evaluating || refreshing ? 'Updating connection details…' : 'Saved code · current details not confirmed'}</p> : null}
+            <PhoneConnectionCard url={connection.url} network={null} state={evaluating || refreshing ? 'updating' : currentCode ? 'current' : 'saved'} />
+            <p className="phone-connection__scan">Scan with your phone’s camera</p>
+            <div className="phone-connection__buttons"><Button type="button" variant="primary" disabled={!canEvaluate || Boolean(copyRequest)} onClick={() => void refreshAndCopy()}>{copyRequest ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCopyIcon size={14} />} {copyRequest ? 'Reading current link…' : 'Refresh & copy link'}</Button>
+              <OpenInSurveyButton url={connection.url} note="Opens your phone page in Survey on this Mac. It connects as another device." />
+              <Button type="button" disabled={!canEvaluate} onClick={() => void refresh()}>{evaluating || refreshing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionRefreshIcon size={14} />} Refresh</Button></div>
+            <p className="phone-connection__hint">Opening in Survey connects this Mac as another device. Choose a different network in Phone settings.</p>
+            <PhoneLinkDetails url={connection.url} at={connection.result.endedAt} label={connection.current ? 'Checked' : 'Saved'} copy={copy} />
+          </> : <>
+            <div className="phone-connection__placeholder"><ThemeObjectConnectionCodeIcon size={48} strokeWidth={1.2} aria-hidden="true" /></div>
+            <p className="phone-connection__scan">{evaluating || reading.pending || refreshing ? 'Preparing your connection code…' : 'Connection code is not available yet'}</p>
+            {!(evaluating || reading.pending || refreshing) ? <Button type="button" variant="primary" className="phone-connection__generate" disabled={!canEvaluate} onClick={() => void refresh()}><ThemeActionRefreshIcon size={15} /> Refresh connection</Button> : null}
+          </>}
+          {notice ? <p className="phone-connection__feedback" role="status">{notice}</p> : null}
+          {copyError ? <p className="phone-connection__feedback" role="alert">{copyError}</p> : null}
         </>}
-        {notice ? <p className="phone-connection__feedback" role="status">{notice}</p> : null}
-        {copyError ? <p className="phone-connection__feedback" role="alert">{copyError}</p> : null}
       </section>
-      {displayIssue ? <section className="phone-connection__service" role="status">
+      {path === 'local' && displayIssue ? <section className="phone-connection__service" role="status">
         <strong>Current connection details are unavailable</strong><p>{displayIssue}</p>
         {connection ? <p>The saved code and its original time are kept. Refresh to check current details.</p> : null}
         <Button type="button" disabled={!canEvaluate} onClick={() => void refresh()}><ThemeActionRefreshIcon size={13} /> Retry connection</Button>
       </section> : null}
       <section className="phone-connection__devices" aria-label="Device status">
         <header><h3>Devices</h3><button type="button" className="performance-icon-button" aria-label="Refresh devices" title="Refresh devices" disabled={!canEvaluate} onClick={() => void refresh()}>{evaluating || refreshing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionRefreshIcon size={14} />}</button></header>
+        {path === 'gateway' && displayIssue && <p className="phone-connection__hint" role="status">Device status unconfirmed. {displayIssue}</p>}
         {devices ? <><p className="phone-connection__device-summary">{devices.document.summary}<time dateTime={new Date(devices.at).toISOString()}>Checked {new Date(devices.at).toLocaleTimeString()}</time></p>
           {devices.document.items.length ? <ul>{devices.document.items.map((device, index) => <li key={index}><span className="phone-device-avatar"><ThemeObjectPhoneIcon size={15} aria-hidden="true" /><DevicePresence online={true} /></span><span>{device.label}</span><small>{device.value}</small></li>)}</ul> : <p className="phone-connection__hint">Your phone appears here while connected.</p>}
-          {devices.document.notice ? <details className="phone-connection__device-details"><summary>Connection information</summary><p>{devices.document.notice}</p></details> : null}
+          {path === 'local' && devices.document.notice ? <details className="phone-connection__device-details"><summary>Connection information</summary><p>{devices.document.notice}</p></details> : null}
         </> : <p className="phone-connection__hint">{evaluating || reading.pending ? 'Checking connected devices…' : 'Refresh to check your connected devices.'}</p>}
       </section>
       {oldUnknown || oldRunning || snapshot?.state === 'failed' ? <details className="phone-connection__service phone-connection__previous" data-toolkit-previous-request>

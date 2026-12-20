@@ -1,8 +1,11 @@
+import { Button } from '@agentmux/client-ui/components/Button'
+import { Textarea } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxRpcResult } from '@agentmux/core'
 import { ConnectionLinkCode } from './ConnectionLinkCode'
 import { BrandIcon } from '../BrandIcon'
 
+const ThemeActionCopyIcon = semanticIconComponent('action.copy')
 const ThemeNetworkWifiIcon = semanticIconComponent('object.network-wifi')
 const ThemeNetworkWiredIcon = semanticIconComponent('object.network-wired')
 const ThemeObjectNetworkIcon = semanticIconComponent('object.network')
@@ -74,4 +77,11 @@ export function PhoneConnectionSteps() {
 /** Live presence: a breathing dot only for a device the Host confirms online. */
 export function DevicePresence({ online }: { online: boolean | undefined }) {
   return <span className="phone-device-presence" data-online={online === true ? 'true' : online === false ? 'false' : 'unknown'} aria-hidden="true" />
+}
+
+export function PhoneLinkDetails({ url, label, at, copy }: { url: string; label: string; at: number; copy(): Promise<void> }) {
+  return <>
+    <p className="phone-connection__updated">{label} <time dateTime={new Date(at).toISOString()}>{new Date(at).toLocaleString()}</time></p>
+    <details className="phone-connection__link"><summary>View full connection link</summary><Textarea aria-label="Phone connection link" rows={3} readOnly value={url} onFocus={event => event.target.select()} /><Button type="button" onClick={() => void copy()}><ThemeActionCopyIcon size={14} /> Copy shown link</Button></details>
+  </>
 }

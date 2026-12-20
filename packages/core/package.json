@@ -626,6 +626,10 @@
       "types": "./dist/mesh-network.d.ts",
       "import": "./dist/mesh-network.js"
     },
+    "./mesh-mobile-links": {
+      "types": "./dist/mesh-mobile-links.d.ts",
+      "import": "./dist/mesh-mobile-links.js"
+    },
     "./agent-takeover": {
       "types": "./dist/agent-takeover.d.ts",
       "import": "./dist/agent-takeover.js"
