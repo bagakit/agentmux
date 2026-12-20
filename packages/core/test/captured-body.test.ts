@@ -198,10 +198,14 @@ it('bounds short correlated tool results in an existing stream while preserving 
   expect(typeof row.item_json).toBe('string')
   expect(JSON.parse(String(row.item_json))).toEqual(missing.item)
   const started = hook(count + 1, 'start')
-  await reader.applyTimelineMutation(started)
+  const before = await reader.applyTimelineMutation(started)
   const brief = hook(count + 1, 'finish')
-  brief.item.toolOutput = 'x'.repeat(400)
+  // This completion fits inline even with its long record ID. A failure
+  // writing new frame entries must not block the original JSON path.
+  brief.item.toolOutput = mixedToolOutput('brief', 8)
+  db.exec("CREATE TRIGGER fail_index BEFORE INSERT ON captured_tool_frames BEGIN SELECT RAISE(ABORT,'index failed'); END")
   const short = await reader.applyTimelineMutation(brief)
+  expect(short.position).toMatchObject({ id: before.position.id, firstSequence: before.position.firstSequence })
   const original = db.prepare('SELECT item_json FROM captured_record_versions WHERE sequence=?').get(short.position.sequence)!
   expect(typeof original.item_json).toBe('string')
   expect(JSON.parse(String(original.item_json))).toEqual({ ...brief.item, createdAt: started.item.createdAt })
