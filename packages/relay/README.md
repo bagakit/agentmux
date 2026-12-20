@@ -193,7 +193,7 @@ A gateway can also join an explicitly configured Relay Mesh. Peer links propagat
 
 Use `gateway.attach(server, { owned: true })` only for a dedicated listener. The gateway answers malformed and unmatched upgrade requests there. A borrowed listener retains those requests for its other services. The caller still owns server shutdown. For a separate endpoint that has already decided to refuse an upgrade, `rejectUpgrade(socket, status)` from `@agentmux/relay/upgrade` owns the refusal write and closes that socket even if its peer disconnects.
 
-The runtime Mesh configuration has this shape:
+Mesh endpoints use the URL host. Omit the default port (443 with TLS, 80 without TLS) and keep non-default ports such as `gateway.example:8444`.
 
 ```ts
 import {
@@ -208,9 +208,9 @@ const mesh: RelayMeshConfiguration = {
   identity: reservedPrivateNetworkIdentity,
   members: explicitlyAcceptedPublicPeerDescriptors,
   peers: [{ peerId: acceptedNeighborId, endpoints: [
-    { endpoint: 'gateway.example:443', useTls: true },
+    { endpoint: 'gateway.example', useTls: true },
   ] }],
-  advertisedIngress: [{ endpoint: 'this-gateway.example:443', useTls: true }],
+  advertisedIngress: [{ endpoint: 'this-gateway.example', useTls: true }],
 }
 const gateway = createRelayGateway({ publishers: originalPublisherGrants, mesh })
 const attachment = gateway.attach(existingHttpServer)
