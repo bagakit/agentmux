@@ -241,8 +241,12 @@ The ID binds the brand, profile, application and user. Omitting the ID for
 account checks the current profile. Use the confirmed ID for later requests.
 No user token goes into AgentMux. If the profile changes, check the original
 login and retry the same page. This connector advertises `on-demand`.
-Only the local user can initiate collection. Share dated local archives only.
-No background reads, live subscriptions, automation or sending.
+Only the local user can enable automatic checks. Request
+`{"acceptCapabilities":["scheduled-history"]}` with connectors. When the
+connector reports both `history` and `scheduled-history`, set `continuous`
+to true on the original source for incremental checks about once a minute
+while its Host runs. Share dated local archives only. Automatic checks do
+not enable live subscriptions, hooks or sending.
 
 For OpenAPI, in Human Context choose Add source and connect a personal account
 without leaving the page. Use accounts with `{"adapterId":"feishu"}` to list
