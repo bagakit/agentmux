@@ -61,13 +61,22 @@ export function withMessageRole(content: ReactNode, style?: ContextMessageStyle,
 export function ConversationWords({ prose, highlighted, openLink }: {
   prose: MessageProse; highlighted: ReadonlyMap<object, ReactNode> | undefined; openLink(url: string): Promise<void>
 }) {
+  // Alignment belongs to the whole phrase even if its words have different
+  // roles or the middle of a link changes emphasis.
+  const first = !prose.style && prose.tokens[0]?.fragments[0]?.style?.align
+  const align = first && prose.tokens.every(token => token.fragments.every(piece => piece.style?.align === first)) ? first : undefined
   const tokens = prose.tokens.map(({ link, fragments }, index) => {
     const content = fragments.map((piece, position) => {
       const words = styledWords(highlighted?.get(piece) ?? piece.text, piece.style?.marks)
-      return <Fragment key={position}>{prose.style ? words : withMessageRole(words, piece.style)}</Fragment>
+      let style = piece.style
+      if (align && style) {
+        const { align: _, ...inline } = style
+        style = inline
+      }
+      return <Fragment key={position}>{prose.style ? words : withMessageRole(words, style)}</Fragment>
     })
     return link ? <ConversationLink key={index} href={link.href} label={link.text} open={openLink}>{content}</ConversationLink>
       : <Fragment key={index}>{content}</Fragment>
   })
-  return withMessageRole(tokens, prose.style)
+  return withMessageRole(tokens, align ? { align } : prose.style)
 }
