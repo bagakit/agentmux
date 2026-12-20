@@ -174,6 +174,25 @@ it('reads rich titles and keeps folded attachment views unmounted until the body
   expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(1)
 })
 
+it('aligns a phrase once across title, emoji and emphasis without breaking the destination or highlight', async () => {
+  const href = 'https://example.org/report'
+  const reading = createConversationReader()([
+    { kind: 'text', text: '报告', style: { role: 'title', level: 3, align: 'center' } },
+    { kind: 'text', text: '📊', style: { role: 'emoji', align: 'center' } },
+    { kind: 'text', text: ' https://example.', style: { align: 'center' } },
+    { kind: 'text', text: 'org/report', style: { align: 'center', marks: ['bold'] } }
+  ])
+  const open = vi.fn(async () => {})
+  await render(<ConversationParts reading={reading} term="告📊" openLink={open} renderResource={() => null} />)
+  const line = container.querySelectorAll('[data-part-align=center]')
+  expect(line).toHaveLength(1)
+  expect(line[0]!.querySelector('[aria-level="3"] mark')?.textContent).toBe('告')
+  expect(line[0]!.querySelector('[data-part-role=emoji] mark')?.textContent).toBe('📊')
+  expect(line[0]!.querySelector('[role=link] strong')?.textContent).toBe('org/report')
+  await act(async () => action(href).click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(href)
+})
+
 it('reads weighted columns in order and reveals only the matching folded content', async () => {
   const href = 'https://example.org/brief'
   const reading = createConversationReader()([
