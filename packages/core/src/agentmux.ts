@@ -19,15 +19,13 @@ import { writeCliResourceDocument } from './cli-resource-document.js'
 import { writeNewCliFile } from './cli-atomic-file.js'
 import process from 'node:process'
 import packageManifest from '../package.json' with { type: 'json' }
-import {
-  resolveAgentMuxRpcEndpoint,
-  type AgentMuxRpcClient, type AgentMuxRpcMethod, type AgentMuxRpcParams,
-  type AgentMuxRpcStreamMethod, type AgentMuxRpcStreamParams
-} from './control-host.js'
-import { agentMuxRpcEnvironmentCredentials } from './public-rpc-client.js'
+import { agentMuxRpcEnvironmentCredentials, resolveAgentMuxRpcEndpoint, type AgentMuxRpcClient } from './public-rpc-client.js'
 import { connectAgentMuxCliSource, type AgentMuxCliSource } from './agentmux-cli-source.js'
 import { forwardAgentMuxRpcStdio } from './agentmux-rpc-stdio.js'
-import { isAgentMuxRpcMethod, isAgentMuxRpcStream, type AgentMuxRpcResult } from './public-rpc.js'
+import {
+  isAgentMuxRpcMethod, isAgentMuxRpcStream, type AgentMuxRpcMethod, type AgentMuxRpcParams,
+  type AgentMuxRpcResult, type AgentMuxRpcStreamMethod, type AgentMuxRpcStreamParams
+} from './public-rpc.js'
 import { AgentMuxError } from './errors.js'
 import { assertAgentToolContextAvailable } from './agent-tool-context.js'
 import { parseFileWriteParams } from './public-rpc-files.js'

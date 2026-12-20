@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import ctxmuxArtifacts from '../src/ctxmux-artifact-contract.json' with { type: 'json' }
 import fsNative from 'fs-native-extensions'
 import { packageBuildInputs, writePackageBuildIdentity } from '../../../scripts/package-build-identity.mjs'
+import { buildCli } from './build-cli.mjs'
 import { buildHookWorker } from './build-hook-worker.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -98,6 +99,7 @@ try {
   // files need only the module kind. Keep the public exports map at the package root.
   const { type } = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
   await writeFile(join(candidate, 'package.json'), JSON.stringify({ type }))
+  await buildCli(packageRoot, candidate)
   await buildHookWorker(packageRoot, candidate)
   await execFileAsync(process.execPath, [join(packageRoot, 'scripts/check-guides.mjs'), '--dist', candidate], {
     cwd: packageRoot,
