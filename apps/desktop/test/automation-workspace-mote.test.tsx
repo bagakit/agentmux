@@ -61,13 +61,14 @@ async function open(kind: 'event' | 'schedule', remote = false, homes = [neighbo
     expect.objectContaining({ host: expect.objectContaining({ id: owner }) }))
   else expect(read).toHaveBeenCalledWith(owner, 'automation.list', query)
   const row = dom.container.querySelector<HTMLButtonElement>('.aw-rule[title^="' + owner + ' arrangement"]')!
-  expect(row.textContent).not.toContain(scratchWorkspace.path)
+  const receiver = row.closest('.aw-rule-pair')!
+  expect(receiver.textContent).not.toContain(scratchWorkspace.path)
   if (remote) {
-    expect(dom.container.querySelector('.aw-rule[title^="local arrangement"]')?.textContent).toContain(original.name)
-    expect(row.textContent).not.toContain(original.name)
-  } else if (homes.length === 2) expect(row.textContent).toContain(original.name)
+    expect(dom.container.querySelector('.aw-rule[title^="local arrangement"]')?.closest('.aw-rule-pair')?.textContent).toContain(original.name)
+    expect(receiver.textContent).not.toContain(original.name)
+  } else if (homes.length === 2) expect(receiver.textContent).toContain(original.name)
   await act(async () => row.click())
-  await dom.click('.aw-detail section button')
+  await dom.click('.aw-detail section button.small-button')
   expect(panel()).toBeTruthy()
   return hooks
 }
@@ -145,7 +146,7 @@ it('keeps Agent and Thread destinations searchable when their shared Home arrive
     const results = dom.container.querySelectorAll('.aw-rule')
     expect(results).toHaveLength(1)
     expect(results[0]!.textContent).toContain('Event ' + i)
-    expect(results[0]!.textContent).toContain(label)
+    expect(results[0]!.closest('.aw-rule-pair')?.textContent).toContain(label)
   }
   expect(read).toHaveBeenCalledOnce()
 })

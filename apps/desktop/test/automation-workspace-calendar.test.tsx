@@ -99,7 +99,7 @@ it('keeps equal Host-local schedule IDs distinct and opens only the originally s
   expect(text(`[data-calendar-hour="${fixtureDay(20815)}:9"]`)).toBe('')
   await dom.click(`[data-calendar-hour="${fixtureDay(20815)}:12"]`)
   expect(text('.aw-detail-back')).toContain('Studio')
-  await dom.click('.aw-detail section button')
+  await dom.click('.aw-detail section button.small-button')
   expect(inspect).toHaveBeenCalledWith({ scheduleId: 'shared' }, expect.objectContaining({ host: peer, runtimeId: 'original' }))
   expect(read).toHaveBeenCalledTimes(2)
 })
@@ -249,13 +249,16 @@ it('buckets compact repeats across the fold by actual elapsed time and bounds wo
   }
 })
 
-async function pickFilter(name: string, value: string) {
-  const select = dom.container.querySelector<HTMLSelectElement>('.aw-filters select[aria-label="' + name + '"]')!
-  await act(async () => {
-    select.value = value
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-  })
-  expect(select.value).toBe(value)
+async function pickFilter(name: string, ...values: string[]) {
+  const trigger = '.aw-filter-choice[aria-label="' + name + '"]'
+  await dom.click(trigger)
+  const choice = (value: string) => document.querySelector<HTMLButtonElement>('.aw-filter-options [data-value="' + value + '"]')!
+  await act(async () => choice('').click())
+  for (const value of values.filter(Boolean)) {
+    await act(async () => choice(value).click())
+    expect(choice(value).getAttribute('aria-selected')).toBe('true')
+  }
+  await dom.click(trigger)
 }
 
 it('honors an explicit heartbeat query without overwriting the original calendar layers', async () => {
@@ -263,13 +266,19 @@ it('honors an explicit heartbeat query without overwriting the original calendar
   const pulse = schedule('care', 'Care', at, 'mote')
   pulse.origin = 'heartbeat'
   pulse.occurrences!.push({ scheduleId: 'care', at: at + hour, kind: 'projected', repeat: { everyMs: hour, count: 17 } })
-  const read = await open(() => page([pulse, schedule('normal', 'Other', at)]))
+  const read = await open(() => page([pulse, schedule('normal', 'Other', at + 20 * hour),
+    schedule('hidden', 'Hidden', at + hour, 'mote')]))
   await dom.click('.team-calendar__legend [data-kind=mote] input')
   await dom.click('.aw-filter-button')
   await pickFilter('Type', 'heartbeat')
   expect(text('.team-calendar__legend')).toMatch(/1 rule.*18 planned/)
   expect(text('.team-calendar__canvas')).toContain('Care')
   expect(text()).not.toContain('No schedules')
+  await pickFilter('Type', 'schedule', 'heartbeat')
+  expect(text('.team-calendar__legend')).toContain('19 planned')
+  expect(text('.team-calendar__canvas')).toContain('Care')
+  expect(text('.team-calendar__canvas')).toContain('Other')
+  expect(text('.team-calendar__canvas')).not.toContain('Hidden')
   await pickFilter('Type', '')
   expect(text('.team-calendar__canvas')).not.toContain('Care')
   expect(dom.container.querySelector<HTMLInputElement>('[data-kind=mote] input')!.checked).toBe(false)
@@ -312,6 +321,12 @@ it('puts the selected occurrence before the rule deadline and distinguishes send
   await dom.click(`[data-calendar-hour="${fixtureDay(20817)}:4"]`)
   expect(text('.aw-detail')).toMatch(new RegExp(`Selected occurrence.*Dec 30.*Assigned by.*Direct.*Rule details.*Next due${fixtureClock(4, 0)}`))
   await dom.click('.aw-detail-back button')
+  await pickFilter('Target role', 'receiver', 'assigned')
+  expect(text('.team-calendar__legend')).toContain('3 planned')
+  await dom.click(`[data-calendar-hour="${fixtureDay(20815)}:4"]`)
+  expect(text('.team-calendar__agenda')).toContain('Review')
+  expect(text('.team-calendar__agenda')).toContain('Receive')
+  await dom.click('.team-calendar__back')
   await pickFilter('Target role', 'receiver')
   expect(text('.team-calendar__canvas')).toContain('Receive')
   expect(text('.team-calendar__canvas')).not.toContain('Review')
@@ -349,6 +364,8 @@ it('leaves the role unknown on a rules-only Mote response and never infers a rec
     await pickFilter('Target role', role)
     expect(text('.aw-results')).not.toContain('Unclassified')
   }
+  await pickFilter('Target role', 'receiver', 'assigned')
+  expect(text('.aw-results')).not.toContain('Unclassified')
   await pickFilter('Target role', '')
   expect(text('.aw-rule')).toContain('Unclassified')
   expect(read).toHaveBeenCalledTimes(2)

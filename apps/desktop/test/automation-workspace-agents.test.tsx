@@ -16,7 +16,7 @@ import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
-const dom = composerDOM()
+const dom = composerDOM({ agentInformation: true })
 const original = composerSession('view')
 const agent = { ...original, control: { ...original.control, agentSessionId: 'session' } }
 const retained = { hostId: 'local', agentSessionId: 'session', state: 'retired' as const, providerId: agent.providerId,
@@ -26,10 +26,10 @@ function rule(id: string, agentSessionId: string): Row {
     ref: { kind: 'schedule', hostId: 'local', scheduleId: id }, agentSessionId,
     ruleLabel: 'Daily', origin: 'manual', state: 'active', basis: 'basis', actions: ['inspect'] }
 }
-async function show(rows: Row[]) {
+async function show(rows: Row[], onClose = vi.fn()) {
   vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
   const list = vi.spyOn(api.automation, 'workspace').mockResolvedValue({ rows, asOf: 1, coverage: [] })
-  await dom.render(<AutomationOverview onBack={undefined} onClose={vi.fn()} onOpenHooks={vi.fn()} />)
+  await dom.render(<AutomationOverview onBack={undefined} onClose={onClose} onOpenHooks={vi.fn()} />)
   await dom.click('.aw-tabs [data-view=all]')
   await vi.waitFor(() => expect(dom.container.querySelector('.aw-rule')).toBeTruthy())
   return list
@@ -50,11 +50,11 @@ it('recognizes an archived subject and keeps the selected receiver when its live
   await act(async () => useAppStore.setState({ sessions: [agent], agentNames: { view: '发布审查', session: 'Wrong projection' } }))
   expect(button.getAttribute('aria-pressed')).toBe('true')
   expect(button.textContent).toContain('发布审查')
-  for (const selector of ['.aw-detail', '.aw-rule']) {
+  for (const selector of ['.aw-detail .automation-agent', '.aw-rule-pair .automation-agent']) {
     expect(dom.container.querySelector(selector)?.textContent, selector).toContain('发布审查')
   }
   expect(dom.container.querySelectorAll('.aw-rule')).toHaveLength(1)
-  expect(dom.container.querySelector<HTMLSelectElement>('.aw-target-menu')?.selectedOptions[0]?.textContent).toContain('发布审查')
+  expect(dom.container.querySelector('.aw-target-menu')?.textContent).toContain('发布审查')
   expect(list).toHaveBeenCalledOnce()
 })
 
@@ -64,8 +64,10 @@ it('keeps same-name destinations distinct in both layouts and still searches the
   const buttons = Array.from(dom.container.querySelectorAll('.aw-directory [data-level="item"]'))
   expect(buttons).toHaveLength(2)
   expect(buttons[0]!.textContent).not.toBe(buttons[1]!.textContent)
-  expect(dom.container.querySelector('.aw-target-menu')?.textContent).toContain('Reviewer · able-2')
-  const names = Array.from(dom.container.querySelectorAll('.aw-rule'), item => item.textContent)
+  await dom.click('.aw-target-menu')
+  expect(dom.container.querySelector('.aw-targets[data-expanded=true]')?.textContent).toContain('able-2')
+  await dom.click('.aw-target-menu')
+  const names = Array.from(dom.container.querySelectorAll('.aw-rule-pair .automation-agent'), item => item.textContent)
   expect(names.some(label => label?.includes('Reviewer · able-1'))).toBe(true)
   expect(names.some(label => label?.includes('Reviewer · able-2'))).toBe(true)
   await dom.click('.aw-filter-button')
@@ -197,4 +199,58 @@ it('reads only a matching original timeline and does not invalidate names for un
   }
   expect(agentReference({ ...rule('original', 'session'), ref: { kind: 'schedule', scheduleId: '1', hostId: 'peer' }, targetHostId: 'third' })).toBeUndefined()
   expect([...select({ ...state, sessions: [agent, { ...agent, id: 'duplicate' }], agentNames: { view: 'Wrong' } })]).toEqual([])
+})
+
+it('follows the current original Session independently of the filter, and keeps the calendar if navigation fails', async () => {
+  const selectSession = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+  const close = vi.fn()
+  useAppStore.setState({ sessions: [agent, composerSession('previous')], selectSession, agentNames: { view: 'Receiver' } })
+  const list = await show([{ ...rule('durable', 'previous'), currentAgentSessionId: 'session' }], close)
+  const filter = dom.container.querySelector<HTMLButtonElement>('.aw-target-entry [data-level=item]')!
+  const avatar = '.aw-target-action .automation-agent'
+  const face = dom.container.querySelector<HTMLButtonElement>(avatar)!
+  expect(face.tabIndex).toBe(-1)
+  await dom.press('ArrowLeft', {}, filter)
+  expect(document.activeElement).toBe(face)
+  await dom.press('ArrowRight', {}, face)
+  expect(document.activeElement).toBe(filter)
+  expect(filter.getAttribute('aria-pressed')).toBe('false')
+  await dom.click(avatar)
+  expect(selectSession).toHaveBeenCalledWith('view')
+  expect(close).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.automation-location-issue[role=status]')?.textContent).toContain('unconfirmed')
+  expect(filter.getAttribute('aria-pressed')).toBe('false')
+  await dom.click('.aw-target-entry [data-level=item]')
+  await dom.click('.aw-rule')
+  expect(selectSession).toHaveBeenCalledTimes(1)
+  expect(dom.container.querySelector('button button')).toBeNull()
+  await dom.click('.aw-detail .automation-agent')
+  expect(selectSession).toHaveBeenCalledTimes(2)
+  expect(close).toHaveBeenCalledOnce()
+  expect(list).toHaveBeenCalledOnce()
+})
+
+it('keeps both the Reader and the Agent menu on the original projection and never uses a same-name replacement', async () => {
+  const selectSession = vi.fn()
+  useAppStore.setState({ sessions: [agent], selectSession, agentNames: { view: 'Calendar reviewer' } })
+  const list = await show([rule('durable', 'session')])
+  const link = dom.container.querySelector<HTMLButtonElement>('.aw-rule-pair .automation-agent')!
+  await dom.press('ArrowRight', {}, link)
+  await vi.waitFor(() => expect(document.querySelector('.agent-information-reader')?.textContent).toContain('Calendar reviewer'))
+  await dom.press('F10', { shiftKey: true }, link)
+  const menu = () => document.querySelector('.focus-context-menu')
+  await vi.waitFor(() => expect(menu()?.getAttribute('data-agent-session-id')).toBe('view'))
+  expect(menu()?.textContent).toContain('Rename Agent')
+  expect(menu()?.textContent).toContain('Conversation history')
+  expect(selectSession).not.toHaveBeenCalled()
+  await dom.press('Escape', {}, menu() as HTMLElement)
+  await vi.waitFor(() => expect(menu()).toBeNull())
+  await act(async () => {
+    useAppStore.setState({ sessions: [agent, composerSession('view')] })
+    link.click()
+  })
+  expect(selectSession).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.aw-rule-pair .automation-agent')).toBeNull()
+  expect(dom.container.querySelector('.aw-rule')?.textContent).toContain('Check session')
+  expect(list).toHaveBeenCalledOnce()
 })

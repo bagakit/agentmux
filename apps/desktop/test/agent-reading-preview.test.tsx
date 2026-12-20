@@ -75,5 +75,6 @@ it('enters the original reader from ArrowDown without navigating or replacing th
 
 it('keeps the original main action usable while its presentation is inactive', async () => {
   await mount(false); await act(async () => card().click())
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith(agent.id); expect(panel()).toBeNull(); expect(api.sessions.historyPage).not.toHaveBeenCalled()
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(agent.id, { start: expect.any(Number), eventTimestamp: null })
+  expect(panel()).toBeNull(); expect(api.sessions.historyPage).not.toHaveBeenCalled()
 })

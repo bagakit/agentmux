@@ -266,11 +266,8 @@ it('filters by name and host, preserving the query on Escape from an open detail
   key(find('.aw-detail button'), 'Escape')
   expect(input.value).toBe('beta')
   await click(action('Clear'))
-  const select = find('select[aria-label="Host"]') as HTMLSelectElement
-  act(() => {
-    select.value = 'host-a'
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+  await click(action('Host'))
+  await click(find('.aw-filter-options [data-value="host-a"]'))
   expect(all('.aw-rule')).toHaveLength(1)
   expect(find('.aw-rule').textContent).toContain('Alpha')
 })
@@ -448,7 +445,7 @@ it('filters actual recipients without confusing Mote ownership, labels, or repla
 })
 
 it.each(['online', 'disconnected', 'replaced', 'removed'])(
-  'clears a concrete recipient on explicit switch to a different host when the original is %s',
+  'keeps the recipient on another host excluded when the original is %s',
   async (mode) => {
     const peer = { ...host('peer', [rule('Peer task', 'peer')]), connectionKey: 'first' }
     const local = host('local', [rule('Local task', 'local')])
@@ -463,16 +460,19 @@ it.each(['online', 'disconnected', 'replaced', 'removed'])(
     draw()
     if (mode !== 'online') expect(all('.aw-rule')).toHaveLength(0)
     await click(action('Search and filter'))
-    const select = find('select[aria-label="Host"]') as HTMLSelectElement
-    const chooseHost = (id: string) => act(() => {
-      select.value = id
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    await click(action('Host'))
+    const chooseHost = (id: string) => click(find('.aw-filter-options [data-value="' + id + '"]'))
     if (mode === 'replaced') {
-      chooseHost('peer')
+      await chooseHost('peer')
       expect(all('.aw-rule')).toHaveLength(0)
+      await chooseHost('peer')
     }
-    chooseHost('local')
+    await chooseHost('local')
+    expect(all('.aw-rule')).toHaveLength(0)
+    expect(find('.aw-excluded').textContent).toContain('outside these hosts')
+    await click(action('Schedule message'))
+    expect(props.onCreate).toHaveBeenCalledExactlyOnceWith(undefined)
+    await click(find('.aw-directory [data-level=all]'))
     expect(all('.aw-rule')).toHaveLength(1)
     expect(find('.aw-rule').textContent).toContain('Local task')
     expect(props.onRefresh).not.toHaveBeenCalled()
@@ -628,4 +628,72 @@ it('keeps day headings and the date picker in the selected display zone across m
   filterRules(find('input[type=date]') as HTMLInputElement, fixtureDay(20817))
   expect(all('.aw-rule')).toHaveLength(1)
   expect(find('.aw-rule').textContent).toContain('After')
+})
+
+it('toggles individual same-name recipients without choosing a default action target or widening batches', async () => {
+  const rows = ['One', 'Two', 'Three'].map(title => rule(title))
+  props.hosts = [host('host-a', rows)]
+  props.batch = batch(rows.slice(0, 2))
+  draw()
+  const recipients = all('.aw-directory [data-level=item]')
+  await click(find('.aw-target-menu'))
+  await click(find('.aw-multi-toggle'))
+  await click(recipients[0]!)
+  key(recipients[0]!, 'ArrowDown')
+  expect(document.activeElement).toBe(recipients[1])
+  await click(recipients[1]!)
+  expect(all('.aw-directory [aria-pressed=true]')).toEqual(recipients.slice(0, 2))
+  expect(all('.aw-rule').map(el => el.querySelector('strong')?.textContent)).toEqual(['One', 'Two'])
+  expect(find('.aw-target-menu').textContent).toContain('+1')
+  key(recipients[1]!, 'Escape')
+  expect(document.activeElement).toBe(find('.aw-target-menu'))
+  expect(find('.aw-target-menu').getAttribute('aria-expanded')).toBe('false')
+  await click(action('Schedule message'))
+  expect(props.onCreate).toHaveBeenCalledExactlyOnceWith(undefined)
+  await click(action('Batch actions'))
+  expect(find('.aw-sheet').textContent).toContain('One')
+  expect(find('.aw-sheet').textContent).toContain('Two')
+  expect(find('.aw-sheet').textContent).not.toContain('Three')
+  await click(action('Close'))
+  await click(recipients[0]!)
+  expect(find('.aw-rule').textContent).toContain('Two')
+  expect(all('.aw-rule')).toHaveLength(1)
+  await click(action('Search and filter'))
+  await click(action('Clear all'))
+  expect(all('.aw-rule')).toHaveLength(3)
+})
+
+it('combines hosts and types by union within a group, intersection across groups, with nested Escape', async () => {
+  const rules = (id: string) => [
+    rule(id + ' schedule', id), rule(id + ' care', id, { origin: 'heartbeat' }),
+    rule(id + ' check', id, { origin: 'goal', goalId: 'original' }),
+  ]
+  props.hosts = ['local', 'studio', 'lab'].map(id => host(id, rules(id)))
+  props.renderCalendar = ({ rows, typeFilters }) => <output data-types={typeFilters?.join('/')}>{rows.map(row => row.title).join(', ')}</output>
+  draw()
+  await click(action('Search and filter'))
+  const select = async (label: string, ...values: string[]) => {
+    await click(action(label))
+    const option = (id: string) => find('.aw-filter-options [role=option][data-value="' + id + '"]')
+    for (const id of values) {
+      key(option(id), 'Enter')
+      expect(option(id).getAttribute('aria-selected')).toBe('true')
+    }
+    key(option(values[0]!), 'Escape')
+    expect(find('.aw-filter-options')).toBeNull()
+    expect(find('.aw-filters')).not.toBeNull()
+  }
+  await select('Host', 'studio', 'local')
+  await select('Type', 'heartbeat', 'schedule')
+  expect(find('output').textContent).toBe('local schedule, local care, studio schedule, studio care')
+  expect(find('output').getAttribute('data-types')).toBe('heartbeat/schedule')
+  await click(action('Clear'))
+  expect(find('output').textContent).toContain('lab check')
+  await select('Type', 'goal', 'progress')
+  expect(find('.aw-tabs [data-view=checks]').getAttribute('aria-pressed')).toBe('true')
+  expect(all('.aw-rule')).toHaveLength(3)
+  await select('Type', 'schedule')
+  expect(find('output').textContent).toContain('studio schedule')
+  expect(find('output').textContent).not.toContain('care')
+  expect(props.onRefresh).not.toHaveBeenCalled()
 })

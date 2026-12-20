@@ -11,7 +11,9 @@ import { api } from '../src/renderer/src/lib/api'
 import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 
-vi.mock('../src/renderer/src/components/AgentAvatar', () => ({ AgentAvatar: () => <span /> }))
+vi.mock(import('../src/renderer/src/components/AgentAvatar'), async importOriginal => ({
+  ...await importOriginal(), AgentAvatar: () => <span />,
+}))
 declare global {
   var __focusMenuPortalCalls: unknown[]
   var __focusMenuPortalProbeLoaded: boolean

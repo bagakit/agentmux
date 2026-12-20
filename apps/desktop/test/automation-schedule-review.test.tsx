@@ -509,7 +509,7 @@ it.each(['before back', 'after back', 'lost reply', 'manual check', 'conflict', 
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
   await click('.aw-tabs [data-view=all]')
   await click('.aw-rule')
-  await click('.aw-detail section button')
+  await click('.aw-detail section button.small-button')
   if (order === 'manual check' || order === 'conflict') {
     current = { ...schedule, revision: 2, status: 'paused' }
     vi.mocked(api.schedule.inspect).mockResolvedValue(inspectResult(current))

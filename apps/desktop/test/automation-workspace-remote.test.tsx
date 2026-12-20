@@ -58,7 +58,7 @@ it.each(['replacement', 'unavailable', 'reconfigured'])('checks the original sch
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
   await dom.click('.aw-tabs [data-view=all]')
   await dom.click('.aw-rule')
-  const manage = () => dom.click('.aw-detail section button')
+  const manage = () => dom.click('.aw-detail section button.small-button')
   const panel = () => document.querySelector<HTMLElement>('.automation-window__body')!
   const configure = (hostname: string) => runtime.commit({ hosts: [], configs: [{ ...host, hostname }],
     removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })

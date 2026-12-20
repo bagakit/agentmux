@@ -42,7 +42,7 @@ it.each(['check', 'revision conflict'])('keeps a transferred schedule out of the
   const toggle = () => document.querySelector<HTMLButtonElement>('.schedule-arrangement__toggle')
   async function manage() {
     await dom.click('.aw-rule')
-    await dom.click('.aw-detail section button')
+    await dom.click('.aw-detail section button.small-button')
     await act(async () => { await inspect.mock.results.at(-1)!.value })
     expect(toggle()?.disabled).toBe(false)
   }
@@ -122,7 +122,7 @@ it.each(['healthy', 'nextCheckAt', 'lastTickAt'])('manages the same Agent throug
   await dom.click('.aw-tabs [data-view=all]')
   await act(async () => { await inventory.mock.results[0]?.value })
   await dom.click('.aw-rule')
-  await dom.click('.aw-detail section button')
+  await dom.click('.aw-detail section button.small-button')
   const pause = () => document.querySelector<HTMLButtonElement>('[aria-label="Pause continuous progress"]')
   await act(async () => { await progress.mock.results[0]?.value })
   expect(pause()).toBeTruthy()

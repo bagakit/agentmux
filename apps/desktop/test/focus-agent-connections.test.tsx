@@ -119,6 +119,8 @@ it('Focus rejects only the changed original subject instead of borrowing a same-
 })
 
 it('closed Focus cards add no global subscribers, service reads or unrelated-update fan-out', async () => {
+  // Measure only the card. Its surrounding Desktop provider observes configuration even without a menu.
+  await f.dom.render(<></>)
   const source = context(), subscribe = useAppStore.subscribe
   let listeners = 0, notifications = 0
   vi.spyOn(useAppStore, 'subscribe').mockImplementation(listener => { listeners++; const release = subscribe((...args) => { notifications++; listener(...args) }); return () => { listeners--; release() } })

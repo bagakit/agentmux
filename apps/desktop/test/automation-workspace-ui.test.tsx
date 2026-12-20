@@ -133,7 +133,7 @@ async function openRule(kind: 'progress' | 'schedule', peers: number) {
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
   await dom.click('.aw-tabs [data-view=all]')
   await dom.click('.aw-rule')
-  await dom.click('.aw-detail section button')
+  await dom.click('.aw-detail section button.small-button')
   expect(inventory).toHaveBeenCalledTimes(1 + peers)
   inventory.mockClear()
   return { owner, agentScope, inspect, reads: () => inventory.mock.calls.map(([host]) => host) }

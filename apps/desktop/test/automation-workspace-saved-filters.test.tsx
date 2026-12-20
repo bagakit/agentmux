@@ -324,3 +324,78 @@ it('bounds the encoded fragment on the Desktop checkpoint path without trimming 
   const unrelated = JSON.parse(write.mock.calls.at(-1)![0]).desktopFragments[member]
   expect(Buffer.byteLength(JSON.stringify(unrelated))).toBeLessThanOrEqual(64 * 1024)
 })
+
+it('reopens a multi-selection only after every original host and target returns, alongside old single filters', async () => {
+  await setup(payload([{ name: 'First', filters: generic }]))
+  const operation = vi.fn()
+  async function workbench(generation: string, runtime: string, available = true) {
+    const hosts: AutomationHostView[] = ['local', 'studio', 'lab'].map(hostId => ({
+      hostId, label: hostId, connectionKey: generation + hostId, ownerRuntimeId: hostId === 'studio' ? runtime : hostId,
+      page: { asOf: 1, coverage: [{ source: 'timing', state: 'complete' }],
+        rows: ['review', 'digest'].filter(id => available || hostId !== 'studio' || id !== 'review').map(id => ({
+          ref: { hostId, kind: 'schedule', scheduleId: id },
+          target: { kind: 'mote', label: id, id }, title: hostId + '-' + id, forecastBlocked: false,
+          ...(hostId === 'studio' && { assignment: { kind: 'direct' as const } }),
+          origin: hostId === 'local' ? 'manual' : 'heartbeat', state: 'active', ruleLabel: 'Daily', basis: '1', actions: ['inspect']
+        })) }
+    }))
+    await act(async () => root.render(<AutomationWorkbench hosts={hosts} onManage={operation} onRefresh={operation}
+      onCreate={operation} renderSavedFilters={props => <SavedFilters {...props} />}
+      renderCalendar={({ rows }) => <output>{rows.map(row => row.title).join(', ')}</output>} />))
+  }
+  const shown = () => container.querySelector('output')!.textContent
+  await workbench('window-one', 'original')
+  await click('.aw-filter-button')
+  async function choose(group: string, ...ids: string[]) {
+    const picker = '.aw-filter-choice[aria-label="' + group + '"]'
+    await click(picker)
+    for (const id of ids) await act(async () => {
+      document.querySelector<HTMLButtonElement>('.aw-filter-options [data-value="' + id + '"]')!.click()
+    })
+    await click(picker)
+  }
+  await choose('Host', 'local', 'studio')
+  await choose('Type', 'schedule', 'heartbeat')
+  await choose('Target role', 'receiver', 'assigned')
+  await click('.aw-multi-toggle')
+  await click('.aw-directory button[title="review · local"]')
+  await click('.aw-directory button[title="review · studio"]')
+  expect(shown()).toBe('local-review, studio-review')
+  await click(toggle)
+  await name('Team')
+  await click(submit)
+  await settle()
+  const raw = (await saved()).desktopFragments[member]
+  expect(raw).not.toContain('window-one')
+  expect(JSON.parse(raw).items).toEqual([
+    { name: 'Team', filters: {
+      query: '', hostId: 'local', owner: 'local', target: JSON.stringify(['local', 'local', 'local', 'mote', 'review']),
+      kind: 'schedule', role: 'receiver', more: {
+        hosts: [{ hostId: 'studio', owner: 'original' }], kinds: ['heartbeat'], roles: ['assigned'],
+        targets: [JSON.stringify(['studio', 'original', 'studio', 'mote', 'review'])]
+      }
+    } },
+    { name: 'First', filters: generic }
+  ])
+  await act(async () => root.render(null))
+  await connect().hydrate()
+  await workbench('window-two', 'replacement')
+  await click('.aw-filter-button')
+  await click(toggle)
+  expect(button(apply).disabled).toBe(true)
+  expect(shown()).toContain('lab-review')
+  await workbench('window-three', 'original', false)
+  expect(button(apply).disabled).toBe(true)
+  await workbench('window-four', 'original')
+  await click(apply)
+  expect(shown()).toBe('local-review, studio-review')
+  await workbench('window-four', 'replacement')
+  expect(shown()).toBe('local-review')
+  expect(container.textContent).toContain('Original host unavailable')
+  expect(container.textContent).toContain('Loaded range only')
+  await click('.aw-active-filter')
+  expect(shown()).toBe('local-review')
+  expect(container.textContent).toContain('Target unavailable')
+  expect(operation).not.toHaveBeenCalled()
+  expect(write).toHaveBeenCalledTimes(1)
+})
