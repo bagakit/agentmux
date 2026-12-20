@@ -96,7 +96,8 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   const directoryEntries = useAppStoreWhen(referenceOpen, state => readAgents?.(state) ?? EMPTY)
   const agents = useMemo<ComposerSuggestion[]>(() => {
     const now = Date.now()
-    const matches = filterAgentDirectory(directoryEntries, query?.query ?? '')
+    // A Mote's executors belong to its history. Only the Mote directory owns mention targets.
+    const matches = filterAgentDirectory(directoryEntries, query?.query ?? '').filter(entry => !entry.mote)
     const names = new Set<string>(), repeatedNames = new Set<string>()
     const ids = new Set<string>(), repeatedIds = new Set<string>()
     for (const { name, agentSessionId } of matches) {
@@ -118,7 +119,7 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
         ...(!entry.reference ? { unavailableReason: 'An exact link to this Agent is unavailable.' }
           : { insertText: encodeSemanticReference({ kind: 'agent', token: `@${name}`, label: name, reference: entry.reference }) }),
         icon: <span title={`${location} · ${agentSessionId}`}><ConversationMessageAvatar speaker={{ role: 'agent', id: agentSessionId }} name={name} providerId={entry.providerId}
-          project={entry.project} mote={entry.mote} size={18} /></span>,
+          project={entry.project} size={18} /></span>,
         accessory: pinned || at ? <>
           {pinned ? <span role="img" aria-label="Pinned" title="Pinned"><SemanticIcon name="action.pin" size={12} /></span> : null}
           {at ? <time dateTime={at.toISOString()} title={at.toLocaleString()} aria-label={`Last activity · ${at.toLocaleString()}`}>{formatRelativeAge(now - at.getTime())}</time> : null}
@@ -126,8 +127,8 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
       }
     })
   }, [directoryEntries, query?.query])
-  const motes = useComposerMoteMentions(referenceOpen, referenceOpen ? query?.query ?? '' : '')
-  const references = useMemo(() => motes.length ? [...agents, ...motes] : agents, [agents, motes])
+  const { items: motes, browsing } = useComposerMoteMentions(referenceOpen, referenceOpen ? query?.query ?? '' : '', scope)
+  const references = useMemo(() => browsing ? motes : motes.length ? [...agents, ...motes] : agents, [agents, motes, browsing])
   const materialContext: ComposerMaterialContext = {
     scope, workspace, resourceDirectory, projectMount, resourceIssue, prefix: inputConfig.material,
     recipientHostId: runtimeWorkspace?.hostId ?? sessionHostId ?? workspace?.hostId
