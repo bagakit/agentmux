@@ -8,6 +8,7 @@ import { FocusRelations, FocusRelationScope, FocusTrackDemand } from '../src/ren
 import { focusAgentCreations, focusCreationDirectory } from '../src/renderer/src/lib/focus-agent-creations'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import { FocusTimelineConnections } from '../src/renderer/src/components/FocusTimelineConnections'
+import { CollaborationBoundsIndex } from '../src/renderer/src/lib/collaboration-spatial-index'
 import { timePosition } from '../src/renderer/src/lib/timeline-scale'
 import { api } from '../src/renderer/src/lib/api'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
@@ -532,6 +533,7 @@ it.each([false, true])('routes across a third lane without reading its clips or 
     </FocusRelations.Provider>)
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
   }
+  const indexed = vi.spyOn(CollaborationBoundsIndex.prototype, 'add')
   const points = () => routePoints(relationLine('communication')!)
   const clock = 148 + 500 / 2
   await render(37, 83)
@@ -555,6 +557,7 @@ it.each([false, true])('routes across a third lane without reading its clips or 
   const hit = svg.querySelector<SVGPathElement>('.focus-creation-hit')!
   Object.defineProperty(svg, 'createSVGPoint', { value: () => new DOMPoint() })
   Object.defineProperty(hit, 'isPointInStroke', { value: (point: DOMPoint) => point.x === seam })
+  expect(indexed).not.toHaveBeenCalled()
   const geometry = vi.spyOn(svg, 'getBoundingClientRect')
   await act(async () => {
     content.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
@@ -567,6 +570,8 @@ it.each([false, true])('routes across a third lane without reading its clips or 
   await moveTo(84)
   expect(svg.hasAttribute('data-preview')).toBe(false)
   await moveTo(65)
+  expect(indexed).toHaveBeenCalledTimes(1)
+  indexed.mockRestore()
   expect(svg.hasAttribute('data-preview')).toBe(true)
   expect([...dom.container.querySelectorAll<HTMLElement>('[data-link-preview]')].map(c => c.dataset.runId)).toEqual(['a', 'b'])
   expect(geometry).not.toHaveBeenCalled()

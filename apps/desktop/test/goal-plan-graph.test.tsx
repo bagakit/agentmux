@@ -357,10 +357,68 @@ describe('Goal plan graph', () => {
     expect(document.activeElement).toBe(row.querySelector('[data-goal-time-open]'))
   })
 
+  it('keeps a single dispatch on a zoomable axis when the input arrived minutes later', async () => {
+    seed(goal({ alignment: { ...alignment, confirmedAt: null }, dispatches: [{ operationId: 'late-start', stage: 'confirmed', execution: 'finite', prompt: 'Wait for the input',
+      agentSessionId: 'worker-api', hostId: 'local', runId: 'old-run', preparedAt: 15,
+      receipt: { kind: 'core-prompt', itemId: 'late-input', createdAt: 180_015 } }] }))
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    const zoom = timeline.querySelector<HTMLButtonElement>('[aria-label="Zoom in timeline"]')
+    expect(zoom).toBeTruthy()
+    await act(async () => zoom!.click())
+    const rows = timeline.querySelector<HTMLElement>('.goal-execution-time__rows')!
+    expect(Number(rows.style.getPropertyValue('--goal-time-zoom'))).toBeGreaterThan(1)
+    const point = timeline.querySelector<HTMLButtonElement>('[data-goal-time-event="Original input recorded"]')!
+    await act(async () => point.click())
+    expect(timeline.querySelector('.goal-execution-time__detail')?.textContent).toContain('late-input')
+  })
+
+  it('keeps planned dates out of the receipt count and overview as the schedule changes', async () => {
+    const record = goal({ plan: plan(nodes), delegations: [attempt('api', { preparedAt: 10, linkedAt: 45_000 })] })
+    seed(record)
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    const count = () => timeline.querySelector('.goal-execution-time__axis-label small')!.textContent
+    const receipts = count()
+    expect(receipts).toContain('events')
+    for (const dates of [{ targetAt: 300_000 }, { plannedStartAt: 200_000 }, { plannedStartAt: 300_000, targetAt: 200_000 }]) {
+      await act(async () => seed({ ...record, ...dates }))
+      expect(count()).toBe(receipts)
+      const schedule = timeline.querySelector<HTMLElement>('[data-goal-time-row="goal-schedule"]')!
+      expect(schedule.querySelectorAll('[data-goal-time-kind="planned"][data-goal-time-event]')).toHaveLength(Object.keys(dates).length)
+      expect(timeline.querySelector('[data-band="planned"]')).toBeTruthy()
+      expect(schedule.querySelector('[data-goal-observed-activity], [data-goal-time-outcome]')).toBeNull()
+    }
+    await act(async () => seed({ ...record, plannedStartAt: 200_001, targetAt: 200_000 }))
+    const group = timeline.querySelector<HTMLElement>('[data-goal-time-row="goal-schedule"] [data-goal-time-group]')!
+    expect(group.dataset.goalTimeKind).toBe('planned')
+    expect(group.getAttribute('aria-label')).toContain('2 planned dates')
+    await act(async () => seed({ ...record, plannedStartAt: 200_000, targetAt: 300_000 }))
+    expect(count()).toBe(receipts)
+    expect(timeline.querySelector('[data-goal-planned-period]')).toBeTruthy()
+  })
+
+  it('fits subsecond receipts when removing the date that made the window zoomable', async () => {
+    const record = goal({ alignment: { ...alignment, confirmedAt: null }, dispatches: [{ operationId: 'short-start', stage: 'confirmed', execution: 'finite', prompt: 'Send once',
+      agentSessionId: 'worker-api', hostId: 'local', runId: 'old-run', preparedAt: 15,
+      receipt: { kind: 'core-prompt', itemId: 'quick-input', createdAt: 25 } }] })
+    seed({ ...record, targetAt: 300_000 })
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    const zoom = () => timeline.querySelector<HTMLButtonElement>('[aria-label="Zoom in timeline"]')
+    const scale = () => Number(timeline.querySelector<HTMLElement>('.goal-execution-time__rows')!.style.getPropertyValue('--goal-time-zoom'))
+    await act(async () => zoom()!.click())
+    expect(scale()).toBeGreaterThan(1)
+    await act(async () => seed(record))
+    expect(zoom()).toBeNull()
+    expect(scale()).toBe(1)
+    expect(timeline.querySelector('[data-goal-time-event="Original input recorded"]')).toBeTruthy()
+  })
+
   it('opens the precise one-time task from a compact event', async () => {
     seed(goal({ alignment: { ...alignment, confirmedAt: null }, dispatches: [{ operationId: 'original-start', stage: 'confirmed', execution: 'finite', prompt: 'The original task',
       agentSessionId: 'worker-api', hostId: 'local', runId: 'old-run', preparedAt: 15,
-      receipt: { kind: 'core-prompt', itemId: 'original-input', createdAt: 25 } }] }))
+      receipt: { kind: 'core-prompt', itemId: 'original-input', createdAt: 15 } }] }))
     await dom.render(<GlobalBoardSurface />)
     const point = graph()!.querySelector<HTMLButtonElement>('.goal-execution-time__receipts [data-goal-time-event="Original input recorded"]')!
     await act(async () => point.click())
