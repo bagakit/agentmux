@@ -16,6 +16,26 @@ python3 -BEsS "$REGISTER_SCRIPT" "$DISCOVERY_FILE" "$CATALOG_FILE" "$SERVER_PATH
 python3 -ISB "$DEFER_SCRIPT" "$CATALOG_FILE" DIGEST "$SERVER_PATH" arg
 ```
 
+### 可选优化　预热 Python 标准库
+
+解释器缺少标准库字节码时，预热一次能减少多条新连接重复编译的开销。macOS Command Line Tools 的 Python 3.9.6 在隔离测试中占用下降。其他环境请对照原命令测量发现、重复列表和探活后的进程占用。此项不回收已有进程或首用后端。
+
+字节码能执行代码，`-I` 和 `-B` 不校验缓存来源。使用原解释器和当前用户独占的安装目录（权限 `0700`），确保上级路径不能被他人替换。将示例路径换成已核实的绝对路径，每次新建目录。不要指向项目、公共目录或他人提供的缓存。
+
+```sh
+(
+  umask 077
+  cache=$(mktemp -d "$INSTALL_DIR/stdlib.XXXXXXXX") || exit 1
+  /usr/bin/python3 -IS -X "pycache_prefix=$cache" -c 'import hashlib, json, os, signal, stat, sys
+if not os.path.isfile(json.__cached__): sys.exit("No JSON bytecode cache")' || exit 1
+  printf '%s\n' "$cache"
+)
+```
+
+预热只导入标准库。成功后，在原启动参数的 `-ISB` 后插入 `-X` 和 `pycache_prefix=输出的绝对路径` 两个参数。保留原脚本、目录文件、摘要和后端命令。
+
+运行时 `-B` 禁止写入字节码。缓存缺失或由解释器判为过期时，Python 从标准库源码加载。解释器或标准库更新后重新预热并核对。若缓存可疑、损坏或需撤回，移除这两个参数，后续连接恢复原启动方式。保留在用目录，等使用它的连接自然退出后再清理。
+
 ## 可选条件
 
 | 登记字段 | 适用前提 |
