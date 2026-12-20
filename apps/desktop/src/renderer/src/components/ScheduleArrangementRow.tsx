@@ -67,8 +67,8 @@ function useThreadOccurrence(schedule: ContinuousProgressLoop) {
   const { loopId, hostId, nextCheckAt: at, pendingCompletion: pending } = schedule
   const [reading, setReading] = useState<ThreadReading>()
   if (!pending || schedule.moteWork?.kind !== 'internal' && !schedule.threadSpace) return
-  const { operationId } = pending
-  const key = JSON.stringify([hostId, loopId, at, operationId])
+  const { operationId, threadInput } = pending
+  const key = JSON.stringify([hostId, loopId, at, operationId, threadInput])
   const current = reading?.key === key ? reading : undefined
   async function check() {
     const prior = current?.entry
@@ -85,11 +85,19 @@ function useThreadOccurrence(schedule: ContinuousProgressLoop) {
         finish({ key, entry: prior, issue: 'The original operation and due time could not be verified. Check the original arrangement.' })
         return
       }
+      const observed = original?.pendingCompletion?.operationId === operationId ? original.pendingCompletion.threadInput : undefined
+      const frozen = threadInput ?? observed
+      const matchesInput = (item: ScheduleHistoryEntry) => !frozen || item.agentSessionId === frozen.agentSessionId &&
+        item.runId === frozen.expectedRun.runId && item.operationId === frozen.submissionId
+      if (threadInput && observed && !dequal(threadInput, observed) || prior && !matchesInput(prior)) {
+        finish({ key, issue: 'The original Thread input changed. Check the original arrangement.' })
+        return
+      }
       const query = { scheduleId: loopId, from: at, to: at + 1, limit: 1 }
       const page = validateScheduleRpcResult('schedule.history', await api.schedule.history(query), query)
       const inputId = moteScheduleInputOperationId(loopId, at)
       const entry = page.entries.find(item => item.occurrenceAt === at && item.operationId === inputId)
-      if (!entry?.threadId || !entry.agentSessionId ||
+      if (!entry?.threadId || !entry.agentSessionId || !matchesInput(entry) ||
           publication && (entry.threadId !== publication.conversationId || entry.agentSessionId !== publication.agentSessionId || entry.runId !== publication.runId) ||
           prior && (entry.threadId !== prior.threadId || entry.agentSessionId !== prior.agentSessionId || entry.runId !== prior.runId)) {
         finish({ key, entry: prior, issue: 'The original input receipt is still unconfirmed. Check this occurrence again.' })
@@ -114,12 +122,19 @@ function inputSummary(input: InputEvidence) {
   return delivery + ' · ' + (turnLabel(input.nativeResult.state) ?? 'Agent turn unconfirmed')
 }
 
-type Inspection = { key: string; busy?: boolean; input?: InputEvidence; message?: string; issue?: string }
+type Inspection = {
+  key: string; busy?: boolean; input?: InputEvidence; message?: string; issue?: string
+  checked?: { at: number; operationId: string }
+}
+
+function inspectionKey(record: ContinuousProgressLoop) {
+  return JSON.stringify([record.hostId, record.loopId, record.creationOperationId, record.revision,
+    record.nextCheckAt, record.pendingCompletion?.operationId, record.pendingCompletion?.threadInput, record.lastInputRef])
+}
 
 function useArrangementCheck(schedule: ContinuousProgressLoop, onReceipt: (record: ContinuousProgressLoop) => void) {
   const { hostId, loopId, revision, nextCheckAt, pendingCompletion, lastInputRef, moteWork } = schedule
-  const key = useMemo(() => JSON.stringify([hostId, loopId, revision, nextCheckAt, pendingCompletion?.operationId, lastInputRef]),
-    [hostId, loopId, revision, nextCheckAt, pendingCompletion?.operationId, lastInputRef])
+  const key = useMemo(() => inspectionKey(schedule), [schedule])
   const [reading, setReading] = useState<Inspection>()
   const active = useRef<Inspection | undefined>(undefined)
   useLayoutEffect(() => () => { active.current = undefined }, [key])
@@ -139,22 +154,38 @@ function useArrangementCheck(schedule: ContinuousProgressLoop, onReceipt: (recor
       }
       // The Host can return a previous input for a later check. Only the exact
       // saved reference for this due time can answer a delivery question.
-      const exact = !moteWork && lastInputRef?.futureIntent.occurrenceAt === nextCheckAt &&
+      const checkedAt = !pendingCompletion && current?.checked ? current.checked.at : nextCheckAt
+      const exact = !moteWork && lastInputRef?.futureIntent.occurrenceAt === checkedAt &&
         (!pendingCompletion || lastInputRef.inputKey.submissionId === pendingCompletion.operationId) &&
         dequal(input?.reference, lastInputRef)
       const publication = original.lastMotePublication
-      const published = publication?.occurrenceAt === nextCheckAt && publication.operationId === pendingCompletion?.operationId
-      const message = moteWork && moteWork.kind !== 'internal'
-        ? (published ? 'Assignment published. Check the conversation for member delivery.' : 'Arrangement checked. This check cannot confirm member delivery.')
+      const assignment = moteWork && moteWork.kind !== 'internal'
+      const published = assignment && publication?.occurrenceAt === checkedAt &&
+        publication.operationId === (pendingCompletion?.operationId ?? current?.checked?.operationId)
+      const message = assignment ? 'Arrangement checked. This check cannot confirm member delivery.'
         : 'Arrangement checked. This alone cannot confirm delivery or completed work.'
+      // The parent adopts the inspected record, which may now be stopped or due
+      // at a later time. Keep the original receipt separate from its current phase.
+      const updatedKey = inspectionKey(original)
       onReceipt(original)
-      const prior = current?.input
-      if (prior && (!exact || !input || input.delivery === 'unconfirmed' ||
-          prior.delivery === 'native-admitted' && input.delivery === 'terminal-confirmed' ||
-          'observedAt' in prior.nativeResult && !('observedAt' in input.nativeResult))) {
-        setReading({ key, input: prior, issue: 'Some evidence is unavailable. Showing the last confirmed receipt.' })
-      } else if (exact && input && input.delivery !== 'unconfirmed') {
-        setReading({ key, input: { delivery: input.delivery, nativeResult: input.nativeResult } })
+      if (published) {
+        setReading({ key: updatedKey, checked: { at: checkedAt, operationId: publication.operationId },
+          message: 'Assignment published. Check the conversation for member delivery.' })
+        return
+      }
+      const inputId = lastInputRef && agentPromptInputId(lastInputRef.inputKey)
+      const prior = !current?.checked || current.checked.at === checkedAt && current.checked.operationId === inputId
+        ? current?.input : undefined
+      const observed = exact && input && input.delivery !== 'unconfirmed'
+        ? { delivery: input.delivery, nativeResult: input.nativeResult } : undefined
+      const retained = prior && (!observed || prior.delivery === 'native-admitted' && observed.delivery === 'terminal-confirmed' ||
+        'observedAt' in prior.nativeResult && !('observedAt' in observed.nativeResult))
+      const evidence = retained ? prior : observed
+      const issue = retained ? 'Some evidence is unavailable. Showing the last confirmed receipt.' : undefined
+      if (evidence && inputId) {
+        const settled = updatedKey !== key || original.status === 'stopped' || current?.checked
+        setReading({ key: updatedKey, input: evidence, ...(issue && { issue }),
+          ...(settled && { checked: { at: checkedAt, operationId: inputId } }) })
       } else setReading({ key, message })
     } catch (error) {
       if (active.current === request) setReading({ ...current, key, issue: presentError(error) })
@@ -185,7 +216,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
   const date = scheduleTime(at, formats.short)
   const needsCheck = schedule.lastOutcome === 'unknown'
   const separateIssue = schedule.pause?.reason === 'preparation' || schedule.pause?.reason === 'persistence-unconfirmed'
-  const evidence = separateIssue ? undefined : entry ?? inspection.input
+  const evidence = separateIssue ? undefined : entry ?? (inspection.checked ? undefined : inspection.input)
   const phase = evidence ? deliveryLabel(evidence.delivery) : scheduleStateLabel(schedule, now)
   const unconfirmed = evidence ? evidence.delivery === 'unconfirmed' : needsCheck
   const nextLabel = phase === 'Active' ? 'Next planned' : phase === 'Due' ? 'Due since' : 'Original due'
@@ -202,7 +233,8 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
     {occurrence.busy ? 'Checking receipt…' : 'Check original occurrence'}
   </Button>
   const feedback = (inspection.message || inspection.input || inspection.issue) && <div className="calendar-schedules__notice" role="status">
-    {inspection.input ? <p>{inputSummary(inspection.input)}. Check the original work for results.</p> : inspection.message}
+    {inspection.checked && <strong>Checked occurrence · {scheduleTime(inspection.checked.at, formats.full)}</strong>}
+    {inspection.input ? <p>{inputSummary(inspection.input)}. Check the original work for results.</p> : <p>{inspection.message}</p>}
     {inspection.issue && <p>{inspection.issue}</p>}
   </div>
   const toggle = quickActions && schedule.status !== 'stopped' && <button type="button"
@@ -238,10 +270,11 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
       <p className="calendar-schedules__notice">Check without sending.{schedule.status === 'paused' &&
         ' Resume enables scheduled delivery. Due messages may be sent immediately.'}</p>
       <div className="calendar-schedules__actions">{checkOccurrence ?? checkArrangement}{toggle}</div>
-      {occurrence ? !detailsOpen && (entry || occurrence.issue) && <div className="calendar-schedules__notice" role="status">
+      {occurrence && !detailsOpen && (entry || occurrence.issue) && <div className="calendar-schedules__notice" role="status">
         {entry && <p>{inputSummary(entry)}</p>}{occurrence.issue && <p>{occurrence.issue}</p>}
-      </div> : feedback}
+      </div>}
     </>}
+    {(inspection.checked || needsCheck && !occurrence) && feedback}
     {work && work.kind !== 'internal' && schedule.lastMotePublication ? <div className="calendar-schedules__actions"><MotePublishedAssignment schedule={schedule} /></div> : null}
     {schedule.lastOutcome === 'skipped' ? <p className="schedule-arrangement__outcome">Last attempt skipped</p> : null}
     <details className="schedule-arrangement__details" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
@@ -292,9 +325,10 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
             onClick={() => mutate('cancel')}>{schedule.subscription ? 'Cancel subscription' : 'Cancel arrangement'}</Button> : null}
         </> : null}
       </div>
-      {(!needsCheck || occurrence) && feedback}
+      {!inspection.checked && (!needsCheck || occurrence) && feedback}
       <dl className="schedule-arrangement__identity">
         <dt>Arrangement</dt><dd>{schedule.loopId}</dd>
+        {inspection.checked && <><dt>Checked operation</dt><dd>{inspection.checked.operationId}</dd></>}
         {work?.kind === 'internal' && !occurrence && <><dt>Thread</dt><dd>{thread?.conversationId ?? 'Created on first run'}</dd></>}
         {work?.kind !== 'internal' && <><dt>Original Session</dt><dd>{schedule.agentSessionId}</dd>
           {schedule.targetAgentId && <><dt>Persistent Agent ID</dt><dd>{schedule.targetAgentId}</dd></>}</>}
