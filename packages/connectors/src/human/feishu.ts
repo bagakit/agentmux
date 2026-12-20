@@ -1,6 +1,7 @@
 import { feishuMessageParts, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
 import { readMessageResource } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
+import { feishuReactions } from './feishu-reactions.js'
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken, type TokenAccount } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
@@ -128,6 +129,18 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
     accounts() { return listAccounts(directory, feishuAccount) },
     async account(signal, expected?: string) {
       return (await userIdentity(directory, signal, expected)).accountId
+    },
+    async messageReactions(input, messageIds, current, signal) {
+      const source = { ...input }
+      return feishuReactions(messageIds, source.accountId, async () => {
+        const token = await authenticate(source, directory, signal)
+        return async query => {
+          await current()
+          signal.throwIfAborted()
+          return request(messages + '/reactions/batch_query?user_id_type=open_id', token, signal,
+            { kind: 'metadata', body: JSON.stringify(query) })
+        }
+      }, current, signal)
     },
     async senderProfiles(source, senderIds, current, signal) {
       return feishuProfiles(senderIds, async ids => {

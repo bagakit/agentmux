@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { AgentMuxError, CONTEXT_RESOURCE_LIMIT } from '@agentmux/core'
+import type { ReactionQuery } from './feishu-reactions.js'
 
 export const loginRequired = () => new AgentMuxError(
   'Check lark-cli auth status and sign in with the original user and required scopes on this Host.', 'FEISHU_CLI_LOGIN_REQUIRED')
@@ -35,7 +36,7 @@ export function larkCli(signal?: AbortSignal) {
     return undefined
   }
 
-  async function run(args: string[], params?: Record<string, string | string[]>, limit = 512 * 1024, timeoutMs = params ? 20_000 : 10_000, downloadDirectory?: string): Promise<unknown> {
+  async function run(args: string[], params?: Record<string, string | string[]> | ReactionQuery, limit = 512 * 1024, timeoutMs = params ? 20_000 : 10_000, downloadDirectory?: string): Promise<unknown> {
     signal?.throwIfAborted()
     if (!env.PATH) throw unconfirmed()
     const timeout = AbortSignal.timeout(timeoutMs)
