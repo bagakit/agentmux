@@ -805,7 +805,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     sources: catalogue.sources, visits: executionHistory, contextCount: filtered.length + filteredRetainedProjects.length + sortedCoordination.length,
     map: mapMode ? { choices: mapChoices, target: mapTarget, locate: locateMapChoice } : null,
     tasks: () => focusTaskSearchOptions(moteCollapsed ? [] : visibleCoordination, boardLanes, rowsByLane, compareSearchCards),
-    openContext: selectTimelineContext, openMote: openMoteContext, openLocation: selectSearchLocation,
+    openMote: openMoteContext, openLocation: selectSearchLocation,
   })
   const { showingContexts, navigation: searchNavigation } = search
   const { active: activeSearchItem, optionId: activeSearchOptionId } = searchNavigation

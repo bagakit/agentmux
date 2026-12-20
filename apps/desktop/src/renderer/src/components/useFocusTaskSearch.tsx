@@ -5,7 +5,6 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore, type AppState } from '../store'
 import type { AgentFocusHistoryEntry } from '../lib/agent-focus'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
-import type { FocusContext } from '../lib/focus-context'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import type { FocusSearchLocation } from '../lib/focus-search'
 import { focusHistorySourceNames, focusSearchLocations, type FocusSearchPlaces, type FocusSearchResult } from '../lib/focus-search-presentation'
@@ -39,7 +38,6 @@ type TaskSearch = {
   editing: boolean
   map: { choices: readonly MapSearchOption[]; target: AppState['collaborationMapTarget']; locate(id: string): void } | null
   tasks(): FocusSearchOption[]
-  openContext(context: FocusContext): void
   openMote(id: string): void
   openLocation(location: FocusSearchLocation): void
 }
@@ -47,7 +45,7 @@ type TaskSearch = {
 /** Own the active panel, its cursor and return focus. Switching panels keeps
  * the reader mounted. Only an explicit history action starts a body read. */
 export function useFocusTaskSearch({
-  input, query, onQuery, visible, workfaceScan, result, places, sources, visits, contextCount, editing, map, tasks, openContext, openMote, openLocation,
+  input, query, onQuery, visible, workfaceScan, result, places, sources, visits, contextCount, editing, map, tasks, openMote, openLocation,
 }: TaskSearch) {
   const term = query.trim(), mapMode = map !== null
   const history = useFocusHistorySearch(query, visible, sources)
@@ -102,12 +100,15 @@ export function useFocusTaskSearch({
       return result.sources.filter(source => source.state !== 'deleted')
         .map(source => ({ kind: 'source', key: focusContextIdentityKey(source.hostId, source.agentSessionId), source }))
     },
-    activate(item) {
+    activate(item, target) {
       switch (item.kind) {
         case 'location': return openLocation(item.location)
         case 'source': return startHistory(undefined, item.source)
         case 'mote': return openMote(item.id)
-        case 'execution': return openContext(item.context)
+        case 'execution':
+          // A result index can be reused. Only the highlighted occurrence owns this move and route.
+          if (target && target.closest<HTMLElement>('[data-focus-card-key]')?.dataset.focusCardKey === item.key) target.click()
+          return
       }
     },
   })

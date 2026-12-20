@@ -7,7 +7,7 @@ import type { FocusSearchLocation } from './focus-search'
 export type FocusSearchSegment = 'contexts' | 'locations' | 'history'
 export type FocusSearchOption =
   | { kind: 'mote'; key: string; id: string }
-  | { kind: 'execution'; key: string; context: FocusContext; scanId: string }
+  | { kind: 'execution'; key: string; scanId: string }
   | { kind: 'location'; key: string; location: FocusSearchLocation }
   | { kind: 'source'; key: string; source: AgentSessionHistoryDescriptor }
 
@@ -32,7 +32,7 @@ export function focusTaskSearchOptions(coordination: readonly FocusContext[], la
   }
   for (const lane of lanes) for (const context of [...focusScanContexts(lane, rows)].sort(compareCards)) {
     const key = focusTopicContextKey(context.hostId, context.id)
-    if (!options.has(key)) options.set(key, { kind: 'execution', key, context, scanId: lane.id })
+    if (!options.has(key)) options.set(key, { kind: 'execution', key, scanId: lane.id })
   }
   return [...options.values()]
 }
@@ -48,7 +48,7 @@ export function useFocusSearchNavigation({ input, query, manualSegment, mapMode,
   mapMode: boolean
   enabled: boolean
   options(): FocusSearchOption[]
-  activate(option: FocusSearchOption): void
+  activate(option: FocusSearchOption, target?: HTMLElement): void
   searchHistory(): void
 }) {
   const [cursor, setCursor] = useState<Cursor>(null)
@@ -83,7 +83,8 @@ export function useFocusSearchNavigation({ input, query, manualSegment, mapMode,
       event.preventDefault()
       if (event.metaKey || event.ctrlKey) { searchHistory(); return }
       if (cursor) {
-        if (active && visibleOption()) activate(active)
+        const target = visibleOption()
+        if (active && target) activate(active, target)
         return
       }
       const choices = enabled && mapMode ? options() : null
