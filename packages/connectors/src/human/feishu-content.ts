@@ -64,24 +64,26 @@ function postStyle(style: unknown): FeishuStyle | undefined {
   if (marks.size) return { marks: [...marks] }
 }
 
-function postContent(value: unknown) {
+function postContent(value: unknown, supplemental = false) {
   if (!Array.isArray(value) && !object(value)) return nonblank(value)
-  return hasVisibleContent(out => projectPostContent(value, out))
+  return hasVisibleContent(out => projectPostContent(value, out, supplemental))
 }
 
-function postBody(value: unknown) {
+function postBody(value: unknown, supplemental: boolean) {
   if (!object(value) || value.tag === 'table') return value
   if (postContent(value.content_v2)) return value.content_v2
-  if (!nonblank(value.text) || postContent(value.content)) return value.content
-  return value.text
+  if (!nonblank(value.text) && (!supplemental || !value.content_v2)) return value.content
+  if (postContent(value.content)) return value.content
+  if (nonblank(value.text)) return value.text
+  return postContent(value.content_v2, true) ? value.content_v2 : value.content
 }
 
 function postFiles(value: unknown) {
   return object(value) && Array.isArray(value.file_attachments) ? value.file_attachments.filter(object) : []
 }
 
-function postVariant(value: unknown): value is Node | unknown[] | string {
-  return postContent(postBody(value)) || object(value) && (nonblank(value.title) ||
+function postVariant(value: unknown, supplemental = false): value is Node | unknown[] | string {
+  return postContent(postBody(value, supplemental), supplemental) || object(value) && (nonblank(value.title) ||
     postFiles(value).some(file => resourceKey(file.file_key ?? file.key)))
 }
 
@@ -90,7 +92,7 @@ function attachment(node: Node, kind: MediaKind, out: FeishuProjection) {
   if (kind === 'image' || kind === 'video') out.media(node.image_key ?? node.img_key, 'image')
 }
 
-function projectPostContent(content: unknown, out: FeishuProjection) {
+function projectPostContent(content: unknown, out: FeishuProjection, supplemental = true) {
   function inline(value: unknown) {
     if (typeof value === 'string') { out.text(value); return }
     if (!object(value)) return
@@ -110,7 +112,12 @@ function projectPostContent(content: unknown, out: FeishuProjection) {
       }
       case 'md': case 'markdown': case 'lark_md': return projectFeishuMarkdown(caption, out, style)
       case 'code_block': return out.code(caption, style, value.language)
-      case 'emoji': case 'emotion': return emoji(value, out, style, caption)
+      case 'emoji': case 'emotion':
+        if (supplemental) return emoji(value, out, style, caption)
+        if (value.tag === 'emotion') {
+          if (nonblank(value.emoji_type)) out.text('[' + line(value.emoji_type) + ']', style)
+        } else out.text(value.un_escape === true ? cardEntities(caption) : caption, style)
+        return
       case 'hr':
         if (styled(out)) out.text('───', { role: 'divider' })
         else out.text('\n')
@@ -132,11 +139,14 @@ function projectPostContent(content: unknown, out: FeishuProjection) {
 
 function projectPost(body: Node, out: FeishuProjection) {
   const root = object(body.post) ? body.post : body
-  const post = localized(root, postVariant) ?? root
-  const content = postBody(post)
+  // A newly recognized emoji cannot replace the body or translation which
+  // supplied the archived media. Prefer it only when those choices are blank.
+  const post = localized(root, postVariant) ??
+    (postVariant(root) ? root : localized(root, value => postVariant(value, true))) ?? root
+  const content = postBody(post, true)
   if (object(post) && nonblank(post.title)) {
     out.text(post.title, { role: 'title' })
-    if (postContent(content)) out.separate()
+    if (postContent(content, true)) out.separate()
   }
   projectPostContent(content, out)
   // The selected translation and its wrappers can each carry standalone
