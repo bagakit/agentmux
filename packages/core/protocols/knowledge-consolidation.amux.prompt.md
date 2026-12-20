@@ -37,9 +37,9 @@ Resolve conflicts by authority, scope and effective date. Ignore retrieval order
 
 ~~~text
 Predict where alternatives differ. What could both miss? Check the smallest authorized record that could prove you wrong. Keep gaps open and continue unaffected work.
-Correct the relevant existing note or entry when future work changes. Keep source, date, scope and evidence links from first failure to verified outcome. Keep the condition that changes the decision and its exceptions.
+Correct the relevant existing note or entry when future work changes. Keep source, date, scope and evidence links. Keep the condition that changes the decision and its exceptions.
 
-Change topic.md only when the goal, next action, decision or evidence path changes. On confirmed closure, replace the open item with its outcome or link. Link a recurring log once.
+Change topic.md only when the goal, next action, decision or evidence path changes. On confirmed closure, replace the open item with its outcome or link. For a failure worth revisiting, link shareable originals there for the method version used, first delivery before reminders, failure evidence and verified outcome. Link a recurring log once.
 ~~~
 
 ## extract
