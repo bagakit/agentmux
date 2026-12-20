@@ -490,6 +490,65 @@ it.runIf(business).each(['placement', 'draft', 'observation', 'saving', 'failure
   await closeFileTab(await fixture(), true, change)
 })
 
+it.runIf(business).each(['reserved', 'writing'])('releases both old file watchers when another writer renames a sibling during Region close (%s)', async phase => {
+  const f = await fixture()
+  const { addWorkbenchRegion, documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const { reduceFileRename } = await import('../src/renderer/src/lib/file-workbench-state.js')
+  const { desktopSpatialGraph } = await import('../src/renderer/src/lib/desktop-spatial-state.js')
+  const target = { kind: 'region', displayWorkspaceId: 'W', groupId: 'G', tabId: 'target-tab', regionId: 'file-region' }
+  const sibling = { kind: 'file', workspaceId: 'W', regionId: 'sibling-file', path: 'sibling.txt' } as const
+  const key = documentKey('W', sibling.path), renamed = 'renamed.txt'
+  const draft = { path: sibling.path, content: 'Unapproved sibling draft', revision: 'sibling-base' }
+  f.store.setState(state => ({
+    tabs: { ...state.tabs, [target.tabId]: addWorkbenchRegion(state.tabs[target.tabId]!, target.regionId, 'down', sibling) },
+    documents: { ...state.documents, [key]: draft }, dirtyDocuments: { ...state.dirtyDocuments, [key]: true }
+  }))
+  await f.store.getState().retryWorkbenchSave()
+  const { start, release, unobserve } = await fileObservationFixture(f)
+  for (const path of ['draft.txt', sibling.path]) await f.api.files.observe('W', path, true)
+  expect(start).toHaveBeenCalledTimes(2)
+  const prepared = f.prepared(await f.cli('prepare', { operationId: 'rename-during-close', target, keepAgentSessions: true }))
+  expect(prepared.plan.projection.drafts).toMatchObject([{ document: { path: 'draft.txt' }, regionIds: [target.regionId] }])
+  const before = f.store.getState(), original = (await f.spatial.readForLayout())!.graph
+  const other = desktopSpatialGraph({ ...before, ...reduceFileRename(before, 'W', sibling.path, renamed) }, [], original)
+  if (phase === 'reserved') {
+    const execute = before.executeWorkbenchClose
+    f.store.setState({ executeWorkbenchClose: async request => {
+      if (request.operation === 'workbench.close.commit') {
+        const saved = (await f.spatial.readForLayout())!
+        await f.spatial.commitLayout({ expectedRevision: saved.revision, graph: other })
+        await f.store.getState().refreshSpatialState()
+        expect(unobserve).toHaveBeenCalledExactlyOnceWith('W', sibling.path)
+      }
+      return execute(request)
+    } })
+  } else {
+    const commits = vi.mocked(f.api.spatial.commit), write = commits.getMockImplementation()!
+    commits.mockImplementationOnce(async input => {
+      if (!input.allowEntityRemoval || input.graph.regions.some(r => r.regionId === target.regionId)) throw Error('Expected the original file close')
+      await f.spatial.commitLayout({ expectedRevision: input.expectedRevision, graph: other })
+      return write(input)
+    })
+  }
+  expect(f.prepared(await f.apply(prepared))).toMatchObject({ outcome: 'applied',
+    clientProjection: { applied: true, removedRegions: [target.regionId], retainedRegions: [] } })
+  const state = f.store.getState(), tab = state.tabs[target.tabId]!
+  expect(tab.regions[target.regionId]).toBeUndefined()
+  expect(tab.regions[sibling.regionId]).toMatchObject({ ...sibling, path: renamed })
+  const saved = (await f.spatial.readForLayout())!.graph
+  expect(saved.resources['region:' + sibling.regionId]).toMatchObject({ path: renamed })
+  expect(saved.regions.some(r => r.regionId === target.regionId)).toBe(false)
+  for (const owner of [state, JSON.parse((await f.user.read())!).state]) {
+    expect(owner.documents[f.key]).toBeUndefined()
+    expect(owner.documents[key]).toMatchObject(draft)
+    expect(owner.dirtyDocuments[key]).toBe(true)
+  }
+  expect(unobserve).toHaveBeenCalledTimes(2)
+  expect(unobserve).toHaveBeenCalledWith('W', 'draft.txt')
+  expect(unobserve).toHaveBeenCalledWith('W', sibling.path)
+  expect(release).toHaveBeenCalledTimes(2)
+})
+
 it.runIf(business)('a lost Region close reply leaves the draft intact and storage retry reads the committed split without replay', async () => {
   const f = await fixture(), operationId = 'lost-file-region-reply'
   const { observe, start: startObservation, unobserve, release } = await fileObservationFixture(f)
