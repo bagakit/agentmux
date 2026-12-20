@@ -1,4 +1,3 @@
-import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 import { fixtureDisplayPath as reshapeFixtureDisplayPath, fixtureEpoch as reshapeFixtureEpoch, fixturePath as reshapeFixturePath } from './helpers/fixture-values.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -138,13 +137,21 @@ describe('Toolkit declared display evaluation public contract', () => {
     const file = join(await directory(), 'input.json'); await writeFile(file, JSON.stringify(input))
     expect(await parseToolkitCommand(['evaluate', definition.id, '--input', file])).toEqual({ method: 'toolkit.evaluate', params: { toolId: definition.id, input } })
     expect((await parseAgentMuxCliInvocation(['toolkit', 'evaluate', definition.id])).params).toEqual({ toolId: definition.id })
+    for (const read of ['inspect', 'watch']) {
+      expect((await parseAgentMuxCliInvocation(['toolkit', read, definition.id])).params).toEqual({ toolId: definition.id })
+    }
     expect((await parseAgentMuxCliInvocation(['toolkit', 'watch', definition.id, '--evaluate'])).params).toEqual({ toolId: definition.id, evaluateOnDisplay: true })
     expect(await parseToolkitCommand(['watch', 'performance', '--evaluate', '--capture-failure', '--failure-evidence'])).toMatchObject({ params: { evaluateOnDisplay: true, captureFailure: true, includeFailureEvidence: true } })
     await expect(parseToolkitCommand(['watch', definition.id, '--evaluate', '--evaluate'])).rejects.toMatchObject({ code: 'INVALID_CLI_ARGUMENT' })
     await expect(parseToolkitCommand(['watch', definition.id, '--capture-failure'])).rejects.toMatchObject({ code: 'INVALID_CLI_ARGUMENT' })
-    expect(agentMuxCommandHelp('toolkit.evaluate')).toContain('independent baseline')
-    expect(agentMuxCommandHelp('toolkit.watch')).toContain('--evaluate')
-    expect(agentMuxModuleSkill('toolkit')!).toContain('Ordinary inspect and watch never evaluate.')
+  })
+  it('explains the separate display baseline and explicit watch opt-in in command help', () => {
+    const evaluate = agentMuxCommandHelp('toolkit.evaluate')
+    expect(evaluate).toContain('expectedLatestExecutionId')
+    expect(evaluate).toContain('baseline in the display lane')
+    const watch = agentMuxCommandHelp('toolkit.watch')?.replace(/\s+/gu, ' ')
+    expect(watch).toContain('ordinary `watch` follows the existing result')
+    expect(watch).toContain('`--evaluate` to request its declared display program')
   })
   it('leaves automatic evaluation capture with the original owner through a real Unix socket and preserves pinned scope', async () => {
     const execute = vi.fn(async (request: ToolkitRequest) => owner(request))

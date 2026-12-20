@@ -7,7 +7,6 @@ import { createServer } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseToolkitCommand } from '../src/toolkit-cli.js'
 import { agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
-import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 import { AgentMuxControlServer, parseAgentMuxControlReceipt, parseAgentMuxControlRequest, connectAgentMuxRpc, AgentMuxRpcLines } from '../src/control-host.js'
 import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, AGENTMUX_CONTROL_SCHEMA_VERSION, agentMuxControlTimeoutMs } from '../src/control.js'
 import { parseToolkitResult, parseToolkitSnapshot, parseToolkitToolFields,
@@ -53,9 +52,15 @@ describe('custom Toolkit public data and authored CLI', () => {
       enabled: true, statusBar: 'icon', args: [], mode: 'tui' })).toThrow()
     expect(() => parseToolkitToolDefinition({ ...definition, ...tui, package: {
       path: fixturePath('tool-package'), configRevision: definition.revision, contentSHA256: 'a'.repeat(64), entry: 'main.mjs', actionEntries: [] } })).toThrow()
-    expect(agentMuxCommandHelp('toolkit.create')).toContain('enabled TUI loads and starts')
-    expect(agentMuxCommandHelp('toolkit.update')).toContain('source edits affect the next run')
-    expect(agentMuxModuleSkill('toolkit')).toContain('never automatically replay it')
+  })
+  it('explains TUI startup, source edits and safe observation in the owning command help', () => {
+    const create = agentMuxCommandHelp('toolkit.create')?.replace(/\s+/gu, ' ')
+    expect(create).toContain('`tui`')
+    expect(create).toMatch(/`autoStart` defaults to true/i)
+    expect(agentMuxCommandHelp('toolkit.update')).toMatch(/source edit applies to the next execution/i)
+    const run = agentMuxCommandHelp('toolkit.run')?.replace(/\s+/gu, ' ')
+    expect(run).toContain('`autoStart:true` load once')
+    expect(run).toMatch(/inspect and watch never resubmit/i)
   })
   it('preserves the captured TUI Run across current mode edits without treating output as a result document', () => {
     const captured = { ...definition, mode: 'tui' as const, script: 'exec cat' }
