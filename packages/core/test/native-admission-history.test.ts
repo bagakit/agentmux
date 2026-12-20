@@ -132,7 +132,7 @@ it.each(['admitted', 'not-applied', 'unknown'] as const)('SDK and actual public 
     const input = h.inner.kernel.input as ReturnType<typeof vi.fn>
     const connect = vi.spyOn(h.client, 'connect').mockRejectedValue(new Error('History must not connect Runtime'))
     expect(await h.client.inspectAgentPromptSubmission(h.key)).toEqual(h.original)
-    expect(await rpc.call('agent.input.inspect', { key: h.key })).toEqual({ record: h.original })
+    expect(await rpc.call('agent.input.inspect', { key: h.key })).toEqual({ record: h.original, sourceNow: expect.any(Number) })
     expect((await h.store.readPromptAdmission('recipient', h.key.expectedRun, 'A'))?.admission?.native?.plan).toEqual(plan)
     expect(input).not.toHaveBeenCalled(); expect(connect).not.toHaveBeenCalled()
     expect(h.inner.kernel.stop).not.toHaveBeenCalled()

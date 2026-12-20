@@ -151,7 +151,9 @@ describe('Session durable acknowledgement and kernel writer ownership', () => {
     expect(registry.isDurabilityUnconfirmed(original.agentSessionId)).toBe(true)
     ctl.directoryFailure = false
     await registry.confirmDurability(original.agentSessionId, original.run)
-    expect(registry.get(original.agentSessionId)).toEqual(original)
+    const retained = { ...original, nativeCreationKeys: { coverage: 'complete', keys: ['original-create'] } }
+    expect(registry.get(original.agentSessionId)).toEqual(retained)
+    expect(await new AgentMuxFileAgentSessionStore(store.path).readMetadata(original.agentSessionId)).toEqual(retained)
   })
 
   it('never acknowledges a stale snapshot after another writer changes the same Run', async () => {

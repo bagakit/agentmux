@@ -341,6 +341,34 @@
           "exactReadBytes"
         ]
       }
+    },
+    "session-metadata-cas": {
+      "config": "packages/core/test/vitest.session-prompt-cost.config.mts",
+      "scenario": "Claim and settle an exact native input while unrelated Session metadata writes share its durable Store.",
+      "invariant": "Every in-place commit waits for both file and directory syncs in a single overlapping round before releasing its lease.",
+      "adversary": "Queue additional writes, fail either handle or leave one spare descriptor. Confirm the same receipt on reopen.",
+      "samples": {
+        "queued-0": [
+          "claimMs",
+          "receiptMs",
+          "queueMs",
+          "transactionMs",
+          "syncMs",
+          "fileSyncs",
+          "directorySyncs",
+          "overlaps"
+        ],
+        "queued-8": [
+          "claimMs",
+          "receiptMs",
+          "queueMs",
+          "transactionMs",
+          "syncMs",
+          "fileSyncs",
+          "directorySyncs",
+          "overlaps"
+        ]
+      }
     }
   },
   "checks": {
@@ -850,5 +878,5 @@
       "context-reactions"
     ]
   },
-  "revision": "aca91e21431f4adb55c38e37b1150e8a17607bc3cd7b357c7be051356da4a225"
+  "revision": "23e36fd6d021f2501433d397773e9e70534364badff677f2db73a84d2d7c091a"
 }

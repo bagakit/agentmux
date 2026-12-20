@@ -1,17 +1,44 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { appendFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { appendFileSync, existsSync } from 'node:fs'
+import { mkdtemp, open, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
+import { syncSessionDatabase } from '../src/agent-session-database.js'
 import { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { createNativeInputCorrelation, nativeInputSourceId } from '../src/native-input-correlation.js'
 import { promptNativeResult } from '../src/prompt-native-result.js'
 import type { AgentMuxStoredAgentSession, AgentNativePromptInputPlan } from '../src/types.js'
 
+const io = vi.hoisted(() => ({
+  database: '', opened: 0, file: 0, directory: 0, active: 0, peak: 0, overlaps: 0,
+  pressure: '', afterSync: undefined as undefined | (() => void), beforeSync: undefined as undefined | ((target: 'file' | 'directory') => Promise<void>)
+}))
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, open: async (path: string, flags: string, mode?: number) => {
+    const target = path === io.database ? 'file' : path === dirname(io.database) ? 'directory' : undefined
+    if (!io.database || !target || flags !== 'r') return actual.open(path, flags, mode)
+    if (target === 'directory' && io.opened && io.pressure) throw Object.assign(Error('One free descriptor'), { code: io.pressure })
+    const handle = await actual.open(path, flags, mode)
+    const sync = handle.sync.bind(handle), close = handle.close.bind(handle)
+    io.opened++
+    handle.close = async () => { await close(); io.opened-- }
+    handle.sync = async () => {
+      io[target]++
+      if (++io.active === 2) io.overlaps++
+      io.peak = Math.max(io.peak, io.active)
+      try { await io.beforeSync?.(target); await sync() } finally { io.active--; io.afterSync?.() }
+    }
+    return handle
+  } }
+})
+
 const roots: string[] = []
 afterEach(async () => {
+  Object.assign(io, { database: '', opened: 0, file: 0, directory: 0, active: 0, peak: 0, overlaps: 0, pressure: '', afterSync: undefined, beforeSync: undefined })
   vi.restoreAllMocks()
   const results = await Promise.allSettled(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
   const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
@@ -64,6 +91,106 @@ async function fixture() {
   }
   return { path, store, registry, initial, admit, reopen: () => new AgentMuxFileAgentSessionStore(path) }
 }
+
+it.for([0, 8])('confirms claim and receipt with %i queued Session writes under the same Store lock', async (queued, { task }) => {
+  const f = await fixture()
+  const others = Array.from({ length: queued }, (_, i) => ({ ...f.initial, agentSessionId: 'other-' + i, run: { runId: 'run-' + i } }))
+  for (const other of others) await f.store.compareAndSwap(null, other)
+  io.database = f.path
+  let transactionMs = 0, syncMs = 0, transactionStart = 0, syncStart = 0
+  const commitEnds: number[] = [], syncEnds: number[] = []
+  const exec = DatabaseSync.prototype.exec
+  const commands = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
+    if (sql === 'BEGIN IMMEDIATE') {
+      expect(this.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('delete')
+      expect(this.prepare('PRAGMA synchronous').get()?.synchronous).toBe(3)
+      transactionStart = performance.now()
+    }
+    exec.call(this, sql)
+    if (sql === 'COMMIT' && transactionStart) {
+      const end = performance.now()
+      transactionMs += end - transactionStart
+      transactionStart = 0
+      commitEnds.push(end)
+    }
+  })
+  io.beforeSync = async () => {
+    // Both confirmations start after SQLite has already retired its journal.
+    expect(commitEnds.length).toBe(syncEnds.length + 1)
+    expect(existsSync(f.path + '-journal')).toBe(false)
+    if (io.active === 1) syncStart = performance.now()
+  }
+  io.afterSync = () => {
+    if (!io.active) {
+      const end = performance.now()
+      syncMs += end - syncStart
+      syncEnds.push(end)
+    }
+  }
+  const started = performance.now()
+  const background = others.map(other => f.store.compareAndSwapMetadata(other, { ...other, updatedAt: 500 }))
+  const [claim] = await Promise.all([f.admit('A'), ...background] as const)
+  const claimMs = performance.now() - started
+  const next = structuredClone(claim)
+  next.admission!.native = { ...next.admission!.native!, outcome: 'admitted', turnId: 'turn-A' }
+  next.admission!.acknowledged = true
+  const receiptStarted = performance.now()
+  await f.store.settlePromptAdmission(claim, next)
+  const receiptMs = performance.now() - receiptStarted
+  commands.mockRestore()
+  expect(commitEnds).toHaveLength(queued + 2)
+  expect(syncEnds).toHaveLength(queued + 2)
+  const queueMs = queued ? syncEnds[queued - 1]! - started : 0
+  expect(io).toMatchObject({ file: queued + 2, directory: queued + 2, overlaps: queued + 2, peak: 2, opened: 0 })
+  const reopened = f.reopen()
+  expect(await reopened.readPromptAdmission('original', f.initial.run, 'A')).toEqual(next)
+  for (const other of others) expect(await reopened.readMetadata(other.agentSessionId)).toEqual({ ...other, updatedAt: 500 })
+  Object.assign(task.meta, { benchmark: { ['queued-' + queued]: {
+    claimMs, receiptMs, queueMs, transactionMs, syncMs, fileSyncs: io.file, directorySyncs: io.directory, overlaps: io.overlaps
+  } } })
+})
+
+it.each(['EMFILE', 'ENFILE'])('keeps publication and single-descriptor confirmation ordered under %s', async pressure => {
+  const f = await fixture()
+  io.database = f.path
+  const order: string[] = []
+  io.beforeSync = async target => { order.push(target) }
+  await syncSessionDatabase(f.path)
+  expect(order).toEqual(['file', 'directory'])
+  expect(io).toMatchObject({ file: 1, directory: 1, peak: 1, opened: 0 })
+  io.pressure = pressure
+  const claim = await f.admit('A')
+  expect(io).toMatchObject({ file: 2, directory: 2, peak: 1, opened: 0 })
+  expect(order.slice(2)).toEqual(['file', 'directory'])
+  expect(await f.reopen().readPromptAdmission('original', f.initial.run, 'A')).toEqual(claim)
+})
+
+it.each(['file', 'directory'])('holds the writer lease after a %s sync failure until the other handle closes', async failed => {
+  const f = await fixture(), claim = await f.admit('A'), next = structuredClone(claim)
+  next.admission!.native!.outcome = 'unknown'
+  const hold = Promise.withResolvers<void>()
+  io.database = f.path
+  io.beforeSync = async target => {
+    if (target === failed) throw Object.assign(Error('Lost sync ACK'), { code: 'EIO' })
+    await hold.promise
+  }
+  let finished = false
+  const pending = f.store.settlePromptAdmission(claim, next).then(() => null, error => error).finally(() => { finished = true })
+  try {
+    await vi.waitFor(() => expect(io).toMatchObject({ active: 1, file: 1, directory: 1, opened: 1 }), { timeout: 1500 })
+    const contender = await open(f.path + '.lock', 'a+')
+    try { expect(createRequire(import.meta.url)('fs-native-extensions').tryLock(contender.fd)).toBe(false) }
+    finally { await contender.close() }
+    expect(finished).toBe(false)
+  } finally { hold.resolve(); await pending }
+  expect(await pending).toMatchObject({ code: 'AGENT_SESSION_STORE_DURABILITY_UNCONFIRMED' })
+  expect(io.opened).toBe(0)
+  io.beforeSync = undefined
+  const reopened = f.reopen()
+  expect(await reopened.readPromptAdmission('original', f.initial.run, 'A')).toEqual(next)
+  await reopened.settlePromptAdmission(next, next)
+  expect(io).toMatchObject({ file: 2, directory: 2, opened: 0 })
+})
 
 it.each([[1, 1], [256, 1], [256, 32]])('one Registry state change reads its original row once (%i prior turns, %i other Sessions)', async (turns, others) => {
   const f = await fixture(), { agentSessionId: id, run, providerId } = f.initial
