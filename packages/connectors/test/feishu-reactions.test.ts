@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { parseContextMessageDetail, type ContextSignal } from '@agentmux/core'
 import { createUserContextChannels } from '../src/human/index.js'
 
 const cliSource = { adapterId: 'feishu-cli', accountId: 'lark:work:cli_app:ou_owner', channelId: 'oc_selected' }
@@ -32,6 +33,13 @@ if (args[0] === 'whoami') print({ identity:'user', identitySource:'flag', availa
   appId:'cli_app', brand:'lark', onBehalfOf:{openId:input.switched && fs.existsSync('switched') ? 'ou_other' : 'ou_owner'} })
 else if (args[0] === 'api' && args[1] === 'GET' && args[2] === '/open-apis/authen/v1/user_info')
   print({ok:true, identity:'user', data:{open_id:input.openId ?? 'ou_owner'}})
+else if (args[0] === 'api' && args[1] === 'GET' && args[2].startsWith('/open-apis/im/v1/')) {
+  if (input.switched) fs.writeFileSync('switched', '')
+  if (input.changed) fs.writeFileSync('config.json', 'replacement')
+  const data = input.resources?.[args[2]]
+  if (!data) process.exit(4)
+  print({ok:true, identity:input.identity ?? 'user', data})
+}
 else if (args.slice(0,3).join(' ') === 'im reactions batch_query') {
   if (input.denied) process.exit(3)
   if (input.switched) fs.writeFileSync('switched', '')
@@ -83,11 +91,12 @@ it('queries only requested original messages in authenticated CLI batches and ke
   const reader = cli()
   expect(reader.capabilities).toContain('message-reactions')
   expect(reader.send).toBeUndefined()
-  const result = await reader.messageReactions!(cliSource, [...ids, 'om_0', 'omt_not_a_message', ''], current, signal)
+  const result = await reader.messageReactions!(cliSource, [...ids, 'om_0', 'omt_not_a_message', ''], current, signal,
+    new Map([['ou_owner','Sam'], ['ou_other','Casey']]))
   expect(result).toEqual([
     { messageId: 'om_0', reactions: [
-      { key: 'THUMBSUP', label: 'THUMBSUP', emoji: '👍', count: 47, self: true },
-      { key: 'NewSticker', label: 'NewSticker', count: 2 },
+      { key: 'THUMBSUP', label: 'THUMBSUP', emoji: '👍', count: 47, self: true, names: ['Sam'] },
+      { key: 'NewSticker', label: 'NewSticker', count: 2, names: ['Casey'] },
       { key: 'HEART', label: 'HEART', emoji: '❤️', count: 1 }
     ] },
     { messageId: 'om_1', reactions: [] }, { messageId: 'om_4', reactions: [] },
@@ -123,8 +132,9 @@ it('uses the original OAuth account for a read-only POST and derives counts only
   const reader = oauth()
   expect(reader.capabilities).toContain('message-reactions')
   const ids = ['om_complete', 'om_duplicate', 'om_partial', 'om_missing']
-  expect(await reader.messageReactions!(apiSource, ids, current, signal)).toEqual([
-    { messageId: 'om_complete', reactions: [{ key: 'Fire', label: 'Fire', emoji: '🔥', count: 2, self: true }] }
+  expect(await reader.messageReactions!(apiSource, ids, current, signal,
+    new Map([['ou_owner','Avery'], ['ou_author','bad\nname']]))).toEqual([
+    { messageId: 'om_complete', reactions: [{ key: 'Fire', label: 'Fire', emoji: '🔥', count: 2, self: true, names: ['Avery'] }] }
   ])
   expect(transport).toHaveBeenCalledTimes(2)
   expect(transport.mock.calls[0]![0]).toBe('https://open.feishu.cn/open-apis/authen/v1/user_info')
@@ -209,4 +219,172 @@ it('keeps identity, cancellation and revocation checks on both sides of each nat
   const guard = async () => { if (transport.mock.calls.length === 2) throw Error('revoked') }
   await expect(reader.messageReactions!(apiSource, ['om_0'], guard, signal)).rejects.toThrow('revoked')
   expect(transport).toHaveBeenCalledTimes(2)
+})
+
+const share = (id:string, nativeType:string, body:object):ContextSignal =>
+  ({id, nativeType,kind:'other',senderId:'ou_owner',at:100,text:JSON.stringify(body)})
+const bundle = share('om_bundle','merge_forward',{content:'Merged and Forwarded Message'})
+const group = share('om_chat','share_chat',{chat_id:'oc_shared'})
+const header = {message_id:bundle.id,chat_id:apiSource.channelId,create_time:'100',
+  msg_type:'merge_forward',sender:{id:'ou_owner'},body:{content:bundle.text}}
+const child = (message_id:string, msg_type:string, data:object) => ({
+  upper_message_id:bundle.id,message_id,msg_type,create_time:'50',sender:{id:'ou_sender',sender_name:'小林'},
+  body:{content:JSON.stringify(data)}
+})
+const children = [
+  {...child('om_text','text',{text:'请 @_user_1 核查'}), mentions:[{key:'@_user_1',id:'ou_review',name:'小赵'}]},
+  child('om_card','interactive',{header:{title:{tag:'plain_text',content:'进度'}},body:{elements:[
+    {tag:'button',text:{tag:'plain_text',content:'查看'},value:{url:'https://private.invalid'}}]}}),
+  child('om_image','image',{image_key:'img_hidden'}),
+  child('om_group','share_chat',{chat_id:'oc_nested'}),
+  child('om_columns','interactive',{elements:[{tag:'column_set',columns:['左','右'].map(content =>
+    ({tag:'column',elements:[{tag:'plain_text',content}]}))}]})
+]
+const resources = {
+  '/open-apis/im/v1/messages/om_bundle':{items:[header,...children]},
+  '/open-apis/im/v1/chats/oc_shared':{name:'产品组',chat_mode:'group',description:'private',members:['ou_other']}
+}
+const expected = [
+  {messageId:bundle.id,presentation:{kind:'forward',total:5,entries:[
+    {author:'小林',at:50,text:'请 @小赵 核查'}, {author:'小林',at:50,text:'进度\n查看'},
+    {author:'小林',at:50,text:'[image]'}, {author:'小林',at:50,text:'Shared group'},
+    {author:'小林',at:50,text:'左\n右'}]}},
+  {messageId:group.id,presentation:{kind:'chat',title:'产品组'}},
+  {messageId:'om_second',presentation:{kind:'chat',title:'产品组'}}
+]
+const page = [bundle, group, {...group,id:'om_second'}]
+
+it('reads native forward children and the referenced group once via the original CLI profile', async () => {
+  await configure({ resources })
+  const views = await cli().messageDetails!(cliSource, page, current, signal)
+  expect(views.map(parseContextMessageDetail)).toEqual(expected)
+  const invocations = await calls()
+  const reads = invocations.filter(({args}) => args[2]?.startsWith('/open-apis/im/'))
+  expect(reads.map(({args}) => args[2]).sort()).toEqual(Object.keys(resources).sort())
+  for (const {args,body} of reads) {
+    expect(args.slice(0,2)).toEqual(['api','GET'])
+    expect(args[args.indexOf('--as') + 1]).toBe('user')
+    expect(args[args.indexOf('--profile') + 1]).toBe('work')
+    expect(JSON.parse(body)).toEqual(args[2]!.includes('/messages/')
+      ? {card_msg_content_type:'user_card_content',with_sender_name:'true'} : {})
+  }
+  expect(invocations.filter(({args}) => args[0] === 'whoami')).toHaveLength(3)
+  expect(transport).not.toHaveBeenCalled()
+})
+
+it('uses one pinned OAuth credential with fresh authorization before each detail GET', async () => {
+  let guards = 0
+  transport.mockResolvedValueOnce(user()).mockImplementation(async path => {
+    expect(guards).toBeGreaterThanOrEqual(2)
+    return reply(resources[new URL(String(path)).pathname as keyof typeof resources])
+  })
+  const views = await oauth().messageDetails!(apiSource, page, async () => { guards++ }, signal)
+  expect(views.map(parseContextMessageDetail)).toEqual(expected)
+  expect(guards).toBeGreaterThanOrEqual(4)
+  expect(transport).toHaveBeenCalledTimes(3)
+  for (const [url, options] of transport.mock.calls) {
+    expect(options).toMatchObject({method:'GET', redirect:'error',headers:{authorization:'Bearer fixture-token'}})
+    if (String(url).includes('/messages/')) expect(Object.fromEntries(new URL(String(url)).searchParams))
+      .toEqual({card_msg_content_type:'user_card_content',with_sender_name:'true'})
+  }
+})
+
+it('does not read contacts, nested IDs, other event types, detached data or non-full originals', async () => {
+  const omitted:ContextSignal[] = [share('om_contact','share_user',{user_id:'ou_hidden'}),
+    share('om_text','share_chat',{chat_id:'oc_visible',chat_name:'已知群'}),share('om_bad','share_chat',{chat_id:'oc_x/../x'}),
+    {...bundle,id:'om_x?query'}, {...group,deleted:true}, {...bundle,retained:'metadata'},
+    {...bundle,text:'broken'}, {...group, kind:'text'}, {...bundle,nativeType:'unknown'}]
+  for (const [channel, source] of [[cli(),cliSource],[oauth(),apiSource]] as const) {
+    expect([...omitted,bundle,group].filter(channel.needsMessageDetails!)).toEqual([bundle,group])
+    expect(await channel.messageDetails!(source, omitted, current, signal)).toEqual([])
+    expect(await channel.messageDetails!(source, [group,group], current, signal)).toEqual([])
+    expect(await channel.messageDetails!(source, Array.from({length:51}, (_,i) => ({...group,id:'om_' + i})),
+      current, signal)).toEqual([])
+  }
+  expect(transport).not.toHaveBeenCalled()
+  await expect(calls()).rejects.toMatchObject({code:'ENOENT'})
+})
+
+it('checks the exact original and direct native parent, drops invalid siblings and never exposes unrelated messages', async () => {
+  const wrong = child('om_other','text',{text:'unrelated'})
+  const rows = [{...wrong,upper_message_id:'om_other_parent',parent_id:bundle.id},
+    {...child('om_deleted','text',{text:'hidden'}),deleted:true},
+    child('om_private','unknown',{content:'{"secret":true}'}),
+    {...child('om_bad','text',{text:'private'}),body:{content:'broken'}},children[0]]
+  for (const root of [undefined,{...header,chat_id:'oc_other'}, {...header,updated:true,update_time:'400'},
+    {...header,sender:{id:'ou_impostor'}}, {...header,deleted:true},{...header,msg_type:'text'}]) {
+    transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({items:[root,...rows]}))
+    expect(await oauth().messageDetails!(apiSource, [bundle], current, signal)).toEqual([])
+  }
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({items:[...rows,header]}))
+    .mockResolvedValueOnce(reply({chat_id:'oc_other',name:'private'}))
+  expect(await oauth().messageDetails!(apiSource, [bundle,group], current, signal)).toEqual([
+    {messageId:bundle.id,presentation:{kind:'forward',total:4,truncated:true,
+      entries:[{author:'小林',at:50,text:'请 @小赵 核查'}]}}
+  ])
+})
+
+it('bounds the entry count, text length and encoded forward byte size independently', async () => {
+  for (const text of ['短', '😀'.repeat(2000)]) {
+    const rows = Array.from({length:100}, (_,i) => child('om_'+i,'text',{text}))
+    transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({items:[header,...rows]}))
+    const [view] = await oauth().messageDetails!(apiSource, [bundle], current, signal)
+    const detail = parseContextMessageDetail(view)
+    expect(detail.presentation).toMatchObject({kind:'forward',total:100,truncated:true})
+    if (detail.presentation.kind !== 'forward') throw Error('expected a forward')
+    const {entries} = detail.presentation
+    if (text.length === 1) expect(entries).toHaveLength(50)
+    else {
+      expect(entries.length).toBeGreaterThan(1)
+      expect(entries.length).toBeLessThan(10)
+      expect(entries[0]!.text).toEqual('😀'.repeat(1023) + '…')
+    }
+    expect(Buffer.byteLength(JSON.stringify(detail.presentation))).toBeLessThanOrEqual(32768)
+  }
+})
+
+it('keeps successes on a missing group but rejects the observation on profile change or revocation', async () => {
+  await configure({resources:{'/open-apis/im/v1/messages/om_bundle':resources['/open-apis/im/v1/messages/om_bundle']}})
+  expect(await cli().messageDetails!(cliSource, page, current, signal)).toEqual(expected.slice(0,1))
+  await configure({resources,switched:true})
+  await expect(cli().messageDetails!(cliSource, page, current, signal)).rejects.toMatchObject({code:'FEISHU_CLI_ACCOUNT_MISMATCH'})
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply(resources['/open-apis/im/v1/messages/om_bundle']))
+    .mockResolvedValueOnce(Response.json({code:99991672}))
+  await expect(oauth().messageDetails!(apiSource, page, current, signal)).rejects.toMatchObject({code:'FEISHU_CONTEXT_PERMISSION_DENIED'})
+  transport.mockReset().mockResolvedValueOnce(user())
+  const guard = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(Error('revoked'))
+  await expect(oauth().messageDetails!(apiSource, page, guard, signal)).rejects.toThrow('revoked')
+  expect(transport).toHaveBeenCalledTimes(1)
+})
+
+it('settles bounded waves of unique group reads and stops on cancellation', async () => {
+  const events = Array.from({length:8}, (_,i) => share('om_'+i,'share_chat',{chat_id:'oc_'+i}))
+  let active = 0, peak = 0
+  transport.mockResolvedValueOnce(user()).mockImplementation(async () => {
+    peak = Math.max(peak,++active)
+    await Promise.resolve()
+    active--
+    return reply({name:'小组'})
+  })
+  expect(await oauth().messageDetails!(apiSource, events, current, signal)).toHaveLength(8)
+  expect(peak).toBe(3)
+  const controller = new AbortController()
+  transport.mockReset().mockResolvedValueOnce(user()).mockImplementation(async () => {
+    controller.abort(Error('cancelled'))
+    return reply({name:'hidden'})
+  })
+  await expect(oauth().messageDetails!(apiSource, events, current, controller.signal)).rejects.toThrow('cancelled')
+  expect(transport.mock.calls.length).toBeLessThanOrEqual(4)
+})
+
+it('limits reaction names to eight distinct users per key without altering reported totals', async () => {
+  const authors = new Map(Array.from({length:9},(_,i) => ['ou_'+i,'Name '+i]))
+  const items = [...authors.keys()].map((id,i) => item('HEART','r'+i,id))
+  transport.mockResolvedValueOnce(user()).mockResolvedValueOnce(reply({
+    success_msg_reaction_counts:[counts('om_sample',reaction('HEART','30'))],
+    success_msg_reaction_details:[details('om_sample',true,item('HEART','r9','ou_0'),...items)]
+  }))
+  expect(await oauth().messageReactions!(apiSource,['om_sample'],current,signal,authors)).toEqual([{
+    messageId:'om_sample',reactions:[{key:'HEART',label:'HEART',emoji:'❤️',count:30,names:[...authors.values()].slice(0,8)}]
+  }])
 })

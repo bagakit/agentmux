@@ -270,3 +270,59 @@ it('falls back to styled runs and the original image when structured styles exce
     }
   }
 })
+
+it('preserves header and button boundaries for both property envelopes and public cards', () => {
+  const header = {template:'green',title:plain('发布进展'),subtitle:plain('Sprint 42'),
+    text_tag_list:[{tag:'text_tag',text:plain('已完成'),color:'blue'}]}
+  const open = {tag:'button',type:'primary',text:plain('查看报告'),
+    behaviors:[{type:'open_url',default_url:'https://example.org/report'}]}
+  const cancel = {tag:'button',type:'danger',text:plain('撤销'),value:{action:'private-callback'}}
+  const elements = [row(column(2,plain('完成 28 项')),column(1,plain('剩余 2 项'))),
+    row(column(1),column(2,open)),cancel]
+  for (const body of [{header,body:{elements}}, {header:{tag:'card_header',property:header},newBody:{elements}}]) {
+    const event = capture(body)
+    for (const channel of [api,cli]) {
+      const parts = channel.messageParts!(event,'structured')!
+      const view = channel.messagePresentation!(event,parts)
+      expect(view).toEqual({kind:'card',tone:'success',headerSize:5,actions:[
+        {index:parts.findIndex(p => p.kind === 'link' && p.text === '查看报告'),appearance:'primary'},
+        {index:parts.findIndex(p => p.kind === 'text' && p.text === '撤销'),appearance:'danger'}]})
+      expect(parts.slice(0,5).map(p => 'text' in p && p.text).join('')).toBe('发布进展 已完成\nSprint 42')
+      expect(JSON.stringify([parts,view])).not.toContain('private-callback')
+      expect(channel.messagePresentation!(event, parts.slice(1))).toBeUndefined()
+    }
+  }
+})
+
+it('projects only the selected header, excludes body headings and never activates a disabled link', () => {
+  const event = capture({zh_cn:{elements:[
+    {tag:'heading',level:2,content:'局部标题',color:'red'},
+    {tag:'button',type:'primary_text',text:plain('详情'),url:'https://example.org/report'},
+    {tag:'button',type:'danger_filled',text:plain('删除'),disabled:true,url:'https://example.org/remove'},
+    {tag:'button',text:plain('操作'),value:{url:'https://example.org/action'}}
+  ]},en_us:{header:{title:plain('Other'),template:'red'}}})
+  for (const channel of [api,cli]) {
+    const parts = channel.messageParts!(event,'structured')!
+    expect(channel.messagePresentation!(event, parts)).toEqual({kind:'card',headerSize:0,actions:[
+      {index:2,appearance:'primary'},{index:4,appearance:'danger'},{index:6,appearance:'default'}]})
+    expect(parts.filter(p => p.kind === 'link').map(p => p.href)).toEqual(['https://example.org/report'])
+    expect(JSON.stringify(parts)).not.toContain('Other')
+  }
+})
+
+it('shares the visible title and description across structured views and searchable text without exposing native fields', () => {
+  const events = [
+    capture({chat_id:'oc_secret',chat_name:'[研发] 测试组',description:'版本验收',actions:[{name:'secret'}]},'share_chat'),
+    capture({user_id:'ou_secret',user_name:'林墨',content:'{"private":"secret"}'},'share_user'),
+    capture({title:'项目记录',messages:[{text:'secret'}]},'merge_forward')]
+  const views = [
+    {kind:'chat',title:'[研发] 测试组',description:'版本验收'},
+    {kind:'contact',title:'林墨'},
+    {kind:'forward',title:'项目记录',entries:[]}]
+  for (const channel of [api,cli]) for (const [index,event] of events.entries()) {
+    const parts = channel.messageParts!(event,'structured')!
+    expect(channel.messagePresentation!(event,parts)).toEqual(views[index])
+    expect(visible(event)).toContain(views[index]!.title)
+    expect(JSON.stringify([parts,channel.messageParts!(event,false)])).not.toContain('secret')
+  }
+})
