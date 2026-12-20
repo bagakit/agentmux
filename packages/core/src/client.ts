@@ -13979,7 +13979,7 @@ export class AgentMuxClient {
       void pending.then(() => this.nativeStatusSettlements.delete(pending))
     }
     let unavailableObservation = false
-    let observations: { confirmed?: AgentStatus } = {}
+    let observations: { confirmed?: AgentStatus; initialPosition?: { sourceId: string; offset: number } } = {}
     const unavailable = (code: string, message: string): void => {
       if (!currentWatch()) return
       unavailableObservation = true
@@ -14056,6 +14056,14 @@ export class AgentMuxClient {
               observation.recordId === watch.recordId || (watch.sequence !== undefined && observation.sequence !== undefined && observation.sequence <= watch.sequence)) return
             const current = this.requireAgentSession(session.agentSessionId)
             if (!sameRun(current.run, session.run) || current.providerId !== session.providerId || !sameNativeHandle(current.nativeHandle, session.nativeHandle) || this.endedRuns.has(current.run.runId)) return
+            const { sourcePosition, sequence } = observation
+            const validPosition = sourcePosition && Number.isSafeInteger(sourcePosition.offset) && sourcePosition.offset >= 0 &&
+              typeof sourcePosition.sourceId === 'string' && sourcePosition.sourceId.trim().length > 0
+            // A fresh reader can witness a complete short turn in a single append.
+            // Its initial cut belongs only to this observer and is discarded on a gap.
+            if (observation.initialSnapshot && validPosition) source.initialPosition = sourcePosition
+            const liveAppend = !observation.initialSnapshot && validPosition && source.initialPosition?.sourceId === sourcePosition.sourceId &&
+              sourcePosition.offset > source.initialPosition.offset
             const previouslyConfirmed = source.confirmed
             delete source.confirmed
             const ended = observation.state === 'done' || observation.state === 'error' ||
@@ -14128,28 +14136,32 @@ export class AgentMuxClient {
               const previousStatus = saved.semanticStatus
               const position = previousStatus?.source === 'native-transcript' &&
                 saved.nativeStatusPosition?.nativeTurnId === previousStatus.nativeTurnId ? saved.nativeStatusPosition : undefined
-              const { sourcePosition, sequence } = observation
               const previousPosition = position?.sourcePosition
-              // A byte position belongs to one exact append stream. Never
-              // compare it with an ordinal, or authorize idle after rotation.
-              const changedStream = previousPosition && sourcePosition && previousPosition.sourceId !== sourcePosition.sourceId
-              if (sourcePosition && (!Number.isSafeInteger(sourcePosition.offset) || sourcePosition.offset < 0 ||
-                  typeof sourcePosition.sourceId !== 'string' || !sourcePosition.sourceId.trim()) ||
-                  changedStream && (ended || observation.initialSnapshot)) {
+              const currentEnd = previousStatus?.nativeTurnId ? agentNativeTurnEnd(saved, previousStatus.nativeTurnId) : undefined
+              const currentSequence = previousStatus?.source === 'native-transcript'
+                ? (position ? position.sequence : currentEnd?.sequence) : undefined
+              const sameTurn = previousStatus?.nativeTurnId === observation.nativeTurnId
+              // A stored ordinal alone cannot identify the stream of a byte-only replay.
+              const changedStream = sourcePosition && (previousPosition
+                ? previousPosition.sourceId !== sourcePosition.sourceId
+                : currentSequence !== undefined && sequence === undefined)
+              const activityId = JSON.stringify(['activity-state', 'native-transcript', saved.run.runId, observation.recordId])
+              const exactReplay = !previousPosition && sameTurn && previousStatus.state === observation.state &&
+                (ended ? previousEnd?.recordId === observation.recordId && previousEnd.endReason === observation.endReason
+                  : saved.activityCommit?.latest.id === activityId)
+              if (sourcePosition && !validPosition ||
+                  changedStream && !exactReplay && (observation.initialSnapshot || ended && (!liveAppend || previousEnd))) {
                 otherTurn = 'unconfirmed'
                 return saved
               }
               const appended = previousPosition && sourcePosition && !changedStream
                 ? sourcePosition.offset > previousPosition.offset : undefined
-              if (previousStatus?.nativeTurnId === observation.nativeTurnId && previousPosition && sourcePosition &&
-                  !changedStream && sourcePosition.offset < previousPosition.offset) {
+              if (sameTurn && previousPosition && sourcePosition && !changedStream && sourcePosition.offset < previousPosition.offset) {
                 otherTurn = 'prior'
                 return saved
               }
               let newerSequence = false
-              if (previousStatus?.nativeTurnId && previousStatus.nativeTurnId !== observation.nativeTurnId) {
-                const currentEnd = agentNativeTurnEnd(saved, previousStatus.nativeTurnId)
-                const currentSequence = previousStatus.source === 'native-transcript' ? position?.sequence ?? currentEnd?.sequence : undefined
+              if (previousStatus?.nativeTurnId && !sameTurn) {
                 const laterOrdinal = !changedStream && currentSequence !== undefined && sequence !== undefined
                   ? Number.isSafeInteger(sequence) && sequence > currentSequence : undefined
                 if (laterOrdinal !== undefined && appended !== undefined && laterOrdinal !== appended) {
@@ -14161,7 +14173,7 @@ export class AgentMuxClient {
                     previousEnd.sequence !== observation.sequence || previousEnd.endReason !== observation.endReason)) otherTurn = 'unconfirmed'
                 } else {
                   const previousAt = previousStatus.state === 'working' ? previousStatus.observedAt : currentEnd?.nativeObservedAt
-                  const earlier = observation.sequence === undefined && previousAt !== undefined &&
+                  const earlier = !changedStream && observation.sequence === undefined && previousAt !== undefined &&
                     observation.nativeObservedAt !== undefined && observation.nativeObservedAt < previousAt
                   if (previousEnd || previousStatus.source === 'native-transcript' && previousStatus.state === 'working' && earlier) otherTurn = 'prior'
                   else if (previousStatus.source === 'native-transcript' && ended && earlier) otherTurn = 'unconfirmed'
@@ -14211,7 +14223,7 @@ export class AgentMuxClient {
                 ...(saved.recoveryActivity ? { recoveryActivity: { ...saved.recoveryActivity, evidenceRevision: saved.recoveryActivity.evidenceRevision ?? 1 } } : {}), updatedAt: Math.max(saved.updatedAt, status.observedAt),
                 ...(acceptsAgentActivityState(saved.activityCommit, saved.run, status, saved.semanticStatus) ? {
                   activityCommit: advanceAgentActivityCommit(saved.activityCommit, {
-                    id: JSON.stringify(['activity-state', 'native-transcript', saved.run.runId, observation.recordId]),
+                    id: activityId,
                     source: 'native-transcript', createdAt: eventAt ?? status.observedAt,
                     activityState: { run: { ...saved.run }, state: status.state,
                       ...(status.stateEnteredAt === undefined ? {} : { stateEnteredAt: status.stateEnteredAt }) }

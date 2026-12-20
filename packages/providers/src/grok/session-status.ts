@@ -10,7 +10,8 @@ type AgentPromptExecutionEvidence = {
   failure?: { code: string; message: string; recovery: string; nativeTurnId: string; nativeCode?: string }
 }
 type AgentProviderSessionStatus = {
-  recordId: string; nativeRecordId?: string; initialSnapshot?: true; sequence?: number; nativeTurnId: string
+  recordId: string; nativeRecordId?: string; initialSnapshot?: true; nativeTurnId: string
+  sourcePosition?: { sourceId: string; offset: number }
   state: 'working' | 'done' | 'error' | 'unknown'; endReason?: NonNullable<AgentPromptExecutionEvidence['endReason']>
   nativeObservedAt?: number; failure?: NonNullable<AgentPromptExecutionEvidence['failure']>
 }
@@ -109,7 +110,7 @@ export function grokNativeStatus(services: GrokProcessServices & {
       const unknown = (turn: unknown) => {
         this.latest = null
         this.unknown = text(turn) ? { recordId: hash([this.sourceId, entry.start, 'unconfirmed', turn]), nativeTurnId: turn,
-          sequence: entry.start + 1, state: 'unknown' } : undefined
+          sourcePosition: { sourceId: this.sourceId, offset: entry.start }, state: 'unknown' } : undefined
       }
       const sequence = eventSequence(meta, this.nativeSessionId)
       if (value.method === '_x.ai/session/update' && update.sessionUpdate === 'hook_execution' && update.event_name === 'user_prompt_submit') {
@@ -296,7 +297,8 @@ export function grokNativeStatus(services: GrokProcessServices & {
   function status(evidence: AgentPromptExecutionEvidence): AgentProviderSessionStatus | undefined {
     if (!evidence.nativeTurnId || evidence.state === 'idle') return
     return { recordId: evidence.id, nativeTurnId: evidence.nativeTurnId,
-      ...(evidence.nativeOrdinal === undefined ? {} : { sequence: evidence.nativeOrdinal }),
+      // The prompt reader uses a one-based byte position, not a cross-file event sequence.
+      ...(evidence.nativeOrdinal === undefined ? {} : { sourcePosition: { sourceId: evidence.sourceId, offset: evidence.nativeOrdinal - 1 } }),
       ...(evidence.nativeRecordId === undefined ? {} : { nativeRecordId: evidence.nativeRecordId }), state: evidence.state === 'working' ? 'working' : evidence.endReason === 'failed' ? 'error' : 'done',
       ...(evidence.endReason ? { endReason: evidence.endReason } : {}),
       ...(evidence.observedAt === undefined ? {} : { nativeObservedAt: evidence.observedAt }), ...(evidence.failure ? { failure: evidence.failure } : {}) }
