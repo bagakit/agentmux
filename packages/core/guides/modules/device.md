@@ -35,7 +35,11 @@ replacing their identity.
 The local device owner holds pairing and revocation; encrypted handshake facts identify
 one device, not a general user approval. Read device ls before administering an exact device.
 Pairing changes connectivity and does not create an Agent or accept a Goal. Retain the complete
-returned offer and exact deviceId. Current discovery cannot certify an earlier lost revocation.
+returned offer and exact deviceId. For a reviewed registration, use
+`device revoke --device ID --expected FILE` with JSON containing the original
+`hostId`, the device's `createdAt` and full `keyFingerprint` (null when absent).
+The Host checks these fields in the same write that revokes access across networks.
+A mismatch requires another review. Current discovery cannot certify an earlier lost revocation.
 
 Durable headless Core uses the same original device authority, daemon key and
 revocation records as Host. It exposes `device ls`, encrypted `device hello` and
