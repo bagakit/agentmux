@@ -143,8 +143,12 @@ it('compares both morning hours from the team week, grouping locally and opening
   const plans = () => Array.from(dom.container.querySelectorAll('.team-calendar__members button'), item => item.textContent)
   expect(plans()).toEqual([`${fixtureClock(10, 15)}Brief`, `${fixtureClock(10, 30)}Review2 at the same time`, `${fixtureClock(10, 30)}Check2 at the same time`])
   await dom.click('.team-calendar__members button[aria-label*="Check"]')
+  const selected = '.team-calendar__members button[aria-pressed=true]'
+  expect(dom.container.querySelectorAll(selected)).toHaveLength(1)
+  expect(dom.container.querySelector(selected)?.textContent).toContain('Check')
   expect(dom.container.querySelector('.aw-detail')?.textContent).toMatch(new RegExp(`Check.*${fixtureClock(10, 30)}.*Editorial`))
   await dom.click('.aw-detail-back button')
+  expect(dom.container.querySelector(selected)).toBeNull()
   await dom.click('.team-calendar__back')
   expect(document.activeElement).toBe(dom.container.querySelector(ten))
   await dom.click(members)

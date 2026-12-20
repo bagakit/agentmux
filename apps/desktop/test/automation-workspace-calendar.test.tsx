@@ -248,3 +248,120 @@ it('buckets compact repeats across the fold by actual elapsed time and bounds wo
     expect(later.hourly.get('1')?.items[0]?.slot.at).toBe(at + hour + everyMs)
   }
 })
+
+async function pickFilter(name: string, value: string) {
+  const select = dom.container.querySelector<HTMLSelectElement>('.aw-filters select[aria-label="' + name + '"]')!
+  await act(async () => {
+    select.value = value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(select.value).toBe(value)
+}
+
+it('honors an explicit heartbeat query without overwriting the original calendar layers', async () => {
+  const at = from + 7 * hour
+  const pulse = schedule('care', 'Care', at, 'mote')
+  pulse.origin = 'heartbeat'
+  pulse.occurrences!.push({ scheduleId: 'care', at: at + hour, kind: 'projected', repeat: { everyMs: hour, count: 17 } })
+  const read = await open(() => page([pulse, schedule('normal', 'Other', at)]))
+  await dom.click('.team-calendar__legend [data-kind=mote] input')
+  await dom.click('.aw-filter-button')
+  await pickFilter('Type', 'heartbeat')
+  expect(text('.team-calendar__legend')).toMatch(/1 rule.*18 planned/)
+  expect(text('.team-calendar__canvas')).toContain('Care')
+  expect(text()).not.toContain('No schedules')
+  await pickFilter('Type', '')
+  expect(text('.team-calendar__canvas')).not.toContain('Care')
+  expect(dom.container.querySelector<HTMLInputElement>('[data-kind=mote] input')!.checked).toBe(false)
+  expect(text('.team-calendar__legend')).toContain('1 planned')
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('keeps supervision discoverable across calendar periods, without forecasting checks or triggering an action', async () => {
+  const progress: Row = { title: 'Draft review', target: { kind: 'agent', id: 'team', label: 'Editorial' },
+    ref: { kind: 'progress', hostId: 'local', agentId: 'team', loopId: 'advance' },
+    state: 'active', basis: '1', actions: ['inspect'], ruleLabel: '30 min', nextEligibleAt: from + 3 * hour, origin: 'manual' }
+  const goal: Row = { ...progress, title: 'Launch readiness', state: 'paused', goalId: 'goal', origin: 'goal',
+    nextEligibleAt: undefined, ref: { kind: 'progress', hostId: 'local', agentId: 'team', loopId: 'follow' } }
+  const read = await open(() => page([progress, goal, schedule('normal', 'Ordinary reminder', from + hour)]))
+  await dom.click('.aw-filter-button')
+  await pickFilter('Type', 'goal')
+  expect(text('.aw-results')).toMatch(/Goal supervision.*Paused.*Launch readiness/)
+  expect(text('.aw-results')).not.toContain('Draft review')
+  await dom.click('.aw-rule')
+  expect(text('.aw-detail')).toContain('The supervisor checks this Goal')
+  await dom.click('.aw-detail-back button')
+  await pickFilter('Type', '')
+  expect(text('.aw-results')).toContain('Draft review')
+  expect(text('.aw-results')).not.toContain('Ordinary reminder')
+  await dom.click('.aw-tabs button:first-child')
+  await dom.click('.team-calendar__open-checks')
+  expect(text('.aw-results')).toContain('Next check from now')
+  expect(text('.aw-results')).toMatch(new RegExp(`Continuous progress.*${fixtureClock(3, 0)}`))
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('puts the selected occurrence before the rule deadline and distinguishes sender from receiver', async () => {
+  const at = from + 4 * hour
+  const direct: Row = { ...schedule('assign', 'Review', at, 'mote'), assignment: { kind: 'direct' } }
+  direct.occurrences!.push({ kind: 'projected', at: at + 48 * hour, scheduleId: 'assign' })
+  const read = await open(() => page([direct, schedule('receive', 'Receive', at, 'mote')]))
+  await dom.click('.aw-filter-button')
+  await pickFilter('Target role', 'assigned')
+  expect(text('.team-calendar__canvas')).not.toContain('Receive')
+  await dom.click(`[data-calendar-hour="${fixtureDay(20817)}:4"]`)
+  expect(text('.aw-detail')).toMatch(new RegExp(`Selected occurrence.*Dec 30.*Assigned by.*Direct.*Rule details.*Next due${fixtureClock(4, 0)}`))
+  await dom.click('.aw-detail-back button')
+  await pickFilter('Target role', 'receiver')
+  expect(text('.team-calendar__canvas')).toContain('Receive')
+  expect(text('.team-calendar__canvas')).not.toContain('Review')
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('surfaces the original unresolved input in review even without a last tick, never a normal paused schedule', async () => {
+  const at = from + hour * 4
+  const pending: Row = { ...schedule('pending', 'Confirm source', at), inputUnconfirmed: true, forecastBlocked: true, state: 'paused' }
+  const invalid: Row = { ...schedule('both', 'Confirm timing', at), issue: 'invalid-time',
+    inputUnconfirmed: true, forecastBlocked: true, state: 'paused' }
+  const other: Row = { ...schedule('stopped', 'Normal pause', at), state: 'paused', forecastBlocked: true }
+  await open(() => page([pending, invalid, other]))
+  await dom.click('.aw-tabs [data-view=attention]')
+  expect(text('.aw-rule[title^="Confirm source"]')).toContain('Input unconfirmed')
+  expect(text('.aw-results')).not.toContain('Normal pause')
+  await dom.click('.aw-rule[title^="Confirm timing"]')
+  expect(text('.aw-detail')).toContain('Check timing · Input unconfirmed')
+  expect(text('.aw-detail')).toContain('Check its receipt')
+})
+
+it('leaves the role unknown on a rules-only Mote response and never infers a receiver', async () => {
+  const read = await open((_host, input) => {
+    if (input.window) throw Error('Unsupported parameter')
+    const { occurrences, forecastBlocked, ...unknown } = schedule('unknown', 'Unclassified', from + 9 * hour, 'mote')
+    return page([unknown])
+  })
+  await viewRules()
+  await dom.click('.aw-rule')
+  expect(text('.aw-detail')).toContain('Role unconfirmed')
+  expect(text('.aw-detail')).not.toContain('Receiver')
+  await dom.click('.aw-detail-back button')
+  await dom.click('.aw-filter-button')
+  for (const role of ['receiver', 'assigned']) {
+    await pickFilter('Target role', role)
+    expect(text('.aw-results')).not.toContain('Unclassified')
+  }
+  await pickFilter('Target role', '')
+  expect(text('.aw-rule')).toContain('Unclassified')
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('limits empty claims to the selected hour and loaded part of each day', async () => {
+  const read = await open(() => page([schedule('one', 'Later', from + 9 * hour)], 'more'))
+  await dom.click(`[data-calendar-hour="${fixtureDay(20815)}:8"]`)
+  expect(text('.team-calendar__agenda')).toContain('No loaded schedules for this hour')
+  await dom.click('.team-calendar__back')
+  await mode('members')
+  expect(text('.team-calendar__members')).toContain('Later')
+  await dom.click('button[aria-label="Next period"]')
+  expect(text('.team-calendar__agenda')).toContain('No loaded schedules for this day')
+  expect(read).toHaveBeenCalledOnce()
+})

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fixtureEpoch, fixtureDay } from '../../../test/fixture-values.mjs'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -558,4 +559,73 @@ it('keeps identical public titles distinguishable in the list, batch and frozen 
   await click(action('Preview · 2'))
   expect(all('.aw-item')[1]!.textContent).toContain('other-schedule')
   expect(controller.apply).not.toHaveBeenCalled()
+})
+
+it('keeps a saved Host filter pinned after use, across a replacement and return of its original Runtime', async () => {
+  const target = (owner: string) => ({
+    ...host('studio', [rule('From ' + owner, 'studio')]), ownerRuntimeId: owner, connectionKey: owner + '-connection',
+  })
+  const original = { hostId: 'studio', owner: 'alpha', kind: '', query: '', role: '', target: '' } as const
+  props.hosts = [target('alpha')]
+  props.renderCalendar = ({ rows }) => <output>{rows.map(row => row.title)}</output>
+  props.renderSavedFilters = ({ value, available, onApply }) => <>
+    <button disabled={!available(original)} onClick={() => onApply(original)}>Apply studio</button>
+    <button disabled={!available(value)}>Save again</button>
+  </>
+  draw()
+  await click(find('.aw-filter-button'))
+  await click(action('Apply studio'))
+  expect(find('output').textContent).toBe('From alpha')
+  props.hosts = [target('beta')]
+  draw()
+  expect(find('output').textContent).toBe('')
+  expect(container.textContent).toContain('Original host unavailable')
+  await click(find('.aw-filter-button'))
+  expect(action('Save again').hasAttribute('disabled')).toBe(true)
+  expect(action('Apply studio').hasAttribute('disabled')).toBe(true)
+  props.hosts = [target('alpha')]
+  draw()
+  expect(find('output').textContent).toBe('From alpha')
+  props.hosts = [target('beta')]
+  draw()
+  await click(action('Clear'))
+  expect(find('output').textContent).toBe('From beta')
+})
+
+it('resolves an exact local saved target without a remote runtime and does not keep the window generation', async () => {
+  const local = host('local', [rule('One', 'local'), rule('Two', 'local')])
+  props.hosts = [{ ...local, connectionKey: 'window-one' }]
+  props.renderCalendar = ({ rows }) => <output>{rows.map(row => row.title)}</output>
+  let bookmark: import('../src/automation').AutomationFilters | undefined
+  props.renderSavedFilters = ({ value, available, onApply }) =>
+    <button disabled={!available(bookmark ?? value)} onClick={() => {
+      if (bookmark) onApply(bookmark)
+      else bookmark = value
+    }}>Bookmark</button>
+  draw()
+  await click(find('.aw-directory button[title^="Assistant"]'))
+  await click(find('.aw-filter-button'))
+  await click(action('Bookmark'))
+  expect(bookmark?.target).not.toContain('window-one')
+  await click(find('.aw-directory button[title="All targets"]'))
+  props.hosts = [{ ...local, connectionKey: 'window-two' }]
+  draw()
+  await click(action('Bookmark'))
+  expect(find('output').textContent).toBe('One')
+  expect(props.onManage).not.toHaveBeenCalled()
+})
+
+it('keeps day headings and the date picker in the selected display zone across midnight', async () => {
+  props.calendarTimeZone = 'Pacific/Kiritimati'
+  const at = fixtureEpoch(20816, 36000)
+  props.hosts = [host('host-a', [
+    rule('Before', 'host-a', { nextEligibleAt: at - minute }),
+    rule('After', 'host-a', { nextEligibleAt: at }),
+  ])]
+  draw()
+  expect(all('.aw-day')).toHaveLength(2)
+  await click(find('.aw-filter-button'))
+  filterRules(find('input[type=date]') as HTMLInputElement, fixtureDay(20817))
+  expect(all('.aw-rule')).toHaveLength(1)
+  expect(find('.aw-rule').textContent).toContain('After')
 })

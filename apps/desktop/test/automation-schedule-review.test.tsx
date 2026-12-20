@@ -30,7 +30,8 @@ const element = <T extends HTMLElement = HTMLButtonElement,>(selector: string) =
 const click = (selector: string) => act(async () => element(selector).click())
 const input = () => element<HTMLTextAreaElement>(prompt)
 const refusal = (code: string) => Object.assign(new Error('Original schedule refused.'), { code })
-const receipt = (schedule: ContinuousProgressLoop) => ({ schedule, executionScope: 'connected-host' as const, diskDurability: 'confirmed' as const })
+const inspectResult = (schedule: ContinuousProgressLoop) => ({ schedule, executionScope: 'connected-host' as const })
+const receipt = (schedule: ContinuousProgressLoop) => ({ ...inspectResult(schedule), diskDurability: 'confirmed' as const })
 type Request = Parameters<typeof api.schedule.create>[0]
 function saved(request: Request) {
   return receipt({ ...request.target!, loopId: 'saved', status: 'active', creationOperationId: request.operationId,
@@ -472,7 +473,7 @@ it('rechecks a stale control revision and lets the user explicitly act on the ne
   const pause = vi.spyOn(api.schedule, 'pause').mockRejectedValueOnce(refusal('SCHEDULE_REVISION_CONFLICT'))
     .mockImplementation(async request => receipt({ ...latest, revision: 3, status: 'paused',
       lastMutation: { action: 'pause', operationId: request.operationId, expectedRevision: request.expectedRevision } }))
-  const inspect = vi.spyOn(api.schedule, 'inspect').mockResolvedValue(receipt(latest))
+  const inspect = vi.spyOn(api.schedule, 'inspect').mockResolvedValue(inspectResult(latest))
   await dom.render(<CalendarScheduleControl target={target} unified />)
   const toggle = '.schedule-arrangement__toggle'
   await click(toggle)
@@ -490,7 +491,7 @@ it.each(['before back', 'after back', 'lost reply', 'manual check', 'conflict', 
   useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, peer] },
     hostTransports: { peer: { state: 'connected', transport: 'ssh', fallback: false, observedAt: 2, establishedAt: 1, runtimeId: 'remote' } } })
   vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
-  vi.spyOn(api.schedule, 'inspect').mockResolvedValue(receipt(schedule))
+  vi.spyOn(api.schedule, 'inspect').mockResolvedValue(inspectResult(schedule))
   const reply = deferred<void>()
   let current = schedule
   const pause = vi.spyOn(api.schedule, 'pause').mockImplementation(async ({ operationId, expectedRevision }) => {
@@ -511,7 +512,7 @@ it.each(['before back', 'after back', 'lost reply', 'manual check', 'conflict', 
   await click('.aw-detail section button')
   if (order === 'manual check' || order === 'conflict') {
     current = { ...schedule, revision: 2, status: 'paused' }
-    vi.mocked(api.schedule.inspect).mockResolvedValue(receipt(current))
+    vi.mocked(api.schedule.inspect).mockResolvedValue(inspectResult(current))
     if (order === 'conflict') {
       pause.mockRejectedValueOnce(refusal('SCHEDULE_REVISION_CONFLICT'))
       await click('.schedule-arrangement__toggle')
@@ -538,7 +539,7 @@ it.each(['before back', 'after back', 'lost reply', 'manual check', 'conflict', 
     vi.mocked(api.schedule.inspect).mockImplementationOnce(async () => {
       await inspection.promise
       current = { ...schedule, revision: 2, status: 'paused', lastMutation: { operationId, action: 'pause', expectedRevision } }
-      return receipt(current)
+      return inspectResult(current)
     })
     const check = [...document.querySelectorAll('button')].find(button => button.textContent === 'Check original operation')
     await act(async () => check!.click())

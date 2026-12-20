@@ -265,7 +265,7 @@ it('opens the saved predicate from the Desktop calendar without another Host req
   useAppStore.setState({ config: { ...composerConfig, automation: { calendarTimezone: 'UTC' } } })
   const host = vi.spyOn(api.automation, 'workspace').mockImplementation((async (_host, method) => {
     if (method !== 'automation.list') throw Error('Unexpected action')
-    return { ownerRuntimeId: 'local-original', asOf: at - 1000, coverage: [{ source: 'timing', state: 'complete' }],
+    return { asOf: at - 1000, coverage: [{ source: 'timing', state: 'complete' }],
       rows: ['Review', 'Planning'].map(id => ({
         ref: { hostId: 'local', kind: 'schedule', scheduleId: id }, title: id, nextEligibleAt: at,
         target: { kind: 'agent', label: id, id }, origin: 'manual', state: 'active', ruleLabel: 'Daily',
@@ -284,4 +284,43 @@ it('opens the saved predicate from the Desktop calendar without another Host req
   expect(container.querySelector('.team-calendar__canvas')?.textContent).toContain('Review')
   expect(host.mock.calls.map(([, method]) => method)).toEqual(['automation.list'])
   expect(write).not.toHaveBeenCalled()
+})
+
+it('keeps missing native filters empty after a fenced reread and accepts the first explicit save', async () => {
+  const owner = await setup()
+  await render()
+  await click(toggle)
+  await click(toggle)
+  await owner.rereadFencedRoot()
+  await click(toggle)
+  await name('After recovery')
+  expect(button(submit).disabled).toBe(false)
+  expect(write).not.toHaveBeenCalled()
+  await click(submit)
+  await settle()
+  expect(JSON.parse((await saved()).desktopFragments[member]).items).toEqual([{ name: 'After recovery', filters: value }])
+})
+
+it('bounds the encoded fragment on the Desktop checkpoint path without trimming a filter or blocking deletion', async () => {
+  const filters = { ...value, query: '测'.repeat(4096) }
+  const original = payload(Array.from({ length: 5 }, (_, i) => ({ name: 'Saved ' + i, filters })))
+  const owner = await setup(original)
+  await render(filters)
+  await click(toggle)
+  await name('Another')
+  await click(submit)
+  expect(container.textContent).toContain('Saved filters are full')
+  expect(owner.read(member)).toBe(original)
+  expect(write).not.toHaveBeenCalled()
+  await click('button[aria-label="Delete Saved 0"]')
+  await click('li:first-child button:nth-child(2)')
+  await settle()
+  await click(submit)
+  await settle()
+  expect(JSON.parse((await saved()).desktopFragments[member]).items[0].filters).toEqual(filters)
+  await owner.load('automationBatches', () => {})
+  owner.write('automationBatches', '[]')
+  await owner.checkpoint('automationBatches')
+  const unrelated = JSON.parse(write.mock.calls.at(-1)![0]).desktopFragments[member]
+  expect(Buffer.byteLength(JSON.stringify(unrelated))).toBeLessThanOrEqual(64 * 1024)
 })

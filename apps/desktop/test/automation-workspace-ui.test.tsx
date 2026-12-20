@@ -209,7 +209,7 @@ it('publishes a confirmed progress update after leaving the editor', async () =>
   expect(update).toHaveBeenCalledOnce()
   await backToRule()
   await act(async () => response.resolve())
-  expect(dom.container.querySelector('.aw-detail section')?.textContent).toContain('17 min')
+  expect(dom.container.querySelector('.aw-detail dt + dd')?.textContent).toBe('17 min')
   expect(reads()).toEqual(['local'])
 })
 
