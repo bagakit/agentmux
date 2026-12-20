@@ -8,7 +8,6 @@ import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapsh
 import { useAppStore } from '../src/renderer/src/store'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { directoryIdentity, originalTopicAddress } from '../src/shared/space-addresses'
-import { allStyles } from './helpers/styles'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { qualityTopics, seedTopicNavigation, topicConfig, topicCategory, topicWorkspace } from './fixtures/topics-navigation-quality'
 
@@ -308,7 +307,7 @@ it('keeps filtered disclosure parents reachable without suggesting a collapse ac
   }
 })
 
-it('weakens continuous path groups without removing their project identity or collapse control', async () => {
+it('keeps an automatic directory group’s own icon, identity and disclosure alongside manual project groups', async () => {
   await mount()
   expect(container!.querySelector('[aria-label="Project groups"]')).not.toBeNull()
   expect(container!.querySelector('[data-project-group="work-group"]')).not.toBeNull()
@@ -318,12 +317,13 @@ it('weakens continuous path groups without removing their project identity or co
   expect(group.className).toContain('project-rail-group__header')
   expect(group.getAttribute('aria-label')).toContain('2 projects')
   expect(group.getAttribute('aria-expanded')).toBe('true')
-  const styles = allStyles()
-  const header = styles.match(/\.project-rail-group__header\s*\{([^}]*)\}/)?.[1] ?? ''
-  expect(header).toContain('opacity: .72')
-  expect(header).toContain('min-height: calc(var(--rail-row-min) - 2px)')
+  expect(group.dataset.spaceIconTarget).toBe(groupKey)
+  await act(async () => useAppStore.setState({ spaceObjectIcons: { [groupKey]: 'book' } }))
+  expect(group.querySelector('[data-space-icon="book"]')).not.toBeNull()
+  expect(group.closest('[data-space-entry]')?.querySelector('[aria-label="Actions for directory group work"]')).not.toBeNull()
   expect(container!.querySelectorAll('[data-workspace-id]')).toHaveLength(4)
   await act(async () => group.click())
+  expect(group.querySelector('[data-space-icon="book"]')).not.toBeNull()
   expect(container!.querySelectorAll('[data-workspace-id]')).toHaveLength(1)
   expect(container!.querySelector('[data-workspace-id="solo"]')).not.toBeNull()
   expect(container!.querySelector('[data-workspace-id="beta"]')).toBeNull()

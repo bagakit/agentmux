@@ -33,12 +33,17 @@ it('keeps the configured order and joins only the exact original folder, includi
   expect(byHost.get('remote')).toMatchObject([{ overview: remote, workspaces: [] }])
 })
 
-it('shows both overview-only projects as peers even when their backing directories are siblings', () => {
-  const first = overview('Notes', fixturePath('storage/one'))
-  const second = overview('Inbox', fixturePath('storage/two'))
-  const rows = spaceProjects([], [first, second]).byHost.get('local')!
-  expect(rows.map(item => item.name)).toEqual(['Notes', 'Inbox'])
-  expect(projectRailTree(rows).map(group => group.label)).toEqual([null, null])
+it('groups overview siblings under their own directory alongside the home project without creating workspaces', () => {
+  const first = overview('Notes', fixturePath('home/storage/one'))
+  const second = overview('Inbox', fixturePath('home/storage/two'))
+  const home = projectWorkspaces([{ ...workspace, path: fixturePath('home') }])
+  const rows = spaceProjects(home, [first, second]).byHost.get('local')!
+  const groups = projectRailTree(rows)
+  expect(groups.map(group => group.label)).toEqual([null, 'storage'])
+  expect(groups[1]!.nodes.map(({ project, parentId }) =>
+    [project.id, parentId, project.workspaces, project.folder])).toEqual([
+    [first.category.spaceId, null, [], undefined], [second.category.spaceId, null, [], undefined]
+  ])
 })
 
 it.each([{ hostId: 'another' }, { directoryPath: fixturePath('other/path') }])(

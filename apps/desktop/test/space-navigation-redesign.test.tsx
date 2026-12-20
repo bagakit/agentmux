@@ -373,3 +373,44 @@ it('a real Topic activity consumer ignores unrelated timelines but updates from 
   expect(activity.title).toContain('Review Space navigation')
   expect(useAppStore.getState().sessions).toEqual([owned])
 })
+
+it('edits a directory group icon without selecting a project or changing the same path on another Host', async () => {
+  await mount([topic('view:a', 'A')])
+  const path = _hygiene_fixturePath('private/categories')
+  const key = directoryIdentity('local', path)
+  const other = directoryIdentity('remote', path)
+  const siblingPath = path + '/archive'
+  const sibling = { ...topicCategory, categoryId: UNCLASSIFIED_TOPIC_CATEGORY_ID, title: 'Archive',
+    directoryPath: siblingPath, spaceId: directoryIdentity('local', siblingPath) }
+  await act(async () => useAppStore.setState(({ config }) => ({
+    topicCategories: [topicCategory, sibling],
+    config: { ...config!, appearance: { ...config!.appearance, spaceObjectIcons: { [other]: 'brain' } } },
+    spaceObjectIcons: { [other]: 'brain' }
+  })))
+  const save = vi.spyOn(api.config, 'save').mockImplementation(async next => next)
+  const header = () => button('.project-rail-group__header')
+  const change = async (selector: string) => {
+    header().focus()
+    await act(async () => header().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ContextMenu' })))
+    const actions = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(actions.map(node => node.textContent)).toEqual(['Change icon…'])
+    await selectMenuItem(actions[0]!)
+    // Radix releases the menu focus scope before handing off to the picker.
+    await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))
+    const choice = document.querySelector<HTMLButtonElement>(selector)
+    expect(choice).not.toBeNull()
+    await act(async () => choice!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Save icon"]')!.click())
+  }
+  expect(header().textContent).toBe('categories')
+  await change('[aria-label="Book icon"]')
+  expect(save.mock.calls[0]?.[0].appearance.spaceObjectIcons).toEqual({ [key]: 'book', [other]: 'brain' })
+  await act(async () => header().click())
+  expect(header().getAttribute('aria-expanded')).toBe('false')
+  expect(header().querySelector('[data-space-icon="book"]')).not.toBeNull()
+  await change('.space-icon-picker__automatic')
+  expect(save.mock.calls[1]?.[0].appearance.spaceObjectIcons).toEqual({ [other]: 'brain' })
+  expect(header().querySelector('[aria-label="Automatic path group"]')).not.toBeNull()
+  expect(header().getAttribute('aria-expanded')).toBe('false')
+  expect(useAppStore.getState().activeWorkspaceId).toBe('alpha')
+})
