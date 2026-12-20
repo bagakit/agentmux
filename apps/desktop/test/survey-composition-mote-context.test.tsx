@@ -31,6 +31,9 @@ const actualSend = useAppStore.getState().send
 let app: MoteAppFixture | undefined
 afterEach(async () => { await app?.dispose(); app = undefined; observations.owner = null; observations.leaf = null; observations.owners = [] })
 it('[composition-mote] ordinary Work retains the same Main dialogue scope and real Composer sends with its exact original target', async () => {
+  // Logical Main delivery checkpoints the original request through the real user-state owner.
+  const dispose = await useAppStore.getState().initialize()
+  dispose?.()
   app = createMoteApp()
   const current = { hostId: 'local', sessionId: defaultAgent.id, displayWorkspaceId: scratchWorkspace.id, groupId: 'mote-group', tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId }
   const topic = { ...moteTopics[0]!, quickMode: { status: 'saved' as const, version: 'original-main-settings', defaults: { conversation: current } } }
@@ -47,6 +50,7 @@ it('[composition-mote] ordinary Work retains the same Main dialogue scope and re
   vi.spyOn(api.files, 'readDirectory').mockResolvedValue([])
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+  const dialogue = vi.spyOn(api.moteDialogue, 'submitInput').mockResolvedValue({ input: null, route: null, record: null })
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, _text, id) => promptCarrierWaiting(control.agentSessionId, control.run.runId, id))
   await app.mount()
   await vi.waitFor(() => expect(observations.owner?.page?.main.roleRevision).toBe('original-main-role'))
@@ -58,10 +62,22 @@ it('[composition-mote] ordinary Work retains the same Main dialogue scope and re
   const surface = terminal!.closest<HTMLElement>('.agent-surface')!
   expect(surface.closest('[data-workbench-tab-id]')).not.toBeNull()
   expect(surface.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
-  await moteType(surface.querySelector<HTMLElement>('[aria-label="Message Agent"]')!, 'Continue the original Work Main')
-  const send = [...surface.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Send' || button.getAttribute('aria-label') === 'Send')!
+  // Work's fixed Mote editor belongs to the current workbench frame, outside the Agent Region.
+  const composer = await vi.waitFor(() => {
+    const visible = [...app!.container.querySelectorAll<HTMLElement>('.workbench-context-frame .mote-composer-surface')]
+      .filter(node => !node.closest('[hidden], [inert], [aria-hidden="true"]'))
+    expect(visible).toHaveLength(1)
+    return visible[0]!
+  })
+  await moteType(composer.querySelector<HTMLElement>('[aria-label="Message Agent"]')!, 'Continue the original Work Main')
+  const send = [...composer.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Send' || button.getAttribute('aria-label') === 'Send')!
   await moteClick(send)
-  await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
-  expect(submit.mock.calls[0]![4]?.moteMain).toEqual({ target, expectedRoleRevision: 'original-main-role' })
+  await vi.waitFor(() => expect(dialogue).toHaveBeenCalledOnce())
+  expect(dialogue.mock.calls[0]![0]).toMatchObject({
+    target, originalTerminal: { hostId: defaultAgent.control.hostId, agentSessionId: defaultAgent.control.agentSessionId,
+      expectedRoleRevision: 'original-main-role', expectedRun: defaultAgent.control.run },
+    thread: { prompt: 'Continue the original Work Main', operationId: expect.any(String) }
+  })
+  expect(submit).not.toHaveBeenCalled()
   expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })

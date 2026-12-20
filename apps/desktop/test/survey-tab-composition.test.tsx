@@ -2151,6 +2151,7 @@ it('[page-order] actual Source CLI changes and reads exact order, refuses a stal
         process.stdout.write(JSON.stringify({pid: process.pid, pages: record.state.surveyPageReferences}))
       ` },
       outfile: reader, bundle: true, platform: 'node', format: 'esm',
+      banner: { js: "import {createRequire as __createRequire} from 'node:module'; const require=__createRequire(import.meta.url);" },
       plugins: [{ name: 'survey-order-source', setup(builder: import('../../../packages/core/node_modules/esbuild').PluginBuild) {
         builder.onResolve({ filter: /^@agentmux\// }, ({ path }) => ({ path: resolveSource(path) }))
       } }]
