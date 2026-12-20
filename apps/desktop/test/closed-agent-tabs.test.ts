@@ -397,3 +397,68 @@ it('Keep Session & Close remains closed through membership refresh and explicit 
   expect(regions[0]!.runId).toBe(closed.control.run.runId)
   expect(api.sessions.stop).not.toHaveBeenCalled()
 })
+
+it('keeps the attached Agent and unresolved leaf after a rejected Launcher close and the next Store save', async () => {
+  const tabId = survivor.id, regionId = 'new-launcher'
+  const closeOwner = await connectWorkbenchCloseApiOwner()
+  try {
+    const write = vi.mocked(api.spatial.commit).mockImplementation(input => owner.commitLayout(input))
+    useAppStore.setState(state => ({ tabs: { ...state.tabs, [tabId]: addWorkbenchRegion(state.tabs[tabId]!, 'file-region', 'right',
+      { kind: 'launcher', workspaceId: 'workspace', regionId }) } }))
+    await useAppStore.getState().retryWorkbenchSave()
+    const state = useAppStore.getState(), before = (await owner.readForLayout())!
+    expect(before.graph.regions.find(region => region.regionId === regionId)).toMatchObject({ tabId, kind: 'launcher' })
+    const target = { kind: 'region' as const, tabId, regionId, displayWorkspaceId: 'workspace', groupId: 'group' }
+    const prepared = await state.prepareWorkbenchClose({ target, keepAgentSessions: true })
+    const split = addWorkbenchRegion(state.tabs[tabId]!, 'file-region', 'down', {
+      kind: 'file', workspaceId: 'workspace', path: 'later.md', regionId: 'unresolved'
+    })
+    const remote = desktopSpatialGraph({ ...state, tabs: { ...state.tabs, [tabId]: split } }, [], before.graph)
+    const missing = remote.regions.find(region => region.regionId === 'unresolved')!
+    remote.regions = remote.regions.filter(region => region !== missing)
+    const attachment = { tabId, regionId, agentSessionId: closed.control.agentSessionId, runId: closed.control.run.runId,
+      execution: { hostId: closed.hostId, cwd: closed.workspacePath } }
+    let attached = false
+    write.mockImplementationOnce(async input => {
+      if (!input.allowEntityRemoval || input.graph.regions.some(region => region.regionId === regionId)) throw Error('Expected the original Launcher removal')
+      await owner.commitLayout({ expectedRevision: before.revision, graph: remote })
+      const receipt = await owner.attachLauncherAgent({ ...attachment, resource: { workspaceId: 'workspace', phase: 'attached',
+        agentPresentation: { hostId: closed.hostId, agentSessionId: closed.control.agentSessionId, sessionId: closed.id } } })
+      attached = receipt.outcome === 'attached'
+      return owner.commitLayout(input)
+    })
+    const applied = await state.applyWorkbenchClose(prepared)
+    expect(attached).toBe(true)
+    expect(applied).toBe(false)
+    const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: prepared.operationId })
+    expect(operation).toMatchObject({ outcome: 'partial', clientProjection: { applied: false, retainedRegions: [regionId], removedRegions: [] } })
+    // The mounted fallback still shows the old Launcher. Its next capture must not publish it back to Core.
+    const separate = { kind: 'file', workspaceId: 'workspace', path: 'other.md', regionId: 'other-file' } as const
+    useAppStore.setState(current => ({ tabs: { ...current.tabs, [originalTab.id]: addWorkbenchRegion(
+      current.tabs[originalTab.id]!, originalRegion.regionId, 'down', separate) } }))
+    await useAppStore.getState().retryWorkbenchSave()
+    const saved = (await new AgentMuxSpatialStateStore(owner.path).readForLayout())!
+    expect(saved.graph.regions.find(region => region.regionId === regionId)).toMatchObject({ ...attachment, kind: 'agent' })
+    expect(saved.graph.tabLayouts[tabId]!.root).toEqual(split.layout.root)
+    expect(saved.graph.resources['region:unresolved']).toMatchObject({ path: 'later.md' })
+    expect(saved.graph.regions.some(region => region.regionId === 'unresolved')).toBe(false)
+    expect(saved.graph.regions.find(region => region.regionId === separate.regionId)).toMatchObject({ tabId: originalTab.id, kind: 'file' })
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+    // The old leaf cannot overwrite the Agent, but a new local split on this very Tab is still an edit.
+    const sibling = { kind: 'file', workspaceId: 'workspace', path: 'sibling.md', regionId: 'sibling-file' } as const
+    useAppStore.setState(current => ({ tabs: { ...current.tabs,
+      [tabId]: addWorkbenchRegion(current.tabs[tabId]!, 'file-region', 'down', sibling) } }))
+    await useAppStore.getState().retryWorkbenchSave()
+    const edited = (await new AgentMuxSpatialStateStore(owner.path).readForLayout())!
+    expect(edited.graph.regions.find(region => region.regionId === regionId)).toMatchObject({ ...attachment, kind: 'agent' })
+    expect(edited.graph.tabs.find(tab => tab.tabId === tabId)?.regionIds).toEqual(
+      expect.arrayContaining(['unresolved', regionId, sibling.regionId]))
+    // A complete projection must take over from the fallback, including the Agent on the original leaf.
+    await owner.commitLayout({ expectedRevision: edited.revision, graph: { ...edited.graph, regions: [...edited.graph.regions, missing] } })
+    await useAppStore.getState().retryWorkbenchSave()
+    const repaired = useAppStore.getState().tabs[tabId]!
+    expect(repaired.regions[regionId]).toMatchObject({ kind: 'agent', sessionId: closed.id })
+    expect(repaired.regions.unresolved).toMatchObject({ kind: 'file', path: 'later.md' })
+    expect(repaired.regions[sibling.regionId]).toMatchObject(sibling)
+  } finally { await closeOwner.dispose() }
+})
