@@ -75,7 +75,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 发送时间倒序可用 `topicId` 筛选[本机话题](../architecture/context/human.md#按变化查阅)，续读保留此条件。首读传 `anchor` 则按当前版本序号定位含命中本身的前后文，不能同时传话题、日期或游标。原版本失效返回 `INVALID_CONTROL_REQUEST`。续读去掉 `anchor`，用上表双字段游标查更早消息。
 
-本人点读图文引用时，向 `context.history` 传 `{source,recent:true,bodies:true,order:"sent",rich:"detailed",referencesOf:sequence}`。支持这项查询的 Host 也允许点读时选 `rich:"styled"`，此时只返回原样式字段。该请求独立于范围、话题、定位、页数和游标。回执按发送时间倒序包含指定当前版本、能找到的直接父消息和可确认的根消息，去重后最多三条，`next:null`。仅按同一来源的明确关系取件，未找到父消息或话题编号不对应消息时不补邻条。原版本失效要求刷新。正文可能受页预算限制，媒体只返回原引用，图片字节另由 `context.resource` 读取。
+本人点读图文引用时，向 `context.history` 传 `{source,recent:true,bodies:true,order:"sent",rich:"structured",referencesOf:sequence}`。支持这项查询的 Host 也允许点读时选 `"detailed"` 或 `"styled"`，回执只使用对应版本的字段。该请求独立于范围、话题、定位、页数和游标。回执按发送时间倒序包含指定当前版本、能找到的直接父消息和可确认的根消息，去重后最多三条，`next:null`。仅按同一来源的明确关系取件，未找到父消息或话题编号不对应消息时不补邻条。原版本失效要求刷新。正文可能受页预算限制，媒体只返回原引用，图片字节另由 `context.resource` 读取。
 
 两种倒序都可返回 `hooks`，按回执 ID 倒序最多五项，更多时附 `moreHooks:true`。每项关联 `receiptId, subscriptionId`，`event, status` 见[事件回执](#human-context-事件规则)。`at` 是批次记录时间，同批后续消息可能更晚。缺记录只表示没有该版本的本机命中证据。查询不触发执行或核验送达。
 
@@ -83,10 +83,11 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 倒序 `context.history` 加 `bodies:true` 返回预算内的正文。截断时用 `context.item` 按原 `source` 和 `sequence` 点读当前版本。两者都不访问平台。完整记录可带 `parts`，分别位于历史行或单项结果根部，按顺序给出文字、HTTP(S) 链接、图片、音视频和文件引用。
 
-`context.sources` 的 `rich` 用于协商本人阅读格式。客户端首读请求 `rich:"detailed"`，按每个来源返回的 `canReadRichHistory` 原值读取倒序正文或 `context.item`。仅当 Host 明确拒绝该参数时，依次尝试 `"styled"`、`true` 和省略。续页沿用已确认的格式。只有确认 `"detailed"` 才自动补读页外引用。省略时沿用原部件类型。
+`context.sources` 的 `rich` 用于协商本人阅读格式。客户端首读请求 `rich:"structured"`，按每个来源返回的 `canReadRichHistory` 原值读取倒序正文或 `context.item`。仅当 Host 明确拒绝该参数时，依次尝试 `"detailed"`、`"styled"`、`true` 和省略。续页沿用已确认的格式。只有确认 `"detailed"` 或 `"structured"` 才自动补读页外引用。省略时沿用原部件类型。
 
 - `"styled"` 在 `true` 的基础上允许文字与链接携带可选 `style`。连接器可指定角色、语气色与行内强调。取值见 [ContextMessageStyle](../../packages/core/src/context/message-content.ts)。表格可附 `markdownColumns`，列号从零起，非空且严格递增。只有这些列的正文单元格解释 Markdown。表头与其他列按字面显示。客户端不接受 CSS 或可执行动作。
 - `"detailed"` 在 `"styled"` 的基础上允许标题首个文字或链接部件带 `disclosure:{size,expanded,titleSize?}`。单部件标题省略 `titleSize`。多部件标题用 `titleSize` 给出含首项在内的文字和链接部件数。正整数 `size` 按原部件计数，覆盖紧随整个标题的正文，含嵌套标题与内容。内层不能越过外层结尾。`expanded` 仅指定初始开合。折叠不改变原文、顺序和取件资格。个人历史的 `people` 可另带 `alternateName`、`jobTitle`，仅供本人识别当页作者，每项最多 256 个代码单元。
+- `"structured"` 在 `"detailed"` 上增加 `{kind:"columns",sizes,weights?}`。至少两列，`sizes` 的各正整数依次划分紧随其后的原部件，嵌套标记也计数。列、标题和折叠正文不能跨越所属范围。`weights` 与列数相同，每项为 1 至 100 的整数，省略时各列等宽。文字与链接支持标签、表情、人物及对齐提示，标题可标 1 至 6 级。表格 `align` 按表头列数给出 left、center、right 或 null。仅代码可以标注 `language`，限 1 至 48 个英文字母、数字或 `_+#.-`。
 - `true` 支持 Markdown、代码与表格。`format:"literal"` 标记只读行内文字，不识别自动链接。历史页可另带去重的 `people`，按页内 `senderId` 关联姓名、头像和观察时间。头像数据地址每页合计最多 256 KiB。
 - `context.resource` 要求来源仍启用并保留全文。传原 `source, sequence, resourceId`，资源须在当前全文记录内，不接受 URL 或路径。默认用原账号取原件（最多 8 MiB），响应回显身份并返回 `mimeType, base64`。
 - `canPreviewImages:true` 时可加 `purpose:"preview"`，只接受明确的图片部件。回显用途，预览最多 256 KiB。命中[本机缓存](../architecture/context/human.md#个人资料与图片缓存)也核对读取资格，未命中可向原平台取图。Mote 订阅无权调用。
