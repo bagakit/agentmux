@@ -1,7 +1,8 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, rename } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxError } from '../src/errors.js'
+import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -92,6 +93,44 @@ it('reads only the requested route and exact Session while unscoped inspection s
     expect(other).not.toHaveBeenCalled()
     expect(inventory).not.toHaveBeenCalled()
     expect(forward).not.toHaveBeenCalled()
+  }
+  Object.assign(task.meta, { benchmark })
+  keepRun(h)
+})
+it('inspects the current display label once per original revision without projecting unrelated layouts', async ({ task }) => {
+  const h = await originalOwner()
+  const target = { kind: 'agent-session', agentSessionId: 'healthy' } as const
+  const benchmark: Record<string, unknown> = {}
+  for (const width of [1, 1000]) {
+    const spatial = new AgentMuxSpatialStateStore(join(h.root, 'labels-' + width + '.json'))
+    await spatial.commit({ expectedRevision: 0, graph: {
+      spaces: [], zones: [], bindings: [], layouts: {}, tabs: [], regions: [], tabLayouts: {},
+      resources: Object.fromEntries(Array.from({ length: width }, (_, i) => ['unrelated-' + i, { note: 'X'.repeat(1024) }]))
+    } })
+    await spatial.retainDisplayLabels([{ target: { kind: 'agent-session', id: 'healthy' }, value: 'Original' }])
+    const service = new AgentMuxRpcService({ coreClients: h.coreClients, spatialState: spatial })
+    const reads = vi.spyOn(spatial as unknown as { decode(source: string): unknown }, 'decode')
+    const layouts = vi.spyOn(spatial, 'readForLayout')
+    const inspect = () => service.call('agent.inspect', { target })
+    const replies = await Promise.all([inspect(), inspect(), inspect()])
+    replies.push(await inspect(), await inspect())
+    for (const reply of replies) expect(reply.displayName).toEqual({ override: 'Original', nameRevision: 1, source: 'retained', availability: 'observed' })
+    const counts = { graphDecodes: reads.mock.calls.length, layoutReads: layouts.mock.calls.length, verifiedReplies: replies.length }
+    expect(counts).toEqual({ graphDecodes: 1, layoutReads: 0, verifiedReplies: 5 })
+    benchmark['labels-' + width] = counts
+
+    // A file replacement can keep both the logical revision and file size.
+    const bytes = await readFile(spatial.path, 'utf8')
+    await writeFile(spatial.path + '.next', bytes.replace('Original', 'Replaced'))
+    await rename(spatial.path + '.next', spatial.path)
+    expect((await inspect()).displayName.override).toBe('Replaced')
+    await writeFile(spatial.path, '{')
+    const damaged = await inspect()
+    expect(damaged.displayName.availability).toBe('unavailable')
+    expect(damaged.unavailable).toContainEqual(expect.objectContaining({ code: 'SPATIAL_STATE_READ_UNCONFIRMED' }))
+    expect(damaged.session.agentSessionId).toBe('healthy')
+    await writeFile(spatial.path, bytes)
+    expect((await inspect()).displayName.override).toBe('Original')
   }
   Object.assign(task.meta, { benchmark })
   keepRun(h)

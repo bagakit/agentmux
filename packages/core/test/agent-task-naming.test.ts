@@ -152,8 +152,9 @@ it('current parser and real Unix RPC derive the exact self name at the original 
 
 it('unavailable name facts retain unknown revision and cannot silently become revision zero', async () => {
   const h = await fixture(), before = await h.spatial.readForLayout()
-  const read = vi.spyOn(h.spatial, 'readForLayout').mockRejectedValue(new AgentMuxError('Name owner read unconfirmed', 'CONTROL_UNAVAILABLE'))
+  const read = vi.spyOn(h.spatial, 'readAgentDisplayLabel').mockRejectedValue(new AgentMuxError('Name owner read unconfirmed', 'CONTROL_UNAVAILABLE'))
   const observed = await inspect(h.rpc)
+  expect(read).toHaveBeenCalledExactlyOnceWith(ownSid)
   expect(observed.displayName).toEqual({ override: null, source: null, nameRevision: null, availability: 'unavailable' })
   expect(observed.unavailable).toContainEqual(expect.objectContaining({ code: 'CONTROL_UNAVAILABLE' }))
   await expect(parseAgentMuxCliInvocation(['agent', 'rename', '--session', ownSid, '--name', 'Unknown task', '--derived']))
