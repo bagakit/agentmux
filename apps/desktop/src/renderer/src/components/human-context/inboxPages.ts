@@ -28,8 +28,8 @@ export async function readFullMessage(source: ContextSource, row: Message, expec
 
 export async function readHistory(request: UserContextParamsMap['context.history'], rich?: ContextHistoryFormat): Promise<{ events: Message[]; next: number | null }> {
   const page = await api.userContext.call('context.history', { ...request, ...(rich && { rich }) })
-  if (request.anchor !== undefined && (sourceKey(page.source) !== sourceKey(request.source) ||
-    !page.events.some(event => event.sequence === request.anchor))) {
+  if (sourceKey(page.source) !== sourceKey(request.source) ||
+    request.anchor !== undefined && !page.events.some(event => event.sequence === request.anchor)) {
     throw mismatchedVersion()
   }
   if (!rich) return page
