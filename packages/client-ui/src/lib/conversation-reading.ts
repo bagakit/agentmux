@@ -79,7 +79,7 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
   const links: AuthoredLink[] = []
   const pieces: ReadingPiece[] = []
   let hasSections = false
-  function group(start: number, end: number, heading = false): MessageSegment[] {
+  function group(start: number, end: number, role?: 'heading' | 'details'): MessageSegment[] {
     const body: MessageSegment[] = []
     let prose: TextPart[] = []
     function flush() {
@@ -104,22 +104,25 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
         body.push({kind:'columns', columns})
         continue
       }
-      if (!heading && 'disclosure' in part && part.disclosure) {
+      if (role !== 'heading' && 'disclosure' in part && part.disclosure) {
         flush()
         hasSections = true
         const { size, titleSize = 1, expanded } = part.disclosure
         const content = index + titleSize
         const after = content + size
-        const title = group(index, content, true)
+        const title = group(index, content, 'heading')
         const firstPiece = pieces.length
         const firstLink = links.length
-        const children = group(content, after)
+        const children = group(content, after, 'details')
         body.push({ kind:'section', title, expanded, body:children, firstPiece, afterPiece:pieces.length, firstLink, afterLink:links.length })
         index = after - 1
         continue
       }
+      // Structural separators belong in copy/search. Block elements already
+      // provide the visual line break, including the summary of a disclosure.
       if (part.kind === 'text' && !part.format && part.text === '\n' &&
-          (parts[index - 1]?.kind === 'table' || parts[index + 1]?.kind === 'table')) {
+          (role === 'details' && index === start || parts[index - 1]?.kind === 'table' || parts[index + 1]?.kind === 'table' ||
+           !prose.length && body.at(-1)?.kind === 'columns' || parts[index + 1]?.kind === 'columns')) {
         flush()
         pieces.push(part.text)
         continue
