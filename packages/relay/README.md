@@ -130,6 +130,12 @@ Only its public key is printed. The default private identity is reused at
 must use that same key pair. The CLI's default RPC key does not change with
 `--file`.
 
+For a signed Mesh, compare the full access fingerprint on both devices.
+`deviceAccessKeyFingerprint` from `@agentmux/relay/gateway` takes the public
+key string returned by `exportPublicKey`. The receiving owner reviews the
+matching device and confirms access in that direction. Matching a fingerprint
+alone grants no permission.
+
 On the original Host, read `amux device ls` through its authenticated local Unix
 endpoint for the exact `hostId`. Admit that route and its private publisher token
 hash at the gateway. Supply the token and accessing client's public key in the
