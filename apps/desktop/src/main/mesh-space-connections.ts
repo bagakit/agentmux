@@ -1,5 +1,7 @@
 import { AgentMuxError, connectAgentMuxRpc, type AgentMuxRpcCallContext, type AgentMuxRpcClient, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type AgentMuxRuntimeFence } from '@agentmux/core'
 import { observeRead } from '@agentmux/core/observation-read'
+import { exportPublicKey } from '@agentmux/relay/e2ee'
+import { deviceAccessKeyFingerprint } from '@agentmux/relay/gateway'
 import { loadNativeRelayClientKeyPair } from '@agentmux/core/relay-identity'
 import { parseMeshNetworkParams } from '@agentmux/core/mesh-network'
 import { meshSpaceSourceId, meshSpaceSourcePrefix, type MeshSpaceSource } from '../shared/mesh-space-source.js'
@@ -22,6 +24,14 @@ export function readMeshSpaceSource(id: string): MeshSpaceSource | undefined {
   const [domain, peerId, runtimeId, serverId, daemonPublicKeyB64] = tuple
   const source = parseMeshNetworkParams('mesh.group.link', { domain, networkId: domain, peerId, runtimeId, serverId, daemonPublicKeyB64 })
   return { domain: source.networkId, peerId: source.peerId, runtimeId: source.runtimeId, serverId: source.serverId, daemonPublicKeyB64: source.daemonPublicKeyB64 }
+}
+
+/** Fingerprint the same existing desktop client identity used by the next connection.
+ * Do not create a key or expose the key pair to the renderer. */
+export async function nativeMeshAccessFingerprint(signal: AbortSignal) {
+  const key = await loadNativeRelayClientKeyPair({ createIfMissing: false, signal })
+  signal.throwIfAborted()
+  return deviceAccessKeyFingerprint(exportPublicKey(key.publicKey))
 }
 
 export async function openNativeMeshSpaceConnection(offer: AgentMuxRpcResult<'mesh.group.link'>['offer'], signal: AbortSignal) {

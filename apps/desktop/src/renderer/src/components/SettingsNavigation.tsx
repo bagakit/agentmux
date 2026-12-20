@@ -33,11 +33,21 @@ export function meshDomainSettingsField(domain: string, separateRuntimeId?: stri
   return meshDomainSettingsPrefix + JSON.stringify([domain, separateRuntimeId ?? null])
 }
 
-export function meshDomainSettingsTarget(field?: string): { domain: string; separateRuntimeId?: string } | undefined {
+type DeviceReview = { hostId: string; runtimeId: string; fingerprint: string }
+
+export function meshAccessReviewField(domain: string, review: DeviceReview) {
+  return meshDomainSettingsPrefix + JSON.stringify([domain, null, review.hostId, review.runtimeId, review.fingerprint])
+}
+
+export function meshDomainSettingsTarget(field?: string): { domain: string; separateRuntimeId?: string; review?: DeviceReview } | undefined {
   if (!field?.startsWith(meshDomainSettingsPrefix)) return
   try {
     const value = JSON.parse(field.slice(meshDomainSettingsPrefix.length)) as unknown
-    if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string' && value[0] &&
+    if (!Array.isArray(value) || typeof value[0] !== 'string' || !value[0]) return
+    if (value.length === 5 && value[1] === null && typeof value[2] === 'string' && value[2] &&
+      typeof value[3] === 'string' && value[3] && typeof value[4] === 'string' && /^sha256:[a-f0-9]{64}$/.test(value[4]))
+      return { domain: value[0], review: { hostId: value[2], runtimeId: value[3], fingerprint: value[4] } }
+    if (value.length === 2 &&
       (value[1] === null || typeof value[1] === 'string' && value[1]))
       return { domain: value[0], ...(value[1] === null ? {} : { separateRuntimeId: value[1] }) }
   } catch { /* An incomplete field does not identify a Mesh domain. */ }

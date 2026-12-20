@@ -7,7 +7,7 @@ import type { RelayPublisherGrant } from './gateway-types.js'
 
 export { hashPublisherToken } from './publisher-admission.js'
 export type { RelayConnectionInfo } from './routing-server.js'
-export { createRelayMeshIdentity, relayMeshPeerId, parseRelayMeshConfiguration, parseRelayMeshObservation, parseRelayMeshEndpoint, parseRelayMeshRoute, parseRelayMeshDialFailure, signRelayMeshDirectory, parseRelayMeshDirectory, compareRelayMeshDirectories, signRelayMeshAdmissionRequest, parseRelayMeshAdmissionRequest, signRelayMeshAdmissionReceipt, parseRelayMeshAdmissionReceipt } from './mesh-protocol.js'
+export { deviceAccessKeyFingerprint, createRelayMeshIdentity, relayMeshPeerId, parseRelayMeshConfiguration, parseRelayMeshObservation, parseRelayMeshEndpoint, parseRelayMeshRoute, parseRelayMeshDialFailure, signRelayMeshDirectory, parseRelayMeshDirectory, compareRelayMeshDirectories, signRelayMeshAdmissionRequest, parseRelayMeshAdmissionRequest, signRelayMeshAdmissionReceipt, parseRelayMeshAdmissionReceipt } from './mesh-protocol.js'
 export type * from './gateway-types.js'
 export { requestMeshAdmission, type MeshAdmissionDestination } from './mesh-admission.js'
 export { acquireRelayMeshIdentity, inspectRelayMeshState, reconcileRelayMeshState } from './mesh-state.js'

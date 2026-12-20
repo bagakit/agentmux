@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import { TextInput } from '@agentmux/client-ui/input'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
 import { ConfirmationDialog } from '../ConfirmationDialog'
@@ -10,6 +11,7 @@ type Props = {
   settings: MeshNetworkSettings
   snapshot: MeshNetworkInspection | undefined
   deviceLabel: string
+  reviewFingerprint?: string | undefined
   busy: boolean
   revokedKey: string | undefined
   pendingRevocationKey: string | undefined
@@ -17,8 +19,9 @@ type Props = {
   onChange: (change: MeshDeviceAccessChange) => Promise<'reread' | void>
 }
 
-export function MeshIncomingDeviceAccess({ settings, snapshot, deviceLabel, busy, revokedKey, pendingRevocationKey, inspect, onChange }: Props) {
+export function MeshIncomingDeviceAccess({ settings, snapshot, deviceLabel, reviewFingerprint, busy, revokedKey, pendingRevocationKey, inspect, onChange }: Props) {
   const keyLabel = useId()
+  const [filter, setFilter] = useState('')
   const [observation, setObservation] = useState<MeshNetworkInspection>()
   const [issue, setIssue] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -47,6 +50,9 @@ export function MeshIncomingDeviceAccess({ settings, snapshot, deviceLabel, busy
   if (!authority) return null
   const candidates = observation?.network?.deviceAccessCandidates ?? []
   const checking = !observation && !issue
+  const fingerprint = reviewFingerprint ?? filter.trim().toLowerCase()
+  // Match only a whole access fingerprint. Names, Peer IDs and short labels are not proof.
+  const matches = fingerprint ? candidates.filter(item => item.keyFingerprint === fingerprint) : candidates
   const approved = new Set(endpointAccess.allowedClientKeys)
   const observed = snapshot && (!observation || snapshot.observedAt > observation.observedAt) ? snapshot : observation
   const endpoint = observed?.endpoint.state
@@ -63,6 +69,13 @@ export function MeshIncomingDeviceAccess({ settings, snapshot, deviceLabel, busy
     if (adopting) return 'Allowed · applying'
     return 'Allowed · adoption unconfirmed'
   }
+  function matchStatus() {
+    const [match] = matches
+    if (!match) return 'No match. Check the full access fingerprint and network, then read devices again.'
+    if (matches.length > 1) return 'Several devices share this key. Verify the original Runtime before reviewing access.'
+    if (!approved.has(match.clientPublicKey)) return 'Access fingerprint matches. Check the device before confirming.'
+    return adopted && endpoint === 'available' ? 'Access is active. Retry in Space.' : 'Access is saved. Check again before retrying.'
+  }
   async function confirm(change: MeshDeviceAccessChange) {
     setSelected(undefined)
     if (await onChange(change) === 'reread') {
@@ -74,15 +87,21 @@ export function MeshIncomingDeviceAccess({ settings, snapshot, deviceLabel, busy
   const selectedName = selected?.device.displayName
   return <div className="mesh-device-approvals">
     <header>
-      <div><h4>Devices on {networkId}</h4><p className="field-hint">Manage which devices can open this Core’s work.</p></div>
+      {reviewFingerprint ? <h4>Requesting device</h4> : <div><h4>Devices on {networkId}</h4><p className="field-hint">Manage which devices can open this Core’s work.</p></div>}
       <Button type="button" disabled={checking || busy} onClick={() => setRefresh(value => value + 1)}>Read devices again</Button>
     </header>
+    {!reviewFingerprint ? <div className="mesh-approval-filter">
+      <TextInput aria-label="Find by access fingerprint" placeholder="Paste an access fingerprint" value={filter}
+        spellCheck={false} autoComplete="off" onChange={event => setFilter(event.target.value)} />
+      {filter ? <Button type="button" onClick={() => setFilter('')}>Show all</Button> : null}
+    </div> : null}
     {checking ? <p role="status">Reading verified devices…</p> : issue ?
       <p role="status">Couldn’t verify devices in this observation. Read devices again. {issue}</p> : !candidates.length ?
       <p role="status">No verified devices are available in this observation. Read devices again to check for changes.</p> : null}
     {endpoint && endpoint !== 'available' ? <p role="status">{endpoint === 'not-provided'
       ? 'This Core does not currently provide a work endpoint.' : 'This Core’s work endpoint is not confirmed.'}</p> : null}
-    {candidates.length ? <ul aria-label="Verified devices" className="mesh-device-approval-list">{candidates.map(candidate => {
+    {fingerprint && candidates.length ? <p role="status">{matchStatus()}</p> : null}
+    {matches.length ? <ul aria-label="Verified devices" className="mesh-device-approval-list">{matches.map(candidate => {
       const name = candidate.displayName || 'Unnamed device'
       const isAllowed = approved.has(candidate.clientPublicKey)
       const fingerprintId = `${keyLabel}-${candidate.peerId}`

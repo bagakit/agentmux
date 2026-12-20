@@ -18,6 +18,7 @@ import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { directorySearchContext } from '../lib/rail-directories'
 import { SourceFolderNavigation, entryDirectory, isBound, originalGroupProject, type DirectoryEntry as FolderEntry, type DirectoryCatalog, type useSourceFolderNavigation } from './SourceFolderNavigation'
 import { observeMeshDomains, retainDomainObservations, type MeshDomainDirectory } from './settings/mesh-domain-observation'
+import { MeshAccessHelp } from './MeshAccessHelp'
 import { shortMeshIdentity } from './settings/mesh-topology'
 import { directoryDevices, type MeshSpaceDevice } from './mesh-space-directory'
 
@@ -289,7 +290,8 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
           title={path.domain + ' · ' + status(path)}
           onClick={() => changePath(path.id)}>{path.id === selected.id ? <SelectedIcon size={11} aria-hidden="true" /> : null}{path.domain}</button>)}
       </div> : null}
-      {selected.route ? hostId && <MeshFolderStatus deviceLabel={published} domain={selected.domain}
+      {selected.route ? hostId && <MeshFolderStatus key={selected.id} deviceLabel={published} domain={selected.domain}
+        runtimeId={mesh.runtimeId} savedHost={singleHost ? hostIds[0] : undefined}
         reading={!current?.folders} empty={current?.folders?.length === 0} readError={current?.error}
         directoryIssue={current?.directoryIssue}
         retry={() => setAttempt(value => value + 1)} />
@@ -358,23 +360,25 @@ function ReadDiagnostic({ message }: { message: string | undefined }) {
   return message ? <details className="mesh-read-diagnostic"><summary>Technical details</summary>{message}</details> : null
 }
 
-function MeshNotice({ summary, action, label, busy, onClick, children }: {
-  summary: string; action: string; label?: string; busy?: boolean; onClick(): void; children: ReactNode
+function MeshNotice({ summary, action, label, busy, onClick, children, expandedActions }: {
+  summary: string; action: string; label?: string; busy?: boolean; onClick(): void; children: ReactNode; expandedActions?: ReactNode
 }) {
+  const [open, setOpen] = useState(false)
   return <div className="mesh-space-notice">
-    <details>
+    <details onToggle={expandedActions ? event => setOpen(event.currentTarget.open) : undefined}>
       <summary>
         <SemanticIcon name="status.warning" size={12} aria-hidden="true" />
         <span role="status">{summary}</span>
         <SemanticIcon name="navigation.disclosure" size={10} aria-hidden="true" />
       </summary>
-      <div>{children}</div>
+      <div>{open && expandedActions}{children}</div>
     </details>
     <button type="button" aria-label={label} aria-busy={busy} onClick={onClick}>{action}</button>
   </div>
 }
 
-function MeshFolderStatus({ deviceLabel, domain, reading, empty, readError, directoryIssue, retry }: {
+function MeshFolderStatus({ deviceLabel, domain, runtimeId, savedHost, reading, empty, readError, directoryIssue, retry }: {
+  runtimeId: string; savedHost: string | undefined
   deviceLabel: string; domain: string; reading: boolean
   empty: boolean; readError: ReadFailure | undefined; directoryIssue: string | undefined; retry(): void
 }) {
@@ -382,13 +386,9 @@ function MeshFolderStatus({ deviceLabel, domain, reading, empty, readError, dire
   if (!readError && !directoryIssue && !reading && !empty) return null
   return <div className="mesh-space-folders" aria-label={`Spaces on ${deviceLabel}`}>
       {readError ? <MeshNotice summary={denied ? 'Access denied' : 'Read failed'} action="Retry"
-        label={`Refresh Spaces on ${deviceLabel}`} onClick={retry}>
-        {denied ? <>
-          <span>Ask the owner of {deviceLabel} to review Mesh device access for {domain}.</span>
-          <span>On {deviceLabel}, open Settings → Node → Gateway → Device access to this Core.</span>
-          <span>Verify the requesting device’s access fingerprint. Retry here once access is active.</span>
-          <ReadDiagnostic message={readError.message} />
-        </> : <>
+        label={`Refresh Spaces on ${deviceLabel}`} onClick={retry}
+        expandedActions={denied && <MeshAccessHelp deviceLabel={deviceLabel} domain={domain} runtimeId={runtimeId} hostId={savedHost} />}>
+        {denied ? <ReadDiagnostic message={readError.message} /> : <>
           <span>{domain} · {readError.message}</span>
           {transientDeviceRead(readError.code) ? <span>Check the connection and Mesh device access on {deviceLabel}.</span> : null}
         </>}

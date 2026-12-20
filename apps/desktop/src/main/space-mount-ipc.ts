@@ -11,6 +11,7 @@ import { parseSpaceCloseParams } from '@agentmux/core/space-close'
 import { parseFolderSpaceRegistration, parseFolderSpaceRegisterInput } from '@agentmux/core/space-folder'
 import { parseAgentExecutionReference, parseAgentSkillPreviewInput, parseSpaceAuthorityRef, parseSpaceAuthorityParams, parseSpaceLinkAddress, rpcControlRequest } from '@agentmux/core'
 import type { RuntimeController } from './runtime-controller.js'
+import { nativeMeshAccessFingerprint } from './mesh-space-connections.js'
 import { SessionHistoryReadOwners } from './session-history-read.js'
 import { sessionInputOperationResult } from '../shared/session-input-result.js'
 import { SPACE_MOUNT_EVENT, SPACE_MOUNT_SESSIONS_EVENT, SPACE_MOUNT_MEMBER_EVENT, type SpaceMountWatch, type SpaceMountMemberSurface, type SpaceMountMemberMethods } from '../shared/space-mount.js'
@@ -110,6 +111,10 @@ export function registerSpaceMountIpc(ports: {
     if (method === 'pathStyle' && ports.runtime.spacePathStyle) {
       const p = fields(value, ['hostId', 'expectedRuntimeId'])
       return ports.runtime.spacePathStyle(host(p.hostId), p.expectedRuntimeId === undefined ? undefined : host(p.expectedRuntimeId), signal)
+    }
+    if (method === 'meshAccessFingerprint') {
+      fields(value, [])
+      return nativeMeshAccessFingerprint(signal)
     }
     if (method === 'meshSpaceIndex' && ports.runtime.meshSpaceIndex) { const p = fields(value, ['hostId']); return await ports.runtime.meshSpaceIndex(host(p.hostId), signal) }
     if (method === 'meshFolders' && ports.runtime.meshFolderSpaces) { const p = fields(value, ['hostId']); return await ports.runtime.meshFolderSpaces(host(p.hostId), signal) }

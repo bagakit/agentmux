@@ -41,14 +41,14 @@
 .mesh-space-content > .mesh-space-notice { margin: 0 var(--sp-2) 0 var(--sp-4); }
 .mesh-space-notice { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); align-items: start; padding-left: var(--rail-indent); color: var(--text-2); font-size: var(--fs-micro); }
 .mesh-space-notice > details[open] { grid-column: 1 / -1; }
-.mesh-space-notice > details, .mesh-space-notice button { grid-row: 1; }
+.mesh-space-notice > details, .mesh-space-notice > button { grid-row: 1; }
 .mesh-read-diagnostic { color: var(--text-3); }
 .mesh-space-notice summary, .mesh-space-notice button { display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; min-height: 22px; font: inherit; color: inherit; }
 .mesh-space-notice summary { width: fit-content; list-style: none; }
 .mesh-space-notice summary svg:first-child { color: var(--amber); }
 .mesh-space-notice details[open] > summary svg:last-child { transform: rotate(90deg); }
 .mesh-space-notice details div { display: grid; gap: var(--sp-2); color: var(--text-2); line-height: 1.45; overflow-wrap: anywhere; padding: var(--sp-1) 0 var(--sp-2); }
-.mesh-space-notice button { grid-column: 2; z-index: 1; }
+.mesh-space-notice > button { grid-column: 2; z-index: 1; }
 .mesh-space-notice button, .mesh-space-origin button { padding-inline: var(--sp-2); background: transparent; border: 0; color: var(--text-2); border-radius: var(--radius-sm); }
 .mesh-space-notice button:hover, .mesh-space-origin button:hover { background: var(--surface-2); color: var(--text); }
 details.mesh-space-status { display: block; }
@@ -62,6 +62,9 @@ details.mesh-space-origin[open] { display: grid; gap: var(--sp-2); }
 .mesh-space-paths { display: flex; flex-wrap: wrap; min-width: 0; gap: var(--sp-1); padding: 0 var(--sp-2) 0 var(--sp-4); }
 .mesh-space-paths button[aria-pressed='true'] { background: var(--surface-2); color: var(--text); }
 .mesh-space-paths button svg { flex: none; }
+.mesh-access-help { display: grid; justify-items: start; gap: var(--sp-1); min-width: 0; }
+.mesh-access-help button { max-width: 100%; text-align: left; background: var(--surface-2); }
+.mesh-access-help code { max-width: min(100%, 32ch); overflow-wrap: anywhere; user-select: all; color: var(--text-3); font-size: inherit; }
 .mesh-space-notice small { font-size: inherit; color: var(--text-3); }
 .space-section-heading { display: flex; align-items: center; min-width: 0; gap: var(--sp-1); min-height: var(--rail-row-min); padding: 0 var(--sp-2); color: var(--text-3); }
 .space-section-label { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--sp-3); padding: 0; border: 0; background: transparent; color: var(--text-3); cursor: pointer; text-align: left; }

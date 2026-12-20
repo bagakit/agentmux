@@ -12,7 +12,7 @@ import { MeshLocalDiagnosticsButton } from './MeshLocalDiagnosticsButton'
 import { NetworkNodeSettingsPane } from './NetworkNodeSettingsPane'
 import { saveConfigSlice } from './save-config-slice'
 import type { SettingsPaneProps } from './settings-catalog'
-import { gatewaySettingsField, meshAddNetworkField, meshDomainSettingsPrefix, meshDomainSettingsTarget, separateGatewayPrefix, separateNodePublicationPrefix } from '../SettingsNavigation'
+import { gatewaySettingsField, meshAddNetworkField, meshDomainSettingsField, meshDomainSettingsPrefix, meshDomainSettingsTarget, separateGatewayPrefix, separateNodePublicationPrefix } from '../SettingsNavigation'
 import './cluster-settings.css'
 
 const tabs = [
@@ -91,6 +91,7 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
           'mesh-configuration': <div data-settings-field={request?.field?.startsWith(separateGatewayPrefix) || request?.field?.startsWith(meshDomainSettingsPrefix) ? request.field : 'mesh-separate-gateway'}>
             <MeshNetworkSettings active={active && shown} operatorRequest={request} recoveryInNode
               onStorageRecovery={() => onNavigate('diagnostics-recovery', nodeTab(request?.field) === 'mesh-configuration' ? request?.field : 'mesh-configuration')}
+              onManage={domain => onNavigate('network-node', domain ? meshDomainSettingsField(domain) : 'mesh-configuration', request?.hostId)}
               onSelectDevice={(hostId, separateRuntimeId) => onNavigate('network-node', gatewaySettingsField(separateRuntimeId), hostId)}
               onConnections={() => onNavigate('network-node', 'mesh-devices')}
               onJoin={() => {

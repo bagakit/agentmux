@@ -103,6 +103,7 @@ export type SpaceMountMethods = {
     result: { kind: 'repository' | 'directory'; icon: string | null; glyph?: string }
   }
   pathStyle: { input: { hostId: string; expectedRuntimeId?: string }; result: { runtimeId: string; home: string; copyPathsAsAbsolute?: boolean } }
+  meshAccessFingerprint: { input: Record<string, never>; result: string }
   meshSpaceIndex: { input: { hostId: string }; result: OriginalFolderIndexEntry[] }
   meshFolders: { input: { hostId: string }; result: OriginalFolderSpace[] }
   linkedMote: { input: import('./linked-mote').LinkedMoteAddress; result: import('./linked-mote').LinkedMoteSource }
