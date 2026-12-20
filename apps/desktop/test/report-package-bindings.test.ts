@@ -28,8 +28,8 @@ function fixture(overrides: Record<string, unknown> = {}) {
     'settings hosts ls': { hosts: [remote] },
     'settings hosts inspect --host=local': { routeHostId: 'local', owner: { state: 'available', value: { runtimeId: local } } },
     'settings hosts inspect --host=remote': disconnected,
-    'agent ls --limit 500': { sessions: [active], unavailableSessions: [], retired: [], nextCursor: 'page' },
-    'agent ls --limit 500 --cursor=page': { sessions: [], unavailableSessions: [], retired: [retired], nextCursor: null },
+    'agent ls --limit 500': { sessions: [active], unavailableSessions: [], retired: [], errors: [], nextCursor: 'page' },
+    'agent ls --limit 500 --cursor=page': { sessions: [], unavailableSessions: [], retired: [retired], errors: [], nextCursor: null },
     ...overrides
   }
   const calls: string[] = []
@@ -43,6 +43,72 @@ function fixture(overrides: Record<string, unknown> = {}) {
 }
 
 describe('binding diagnostics follow-up', () => {
+  it('separates a catalog miss, absent execution and unconfigured original projections without probing other routes', async () => {
+    const ids = ['a', 'b', 'c']
+    const tabs = ids.map(id => projection(id, 'another-core'))
+    const sourceTabProjections = tabs.map((tab, i) => ({ tabId: tab.id, workspaceId: tab.workspaceId,
+      regions: [{ regionId: tab.regions[0]!.regionId, sourceRegionId: ids[i] }],
+      source: { tabId: ids[i], spaceId: 'space', zoneId: 'zone', workspaceId: 'original', runtimeId: 'another-core' } }))
+    const direct = ['first', 'second'].map(id => ({ id, workspaceId: 'desktop', regions: [agent(id, id)] }))
+    const { query, calls } = fixture({
+      'app inspect': { observation: { workbench: { tabs: [...direct, ...tabs], sourceTabProjections } } },
+      'space state': { state: { graph: { regions: [location('first'), { ...location('second'), execution: null }] } } },
+      'agent ls --limit 500': { sessions: [], unavailableSessions: [], retired: [], nextCursor: 'page',
+        errors: [{ hostId: 'local', agentSessionId: 'unrelated' }, { hostId: remote.id, agentSessionId: null }] }
+    })
+    const report = await reportBindings(query, { details: true })
+    expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, connectionFailure: 0, unknown: 5 })
+    expect(report.unknownReasons).toEqual({ localCatalogMiss: 1, missingExecution: 1, projectionWithoutConfiguredHost: 3, other: 0 })
+    expect(report).toHaveProperty('regions.0.unknownReason', 'localCatalogMiss')
+    expect(report).toHaveProperty('regions.1.unknownReason', 'missingExecution')
+    expect(report).toHaveProperty('regions.4.unknownReason', 'projectionWithoutConfiguredHost')
+    expect(calls).toHaveLength(6)
+    expect(calls.filter(key => key.startsWith('settings hosts inspect'))).toEqual(['settings hosts inspect --host=local'])
+  })
+
+  it.each([
+    { errors: [{ hostId: 'local', agentSessionId: null }] },
+    { errors: [{ hostId: 'local', agentSessionId: 'current' }] },
+    { errors: undefined },
+    { nextCursor: undefined },
+    { nextCursor: 'page' },
+    { unavailableSessions: [{ routeHostId: 'local', session: active.session }] },
+    { sessions: [active, active] },
+    { retired: [{ ...retired, agentSessionId: 'current' }] }
+  ])('does not report a catalog miss with partial, conflicting or unavailable evidence %j', async patch => {
+    const { query } = fixture({
+      'agent ls --limit 500': { sessions: [], unavailableSessions: [], retired: [], errors: [], nextCursor: 'page' },
+      'agent ls --limit 500 --cursor=page': { sessions: [], unavailableSessions: [], retired: [], errors: [], nextCursor: null, ...patch }
+    })
+    const report = await reportBindings(query, { details: true })
+    expect(report.unknownReasons.localCatalogMiss).toBe(0)
+    expect(report).toHaveProperty('regions.1', expect.objectContaining({ outcome: 'unknown', unknownReason: 'other' }))
+  })
+
+  it.each([
+    { hostId: 'local', agentSessionId: null },
+    { hostId: 'local', agentSessionId: 'old' }
+  ])('keeps explicit local Run facts while the catalog cannot rule out a conflicting active Session %j', async issue => {
+    const { query } = fixture({ 'agent ls --limit 500': {
+      sessions: [active], unavailableSessions: [], retired: [], errors: [issue], nextCursor: 'page' } })
+    const report = await reportBindings(query)
+    expect(report.counts).toMatchObject({ retiredProjection: 0, localSession: 1, connectionFailure: 2, unknown: 2 })
+    expect(report.unknownReasons.other).toBe(2)
+  })
+
+  it.each([
+    { hosts: null, confirmed: true },
+    { hosts: { hosts: [remote, { ...remote, id: 'alias' }] }, confirmed: true },
+    { hosts: { hosts: [] }, confirmed: false }
+  ])('requires both a source receipt and an unambiguous Host lookup for an unconfigured projection %j', async ({ hosts, confirmed }) => {
+    const tab = projection('other', remote.runtimeId)
+    const sourceTabProjections = confirmed ? [{ tabId: tab.id, workspaceId: tab.workspaceId,
+      regions: [{ regionId: tab.regions[0]!.regionId, sourceRegionId: 'other' }],
+      source: { tabId: 'other', spaceId: 'space', zoneId: 'zone', workspaceId: 'original', runtimeId: remote.runtimeId } }] : []
+    const { query } = fixture({ 'settings hosts ls': hosts, 'app inspect': { observation: { workbench: { tabs: [tab], sourceTabProjections } } } })
+    expect((await reportBindings(query)).unknownReasons).toMatchObject({ projectionWithoutConfiguredHost: 0, other: 1 })
+  })
+
   it('counts occurrences separately from projections, deduplicates routes and follows exact catalog cursors', async () => {
     const { query, calls } = fixture()
     const result = await reportBindings(query)
@@ -71,6 +137,7 @@ describe('binding diagnostics follow-up', () => {
     const report = await reportBindings(query, { details: true })
     expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, connectionFailure: 2, unknown: 3 })
     expect(report.unavailable).toEqual(['agent-catalog'])
+    expect(report.unknownReasons).toMatchObject({ localCatalogMiss: 0, other: 3 })
     expect(report).toHaveProperty('regions.4', expect.objectContaining({ regionId: 'direct', hostId: 'remote', projected: false, outcome: 'connectionFailure' }))
   })
 
