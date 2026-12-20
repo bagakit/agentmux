@@ -186,24 +186,40 @@ function mergeTabLayout(key: string, before: TabLayout | undefined, middle: TabL
 function tabsChangedDuringRemoval(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
   intermediate: AgentMuxSpatialGraph) {
   const localTabs = new Map(local.tabs.map(tab => [tab.tabId, tab.regionIds]));
-  const present = new Map(remote.tabs.map(tab => [tab.tabId, tab.regionIds]));
-  const removals = new Set<string>(), inUse = new Set<string>();
+  const present = new Map(remote.tabs.map(tab => [tab.tabId, tab]));
+  const removals = new Map<string, Tab[]>(), inUse = new Set<string>();
   let localRegions: Set<string> | undefined;
-  for (const known of intermediate === base ? [base] : [base, intermediate]) for (const { tabId, regionIds } of known.tabs) {
+  for (const known of intermediate === base ? [base] : [base, intermediate]) for (const tab of known.tabs) {
+    const { tabId, regionIds } = tab;
     const remaining = localTabs.get(tabId);
-    if (!remaining) { removals.add(tabId); continue; }
+    if (!remaining) {
+      const versions = removals.get(tabId);
+      if (versions) versions.push(tab);
+      else removals.set(tabId, [tab]);
+      continue;
+    }
     if (remaining.length >= regionIds.length) continue;
     const kept = new Set(remaining), removed = regionIds.filter(id => !kept.has(id));
     if (removed.length + kept.size !== regionIds.length) continue; // A replacement split.
     const visible = localRegions ??= new Set(local.regions.map(region => region.regionId));
     if (removed.some(id => visible.has(id))) continue; // A leaf moved to another Tab.
     // An unacknowledged split might exist only locally. Its new leaf must stay visible.
-    const shown = new Set(present.get(tabId));
+    const shown = new Set(present.get(tabId)?.regionIds);
     if (removed.some(id => shown.has(id)) && remaining.every(id => shown.has(id))) inUse.add(tabId);
   }
   const layouts = new Map<string, 'new-placement' | 'new-region'>();
-  const retained = new Map<string, 'new-placement' | 'new-region'>();
+  const retained = new Map<string, 'new-placement' | 'new-region' | 'new-owner'>();
   if (!removals.size && !inUse.size) return { retained, layouts };
+  // The Tab owns membership even when a new leaf's Region record is unavailable.
+  // A composition can also move the whole Tab without moving its display Group.
+  for (const [id, versions] of removals) {
+    const tab = present.get(id);
+    if (!tab) continue;
+    if (!versions.some(known => known.workspaceId === tab.workspaceId && known.zoneId === tab.zoneId))
+      retained.set(id, 'new-owner');
+    const members = new Set(versions.flatMap(known => known.regionIds));
+    if (tab.regionIds.some(regionId => !members.has(regionId))) retained.set(id, 'new-region');
+  }
   const originals = new Map(base.regions.map(region => [region.regionId, region]));
   const attempted = intermediate !== base ? new Map(intermediate.regions.map(region => [region.regionId, region])) : null;
   const affected = (id: string) => removals.has(id) ? retained : inUse.has(id) ? layouts : undefined;
@@ -313,6 +329,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
   const closedRegions = new Set<string>();
   if (retainedTabs.size) {
     for (const region of remote.regions) if (retainedTabs.has(region.tabId)) retainedRegions.add(region.regionId);
+    for (const tab of remote.tabs) if (retainedTabs.has(tab.tabId)) for (const id of tab.regionIds) retainedRegions.add(id);
     for (const [id, change] of retainedTabs) conflicts.push({ key: 'tabs:' + id + ':' + change });
   }
   for (const [field, key] of ENTITY_FIELDS) {
@@ -328,8 +345,14 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
       // A name has its own exact label revision and a Tab's Regions follow its merged split tree, so
       // neither decides the Tab entity: the rebase keeps the confirmed remote name and projects the Regions.
       if (field === 'tabs' && current.has(id)) {
-        const { name, regionIds } = current.get(id) as Tab;
-        const owned = (tab: unknown) => tab && { ...tab as Tab, name, regionIds };
+        const { name, nameRevision, regionIds } = current.get(id) as Tab;
+        const owned = (tab: unknown) => {
+          if (!tab) return tab;
+          const value = { ...tab as Tab, name, regionIds };
+          if (nameRevision === undefined) delete value.nameRevision;
+          else value.nameRevision = nameRevision;
+          return value;
+        };
         before = owned(before); after = owned(after); middle = owned(middle);
       }
       let theirs = current.get(id);
@@ -415,7 +438,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
   });
   if (retainedTabs.size) {
     const missing = new Map<string, string[]>();
-    for (const [id, reason] of retainedTabs) if (reason === 'new-region') missing.set(id, [id]);
+    for (const [id, reason] of retainedTabs) if (reason !== 'new-placement') missing.set(id, [id]);
     if (missing.size) {
       for (const layout of Object.values(result.layouts)) for (const id of placed(layout)) missing.delete(id);
       placeSurvivors(result, remote, missing);
