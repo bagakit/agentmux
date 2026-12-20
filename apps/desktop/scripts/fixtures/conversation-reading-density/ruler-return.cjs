@@ -1,6 +1,41 @@
 const assert = require('node:assert/strict')
+const { contentTracing } = require('electron')
+const { readFile } = require('node:fs/promises')
+const { join } = require('node:path')
 
-module.exports = async function rulerReturn({ window, read, until, settle, frame }) {
+// Change only the sticky ruler's block size. The browser must update the
+// scroll inset without restyling the conversation underneath it.
+async function measureRulerInset({ window, read, settle, temporary }) {
+  const measure = () => read(() => ({
+    height: Math.ceil(document.querySelector('.activity-ruler').getBoundingClientRect().height),
+    inset: parseFloat(getComputedStyle(document.querySelector('.activity-feed')).scrollPaddingTop),
+    turns: document.querySelectorAll('.activity-feed .log-turn').length
+  }))
+  const before = await measure()
+  assert.ok(before.turns >= 30 && before.height === before.inset && before.height > 0)
+  await contentTracing.startRecording({ included_categories: ['devtools.timeline'] })
+  let file
+  try {
+    await read(() => {
+      const ruler = document.querySelector('.activity-ruler')
+      ruler.style.minHeight = Math.ceil(ruler.getBoundingClientRect().height) + 12 + 'px'
+    })
+    await settle()
+  } finally { file = await contentTracing.stopRecording(join(temporary, 'ruler-inset.json')) }
+  const changed = await measure()
+  assert.ok(changed.height > before.height && changed.inset === changed.height)
+  const { traceEvents } = JSON.parse(await readFile(file, 'utf8'))
+  const pid = window.webContents.getOSProcessId()
+  const elements = traceEvents.filter(e => e.pid === pid && e.name === 'UpdateLayoutTree' && e.ph === 'X').map(e => e.args.elementCount)
+  assert.ok(elements.length && elements.every(Number.isFinite) && elements.some(n => n > 0))
+  assert.ok(Math.max(...elements) < before.turns, 'Ruler inset invalidated retained messages: ' + elements)
+  await read(() => document.querySelector('.activity-ruler').style.removeProperty('min-height'))
+  await settle()
+  assert.deepEqual(await measure(), before)
+  return { before, changed, elements }
+}
+
+module.exports = async function rulerReturn({ window, read, until, settle, frame, temporary }) {
   const operations = []
   const press = keyCode => {
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode })
@@ -19,6 +54,7 @@ module.exports = async function rulerReturn({ window, read, until, settle, frame
     ] })
     await read(`window.readingDensityPreview.appearance('${width === 332 ? 'light' : 'dark'}')`)
     await until(() => Boolean(document.querySelector('[data-native-record-id="earlier-14"]') && document.querySelector('.activity-ruler__track')))
+    const inset = width === 900 ? await measureRulerInset({ window, read, settle, temporary }) : undefined
     // Establish a place halfway down the retained originals before operating the actual timeline.
     await read(() => document.querySelector('[data-native-record-id="earlier-14"]').scrollIntoView({ block: 'center' }))
     await until(() => document.querySelector('.activity-ruler__in-view')?.textContent.includes('正在看第'))
@@ -77,7 +113,7 @@ module.exports = async function rulerReturn({ window, read, until, settle, frame
     assert.equal(returned.reducedMotion, width === 332)
     assert.deepEqual(returned.controls, [])
     await frame(`ruler-return-${width}.png`)
-    operations.push({ width, before, afterJump, readsBeforeReturn, returned })
+    operations.push({ width, inset, before, afterJump, readsBeforeReturn, returned })
   }
   window.webContents.debugger.detach()
   return operations

@@ -196,7 +196,7 @@ app.whenReady().then(async () => {
       return
     }
     if (rulerReturn) {
-      result.operations.push(...await require('./ruler-return.cjs')({ window, read, until, settle, frame }))
+      result.operations.push(...await require('./ruler-return.cjs')({ window, read, until, settle, frame, temporary }))
       assert.deepEqual(result.errors, [])
       result.passed = true
       return
