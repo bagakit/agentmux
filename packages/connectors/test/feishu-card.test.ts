@@ -550,8 +550,10 @@ it('uses an available name instead of a person id and never infers a name from n
   const person = (name?: string) => ({tag:'markdown_v1',property:{elements:[
     plain('Owner '),{tag:'person_v1',property:{userID:'ou_peer',name}}
   ]},fallback:{tag:'fallback_text',property:{content:'Owner Morgan'}}})
-  const {styled} = read({elements:[person(),person('Jules'),{tag:'at',property:{userID:'ou_peer'}}]})
-  expect(styled).toEqual([text('Owner Morgan\nOwner '),mention('Jules'),text('\n'),mention('@ou_peer')])
+  const {styled} = read({elements:[person(),person('Jules'),{tag:'at',property:{userID:'ou_peer'}},
+    {tag:'at',property:{userID:'ou_unknown'}}]})
+  expect(styled).toEqual([text('Owner Morgan\nOwner '),mention('Jules'),text('\n'),mention('@Taylor'),
+    text('\n'),mention('@ou_unknown')])
 })
 
 it('reads only the named people in list order from inline labels and matching card attachments', () => {

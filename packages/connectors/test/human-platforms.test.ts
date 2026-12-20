@@ -512,3 +512,55 @@ it('batch reads only verified original Feishu users and returns bounded local ra
   expect(transport.mock.calls[2]?.[1]).toMatchObject({ credentials:'omit',redirect:'error' })
   expect(transport.mock.calls[2]?.[1]?.headers).toBeUndefined()
 })
+
+it('bounds alternate avatars per author and across the original batch and rechecks access on retry', async () => {
+  const channel = createFeishuContextChannel(directory)
+  const cdn = 'https://s1-imfile.feishucdn.com/static-resource/v1/'
+  const profile = (open_id:string) => ({open_id,name:open_id.slice(3),avatar:{
+    avatar_72:cdn+open_id+'a',avatar_240:cdn+open_id+'b',avatar_640:cdn+open_id+'c'
+  }})
+  async function read(count:number, guard = current, status = 404) {
+    const ids = Array.from({length:count},(_,i)=>'ou_'+i)
+    feishuAck({open_id:feishu.accountId})
+    feishuAck({items:ids.map(profile)})
+    transport.mockImplementation(async()=>new Response('unavailable',{status}))
+    const rows = await channel.senderProfiles!(feishu,ids,guard,new AbortController().signal)
+    expect(rows).toEqual(ids.map(senderId=>({senderId,name:senderId.slice(3)})))
+    const keys = transport.mock.calls.slice(2).map(([input])=>new URL(String(input)).pathname.split('/').at(-1))
+    transport.mockReset()
+    return keys
+  }
+  expect(await read(1)).toEqual(['ou_0a','ou_0b'])
+  const batch = await read(7)
+  expect(batch).toHaveLength(8)
+  for (let i=0;i<7;i++) expect(batch).toContain('ou_'+i+'a')
+  let revoked = false
+  for (const status of [401,403,429]) expect(await read(1,current,status)).toEqual(['ou_0a'])
+  const guard = async () => {
+    if (transport.mock.calls.length > 2) { revoked = true; throw Error('revoked') }
+  }
+  expect(await read(1,guard)).toEqual(['ou_0a'])
+  expect(revoked).toBe(true)
+})
+
+it('projects Slack native mentions without interpreting examples, ordinary prose, links or file names', async () => {
+  const channel = createSlackContextChannel(directory)
+  const literal = ' @Ana &lt;@U7&gt; `<@W3>` <@bad> '
+  const text = '<@U10|Ana> <@W02> <!here>'+literal+'<https://example.org|@Ana>'
+  slackPage([{...message(`${syncSecond-1}.999991`),text,files:[{id:'F01',name:'<@U8>.png'}]}])
+  const {events} = await channel.collect(slack,null,current)
+  const event = events[0]!
+  expect(event.text).toEqual(text+'\n[F01] <@U8>.png')
+  const mention = (text:string) => ({kind:'text',text,style:{role:'mention'}})
+  const space = {kind:'text',text:' '}
+  expect(channel.messageParts!(event,'styled')).toEqual([
+    mention('@Ana'),space,mention('@W02'),space,mention('@here'),
+    {kind:'text',text:literal.replace('&lt;@U7&gt;','<@U7>')},
+    {kind:'link',href:'https://example.org',text:'@Ana'},
+    {kind:'image',resourceId:'F01',name:'<@U8>.png'}
+  ])
+  expect(channel.messageParts!({...event,text:'<@U1>'.repeat(1100)+'\n[F01] image.png'},'styled')).toEqual([
+    {kind:'text',text:'@U1'.repeat(1100)},{kind:'image',resourceId:'F01',name:'image.png'}
+  ])
+  expect(transport).toHaveBeenCalledTimes(2)
+})

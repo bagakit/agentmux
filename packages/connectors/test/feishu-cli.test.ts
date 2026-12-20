@@ -404,3 +404,44 @@ it('requests only the selected users in one contact page under the verified CLI 
   configure({change:true,reply:{ok:true,identity:'user',data:{items:[{open_id:'ou_first',name:'After change'}]}}})
   await expect(channel.senderProfiles!(source,['ou_first'],current,new AbortController().signal)).rejects.toThrow()
 })
+
+it('reads the CLI message and the sender thumbnail under one account without forwarding any URL or token', async () => {
+  const content = JSON.stringify({content:[[
+    {tag:'text',text:'请 @_user_1 检查 '},
+    {tag:'md',text:'<at user_id="ou_peer"></at>'}
+  ]]})
+  page([{...row,msg_type:'post',body:{content},sender:{...row.sender,sender_name:'Author'},
+    mentions:[{id:'ou_peer',key:'@_user_1',id_type:'open_id',name:'林'}]}])
+  const {events} = await channel.collect(source,null,current)
+  const event = events[0]!
+  expect(event).toMatchObject({senderId:'ou_author',senderName:'Author',text:content,mentions:['ou_peer']})
+  const mention = {kind:'text',text:'@林',style:{role:'mention'}}
+  expect(channel.messageParts!(event,'structured')).toEqual([
+    {kind:'text',text:'请 '},mention,{kind:'text',text:' 检查 '},mention
+  ])
+  expect(fetch).not.toHaveBeenCalled()
+
+  const cdn = 'https://s16-imfile-sg.feishucdn.com/static-resource/v1/'
+  configure({reply:{ok:true,identity:'user',data:{items:[{
+    open_id:'ou_author',name:'Author',avatar:{
+      avatar_72:'https://untrusted.invalid/not-a-native-image',avatar_240:cdn+'broken~?auth=secret',
+      avatar_640:cdn+'broken~?size=640',avatar_origin:cdn+'small~?token=secret'
+    }
+  }]}}})
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  vi.mocked(fetch).mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce(
+    new Response(Buffer.from(png,'base64'),{headers:{'content-type':'image/png'}}))
+  const rows = await channel.senderProfiles!(source,[event.senderId],current,new AbortController().signal)
+  expect(rows).toEqual([{senderId:'ou_author',name:'Author',avatarDataUrl:'data:image/png;base64,'+png}])
+  expect(requests().map(c=>c.args[2])).toEqual([info,messages,info,'/open-apis/contact/v3/users/batch'])
+  const request = requests().at(-1)!
+  expect(request.args).toEqual(['api','GET','/open-apis/contact/v3/users/batch',
+    '--as','user','--profile',self.profile,'--json','--jq','.','--params','-'])
+  expect(request.params).toEqual({user_id_type:'open_id',user_ids:['ou_author']})
+  expect(vi.mocked(fetch).mock.calls.map(([url])=>String(url))).toEqual(
+    ['broken','small'].map(key=>cdn+key+'~?image_size=96x96&quality=80&format=jpeg'))
+  for (const [,init] of vi.mocked(fetch).mock.calls) {
+    expect(init).toMatchObject({credentials:'omit',redirect:'error'})
+    expect(init?.headers).toBeUndefined()
+  }
+})

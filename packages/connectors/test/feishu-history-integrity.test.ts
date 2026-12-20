@@ -213,3 +213,55 @@ it('reads the richer native post once and keeps separate file attachments in the
   ])
   expect(saved?.text).toBe(content)
 })
+
+it('uses only same-message labels for native placeholders, avoiding ordinary text, code and links', () => {
+  const mentions = [{key:'@_user_1',id:'ou_writer',name:'林'}]
+  const literal = ' @_user_10 @林 mail@_user_1.example https://example.org/@_user_1 `@_user_1`'
+  const text = '请@_user_1，谢谢。'+literal
+  const saved = (msg_type:string, value:object) => decode({...base,msg_type,mentions,body:{content:JSON.stringify(value)}})[0]!
+  const projected = [saved('text',{text}),saved('interactive',{elements:[{tag:'plain_text',content:text}]}),
+    saved('post',{content:[[text]]})]
+  const post = saved('post',{content:[[
+    {tag:'text',text:'@_user_1',style:['bold']},{tag:'text',text:'@_user_1',style:['inline_code']},
+    {tag:'at',user_id:'ou_writer'},{tag:'a',href:'https://example.org/@_user_1',text:'@_user_1'}
+  ]]})
+  for (const channel of [createFeishuCliContextChannel(),createFeishuContextChannel()]) {
+    for (const event of projected) expect(channel.messageParts!(event,'structured')).toEqual([
+      {kind:'text',text:'请'},{kind:'text',text:'@林',style:{role:'mention'}},{kind:'text',text:'，谢谢。'+literal}
+    ])
+    expect(channel.messageParts!(post,'structured')).toEqual([
+      {kind:'text',text:'@林',style:{role:'mention',marks:['bold']}},
+      {kind:'text',text:'@_user_1',style:{marks:['code']}},
+      {kind:'text',text:'@林',style:{role:'mention'}},
+      {kind:'link',text:'@_user_1',href:'https://example.org/@_user_1'}
+    ])
+  }
+})
+
+it('keeps conflicting or wrong-namespace open IDs unresolved and escapes display names inside authored Markdown', () => {
+  const mentions = [
+    {id:'ou_a',key:'@_user_1',name:'A'}, {id:'ou_a',key:'@_user_2',name:'B'},
+    {id:'ou_b',key:'@_user_3',id_type:'user_id',name:'Wrong'},
+    {id:'ou_c',key:'@_user_4',name:'[Link](https://example.org)'}
+  ]
+  const source = '**@_user_4** <at id=ou_a></at> <at id=ou_b></at> <at id=ou_c></at> `@_user_4` [x](https://example.org/@_user_4)'
+  const content = JSON.stringify({elements:[{tag:'markdown',content:source}]})
+  const event = decode({...base,msg_type:'interactive',body:{content},mentions})[0]!
+  const label = '@\\[Link\\]\\(https://example.org\\)'
+  expect(createFeishuCliContextChannel().messageParts!(event,'structured')).toEqual([
+    {kind:'text',format:'markdown',text:'**'+label+'** @ou\\_a @ou\\_b '+label+' `@_user_4` [x](https://example.org/@_user_4)'}
+  ])
+  expect(event.text).toBe(content)
+})
+
+it('keeps the original post, legacy placeholders and attachments when aliases or expanded names exceed the budget', () => {
+  const mentions = Array.from({length:40},(_,i)=>({id:'ou_'+i,key:'@_user_'+i,name:'林'.repeat(255)}))
+  const text = '@_user_1 '.repeat(1200)+mentions.map(m=>m.id).join(' ')
+  const content = JSON.stringify({content:[[{tag:'text',text},{tag:'img',image_key:'img_saved'}]]})
+  const event = decode({...base,msg_type:'post',body:{content},mentions})[0]!
+  expect(event.mentionLabels).toEqual(mentions.map(({key,name})=>({key,name})))
+  for (const channel of [createFeishuCliContextChannel(),createFeishuContextChannel()]) {
+    expect(channel.messageParts!(event,'structured')).toEqual([{kind:'text',text},{kind:'image',resourceId:'img_saved'}])
+    expect(channel.resourceKeys!(event)).toEqual(['img_saved'])
+  }
+})
