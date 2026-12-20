@@ -1,6 +1,5 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
 import type { AgentMuxControlRequest } from '@agentmux/core'
 import {
   AGENTMUX_CONTROL_SCHEMA_VERSION,
@@ -10,6 +9,11 @@ import {
   isLongAgentMuxControlOperation
 } from '@agentmux/core/control'
 import { DesktopControlIpcBridge } from '../src/main/control-ipc-bridge.js'
+
+vi.mock('@agentmux/core/control', async importOriginal => {
+  const core = await importOriginal<typeof import('@agentmux/core/control')>()
+  return { ...core, agentMuxControlTimeoutMs: vi.fn(core.agentMuxControlTimeoutMs) }
+})
 
 function inspectRequest(requestId: string): AgentMuxControlRequest {
   return {
@@ -99,7 +103,7 @@ describe('Desktop Control IPC bridge', () => {
         operation: 'agent.open',
         requestId: 'open-timeout', outcome: 'opened', from: null,
         to: { spaceId: 'space', zoneId: 'caller-zone', tabId: 'late-tab',
-          regionId: 'late-region', workspaceId: 'workspace' },
+          regionId: 'late-region', workspaceId: 'workspace', displayWorkspaceId: 'workspace', groupId: 'group' },
         agent: { agentSessionId: 'late', runId: 'late-run', providerId: 'codex',
           executorId: 'codex', hostId: 'local', cwd: _hygiene_fixturePath("repo"),
           createOperationId: 'open-timeout', initialPrompt: 'not-requested' },
@@ -142,11 +146,6 @@ describe('Desktop Control IPC bridge', () => {
  * 下面补的是它守不住的那一层：桥有没有真的**从那一处取**，还是自己又算了一遍恰好相等的数。
  */
 describe('Control 等待预算只有一处', () => {
-  const bridgeSource = readFileSync(
-    new URL('../src/main/control-ipc-bridge.ts', import.meta.url),
-    'utf8'
-  )
-
   it('长操作等长预算、短操作等短预算——取值本身', () => {
     expect(agentMuxControlTimeoutMs('agent.open')).toBe(AGENTMUX_CONTROL_LONG_REQUEST_TIMEOUT_MS)
     expect(agentMuxControlTimeoutMs('inspect.tab')).toBe(AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS)
@@ -168,39 +167,49 @@ describe('Control 等待预算只有一处', () => {
     }
   })
 
-  it('桥从 core 那一处取预算，不再自己算一遍——判据是 import 关系，不是字面量缺席', () => {
-    // 为什么判 import 而不是「没有 60_000 这个字面量」：换个写法（`60 * 1_000`、`6e4`、一个中间常量）
-    // 就能绕过字面量判据，而"自己算一遍"这件事照旧发生。这里问的是它到底从哪儿拿这个数。
-    expect(
-      /import\s*\{[^}]*\bagentMuxControlTimeoutMs\b[^}]*\}\s*from\s*'@agentmux\/core\/control'/.test(bridgeSource),
-      '桥没有从 @agentmux/core/control 导入 agentMuxControlTimeoutMs：预算又变成两处各算一遍'
-    ).toBe(true)
-    // 自检：正则认得出它要找的那种形状，否则上面那条是死代码。
-    expect(
-      /import\s*\{[^}]*\bagentMuxControlTimeoutMs\b[^}]*\}\s*from\s*'@agentmux\/core\/control'/.test(
-        "import { agentMuxControlTimeoutMs } from '@agentmux/core/control'"
-      ),
-      '判据认不出正常的导入写法'
-    ).toBe(true)
-
-    // 而且那个导入必须真被用上，且**延时位取的就是它**：只导入不调用等于没接（本仓 noUnusedLocals
-    // 未开，tsc 不会拦）。判法不是「某个禁止形状不在场」——换个拼法就能绕过，还会误伤别处按操作
-    // 派发的合法 `operation === 'send'`。这里把每一处 setTimeout 的延时位抽出来，只允许 core 那一处。
-    const delays = [...bridgeSource.matchAll(/setTimeout\(\s*(?:\(\)\s*=>[\s\S]*?\}\s*,\s*)?([A-Za-z_$][\w$.]*(?:\([^()]*\))?)/g)]
-      .map((match) => match[1]!)
-    for (const delay of delays) {
-      expect(
-        delay,
-        `setTimeout 的延时位写着 \`${delay}\`，不是从 @agentmux/core/control 那一处取的`
-      ).toBe("agentMuxControlTimeoutMs(request.operation === 'worktree.closeout.prepare' ? 'space.mv' : request.operation === 'metrics.renderer' ? 'metrics.get' : request.operation === 'browser.openFromSystem' || request.operation === 'browser.openFileFromSystem' ? 'open.browser' : request.operation)")
-    }
-    // 自检：抽取器真的找到了那个调用点，否则上面那个循环跑零次、恒绿。
-    expect(delays.length, 'setTimeout 延时位抽取器一个都没找到，上面那条守卫是死代码').toBe(1)
-    // 自检：抽取器认得出「自己算一遍」的那种拼法（事故当时就是这个形状）。
-    const historical = `const timeout = setTimeout(() => {\n  this.cancel(id)\n}, longOperation(request.operation) ? LONG : SHORT)`
-    expect(
-      [...historical.matchAll(/setTimeout\(\s*(?:\(\)\s*=>[\s\S]*?\}\s*,\s*)?([A-Za-z_$][\w$.]*(?:\([^()]*\))?)/g)].map((m) => m[1]!),
-      '抽取器认不出内联算一遍的形状，那条守卫是死代码'
-    ).toEqual(['longOperation(request.operation)'])
+  it.each(['agent.open', 'inspect.tab'] as const)('桥按 Core 给 %s 的预算取消等待', async operation => {
+    vi.useFakeTimers()
+    const budget = vi.mocked(agentMuxControlTimeoutMs)
+    budget.mockClear().mockReturnValueOnce(37)
+    const cancellations: string[] = []
+    const bridge = new DesktopControlIpcBridge({ isAvailable: () => true,
+      sendRequest: () => {}, sendCancellation: input => cancellations.push(input.requestId) })
+    try {
+      const pending = bridge.execute(operation === 'agent.open' ? openRequest('timed') : inspectRequest('timed'))
+        .catch(error => error)
+      expect(budget).toHaveBeenCalledWith(operation)
+      await vi.advanceTimersByTimeAsync(36)
+      expect(cancellations).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(cancellations).toEqual(['timed'])
+      expect(await pending).toMatchObject({code:'CONTROL_TIMEOUT'})
+    } finally { bridge.dispose(); budget.mockReset() }
   })
+})
+
+it('authorizes delegated navigation only on delivery to the original document and retires stale tickets', async () => {
+  const sent: (string | undefined)[] = []
+  const bridge = new DesktopControlIpcBridge({ isAvailable: () => true,
+    sendRequest: (_, ticket) => sent.push(ticket), sendCancellation: () => {} })
+  const request = { schemaVersion: AGMUX_CONTROL_SCHEMA_VERSION, requestId: 'navigation',
+    operation: 'focus', target: { kind: 'surface', surface: 'human-context' }, inputPolicy: 'preserve' } as const
+  const cancel = new AbortController()
+  const first = vi.fn(async () => {})
+  const queued = bridge.execute(request, cancel.signal, first)
+  expect(sent[0]).toBeTruthy()
+  cancel.abort()
+  await expect(queued).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
+  const expired = vi.fn(async () => { throw new Error('Document changed') })
+  const changed = bridge.execute(request, undefined, expired)
+  expect(await bridge.admitPageFocus(request.requestId, sent[0]!)).toBe(false)
+  expect(expired).not.toHaveBeenCalled()
+  expect(first).not.toHaveBeenCalled()
+  expect(await bridge.admitPageFocus(request.requestId, sent[1]!)).toBe(false)
+  await expect(changed).rejects.toThrow('Document changed')
+  const current = bridge.execute(request, undefined, first)
+  expect(await bridge.admitPageFocus(request.requestId, sent[2]!)).toBe(true)
+  expect(await bridge.admitPageFocus(request.requestId, sent[2]!)).toBe(false)
+  expect(first).toHaveBeenCalledOnce()
+  bridge.dispose()
+  await expect(current).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
 })
