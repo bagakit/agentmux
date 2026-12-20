@@ -208,6 +208,16 @@ An explicit full-text collect can update these observations. Reading history
 cannot send a reaction. If an older Host rejects the option, omit just that
 option and preserve the other inputs.
 
+For read-only layout on a personal structured page add `presentation:true` to the same
+history request, or use item with `{source,sequence,rich:"structured",presentation:true}`.
+Read presentation from the individual event on a page or next to event on an item.
+Card headers cover the first headerSize parts. Action appearances refer to existing
+parts by zero-based index. A forward has saved entries, an optional total and a
+possible truncation marker. Chat and contact shares have a title and optional description.
+A manual full-text collect can fill missing details for saved originals. There is no
+automatic fetch during reading. Preserve the original when any hint is missing. On explicit
+rejection by an older Host, retry without presentation, retaining any reactions request.
+
 Local history never needs a network request. To fetch attachment bytes from
 the original account, call resource with the source, sequence and resourceId
 of a current message. Use purpose:"preview" for an image thumbnail when

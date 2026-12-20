@@ -108,9 +108,36 @@ To select an already-saved Survey page, use `app focus --surface survey --browse
 choice, preserves eligible input and does not register missing members. [space](space.md "amux:ref args code")
 describes creation and registration separately. Read `app focus --help` for valid combinations.
 
-Only the original local user can open or capture a Human Context page. To navigate there,
-use `app focus --surface human-context`. This preserves eligible input and the original
-workface. It does not select a conversation, start collection or grant access to messages.
+The original local user can delegate a specific page for a limited time. Only that user
+can manage permissions on the original Unix endpoint. New grants require explicit
+confirmation in the original Desktop window. Verify the Session, actions and lifetime
+before accepting. Cancelling keeps the existing grant. An Agent cannot grant itself access.
+For Human Context, obtain the exact local Session and running Run, then use the main window
+(target null) and document generation from app window ls. The user may choose a subset of
+actions and a lifetime of up to one hour (five minutes by default).
+
+```sh
+amux app permission grant --session SID --run RUN --window WINDOW --document-generation DOC --surface human-context --allow focus,scroll,capture --operation-id OP
+amux app permission ls
+amux app permission revoke --grant GRANT
+```
+
+Reuse the identical operation ID and inputs to check an uncertain grant. A new grant
+replaces the previous one for that Session and page. Revocation, expiry, a different
+Run, Runtime or window document, and a Desktop restart all prevent continued use.
+A listed grant still requires the original identities at use.
+
+With focus permission, `app focus --surface human-context` selects the page, preserving
+eligible input and the user's choice of conversation. Check app inspect for actual
+presentation. With scroll permission, use
+`app scroll --window WINDOW --document-generation DOC --surface human-context --viewport main --direction up`
+to move one page in an already visible reading area. Use thread for its open thread or
+down for the opposite direction. The receipt distinguishes movement from a boundary.
+With capture permission, supply the exact target.surface, windowId and documentGeneration
+to app capture. Request one delegated capture at a time. The original Desktop crops
+to the unobscured page content and requires a new visible notice for each screenshot. A page grant does not
+cover the whole window, Regions, Settings, recording, private context RPCs, message
+collection, typing or sending. Ordinary page access retains its existing rules.
 
 Use app inspect and app window ls before app capture or app record start. app capture --input
 FILE|- [--output FILE] takes {target:{windowId,documentGeneration}}. Supply both exact values

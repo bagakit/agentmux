@@ -141,6 +141,22 @@
 | 显式 Chromium timeline | [事件合同与校验](../../packages/core/src/renderer-trace.ts)、[metrics port](../../packages/core/src/metrics.ts)；[CLI 注册](../../packages/core/src/agentmux-cli-commands.ts) | `system metrics trace capture` → 公共服务／metrics owner → [Main 单次会话](../../apps/desktop/src/main/renderer-trace.ts) → App Renderer；同一请求保留完整事件，由 [CLI 本机写出](../../packages/core/src/renderer-trace-cli.ts)原子保存为新文件。行为见[资源面板](../design/behavior/settings-and-observation.md#资源观察诊断与释放) |
 | 显式 Renderer 动画实例 | [有界观察合同与校验](../../packages/core/src/renderer-animations.ts)、[metrics port](../../packages/core/src/metrics.ts)；[CLI 注册](../../packages/core/src/agentmux-cli-commands.ts) | `system metrics animations inspect` → 公共服务／metrics owner → [Main 静态只读](../../apps/desktop/src/main/renderer-animations.ts) → Renderer 文档；Performance 经 preload／IPC 消费同一 owner 并导出 DTO。行为见[资源面板](../design/behavior/settings-and-observation.md#资源观察诊断与释放) |
 
+### 页面授权与阅读操作
+
+授权管理使用 [Core 页面权限](../../packages/core/src/app-permission.ts) 和原 Desktop 上的[内存授权记录](../../packages/core/src/app-permission-owner.ts)。原本机用户在 Unix 入口执行 `app.permission.grant/ls/revoke`。选择 `app window ls` 中 `target:null` 的主窗口和文档代次，指定本机准确的 Session、运行中的 Run 与页面。按需选取 `focus`、`scroll`、`capture`，分别允许保留输入的页面导航、指定阅读区翻页、带通知截图。
+
+```sh
+amux app permission grant --session SID --run RUN --window WINDOW --document-generation DOC --surface human-context --allow focus,scroll,capture --operation-id OP
+amux app permission ls
+amux app focus --surface human-context
+amux app scroll --window WINDOW --document-generation DOC --surface human-context --viewport main --direction up
+amux app permission revoke --grant GRANT
+```
+
+新授权须在原 Desktop 窗口核对页面、Agent、Run、动作和期限并确认。默认取消，拒绝或原文档变化均不新发权限。默认五分钟，可用 `--ttl-ms` 指定正整数毫秒，最长一小时。授权结果不明沿原操作 ID 和相同意图核对，重试不会延长权限。同 Session 同页面的新授权取代旧授权。列表中的未过期记录在使用时仍要验证原 Agent、Run、Runtime、窗口及文档。撤销、到期、换代或 Desktop 重启后不能沿旧记录操作。本人在普通页面已有的能力不变。
+
+`app.scroll` 仅向上或向下移动一页。请求含 `windowId, documentGeneration, surface, viewport, direction`，阅读区为已呈现且唯一的 `main` 或 `thread`，方向为 `up` 或 `down`。回执以 `moved` 或 `boundary` 区分已移动和已到边界，不返回正文。无对应阅读区、被遮挡或后台页面不明确时不翻页。页面授权不开放个人存档接口、录制、设置、输入或发送。
+
 ### 工作面像素观察与录制
 
 公共类型、严格解析和预算归 [App capture](../../packages/core/src/app-capture.ts)，CLI 与本机新文件输出归 [capture CLI](../../packages/core/src/app-capture-cli.ts)。`app capture` 和 `app record start/inspect/stop/read` 经同一公共服务接入 [Desktop 采集端口](../../apps/desktop/src/main/app-capture-owner.ts)、[像素源](../../apps/desktop/src/main/app-capture.ts)与[录制 owner](../../apps/desktop/src/main/app-recording.ts)；窗口及文档代次复用 `app.window.ls`，Region 复用 `space inspect` 返回的 occurrence。采集只针对本次请求的来源，不导航、不授权操作；PNG、实际采集区间、裁剪与图层身份、WebM 及操作回执分别表达。录制元信息、产物与重启时未完成的结果保存在同一应用状态目录，结果未知时不重录。
@@ -151,7 +167,7 @@
 {"target":{"windowId":"WINDOW_ID","documentGeneration":"GENERATION","surface":"human-context"}}
 ```
 
-采集沿[工作面自截图与录制](../design/behavior/capture-and-recording.md#工作面自截图与录制)确认通知、页面和原调用者。个人页面限原本机 Unix 用户。HTTP 令牌及委派的用户请求无法在 Unix 转发时保留这一身份边界，拒绝其截图和各录制操作，包括仅携带操作 ID 的读取。原 Agent 和已验证设备仍可按自身权限观察普通工作面。
+采集沿[工作面自截图与录制](../design/behavior/capture-and-recording.md#工作面自截图与录制)确认通知、页面和原调用者。个人页面默认限原本机 Unix 用户。受权 Agent 截图必须显式给出所授权页面及精确窗口文档，每次截图前仍需可见通知。仅裁取本页已登记、无遮挡的可见内容。由 Host 转发时单独调用受托截图，多成员批次无法在等候其他响应后重新核验该帧权限。SSH 标准输入转发不能代替本机授权。HTTP 令牌及委派的用户请求无法在 Unix 转发时保留这一身份边界，拒绝其截图和各录制操作，包括仅携带操作 ID 的读取。原 Agent 和已验证设备仍可按自身权限观察普通工作面。
 
 ### 文件资源的读取、修改与发现
 

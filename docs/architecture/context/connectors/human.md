@@ -57,13 +57,19 @@ Host 只解析唯一挂载的用户通道，同时核对操作所需的声明和
 
 [Slack 内容解析](../../../../packages/connectors/src/human/slack-content.ts)识别原生链接、已存文件引用和提及标记。优先展示原生提及自带的称呼，缺少称呼时保留用户标识。代码、转义示例、链接标题和文件名中的字样不转换为提及。取件时核验原工作区与文件。外部链接不会自动请求。原生图片沿用[个人阅读的加载规则](../../../design/behavior/settings-and-observation.md#图片与附件)。
 
+## 卡片与分享
+
+用户通道用 `messagePresentation` 将已存原件和本次结构化片段投影到[通用模型](../../../../packages/core/src/context/message-presentation.ts)。本地解码不访问网络。接入方用 `needsMessageDetails` 选出需要补查的转发和分享，通过 `messageDetails` 读取同源详情。Host 在手动个人全文采集提交后才处理这批原件，按原件序号与来源代次保存，每次复核原始版本。已成功保存的详情随该版本复用。消息详情和回应共用[批次和生命周期管理](../../../../apps/host/src/context/human/message-extras.ts)，两者的返回预算和失效判断独立。
+
+飞书用户 API 和 Lark CLI 使用相同的卡片解码与转发投影。列表和详情请求保留 `user_card_content`，同时处理两种卡片结构。合并转发只采纳根消息匹配且由 `upper_message_id` 明确关联的直接子项。分享群缺少名称时只读取被分享群的名称，不收集成员或新会话历史。正文、回调和原始资源引用不会成为新操作权限。
+
 ## 消息回应
 
 用户通道声明 `message-reactions`，并实现随页读取或独立批量读取。前者由 `inlineReactions` 标明，只有本人显式全文采集请求才投影当前页的回应。后者实现 `messageReactions`，按 Host 确认的来源和当前原件批量读取，逐次复核账号、权限和取消。回应与消息信号分开，缺少观察不能删除旧值。原生表情名称、样式、人员样本与本人判断都归接入方。
 
 Host 在本人原来源的原件序号下保存回应。停用、撤权、换版或旧查询迟到都不能覆盖新事实。显式设置存储硬配额时保留已存资料，不新增回应缓存。补查每页最多 50 条，每个 Host 最多同时处理两页，排队和读取共用 20 秒上限，超时可在原来源再次手动采集。
 
-飞书用户 API 与 Lark CLI 用同一批量查询协议，一批最多 20 条。读取需要原账号的 `im:message.reactions:read` 权限。返回明细可能不全，人数取确认的分组计数。Slack 按[消息协议](https://docs.slack.dev/reference/events/message/)读取原页的回应分组，不额外逐条查询。两种方式都不根据参与者样本长度推断总数或把账号 ID 作为姓名。
+飞书用户 API 与 Lark CLI 用同一批量查询协议，一批最多 20 条。读取需要原账号的 `im:message.reactions:read` 权限。返回明细可能不全，人数取确认的分组计数。回应者姓名只复用同页同账号下明确且无冲突的署名，不为回应额外查通讯录。Slack 按[消息协议](https://docs.slack.dev/reference/events/message/)读取原页的回应分组，不额外逐条查询。两种方式都不根据参与者样本长度推断总数或把账号 ID 作为姓名。
 
 ## 飞书文档
 

@@ -83,6 +83,12 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 两种倒序都可返回 `hooks`，按回执 ID 倒序最多五项，更多时附 `moreHooks:true`。每项关联 `receiptId, subscriptionId`，`event, status` 见[事件回执](#human-context-事件规则)。`at` 是批次记录时间，同批后续消息可能更晚。缺记录只表示没有该版本的本机命中证据。查询不触发执行或核验送达。
 
+### 本人消息展示
+
+`context.history` 的本人最近全文请求（`recent:true, bodies:true, rich:"structured"`）与 `context.item` 的 `rich:"structured"` 请求可独立传入 `presentation:true`。分页逐项返回 `events[].presentation`，单条在 `event` 同级返回 `presentation`。未请求、正文被截断、仅元数据、已删除和文档记录均不携带该字段。旧 Host 明确拒绝时先只去掉此字段，保留回应请求、原序号和查询位置。
+
+[展示模型](../../packages/core/src/context/message-presentation.ts)的 `card` 用 `headerSize` 标明头部连续片段数量，色调可选。操作外观只引用本条已有的操作片段，索引从零开始。`forward` 可有标题、最多 50 个带可选作者和时间的文本条目、已知总数及缺失标志。`chat` 与 `contact` 给出标题和可选描述。单条最多 32 KiB，每页最多 128 KiB，均按 UTF-8 编码计，超量的辅助展示不影响原文。授权查看页面像素不扩大这些接口的权限。
+
 ### 本人消息回应
 
 `context.connectors` 与指定 `includeCapabilities:true` 的 `context.sources` 可传 `acceptCapabilities:["message-reactions"]`。旧请求只收到原有能力。新能力只有通道声明且能提供时才返回，不代表用户已授权。旧 Host 明确拒绝时省略该参数。
