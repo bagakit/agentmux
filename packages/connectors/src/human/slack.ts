@@ -7,6 +7,7 @@ import { discoveryCursor, discoveryPage, discoverySize } from './discovery.js'
 import { checkSlackResource, downloadSlackFile, slackFileLabel, slackMessageParts } from './slack-content.js'
 import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
 import { humanChannelDefinitions } from '../human-catalog.js'
+import { slackReactions } from './slack-reactions.js'
 import { issue } from './collection-issue.js'
 
 const { id: adapterId, capabilities } = humanChannelDefinitions.slack
@@ -236,6 +237,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
     // The sender is local to this exact team:user source. Keep the full account key for archive identity.
     selfSenderId(accountId) { return accountIdFor(slackAccount, accountId) ? accountId.split(':')[1] : undefined },
     capabilities,
+    inlineReactions: true,
     accounts() { return listAccounts(directory, slackAccount) },
     async account(signal, expected?: string) { return (await authenticate(expected, signal)).accountId },
     async discover(accountId, after, assertCurrent, signal) {
@@ -277,6 +279,14 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       const authored = rows.map(item => authoredMentions(item.blocks))
       const events = rows.map((item, i) => project(item, source.channelId, authored[i]))
       const result = window.result(events, next || undefined)
+      if (!automation && options?.reactions) {
+        const returned = new Set(result.events.map(event => event.id))
+        const reactions = events.flatMap(({ id }, i) => {
+          const observed = returned.has(id) && slackReactions(id, rows[i]!.reactions, self)
+          return observed ? [observed] : []
+        })
+        return reactions.length ? { ...result, reactions } : result
+      }
       if (!automation || window.range) return result
       const candidates = rows.map((row, i) => events[i]!.at >= (window.liveFrom ?? 0) && inbound(row, self))
       if (!candidates.some(Boolean)) return result
