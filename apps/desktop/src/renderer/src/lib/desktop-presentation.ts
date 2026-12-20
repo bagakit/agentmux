@@ -94,8 +94,15 @@ export function readFocusAgentPresentation(target: FocusAgentTarget | null): Age
   return { hostId: target.hostId, agentSessionId: target.agentSessionId,
     presentationSessionId: slot.dataset.focusPresentationSession ?? null, state: visible ? 'visible' : 'hidden' }
 }
-function queryIdentity(attribute: string, id: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(id)}"]`)
+function visibleEmptyZone(main: HTMLElement | null, zoneId: string): HTMLElement | null {
+  if (!main) return null
+  let match: HTMLElement | null = null
+  for (const zone of main.querySelectorAll<HTMLElement>('[data-desktop-zone-id]')) {
+    if (zone.dataset.desktopZoneId !== zoneId || !desktopElementVisible(zone)) continue
+    if (match) return null
+    match = zone
+  }
+  return match
 }
 
 function matchesPrimaryRegion(region: HTMLElement, tab: WorkbenchTab, reference: {
@@ -241,7 +248,7 @@ export function readDesktopPresentation(selection: AgentMuxDesktopSelection, tab
           region.closest<HTMLElement>('[data-workbench-tab-id]')?.dataset.workbenchTabId) === tabId) : []
       const target = surface === 'focus' ? views.length === 1 ? views[0]! : null
         : survey && regionId ? surveyRegions.length === 1 ? surveyRegions[0]! : null : surface !== 'space' ? mountedSurface : regionId ? primaryRegion(selection.space, tabs)
-        : selection.space?.zoneId ? queryIdentity('data-desktop-zone-id', selection.space.zoneId) : selection.space ? null : main
+        : selection.space?.zoneId ? visibleEmptyZone(main, selection.space.zoneId) : selection.space ? null : main
       const borrowed = surface === 'space' && target?.closest('[data-pmo-teams-topic-floating]')
       const exactGoal = surface !== 'goals' || !selection.goalId ||
         Boolean(mountedSurface?.querySelector(`[data-goal-detail-id="${CSS.escape(selection.goalId)}"]`))
