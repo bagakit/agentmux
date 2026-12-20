@@ -47,6 +47,7 @@ it.each(['check', 'revision conflict'])('keeps a transferred schedule out of the
     expect(toggle()?.disabled).toBe(false)
   }
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   await act(async () => { await list.mock.results[0]!.value })
   await manage()
   await fixture.progress.takeoverAutomation({ sourceSessionId: 'source', recipientSessionId: 'recipient', operationId: 'transfer' },
@@ -118,6 +119,7 @@ it.each(['healthy', 'nextCheckAt', 'lastTickAt'])('manages the same Agent throug
   const session = (id: string) => ({ ...composerSession(id), workspacePath: core.root, label: 'Reviewer' })
   useAppStore.setState({ sessions: [session('namesake'), session('successor')] })
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   await act(async () => { await inventory.mock.results[0]?.value })
   await dom.click('.aw-rule')
   await dom.click('.aw-detail section button')

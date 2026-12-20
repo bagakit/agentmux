@@ -506,6 +506,7 @@ it.each(['before back', 'after back', 'lost reply', 'manual check', 'conflict', 
     }] : []
   })) as typeof api.automation.workspace)
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await click('.aw-tabs [data-view=all]')
   await click('.aw-rule')
   await click('.aw-detail section button')
   if (order === 'manual check' || order === 'conflict') {

@@ -20,7 +20,7 @@ import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
 import { moteEntryDraftKey } from '../src/renderer/src/lib/mote-entry-hold'
 import { CalendarScheduleControl } from '../src/renderer/src/components/CalendarScheduleControl'
 import { api } from '../src/renderer/src/lib/api'
-import { calendarDayWindow, calendarHourWindows } from '../src/renderer/src/lib/calendar-windows'
+import * as calendarWindows from '../src/renderer/src/lib/calendar-windows'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { observeScheduleChanges } from '../src/renderer/src/lib/schedule-controller'
@@ -104,7 +104,7 @@ async function openForm() {
 }
 
 describe('Calendar Automation hook history', () => {
-  const day = calendarDayWindow(DateTime.fromMillis(now, { zone: 'UTC' }))
+  const day = calendarWindows.calendarDayWindow(DateTime.fromMillis(now, { zone: 'UTC' }))
   const receipts = Array.from({ length: 21 }, (_, index) => ({
     id: 21 - index, at: now - (index + 1) * 60_000, scheduleId: 'original-heartbeat',
     subscriptionId: 'original-grant', submissionId: 'original-tick-' + index, through: 50 - index
@@ -1253,7 +1253,7 @@ describe('Mote calendar original schedule consumer', () => {
 
   it('keeps an earlier completed event with its frozen recap after the latest input moves', async () => {
     const selectedDate = DateTime.fromMillis(now, { zone: 'UTC' }).minus({ days: 1 })
-    const range = calendarDayWindow(selectedDate)
+    const range = calendarWindows.calendarDayWindow(selectedDate)
     const { afterMs: _, ...original } = saved('archived-heartbeat', { status: 'stopped', lastOutcome: 'sent', lastOccurrenceAt: now, prompt: 'New future instruction' })
     const other = { ...original, status: 'active' as const, loopId: 'another-arrangement', creationOperationId: 'another-create',
       futureIntentId: 'another-intent', lastOccurrenceAt: range.from + 7200000 }
@@ -1301,7 +1301,7 @@ describe('Mote calendar original schedule consumer', () => {
     await vi.waitFor(() => expect(entries()?.textContent).toContain('Delivery unconfirmed'))
     expect(readHistory).toHaveBeenLastCalledWith(expect.objectContaining({ loopId: original.loopId }), { ...query, cursor: 'earlier-cursor' }, expect.anything())
     await button('Today')
-    const today = calendarDayWindow(DateTime.fromMillis(now, { zone: 'UTC' }))
+    const today = calendarWindows.calendarDayWindow(DateTime.fromMillis(now, { zone: 'UTC' }))
     await vi.waitFor(() => expect(readHistory).toHaveBeenCalledWith(expect.objectContaining({ loopId: other.loopId }), { ...today, scheduleId: other.loopId, limit: 12 }, expect.anything()))
     expect(entries()?.textContent).not.toContain('Original patrol')
     expect(calls.mock.calls.every(([method]) => method === 'schedule.list' || method === 'schedule.history')).toBe(true)
@@ -1400,7 +1400,7 @@ describe('Mote calendar original schedule consumer', () => {
     expect(dom.container.querySelector('[aria-label="Selected day arrangements"]')).toBeNull()
     await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-mote-date][aria-pressed="true"]')!.click())
     await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Calendar events"]')?.textContent).toContain('Planned'))
-    const query = { scheduleId: original.loopId, ...calendarDayWindow(DateTime.fromMillis(now, { zone: 'UTC' })), limit: 12 }
+    const query = { scheduleId: original.loopId, ...calendarWindows.calendarDayWindow(DateTime.fromMillis(now, { zone: 'UTC' })), limit: 12 }
     expect(readHistory).toHaveBeenCalledWith(expect.objectContaining({ loopId: original.loopId }), query, expect.anything())
   })
 
@@ -1408,9 +1408,9 @@ describe('Mote calendar original schedule consumer', () => {
     const zone = 'America/New_York'
     for (const [day, missing, folded, total] of [[21983, 2, undefined, 23], [22221, undefined, 1, 25]] as const) {
       const date = DateTime.fromMillis(_batchFixtureEpoch(day, 43200), { zone })
-      const windows = calendarHourWindows(date)
+      const windows = calendarWindows.calendarHourWindows(date)
       const ordered = [...windows.values()]
-      const bounds = calendarDayWindow(date)
+      const bounds = calendarWindows.calendarDayWindow(date)
       expect(ordered[0]?.from).toBe(bounds.from)
       expect(ordered.at(-1)?.to).toBe(bounds.to)
       expect(ordered.slice(1).map(window => window.from)).toEqual(ordered.slice(0, -1).map(window => window.to))
@@ -1735,6 +1735,43 @@ describe('Mote calendar original schedule consumer', () => {
     const date = second.querySelector<HTMLButtonElement>(("[data-mote-date=\"" + (new Date(_batchFixtureEpoch(20748, 0, 0)).toISOString().slice(0, 10)) + "\"]"))!
     await act(async () => { date.focus(); date.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
     await vi.waitFor(() => expect(document.activeElement).toBe(second.querySelector(("[data-mote-date=\"" + (new Date(_batchFixtureEpoch(20749, 0, 0)).toISOString().slice(0, 10)) + "\"]"))))
+  })
+  it('skips nonexistent civil hours with arrow keys without opening an arrangement', async () => {
+    const zone = 'America/New_York', instant = _batchFixtureEpoch(21983, 43200)
+    vi.mocked(Date.now).mockReturnValue(instant)
+    useAppStore.setState({ config: { ...useAppStore.getState().config!, automation: { calendarTimezone: zone } } })
+    await owner([])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Week')
+    const date = DateTime.fromMillis(instant, { zone }).toISODate()!
+    const hour = (value: number) => dom.container.querySelector<HTMLButtonElement>(`[data-calendar-hour="${date}:${value}"]`)!
+    expect(hour(2).disabled).toBe(true)
+    expect(hour(2).textContent).toContain('Skipped hour')
+    await act(async () => { hour(1).focus(); hour(1).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+    expect(hour(3).getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(hour(3))
+    expect(dom.container.querySelector('[aria-label="Selected day arrangements"]')).toBeNull()
+    expect(dom.container.querySelector('[aria-label="Arranged message"]')).toBeNull()
+    expect(api.schedule.create).not.toHaveBeenCalled()
+  })
+  it('keeps the same civil grid when only the selected hour or day changes', async () => {
+    await owner([])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    const windows = vi.spyOn(calendarWindows, 'calendarHourWindows')
+    await button('Week')
+    expect(windows).toHaveBeenCalledTimes(7)
+    const day = DateTime.fromMillis(now, { zone: 'UTC' }).startOf('week')
+    const cell = (date: DateTime, hour: number) => dom.container.querySelector<HTMLButtonElement>(`[data-calendar-hour="${date.toISODate()}:${hour}"]`)!
+    const start = cell(day, 8)
+    await act(async () => { start.focus(); start.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
+    const nextDay = day.plus({ days: 1 })
+    expect(document.activeElement).toBe(cell(nextDay, 8))
+    await act(async () => { cell(nextDay, 8).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+    expect(document.activeElement).toBe(cell(nextDay, 9))
+    expect(windows).toHaveBeenCalledTimes(7)
+    await dom.click('button[aria-label="Next week"]')
+    expect(cell(day.plus({ weeks: 1 }), 9).getAttribute('aria-pressed')).toBe('true')
+    expect(windows).toHaveBeenCalledTimes(14)
   })
   it('starts in Month and opens shared original details from bounded calendar previews', async () => {
     await owner(Array.from({ length: 5 }, (_, index) => saved('preview-' + index, { nextCheckAt: now + (index + 1) * 60000, prompt: 'Original full message ' + index + '\nExact request context' })))

@@ -30,6 +30,7 @@ async function show(rows: Row[]) {
   vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
   const list = vi.spyOn(api.automation, 'workspace').mockResolvedValue({ rows, asOf: 1, coverage: [] })
   await dom.render(<AutomationOverview onBack={undefined} onClose={vi.fn()} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   await vi.waitFor(() => expect(dom.container.querySelector('.aw-rule')).toBeTruthy())
   return list
 }

@@ -80,6 +80,7 @@
     "theme-preview-runtime": "apps/desktop/test/theme-editor-runtime.test.tsx",
     "input-failure-explanation": "packages/client-ui/test/message-delivery-failure.test.tsx",
     "mailbox-window-cost": "packages/client-ui/test/input-mailbox-cost.test.tsx",
+    "automation-team-calendar": "apps/desktop/test/automation-workspace-calendar.test.tsx",
     "automation-workbench": "packages/client-ui/test/automation-workbench.test.tsx",
     "automation-targets": "packages/client-ui/test/automation-targets.test.tsx",
     "nested-prompts": "apps/desktop/test/settings-prompts-nesting.test.tsx",
@@ -134,6 +135,7 @@
       "composer-stream",
       "note-message-previews",
       "mailbox-window-cost",
+      "automation-team-calendar",
       "automation-workbench",
       "nested-prompts",
       "context-reading-projection",
@@ -204,6 +206,7 @@
       "theme-preview-runtime",
       "input-failure-explanation",
       "mailbox-window-cost",
+      "automation-team-calendar",
       "automation-workbench",
       "automation-targets",
       "nested-prompts",
@@ -217,7 +220,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "c8f0d9cc6d57800a952a4d580ff64830d8d017051585358c5f53c77eb1208c12",
+  "revision": "eaa183537fb4580c543eb321077d82c96aa0bbcdbfdb1533acfa0734a68cdff0",
   "benchmarks": {
     "composer-editing": {
       "config": "packages/client-ui/test/composer-editing.config.mts",

@@ -31,7 +31,7 @@
       "runtime"
     ]
   },
-  "revision": "6a8a761c942c50b71fc031e5cfffcdf5e53636ea2da6b7b953d6bee44b0fb757",
+  "revision": "88e076eedab46453066617d90fca02786c7727e3e9669aa792d6785a3349e338",
   "benchmarks": {
     "catalog": {
       "config": "packages/automation/test/vitest.config.mts",

@@ -54,6 +54,7 @@ async function open(kind: 'event' | 'schedule', remote = false, homes = [neighbo
   })) as typeof api.automation.workspace)
   const hooks = vi.fn()
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={hooks} />)
+  await dom.click('.aw-tabs [data-view=all]')
   const owner = remote ? 'other' : 'local'
   const query = expect.objectContaining({ view: 'all' })
   if (remote) expect(read).toHaveBeenCalledWith(owner, 'automation.list', query,
@@ -128,6 +129,7 @@ it('keeps Agent and Thread destinations searchable when their shared Home arrive
   const read = vi.spyOn(api.automation, 'workspace').mockResolvedValue({ asOf: 1, coverage: [], rows })
   const render = () => dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
   await render()
+  await dom.click('.aw-tabs [data-view=all]')
   await dom.click('.aw-rule')
   homes.push(original)
   await render()
@@ -166,6 +168,7 @@ it('preserves page two, detail and focus across peer changes but retires a repla
     .mockReturnValueOnce(old.promise).mockResolvedValueOnce(page('Second'))
     .mockResolvedValueOnce(page('Peer item')).mockReturnValueOnce(replacement.promise)
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   await dom.click('.aw-results > button:last-child')
   await dom.click('.aw-rule[title^="Second"]')
   const detail = () => dom.container.querySelector('.aw-detail')
@@ -239,6 +242,7 @@ it.each(['history', 'slow peer'])('keeps a separate directory request per Host d
   const result = () => document.querySelector('.aw-sheet')!.textContent
   const next = () => click('.aw-actions button:last-child')
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   if (mode === 'history') await dom.click('.aw-results > button:last-child')
   await dom.click('.aw-bulk')
   if (mode === 'history') await click('.aw-items label:first-child input')
@@ -292,6 +296,7 @@ it('shows the original denominator and check failure in the batch sheet without 
   const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>('.aw-sheet ' + selector)!.click())
   const result = () => document.querySelector('.aw-sheet')!.textContent
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   await dom.click('.aw-bulk')
   await click('.aw-sheet-tools button')
   await click('.aw-actions button:last-child')
@@ -341,6 +346,7 @@ it.each(['selection', 'preview', 'checkpoint', 'exclusion-save-failure', 'rename
   const next = () => click('.aw-actions button:last-child')
   const activity = (method: string) => calls.mock.calls.filter(([, name]) => name === method).map(([id]) => id)
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   await dom.click('.aw-bulk')
   await click('.aw-sheet-tools button')
   if (phase === 'selection') await act(async () => connect('replacement'))
@@ -401,6 +407,7 @@ it.each([false, true])('pins refresh to the authenticated page when the transpor
     return { rows: [rule('schedule', title)], asOf: 1, coverage: [], ownerRuntimeId: title }
   }) as typeof api.automation.workspace)
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   if (filtered) await dom.click('.aw-directory button[data-level="item"]:last-of-type')
   await dom.click('.aw-rule[title^="Original"]')
   await dom.click('button[aria-label="Refresh"]')

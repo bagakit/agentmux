@@ -131,6 +131,7 @@ async function openRule(kind: 'progress' | 'schedule', peers: number) {
   vi.spyOn(api.continuousProgress, 'list').mockImplementation(async () => ({ loops: [owner.current], agentScope }))
   const inspect = vi.spyOn(api.schedule, 'inspect').mockImplementation(async () => ({ schedule: owner.current, executionScope: 'connected-host' }))
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   await dom.click('.aw-rule')
   await dom.click('.aw-detail section button')
   expect(inventory).toHaveBeenCalledTimes(1 + peers)

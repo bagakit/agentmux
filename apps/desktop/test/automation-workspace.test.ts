@@ -41,8 +41,17 @@ it('retains the exact original batch through Desktop, Unix, Core, Host and a los
     return result
   }) as Call
   const journal = { load: async () => parseBatchJournal(held), save: async (next: unknown) => { held = JSON.stringify(next) } }
-  const rows = (await call('local', 'automation.list', { scope: { kind: 'authorized' }, view: 'all' })).rows
+  // Calendar metadata must survive the Desktop boundary without changing the
+  // original rule identity that the existing batch controller uses below.
+  const rows = (await call('local', 'automation.list', {
+    scope: { kind: 'authorized' }, view: 'all', window: { from: 0, to: 240_100 },
+  })).rows
   const row = rows.find(r => r.ref.kind === 'schedule' && r.ref.scheduleId === 'chosen')!
+  expect(row.occurrences).toEqual([
+    { scheduleId: 'chosen', revision: 1, at: 60_100, kind: 'next-due' },
+    { scheduleId: 'chosen', revision: 1, at: 120_100, kind: 'projected', repeat: { everyMs: 60_000, count: 2 } },
+  ])
+  expect(fixture.probes).toEqual([])
   const { controller } = createAutomationBatches(call, journal, () => {})
   const clock = vi.spyOn(Date, 'now').mockReturnValue(100)
   onTestFinished(() => clock.mockRestore())

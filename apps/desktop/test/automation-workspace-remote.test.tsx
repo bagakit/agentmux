@@ -56,6 +56,7 @@ it.each(['replacement', 'unavailable', 'reconfigured'])('checks the original sch
     bridge.api!.automation.workspace(...args).then(unwrapIpcResult))
   vi.spyOn(api.schedule, 'inspect').mockImplementation(bridge.api!.schedule.inspect)
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  await dom.click('.aw-tabs [data-view=all]')
   await dom.click('.aw-rule')
   const manage = () => dom.click('.aw-detail section button')
   const panel = () => document.querySelector<HTMLElement>('.automation-window__body')!
