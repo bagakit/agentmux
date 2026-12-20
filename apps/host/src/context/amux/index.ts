@@ -143,7 +143,7 @@ export class ContextMux implements UserContextPort {
       }
       case 'context.sources': {
         const { source, after, previews, order, rich } = input as UserContextParamsMap['context.sources']
-        const project = isStyledHistory(rich) ? this.adapters.messageParts : undefined
+        const project = rich === 'structured' ? this.project : isStyledHistory(rich) ? this.adapters.messageParts : undefined
         let budget = 256 * 1024
         const preview = (row: HumanSource) => {
           const avatarDataUrl = previews && this.store.avatars.read(row.source, budget)

@@ -91,8 +91,23 @@ type SourceEntry = SourceRow & { earliestAt: number | null; latestAt: number | n
 
 type Project = (adapterId: string, event: ContextSignal, rich: 'styled') => ContextMessagePart[] | undefined
 
-function captionPart(part: ContextMessagePart) {
-  if (part.kind === 'columns') return ' '
+// Keep short previews cheap while respecting the same column boundaries as full reads.
+function captionText(parts: ContextMessagePart[]) {
+  const breaks = new Set<number>()
+  return parts.map((part, index) => {
+    if (part.kind === 'columns') {
+      let next = index + 1
+      for (const size of part.sizes) {
+        next += size
+        breaks.add(next)
+      }
+      return ' '
+    }
+    return (breaks.has(index) ? ' ' : '') + captionPart(part)
+  }).join('').replace(/\s+/gu, ' ').trim()
+}
+
+function captionPart(part: Exclude<ContextMessagePart, {kind:'columns'}>) {
   if (part.kind === 'table') return ` ${part.header.join(' ')} `
   if (!('text' in part)) return ` ${part.name ?? ''} `
   if (part.kind === 'text' && part.format === 'markdown') return ` ${markdownCaption(part.text)} `
@@ -104,7 +119,7 @@ function captionPart(part: ContextMessagePart) {
 function directoryPreview(adapterId: string, event: ContextSignal, project?: Project) {
   if (project && !event.deleted && !event.retained && event.kind !== 'document' && event.text.length <= 8192) {
     const parts = project(adapterId, event, 'styled')
-    const caption = parts?.map(captionPart).join('').replace(/\s+/gu, ' ').trim()
+    const caption = parts && captionText(parts)
     if (caption) return { ...preview({ ...event, text:caption }, 'full'), projected:true as const }
   }
   return preview(event, 'full')
