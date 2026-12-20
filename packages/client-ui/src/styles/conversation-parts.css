@@ -82,6 +82,10 @@
 .log-turn .conversation-card [data-part-role='divider'] {
   font-size: 0; line-height: 0; vertical-align: middle; user-select: none;
 }
+.log-turn .conversation-card span[data-part-role='quote'] {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 .log-turn .conversation-card div[data-part-role='quote'] {
   padding-block: var(--sp-1); padding-inline-start: var(--sp-4);
   border-inline-start-width: 3px; margin-block: var(--sp-2);
