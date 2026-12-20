@@ -89,7 +89,7 @@ import { useWorkbenchBrowserPresentation, workbenchSessionStageHostId, type Work
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { moteConversationIdentity, useMoteConversationOwner, type MoteConversationOwner } from '../lib/mote-conversation-identity'
-import { agentContinuityDetail, agentContinuityPresentation, currentRunRecoveryOperation, currentUnconfirmedResumeOperation } from '../lib/continuity-presentation'
+import { agentContinuityPresentation, currentRunRecoveryOperation, currentUnconfirmedResumeOperation } from '../lib/continuity-presentation'
 import { type ConversationItemRef } from '@agentmux/core/conversation'
 import { sameWorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
@@ -797,9 +797,8 @@ export function SessionPane({
     originalRecovery.agentSessionId === agentControl.agentSessionId && originalRecovery.previousRun.runId === agentControl.run.runId
     ? storageCapacityNotice(originalRecovery.storageCapacity, agentControl.hostId) : undefined
   const continuityNotice = pendingResume ? {
-    title: 'Recovery is not confirmed', reason: pendingResume.error || pendingResume.errorCode
-      ? agentContinuityDetail(pendingResume)
-      : 'Your conversation and unsent draft are kept. Continue to check and resume this conversation.',
+    title: 'Recovery is not confirmed',
+    reason: 'Your conversation and unsent draft are kept. Choose Continue original to check the last request and resume this conversation.',
     remedy: { kind: 'retry' as const }, actionLabel: 'Continue original'
   } : classifyContinuityFailure(
     continuity,
@@ -1490,7 +1489,7 @@ export function SessionPane({
 
   const creationFailure = session.kind === 'agent' && session.creation?.createdRun?.runId === session.control.run.runId ? session.creation.failure : undefined
   const retainedDetailsAt = (origin = mailboxOrigin, displayId: string | null = null) => <><dl>
-                  {pendingResume ? <><dt>Previous process</dt><dd>{exitNotice?.detail ?? session.status.detail ?? 'Original process observation is retained.'}</dd><dt>Original observation</dt><dd>{pendingResume.error ?? session.status.detail ?? 'Recovery remains unconfirmed.'}</dd></> : null}
+                  {pendingResume ? <><dt>Previous process</dt><dd>{exitNotice?.detail ?? session.status.detail ?? 'Original process observation is retained.'}</dd><dt>Original observation</dt><dd>{pendingResume.error || pendingResume.errorCode ? [pendingResume.errorCode, pendingResume.error].filter(Boolean).join(': ') : session.status.detail ?? 'Recovery remains unconfirmed.'}</dd></> : null}
                   <dt>Session</dt><dd>{session.label}</dd>
                   <dt>Session ID</dt><dd>{session.id}</dd>
                   <dt>Retained Run</dt><dd>{session.control.run.runId}</dd>
