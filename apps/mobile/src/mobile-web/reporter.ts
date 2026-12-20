@@ -1,4 +1,5 @@
 import { deriveObjectId, mintObjectId } from '@agentmux/core/object-id'
+import { safeClientIncidentCode } from '@agentmux/core/client-incident'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxClientEvent, AgentMuxRpcResult } from '@agentmux/core'
 import type { MobileWebObservation, MobileWebReportParams, MobileWebReportReceipt } from '@agentmux/core/mobile-web'
@@ -6,9 +7,15 @@ import type { MobileWebPageIdentity } from './page-identity'
 
 const MAX_REPORT_BYTES = 4096, MAX_REPORTS = 16, MAX_QUEUED_BYTES = 64 * 1024
 const byteLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
+function incidentCode(error: unknown) {
+  try {
+    const field = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code') : undefined
+    return safeClientIncidentCode(field?.value)
+  } catch { return null }
+}
 type Client = Pick<AgentMuxHostedClient, 'forwardRpc'>
 type Scope = 'catalog' | 'consumer-core' | 'core-ctxmux' | 'unknown'
-type Entry = { client: Client; report: MobileWebReportParams; bytes: number }
+type Entry = { manual?: boolean; client: Client; report: MobileWebReportParams; bytes: number }
 export type MobileWebReporterStatus = Readonly<{
   inFlight: boolean; queuedCount: number; queuedBytes: number; droppedCount: number
   receipt: MobileWebReportReceipt | null; issue: string | null
@@ -51,7 +58,11 @@ export class MobileWebReporter {
       issue: '部分诊断未保留，提醒和其他功能不受影响。' })
   }
   setConnected(connected: boolean) { this.connected = connected; if (connected) this.pump() }
-  retry = () => { if (!this.stopped && this.client) { this.connected = true; this.pump() } }
+  retry = () => {
+    if (this.stopped || !this.client) return
+    for (const entry of this.waiting) entry.manual = false
+    this.pump()
+  }
   dispose() {
     this.stopped = true; this.connected = false; this.listeners.clear(); this.waiting = []
     // An observer going away does not release the actual outstanding IO slot.
@@ -76,9 +87,13 @@ export class MobileWebReporter {
     this.fingerprints[scope] = fingerprint; this.notAdmitted[scope] = null
     this.waiting.push({ client: this.client, report, bytes }); this.publish(); this.pump()
   }
-  observeCatalog = (catalog: Pick<AgentMuxRpcResult<'space.ls'>['catalog'], 'spaces'>) => {
+  observeCatalog = (catalog: Pick<AgentMuxRpcResult<'space.ls'>['catalog'], 'spaces'> | { failure: unknown }) => {
     if (this.stopped) return
     try {
+      if ('failure' in catalog) {
+        this.enqueue({ kind: 'catalog-failed', source: 'space.ls', code: incidentCode(catalog.failure) })
+        return
+      }
       let issueCount = 0
       const spaceIds: string[] = []
       for (const space of catalog.spaces) {
@@ -92,15 +107,17 @@ export class MobileWebReporter {
   }
   observeConnection = (event: Extract<AgentMuxClientEvent, { type: 'connection-state' }>) => {
     if (event.observationOrigin?.kind === 'runtime-connection' && event.observationOrigin.boundary === 'consumer-core') this.connected = event.state === 'restored'
-    try { this.enqueue({ kind: 'connection-state', source: 'connection-state', code: null, state: event.state,
+    try { this.enqueue({ kind: 'connection-state', source: 'connection-state', code: incidentCode(event.diagnostic), state: event.state,
       boundary: event.observationOrigin?.kind === 'runtime-connection' ? event.observationOrigin.boundary : null }, event.evidence.observedAt) }
     catch { this.dropped() }
     if (this.connected) this.pump()
   }
   private pump() {
     if (this.stopped || !this.connected || this.active || !this.waiting.length) return
-    if (!this.waiting[0]!.client.forwardRpc) { this.publish({ issue: '诊断暂时无法报送，连接恢复后可重试。' }); return }
-    const entry = this.waiting.shift()!
+    const next = this.waiting.findIndex(entry => !entry.manual)
+    if (next < 0) return
+    if (!this.waiting[next]!.client.forwardRpc) { this.publish({ issue: '诊断暂时无法报送，连接恢复后可重试。' }); return }
+    const entry = this.waiting.splice(next, 1)[0]!
     this.active = entry; this.publish({ issue: null })
     void entry.client.forwardRpc!('app.mobile.report', entry.report).then(receipt => {
       if (this.stopped || entry.client !== this.client) return
@@ -109,11 +126,15 @@ export class MobileWebReporter {
       this.publish({ receipt, issue: null })
     }).then(() => {
       this.active = null; this.publish(); this.pump()
-    }).catch(() => {
+    }).catch(error => {
       this.active = null
       if (!this.stopped && entry.client === this.client) {
+        // A previous Host may reject a newer observation. Preserve the exact
+        // occurrence for manual retry without blocking unrelated observations.
+        entry.manual = incidentCode(error) === 'CONTROL_PROTOCOL_ERROR'
         this.waiting.unshift(entry)
         this.publish({ issue: '诊断报送未确认，可以重试。' })
+        if (entry.manual) this.pump()
       } else { this.dropped(); this.pump() }
     })
   }

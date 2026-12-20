@@ -1,0 +1,93 @@
+.mobile-snapshot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  padding-block: var(--sp-4);
+}
+.mobile-snapshot > p {
+  margin: 0;
+  color: var(--text-2);
+}
+.mobile-snapshot__preview:not([hidden]) {
+  --preview-height: min(54dvh, max(156px, calc(100dvh - 296px)));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: var(--preview-height);
+}
+.mobile-snapshot__image {
+  position: relative;
+  justify-self: center;
+  max-width: 100%;
+  background: var(--surface-2);
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.mobile-snapshot__preview canvas {
+  display: block;
+  max-width: 100%;
+  max-height: var(--preview-height);
+  cursor: crosshair;
+  touch-action: none;
+}
+.mobile-snapshot__preview img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.mobile-snapshot__preview:not([data-view='fit']) {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.mobile-snapshot__preview:not([data-view='fit']) .mobile-snapshot__image {
+  justify-self: start;
+  width: max(100%, clamp(360px, 100vw, 480px));
+  max-width: none;
+}
+.mobile-snapshot__preview:not([data-view='fit']) canvas {
+  width: 100%;
+  max-height: none;
+}
+.mobile-snapshot__preview[data-view='pan'] canvas {
+  touch-action: pan-x pan-y;
+  cursor: auto;
+}
+.mobile-snapshot__preview:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
+}
+.mobile-snapshot__tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.mobile-snapshot__modes {
+  display: flex;
+  gap: var(--sp-1);
+}
+.mobile-snapshot__modes button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--sp-4);
+  border-block: var(--sp-3) solid transparent;
+  border-radius: var(--mobile-radius);
+  background: transparent;
+  background-clip: padding-box;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+.mobile-snapshot__modes button[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: 600;
+  background-color: var(--surface-2);
+}
+.mobile-snapshot__actions {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--sp-4);
+}
+.mobile-snapshot__actions .mobile-secondary {
+  margin-top: 0;
+}

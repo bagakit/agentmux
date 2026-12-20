@@ -372,6 +372,7 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-agent-usage__source summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
 .mobile-agent-usage__source summary::before { content: '›'; display: inline-block; margin-right: 5px; }
 .mobile-agent-usage__source[open] summary::before { transform: rotate(90deg); }
+.mobile-snapshot-forget { min-height: 44px; margin-left: auto; color: var(--text-3); font-size: var(--fs-meta); }
 .mobile-web-diagnostics__body { padding: 4px 8px 12px; }
 .mobile-web-diagnostics__heading { display: flex; align-items: center; justify-content: space-between; color: var(--text-3); font-size: var(--fs-meta); }
 .mobile-web-diagnostics dl { display: grid; gap: 8px; margin: 4px 0 10px; }

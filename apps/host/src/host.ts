@@ -55,6 +55,7 @@ import { exportPublicKey } from '@agentmux/relay/e2ee'
 import { attachAgentMuxRpcRelaySocket } from '@agentmux/core/relay-publisher'
 import { createOutboundRelayAccess } from './outbound-relay.js'
 import { MobileAssetsOwner } from './mobile-assets-owner.js'
+import { MobileSnapshots } from './mobile-snapshots.js'
 import { createCapsuleDesktopAdapters } from './capsules.js'
 import { createHostConnectionOwner, type HostConnectionOptions } from './connections.js'
 import { createHostAgentLearning } from './agent-learning.js'
@@ -124,7 +125,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   let mobileIncidents: ReturnType<typeof createHostMobileIncidents> | undefined
   let tailcat: ReturnType<typeof configuredTailcatListener> | undefined
   const closeResources = async () => {
-    closing = true; resourceShutdown.abort(); deviceAccess.close()
+    closing = true; mobileSnapshots.dispose(); resourceShutdown.abort(); deviceAccess.close()
     mobileState = { state: 'unavailable', message: '原 Host 可选连接已停止；Agent 会话保留。' }
     const errors: unknown[] = []
     for (const close of [() => outbound?.close(), () => tailcat?.close(), () => relay?.stop(), () => local?.stop(), () => deviceAccess.flush(),
@@ -135,6 +136,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     if (errors.length) throw new AggregateError(errors, 'Host shutdown has unconfirmed resource releases. Original Agent Runs are retained.')
   }
   const mobileAssets = new MobileAssetsOwner('local')
+  const mobileSnapshots = new MobileSnapshots('local')
   let mobileState: AgentMuxRpcMobileAccessState = { state: 'starting', message: '正在启动手机连接' }
   // The link for one chosen local address; candidates are read when a link is requested.
   const interfacePortLabels = createInterfacePortLabels()
@@ -388,6 +390,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     snapshot: createHostSnapshotObservation(configurationPath, () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])],workspaceResources),
     spatialPresentation: createHostSpatialPresentation({ ...(configurationPath ? { configurationPath } : {}), ...(workspaceResources ? { resources: workspaceResources } : {}), clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])] }),
     mobileAssets,
+    mobileSnapshots,
     fileUploads,
     ...(agentLearning ? { agentLearning } : {}),
     ...(connectionOwner ? { connections: connectionOwner.connections,

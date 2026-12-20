@@ -118,7 +118,7 @@ export type MobileAssetsPort = {
 export type MobileWebObservation =
   | { kind: 'catalog-partial'; source: 'space.ls'; code: null; issueCount: number; spaceIds: string[]; omittedCount: number }
   | { kind: 'catalog-failed'; source: 'space.ls'; code: AgentMuxClientIncidentCode | null }
-  | { kind: 'connection-state'; source: 'connection-state'; code: null; state: 'lost' | 'retrying' | 'restored' | 'unrecoverable'; boundary: 'consumer-core' | 'core-ctxmux' | null }
+  | { kind: 'connection-state'; source: 'connection-state'; code: AgentMuxClientIncidentCode | null; state: 'lost' | 'retrying' | 'restored' | 'unrecoverable'; boundary: 'consumer-core' | 'core-ctxmux' | null }
 export type MobileWebReportParams = {
   documentId: string
   buildId: string | null
@@ -139,4 +139,24 @@ export type MobileWebReportReceipt = {
 }
 export type MobileWebReportPort = {
   report(params: MobileWebReportParams, devicePrincipalId: string): MobileWebReportReceipt
+}
+
+/** An explicit, expiring image share. Never an incident payload or a remote capture command. */
+export type MobileSnapshotKey = { shareId: string }
+export type MobileSnapshotShare = MobileSnapshotKey &
+  Pick<MobileWebReportParams, 'documentId' | 'buildId' | 'namespaceDigest' | 'observedAt'> & { jpegBase64: string }
+export type MobileSnapshotRead = { hostId: string; readId: string }
+export type MobileSnapshotReceipt = MobileSnapshotRead & MobileSnapshotKey & {
+  producer: MobileWebProducer
+  receivedAt: number
+  expiresAt: number
+}
+export type MobileSnapshotWithdrawal = MobileSnapshotKey & { status: 'withdrawn' | 'not-retained' }
+export type MobileSnapshotResult =
+  | (MobileSnapshotReceipt & MobileSnapshotShare & { status: 'found' })
+  | (MobileSnapshotRead & { status: 'not-retained' })
+export type MobileSnapshotPort = {
+  share(input: MobileSnapshotShare, devicePrincipalId: string): MobileSnapshotReceipt
+  revoke(input: MobileSnapshotKey, devicePrincipalId: string): MobileSnapshotWithdrawal
+  read(input: MobileSnapshotRead): MobileSnapshotResult
 }

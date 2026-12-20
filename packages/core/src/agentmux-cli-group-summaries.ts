@@ -26,7 +26,8 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'agent.takeover.deliver': 'Deliver work to an existing Agent, inspect a request, or find handoffs at either endpoint.',
   'agent.takeover': 'List recorded Takeovers or cancel future execution of one request.',
 
-  'app.mobile': 'Manage the web assets served to mobile clients.',
+  'app.mobile': 'Inspect phone shares and manage mobile web assets.',
+  'app.mobile.snapshot': 'Read a phone screenshot shared for troubleshooting.',
   'app.mobile.assets': 'Inspect or activate a mobile web build.',
   'app.record': 'Record a workface and retrieve its saved WebM.',
   'app.window': 'List, open or focus windows and return to an earlier window.',

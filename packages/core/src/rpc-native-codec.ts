@@ -59,6 +59,8 @@ import { parseGoalParticipationConfirm } from './goal-participation.js'
 import { parseTerminalRecoveryInput, parseTerminalRecoveryResult } from './terminal-recovery.js'
 import { isAgentProgressMethod, parseAgentProgressParams, parseAgentProgressResult } from './agent-progress.js'
 import { parseAgentAutomationTarget, parseAgentAutomationInspection } from './agent-automation.js'
+import { parseMobileSnapshotRead, parseMobileSnapshotReceipt, parseMobileSnapshotResult, parseMobileSnapshotRevoke,
+  parseMobileSnapshotShare, parseMobileSnapshotWithdrawal } from './mobile-web-codec.js'
 import { isMobileAssetsMethod, parseMobileAssetsParams, parseMobileAssetsResult, parseMobileWebReportParams, parseMobileWebReportReceipt } from './mobile-web-codec.js'
 import { parseExternalConversationReceipt } from './external-conversation.js'
 import { isAgentLearningMethod, parseAgentLearningParams, parseAgentLearningResult } from './agent-learning.js'
@@ -453,6 +455,9 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
       return p
     }
     if (isMobileAssetsMethod(method)) return parseMobileAssetsResult(method, value, parseMobileAssetsParams(method, params)) as unknown as Record<string, unknown>
+    if (method === 'app.mobile.snapshot.share') return parseMobileSnapshotReceipt(value, parseMobileSnapshotShare(params))
+    if (method === 'app.mobile.snapshot.revoke') return parseMobileSnapshotWithdrawal(value, parseMobileSnapshotRevoke(params))
+    if (method === 'app.mobile.snapshot.read') return parseMobileSnapshotResult(value, parseMobileSnapshotRead(params))
     if (method === 'app.mobile.report') return parseMobileWebReportReceipt(value, parseMobileWebReportParams(params)) as unknown as Record<string, unknown>
     if (method === 'capsule.input') return parseCapsuleInputResult(value, parseCapsuleInputRequest(params)) as unknown as Record<string, unknown>
     if (isCapsuleRuntimeMethod(method)) return parseCapsuleRuntimeResult(value) as unknown as Record<string, unknown>

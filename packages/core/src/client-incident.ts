@@ -175,7 +175,7 @@ export function parseMobileWebObservation(value: unknown): MobileWebObservation 
   } else if (p.kind === 'catalog-failed') {
     object(p, ['kind', 'source', 'code']); member(p.source, ['space.ls']); member(p.code, [...CLIENT_INCIDENT_CODES, null])
   } else if (p.kind === 'connection-state') {
-    object(p, ['kind', 'source', 'code', 'state', 'boundary']); member(p.source, ['connection-state']); member(p.code, [null])
+    object(p, ['kind', 'source', 'code', 'state', 'boundary']); member(p.source, ['connection-state']); member(p.code, [...CLIENT_INCIDENT_CODES, null])
     member(p.state, ['lost', 'retrying', 'restored', 'unrecoverable']); member(p.boundary, ['consumer-core', 'core-ctxmux', null])
   } else fail()
   return p as MobileWebObservation

@@ -4,6 +4,7 @@ import { parseMobileWebObservation } from './client-incident.js'
 import { isDeliveryLogId } from './delivery-log-id.js'
 import type { MobileAssetManifest, MobileAssetRelease, MobileAssetsInspection, MobileAssetsLoadedReceipt,
   MobileAssetsActivationReceipt, MobileAssetsMethod, MobileAssetsParamsMap, MobileAssetsResultMap, MobileWebProducer,
+  MobileSnapshotKey, MobileSnapshotRead, MobileSnapshotReceipt, MobileSnapshotResult, MobileSnapshotShare, MobileSnapshotWithdrawal,
   MobileWebReportParams, MobileWebReportReceipt } from './mobile-web.js'
 
 const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
@@ -188,4 +189,88 @@ export function parseMobileWebReportReceipt(value: unknown, input: MobileWebRepo
   }
   if (!p.accepted && (p.logId !== null || p.recordRef !== null) || p.logId === null && p.recordRef !== null || size(value) > 2048) fail()
   return value as MobileWebReportReceipt
+}
+
+const maxJpegBytes = 512 * 1024
+const snapshotId = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{32}$/u.test(value)
+const snapshotFields = ['shareId', 'documentId', 'buildId', 'namespaceDigest', 'observedAt', 'jpegBase64']
+const receiptFields = ['shareId', 'readId', 'hostId', 'producer', 'receivedAt', 'expiresAt']
+
+function snapshotKey(value: unknown, fields: string[]) {
+  const { record, fail } = boundary()
+  const p = record(value, fields)
+  if (!snapshotId(p.shareId)) fail()
+  return p
+}
+
+export function parseMobileSnapshotRead(value: unknown): MobileSnapshotRead {
+  const { record, fail, text } = boundary()
+  const p = record(value, ['readId', 'hostId'])
+  if (!snapshotId(p.readId)) fail()
+  text(p.hostId)
+  return p as MobileSnapshotRead
+}
+
+export function parseMobileSnapshotRevoke(value: unknown): MobileSnapshotKey {
+  return snapshotKey(value, ['shareId']) as MobileSnapshotKey
+}
+
+// Treat the phone's bytes as untrusted. Never decode pixels on the Host or include
+// the image or share code in an error. Only accept a bounded canonical JPEG envelope.
+function checkImage(p: Record<string, unknown>, result = false) {
+  const { text, count, digest, fail } = boundary(result)
+  text(p.documentId, 128)
+  if (p.buildId !== null) text(p.buildId, 128)
+  if (p.namespaceDigest !== null) digest(p.namespaceDigest)
+  count(p.observedAt)
+  const jpeg = p.jpegBase64
+  if (typeof jpeg !== 'string' || jpeg.length > 4 * Math.ceil(maxJpegBytes / 3) || !jpeg.startsWith('/9j/')) return fail()
+  let bytes: string
+  try { bytes = atob(jpeg) } catch { return fail() }
+  if (bytes.length > maxJpegBytes || !bytes.endsWith('\xff\xd9') || btoa(bytes) !== jpeg) fail()
+}
+
+export function parseMobileSnapshotShare(value: unknown): MobileSnapshotShare {
+  const p = snapshotKey(value, snapshotFields)
+  checkImage(p)
+  return p as MobileSnapshotShare
+}
+
+function checkReceipt(p: Record<string, unknown>, documentId: string) {
+  const { text, producer, count, fail } = boundary(true)
+  text(p.hostId)
+  producer(p.producer)
+  count(p.receivedAt)
+  count(p.expiresAt)
+  const duration = Number(p.expiresAt) - Number(p.receivedAt)
+  if (!snapshotId(p.readId) || !snapshotId(p.shareId) || p.shareId === p.readId ||
+    (p.producer as MobileWebProducer).documentId !== documentId ||
+    duration <= 0 || duration > 10 * 60_000) fail()
+}
+
+export function parseMobileSnapshotReceipt(value: unknown, input: MobileSnapshotShare): MobileSnapshotReceipt {
+  const p = boundary(true).record(value, receiptFields)
+  if (p.shareId !== input.shareId) boundary(true).fail()
+  checkReceipt(p, input.documentId)
+  return p as MobileSnapshotReceipt
+}
+
+export function parseMobileSnapshotWithdrawal(value: unknown, input: MobileSnapshotKey): MobileSnapshotWithdrawal {
+  const { record, member, fail } = boundary(true)
+  const p = record(value, ['shareId', 'status'])
+  member(p.status, ['withdrawn', 'not-retained'])
+  if (p.shareId !== input.shareId) fail()
+  return p as MobileSnapshotWithdrawal
+}
+
+export function parseMobileSnapshotResult(value: unknown, input: MobileSnapshotRead): MobileSnapshotResult {
+  const { record, member, fail } = boundary(true)
+  const p = record(value, ['status', ...receiptFields, ...snapshotFields])
+  member(p.status, ['found', 'not-retained'])
+  if (p.readId !== input.readId || p.hostId !== input.hostId) fail()
+  if (p.status === 'found') {
+    checkImage(p, true)
+    checkReceipt(p, p.documentId as string)
+  } else record(value, ['status', 'readId', 'hostId'])
+  return p as MobileSnapshotResult
 }

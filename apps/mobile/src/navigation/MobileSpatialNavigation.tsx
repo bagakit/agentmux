@@ -156,9 +156,12 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       setCatalogObservation(previous => previous?.client === client && previous.runtimeId === runtimeId ? { ...previous, presentation, focusConfirmed: presentation === true && previous.presentation === true && previous.focusConfirmed, pending: true }
         : { client, runtimeId, presentation, catalog: null, focusRows: undefined, focusConfirmed: false, issue: '', pending: true })
       let observed: Catalog | null = null
+      let readingCatalog = false
       try {
         if (!client.forwardRpc) throw new Error('空间目录暂不可读；已有会话仍可在 Focus 中访问。')
+        readingCatalog = true
         const value = await client.forwardRpc('space.ls', { target: {}, presentation }, { signal: controller.signal })
+        readingCatalog = false
         if (!disposed && directorySource.current.client === client && client.runtimeOwnerIdentity?.()?.runtimeId === runtimeId) {
           const missing = value.catalog.agentPresentation === undefined
           if (!missing) cancelPreview()
@@ -177,6 +180,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
           onPresentation?.(client, value.catalog.agentPresentation, missing ? readIssue : null)
         }
       } catch (error) { if (!disposed && directorySource.current.client === client && client.runtimeOwnerIdentity?.()?.runtimeId === runtimeId) {
+        if (readingCatalog && !controller.signal.aborted) observeCatalog?.({ failure: error })
         const message = error instanceof Error ? error.message : '空间目录暂时读不到，可以刷新重试。'
         setCatalogObservation(previous => ({ client, runtimeId, presentation, catalog: previous?.client === client && previous.runtimeId === runtimeId ? previous.catalog : null,
           focusRows: previous?.client === client && previous.runtimeId === runtimeId ? previous.focusRows : undefined, focusConfirmed: false, issue: message, pending: false }))

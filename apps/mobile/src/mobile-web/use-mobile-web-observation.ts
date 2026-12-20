@@ -9,6 +9,8 @@ type Read<T> = { pending: boolean; result: T | null; issue: string | null }
 type ReadOwner<T> = Read<T> & { client: AgentMuxHostedClient | null }
 export type MobileWebPageObservation = {
   page: MobileWebPageIdentity
+  /** Independently hosted pages can report to the Mac without using its asset releases. */
+  assetsManaged?: boolean
   connected: boolean
   loaded: Read<MobileAssetsLoadedReceipt>
   inspection: Read<MobileAssetsInspection>
@@ -18,7 +20,7 @@ export type MobileWebPageObservation = {
 }
 /** A release belongs to this page only when the original authenticated receipt still joins. */
 export function mobileWebUpdateStatus(value: MobileWebPageObservation | null | undefined): 'available' | 'current' | 'unknown' {
-  if (!value?.connected || value.loaded.issue || value.inspection.issue) return 'unknown'
+  if (!value?.connected || value.assetsManaged === false || value.loaded.issue || value.inspection.issue) return 'unknown'
   const loaded = value.loaded.result, inspection = value.inspection.result, target = inspection?.client
   if (!loaded?.accepted || !inspection?.active || !target || target.availability !== 'found' || !target.loaded?.accepted ||
     !value.page.buildId || !value.page.namespaceDigest || loaded.buildId !== value.page.buildId ||
@@ -40,17 +42,17 @@ export const MobileWebCatalogObservation = createContext<MobileWebReporter['obse
 export const useMobileWebCatalogObservation = () => useContext(MobileWebCatalogObservation)
 
 /** Supplemental observations never own connection availability, drafts or the client lifetime. */
-export function useMobileWebObservation(client: AgentMuxHostedClient | null, enabled: boolean) {
+export function useMobileWebObservation(client: AgentMuxHostedClient | null, enabled: boolean, { assetsManaged = true } = {}) {
   const page = useMemo(() => enabled ? mobileWebPageIdentity() : null, [enabled])
   const reporter = page ? documentReporter ??= new MobileWebReporter(page) : null
   const reporterStatus = useSyncExternalStore(reporter?.subscribe ?? subscribeNothing, reporter?.snapshot ?? readEmptyReporter)
   const requests = useMemo(() => ({
-    loadedInput: page ? { ...page, occurrenceId: mintObjectId(), observedAt: Date.now() } : null,
+    loadedInput: page && assetsManaged ? { ...page, occurrenceId: mintObjectId(), observedAt: Date.now() } : null,
     loaded: null as Promise<MobileAssetsLoadedReceipt> | null,
     loadedEpoch: -1,
     inspect: null as Promise<MobileAssetsInspection> | null,
     inspectEpoch: -1
-  }), [client, page])
+  }), [client, page, assetsManaged])
   const [loaded, setLoaded] = useState<ReadOwner<MobileAssetsLoadedReceipt>>({ client: null, ...emptyRead })
   const [inspection, setInspection] = useState<ReadOwner<MobileAssetsInspection>>({ client: null, ...emptyRead })
   const [loadRevision, retryLoad] = useState(0)
@@ -70,9 +72,10 @@ export function useMobileWebObservation(client: AgentMuxHostedClient | null, ena
       if (event.observationOrigin?.kind === 'runtime-connection' && event.observationOrigin.boundary === 'consumer-core') {
         connectionEpoch.current++
         current.current.connected = event.state === 'restored'
+        setConsumer({ client, connected: event.state === 'restored' })
+        if (!requests.loadedInput) return
         setLoaded({ client, ...emptyRead })
         setInspection(previous => ({ ...previous, issue: '连接状态已变化，正在重新核对页面版本。' }))
-        setConsumer({ client, connected: event.state === 'restored' })
         if (event.state === 'restored') retryLoad(value => value + 1)
       }
     })
@@ -103,7 +106,7 @@ export function useMobileWebObservation(client: AgentMuxHostedClient | null, ena
       pending: false, issue: '页面版本报送未确认，可以重试。' })) })
   }, [client, page, requests, connected, loadRevision])
   const refresh = useCallback(async () => {
-    if (!mounted.current || current.current.requests !== requests) return
+    if (!requests.loadedInput || !mounted.current || current.current.requests !== requests) return
     const source = current.current, receipt = source.loaded.client === client ? source.loaded.result : null
     if (!client?.forwardRpc || !page || !receipt?.accepted || !source.connected) {
       setInspection(previous => ({ client, result: previous.client === client ? previous.result : null, pending: false,
@@ -133,18 +136,19 @@ export function useMobileWebObservation(client: AgentMuxHostedClient | null, ena
     }
   }, [client, page, requests])
   useEffect(() => {
-    if (!client || !connected || loaded.client !== client || !loaded.result?.accepted) return
+    if (!requests.loadedInput || !client || !connected || loaded.client !== client || !loaded.result?.accepted) return
     const check = () => { if (document.visibilityState !== 'hidden') void refresh() }
     check()
     const timer = setInterval(check, 60_000)
     document.addEventListener('visibilitychange', check)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check) }
-  }, [client, connected, loaded.client, loaded.result?.occurrenceId, loaded.result?.accepted, refresh])
+  }, [client, connected, loaded.client, loaded.result?.occurrenceId, loaded.result?.accepted, refresh, requests])
   const retryReports = useCallback(() => {
     if (!mounted.current || current.current.requests !== requests) return
-    reporter?.retry(); retryLoad(value => value + 1)
+    reporter?.retry()
+    if (requests.loadedInput) retryLoad(value => value + 1)
   }, [reporter, requests])
-  const observation: MobileWebPageObservation | null = page ? { page, connected,
+  const observation: MobileWebPageObservation | null = page ? { page, connected, assetsManaged,
     loaded: loaded.client === client ? loaded : emptyRead,
     inspection: inspection.client === client ? inspection : emptyRead,
     reporter: reporterStatus, refresh, retryReports } : null

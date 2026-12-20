@@ -430,6 +430,9 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'app.mobile.assets.inspect': import('./mobile-web.js').MobileAssetsInspectParams
   'app.mobile.assets.activate': import('./mobile-web.js').MobileAssetsActivateParams
   'app.mobile.assets.loaded': import('./mobile-web.js').MobileAssetsLoadedParams
+  'app.mobile.snapshot.share': import('./mobile-web.js').MobileSnapshotShare,
+  'app.mobile.snapshot.revoke': import('./mobile-web.js').MobileSnapshotKey,
+  'app.mobile.snapshot.read': import('./mobile-web.js').MobileSnapshotRead,
   'app.mobile.report': import('./mobile-web.js').MobileWebReportParams
   'mesh.diagnose': Record<string, never>
   'system.diagnostics.inspect': import('./diagnostic-evidence.js').AgentMuxDiagnosticEvidenceInspectParams
@@ -593,6 +596,9 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'app.mobile.assets.inspect': import('./mobile-web.js').MobileAssetsInspection
   'app.mobile.assets.activate': import('./mobile-web.js').MobileAssetsActivationReceipt
   'app.mobile.assets.loaded': import('./mobile-web.js').MobileAssetsLoadedReceipt
+  'app.mobile.snapshot.share': import('./mobile-web.js').MobileSnapshotReceipt,
+  'app.mobile.snapshot.revoke': import('./mobile-web.js').MobileSnapshotWithdrawal,
+  'app.mobile.snapshot.read': import('./mobile-web.js').MobileSnapshotResult,
   'app.mobile.report': import('./mobile-web.js').MobileWebReportReceipt
   'mesh.diagnose': { report: string }
   'system.diagnostics.inspect': import('./diagnostic-evidence.js').AgentMuxDiagnosticEvidenceResult
@@ -716,6 +722,9 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   'app.mobile.assets.inspect': 'short',
   'app.mobile.assets.activate': 'long',
   'app.mobile.assets.loaded': 'short',
+  'app.mobile.snapshot.share': 'short',
+  'app.mobile.snapshot.revoke': 'short',
+  'app.mobile.snapshot.read': 'short',
   'app.mobile.report': 'short',
   'mesh.diagnose': 'short',
   'system.diagnostics.inspect': 'short',

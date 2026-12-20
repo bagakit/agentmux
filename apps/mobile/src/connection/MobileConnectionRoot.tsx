@@ -63,7 +63,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
   const [metadataPending, setMetadataPending] = useState(false)
   const cancelMetadata = useRef<(() => void) | null>(null)
   const binding = useRef<{ client: AgentMuxHostedClient; offer: string; hostId: string; key: KeyPair; state: MobileConnection['state']
-    relay: ConnectionOffer['relay']; readCurrentWorkface?: ReadCurrentDesktopWorkface } | null>(null)
+    snapshotScope: string; relay: ConnectionOffer['relay']; readCurrentWorkface?: ReadCurrentDesktopWorkface } | null>(null)
   const verifyConnection = useCallback(async () => {
     const original = binding.current
     if (!original) throw new Error('Original connection unavailable')
@@ -84,7 +84,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
     if (original?.state !== 'connected') throw new Error('连接暂不可用')
     return prepareReloadIdentity(original.key, original.offer, reloadRecordIdentity(original.hostId))
   }, [])
-  const mobileWeb = useMobileWebObservation(client, !native && !deviceAccess && import.meta.env.MODE !== 'standalone')
+  const mobileWeb = useMobileWebObservation(client, !native && !deviceAccess, { assetsManaged: import.meta.env.MODE !== 'standalone' })
   useEffect(() => {
     let current = true
     void prepareMobileApp().then(module => { if (current) setApp(() => module.MobileApp) }, error => {
@@ -289,6 +289,9 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
           catch { /* Keep the handoff for the next original connection attempt. */ }
         }
         binding.current = { client: value, offer: reloadOfferIdentity(selected!), hostId: selected!.serverId, key: keyPair, state: 'connected',
+          // A new carrier to this same peer may replace the client without losing its withdrawal.
+          snapshotScope: JSON.stringify([selected!.serverId, selected!.daemonPublicKeyB64, selected!.originPeerId,
+            runtimeId, deviceKeyFingerprint]),
           relay: currentRelay?.() ?? openingRelay ?? selected!.relay, ...(readCurrentWorkface ? { readCurrentWorkface } : {}) }
         owned = value; setClient(value); attempt = 0
         let observation: MobileConnection = { state: 'connected', message: '已连接 Mac' }
@@ -458,7 +461,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
       : undefined
   return <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection} prepareReload={prepareReload} native={native}><MobileWebCatalogObservation.Provider value={mobileWeb.observeCatalog}>
     {updatePending || !App ? <ClientUiProvider platform={platform}>{updatePending ? recovery : waiting}</ClientUiProvider> : <App client={client} connection={connection} platform={platform} native={native} webObservation={mobileWeb.observation} restoreWorkface={restoreWorkface.current}
-      {...(binding.current ? { relayEndpoint: binding.current.relay.endpoint } : {})}
+      {...(binding.current ? { relayEndpoint: binding.current.relay.endpoint, snapshotScope: binding.current.snapshotScope } : {})}
       {...(focusComposer ? { focusComposer } : {})} {...(gatewayEndpoint && (deviceAccess || publicEntry) ? { gatewayEndpoint } : {})} connectionPanel={deviceAccess
         ? deviceAccess(retryDeviceConnection, connection.state === 'connected' && !desktopReaderUnconfirmed, binding.current !== null)
         : gatewayPanel ? <>{relayRecoveryPanel}{gatewayPanel}</> : relayRecoveryPanel} />}

@@ -59,7 +59,7 @@ import { parseCreationContinueParams } from './agent-creation-continue.js'
 import { parseAgentExecutionCreate, parseAgentExecutionBinding } from './public-rpc-agent-execution.js'
 import { parseGoalParticipationConfirm } from './goal-participation.js'
 import { parseAgentProgressParams, type AgentProgressMethod } from './agent-progress.js'
-import { parseMobileAssetsParams } from './mobile-web-codec.js'
+import { parseMobileAssetsParams, parseMobileSnapshotRead } from './mobile-web-codec.js'
 import { MOTE_GROUP_METHODS, MOTE_GROUP_PROGRESS_LIMIT, parseMoteGroupParams, type MoteGroupMethod } from './mote/group.js'
 import { MOTE_DIRECT_METHODS, parseMoteDirectParams, type MoteDirectMethod } from './mote/direct.js'
 import { AGENT_CONTEXT_DEFAULT_LIMIT, AGENT_CONTEXT_MAX_LIMIT } from './agent-context.js'
@@ -2036,6 +2036,9 @@ The receipt identifies route=supervisor for new planning requests and route=disc
       ...fields(f, { '--host': 'hostId', '--participant': 'participantSessionId', '--participant-runtime': 'participantRuntimeId', '--after-source-message': 'afterSourceMessageId' }), ...numbers(f, { '--limit': 'limit' }) }),
     'Managed Agents list their own participation. Continue with the returned nextSourceMessageId at the same original Host. Unavailable is not an empty directory; no Run or input is changed.'),
   command('message.dispatch.report', '--source-message ID --reply-message ID --kind KIND', 'Record an actual reply under the original participant and thread rules.', { '--source-message': 'data', '--reply-message': 'data', '--kind': 'value' }, f => ({ sourceMessageId: id(f, '--source-message'), replyMessageId: id(f, '--reply-message'), kind: value(f, '--kind', true) })),
+  command('app.mobile.snapshot.read', '--input FILE|-', 'Read one screenshot explicitly shared from a phone.', { '--input': 'data' },
+    async f => parseMobileSnapshotRead(await readControlJsonInput(value(f, '--input', true)!, 'Shared screenshot')),
+    'Managed Agent on the same Host only. Supply {hostId,readId} from the phone. Private jpegBase64 is available for up to 10 minutes. Keep output private. No discovery or capture.'),
   command('app.mobile.assets.inspect', '--input FILE|-', 'Read the original mobile asset owner, activation operation or exact reported page.', { '--input': 'data' }, async f => parseMobileAssetsParams('app.mobile.assets.inspect', await readControlJsonInput(value(f, '--input', true)!, 'Mobile asset target')) as unknown as Record<string, unknown>, 'Read {hostId,operationId?} or {hostId,client:{devicePrincipalId,documentId}}. No device administration, page reload or operation replay. Retention is current Host instance, active and previous namespaces; not-retained is not proof of non-application.'),
   command('app.mobile.assets.activate', '--input FILE|-', 'Activate a complete phone Web candidate from the authenticated Agent execution Workspace.', { '--input': 'data' }, async f => parseMobileAssetsParams('app.mobile.assets.activate', await readControlJsonInput(value(f, '--input', true)!, 'Mobile candidate')) as unknown as Record<string, unknown>, 'Requires the original managed Agent on the exact hostId. JSON {hostId,operationId,candidatePath,candidateDigest,expectedActiveRevision}. candidatePath is a literal relative build directory inside its original execution Workspace. Inspect an unknown original operation before another write. Activation changes HTTP bytes only; it never reloads a page or restarts an Agent/Host, and does not certify loaded.'),
   command('focus.agents', '[--query TEXT] [--include-completion] [--limit N] [--cursor CURSOR]', 'Find loaded Agent mention candidates with pin priority, latest task activity, optional last confirmed completion and a short recap.',

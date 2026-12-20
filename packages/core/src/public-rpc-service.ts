@@ -108,6 +108,8 @@ import type { MoteChatPort, MoteChatMethod, MoteChatParamsMap, MoteChatReplyInpu
 import { isConnectionDeletionMethod, parseConnectionDeletionParams } from './connection-deletion-codec.js'
 import { mintObjectId } from './object-id.js'
 import { parseTerminalRecoveryInput, parseTerminalRecoveryResult } from './terminal-recovery.js'
+import { parseMobileSnapshotRead, parseMobileSnapshotReceipt, parseMobileSnapshotResult, parseMobileSnapshotRevoke,
+  parseMobileSnapshotShare, parseMobileSnapshotWithdrawal } from './mobile-web-codec.js'
 import { isMobileAssetsMethod, parseMobileAssetsParams, parseMobileAssetsResult, parseMobileWebReportParams, parseMobileWebReportReceipt } from './mobile-web-codec.js'
 import { readConnectionDiagnosis } from './connection-diagnosis.js'
 import { parseFileImportParams, parseFileImportResult } from './public-rpc-file-import.js'
@@ -340,6 +342,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   moteContext?: import('./diagnostic-evidence.js').AgentMuxMoteContextEvidencePort
   clientIncidents?(context: AgentMuxRpcCallContext): import('./client-incident.js').AgentMuxClientIncidentPort | Promise<import('./client-incident.js').AgentMuxClientIncidentPort>
   mobileAssets?: import('./mobile-web.js').MobileAssetsPort
+  mobileSnapshots?: import('./mobile-web.js').MobileSnapshotPort
   mobileWebReports?: import('./mobile-web.js').MobileWebReportPort
   clientNotifications?: import('./client-notifications.js').AgentMuxClientNotificationsPort
   deliveryAttempts?: { hostId: string; store: DeliveryAttemptStore }
@@ -667,6 +670,9 @@ const NATIVE_FIELDS = {
   'app.mobile.assets.inspect': ['hostId', 'operationId', 'client'],
   'app.mobile.assets.activate': ['hostId', 'operationId', 'candidatePath', 'candidateDigest', 'expectedActiveRevision'],
   'app.mobile.assets.loaded': ['documentId', 'buildId', 'namespaceDigest', 'occurrenceId', 'observedAt'],
+  'app.mobile.snapshot.share': ['shareId', 'documentId', 'buildId', 'namespaceDigest', 'observedAt', 'jpegBase64'],
+  'app.mobile.snapshot.revoke': ['shareId'],
+  'app.mobile.snapshot.read': ['hostId', 'readId'],
   'app.mobile.report': ['documentId', 'buildId', 'namespaceDigest', 'occurrenceId', 'observedAt', 'observation', 'reporter'],
   'message.delivery.inspect': ['logId', 'hostId'], 'message.delivery.report': ['hostId', 'record'],
   'message.inbox.handled': ['operationId', 'messageIds', 'readerRun'], 'message.inbox.handled.inspect': ['operationId'],
@@ -1982,6 +1988,39 @@ export class AgentMuxRpcService {
       if (method !== 'space.apply') throw new AgentMuxError('Use the original Space subscription transport.', 'INVALID_CONTROL_REQUEST')
       const result = await this.spaceAuthority.apply(input as SpaceApply, context)
       return result as AgentMuxRpcResult<M>
+    }
+    if (method === 'app.mobile.snapshot.read') {
+      const input = parseMobileSnapshotRead(params)
+      const caller = this.requireCaller(await this.authenticated(context, true))
+      // Never hold a private image behind an unrelated, possibly slow batch sibling.
+      if (!isLocalUnixPrincipal(context) || (context.batchSize ?? 1) !== 1 || caller.hostId !== 'local' ||
+          caller.hostId !== input.hostId) throw new AgentMuxError(
+        'Only a managed Agent on the original Host can read a shared snapshot.', 'CONTROL_PERMISSION_DENIED')
+      context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context)
+      const result = this.ports.mobileSnapshots?.read(input) ??
+        await this.ports.callOriginalCore?.(input.hostId, 'app.mobile.snapshot.read', input, context)
+      if (!result) throw new AgentMuxError('The original snapshot owner is unavailable.', 'CONTROL_UNAVAILABLE')
+      return parseMobileSnapshotResult(result, input) as AgentMuxRpcResult<M>
+    }
+    if (method === 'app.mobile.snapshot.share' || method === 'app.mobile.snapshot.revoke') {
+      if (context.caller || context.principal?.kind !== 'device' || !context.principal.id || !context.assertCurrent) {
+        throw new AgentMuxError('Only the authenticated phone can share or withdraw a snapshot.', 'CONTROL_PERMISSION_DENIED')
+      }
+      const device = context.principal.id
+      context.signal?.throwIfAborted(); await context.assertCurrent(); await this.assertRuntimeFence(context)
+      const owner = this.ports.mobileSnapshots
+      if (method === 'app.mobile.snapshot.revoke') {
+        const input = parseMobileSnapshotRevoke(params)
+        const result = owner?.revoke(input, device) ?? await this.ports.callOriginalCore?.('local', 'app.mobile.snapshot.revoke', input, context)
+        if (!result) throw new AgentMuxError('Snapshot withdrawal is unconfirmed.', 'CONTROL_UNAVAILABLE')
+        return parseMobileSnapshotWithdrawal(result, input) as AgentMuxRpcResult<M>
+      }
+      const input = parseMobileSnapshotShare(params)
+      const result = owner?.share(input, device) ?? await this.ports.callOriginalCore?.('local', 'app.mobile.snapshot.share', input, context)
+      if (!result) throw new AgentMuxError('The original snapshot owner is unavailable.', 'CONTROL_UNAVAILABLE')
+      const receipt = parseMobileSnapshotReceipt(result, input)
+      if (receipt.producer.devicePrincipalId !== device) throw new AgentMuxError('Snapshot producer mismatch.', 'CONTROL_PROTOCOL_ERROR')
+      return receipt as AgentMuxRpcResult<M>
     }
     if (method === 'app.mobile.report') {
       const input = parseMobileWebReportParams(params)

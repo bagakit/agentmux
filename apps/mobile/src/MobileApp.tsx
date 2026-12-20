@@ -63,6 +63,8 @@ import { retainObjectReference, type MobilePresentationRoute, type MobileGoalsCo
 import type { MobileTopicSourceContentReference } from './topics/source-reference'
 import { MobileAvatarNoticeOutlet, MobileNotice, MobileNoticeProvider, MobileNoticeRestore, MobileNoticeScope, useMobileNotices } from './notices/MobileNotice'
 import { MobileGoalOperationRecovery, MobileGoalOperationSafety } from './goals/goal-operation-recovery'
+import { MobileSnapshotShare, SnapshotMenuRow } from './mobile-web/MobileSnapshotShare'
+import { useSnapshotShare } from './mobile-web/use-snapshot-share'
 import { MobileWebDiagnostics } from './mobile-web/MobileWebDiagnostics'
 import { MobileWebUpdateSettings } from './mobile-web/MobileWebUpdate'
 import { mobileWebUpdateStatus } from './mobile-web/use-mobile-web-observation'
@@ -121,6 +123,7 @@ type MobileAppProps = {
   gatewayEndpoint?: string
   relayEndpoint?: string
   connectionPanel?: ReactNode
+  snapshotScope?: string
   webObservation?: MobileWebPageObservation | null
   /** First presentation only, after the connection owner verifies the original reload handoff. */
   restoreWorkface?: boolean
@@ -145,7 +148,8 @@ function useOpeningConversation(client: MobileAppProps['client'], connected: boo
   return connected && client !== null && released !== client && pending
 }
 
-function MobileAppContent({ client, connection, platform: basePlatform, native = false, focusComposer = () => false, connectionPanel, gatewayEndpoint, relayEndpoint, webObservation, restoreWorkface = false }: MobileAppProps) {
+function MobileAppContent({ client, connection, platform: basePlatform, native = false, focusComposer = () => false, connectionPanel, gatewayEndpoint, relayEndpoint, snapshotScope, webObservation, restoreWorkface = false }: MobileAppProps) {
+  const snapshot = useSnapshotShare(client, webObservation?.page, snapshotScope)
   const attachmentOwner = useMobileWebAttachmentOwner()
   const composeAfterClose = useRef<{ client: MobileAppProps['client']; sessionId: string } | null>(null)
   const composeScope = useRef({ client, sessionId: null as string | null, visible: false, focusComposer })
@@ -333,7 +337,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     })
   }
   const sessionTitle = objectIdentity?.name ?? null
-  const [sheet, updateSheet] = useState<'connection' | 'settings' | 'identity' | 'actions' | 'agent' | 'create' | 'notices' | 'team' | 'groups' | null>(restoreWorkface && initial.current.presentation?.profile ? 'identity' : null)
+  const [sheet, updateSheet] = useState<'connection' | 'settings' | 'identity' | 'actions' | 'agent' | 'create' | 'notices' | 'snapshot' | 'team' | 'groups' | null>(restoreWorkface && initial.current.presentation?.profile ? 'identity' : null)
   const [groupMoteId, setGroupMoteId] = useState<string | null>(null)
   const [groupBack, setGroupBack] = useState<(() => void) | null>(null)
   const registerGroupBack = useCallback((back: (() => void) | null) => setGroupBack(() => back), [])
@@ -1047,7 +1051,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         }
         if (!current.focusComposer()) setNotice('输入区暂时未准备好，请稍后再试。')
       }}>
-        <MobileSheetHeader onClose={() => setSheet(null)} title={sheet === 'groups' ? '群聊' : sheet === 'team' ? `${team?.name ?? moteTitle} · 团队` : sheet === 'agent' ? menuTarget?.identity.name ?? 'Agent' : sheet === 'notices' ? '提醒与诊断' : sheet === 'identity' ? profileIdentity?.mote ? profileIdentity.mote.name ?? 'Mote 名称未确认' : profileIdentity?.name ?? 'Mote' : sheet === 'actions' ? '当前对话' : sheet === 'settings' ? 'AgentMux' : workspaceVisible ? '连接与设备' : '连接你的 Mac'} closeLabel="关闭面板" />
+        <MobileSheetHeader onClose={() => setSheet(null)} title={sheet === 'groups' ? '群聊' : sheet === 'team' ? `${team?.name ?? moteTitle} · 团队` : sheet === 'agent' ? menuTarget?.identity.name ?? 'Agent' : sheet === 'snapshot' ? '分享排障截图' : sheet === 'notices' ? '提醒与诊断' : sheet === 'identity' ? profileIdentity?.mote ? profileIdentity.mote.name ?? 'Mote 名称未确认' : profileIdentity?.name ?? 'Mote' : sheet === 'actions' ? '当前对话' : sheet === 'settings' ? 'AgentMux' : workspaceVisible ? '连接与设备' : '连接你的 Mac'} closeLabel="关闭面板" />
         {sheet === 'groups' ? <>
           <Dialog.Description id="mobile-sheet-description" className="mobile-mote-groups-description">{groupMoteId ? '查看这个 Mote 参与的群聊' : '打开或创建群聊'}</Dialog.Description>
           <MobileMoteGroups loadWhen={sheet === 'groups'} loadingReturn={false} onLoadReturn={requestBack} client={client} connected={connected} positions={groupReadingPositions} openHttpLink={openBrowserHttpLink} onBackChange={registerGroupBack} {...(groupMoteId ? { moteId: groupMoteId } : {})} />
@@ -1074,15 +1078,27 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
             catch { setHomeIssue('默认主页未保存，请重试。') }
           }}><option value="goals">Goals</option><option value="topics">Topics</option><option value="mote">Mote</option><option value="focus">Focus</option><option value="space">Space</option></select></label>
           {homeIssue && <MobileNotice identity={[homeIssue]} className="mobile-spatial-notice">{homeIssue}</MobileNotice>}
-          {webObservation && <MobileWebUpdateSettings observation={webObservation} />}
+          {webObservation && webObservation.assetsManaged !== false && <MobileWebUpdateSettings observation={webObservation} />}
           <button className="mobile-menu-row" aria-label="提醒与诊断" onClick={() => setSheet('notices')}><ThemeStatusInfoIcon size={18} /><span>提醒与诊断<small>{notices?.hasDismissed ? '有已收起的提醒' : '收起或恢复提醒'}</small></span><ThemeNavigationSubmenuIcon size={16} /></button></div>
+        </> : sheet === 'snapshot' ? <>
+          <Dialog.Description id="mobile-sheet-description" hidden>仅分享你选择并确认的截图。</Dialog.Description>
+          <section className="mobile-web-diagnostics">
+            <MobileSnapshotShare controller={snapshot} connected={connected && Boolean(webObservation?.connected)}
+              copyText={platform.copyText} close={() => setSheet('notices')} />
+          </section>
         </> : sheet === 'notices' ? <>
-          <Dialog.Description id="mobile-sheet-description">本设备的提醒呈现</Dialog.Description>
+          <Dialog.Description id="mobile-sheet-description" hidden>本设备的提醒与排障选项</Dialog.Description>
           {hostAppearance.issue && hostAppearance.diagnostic && <section className="mobile-session-diagnostic">
             <p>{hostAppearance.issue}</p>
             <NoticeDiagnostics text={hostAppearance.diagnostic} summary="主题同步详情" copyLabel="复制主题同步诊断" identity={hostAppearance.diagnostic} />
           </section>}
-          {webObservation && <MobileWebDiagnostics observation={webObservation} copyText={platform.copyText} />}
+          {webObservation && <>
+            <MobileWebDiagnostics observation={webObservation} copyText={platform.copyText} />
+            <SnapshotMenuRow share={snapshot.share} open={() => {
+              if (snapshot.share && !snapshot.pending) snapshot.forget()
+              setSheet('snapshot')
+            }} />
+          </>}
           {conversationStatus && <><MobileConversationStatusDetails status={conversationStatus} onConnection={() => setSheet('connection')} returnToConversation={returnToConversation} /><button type="button" className="mobile-text-button" onClick={returnToConversation}>返回这段对话</button></>}
           <MobileGoalOperationRecovery copyText={platform.copyText} />
           <MobileNoticeRestore onRestored={() => setSheet(null)} />
