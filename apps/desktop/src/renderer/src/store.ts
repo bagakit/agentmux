@@ -6588,6 +6588,9 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence, observing: 
     const tabs={...Object.fromEntries([...unavailable].flatMap(id=>current.tabs[id]?[[id,current.tabs[id]]]:[])),...Object.fromEntries(Object.entries(restored.tabs).map(([id,tab])=>{
       const live=current.tabs[id]
       if(live && sameSpatialValue(old.tabs[id],persisted.tabs[id])) return [id,live]
+      // A label-only acknowledgement must not invalidate the Region subscription or split layout.
+      if (live && live.name !== tab.name && sameSpatialValue({ ...old.tabs[id], name: tab.name }, persisted.tabs[id]))
+        return [id, renameWorkbenchTab(live, tab.name ?? null)]
       const regions=Object.fromEntries(Object.entries(tab.regions).map(([regionId,region])=>{
         const surface=live?.regions[regionId]??liveRegions.get(regionId),original=originalLaunchers.get(regionId)
         // A pending creation is encoded as its original Launcher until Core
