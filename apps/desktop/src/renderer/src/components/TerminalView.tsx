@@ -24,7 +24,7 @@ import { attachTerminalReading, captureTerminalReading, followTerminalReadingCut
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { WebglAddon } from '@xterm/addon-webgl'
-import { Terminal, type IBuffer, type IMarker } from '@xterm/xterm'
+import { Terminal, type IBuffer, type IBufferCellPosition, type IMarker } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { SemanticIcon, semanticIconComponent, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -2679,11 +2679,24 @@ function TerminalViewOwner({
     const focusFrame = focusWindow.requestAnimationFrame(() => {
       if (!disposed) focusUnclaimedTerminal(terminal)
     })
-    // Compare only the user's viewport and selection. Continuing live output
-    // at the latest row must not by itself keep an application from quitting.
-    const readingIntent = () => {
+    // A full scrollback moves the viewport and selection together when old
+    // rows are trimmed. Compare them relative to the original xterm row,
+    // but keep the absolute coordinates of the saved byte cut on disk.
+    let readingMarker: IMarker | undefined
+    const readingIntent = (checkpoint = false) => {
       const reading = captureTerminalReading(terminal)
-      return reading && JSON.stringify([reading.viewport, reading.selection])
+      if (checkpoint) {
+        readingMarker?.dispose()
+        const line = reading?.viewport.kind === 'line' ? reading.viewport.line : reading?.selection?.anchor.y
+        const buffer = terminal.buffer.active
+        readingMarker = line === undefined ? undefined : terminal.registerMarker(line - buffer.baseY - buffer.cursorY)
+      }
+      if (!reading) return null
+      const { viewport, selection } = reading
+      const origin = readingMarker?.line ?? 0
+      const relative = (point?: IBufferCellPosition) => point && [point.x, point.y - origin]
+      return JSON.stringify([viewport.kind === 'line' ? viewport.line - origin : null,
+        selection?.mode, selection?.selectAll, relative(selection?.anchor), relative(selection?.active), relative(selection?.minimumEnd)])
     }
     let confirmedIntent: string | null | undefined
     let readingWriteRevision = 0
@@ -2692,7 +2705,7 @@ function TerminalViewOwner({
     const readingPending = () => {
       if (!readableRegion()) return false
       const confirmed = confirmedIntent === undefined && savedReading === null ? null : confirmedIntent
-      return confirmed !== readingIntent()
+      return readingMarker?.isDisposed || confirmed !== readingIntent()
     }
     const checkpointReading = async (): Promise<void> => {
       // The drain advances cursor on this callback before the checkpoint resumes.
@@ -2703,7 +2716,7 @@ function TerminalViewOwner({
       }
       const regionId = readableRegion()
       if (!regionId || linkPreviewWrites > 0) return
-      const intent = readingIntent()
+      const intent = readingIntent(true)
       const record = rememberTerminalRegionReading(regionId, readingSource, {
         throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {})
       }, terminal)
@@ -2780,6 +2793,7 @@ function TerminalViewOwner({
       if (pasteTargetRef.current === pasteInput) pasteTargetRef.current = null
       cleanup(() => releaseViewportMemoryMarker(terminal))
       cleanup(finishLiveRepair)
+      cleanup(() => readingMarker?.dispose())
       cleanup(() => historyMarker?.dispose())
       cleanup(() => observeDisposal('xterm-dispose', () => terminal.dispose()))
       cleanup(releasePerformance)
