@@ -3,7 +3,7 @@ import { spaceCloseDigest, type SpaceClosePrepare, type SpaceCloseProjection, ty
 import type { AppState } from '../store'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { removeWorkbenchRegion, tabStillOpen, workbenchSurfaces, fileDocumentKey, type FileWorkbenchSurface } from './workbench-tabs'
-import { planWorkbenchViewClose, workbenchRegionCloseTarget, reconcileWorkbenchViewClose, workbenchViewCloseStillApproved,
+import { applyWorkbenchViewCloseTopology, planWorkbenchViewClose, workbenchRegionCloseTarget, reconcileWorkbenchViewClose, workbenchViewCloseStillApproved,
   browserAgentBinding, closingWorkbenchReservations, type WorkbenchViewClosePlan, type WorkbenchViewCloseSurfaceOwner } from './workbench-view-close'
 import { documentLifetime, fileSaveTails } from './file-document-bookkeeping'
 import { hasFileDocumentConsumer } from './file-document-consumers'
@@ -49,6 +49,21 @@ function fileWitness(state: State, surface: FileWorkbenchSurface, cache?: Map<st
     lifetime: documentLifetime(key), dirty: state.dirtyDocuments[key] === true, issue: state.documentIssues?.[key] ?? null, saving: state.savingDocuments[key] === true,
     consumer: hasFileDocumentConsumer(key), composition: hasNoteComposition(key) })
   cache?.set(key, witness); return witness
+}
+/** Recheck discard authority after the spatial write. The original surfaces identify
+ * the documents, while their contents, pending saves and lifetimes are live. */
+function retainedCloseDocuments(original: State, current: State, record: SpaceCloseReceipt, removed: ReadonlySet<string>): Set<string> {
+  const { tabId, drafts } = record.plan.projection
+  const approved = new Map(drafts.flatMap(draft => draft.regionIds.map(id => [id, draft.witness] as const)))
+  const witnesses = new Map<string, string>(), retained = new Set<string>()
+  for (const surface of workbenchSurfaces(original.tabs[tabId]!)) {
+    if (surface.kind !== 'file') continue
+    const key = fileDocumentKey(surface), document = current.documents[key]
+    const needsDiscard = current.dirtyDocuments[key] || hasRecoverableFileBuffer(document, current.documentIssues?.[key])
+    if (!removed.has(surface.regionId) || draftBusy(current, tabId, surface.regionId) ||
+      needsDiscard && approved.get(surface.regionId) !== fileWitness(current, surface, witnesses)) retained.add(key)
+  }
+  return retained
 }
 function surfaceWitness(state: State, plan: WorkbenchViewClosePlan, owner: WorkbenchViewCloseSurfaceOwner, cache?: Map<string, string>): string {
   const surface = state.tabs[plan.tabId]?.regions[owner.regionId]
@@ -220,6 +235,49 @@ export function reconcileWorkbenchClose(state: State, record: SpaceCloseReceipt)
   const result = reconcileWorkbenchViewClose({ plan: { ...approved, surfaces: eligible.map(s => acknowledgedWithoutProjection.has(s.owner.regionId) && (s.owner.kind === 'agent' || s.owner.kind === 'terminal') ? { ...s, owner: { ...s.owner, runId: null } } : s) }, currentTab, currentSessions: currentTab?.source ? [] : state.sessions,
     receipts: record.resources.map(r => ({ key: r.key as never, status: r.outcome === 'acknowledged' ? 'fulfilled' : 'rejected' })) })
   return { plan: approved, tab: result.tab }
+}
+
+/** Only propose the frozen operations that still apply after earlier writes and child effects. */
+export function proposeWorkbenchClose(state: State, record: SpaceCloseReceipt) {
+  const { plan, tab } = reconcileWorkbenchClose(state, record)
+  const topology = applyWorkbenchViewCloseTopology(state, plan, tab)
+  const before = state.tabs[plan.tabId], after = topology.tabs[plan.tabId]
+  const group = (layouts: State['layouts']) => layouts[plan.workspaceId]?.groups.find(g => g.id === plan.tabGroupId)
+  const order = group(state.layouts)?.tabOrder ?? []
+  const unlinked = order.includes(plan.tabId) && !group(topology.layouts)?.tabOrder.includes(plan.tabId)
+  const ids = plan.closesView ? plan.surfaces.map(s => s.owner.regionId) : []
+  const removedRegions = ids.filter(id => !after?.regions[id])
+  const removedTab = before && !after ? before : undefined
+  const removed = new Set(removedTab ? [plan.tabId] : removedRegions.filter(id => before?.regions[id]))
+  const applied = removed.size > 0 || unlinked || workbenchCloseBrowsersAlreadyApplied(state, record)
+  const projection = { applied, removedRegions, retainedRegions: ids.filter(id => after?.regions[id]) }
+  return { topology, projection, removedTab, order, removed, retired: !applied && workbenchCloseAgentsAlreadyApplied(state, record) }
+}
+
+/** The CAS can keep an entire Tab or move just one leaf. Charge only this
+ * operation's confirmed removals, even when the new owner is not mounted here. */
+export function settleWorkbenchClose(original: AppState, current: AppState, record: SpaceCloseReceipt,
+  proposal: ReturnType<typeof proposeWorkbenchClose>, graph?: AgentMuxSpatialGraph) {
+  const { tabId, surfaces } = record.plan.projection
+  const previous = original.tabs[tabId]
+  const removed = new Set(proposal.projection.removedRegions)
+  if (graph) {
+    for (const region of graph.regions) removed.delete(region.regionId)
+    for (const tab of Object.values(current.tabs)) for (const id of Object.keys(tab.regions)) removed.delete(id)
+  }
+  const changed = removed.size !== proposal.projection.removedRegions.length
+  const projection = changed ? { applied: !proposal.removedTab && removed.size > 0, removedRegions: [...removed],
+    retainedRegions: surfaces.map(s => s.owner.regionId).filter(id => !removed.has(id)) } : proposal.projection
+  const removedTab = current.tabs[tabId] || graph?.tabs.some(tab => tab.tabId === tabId) ? undefined : proposal.removedTab
+  const prior = previous ? { ...current, tabs: { ...current.tabs, [tabId]: previous } } : current
+  const retained = previous && graph ? retainedCloseDocuments(original, prior, record, removed) : new Set<string>()
+  const released = previous && workbenchSurfaces(previous).filter(surface =>
+    surface.kind === 'file' && removed.has(surface.regionId))
+  const files = released?.length ? { ...original, tabs: { [tabId]: { ...previous!, regions: Object.fromEntries(released.map(s => [s.regionId, s])) } } } : null
+  const reason = !changed ? null : proposal.removedTab && graph && tabStillOpen(graph.layouts, tabId)
+    ? 'A new position was saved for the original Tab. Open that position to review or close it.'
+    : 'The original workface changed while closing. Review the retained Regions in their current positions.'
+  return { projection, removedTab, prior, retained, files, reason }
 }
 
 /** Both GUI choices are prepared before confirmation; Keep cannot consume a newer draft or binding. */

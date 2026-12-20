@@ -42,7 +42,7 @@ import { spaceMountKey, type OriginalFolderSpace, type SourceAgentLocation, type
 import type { SpaceSnapshot } from '@agentmux/core'
 import { parseSpaceCloseReceipt, parseSpaceCloseResult, spaceCloseDecisions, type SpaceClosePrepare, type SpaceCloseReceipt, type SpaceCloseCommitResult } from '@agentmux/core/space-close'
 import { isWorkbenchCloseRendererRequest, type WorkbenchCloseRendererRequest, type WorkbenchCloseRendererResult } from '../../shared/workbench-close-control'
-import { captureWorkbenchClose, validateWorkbenchClose, reconcileWorkbenchClose, workbenchCloseAgentsAlreadyApplied, workbenchCloseBrowsersAlreadyApplied } from './lib/workbench-close-owner'
+import { captureWorkbenchClose, validateWorkbenchClose, proposeWorkbenchClose, settleWorkbenchClose, workbenchCloseAgentsAlreadyApplied } from './lib/workbench-close-owner'
 import { acknowledgedBrowserPages, closingBrowserPages, lastClosedPage, type ClosedBrowserPage, type ReopenTarget } from './lib/browser-reopen'
 import { BROWSER_PAGE_MEMORY_MAX_ENTRIES } from '../../shared/browser-page-memory'
 import { requiresSourceWorkbenchClose } from './lib/source-workbench-close'
@@ -556,7 +556,6 @@ import { pruneTerminalRegionReading } from './lib/terminal-region-reading'
 import { assertUnreachableSurface, isAgentOrLauncherSurface, isSessionSurface, surfaceCloseObligations } from './lib/workbench-surface-kinds'
 import { resolveSpatialCommit } from './lib/control-spatial-commit'
 import {
-  applyWorkbenchViewCloseTopology,
   sameWorkbenchSurfaceOwner,
   workbenchViewCloseAllowsSession,
   workbenchViewCloseAllowsView,
@@ -9363,7 +9362,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async retryWorkbenchSave() {
     try { await handoffOriginalGoalDiscussions() } catch { /* The original handoff owner keeps its exact notice and saved source. */ }
     const failureRevision = workbenchSaveFailureRevision
-    try { await saveRendererState('retry') } catch (error) {
+    const owner = get().workbenchSaveWarningOwner === 'workbench' ? coreSpatialPersistence : null
+    try {
+      await saveRendererState('retry')
+      // An unanswered close may already be on disk. Re-read the original
+      // document after the independent checkpoints, without resending the close.
+      if (owner && owner === coreSpatialPersistence && failureRevision === workbenchSaveFailureRevision) await owner.refresh()
+    } catch (error) {
       if (failureRevision === workbenchSaveFailureRevision) get().reportWorkbenchSaveFailure(error)
     }
   },
@@ -11957,80 +11962,62 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       validateWorkbenchClose(get(), record, request.key)
       return { operation: request.operation, requestId: request.requestId }
     }
-    const original = get(), previousTabs = original.tabs, previousTab = previousTabs[target.tabId]
-    const closingEntity = !placement || Boolean(coreSpatialPersistence && previousTab && !previousTab.source && record.plan.projection.closesView)
-    const originalFiles = closingEntity && previousTab ? workbenchSurfaces(previousTab).flatMap(surface => {
-      if (surface.kind !== 'file') return []
-      const key = fileDocumentKey(surface)
-      return [{ key, document: original.documents[key], generation: original.documentGenerations[key] }]
-    }) : []
-    let removedTab: WorkbenchTab | undefined, removedTabOrder: readonly string[] = [], collectionChanged = false
-    let retiredBeforeCommit = false
-    let projection = { applied: false, removedRegions: [] as string[], retainedRegions: record.plan.projection.surfaces.map(s => s.owner.regionId), save: null as SpaceCloseCommitResult['clientProjection']['save'] }
-    const finishProjection = (current: AppState, topology: Pick<AppState, 'tabs' | 'layouts'>, retainedDocuments?: ReadonlySet<string>) => {
-      const committed = { ...reconcileWorkbenchFileProjection(current, topology, retainedDocuments), ...surveyPresentationAfterClose(current, topology.tabs),
-        workbenchSpaceSelection: desktopSpaceSelectionAfterClose(current.workbenchSpaceSelection, topology,
-          { workspaceId: record.plan.projection.workspaceId, tabId: target.tabId, ...(placement ? { groupId: placement.groupId } : {}), ...(target.kind === 'region' ? { regionId: target.regionId } : {}) }) }
-      collectionChanged = committed.surveyCollectedZones !== current.surveyCollectedZones
-      return removedTab ? { ...committed, recentMoteAgents: Object.fromEntries(Object.entries(current.recentMoteAgents).filter(([, agent]) => agent.tabId !== removedTab!.id)) } : committed
+    const spatialOwner = coreSpatialPersistence
+    let original = get()
+    const needsCommit = record.plan.projection.closesView && !original.tabs[target.tabId]?.source
+    let proposal: ReturnType<typeof proposeWorkbenchClose> | undefined
+    let projection: SpaceCloseCommitResult['clientProjection'] = { applied: false, removedRegions: [],
+      retainedRegions: record.plan.projection.surfaces.map(s => s.owner.regionId), save: null }
+    const propose = () => {
+      original = get()
+      if (!held() || target.kind === 'unplaced-tab' && original.tabs[target.tabId] && !canClose(target)) return null
+      proposal = proposeWorkbenchClose(original, record)
+      return proposal.removed.size ? { state: { ...original, ...proposal.topology }, removed: proposal.removed } : null
     }
-    // All final dirty/content/lifetime/consumer witnesses are checked within this exact state replacement.
-    set(current => {
-      if (current.closingWorkbenchViews[target.tabId]?.operationId !== record.operationId) return current
-      if (target.kind === 'unplaced-tab' && current.tabs[target.tabId] && !canClose(target)) return current
-      const reconciled = reconcileWorkbenchClose(current, record)
-      const topology = applyWorkbenchViewCloseTopology(current, reconciled.plan, reconciled.tab)
-      removedTab = current.tabs[target.tabId] && !topology.tabs[target.tabId] ? current.tabs[target.tabId] : undefined
-      removedTabOrder = placement ? current.layouts[placement.displayWorkspaceId]?.groups.find(g => g.id === placement.groupId)?.tabOrder ?? [] : []
-      if (!previousTabs[target.tabId]?.source) recordClosedWorkbenchEntities(current.tabs, topology.tabs)
-      const closesView = record.plan.projection.closesView
-      const removedOriginal = closesView && record.plan.projection.surfaces.some(s => current.tabs[target.tabId]?.regions[s.owner.regionId] && !topology.tabs[target.tabId]?.regions[s.owner.regionId])
-      const unlinkedOriginal = placement && current.layouts[placement.displayWorkspaceId]?.groups.some(g => g.id === placement.groupId && g.tabOrder.includes(target.tabId)) &&
-        !topology.layouts[placement.displayWorkspaceId]?.groups.some(g => g.id === placement.groupId && g.tabOrder.includes(target.tabId))
-      projection = { ...projection, applied: Boolean(removedOriginal || unlinkedOriginal || workbenchCloseBrowsersAlreadyApplied(current, record)), removedRegions: closesView ? record.plan.projection.surfaces.filter(s => !topology.tabs[target.tabId]?.regions[s.owner.regionId]).map(s => s.owner.regionId) : [],
-        retainedRegions: closesView ? record.plan.projection.surfaces.filter(s => topology.tabs[target.tabId]?.regions[s.owner.regionId]).map(s => s.owner.regionId) : [] }
-      retiredBeforeCommit = !projection.applied && workbenchCloseAgentsAlreadyApplied(current, record)
-      // A concurrent placement can retain this Tab or Region during the spatial CAS.
-      // Removing only an occurrence does not retire a resource and needs no such wait.
-      return closingEntity ? topology : finishProjection(current, topology)
-    })
     const save = async (owner: 'client' | 'spatial') => {
       const value = { layoutApplied: projection.applied, clientStateWritten: false, storageFlushRequested: false, diskDurability: 'unconfirmed' as const, reason: null as string | null }
       try {
         if (owner === 'client') { if (!workbenchWriteFence.isOpen()) throw new Error('The original user document is still restoring.'); await checkpointWorkbenchUserDocument() }
-        else await checkpointSpatialWorkbench()
+        else if (needsCommit) {
+          if (!spatialOwner) throw new Error('The original Core spatial owner is unavailable. The workface and drafts are retained.')
+          await spatialOwner.commitClose(propose)
+          if (spatialOwner !== coreSpatialPersistence || !held()) throw new Error('The original close reservation or spatial owner changed. Review the current workface and retained drafts.')
+        } else await checkpointSpatialWorkbench()
         return { ...value, clientStateWritten: true, storageFlushRequested: true, diskDurability: !__AGENTMUX_WEB_PREVIEW__ || owner === 'spatial' ? 'confirmed' as const : 'unconfirmed' as const }
       } catch (error) { get().reportWorkbenchSaveFailure(error, owner === 'client' ? 'local-storage' : 'workbench'); return { ...value, reason: presentError(error) } }
     }
-    let entitySave: Awaited<ReturnType<typeof save>> | undefined
-    if (closingEntity) {
-      entitySave = await save('spatial')
-      const graph = currentCoreSpatialGraph()
-      if (entitySave.diskDurability === 'confirmed' && graph && projection.applied) {
-        const retained = graph.tabs.find(tab => tab.tabId === target.tabId)
-        if (retained && (target.kind !== 'region' || retained.regionIds.includes(target.regionId))) {
-          const current = new Set(retained.regionIds)
-          const planned = record.plan.projection.surfaces.map(surface => surface.owner.regionId)
-          projection = { ...projection, applied: false, removedRegions: planned.filter(id => !current.has(id)), retainedRegions: planned.filter(id => current.has(id)) }
-          entitySave = { ...entitySave, layoutApplied: false, reason: tabStillOpen(graph.layouts, target.tabId)
-            ? 'A new position was saved for the original Tab. Open that position to review or close it.'
-            : 'The saved Tab changed during close. Review its current contents and retry.' }
-        } else if (previousTab) set(current => {
-          const newer = new Set(originalFiles.flatMap(({ key, document, generation }) => document !== current.documents[key] ||
-            generation !== current.documentGenerations[key] || current.savingDocuments[key] ? [key] : []))
-          return finishProjection({ ...current, tabs: { ...current.tabs, [target.tabId]: previousTab } }, current, newer)
-        })
+    // Ordinary entity removal becomes visible through the spatial owner's ACK.
+    // Unbinding a placement or closing a source projection has no entity discard.
+    const committed = needsCommit ? await save('spatial') : undefined
+    if (!needsCommit) propose()
+    const accepted = proposal && (!committed || committed.diskDurability === 'confirmed') ? proposal : undefined
+    if (accepted) {
+      const current = get()
+      const topology = needsCommit && accepted.removed.size ? current : accepted.topology
+      const settled = settleWorkbenchClose(original, topology === current ? current : { ...current, ...topology }, record,
+        accepted, needsCommit ? spatialOwner?.current?.graph : undefined)
+      const { prior, removedTab, files } = settled
+      projection = { ...settled.projection, save: null }
+      if (committed) {
+        committed.layoutApplied = projection.applied
+        committed.reason = settled.reason
+      }
+      if (projection.applied || accepted.removed.size && projection.removedRegions.length) {
+        const survey = surveyPresentationAfterClose(prior, topology.tabs)
+        set({ ...reconcileWorkbenchFileProjection(prior, topology, settled.retained), ...survey,
+          workbenchSpaceSelection: desktopSpaceSelectionAfterClose(current.workbenchSpaceSelection, topology,
+            { workspaceId: record.plan.projection.workspaceId, tabId: target.tabId, ...(placement ? { groupId: placement.groupId } : {}), ...(target.kind === 'region' ? { regionId: target.regionId } : {}) }),
+          ...(removedTab ? { recentMoteAgents: Object.fromEntries(Object.entries(current.recentMoteAgents).filter(([, agent]) => agent.tabId !== removedTab.id)) } : {}) })
+        if (removedTab && placement) publishWorkbenchTabRemoved(removedTab,
+          { displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, tabOrder: accepted.order }, error => get().reportError(error))
+        if (target.kind === 'region') reconcileMoteRegionClose(target)
+        pruneClosedRegionState(get().tabs)
+        if (files) await disposeClosedFileOwners(files, get()).catch(error => get().reportError(error))
+        if (survey.surveyCollectedZones !== current.surveyCollectedZones) void saveSurveyPreferences()
       }
     }
-    if (!closingEntity || entitySave?.diskDurability === 'confirmed' && projection.applied) {
-      if (removedTab && placement && !get().tabs[removedTab.id]) publishWorkbenchTabRemoved(removedTab,
-        { displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, tabOrder: removedTabOrder }, error => get().reportError(error))
-      if (target.kind === 'region' && projection.applied) reconcileMoteRegionClose(target)
-      pruneClosedRegionState(get().tabs)
-      await disposeClosedFileOwners(original, get()).catch(error => get().reportError(error))
-      if (collectionChanged) void saveSurveyPreferences()
-    }
-    const [client, spatial] = await Promise.all([save('client'), entitySave ?? save('spatial')])
+    const [client, spatial] = await Promise.all([save('client'), committed ?? save('spatial')])
+    const retiredBeforeCommit = accepted?.retired
     if (retiredBeforeCommit) {
       // A confirmed save may have merged a newer location. Recheck the original
       // lease, live projection and accepted graph after both writers settle.
