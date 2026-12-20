@@ -359,6 +359,33 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     expect(merged.conflicts).not.toContainEqual({ key: 'tabs:a:new-placement' })
   })
 
+  it('keeps an unacknowledged new leaf visible when another display mirrors the original and a sibling closes', async () => {
+    const { project, work, original } = promotion()
+    const added = { kind: 'file', workspaceId: 'project', regionId: 'added', path: 'added.md' } as const
+    const withAdded = (tab: typeof original) => project({ ...work, tabs: { a: addWorkbenchRegion(tab, 'a-region', 'right', added) } })
+    const store = await owner()
+    await store.commit({ expectedRevision: 0, graph: project(work) })
+    let offline = true
+    const writer = new DesktopSpatialPersistence({
+      read: () => store.read(), onChange: listener => store.subscribe(listener),
+      commit: input => offline ? Promise.reject(new Error('Lost split save')) : store.commit(input)
+    }, () => {})
+    await writer.read()
+    writer.stage(withAdded(original))
+    await expect(writer.flush()).rejects.toThrow('Lost split save')
+    await writeElsewhere(store, graph => { graph.layouts.mirror = createWorkspaceLayout('group', ['a']) })
+    offline = false
+    writer.removeEntity('notes')
+    writer.stage(withAdded(fileTab('a')))
+    await writer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).read())!.graph
+    expect([...saved.tabs[0]!.regionIds].sort()).toEqual(['a-region', 'added'])
+    expect(saved.regions.map(region => region.regionId).sort()).toEqual(['a-region', 'added'])
+    expect(desktopWorkbenchFromSpatial(saved).tabs.a!.regions.added).toMatchObject({ path: 'added.md' })
+    expect(saved.layouts.mirror!.groups[0]!.tabOrder).toEqual(['a'])
+    expect(writer.conflicts).not.toContainEqual({ key: 'tabs:a:new-placement' })
+  })
+
   it('shares a new split with a concurrent mirror without rolling back the original edit', () => {
     const { project, work } = promotion()
     const remote = project(work)

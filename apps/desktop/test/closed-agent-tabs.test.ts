@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
-import { createWorkspaceLayout, moveTabToNewGroup } from '@agentmux/layout'
+import { addTabOccurrence, createWorkspaceLayout, moveTabToNewGroup } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
 import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 import { useAppStore } from '../src/renderer/src/store'
@@ -201,18 +201,23 @@ async function savedDraft(key: string) {
   return JSON.parse(raw!).state.documents[key]?.content
 }
 
-it.each(['tab-occurrence', 'region'] as const)('keeps the original draft and reports the retained %s when another Group acquires the Tab during save', async kind => {
+it.each(['tab-occurrence', 'region', 'file alone'] as const)('keeps the original draft and reports the retained %s when another Group acquires the Tab during save', async kind => {
   const key = await openDirtySplit()
   const closeOwner = await connectWorkbenchCloseApiOwner()
   try {
     const state = useAppStore.getState()
     const placement = { displayWorkspaceId: 'workspace', groupId: 'group', tabId: survivor.id }
-    const target = kind === 'region' ? { ...placement, kind, regionId: 'file-region' } : { ...placement, kind }
+    const target = kind === 'region' ? { ...placement, kind, regionId: 'file-region' } : { ...placement, kind: 'tab-occurrence' as const }
     const prepared = await state.prepareWorkbenchClose({ target, keepAgentSessions: true })
     expect(prepared.plan.projection.drafts).toMatchObject([{ document: { path: 'retained.md' } }])
     let added = false
     vi.mocked(api.spatial.commit).mockImplementationOnce(async input => {
-      const saved = await owner.bind({ kind: 'tab-group', displayWorkspaceId: 'workspace', groupId: 'other', tabId: survivor.id }, false)
+      const saved = kind !== 'file alone'
+        ? await owner.bind({ kind: 'tab-group', displayWorkspaceId: 'workspace', groupId: 'other', tabId: survivor.id }, false)
+        : await owner.commit({ expectedRevision: input.expectedRevision, allowEntityRemoval: true, graph: desktopSpatialGraph({
+          ...state, tabs: { ...state.tabs, [survivor.id]: createWorkbenchTab(survivor.id, survivor.regions['file-region']!) },
+          layouts: { workspace: addTabOccurrence(state.layouts.workspace!, 'other', survivor.id)! }
+        }, []) })
       added = saved.graph.layouts.workspace!.groups.find(group => group.id === 'other')!.tabOrder.includes(survivor.id)
       return owner.commit(input)
     })
@@ -227,7 +232,10 @@ it.each(['tab-occurrence', 'region'] as const)('keeps the original draft and rep
     expect(await savedDraft(key)).toBe('Original unsaved draft')
     expect(applied).toBe(false)
     const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: prepared.operationId })
-    expect(operation?.clientProjection).toMatchObject({ applied: false, removedRegions: [], retainedRegions: expect.arrayContaining(['file-region']) })
+    expect(operation?.clientProjection).toMatchObject({
+      applied: false, removedRegions: kind === 'file alone' ? ['healthy-region'] : [],
+      retainedRegions: kind === 'tab-occurrence' ? expect.arrayContaining(['file-region', 'healthy-region']) : ['file-region']
+    })
     expect(operation?.spatialContribution.save).toMatchObject({ layoutApplied: false, diskDurability: 'confirmed' })
     expect(api.sessions.stop).not.toHaveBeenCalled()
   } finally { await closeOwner.dispose() }
