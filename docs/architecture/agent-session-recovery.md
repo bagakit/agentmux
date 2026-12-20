@@ -70,6 +70,8 @@ Session Store 按 Run ID 保存当前 Session 绑定和退役事实。Hosted 只
 
 Session 元数据与每条未来消息正文分行持久化。Registry 只保留元数据，目录读取不带累计未来正文；准确 Session 读取、元数据 CAS 与单条未来消息读写只访问目标事实。未来消息正文、原 Session／Run 与 occurrence 领取在同一事务内核对，元数据更新不会因未携带正文而删除它。显式 `Store.load()`／完整 CAS 保持完整业务事实合同；普通控制使用名称明确的 metadata／单条／有界分页接口。
 
+[Session Store](../../packages/core/src/agent-session-store.ts) 在同一写事务里核对元数据、未来消息存在标记和创建操作列的实际值。三者相同则跳过本次元数据更新，仍执行绑定修补、回执保存和队列变更。仅元数据变化时不重写未变的创建操作列，按 JSON 内容建立的索引仍由 SQLite 正常维护。旧键缺失或不一致时随本次保存修正。
+
 SQLite 提交及文件、目录同步分别确认；提交结果未知或同步未确认不冒充未发生，也不停止健康 Run，原绑定可重新读取并在同一 owner 确认保存。
 
 Session 元数据与历史贡献可以在一次提交中合并：
