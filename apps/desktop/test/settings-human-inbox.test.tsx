@@ -978,6 +978,56 @@ it('rechecks only the source disabled during collection after a lookup failure a
   expect(configure).not.toHaveBeenCalled()
 })
 
+it('refreshes late author photos and confirmed mentions on the open source even when its revision stays unchanged', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const source = { ...first, adapterId: 'feishu-cli' }
+  const senderId = 'writer'
+  const avatarDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const message = { ...latest, senderId, text: '请 @_user_1 查收' }
+  sources = [{ ...base, source, canReadRichHistory: 'structured', latest: message }]
+  history.mockResolvedValueOnce({ source, events: [message], next: null })
+    .mockResolvedValue({ source, events: [{ ...message, parts: [
+      { kind: 'text', text: '请 ' }, { kind: 'text', text: '@林晓', style: { role: 'mention' } }, { kind: 'text', text: ' 查收' }
+    ] }], people: [{ senderId, name: '赵安', observedAt: message.at, avatarDataUrl }], next: null })
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  const body = () => dom.container.querySelector('.hi-log .log-turn__text')!
+  expect(body().textContent).toBe(message.text)
+  expect(dom.container.querySelector('.hi-sender-avatar img')).toBeNull()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const notify = watch.mock.calls[0]![0]
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    notify({ kind: 'collection', source: { ...source, accountId: 'different' } })
+    await tick()
+    expect(history).toHaveBeenCalledOnce()
+    notify({ kind: 'collection', source })
+    notify({ kind: 'collection', source })
+    await tick()
+    expect(history).toHaveBeenCalledTimes(2)
+    expect(history).toHaveBeenLastCalledWith({ source, recent: true, order: 'sent', bodies: true, limit: 20, rich: 'structured' })
+    expect(body().textContent).toBe('请 @林晓 查收')
+    expect(body().querySelector('[data-part-role="mention"]')?.textContent).toBe('@林晓')
+    expect(dom.container.querySelector('.hi-sender-avatar img')?.getAttribute('src')).toBe(avatarDataUrl)
+    expect(dom.container.querySelector('.hi-profile-trigger')?.textContent).toBe('赵安')
+    expect(collect).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('rejects a same-channel page for another account before showing the body or author', async () => {
+  sources = [{ ...base, source: first, canReadRichHistory: 'structured' }]
+  history.mockResolvedValueOnce({ source: second, next: null, events: [latest],
+    people: [{ senderId: latest.senderId, name: 'Unrelated', observedAt: latest.at }] })
+    .mockResolvedValueOnce({ source: first, next: null, events: [latest] })
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  expect(log()).not.toContain('Unrelated')
+  expect(log()).not.toContain(latest.text)
+  await dom.click('.hi-log [role="alert"] button')
+  expect(log()).toContain(latest.text)
+  expect(history.mock.calls.map(([request]) => request.source)).toEqual([first, first])
+})
+
 it('never spends a pending collection update on a different account with the same channel', async () => {
   const watch = vi.spyOn(api.userContext, 'onChange')
   const local = Promise.withResolvers<UserContextResultMap['context.collect']>()
