@@ -1,3 +1,4 @@
+import { sameSpatialValue } from '../lib/spatial-merge'
 import { WorkbenchSlot, WorkbenchSlotScope } from './WorkbenchSlot'
 import type { AppWindowDescriptor } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -1786,7 +1787,11 @@ const WorkbenchContentHost = memo(function WorkbenchContentHost({ workspaceId, t
 }, (previous, next) => {
   const keys = Object.keys(next) as (keyof WorkbenchContentHostProps)[]
   return keys.length === Object.keys(previous).length && keys.every(key => Object.hasOwn(previous, key) &&
-    (key === 'windowTargets' && previous.windowTargets !== next.windowTargets
+    // A fresh spatial snapshot may replace every Tab object on a single removal.
+    // Only compare Session layouts here. Other surfaces can carry large live content.
+    (key === 'tab' && previous.tab !== next.tab
+      ? Object.values(next.tab.regions).every(isSessionSurface) && sameSpatialValue(previous.tab, next.tab)
+      : key === 'windowTargets' && previous.windowTargets !== next.windowTargets
       ? JSON.stringify(previous.windowTargets) === JSON.stringify(next.windowTargets)
       : key === 'reference' && previous.reference && next.reference
       ? sameWorkbenchProjectionSelection(previous.reference, next.reference) : Object.is(previous[key], next[key])))
