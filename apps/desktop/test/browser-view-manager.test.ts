@@ -1798,6 +1798,39 @@ describe('BrowserViewManager', () => {
     manager.close(initial.id)
   })
 
+  it.each([true, false])('reads the original hidden Survey page with its existing throttling policy (%s)', async policy => {
+    const fixture = fakeWindow(), manager = browserManager(fixture.window)
+    const url = 'https://document.example.test/reading', id = 'survey-material'
+    try {
+      await manager.create(id, url, 'workspace-a')
+      const view = fixture.children[0]!, contents = view.webContents, navigation = manager.target(id)!.navigationId!
+      manager.setBounds(id, { x: 2, y: 3, width: 620, height: 420 })
+      contents.backgroundThrottling = policy
+      contents.setBackgroundThrottling.mockClear()
+      contents.executeJavaScriptInIsolatedWorldImpl = async () => 'Visible text'
+      await expect(manager.readPageSummary(id, navigation, url)).resolves.toBe('Visible text')
+      expect(contents.setBackgroundThrottling).not.toHaveBeenCalled()
+      manager.setBounds(id, null)
+      contents.setBackgroundThrottling.mockClear()
+      await expect(manager.readPageSummary(id, 'other-navigation', url)).rejects.toThrow('original page')
+      expect(contents.setBackgroundThrottling).not.toHaveBeenCalled()
+      contents.executeJavaScriptInIsolatedWorldImpl = async () =>
+        contents.setBackgroundThrottling.mock.calls.length && !view.getVisible() ? 'Hidden text' : ''
+      await expect(manager.readPageSummary(id, navigation, url)).resolves.toBe('Hidden text')
+      expect(contents.setBackgroundThrottling.mock.calls).toEqual([[policy]])
+      expect(contents.backgroundThrottling).toBe(policy)
+      expect(view.getVisible()).toBe(false)
+      contents.setBackgroundThrottling.mockImplementationOnce(() => { throw new Error('Synchronization unavailable') })
+      contents.executeJavaScriptInIsolatedWorldImpl = async () => 'Still readable'
+      await expect(manager.readPageSummary(id, navigation, url)).resolves.toBe('Still readable')
+      contents.executeJavaScriptInIsolatedWorld.mockImplementationOnce(async () => {
+        contents.finishLoad(url)
+        return 'Replacement document'
+      })
+      await expect(manager.readPageSummary(id, navigation, url)).rejects.toThrow('changed during extraction')
+    } finally { manager.dispose() }
+  })
+
   it.each(['get', 'set'] as const)('publishes applied dimensions when native paint policy %s synchronization fails', async method => {
     const fixture = fakeWindow(), manager = browserManager(fixture.window)
     const original = await manager.create('browser-viewport-paint-failure', 'https://example.com/')

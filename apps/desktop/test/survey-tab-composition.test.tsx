@@ -2493,7 +2493,7 @@ async function withSurveyPageCli(run: (command: (args: string[]) => Promise<{ co
   surveyPageCliBuilding ??= prepareSourceCoreCli()
   surveyPageCli = await surveyPageCliBuilding
   if (process.env.SURVEY_OBSERVATION_CLI) await writeFile(process.env.SURVEY_OBSERVATION_CLI,
-    JSON.stringify({ cli: surveyPageCli.cli, identity: surveyPageCli.identity, sourceRoot: surveyPageCli.sourceRoot }) + '\n')
+    JSON.stringify({ cli: surveyPageCli.cli, sourceRoot: surveyPageCli.sourceRoot }) + '\n')
   const socketDirectory = await mkdtemp('/tmp/asvc-'), socketPath = join(socketDirectory, 'control.sock')
   const server = new AgentMuxControlServer({ socketPath, execute: request => useAppStore.getState().executeControl(request), ...ports })
   const command = (args: string[]) => new Promise<{ code: number | null; receipt: ReturnType<typeof objectCliReceipt> }>((accept, reject) => {

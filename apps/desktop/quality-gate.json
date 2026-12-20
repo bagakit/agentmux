@@ -715,6 +715,9 @@
     "agent-menu-section-navigation": "apps/desktop/scripts/capture-focus-project-appearance.mjs",
     "derive-reader-navigation": "apps/desktop/test/derived-action-menu.test.tsx",
     "terminal-menu-first-level": "apps/desktop/scripts/verify-terminal-region-menu.mjs",
+    "survey-material-read": "apps/desktop/test/browser-view-manager.test.ts",
+    "survey-derive-preview": "apps/desktop/test/survey-derive.test.tsx",
+    "survey-member-labels": "apps/desktop/test/survey-tab-labels.test.tsx",
     "survey-drag-selection": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/survey-drag-case.ts",
     "survey-page-rendering": "apps/desktop/test/survey-tab-composition.test.tsx",
     "background-tab-rendering": "apps/desktop/test/workbench-retained-tab-cost.fixture.tsx",
@@ -1250,6 +1253,8 @@
       "ruler-preview-cost",
       "survey-opening-latency",
       "survey-page-rendering",
+      "survey-material-read",
+      "survey-derive-preview",
       "background-tab-rendering",
       "survey-agent-input",
       "composer-image-preparation",
@@ -1509,6 +1514,8 @@
       "survey-opening-latency",
       "survey-page-rendering",
       "survey-drag-selection",
+      "survey-member-labels",
+      "survey-derive-preview",
       "survey-page-location",
       "focus-first-activity",
       "background-tab-rendering",
@@ -1957,5 +1964,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "dea69d53d5535d2506832a5c22277c1efeda2b49f1fb1a41301a858deafcb63d"
+  "revision": "cf8eecf5cd6e607d1bd2a282bd2dd093f6b6d68576df62089d72975b55d1f283"
 }

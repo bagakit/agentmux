@@ -59,7 +59,7 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     assert.ok(await until(() => evaluate('document.querySelectorAll(".survey-tab-cell input:checked").length === 2')))
     await evaluate(`document.querySelector('[aria-label="Actions for selected content"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`)
     const clickLabel = async (text: string) => {
-      assert.ok(await until(() => evaluate(`(() => { const node = [...document.querySelectorAll('button,[role=menuitem]')].find(n => n.textContent === ${JSON.stringify(text)}); if (!node) return false; node.click(); return true })()`)), text)
+      assert.ok(await until(() => evaluate(`(() => { const node = [...document.querySelectorAll('button,[role=menuitem]')].find(n => (n.querySelector(':scope > span') ?? n).textContent === ${JSON.stringify(text)}); if (!node) return false; node.click(); return true })()`)), text)
     }
     await clickLabel('Bookmark and close…')
     await clickLabel('Bookmark and close')
@@ -335,7 +335,7 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   const batchMenu = async (action: string, theme: string) => {
     await clickAt(await center('[aria-label="Actions for selected content"]'))
     const position = await until(() => evaluate(`(() => {
-      const el = [...document.querySelectorAll('[role=menuitem]')].find(n => n.textContent === ${JSON.stringify(action)})
+      const el = [...document.querySelectorAll('[role=menuitem]')].find(n => (n.querySelector(':scope > span') ?? n).textContent === ${JSON.stringify(action)})
       if (!el) return null
       const r = el.getBoundingClientRect()
       return {x:r.left + r.width/2, y:r.top + r.height/2}
@@ -366,8 +366,34 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   await key('Tab', 9)
   assert.equal(await checked(), 4)
   await capture('research-selection-light')
+  // Hide just the synthetic document's readable content. The original Browser
+  // remains loaded, so Retry can exercise recovery without changing its identity.
+  const documentView = nativePage()
+  assert.ok(documentView)
+  await documentView.webContents.executeJavaScript('document.body.hidden = true')
   await batchMenu('Derive with Agent…', 'light')
-  assert.ok(await until(() => evaluate(`document.querySelector('.survey-batch-list')?.textContent.includes('Website workface')`)), await evaluate(`document.querySelector('.survey-batch-dialog')?.textContent`))
+  const preview = '.survey-batch-dialog .survey-batch-list > li'
+  assert.ok(await until(() => evaluate(`document.querySelectorAll('${preview}').length === 4`)))
+  // Check each individual read, not a shared timeout for the batch or the first excerpt only.
+  for (let index = 0; index < 4; index++) {
+    const row = await until(() => evaluate(`(() => {
+      const item = document.querySelectorAll('${preview}')[${index}]
+      const text = item?.querySelector('p')?.textContent
+      return text && { text, original: item.textContent.includes('?tab=two') }
+    })()`), 6000)
+    assert.ok(row, 'Every page should report its own read result')
+    assert.match(row.text, row.original ? /No readable page text/ : /Website workface/)
+  }
+  const readyExcerpts = () => evaluate(`[...document.querySelectorAll('${preview} p')].filter(n => n.textContent.includes('Website workface')).length`)
+  assert.equal(await readyExcerpts(), 3)
+  const retry = '.survey-derive-recovery button[aria-label^="Retry "]'
+  await evaluate(`document.querySelector('${retry}').scrollIntoView({ block: 'center' })`)
+  await capture('derive-retry-light')
+  await documentView.webContents.executeJavaScript('document.body.hidden = false')
+  await clickAt(await center(retry))
+  assert.ok(await until(async () => await readyExcerpts() === 4), 'Retry recovers only the unavailable page')
+  assert.deepEqual((await state()).surveySelection, chosen)
+  await evaluate(`document.querySelector('.survey-batch-list').scrollTop = 0`)
   await capture('derive-light')
   await clickAt(await center('[aria-label="Existing Agent"]'))
   const recipient = '[role="option"][data-value=' + JSON.stringify(JSON.stringify(['local', receipt.surveyRecipient])) + ']'
@@ -420,6 +446,14 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   const groupOrder = () => evaluate('profileSurveyNative.surveyGroups()')
   const original = await groupOrder()
   assert.equal(original.length, 3)
+  const currentGroup = '.survey-list-group[data-selected="true"] ' + heading
+  await clickAt(await until(() => center(currentGroup)))
+  assert.ok(await until(() => center(currentGroup + '[aria-current="location"][aria-expanded="false"]')))
+  await capture('collapsed-current-light')
+  await clickAt(await center(currentGroup))
+  assert.ok(await until(async () => await evaluate(`document.querySelector('${currentGroup}')?.getAttribute('aria-expanded') === 'true'`) &&
+    JSON.stringify(await groupOrder()) === JSON.stringify(original)))
+  assert.deepEqual((await state()).surveySelection, chosen)
   await clickAt(await until(() => center(heading)), 4)
   await clickAt(await center(heading, 1), 8)
   const picked = () => evaluate(`document.querySelectorAll('.survey-list-group-toggle[aria-pressed="true"]').length`)
@@ -428,7 +462,7 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   await key('Tab', 9)
   await capture('group-selection-light')
   await clickAt(await center('[aria-label="Actions for selected groups"]'))
-  assert.ok(await until(() => evaluate(`[...document.querySelectorAll('[role=menuitem]')].some(node => node.textContent === 'Remove from group')`)))
+  assert.ok(await until(() => evaluate(`[...document.querySelectorAll('[role=menuitem]')].some(node => (node.querySelector(':scope > span') ?? node).textContent === 'Remove from group')`)))
   await capture('group-actions-light')
   await key('Escape', 27)
   const grab = await center(heading, 1), last = await center(heading, 2)
