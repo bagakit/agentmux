@@ -1,3 +1,4 @@
+import { viewportMedia } from './scripts/viewport-media'
 import { noteParsingAliases } from '../../packages/client-ui/scripts/note-parsing-aliases'
 import { radixOverlayAliases } from '../../packages/client-ui/scripts/radix-overlay-aliases'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
@@ -35,6 +36,7 @@ export default defineConfig({
     }
   },
   renderer: {
+    css: { postcss: { plugins: [viewportMedia(import.meta.dirname)] } },
     root: resolve(import.meta.dirname, 'src/renderer'),
     resolve: { alias: { ...radixOverlayAliases, ...noteParsingAliases }, dedupe: ['react', 'react-dom'] },
     worker: { format: 'es' },
