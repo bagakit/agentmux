@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { addTabOccurrence, createWorkspaceLayout, moveTab, moveTabToNewGroup } from '@agentmux/layout'
-import { parseAgentMuxSpatialGraph, spatialCatalog } from '@agentmux/core/spatial-graph'
+import { composeSpatialTabs, parseAgentMuxSpatialGraph, spatialCatalog } from '@agentmux/core/spatial-graph'
 import { addWorkbenchRegion, createWorkbenchTab, removeWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph, desktopWorkbenchFromSpatial, DesktopSpatialPersistence, SAVE_STALL_AFTER_MS } from '../src/renderer/src/lib/desktop-spatial-state'
 import { promoteRegionToTab } from '../src/renderer/src/lib/promote-region-to-tab'
@@ -213,6 +213,50 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     expect(restored.tabs.a!.regions['a-region']).toMatchObject({ path: 'a.md' })
   })
 
+  it.each(['unresolved split', 'new Zone'] as const)('keeps the whole Tab after a stale close in the same Group (%s)', async change => {
+    const store = await owner()
+    const base = derive(['a', 'b'])
+    await store.commitLayout({ expectedRevision: 0, graph: base })
+    const closer = new DesktopSpatialPersistence({ read: () => store.readForLayout(), commit: input => store.commitLayout(input),
+      onChange: listener => store.subscribe(listener) }, () => {})
+    await closer.read()
+    let remote = structuredClone(base)
+    if (change === 'unresolved split') {
+      const a = addWorkbenchRegion(fileTab('a'), 'a-region', 'right',
+        { kind: 'file', workspaceId: 'project', regionId: 'notes', path: 'notes.md' })
+      remote = desktopSpatialGraph({ config, sessions: [], tabs: { a, b: fileTab('b') }, layouts: base.layouts,
+        spatialRequests: {}, spaceZoneBindings: {} }, [])
+      remote.regions = remote.regions.filter(region => region.regionId !== 'notes')
+    } else {
+      const target = { zoneId: 'destination', workspaceId: 'project' }
+      remote.zones.push({ ...base.zones[0]!, ...target })
+      remote = composeSpatialTabs(remote, { target, tabs: [base.tabs[0]!] })
+    }
+    await store.commitLayout({ expectedRevision: 1, graph: remote })
+    const state = { config, sessions: [], tabs: { b: fileTab('b'), extra: fileTab('extra') },
+      layouts: { project: createWorkspaceLayout('group', ['b', 'extra']) }, spatialRequests: {}, spaceZoneBindings: {},
+      scratchTopicSnapshots: {}, projectGroups: [] }
+    await closer.commitClose(() => ({ state, removed: new Set(['a']) }))
+    const saved = (await new AgentMuxSpatialStateStore(store.path).readForLayout())!.graph
+    expect(saved.tabs.find(tab => tab.tabId === 'a')).toEqual(remote.tabs[0])
+    expect(saved.tabLayouts.a).toEqual(remote.tabLayouts.a)
+    expect(saved.regions.filter(region => region.tabId === 'a')).toEqual(remote.regions.filter(region => region.tabId === 'a'))
+    for (const key of ['tab:a', ...remote.tabs[0]!.regionIds.map(id => 'region:' + id)]) expect(saved.resources[key]).toEqual(remote.resources[key])
+    expect(spatialCatalog(saved, { tabId: 'a' }).locations).toEqual(spatialCatalog(remote, { tabId: 'a' }).locations)
+    expect(saved.layouts.project!.groups[0]!.tabOrder).toContain('a')
+    const unavailable: string[] = []
+    const cold = desktopWorkbenchFromSpatial(saved, id => unavailable.push(id))
+    expect(unavailable).toEqual(change === 'unresolved split' ? ['a'] : [])
+    expect(cold.tabs.extra?.regions['extra-region']).toMatchObject({ path: 'extra.md' })
+    expect(closer.conflicts).toContainEqual({ key: change === 'unresolved split' ? 'tabs:a:new-region' : 'tabs:a:new-owner' })
+    // The exact attempted composition or split is known even if its receipt was lost.
+    const known = reconcileSpatialGraphs(base, derive(['b']), remote, structuredClone(remote))
+    expect(known.graph.tabs.map(tab => tab.tabId)).toEqual(['b'])
+    expect(known.graph.tabLayouts.a).toBeUndefined()
+    expect(known.graph.resources['region:notes']).toBeUndefined()
+    expect(known.conflicts).toEqual([])
+  })
+
   it('keeps the new occurrence reachable if its destination Group was concurrently collapsed', () => {
     const base = split(['a', 'b', 'anchor'])
     const remote = structuredClone(base)
@@ -222,9 +266,10 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     expect(desktopWorkbenchFromSpatial(parseAgentMuxSpatialGraph(graph)).tabs.b!.regions['b-region']).toMatchObject({ path: 'b.md' })
   })
 
-  it('does not confuse a reordered occurrence with a new placement', () => {
+  it('does not confuse a renamed, reordered occurrence with a new placement or a change of owner', () => {
     const base = split(['a', 'b', 'anchor'])
     const remote = structuredClone(base)
+    Object.assign(remote.tabs.find(tab => tab.tabId === 'b')!, { name: 'Other window', nameRevision: 2 })
     remote.layouts.project = moveTab(remote.layouts.project!, 'b', 'group', 'group', 0)
     const result = reconcileSpatialGraphs(base, split(['a', 'anchor']), remote)
     expect(result.graph.tabs.map(tab => tab.tabId)).toEqual(['a', 'anchor'])
