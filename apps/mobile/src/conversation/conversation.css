@@ -74,6 +74,7 @@
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer-send { min-width: 44px; padding: 0 8px; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer-session-controls { box-shadow: none; background: transparent; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer__editor .tiptap { font-size: 16px; line-height: 1.4; }
+.mobile-app .mobile-conversation__composer[data-input-receipt] .composer__editor[data-empty='true'] .tiptap::before { color: var(--text-2); }
 .mobile-posture-picker, .mobile-command-picker { position: relative; display: inline-flex; align-items: center; }
 .mobile-posture-menu { z-index: var(--layer-popover); min-width: 180px; max-width: min(86vw, 280px); display: grid; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: var(--mobile-radius); background: var(--surface-1); box-shadow: var(--elev-2); }
 .mobile-posture-menu[data-state] { min-width: min(180px, var(--radix-dropdown-menu-content-available-width)); max-width: min(86vw, 280px, var(--radix-dropdown-menu-content-available-width)); max-height: var(--radix-dropdown-menu-content-available-height); overflow-y: auto; outline: none; }

@@ -196,7 +196,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     get current() { return revisions.get(draftKey) ?? 0 },
     set current(value: number) { revisions.set(draftKey, value) }
   }
-  const producers = useRef(new WeakMap<PromptAttempt, { key: string; revision: number }>())
+  const producers = useRef(new WeakMap<PromptAttempt, { key: string; revision: number; visit: object; cleared?: boolean }>())
   const draft = textDrafts.get(textDraftKey) ?? ''
   const allAttempts = scopedAttempts()
   const draftAttempt = allAttempts.find(([key]) => key === draftKey)
@@ -313,6 +313,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     if (source && getDeviceWorkface().recordIdentity() !== source.recordId) return
     const textKey = source?.key ?? producer.key
     if (map.get(textKey) !== original.draft) return
+    producer.cleared = true
     map.set(textKey, ''); textDraft?.notify()
     return true
   }
@@ -936,7 +937,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
           ? JSON.stringify(['refused-prompt', originalId, replaced.operationId])
           : retainedPromptKey(originalId, replaced.operationId), replaced)
       }
-      producers.current.set(original, { key: selectedKey, revision: editRevision })
+      producers.current.set(original, { key: selectedKey, revision: editRevision, visit })
       attempts.current.set(originalKey, original)
       let stage = 'client-validation'
       let rpcRequested = false
@@ -1225,6 +1226,12 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       const origin = inputOrigin(original)
       return { id: key + ':' + original.operationId, text: original.draft, ...(origin ? { inputOrigin: origin } : {}) }
     })
+  // Only bridge a draft we just cleared in this editor. A restored receipt
+  // or a late acknowledgement from a previous visit cannot replace its hint.
+  const producer = exactAttempt && producers.current.get(exactAttempt)
+  const clearedInput = !draft && producer?.cleared && producer.visit === visit && producer.revision === draftEdits.current &&
+    exactAttempt?.phase === 'confirmed' && exactAttempt.manualInput && exactAttempt.originalHostId === session?.hostId &&
+    originalInputDeliveryConfirmed(exactAttempt.inputReceipt) ? exactAttempt : undefined
   const retainedAttempts = allAttempts.filter(([key, original]) => key !== attemptKey && original.phase !== 'confirmed')
   let confirmedAttachmentPrompt: ConfirmedAttachmentPrompt | null = null
   if (exactAttempt?.phase === 'confirmed' && !exactAttempt.mainThread) {
@@ -1236,7 +1243,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     const sessionId = attempt.manualInput?.agentSessionId ?? (Array.isArray(savedKey) && savedKey[0] === 'draft' && typeof savedKey[1] === 'string' ? savedKey[1] : null)
     if (runtimeId && hostId && runId && sessionId) confirmedAttachmentPrompt = { operationId: attempt.operationId, body: attempt.draft, source: { runtimeId, hostId, sessionId, runId } }
   }
-  return { draftKey, textDraftKey, draft, attemptKey, attempt,
+  return { draftKey, textDraftKey, draft, attemptKey, attempt, clearedInput,
     conflicts: local.conflicts.filter(item => mobilePromptConflictVisible(item, [draftKey, textDraftKey], scope)), available, diagnostics, setDraft, submit, promptActions,
     confirmedAttachmentPrompt,
     sendBodyOnly: () => submit(true, undefined, draftKey, undefined, true),

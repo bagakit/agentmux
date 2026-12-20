@@ -10,6 +10,7 @@ import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversati
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
 import { useMobilePosture } from './use-mobile-posture'
+import { useMobileQuestionCapability } from './use-mobile-question-capability'
 import { projectSessionInputs } from '@agentmux/core/conversation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { mobileQuestionKey, mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
@@ -250,7 +251,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   const moteMainIssue = moteDirectAgent ? undefined : mobileMoteMainInputIssue(moteDialogue?.page?.main, moteTarget, agentSessionId, Boolean(moteDialogue?.unavailable))
     ?? ((moteTarget || moteDirectAgent === false) && !moteMain ? '主对话角色还没核对。可以重新核对，或从 Threads 打开之前的 Agent。' : undefined)
   const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
-    historyLocalEntries, promptGroupId, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
+    historyLocalEntries, promptGroupId, clearedInput, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
       client, agentSessionId, draftScope, moteSource, moteMain, ...(moteThreadClient ? { moteThreadClient } : {}), moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired, threadNavigationRevision: moteThreadNavigationRevision, ...(onMoteThreadSetup ? { onThreadSetup: onMoteThreadSetup } : {}),
       session: conversationStatus.session, sessionState: conversationStatus.metadata.state, timeline: reading.timeline, connection, disconnected: reading.disconnected, visible, refresh: reading.refresh })
@@ -296,11 +297,15 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
     try {
       const provider = session?.providerId ? client?.catalog?.().find(entry => entry.id === session.providerId) : undefined
       // A provider declaration can outlive the directory stream. Answering still checks the exact request and owner.
-      if (client?.sessionObservation?.().state === 'unconfirmed') return { route: provider?.capabilities.asyncQuestionReply }
-      return { followUps: provider?.capabilities.followUpPrompts, route: provider?.capabilities.asyncQuestionReply, postureControl: provider?.postureControl, commands: provider?.composer?.commands }
-    } catch (error) { return { route: undefined, postureControl: undefined, commands: undefined, issue: errorMessage(error) } }
+      let observed: typeof provider
+      try { if (client?.sessionObservation?.().state !== 'unconfirmed') observed = provider }
+      catch { /* Directory observation does not change a declaration we already have. */ }
+      return { declared: Boolean(provider), route: provider?.capabilities.asyncQuestionReply,
+        followUps: observed?.capabilities.followUpPrompts, postureControl: observed?.postureControl, commands: observed?.composer?.commands }
+    } catch (error) { return { declared: false, issue: errorMessage(error) } }
   })()
-  const questionCapability = { route: providerCapabilities.route, issue: providerCapabilities.issue }
+  const questionCapability = useMobileQuestionCapability(client, agentSessionId, reading,
+    visible && connection.state === 'connected' && !reading.disconnected, providerCapabilities)
   const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
   const posture = useMobilePosture(client, conversationStatus.session, runtimeId, providerCapabilities.postureControl)
   const [commandMenuOpen, setCommandMenuOpen] = useState(false)
@@ -479,22 +484,39 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   const mailboxInputs = useMemo(() => conversationInputReading(mailboxMessages, reading.frame, reading.timeline),
     [mailboxMessages, reading.frame, reading.timeline])
   const showAttempt = Boolean(attempt && (attempt.phase !== 'confirmed' || attempt.logId))
-  const hasAttempts = showAttempt || retainedAttempts.length > 0
+  const [dismissedReceipt, setDismissedReceipt] = useState<string>()
+  const clearedGroup = clearedInput && promptGroupId(clearedInput)
+  const awaitingGroup = clearedGroup !== dismissedReceipt ? clearedGroup : undefined
+  const hasAttempts = showAttempt || retainedAttempts.length > 0 || Boolean(awaitingGroup)
   const currentPage = reading.pageOwner?.client === client && reading.pageOwner?.agentSessionId === agentSessionId
   const unsent = !preparing && agentSessionId && runtimeId && session?.hostId
     ? [...local.attachmentDrafts.forSession(agentSessionId)].flatMap(([key, encoded]) => {
       const saved = readAttachmentDraft(encoded)
       return saved.runtimeId === runtimeId && saved.hostId === session.hostId ? [{ key, encoded, saved }] : []
     }) : []
-  const adoptedGroups = useMemo(() => {
+  const inputGroups = useMemo(() => {
     const projection = reading.projection, sourceHostId = projection?.timeline.reference?.hostId
-    if (!hasAttempts || !currentPage || !agentSessionId || !projection || !sourceHostId) return new Set<string>()
+    if (!hasAttempts || !currentPage || !agentSessionId || !projection || !sourceHostId) return new Map<string, boolean>()
     const groups = projectSessionInputs({ hostId: 'local', sourceHostId, agentSessionId, messages: mailboxMessages, inputs: projection.inputs })
-    return new Set(groups.filter(group => group.nativeAdmitted).map(group => group.id))
+    return new Map(groups.map(group => [group.id, Boolean(group.nativeAdmitted)]))
   }, [hasAttempts, currentPage, agentSessionId, reading.projection?.inputs, reading.projection?.timeline.reference?.hostId, mailboxMessages])
+  // A captured message replaces the short acknowledgement. Only an
+  // independently confirmed native adoption may retire a pending action.
+  const echoedGroup = awaitingGroup && inputGroups.has(awaitingGroup) ? awaitingGroup : undefined
+  useEffect(() => {
+    if (!awaitingGroup) return
+    if (echoedGroup) { setDismissedReceipt(echoedGroup); return }
+    // A historical page may never show this input. Expire only the hint,
+    // leaving the receipt and the original operation in the delivery log.
+    const timer = window.setTimeout(() => setDismissedReceipt(awaitingGroup), 5_000)
+    return () => window.clearTimeout(timer)
+  }, [awaitingGroup, echoedGroup])
+  const receiptHint = awaitingGroup && !echoedGroup && !hasPendingAttachments && available && visible
+    ? clearedInput?.inputReceipt?.status === 'terminal-confirmed' ? '上条已写入终端' : '上条已接收'
+    : undefined
   const representedByConversation = (original: PromptAttempt) => {
     const groupId = promptGroupId(original)
-    return groupId !== undefined && adoptedGroups.has(groupId) && originalInputAcceptance(original.inputReceipt, true) !== undefined
+    return groupId !== undefined && inputGroups.get(groupId) === true && originalInputAcceptance(original.inputReceipt, true) !== undefined
   }
   const visibleRetainedAttempts = retainedAttempts.filter(([, original]) => !representedByConversation(original))
   const appendQuote = (quote: string) => setDraft(`${drafts.current.get(textDraftKey) ?? ''}${drafts.current.get(textDraftKey) ? '\n\n' : ''}${quote}`)
@@ -654,7 +676,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
       {readers}
       {questionCapability.issue ? <MobileNotice identity={[questionCapability.issue]} className="mobile-conversation__notice" role="status">
         异步问题能力观察未确认，普通输入照常可用。
-        <button type="button" onClick={() => redraw(value => value + 1)}>重新核对问题能力</button>
+        <button type="button" onClick={questionCapability.retry}>重新核对问题能力</button>
         <NoticeDiagnostics text={questionCapability.issue} identity={agentSessionId ?? undefined} copyLabel="复制问题能力诊断" />
       </MobileNotice> : null}
       {local.notice ? <MobileNotice identity={[local.notice]} className="mobile-conversation__notice" role="status">{local.notice}
@@ -753,7 +775,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
       </div> : null}
       {retainedResponses.map(([key, attempt]) => responseStatus(key, attempt))}
       {unidentifiedResponses.map(([key, attempt]) => <MobileNotice identity={[key,attempt.original?.input.operationId,attempt.phase,attempt.message]} key={key} role="status">{attempt.message}</MobileNotice>)}
-      <div className="mobile-conversation__composer">
+      <div className="mobile-conversation__composer" data-input-receipt={receiptHint ? true : undefined}>
         <MobileComposerSource sourceKey={composerSource} insertionRef={insertion} surfaceRef={composerSurface}
           onFocusCapture={event => { if ((event.target as HTMLElement).isContentEditable) setComposerFocused(true) }}
           onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerFocused(false) }}
@@ -813,7 +835,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
           {...(isWorking && available ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})}
           {...(pendingDraft ? { submitCaption: '继续确认', submitLabel: '继续确认原投递' } :
             isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
-          value={draft} disabled={false} placeholder={connection.state !== 'connected' || reading.disconnected ? '离线草稿' : conversationStatus.metadata.state === 'retired' || conversationStatus.metadata.state === 'deleted' ? '保留一份草稿' : '发消息'}
+          value={draft} disabled={false} placeholder={connection.state !== 'connected' || reading.disconnected ? '离线草稿' : conversationStatus.metadata.state === 'retired' || conversationStatus.metadata.state === 'deleted' ? '保留一份草稿' : receiptHint ?? '发消息'}
           hasPendingContent={hasPendingAttachments}
           onChange={setDraft} {...(conversationStatus.metadata.state !== 'retired' && conversationStatus.metadata.state !== 'deleted' && attempt?.phase !== 'sending' && !preparing ? {
             onSubmit: () => void submit(true, undefined, draftKey, attachmentControls.current?.captureForSend()),
@@ -828,6 +850,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
           onDropFiles={files => { void attachmentControls.current?.stageFiles(files) }}
           {...(readPastedImage ? { readPastedImage } : {})}
           />
+        <span className="mobile-visually-hidden" role="status">{receiptHint}</span>
         <div className="mobile-composer-feedback"
           onPointerDownCapture={event => { pressedAction.current = (event.target as Element).closest('button') }}
           onPointerCancelCapture={() => { pressedAction.current = null }}
