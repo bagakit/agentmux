@@ -314,8 +314,10 @@ export function createHostGoalDiscussions(options: {
         if (retained && retained.purpose !== 'plan') throw new AgentMuxError('This operation already belongs to an inspection. Keep its original request.', 'CONTROL_REQUEST_CONFLICT')
         // A creation receipt requires this Goal's frozen intent. A matching
         // producer claim alone prevents redirecting the operation.
-        const frozen = goal.discussionIntent?.requestOperationId === request.requestId
-        if (frozen && goal.discussionIntent!.mode !== 'plan') throw new AgentMuxError('The original discussion operation has another purpose.', 'CONTROL_REQUEST_CONFLICT')
+        const frozen = goal.discussionIntent?.requestOperationId === request.requestId ? goal.discussionIntent : undefined
+        if (frozen && (frozen.mode !== 'plan' || request.executorId !== undefined && request.executorId !== frozen.executorId ||
+            frozen.callerAgentSessionId !== context.caller?.agentSessionId))
+          throw new AgentMuxError('Keep the original planning request, caller and Agent choice.', 'CONTROL_REQUEST_CONFLICT')
         if (!retained) {
           const state = await options.spatial?.read()
           if (!state) return unavailable('The original discussion bindings could not be observed while reconciling this planning operation.')
@@ -324,7 +326,7 @@ export function createHostGoalDiscussions(options: {
             const recipient = originalBinding.recipient
             if (frozen) {
               const original = await options.runtime.agentCreation(recipient.hostId, recipient.agentSessionId)
-              if (!goal.discussionIntent?.prompt || original.kind !== 'agent' || !original.creation?.createdRun ||
+              if (!frozen.prompt || original.kind !== 'agent' || !original.creation?.createdRun ||
                   original.creation.createOperationId !== goal.discussionOperationId || original.creation.initialPrompt !== 'confirmed')
                 return unavailable('The original planning creation is unconfirmed. Inspect its original input without resending.')
               resolveGoalDiscussionBinding(state.graph, originalBinding)
@@ -332,13 +334,14 @@ export function createHostGoalDiscussions(options: {
                 tabId: originalBinding.tabId, regionId: originalBinding.regionId, hostId: recipient.hostId, agentSessionId: recipient.agentSessionId } }
             }
             if (await options.runtime.hasGoalInputClaim({ hostId: recipient.hostId, agentSessionId: recipient.agentSessionId,
-              submissionId: request.requestId, messageId: deriveObjectId('goal-discussion-message', request.requestId) })) {
+              submissionId: request.requestId, messageId: deriveObjectId('goal-discussion-message', request.requestId) }, context.signal)) {
               return unavailable('The original discussion input has no confirmed planning source for this Goal. Inspect the same operation before making a separate plan request.')
             }
           }
         }
         if (!retained && frozen) return unavailable('The original frozen planning discussion is retained. Inspect its original creation and input; no new planning body was sent.')
         if (!options.requestPlan || !authority) throw new AgentMuxError('The original Supervisor planning request owner or authenticated requester is unavailable. Keep this request and original work.', 'CONTROL_UNAVAILABLE')
+        await current(context)
         const planned = await options.requestPlan(goal.id, request.requestId, context, authority), target = planned.attempts.at(-1)?.target
         return { operation: request.operation, demand: projectHostGoal(await saved(goal.id)), receipt: { demandId: goal.id, requestId: request.requestId, mode: 'plan', route: 'supervisor',
           requestOperationId: planned.operationId, agentSessionId: planned.supervisorAgentSessionId!, hostId: target?.hostId ?? null, runId: target?.runId ?? null } }

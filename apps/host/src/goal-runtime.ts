@@ -78,7 +78,7 @@ export interface GoalRuntimePort {
   sessionTimeline(target: { hostId: string; agentSessionId: string }): Promise<AgentTimelineSnapshot>
   saveGoalAttention(input: Attention & { intentId: string; agentMuxNote: string }): Promise<void>
   disableGoalAttention(input: Omit<Attention, 'supervisorRunId'> & { intentId: string; agentMuxNote: string }): Promise<void>
-  hasGoalInputClaim(query: AgentPromptClaimQuery): Promise<boolean>
+  hasGoalInputClaim(query: AgentPromptClaimQuery, signal?: AbortSignal): Promise<boolean>
   inspectGoalAttention(input: Attention): Promise<AgentPromptSubmissionRecord | null>
   inspectGoalStart(input: DemandDispatch): Promise<AgentPromptSubmissionRecord | null>
   authorizeFutureIntent(target: ContinuousProgressTarget, context?: AgentMuxRpcCallContext): Promise<void>
@@ -324,10 +324,12 @@ export function createGoalRuntime(options: {
       if (original) await client.saveAgentFuturePromptIntent({ agentSessionId: input.supervisorAgentSessionId, intentId: input.intentId,
         operationId: input.operationId, prompt: '', agentMuxNote: input.agentMuxNote, active: false })
     },
-    hasGoalInputClaim: async query => {
-      const { hostId } = query
-      const client = exact(hostId), claimed = await client.hasAgentPromptClaim(query)
-      if (exact(hostId) !== client || typeof claimed !== 'boolean')
+    hasGoalInputClaim: async (query, signal) => {
+      const { hostId } = query, client = exact(hostId)
+      const current = client.captureControlConnection()
+      const claimed = await client.hasAgentPromptClaim(query, signal ? { signal } : {})
+      signal?.throwIfAborted()
+      if (exact(hostId) !== client || !current() || typeof claimed !== 'boolean')
         throw new AgentMuxError('The original input owner could not confirm this operation.', 'CONTROL_UNAVAILABLE')
       return claimed
     },

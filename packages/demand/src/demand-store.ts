@@ -1197,7 +1197,7 @@ export class DemandStore {
 
   /** Append at the current plan under the writer lock. Revisions to existing nodes compare the observed version. */
   async revisePlan(id: string, input: GoalPlanRevisionInput, author: GoalPlanReviewer, proposals: GoalPlanProposalReceipt[] = [],
-    assertAuthorized?: (current: Demand) => void, ended?: GoalEndedExecution, refreshExecution?: () => Promise<void>): Promise<DemandReceipt> {
+    assertAuthorized?: (current: Demand) => void, ended?: GoalEndedExecution & { confirm(): Promise<void> }): Promise<DemandReceipt> {
     let revision: GoalPlanRevisionInput
     try { revision = parseGoalPlanRevisionInput(input) } catch (error) { this.rejectDelegation(error instanceof Error ? error.message : String(error)) }
     const signing = await this.readTicketSigner()
@@ -1256,6 +1256,10 @@ export class DemandStore {
           requestHash, changedNodes, explanation: revision.explanation, recheck })
         demand.updatedAt = Math.max(now, demand.updatedAt + 1)
         validateNewDemand(demand, this.storePath)
+        if (recheck.target.kind === 'execution-ended') {
+          if (typeof ended?.confirm !== 'function') this.rejectDelegation('The original Run receipt needs a current Session check.')
+          return { candidate: demand, confirm: ended.confirm }
+        }
         return demand
       }
       const previousNodes = new Map(current?.nodes.map(node => [node.id, node]))
@@ -1300,10 +1304,7 @@ export class DemandStore {
       demand.updatedAt = Math.max(now, demand.updatedAt + 1)
       validateNewDemand(demand, this.storePath)
       return demand
-    }, undefined, revision.operationId, undefined, ended && refreshExecution ? async snapshot => {
-      const current = findDemand(snapshot, id, this.storePath)
-      if (!current.plan?.history.some(record => record.operationId === revision.operationId)) await refreshExecution()
-    } : undefined)
+    }, undefined, revision.operationId)
   }
 
   /** Compare the observed plan and write one node under the original store's writer lock. */
@@ -2256,8 +2257,9 @@ export class DemandStore {
     return this.addDecision(id, input)
   }
 
-  private async mutate(operation: string, fn: (snapshot: DemandStoreSnapshot, names: DemandSnapshotRead['namesById']) => Demand | { unchanged: Demand }, titleAttempt?: TitleAttempt, requestedOperationId?: string, activityAttempt?: ActivityAttempt,
-    confirmExecution?: (snapshot: DemandStoreSnapshot) => Promise<void>): Promise<DemandReceipt> {
+  private async mutate(operation: string, fn: (snapshot: DemandStoreSnapshot, names: DemandSnapshotRead['namesById']) =>
+    Demand | { unchanged: Demand } | { candidate: Demand; confirm(): Promise<void> },
+    titleAttempt?: TitleAttempt, requestedOperationId?: string, activityAttempt?: ActivityAttempt): Promise<DemandReceipt> {
     if (requestedOperationId !== undefined && (typeof requestedOperationId !== 'string' || !requestedOperationId.trim() || requestedOperationId.length > 4096 || requestedOperationId.includes('\0')))
       throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'A Goal operation ID must be a non-empty string.')
     let context: DemandNameChangeRecord['context'] | undefined
@@ -2331,16 +2333,18 @@ export class DemandStore {
             demand = findDemand(snapshot, titleAttempt.targetId, this.storePath)
           }
         } else {
-          // The execution can change while queued for the writer. Only the
-          // bounded, read-only binding check belongs at this decision point.
-          if (confirmExecution) await confirmExecution(snapshot)
           const updated = fn(snapshot, prior.namesById)
           if ('unchanged' in updated) {
             await this.confirmSnapshot()
             return { schema: DEMAND_RECEIPT_SCHEMA, operation, operationId, revision: snapshot.revision,
               demand: projectDemand(updated.unchanged, prior.namesById), replayed: true }
           }
-          demand = updated
+          // Only a valid new revision may wait for the bounded execution check.
+          // This snapshot is private until the check succeeds and the transaction commits.
+          if ('candidate' in updated) {
+            await updated.confirm()
+            demand = updated.candidate
+          } else demand = updated
         }
         // A routing conflict must not be published as a failed rename.
         if (!failure && titleAttempt?.route) this.recordDecision(demand, titleAttempt.route)

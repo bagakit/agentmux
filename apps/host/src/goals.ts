@@ -140,6 +140,12 @@ export function createHostGoals(options: HostAutomationOptions & {
     retainRetiredLocalReply: (input, context) => options.runtime().client.retainRetiredLocalReply(input, context),
     settleAutomaticMessageReference: (hostId, input) => exact(hostId).settleAutomaticMessageReference(input),
     // coreCall selects the original Core. Its own message journal is local to that Core.
+    readGoalDispatchEvidence: async (hostId, sourceMessageId, signal) => {
+      const client = exact(hostId), connected = client.captureControlConnection()
+      const evidence = await client.readGoalDispatchEvidence(sourceMessageId, { signal })
+      if (exact(hostId) !== client || !connected()) throw new AgentMuxError('The original Dispatch owner changed.', 'CONTROL_UNAVAILABLE')
+      return evidence
+    },
     readDispatch: (hostId, sourceMessageId) => options.coreCall(hostId, 'message.dispatch.read', { hostId: 'local', sourceMessageId }, { principal: person }),
     syncDispatch: (ownerHostId, sourceMessageId, workerHostId) => options.coreCall(ownerHostId, 'message.dispatch.sync', { sourceMessageId, hostId: workerHostId }, { principal: person }) }
   const workflowReview = new GoalWorkflowReviewOwner(demands, runtime, options.configurationPath, planOwner, changed)

@@ -4,7 +4,7 @@ import { checkUnsubmittedWorker, workflowDispatch } from './goal-workflow-dispat
 import { prepareGoalDelegationMaterials } from './goal-delegation-materials.js'
 import type { FileReadParams, FileReadResult } from '@agentmux/core/files'
 import { AgentMuxError, sessionSemanticResumeSourceRuns } from '@agentmux/core'
-import { assertGoalDelegationSource, readGoalDelegationWireReport, readGoalDelegationSource, formatGoalDelegationReportMessage, goalDelegationApplication, goalReportApplication, sameGoalDelegationReport } from '@agentmux/core/goal-delegation'
+import { isGoalReportCandidate, assertGoalDelegationSource, readGoalDelegationWireReport, readGoalDelegationSource, formatGoalDelegationReportMessage, goalDelegationApplication, goalReportApplication, sameGoalDelegationReport } from '@agentmux/core/goal-delegation'
 import type { GoalDelegationAuthority, GoalDelegationMethod, GoalDelegationParamsMap,
   GoalDelegationResult, GoalDelegationResultMap, GoalActivePlanQuery, GoalActivePlanResult, GoalDelegationObservation, GoalDelegationsOwner } from '@agentmux/core/goal-delegation'
 import type { AgentMuxRpcMethod, AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxRun, AgentMuxRpcCallContext } from '@agentmux/core'
@@ -27,6 +27,7 @@ export type GoalDelegationCoreMethod = Extract<AgentMuxRpcMethod,
   'message.read' | 'agent.send' | 'message.dispatch.open' | 'message.dispatch.read' | 'message.dispatch.report' | 'message.dispatch.sync'>
 export interface GoalDelegationCorePort {
   call<M extends GoalDelegationCoreMethod>(hostId: string, method: M, params: AgentMuxRpcParams<M>, context: AgentMuxRpcCallContext): Promise<AgentMuxRpcResult<M>>
+  readGoalDispatchEvidence?(hostId: string, sourceMessageId: string, signal: AbortSignal): Promise<{ source: DurableAgentMuxMessage; hasReportCandidate: boolean }>
   readDispatch?(hostId: string, sourceMessageId: string): Promise<AgentMuxRpcResult<'message.dispatch.read'>>
   syncDispatch?(ownerHostId: string, sourceMessageId: string, workerHostId: string): Promise<AgentMuxRpcResult<'message.dispatch.sync'>>
   retainRetiredLocalReply?: import('@agentmux/core').AgentMuxClient['retainRetiredLocalReply']
@@ -121,16 +122,6 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       if (recheck?.kind === 'takeover' && authority.actor.kind === 'agent')
         throw new AgentMuxError('Only a person can explicitly transfer an unresolved execution.', 'CONTROL_PERMISSION_DENIED')
       const attempt = recheck && goal.delegations?.find(item => item.planNodeId === recheck.nodeId && item.operationId === recheck.delegationOperationId)
-      let ended
-      if (attempt?.linkedAt && attempt.workerRunId === recheck?.workerRunId) {
-        const original = await this.observeDelegation(goal.id, attempt, context, authority, goal)
-        if (original.recoverableReport)
-          throw new AgentMuxError('The original executor already replied. Recover that report before arranging another attempt.', 'CONTROL_REQUEST_CONFLICT')
-        const run = original.workerRun
-        if (recheck.kind === 'execution-ended' && !original.unknown && original.communication?.source.delivery.state === 'delivered' &&
-            run?.runId === attempt.workerRunId && (run.state === 'interrupted' || run.state === 'exited'))
-          ended = { delegationOperationId: attempt.operationId, workerRunId: run.runId, state: run.state }
-      }
       const proposals = saved?.proposals ?? await Promise.all((revision.proposals ?? []).map(async proposal => {
         const attempt = goal.delegations?.find(entry => entry.operationId === proposal.delegationOperationId)
         if (!attempt?.linkedAt) throw new AgentMuxError('The original Ticket proposal attempt is unconfirmed.', 'CONTROL_UNAVAILABLE')
@@ -147,12 +138,33 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
         return { ...proposal, sourceMessageId: attempt.sourceMessageId, proposalOperationId: wire.operationId,
           author: { agentSessionId: attempt.workerAgentSessionId, runtimeId } } satisfies GoalPlanProposalReceipt
       }))
-      await context.assertCurrent?.()
-      const worker = ended && attempt ? await this.checkWorkerContinuity(attempt) : undefined
+      const original = attempt?.linkedAt && attempt.workerRunId === recheck?.workerRunId ? attempt : undefined
+      const worker = original && recheck?.kind === 'execution-ended'
+        ? await this.checkWorkerContinuity(original).catch(async error => {
+          // Another caller can commit the same request while this reader loses
+          // its route. The writer still checks the author and request digest.
+          context.signal?.throwIfAborted()
+          const current = await this.demands.get(goal.id)
+          if (!current?.plan?.history.some(item => item.operationId === revision.operationId)) throw error
+          return undefined
+        }) : undefined
       try {
+        let ended
+        if (original && (worker || recheck?.kind === 'takeover')) {
+          const observed = await this.observeExecution(goal.id, original, context, authority, goal)
+          if (observed.recoverableReport)
+            throw new AgentMuxError('The original executor already replied. Recover that report before arranging another attempt.', 'CONTROL_REQUEST_CONFLICT')
+          const run = observed.workerRun
+          if (worker && !observed.unknown && observed.communication?.source.delivery.state === 'delivered' &&
+              run?.runId === original.workerRunId && (run.state === 'interrupted' || run.state === 'exited')) {
+            ended = { delegationOperationId: original.operationId, workerRunId: run.runId, state: run.state,
+              confirm: () => worker.refresh(signal => this.checkOriginalDispatch(goal.id, original, signal), context.signal) }
+          }
+        }
+        await context.assertCurrent?.()
         await this.demands.revisePlan(input.goalId, revision,
           { ...authority.actor, ...(authority.hostId ? { hostId: authority.hostId } : {}), ...(authority.runtimeId ? { runtimeId: authority.runtimeId } : {}) }, proposals,
-          assertAuthorized, ended, worker?.refresh)
+          assertAuthorized, ended)
       } finally { worker?.dispose() }
     }
     if (method === 'goal.plan.review') {
@@ -474,6 +486,14 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     if (!this.core) throw new AgentMuxError('The original Core communication owner is unavailable. Frozen input and original Agents are retained.', 'CONTROL_UNAVAILABLE')
     return this.core
   }
+  private async checkOriginalDispatch(goalId: string, saved: DemandDelegation, signal: AbortSignal) {
+    // A reply may reach the original journal during signing or while queued for
+    // the writer. Never sync or acknowledge messages inside the writer.
+    const dispatch = await this.requireCore().readGoalDispatchEvidence?.(saved.hostId, saved.sourceMessageId, signal)
+    if (!dispatch || dispatch.source.delivery.state !== 'delivered' || !saved.report && dispatch.hasReportCandidate !== false)
+      throw new AgentMuxError('Reconcile the original Dispatch before arranging another attempt.', 'CONTROL_UNAVAILABLE')
+    this.assertSource(saved, dispatch.source, goalId)
+  }
   private async checkWorkerContinuity(attempt: DemandDelegation) {
     if (!this.runtime.checkEndedWorker) throw new AgentMuxError('The original worker Session continuity is unconfirmed.', 'CONTROL_UNAVAILABLE')
     return this.runtime.checkEndedWorker({ hostId: delegationWorkerHostId(attempt), agentSessionId: attempt.workerAgentSessionId,
@@ -578,7 +598,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     }
     return { communication: await core.call(saved.hostId, 'message.dispatch.read', { hostId: saved.hostId, sourceMessageId: saved.sourceMessageId }, context), ...(syncIssue ? { syncIssue } : {}) }
   }
-  async observeDelegation(goalId: string, saved: DemandDelegation, context: AgentMuxRpcCallContext, authority?: GoalDelegationAuthority, goal?: Demand | null, readReview = false): Promise<GoalDelegationObservation> {
+  private async observeExecution(goalId: string, saved: DemandDelegation, context: AgentMuxRpcCallContext, authority?: GoalDelegationAuthority, goal?: Demand | null): Promise<GoalDelegationObservation> {
     const observation: GoalDelegationObservation = { operationId: saved.operationId }, issues: string[] = []
     const core = this.core
     if (!core) return { ...observation, unknown: 'The original Core communication owner is unavailable. Original input, reports and Agents are retained.' }
@@ -598,9 +618,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           for (const reply of observed.replies) {
             // Only the explicit Goal wire contract may describe a business report. A
             // plain reply or dispatch event remains communication, never acceptance.
-            let schema: unknown = reply.envelope.application?.schema
-            if (schema === undefined) { try { schema = JSON.parse(reply.envelope.body)?.schema } catch { continue } }
-            if (schema !== 'agentmux.goal-report.v1') continue
+            if (!isGoalReportCandidate(reply)) continue
             try { reports.push(await this.readReport(goalId, saved, reply, observed.source)) }
             catch (error) { issues.push(error instanceof Error ? error.message : String(error)) }
           }
@@ -611,13 +629,17 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     } else issues.push(communication.reason instanceof Error ? communication.reason.message : String(communication.reason))
     if (worker.status === 'fulfilled' && worker.value.runId === saved.workerRunId) observation.workerRun = worker.value
     else issues.push(worker.status === 'rejected' ? worker.reason instanceof Error ? worker.reason.message : String(worker.reason) : 'The observed worker Run differs from the original task.')
+    if (issues.length) observation.unknown = issues.join(' ')
+    return observation
+  }
+  async observeDelegation(goalId: string, saved: DemandDelegation, context: AgentMuxRpcCallContext, authority?: GoalDelegationAuthority, goal?: Demand | null, readReview = false): Promise<GoalDelegationObservation> {
+    const observation = await this.observeExecution(goalId, saved, context, authority, goal)
     if (this.readAttention) {
       try { const attention = await this.readAttention(goalId, saved); if (attention) observation.attention = attention }
-      catch (error) { issues.push(error instanceof Error ? error.message : String(error)) }
+      catch (error) { observation.unknown = [observation.unknown, error instanceof Error ? error.message : String(error)].filter(Boolean).join(' ') }
     }
     const workflowReview = readReview ? await this.workflowReview?.observe(saved) : undefined
     if (workflowReview) observation.workflowReview = workflowReview
-    if (issues.length) observation.unknown = issues.join(' ')
     return observation
   }
 }
