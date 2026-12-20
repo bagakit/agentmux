@@ -76,6 +76,10 @@ App、DMG 和安装副本来自同次构建。逐阶段核对身份，[复用已
 
 仅同次干净构建产生的 `release/mac/AgentMux.app` 可作为安装源。不能从 `apps/desktop/out`、DMG 挂载目录、任意临时或旧 App 安装。远端可传输同批已签候选与准确安装源码、运行依赖闭包，核对构建来源、签名与传输完整性，再调用原 `installApplication`。传输不产生第二候选或第二安装器。
 
+安装不同应用包时，更新器自动执行 [Toolkit 吞吐读者预检](../architecture/desktop-updates.md#toolkit-reader-preflight)。`toolkit_readers.outgoing` 只描述原安装包的解码器。要求更新时为 `requires-upgrade`，可读默认窗口为 `accepts-default`，无原包为 `absent`，无法核实为 `unknown`。这些结果均不妨碍合格候选接替。候选未通过 `toolkit-reader-preflight` 时原应用不退出，检查候选读者后重试。通过时 `candidate` 为 `ready`，启动前的 `toolkit_readers_published=true` 表示该包已就位。最终是否启动和恢复仍查原安装事务。
+
+`externalReaders: unverified` 提醒操作者核对独立、远端或离线读者。若有[要求逐桶输入或回执的严格读者](../specs/public-capabilities.md#帧回压与观察成本)，先更新这些读者，再启动提供观测的新版服务。本机安装不会替换其他设备或独立部署的 CLI。
+
 同卷升级时，新建的安装暂存可与旧 App 共享 Electron 框架中未变的磁盘块。候选包决定全部文件内容和元数据。只在私有副本逐字节核对成功后替换暂存中的对应文件，随后仍须通过原整包验签。旧 App、复用的安装暂存和已发布的 Hook 路径保持不动。核算节省量看独占块，另列尚被构建产物或旧包引用的空间。
 
 签名、身份核对或安装前启动验证失败时，保留现有标准安装并报告失败阶段。旧包和半成品不能报告为新版本。旧安装副本只移入 Trash 或经用户确认清理。可再生暂存按[归属收尾](#产物的自动收尾)，不删除 Application Support、Session、Run 或工作区数据。
