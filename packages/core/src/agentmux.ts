@@ -290,6 +290,16 @@ async function main(): Promise<number> {
   if (invocation.sourceHost !== undefined && (playbook || method === 'mesh.code.read' || method === 'goal.plan.verify' || method === 'system.metrics.profile.analyze' || method === 'system.endpoint' && !invocation.params.inspect)) {
     throw new AgentMuxError('--source-host selects a Source business service. This local/static command uses its original default or explicit endpoint.', 'INVALID_CLI_ARGUMENT')
   }
+  if (method === 'storage.session.compact') {
+    assertAgentToolContextAvailable()
+    if (invocation.sourceHost !== undefined || invocation.endpoint !== undefined || process.env.AGENTMUX_RPC_ENDPOINT ||
+        agentMuxRpcEnvironmentCredentials())
+      throw new AgentMuxError('Use the original local user shell without an Agent or endpoint selector.', 'CONTROL_PERMISSION_DENIED')
+    const { compactSessionDatabase } = await import('./session-compaction.js')
+    const result = await compactSessionDatabase(String(invocation.params.directory), invocation.params.apply === true)
+    write({ ok: true, operation: method, result })
+    return 0
+  }
   if (method === 'mesh.code.read') {
     write({ ok: true, operation: method, result: decodeMeshPeerCode(String(invocation.params.code)) }); return 0
   }

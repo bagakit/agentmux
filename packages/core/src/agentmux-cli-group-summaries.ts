@@ -23,12 +23,12 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'agent.recovery': 'Check a Host’s recovery queue, receipts and coverage.',
   'agent.role': 'Register the caller, list bindings or resolve a role in scope.',
   'agent.spawn': 'Look up recorded parent and child creation relationships.',
-  'agent.takeover.deliver': 'Deliver work to an existing Agent, inspect a request, or find handoffs at either endpoint.',
   'agent.takeover': 'List recorded Takeovers or cancel future execution of one request.',
 
   'app.mobile': 'Inspect phone shares and manage mobile web assets.',
   'app.mobile.snapshot': 'Read a phone screenshot shared for troubleshooting.',
   'app.mobile.assets': 'Inspect or activate a mobile web build.',
+  'app.permission': 'Grant, list or revoke page access for the original Agent and document.',
   'app.record': 'Record a workface and retrieve its saved WebM.',
   'app.window': 'List, open or focus windows and return to an earlier window.',
 
@@ -157,6 +157,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'storage.recovery': 'Check recovery coverage without preparing a restore.',
   'storage.restore': 'Preflight and apply a restore, or check its receipt by operation ID.',
   'storage.retention': 'Preview which recovery points would be removed and confirm the plan.',
+  'storage.session': 'Inspect Session storage or reclaim space with the original owner offline.',
   'storage.signing': 'Inspect the Agent signing key or confirm replacement of a missing key.',
   'storage.source': 'Inspect, export or restore individual source members.',
 

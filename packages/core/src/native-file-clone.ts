@@ -37,6 +37,17 @@ function darwinAttributes(file: { readonly fd: number }, attribute: number, opti
   const status = darwinAttribute(file.fd, attributes, result, result.length, options)
   if (status === 0 && result.readUInt32LE(4) === common) return result
 }
+// ATTR_CMNEXT_PRIVATESIZE is distinct from the
+// file's total allocation. A clone may release only a fraction of st_blocks.
+export function darwinPrivateBytes(file: Pick<FileHandle, 'fd'>): bigint | undefined {
+  if (process.platform !== 'darwin') return
+  const privateSize = 0x8
+  const result = darwinAttributes(file, 0, FSOPT_ATTR_CMN_EXTENDED, privateSize)
+  if (result?.readUInt32LE(0) !== 32 || result.readUInt32LE(20) !== privateSize) return
+  const value = result.readBigInt64LE(24)
+  if (value >= 0n) return value
+}
+
 function readDarwinAttribute(file: { readonly fd: number }, attribute: number, options: number): number | undefined {
   const result = darwinAttributes(file, attribute, options)
   if (result?.readUInt32LE(0) === 28) return result.readUInt32LE(24)
