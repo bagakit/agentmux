@@ -897,6 +897,7 @@
     "reply-workspace-images": "apps/desktop/test/session-pane-project-file-links.test.tsx",
     "terminal-menu-demand": "apps/desktop/test/terminal-region-menu-consumer.test.tsx",
     "terminal-composition-geometry": "apps/desktop/test/terminal-multiline-paste.test.tsx",
+    "viewport-media": "apps/desktop/scripts/verify-viewport-media.mjs",
     "pending-queue-layout": "apps/desktop/test/composer-pending-layout-cost.test.tsx",
     "pending-interaction-geometry": "apps/desktop/test/composer-pending-interaction-geometry.test.tsx",
     "terminal-input-authority": "apps/desktop/test/terminal-input-authority.integration.test.tsx",
@@ -1343,6 +1344,7 @@
       "reply-workspace-images",
       "terminal-menu-demand",
       "terminal-composition-geometry",
+      "viewport-media",
       "pending-queue-layout",
       "pending-interaction-geometry",
       "focus-device-demand",
@@ -1663,6 +1665,7 @@
       "reply-workspace-images",
       "terminal-menu-demand",
       "terminal-composition-geometry",
+      "viewport-media",
       "pending-queue-layout",
       "pending-interaction-geometry",
       "terminal-input-authority",
@@ -1969,5 +1972,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "c02e2dab43141f56d6be11f70f2efb1e14dc38633aec9d51642691b8a9a72d3d"
+  "revision": "4b0b42fb92e018d2f30bc9b148f18db341ad2d857a244b9f9638523b50303863"
 }
