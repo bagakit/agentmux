@@ -13,6 +13,9 @@ export type ComposerSuggestion = {
   /** Resolve a durable object link only after the user chooses this item. */
   resolveInsertText?: () => Promise<string>
   contextLabel?: string
+  /** Navigation stays within the current completion range and never edits the draft. */
+  navigate?: () => void
+  related?: { label: string; open(): void }
   accessory?: ReactNode
   unavailableReason?: string
   icon?: ReactNode

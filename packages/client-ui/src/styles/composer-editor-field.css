@@ -59,6 +59,8 @@
 .composer-completion-popover .composer__suggestion-group h4 { display: flex; align-items: center; gap: var(--sp-2); grid-column: 1 / -1; }
 .composer-completion-popover .composer__suggestion-group h4 > span { font-weight: 400; font-variant-numeric: tabular-nums; }
 .composer-completion-popover .composer__suggestions button { display: grid; min-width: 0; min-height: 40px; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); align-content: center; align-items: start; padding: var(--sp-2) var(--sp-3); font-size: var(--fs-micro); line-height: 1.35; }
+.composer__related-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: var(--sp-1); }
+.composer-completion-popover .composer__related-choice > button + button { align-content: center; color: var(--text-2); white-space: nowrap; }
 .composer-completion-popover .composer__suggestion-label { font-weight: 500; }
 .composer-completion-popover .composer__suggestions button:not(:has(.composer__suggestion-icon)) { grid-template-columns: minmax(0, 1fr); }
 .composer-completion-popover .composer__suggestions small { min-width: 0; grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-micro); line-height: 1.3; }

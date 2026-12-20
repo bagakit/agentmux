@@ -133,7 +133,14 @@ export function ComposerCompletionEditor({ renderEditor, completionFooter, compl
     onSelectionChange?.(next)
   }
   function focusEditor(): void { shell.current?.querySelector<HTMLElement>('[role="textbox"], textarea')?.focus() }
+  function navigate(open: () => void) {
+    if (choice.pending) return
+    choice.cancel()
+    focusEditor()
+    open()
+  }
   function choose(item: ComposerSuggestion, targetRange = range): boolean {
+    if (item.navigate && targetRange) { navigate(item.navigate); return true }
     return !!targetRange && choice.choose(item, targetRange)
   }
   function dismiss() {
@@ -216,14 +223,22 @@ export function ComposerCompletionEditor({ renderEditor, completionFooter, compl
       onKeyDown={event => { if (event.key === 'ArrowDown') suggestionKeyDown(event) }}>{page.controls}</div> : null}
     {!choice.pending && suggestions.length ? <div className="composer__suggestions" role="listbox" aria-label={suggestionListLabel ?? `Agent ${range!.kind}`} onKeyDown={suggestionKeyDown}>
       {[...groups].map(([group, items]) => {
-        const options = items.map((item, index) => <button type="button" role="option" aria-selected="false" key={item.id ?? `${group}:${index}:${item.text}`}
-          disabled={refreshing || Boolean(item.unavailableReason)} data-accessory={item.accessory ? '' : undefined}
-          {...composerChoiceReadingProps([item.label ?? item.text, item.contextLabel, item.unavailableReason ?? item.description].filter(Boolean).join('\n'))}
-          onClick={() => choose(item)}>{item.icon ? <span className="composer__suggestion-icon">{item.icon}</span> : null}
-          <span className="composer__suggestion-label" data-choice-reading=""><span>{item.label ?? item.text}{item.contextLabel
-            ? <span className="composer__suggestion-context"> · {item.contextLabel}</span> : null}</span></span>
-          {item.accessory ? <span className="composer__suggestion-accessory">{item.accessory}</span> : null}
-          {item.unavailableReason || item.description ? <small data-choice-reading=""><span>{item.unavailableReason ?? item.description}</span></small> : null}</button>)
+        const options = items.map((item, index) => {
+          const related = item.related
+          const option = <button type="button" role="option" aria-selected="false" key={item.id ?? `${group}:${index}:${item.text}`}
+            disabled={refreshing || Boolean(item.unavailableReason)} data-accessory={item.accessory ? '' : undefined}
+            {...composerChoiceReadingProps([item.label ?? item.text, item.contextLabel, item.unavailableReason ?? item.description].filter(Boolean).join('\n'))}
+            onClick={() => choose(item)}>{item.icon ? <span className="composer__suggestion-icon">{item.icon}</span> : null}
+            <span className="composer__suggestion-label" data-choice-reading=""><span>{item.label ?? item.text}{item.contextLabel
+              ? <span className="composer__suggestion-context"> · {item.contextLabel}</span> : null}</span></span>
+            {item.accessory ? <span className="composer__suggestion-accessory">{item.accessory}</span> : null}
+            {item.unavailableReason || item.description ? <small data-choice-reading=""><span>{item.unavailableReason ?? item.description}</span></small> : null}</button>
+          return related ? <div role="presentation" key={item.id ?? index} className="composer__related-choice">
+            {option}
+            <button type="button" role="option" aria-selected="false" aria-label={`${item.label ?? item.text} · ${related.label}`}
+              disabled={refreshing} onClick={() => navigate(related.open)}>{related.label}</button>
+          </div> : option
+        })
         const label = group || ({ command: 'Commands', skill: 'Skills', reference: 'Mentions', material: 'References', keyword: 'Prompts' }[range!.kind])
         return <div className="composer__suggestion-group" role="group" aria-label={label} key={group}
           data-completion-layout={items.length > 0 && items.every(item => item.layout === 'list') ? 'list' : undefined}>{groups.size > 1 ? <h4>{label}<span>{items.length}</span></h4> : null}{options}</div>
