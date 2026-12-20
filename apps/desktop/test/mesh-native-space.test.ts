@@ -4,25 +4,26 @@ import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentMuxMemoryAgentSessionStore, connectAgentMuxRpc, readSpaceSnapshot } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxRpcService, AgentMuxSpatialStateStore, AgentMuxMemoryAgentSessionStore, connectAgentMuxRpc, readSpaceSnapshot } from '@agentmux/core'
 import { loadNativeRelayClientKeyPair } from '@agentmux/core/relay-identity'
 import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
 import { mobileWebFixture } from '../../host/test/helpers/mobile-web-fixture.js'
-import * as relay from '../../../packages/core/src/public-rpc-relay.js'
+import * as relay from '@agentmux/core/public-rpc-relay'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture.js'
 import { MeshSpaceConnections } from '../src/main/mesh-space-connections.js'
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.js'
 import { RuntimeController } from '../src/main/runtime-controller.js'
 import { configOwnerFixture } from './helpers/config-owner-fixture.js'
 import { executeSettingsControl } from '../src/main/settings-control.js'
-import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
-import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state.js'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands.js'
 import { parseRpcControlResult, rpcControlRequest } from '../../../packages/core/src/rpc-business-codec.js'
 import { createHostSpatialPresentation } from '../../host/src/spatial-presentation.js'
 import { createHostWorkspaceResources } from '../../host/src/workspace-resources.js'
 import { createHostFolderDirectoryOwner } from '../../host/src/folder-directory-owner.js'
-import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
+import { AgentMuxCreationAuthority } from '../../../packages/core/src/agent-creation-authority.js'
+import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
+import { mountedInboxPort } from './helpers/mounted-inbox-port.js'
+import { AgentMuxRpcService as SourceRpcService } from '../../../packages/core/src/public-rpc-service.js'
 import { readSpacePathStyle } from '../src/main/space-path-style.js'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source.js'
@@ -298,6 +299,28 @@ it('mounts the original Folder and live member through a signed Mesh device with
   expect(scoped.result.catalog.agentPresentation).toBeUndefined()
   expect((await readSpaceSnapshot(remoteRpc, saved.reference)).revision).toBe(current.revision)
   await expect(desktop.api.call('meshFolders', { hostId: meshSpaceSourceId({ ...originalSource, runtimeId: source.owner.runtimeId }) })).rejects.toMatchObject({ code: 'MESH_LINK_UNAVAILABLE' })
+
+  // This private device can already read the live member. Message intake still
+  // needs the original sending Core's independently approved signing identity.
+  const sender = await rpcOwnerFixture(['mesh-sender'], undefined, undefined, root => ({
+    creationAuthority: new AgentMuxCreationAuthority({ stateDirectory: join(root, 'authority'), runtimeId: 'sender-core' })
+  }))
+  cleanup.push(sender.close)
+  const { port: messageProjection, region } = mountedInboxPort(runtime, folder.target, current, cleanup)
+  const messages = new SourceRpcService({ coreClients: sender.coreClients, messageProjection })
+  const send = () => messages.call('agent.send', { target: { kind: 'region', regionId: region },
+    expectedRun: run, operationId: 'private-mesh-inbox', text: 'Private mounted message' },
+    { transport: 'unix', caller: sender.credentials })
+  await expect(send()).rejects.toMatchObject({ code: 'AGENT_MESSAGE_SOURCE_UNTRUSTED' })
+  const signer = await sender.client.agentMessageAuthority()
+  const { authority } = await remoteRpc.call('settings.hosts.message-trusted-sources', { hostId: 'local' })
+  await remoteRpc.call('settings.hosts.trust-message-source', { hostId: 'local', input: {
+    sourceRuntimeId: signer.runtimeId, publicKey: signer.publicKey, targetRuntimeId: runtimeId, targetKeyFingerprint: authority.fingerprint
+  } })
+  const delivered = await send()
+  expect(delivered).toMatchObject({ recipientInbox: { runtimeId, diskDurability: 'confirmed' },
+    envelope: { senderRuntimeId: signer.runtimeId, recipientSessionId: agentSessionId, recipientRunId: run.runId } })
+  expect((await send()).sequence).toBe(delivered.sequence)
 
   const policy = await remoteRpc.call('settings.mesh.inspect', {})
   const revoked = await remoteRpc.call('settings.mesh.configure', { expectedRevision: policy.revision, operationId: 'withdraw-original-device',
