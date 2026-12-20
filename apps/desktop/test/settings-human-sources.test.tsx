@@ -573,6 +573,17 @@ it('edits automatic checks on the original source without converting, granting o
   expect(client.mock.calls.every(([name]) => ['context.sources', 'context.connectors', 'context.source'].includes(name))).toBe(true)
 })
 
+it('keeps unconfirmed automatic checks visible for an older Host, even during selection', async () => {
+  items = [row({ continuous: true, collectedAt: 900 })]
+  await render()
+  const status = () => dom.container.querySelector<HTMLElement>('[data-collection-status]')!
+  expect(status().textContent).toContain('Automatic checks unconfirmed')
+  await dom.click('[data-personal-source] input[type=checkbox]')
+  expect(status().hidden).toBe(false)
+  expect(status().textContent).toContain('Automatic checks unconfirmed')
+  expect(calls).toEqual([listSources])
+})
+
 it('distinguishes a paused automatic schedule during a backfill from a successful regular check', async () => {
   items = [row({ continuous: true, collectedAt: 900, coverage: 'partial', range, issue: 'Check account' })]
   await render()
