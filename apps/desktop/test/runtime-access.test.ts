@@ -88,8 +88,10 @@ it('does not gate healthy Hosted history on a reservation that prevents opening 
   expect(routes).not.toHaveBeenCalled()
 })
 
-it('reads only the exact recorded resource and rejects a different turn on a bound device', async () => {
+it.each([1, 16])('qualifies only the exact recorded resource and original native history with %i unrelated Sessions', async count => {
   const { desktop, control, reads, b, open } = await fixture()
+  for (let index = 0; index < count; index++) await b.put('unrelated-' + index)
+  const descriptors = vi.spyOn(b.core, 'sessionHistorySources')
   const input = { source: { providerId: 'codex', nativeSessionId: 'original-native' }, recordId: 'original-record',
     turnId: 'original-turn', partIndex: 1, expectedReference: 'original-file' }
   const result = { agentSessionId: control.agentSessionId, source: input.source, recordId: input.recordId, turnId: input.turnId,
@@ -102,7 +104,13 @@ it('reads only the exact recorded resource and rejects a different turn on a bou
   expect(leaf.mock.calls[0]?.[1]).not.toHaveProperty('env')
   leaf.mockResolvedValue({ ...result, turnId: 'other-turn' })
   await expect(read()).rejects.toBeInstanceOf(Error)
-  expect(open).toHaveBeenCalledTimes(2)
+  // This Session has no Provider handle. Preserve that outcome after an
+  // exact lookup, without using the neighbouring Sessions as candidates.
+  reads.readAgentSessionHistory.mockRejectedValue(new AgentMuxError('SSH closed', 'CONTROL_CONNECTION_FAILED'))
+  await expect(desktop.runtime.readSessionHistory(control, { source: 'native', limit: 1 })).rejects.toBeInstanceOf(Error)
+  expect(descriptors.mock.calls.map(([scope]) => scope?.agentSessionId)).toEqual(Array(3).fill(control.agentSessionId))
+  for (const reply of descriptors.mock.results) expect(await reply.value).toHaveLength(1)
+  expect(open).toHaveBeenCalledTimes(3)
 })
 
 it('does not replace a refusal, another Session, or an unbound Host with a more privileged device', async () => {
@@ -124,13 +132,13 @@ it('does not replace a refusal, another Session, or an unbound Host with a more 
 
 it('accepts an interrupted SSH pipe or an unconfirmed owner for the original device without parsing messages', async () => {
   const { desktop, control, reads, open } = await fixture()
-  for (const code of ['EPIPE', 'RUNTIME_OWNER_UNCONFIRMED']) {
+  for (const code of ['EPIPE', 'RUNTIME_OWNER_UNCONFIRMED', 'ENOTFOUND']) {
     reads.readAgentSessionUsage.mockRejectedValueOnce({ code })
     await expect(desktop.runtime.readSessionUsage(control, {})).resolves.toMatchObject(control)
   }
   reads.readAgentSessionUsage.mockRejectedValueOnce(new Error('CONTROL_UNAVAILABLE'))
   await expect(desktop.runtime.readSessionUsage(control, {})).rejects.toThrow('CONTROL_UNAVAILABLE')
-  expect(open).toHaveBeenCalledTimes(2)
+  expect(open).toHaveBeenCalledTimes(3)
 })
 
 it('abandons the slow alternate when the original owner refuses the operation before a result arrives', async () => {
