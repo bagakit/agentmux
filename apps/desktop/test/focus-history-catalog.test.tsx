@@ -5,7 +5,10 @@ import type { AgentSessionHistoryDescriptor } from '@agentmux/core'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { useFocusHistorySources, type FocusHistoryCatalogue } from '../src/renderer/src/lib/focus-history-sources'
-import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+import type { RuntimeEvent } from '../src/shared/contracts'
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
+import { agentCreationFixture } from './helpers/agent-creation-fixture'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 
 const dom = composerDOM()
@@ -13,8 +16,8 @@ const sources = (count: number): AgentSessionHistoryDescriptor[] => Array.from({
   hostId: 'original-host', agentSessionId: `retained-original-${index}`, state: 'retired'
 }))
 let observed: FocusHistoryCatalogue
-function Catalogue({ enabled = true, complete = false }: { enabled?: boolean; complete?: boolean }) {
-  observed = useFocusHistorySources(enabled, undefined, complete)
+function Catalogue({ enabled = true, complete = false, check = false, hosts }: { enabled?: boolean; complete?: boolean; check?: boolean; hosts?: string[] }) {
+  observed = useFocusHistorySources(enabled, hosts, complete, check)
   return <output data-count={observed.sources.length} data-available={observed.available}>{observed.error}</output>
 }
 beforeEach(() => {
@@ -118,6 +121,109 @@ it('keeps the initial page bounded and retries a failed continuation without rer
   expect(observed.sources).toEqual([first, unrelated, second, final])
   expect(observed.loadMore).toBeUndefined()
   expect(observed.available).toBe(true)
+})
+
+it('observes original locations only on request across pages and drops old checks when a Host fails', async () => {
+  const [first, other] = sources(2)
+  const next = [{ hostId: first!.hostId, agentSessionId: first!.agentSessionId }]
+  const missing = { ...other!, originalSession: 'not-found' as const }
+  const read = vi.spyOn(api.sessions, 'historySources')
+    .mockResolvedValueOnce({ sources: [first!, other!], warnings: [] })
+    .mockResolvedValueOnce({ sources: [first!], warnings: [], next })
+    .mockResolvedValueOnce({ sources: [missing], warnings: [] })
+    .mockRejectedValueOnce(Error('Host offline'))
+    .mockResolvedValueOnce({ sources: [first!, { ...other!, originalSession: 'path-present' }], warnings: [] })
+  await dom.render(<Catalogue complete />)
+  expect(read).toHaveBeenCalledExactlyOnceWith({ observation: true, page: true })
+  await dom.render(<Catalogue complete check />)
+  const request = { observation: true, page: true, checkOriginalSession: true }
+  expect(read).toHaveBeenNthCalledWith(2, request)
+  expect(read).toHaveBeenNthCalledWith(3, { ...request, hostId: first!.hostId, afterAgentSessionId: first!.agentSessionId })
+  expect(observed.sources).toEqual([first, missing])
+  await act(async () => observed.refresh())
+  expect(observed.error).toContain('Host offline')
+  expect(observed.sources).toEqual([first, other])
+  await act(async () => observed.refresh())
+  expect(observed.sources[1]?.originalSession).toBe('path-present')
+  expect(observed.available).toBe(true)
+})
+
+it('ignores location claims from a late page after leaving checked history', async () => {
+  const [original] = sources(1)
+  let release!: () => void
+  const page = new Promise<void>(resolve => { release = resolve })
+  const read = vi.spyOn(api.sessions, 'historySources')
+    .mockImplementationOnce(async () => {
+      await page
+      return { sources: [{ ...original!, originalSession: 'not-found' }], warnings: [] }
+    }).mockResolvedValueOnce({ sources: [original!], warnings: [] })
+  await dom.render(<Catalogue check />)
+  await dom.render(<Catalogue />)
+  await act(async () => release())
+  expect(observed.sources).toEqual([original])
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(read).toHaveBeenLastCalledWith({ observation: true, page: true })
+})
+
+it('rejects a superseded absence when a checked refresh fails', async () => {
+  const original = sources(1)[0]!
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const read = vi.spyOn(api.sessions, 'historySources')
+    .mockResolvedValueOnce({ sources: [original], warnings: [] })
+    .mockImplementationOnce(async () => {
+      await pending
+      return { sources: [{ ...original, originalSession: 'not-found' }], warnings: [] }
+    }).mockRejectedValueOnce(Error('offline'))
+  await dom.render(<Catalogue check />)
+  await act(async () => observed.refresh())
+  await act(async () => observed.refresh())
+  expect(read).toHaveBeenCalledTimes(2)
+  await act(async () => release())
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(observed.error).toContain('offline')
+  expect(observed.sources).toEqual([original])
+})
+
+it('rechecks changed bindings once, fences a late answer and refreshes beyond one failed lookup', async () => {
+  let emit!: (event: RuntimeEvent) => void
+  vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => { emit = listener; return () => {} })
+  const hostId = 'local', agentSessionId = 'saved-session'
+  const provider = agentCreationFixture(composerSession(agentSessionId))
+  const session = (id: string) => ({ ...provider, hostId, agentSessionId,
+    nativeHandle: { kind: 'provider' as const, providerId: provider.providerId, sessionId: id, transcriptPath: id } })
+  const tick = (id: string) => emit({ type: 'core', hostId, event: projectDesktopRuntimeEvent({ type: 'agent-session', session: session(id) }) })
+  const a = { hostId, agentSessionId, state: 'active' as const, history: session('a'), originalSession: 'not-found' as const }
+  const other = { ...a, agentSessionId: 'other' }
+  const read = vi.spyOn(api.sessions, 'historySources')
+    .mockResolvedValueOnce({ sources: [a, other], warnings: [] })
+    .mockResolvedValueOnce({ sources: [{ ...other, originalSession: 'path-present' }], warnings: [] })
+    .mockResolvedValueOnce({ sources: [], warnings: [] })
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  const exact = vi.spyOn(api.sessions, 'historySource').mockImplementationOnce(async reference => {
+    await blocked
+    return { reference, source: { ...a, history: session('b') }, issue: null }
+  }).mockRejectedValueOnce(Error('unavailable')).mockImplementationOnce(async reference =>
+    ({ reference, source: { ...a, history: session('c') }, issue: null }))
+  await dom.render(<Catalogue check hosts={[hostId]} />)
+  await act(async () => { tick('a'); tick('a') })
+  expect(exact).not.toHaveBeenCalled()
+  await act(async () => { tick('b'); tick('b'); tick('c') })
+  expect(observed.sources[0]?.originalSession).toBeUndefined()
+  expect(exact).toHaveBeenCalledExactlyOnceWith({ hostId, agentSessionId, checkOriginalSession: true })
+  await act(async () => release())
+  expect(exact).toHaveBeenCalledTimes(2)
+  expect(observed.sources[0]?.originalSession).toBeUndefined()
+  await act(async () => observed.refresh())
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(observed.sources.map(source => source.originalSession)).toEqual(['not-found', 'path-present'])
+  exact.mockImplementationOnce(async reference => ({ reference, source: a, issue: null }))
+  await act(async () => { tick('d'); tick('d') })
+  expect(exact).toHaveBeenCalledTimes(4)
+  expect(observed.sources[0]?.originalSession).toBe('unconfirmed')
+  await dom.render(<Catalogue check hosts={['replacement']} />)
+  expect(observed.sources.every(source => !source.originalSession)).toBe(true)
 })
 
 it('resolves a saved action beyond the first page by exact identity without draining the archive', async () => {

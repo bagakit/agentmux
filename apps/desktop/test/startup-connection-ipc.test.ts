@@ -89,6 +89,44 @@ async function registerTestBridge(controller: RuntimeController, config: typeof 
   }
 }
 
+it('checks original Session locations only through a bounded page or exact Host reference', async () => {
+  const store = new AgentMuxMemoryAgentSessionStore()
+  const controller = new RuntimeController(store, localRuntimeConnector)
+  const host = { id: 'local', kind: 'local', label: 'Local' } as const
+  const hostId = host.id, agentSessionId = 'retained-original'
+  const client = new AgentMuxClient({ store })
+  const connect = vi.spyOn(client, 'connect').mockResolvedValue(undefined)
+  let ownerInstanceId = 'before'
+  Object.assign(client, { runtimeOwnerIdentity: () => ({ availability: 'connected', runtimeId: 'local-runtime', ownerInstanceId }) })
+  const descriptor = { hostId, agentSessionId, state: 'retired', originalSession: 'not-found' } as const
+  const read = vi.spyOn(client, 'sessionHistorySources').mockResolvedValue([descriptor])
+  controller.commit({ hosts: [{ id: hostId, config: host, client, executionHost: createExecutionHost(host) }],
+    removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
+  const dispose = await registerTestBridge(controller, structuredClone(DEFAULT_CONFIG))
+  try {
+    const api = bridge.api!.sessions
+    const connectionsBeforeRead = connect.mock.calls.length
+    const checked = { observation: true, page: true, hostId, checkOriginalSession: true } as const
+    const page = await api.historySources(checked)
+    expect(page.sources[0]).toMatchObject(descriptor)
+    expect(read).toHaveBeenLastCalledWith({ limit: 65, checkOriginalSession: true })
+    const exact = await api.historySource({ hostId, agentSessionId, checkOriginalSession: true })
+    expect(exact.source).toMatchObject(descriptor)
+    expect(read).toHaveBeenLastCalledWith({ agentSessionId, checkOriginalSession: true })
+    read.mockImplementationOnce(async () => {
+      ownerInstanceId = 'after'
+      return [descriptor]
+    })
+    await expect(api.historySources(checked)).rejects.toMatchObject({ code: 'EXECUTOR_HOST_CHANGED' })
+    const reads = read.mock.calls.length
+    for (const invalid of [{ ...checked, page: undefined }, { ...checked, checkOriginalSession: 'yes' }, { ...checked, path: 'injected' }]) {
+      await expect(bridge.invoke('sessions:historySources', invalid)).rejects.toThrow('exact observation')
+    }
+    expect(read).toHaveBeenCalledTimes(reads)
+    expect(connect).toHaveBeenCalledTimes(connectionsBeforeRead)
+  } finally { await dispose() }
+})
+
 it('round-trips the original knowledge draft through preload and Main without permitting stale deletes', async () => {
   const { knowledgeDraftKey } = await import('../src/shared/topic-knowledge-draft')
   const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)

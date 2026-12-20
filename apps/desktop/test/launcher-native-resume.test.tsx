@@ -122,6 +122,184 @@ it('shows a retained Session as soon as its own Host responds', async () => {
  expect(button('Resume Session').disabled).toBe(false)
 })
 
+it('checks each recorded location on demand and filters only confirmed misses without changing a running Session', async () => {
+ const input = { hostId: 'local', executorId: 'codex' }
+ const nativeHandle = { ...catalog(input).sessions[0]!.source.nativeHandle, transcriptPath: _tail_fixturePath('history/managed.jsonl') }
+ const live = { ...running('active-original'), nativeHandle }
+ const history = { providerId: 'codex' as const, executorId: input.executorId, workspacePath: workspace.path, createdAt: 100, nativeHandle }
+ const first = { hostId: input.hostId, agentSessionId: live.id, state: 'active' as const, history }
+ const closed = { hostId: input.hostId, state: 'retired' as const, retiredAt: 500, history }
+ let restored = false
+ const sources = vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => {
+  const check = options?.checkOriginalSession
+  if (!options?.afterAgentSessionId) return {
+   sources: [check ? { ...first, originalSession: restored ? 'path-present' : 'not-found' } : first],
+   next: [{ hostId: first.hostId, agentSessionId: first.agentSessionId }], warnings: []
+  }
+  return { sources: [
+   { ...closed, agentSessionId: 'no-locator', history: { providerId: history.providerId, executorId: input.executorId, workspacePath: workspace.path, createdAt: 100 } },
+   { ...closed, agentSessionId: 'unreadable', ...(check ? { originalSession: 'unconfirmed' as const } : {}) },
+   { ...closed, agentSessionId: 'wrong-executor', history: { ...history, executorId: 'other' },
+    ...(check ? { originalSession: restored ? 'path-present' as const : 'not-found' as const } : {}) }
+  ], warnings: [] }
+ })
+ vi.spyOn(api.sessions, 'historyPage').mockRejectedValue(new Error('History unavailable'))
+ const discover = vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async route => catalog(route))
+ vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async request => nativePage(request))
+ const stop = vi.spyOn(api.sessions, 'stop'), remove = vi.spyOn(api.sessions, 'deleteRecord')
+ seed({ sessions: [live] })
+ const options = () => [...document.querySelectorAll('[role="option"]')].map(item => item.textContent)
+ const checkedPages = () => sources.mock.calls.flatMap(([request]) => request?.checkOriginalSession ? [request.afterAgentSessionId] : [])
+ const filter = () => button('Original Session not found')
+ await open()
+ expect(checkedPages()).toEqual([])
+ expect(options()).toHaveLength(5)
+ expect(options().join()).not.toContain('Original Session not found')
+ await click(filter())
+ expect(checkedPages()).toEqual([undefined, live.id])
+ expect(options()).toHaveLength(2)
+ expect(options().every(text => text?.includes('Original Session not found'))).toBe(true)
+ await filterExecutor(input.executorId)
+ expect(options()).toEqual([expect.stringContaining('Running')])
+ expect(document.querySelector('[aria-label="Selected Session details"]')?.textContent).toContain('AgentMux kept this record')
+ expect(button('Resume Session').disabled).toBe(false)
+ expect(document.querySelector('.session-record-details-trigger')).toBeNull()
+ await click(filter())
+ expect(options()).toHaveLength(4)
+ expect(options().filter(text => text?.includes('Original Session not found'))).toEqual([expect.stringContaining('Running')])
+ expect(checkedPages()).toEqual([undefined, live.id])
+ expect(discover).toHaveBeenCalledTimes(1)
+ restored = true
+ await click(document.querySelector<HTMLButtonElement>('[aria-label="Refresh discovery"]')!)
+ await click(filter())
+ expect(options()).toEqual([])
+ expect(document.body.textContent).toContain('Unverified locations are excluded')
+ expect(checkedPages()).toEqual([undefined, live.id, undefined, live.id])
+ await click(document.querySelector<HTMLButtonElement>('[aria-label="Close resume picker"]')!)
+ await click(button('Resume'))
+ expect(filter().getAttribute('aria-pressed')).toBe('false')
+ expect(checkedPages()).toHaveLength(4)
+ expect(options()).toHaveLength(5)
+ // The existing recap reader may add a timeline diagnostic. All original Run facts stay intact.
+ expect(useAppStore.getState().sessions).toMatchObject([live])
+ expect(useAppStore.getState().agentComposerDrafts['launcher-region']).toBe('UNSENT')
+ expect(stop).not.toHaveBeenCalled()
+ expect(remove).not.toHaveBeenCalled()
+})
+
+it('does not attribute a recorded location to another live binding, conflicting observation, or unbound Run', async () => {
+ const input = { hostId: 'local', executorId: 'codex' }
+ const nativeHandle = catalog(input).sessions[0]!.source.nativeHandle
+ const other = { ...nativeHandle, transcriptPath: _tail_fixturePath('history/other.jsonl') }
+ const sessions = [
+  { ...running('changed-location'), nativeHandle: other },
+  { ...running('changed-observation'), nativeHandle, observedNativeHandle: other },
+  { ...running('changed-id', 'other-id'), nativeHandle },
+  running('unbound')
+ ]
+ vi.spyOn(api.sessions, 'historySources').mockImplementation(async request => ({
+  sources: sessions.map(session => ({ ...input, agentSessionId: session.id, state: 'active' as const,
+   history: { providerId: 'codex' as const, executorId: input.executorId, workspacePath: workspace.path, createdAt: 100, nativeHandle },
+   ...(request?.checkOriginalSession ? { originalSession: 'not-found' as const } : {}) })), warnings: []
+ }))
+ vi.spyOn(api.sessions, 'historyPage').mockRejectedValue(new Error('History unavailable'))
+ vi.spyOn(api.sessions, 'nativeSessions').mockResolvedValue({ ...catalog(input), sessions: [] })
+ seed({ sessions })
+ await open()
+ await click(button('Original Session not found'))
+ expect(document.querySelectorAll('[role="option"]')).toHaveLength(0)
+ await click(button('Original Session not found'))
+ const rows = [...document.querySelectorAll('[role="option"]')]
+ expect(rows).toHaveLength(sessions.length)
+ expect(rows.every(row => row.textContent?.includes('Running') && !row.textContent.includes('Original Session not found'))).toBe(true)
+ expect(button('Resume Session').disabled).toBe(false)
+})
+
+it('returns to ordinary history after clearing the recorded location filter on an older Host', async () => {
+ const input = { hostId: 'local', executorId: 'codex' }
+ const record = { hostId: input.hostId, agentSessionId: 'legacy-original', state: 'retired' as const, retiredAt: 500,
+  history: { providerId: 'codex' as const, executorId: input.executorId, workspacePath: workspace.path, createdAt: 100 } }
+ const read = vi.spyOn(api.sessions, 'historySources').mockImplementation(async request => {
+  if (request?.checkOriginalSession) throw Error('Unsupported option')
+  return { sources: [record], warnings: [] }
+ })
+ vi.spyOn(api.sessions, 'historyPage').mockRejectedValue(new Error('History unavailable'))
+ vi.spyOn(api.sessions, 'nativeSessions').mockResolvedValue({ ...catalog(input), sessions: [] })
+ await open()
+ await click(button('Original Session not found'))
+ expect(document.body.textContent).toContain('Unsupported option')
+ await click(button('Original Session not found'))
+ expect(read.mock.calls.map(([request]) => request?.checkOriginalSession)).toEqual([undefined, true, undefined])
+ expect(document.body.textContent).not.toContain('Unsupported option')
+ expect(document.querySelector('[role="option"]')?.textContent).toContain(record.agentSessionId)
+ expect(button('Resume Session').disabled).toBe(false)
+})
+
+it('keeps the exact closed record and its confirmation when the recorded location is missing on just one Host', async () => {
+ const remote = { id: 'remote', kind: 'ssh' as const, label: 'Build Host', hostname: 'private.invalid' }
+ const target = { hostId: remote.id, agentSessionId: 'same-session' }
+ const retiredAt = 500, retirementRevision = '1'.repeat(64)
+ const source = { ...target, state: 'retired' as const, retiredAt, history: { providerId: 'codex' as const, executorId: 'codex',
+  workspacePath: workspace.path, createdAt: 100, nativeHandle: catalog({ hostId: 'local', executorId: 'codex' }).sessions[0]!.source.nativeHandle } }
+ const sources = vi.spyOn(api.sessions, 'historySources').mockImplementation(async request => {
+  const hostId = request?.hostId ?? 'local'
+  return { sources: [{ ...source, hostId, ...(request?.checkOriginalSession ?
+   { originalSession: hostId === remote.id ? 'not-found' as const : 'path-present' as const } : {}) }], warnings: [] }
+ })
+ vi.spyOn(api.executors, 'discover').mockResolvedValue({ routeHostId: remote.id, runtimeId: 'private-runtime', executors: [] })
+ vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async route => ({ ...catalog(route), sessions: [] }))
+ vi.spyOn(api.sessions, 'historyPage').mockRejectedValue(new Error('History unavailable'))
+ vi.spyOn(api.sessions, 'readUsage').mockRejectedValue(new Error('Usage unavailable'))
+ const inspect = vi.spyOn(api.sessions, 'inspectRecord').mockResolvedValue({ ...target, state: 'retired', retiredAt, observedAt: 502,
+  retirementRevision, pendingLifecycle: false })
+ const remove = vi.spyOn(api.sessions, 'deleteRecord'), reopen = vi.spyOn(api.sessions, 'reopen')
+ seed({ config: { ...config, hosts: [...config.hosts, remote] } })
+ await open()
+ await click(button('Original Session not found'))
+ expect(document.querySelectorAll('[role="option"]')).toHaveLength(0)
+ expect(button(/^This project/).textContent).toContain('0')
+ expect(button(/^All projects/).textContent).toContain('1')
+ await click(button(/^All projects/))
+ expect(document.querySelectorAll('[role="option"]')).toHaveLength(1)
+ expect(document.querySelector('[role="option"]')?.textContent).toContain(remote.label)
+ const search = document.querySelector<HTMLInputElement>('[aria-label="Search saved Sessions"]')!
+ await act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'does-not-match')
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+ })
+ expect(document.querySelectorAll('[role="option"]')).toHaveLength(0)
+ await click(document.querySelector<HTMLButtonElement>('[aria-label="Clear Session search"]')!)
+ expect(sources.mock.calls.filter(([request]) => request?.checkOriginalSession)).toHaveLength(2)
+ expect(inspect).not.toHaveBeenCalled()
+ await click(button('Record details'))
+ expect(inspect).toHaveBeenCalledExactlyOnceWith(target, {}, expect.objectContaining({ signal: expect.anything() }))
+ await click(button('Delete AgentMux record'))
+ expect(document.querySelector('[aria-label="Confirm Delete AgentMux record"]')?.textContent).toContain(target.agentSessionId)
+ await click(button('Keep record'))
+ expect(remove).not.toHaveBeenCalled()
+ await click(button('Delete AgentMux record'))
+ inspect.mockResolvedValueOnce({ ...target, state: 'retired', retiredAt, observedAt: 503, retirementRevision: '2'.repeat(64), pendingLifecycle: false })
+ await click(button('Check original result'))
+ expect(document.querySelector('[aria-label="Confirm Delete AgentMux record"]')).toBeNull()
+ await click(button('Delete AgentMux record'))
+ expect(remove).not.toHaveBeenCalled()
+ inspect.mockResolvedValueOnce({ ...target, state: 'retired', retiredAt, observedAt: 504, retirementRevision: '2'.repeat(64), pendingLifecycle: true })
+ await click(button('Check original result'))
+ expect(document.querySelector('[aria-label="Confirm Delete AgentMux record"]')).toBeNull()
+ expect(button('Delete AgentMux record').disabled).toBe(true)
+ inspect.mockResolvedValueOnce({ ...target, state: 'deleted', observedAt: 503, receipt: { ...target, retiredAt,
+  deletion: { retirementRevision, operationId: 'confirmed-elsewhere', deletedAt: 502, phase: 'pending' }, persistence: 'confirmed' } })
+ await click(button('Check original result'))
+ expect(button('Finish recorded cleanup')).toBeTruthy()
+ expect(document.querySelectorAll('[role="option"]')).toHaveLength(0)
+ await click(button('Close'))
+ await click(button('Original Session not found'))
+ expect(document.querySelectorAll('[role="option"]')).toHaveLength(1)
+ expect(document.querySelector('[role="option"]')?.textContent).toContain('This Mac')
+ expect(remove).not.toHaveBeenCalled()
+ expect(reopen).not.toHaveBeenCalled()
+})
+
 it('uses Core deletion to remove the stale Session and its formerly managed native row', async () => {
  const input = { hostId: 'local', executorId: 'codex' }
  const original = catalog(input).sessions[0]!

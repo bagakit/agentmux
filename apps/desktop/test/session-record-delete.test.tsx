@@ -105,12 +105,17 @@ check('the actual Store terminal event keeps independent draft and queue objects
   expect(f.store.getState().agentComposerDrafts, 'delete-terminal-event-keeps-independent-original-drafts').toBe(before.drafts)
   expect(f.store.getState().agentSteerQueues, 'delete-terminal-event-keeps-independent-original-queue').toBe(before.queues)
   const view = await mount(<FocusScanActions order="priority" onOrderChange={() => {}} />); await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Drafts"]')!.click())
-  const inputs = [...document.querySelectorAll<HTMLDetailsElement>('.local-input-record')]
+  await act(async () => document.querySelector<HTMLButtonElement>('.focus-input-history button[data-filter="all"]')!.click())
+  const inputs = [...document.querySelectorAll<HTMLDetailsElement>('.focus-input-history__card details')]
   expect(inputs.length, 'delete-local-unsent-remains-reachable').toBe(2)
-  await act(async () => { inputs[0]!.open = true; inputs[0]!.dispatchEvent(new Event('toggle')) })
-  await click(inputs[0]!, 'Copy saved input'); expect(copy).toHaveBeenLastCalledWith(draft)
-  await act(async () => { inputs[1]!.open = true; inputs[1]!.dispatchEvent(new Event('toggle')) })
-  await click(inputs[1]!, 'Copy saved input'); expect(copy).toHaveBeenLastCalledWith(queue.text)
+  for (const input of inputs) {
+    await act(async () => { input.open = true; input.dispatchEvent(new Event('toggle')) })
+    await click(input, 'Copy original')
+    expect(copy).toHaveBeenLastCalledWith(input.querySelector('pre')!.textContent)
+  }
+  expect(copy).toHaveBeenCalledTimes(2)
+  expect(copy).toHaveBeenCalledWith(draft)
+  expect(copy).toHaveBeenCalledWith(queue.text)
   expect(send).not.toHaveBeenCalled(); expect(view.container).toBeDefined()
 })
 
