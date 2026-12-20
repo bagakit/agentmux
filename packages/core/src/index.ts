@@ -1,3 +1,4 @@
+export { CONTEXT_PRESENTATION_BYTES, CONTEXT_PRESENTATION_PAGE_BYTES, parseContextMessagePresentation, parseContextMessageDetail, type ContextMessagePresentation, type ContextMessageDetail } from './context/message-presentation.js'
 export { type HumanSource, type HumanSourceMethod, isHumanSourceMethod } from './context/human-sources.js'
 export { CONTEXT_RESOURCE_LIMIT, legacyContextParts, contextTableText, isDetailedHistory, isStyledHistory, type ContextMessagePart, type ContextMessageStyle, type ContextHistoryFormat } from './context/message-content.js'
 export { CONTEXT_REACTION_PAGE_BYTES, parseContextMessageReactions, type ContextMessageReactions, type ContextReaction } from './context/reactions.js'
@@ -296,6 +297,7 @@ export type { AgentMuxMessageAuthorityIdentity, AgentMuxMessageTrustInput, Agent
 export type { AgentMuxMessageApplication, AgentMuxMessageJson } from './agent-message-envelope.js'
 
 export * from './app-capture.js'
+export * from './app-permission.js'
 export type { ConversationSnapshotInput, ConversationSnapshotReleaseInput, ConversationSnapshotPage, ConversationSnapshotReleaseResult } from './conversation-snapshot.js'
 
 export * from './agent-session-usage.js'

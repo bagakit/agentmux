@@ -38,6 +38,13 @@ export type UserContextChannel = {
   structuredParts?: true
   /** Decode stored content without making a network request. */
   messageParts?(event: ContextSignal, rich?: boolean | 'styled' | 'structured'): import('./message-content.js').ContextMessagePart[] | undefined
+  /** Read-only layout for the exact visible parts. This method does not access the network. */
+  messagePresentation?(event: ContextSignal, parts: readonly import('./message-content.js').ContextMessagePart[]):
+    import('./message-presentation.js').ContextMessagePresentation | undefined
+  /** Only selected originals on a manually collected personal full-text page can be supplemented. */
+  needsMessageDetails?(event: ContextSignal): boolean
+  messageDetails?(source: ContextSource, events: readonly ContextSignal[], assertCurrent: () => Promise<void>, signal: AbortSignal):
+    Promise<import('./message-presentation.js').ContextMessageDetail[]>
   resourceKeys?(original: Pick<ContextSignal, 'kind' | 'text' | 'mentionLabels'>): readonly string[] | undefined
   resource?(source: ContextSource, event: ContextSignal, resourceId: string, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<Uint8Array>
   readonly automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[]
@@ -59,7 +66,7 @@ export type UserContextChannel = {
   inlineReactions?: true
   /** Optional, batched read of reactions on original personal messages. Recheck account and authority
    * before each native read. Return only confirmed observations, including any verified removals. */
-  messageReactions?(source: ContextSource, messageIds: readonly string[], assertCurrent: () => Promise<void>, signal: AbortSignal):
+  messageReactions?(source: ContextSource, messageIds: readonly string[], assertCurrent: () => Promise<void>, signal: AbortSignal, authors?: ReadonlyMap<string,string>):
     Promise<import('./reactions.js').ContextMessageReactions[]>
   /** Local account metadata only. No credentials or network requests. */
   accounts?(signal?: AbortSignal): Promise<{ adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }>

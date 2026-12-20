@@ -16,6 +16,7 @@ const roles = ['title', 'subtitle', 'action', 'note', 'quote', 'divider', 'menti
 const tones = ['info', 'success', 'warning', 'danger'] as const
 const structuredRoles = [...roles, 'tag', 'emoji', 'person'] as const
 const structuredTones = [...tones, 'neutral', 'purple', 'teal', 'pink', 'yellow', 'orange'] as const
+export const isContextTone = (value: unknown) => structuredTones.some(tone => tone === value)
 const alignments = ['left', 'center', 'right'] as const
 type Alignment = typeof alignments[number]
 
