@@ -85,7 +85,7 @@ export async function verifyRendererSourceMutations({ name, tests, sources, muta
     await symlink(join(root, 'node_modules'), join(copy, 'node_modules'))
     const packageDirectories = workspacePackages ?? ['packages/core', 'packages/browser', 'packages/layout', 'packages/demand', 'packages/client-ui', 'packages/git',
       'packages/identity', 'packages/relay', 'packages/diagnostic-evidence', 'packages/capsule', 'packages/editor-extensions',
-      'packages/providers', 'packages/conversation', 'packages/connectors', 'packages/terminal-semantics', 'apps/host', 'apps/mobile']
+      'packages/providers', 'packages/conversation', 'packages/message-engine', 'packages/connectors', 'packages/terminal-semantics', 'apps/host', 'apps/mobile']
     for (const directory of packageDirectories) {
       const destination = join(copy, directory)
       await mkdir(destination, { recursive: true })
