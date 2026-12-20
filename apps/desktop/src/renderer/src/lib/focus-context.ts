@@ -244,8 +244,8 @@ export function focusTimelineStamp(timeline: AgentTimelineSnapshot | undefined):
     revision: timeline?.revision, sourceHostId: timeline?.sourceHostId,
     agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch }
 }
-function sameTimelineStamp(before: FocusTimelineStamp | undefined, timeline: AgentTimelineSnapshot | undefined): boolean {
-  return !!before && before.items === timeline?.items && before.stream === timeline?.stream && sameConversationFacts(before, timeline)
+function sameTimelineStamp(before: FocusTimelineStamp | undefined, timeline: AgentTimelineSnapshot | undefined, retainedItems = false): boolean {
+  return !!before && (retainedItems || before.items === timeline?.items) && before.stream === timeline?.stream && sameConversationFacts(before, timeline)
 }
 type FocusConversationFacts = FocusTimelineStamp & {
   recap: LauncherRecap | null
@@ -669,7 +669,10 @@ function createFocusProjectionCache() {
       // A retained card can reuse a held result; it never requests history to classify the task.
       const deferred = mode === 'metadata' && (session.processState === 'interrupted' || session.runUnobserved === true)
         && (!timeline?.items.length || session.semanticStatus?.state === 'working' || Boolean(session.currentActivity)) && !needsYou(session) && session.status.state !== 'error'
-      if (old?.session && now < (old.model?.nativeSubagents?.refreshAt ?? old.coordinationModel?.nativeSubagents?.refreshAt ?? Infinity) && (!coordination || old.lane !== 'pmo' || old.coordinationModel) && old.deferred === deferred && old.activitySemantic === activitySemantic && sameSessionPresentation(old.session, session, now) && old.timeline === timeline && (mode !== undefined ? sameTimelineStamp(old.stamp, timeline) : !old.conversation || sameConversationFacts(old.conversation, timeline)) && old.name === name && old.durableLabel === durableLabel && old.promptTitle === promptTitle && old.retainedAt === retainedAt && old.completedAt === completedAt && old.config === input.config && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots) {
+      // A bulk Session publication also visits unchanged rows. Keep their item
+      // references until a Timeline publication, still checking source and epoch.
+      const retainedItems = sameTimelines && !sameSessions && old?.session === session
+      if (old?.session && now < (old.model?.nativeSubagents?.refreshAt ?? old.coordinationModel?.nativeSubagents?.refreshAt ?? Infinity) && (!coordination || old.lane !== 'pmo' || old.coordinationModel) && old.deferred === deferred && old.activitySemantic === activitySemantic && sameSessionPresentation(old.session, session, now) && old.timeline === timeline && (mode !== undefined ? sameTimelineStamp(old.stamp, timeline, retainedItems) : !old.conversation || sameConversationFacts(old.conversation, timeline)) && old.name === name && old.durableLabel === durableLabel && old.promptTitle === promptTitle && old.retainedAt === retainedAt && old.completedAt === completedAt && old.config === input.config && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots) {
         old.session = session
         old.row = row ?? (old.lane === 'pmo' ? coordinationRows.length : rows.length)
         if (old.model) { rows.push(old.model); laneRows.push(old.laneModel!) }
