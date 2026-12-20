@@ -1158,7 +1158,10 @@
     "framework-resource-sharing": "apps/desktop/test/package-framework-sharing.test.mjs",
     "project-rail-overviews": "apps/desktop/test/space-projects.test.ts",
     "project-rail-navigation": "apps/desktop/test/space-tree-navigation.test.tsx",
-    "space-icon-editor": "apps/desktop/test/space-object-appearance.test.tsx"
+    "space-icon-editor": "apps/desktop/test/space-object-appearance.test.tsx",
+    "human-message-presentation": "apps/desktop/test/human-message-presentation.test.tsx",
+    "app-page-approval": "apps/desktop/test/app-page-approval.test.ts",
+    "desktop-control-bridge": "apps/desktop/test/control-ipc-bridge.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1404,7 +1407,8 @@
       "saved-chat-search",
       "workface-placement",
       "workface-startup",
-      "framework-resource-sharing"
+      "framework-resource-sharing",
+      "desktop-control-bridge"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1829,7 +1833,9 @@
       "human-message-reactions",
       "project-rail-overviews",
       "project-rail-navigation",
-      "space-icon-editor"
+      "space-icon-editor",
+      "human-message-presentation",
+      "app-page-approval"
     ],
     "disk": {
       "gap": "app-capture-notice 核对了通知失败、准备中取消及超时后只保留原操作回执，无图像或视频产物。focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。framework-resource-sharing 已核对 macOS 暂存资源的独占字节、差异写入和重复共享。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1904,5 +1910,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "e7b887786c4183db24e20d00e146284b92d8e2e24ef582ad1eba31200f0a63e1"
+  "revision": "3ba255449b5808ecc46c6e873cd5316e3fb20c951b17ddfef95e5800cd40ce7e"
 }

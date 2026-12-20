@@ -89,7 +89,8 @@
     "context-reading-projection": "packages/client-ui/test/context-content.test.tsx",
     "context-readable-parts": "packages/client-ui/test/context-content-node.test.ts",
     "conversation-table-reading": "packages/client-ui/test/markdown-horizontal-table.test.tsx",
-    "project-rail-siblings": "packages/client-ui/test/project-rail-tree.test.ts"
+    "project-rail-siblings": "packages/client-ui/test/project-rail-tree.test.ts",
+    "structured-message-layout": "apps/desktop/test/human-message-presentation.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -211,7 +212,8 @@
       "automation-targets",
       "nested-prompts",
       "context-reading-projection",
-      "conversation-table-reading"
+      "conversation-table-reading",
+      "structured-message-layout"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -220,7 +222,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "eaa183537fb4580c543eb321077d82c96aa0bbcdbfdb1533acfa0734a68cdff0",
+  "revision": "fdc3033f2d1f9ec6a5367bfb951199c303a7985911ab259cd3b379062fc7c1b2",
   "benchmarks": {
     "composer-editing": {
       "config": "packages/client-ui/test/composer-editing.config.mts",

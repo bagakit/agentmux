@@ -615,7 +615,11 @@
     "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
     "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts",
     "personal-surface-authority": "packages/core/test/control-desktop-focus.test.ts",
-    "context-reactions": "packages/core/test/context-reactions.test.ts"
+    "context-reactions": "packages/core/test/context-reactions.test.ts",
+    "context-message-presentation": "packages/core/test/context-message-presentation.test.ts",
+    "app-page-permission": "packages/core/test/app-permission-contract.test.ts",
+    "app-page-forwarding": "packages/core/test/app-permission-forwarding.test.ts",
+    "app-page-navigation": "packages/core/test/app-windows.test.ts"
   },
   "coverage": {
     "performance": [
@@ -731,7 +735,8 @@
       "output-throughput",
       "usage-lookback",
       "executor-rotation",
-      "native-stream-reconnect"
+      "native-stream-reconnect",
+      "app-page-forwarding"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -792,7 +797,9 @@
       "input-handoff-crash",
       "executor-hook-scopes",
       "executor-creation-identity",
-      "personal-surface-authority"
+      "personal-surface-authority",
+      "app-page-permission",
+      "app-page-navigation"
     ],
     "disk": [
       "control-listener-recovery",
@@ -894,8 +901,9 @@
       "nested-prompts",
       "usage-lookback",
       "executor-rotation",
-      "context-reactions"
+      "context-reactions",
+      "context-message-presentation"
     ]
   },
-  "revision": "40d8d79db878dae946d45b184d9b8709b2465502315c7fa306bb8138fb06f221"
+  "revision": "6280caa88660f085addfe1f37766e290a7b67ba01c6a4a343d4bf72ac0ea0d84"
 }

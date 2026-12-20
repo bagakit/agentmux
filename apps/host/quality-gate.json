@@ -86,7 +86,8 @@
     "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
     "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
     "context-channel-authority": "apps/host/test/context-channel-authority.test.ts",
-    "context-reactions": "apps/host/test/context-reactions.test.ts"
+    "context-reactions": "apps/host/test/context-reactions.test.ts",
+    "context-message-presentation": "apps/host/test/context-message-presentation.test.ts"
   },
   "coverage": {
     "performance": [
@@ -150,7 +151,8 @@
       "configured-executor-discovery",
       "saved-message-search",
       "subscription-context",
-      "context-reactions"
+      "context-reactions",
+      "context-message-presentation"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -162,5 +164,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e3a2ca295cf08efab01e84a9d10875b015fe55da681a8fa470e4fa45b3fda0c8"
+  "revision": "ec81de864cfe3e60951af259878917de54d5840647937c5aac3d60a1502da487"
 }
