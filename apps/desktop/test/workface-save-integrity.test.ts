@@ -871,9 +871,10 @@ describe('a stalled or failing background save is visible while the user works',
     persistence.stage(derive(['a', 'b']))
     await expect.poll(async () => (await store.read())!.graph.tabs.map(tab => tab.tabId)).toEqual(['a', 'b'])
     await clock.advance(SAVE_STALL_AFTER_MS)
-    await clock.advance(SAVE_STALL_AFTER_MS * 2)
-    await persistence.flush()
-    expect(persistence.pendingChanges).toBe(false)
+    // Only the lost reply is stalled. Let the automatic re-read finish without
+    // advancing the watchdog across healthy disk I/O or requesting another save.
+    await expect.poll(() => persistence.pendingChanges, { timeout: 10_000 }).toBe(false)
+    expect((await store.read())!.graph.tabs.map(tab => tab.tabId)).toEqual(['a', 'b'])
     expect(warnings.map(warning => (warning as { code?: string }).code)).toEqual(['SPATIAL_SAVE_STALLED'])
     expect(persistence.conflicts).toEqual([])
     persistence.dispose()
