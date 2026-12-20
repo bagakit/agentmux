@@ -86,6 +86,10 @@ import { MoteSpaceFrame } from './components/MoteSpaceFrame'
 
 const WorkflowComponentGallery = lazy(() => import('./components/WorkflowComponentGallery').then(module => ({ default: module.WorkflowComponentGallery })))
 const loadFocus = () => import('./components/GlobalFocusSurface').then(module => module.GlobalFocusSurface)
+// The host chooses where to show these static actions. Recreating their
+// elements on every shell update also redraws both retained knowledge lists.
+const surveyWindowAction = <SurfaceWindowButton surface="survey" />
+const recallWindowAction = <SurfaceWindowButton surface="recall" />
 const loadRecall = () => import('./components/GlobalRecallSurface').then(module => module.GlobalRecallSurface)
 const loadSurvey = () => import('./components/GlobalSurveySurface').then(module => module.GlobalSurveySurface)
 const loadHumanContext = () => import('./components/human-context/HumanContextSurface').then(module => module.HumanContextSurface)
@@ -968,7 +972,7 @@ function DesktopApp() {
               <div id="survey-surface-home" className="knowledge-surface-home" hidden={mainSurface !== 'survey'}>
                 <WorkbenchSurfaceHost surface="survey" homeId="survey-surface-home" visible={surveyVisible}>
                   {SurveySurface ? <SurveySurface
-                    windowAction={surveyDetached ? null : <SurfaceWindowButton surface="survey" />}
+                    windowAction={surveyDetached ? null : surveyWindowAction}
                     visible={surveyVisible} observeWork={observeSurvey} controlsCoverPage={surveyControlsCoverPage}
                     onSelectReference={selectSurveyReference} unconfirmedBrowserRegionIds={unconfirmedBrowserRegionIds}
                     catalog={surveyCatalog} projection={surveyProjection} selection={surveyCurrentSelection} pageOpening={surveyPageOpening}
@@ -980,7 +984,7 @@ function DesktopApp() {
               <div id="recall-surface-home" className="knowledge-surface-home" hidden={mainSurface !== 'recall'}>
                 <WorkbenchSurfaceHost surface="recall" homeId="recall-surface-home" visible={recallVisible}>
                   {RecallSurface ? <RecallSurface
-                    windowAction={recallDetached ? null : <SurfaceWindowButton surface="recall" />}
+                    windowAction={recallDetached ? null : recallWindowAction}
                     visible={recallVisible} observeWork={observeRecall} onSelectReference={selectRecallReference} catalog={surveyCatalog}
                     projection={recallProjection} selection={recallCurrentSelection} viewTargets={viewTargets} />
                     : recallVisible ? <SurfaceLoadNotice name="Recall" detached={recallDetached} failure={recallEntry?.status === 'failed' ? recallEntry : undefined} /> : null}
