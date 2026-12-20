@@ -119,6 +119,8 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 
 [规则和批次](../../apps/host/src/automation-rules.ts)与授权共用原本机 Context 数据库。每份订阅只维护一个独立实时游标，首窗从启用时刻冻结。读取历史、补采、心跳同步和已阅均不推进它。实时页复用 Human Context 的版本归并。来源位置、去重、规则命中和日历发生项一起提交。只有当次原生检查可以产生候选。事件表只引用版本序号，投递前再核对当前版本，合并期间发生的修订或撤回不再计入输入。规则按订阅和事件类型唯一，修改沿修订号比较，重新启用从新边界观察。
 
+[事件批次](../../apps/host/src/automation-rules.ts)在等待接收者时仍可能收到新事件。只有阶段和原到期时间都匹配，迟到的等待或重试结果才能改写期限。同一输入代次延长的合并窗口保持有效，换代前冻结的批次仍按原输入资格核对。重开旧库时，[ContextStore](../../apps/host/src/context/store.ts) 只修正能核对原订阅、未记录交接且准备期限符号异常的批次。恢复准备不授予投递资格。
+
 [同一 Thread 服务](context/mote.md#自动化-thread-的身份和投递)按目标串行准备和准入。忙碌时同一规则保留一个可合并批次。准备阶段遇到重开，只恢复尚未进入提交的批次。在调用 Core 之前先将准确 Thread 和 Session 写入事件回执。此后即使进程或确认丢失，也只沿原操作读取回执。日历按[可见窗口](../../apps/desktop/src/renderer/src/lib/mote-calendar-hooks.ts)读汇总，详情页仅查询该页的原输入，原生结果缺失时保留已知投递事实。Provider 原生 Hook 仍归[Agent Hooks](../design/behavior/agent-hooks.md)。
 
 Automation 的时间规则依赖 [`@agentmux/cadence`](../../packages/cadence/README.md)。包的[需求](../../packages/cadence/docs/requirements.md)和[技术设计](../../packages/cadence/docs/technical-design.md)定义通用合同。本节记录 AgentMux 的接入。
