@@ -265,16 +265,18 @@ export function settleWorkbenchClose(original: AppState, current: AppState, reco
     for (const region of graph.regions) removed.delete(region.regionId)
     for (const tab of Object.values(current.tabs)) for (const id of Object.keys(tab.regions)) removed.delete(id)
   }
-  const changed = removed.size !== proposal.projection.removedRegions.length
+  const removedTab = current.tabs[tabId] || graph?.tabs.some(tab => tab.tabId === tabId) ? undefined : proposal.removedTab
+  const changed = removedTab !== proposal.removedTab || removed.size !== proposal.projection.removedRegions.length
   const projection = changed ? { applied: !proposal.removedTab && removed.size > 0, removedRegions: [...removed],
     retainedRegions: surfaces.map(s => s.owner.regionId).filter(id => !removed.has(id)) } : proposal.projection
-  const removedTab = current.tabs[tabId] || graph?.tabs.some(tab => tab.tabId === tabId) ? undefined : proposal.removedTab
   const prior = previous ? { ...current, tabs: { ...current.tabs, [tabId]: previous } } : current
   const retained = previous && graph ? retainedCloseDocuments(original, prior, record, removed) : new Set<string>()
   const released = previous && workbenchSurfaces(previous).filter(surface =>
     surface.kind === 'file' && removed.has(surface.regionId))
   const files = released?.length ? { ...original, tabs: { [tabId]: { ...previous!, regions: Object.fromEntries(released.map(s => [s.regionId, s])) } } } : null
-  const reason = !changed ? null : proposal.removedTab && graph && tabStillOpen(graph.layouts, tabId)
+  const reason = !changed ? null : proposal.removedTab && graph && Object.entries(graph.layouts).some(([workspace, layout]) =>
+    layout.groups.some(group => group.tabOrder.includes(tabId) &&
+      !original.layouts[workspace]?.groups.some(old => old.id === group.id && old.tabOrder.includes(tabId))))
     ? 'A new position was saved for the original Tab. Open that position to review or close it.'
     : 'The original workface changed while closing. Review the retained Regions in their current positions.'
   return { projection, removedTab, prior, retained, files, reason }
