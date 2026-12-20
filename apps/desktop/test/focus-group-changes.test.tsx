@@ -20,12 +20,12 @@ const task = (id: string, state: 'working' | 'waiting' = 'working') => ({
   ...composerSession(id), status: { state, source: 'native-hook' as const, observedAt: Date.now() }
 })
 
-async function mount() {
+async function mount(sessions = [task('alpha'), task('beta')], onSelectCard?: (id: string) => void) {
   const open = vi.fn()
   vi.spyOn(api.config, 'save').mockImplementation(async (next, expected) => applyConfigEdit(useAppStore.getState().config!, expected!, next))
-  useAppStore.setState({ mainSurface: 'agents', focusTaskLayout: 'cards', sessions: [task('alpha'), task('beta')],
+  useAppStore.setState({ mainSurface: 'agents', focusTaskLayout: 'cards', sessions,
     agentNames: { alpha: 'Review parser', beta: 'Check exports' } })
-  await dom.render(<GlobalFocusSurface onSelectContext={open} />)
+  await dom.render(<GlobalFocusSurface onSelectContext={open} onSelectCard={onSelectCard} />)
   return open
 }
 
@@ -39,6 +39,7 @@ async function search(value: string) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  return input
 }
 
 function expectChanges(count: number) {
@@ -86,6 +87,59 @@ it('keeps a moved task marked through group inspection, folding, layout and sear
   expect(open.mock.calls.map(([id]) => id)).toEqual(['beta', 'alpha'])
   expect(changed('alpha')).toBeNull()
   expectChanges(0)
+})
+
+it.each(['cards', 'list'] as const)('acknowledges only the moved %s result opened by Enter, even across Hosts sharing a SID', async layout => {
+  function pair(state: 'working' | 'waiting') {
+    const remote = task('beta', state)
+    return [task('alpha', state), { ...remote, hostId: 'remote', control: { ...remote.control, hostId: 'remote', agentSessionId: 'alpha' } }]
+  }
+  const openCard = layout === 'cards' ? vi.fn() : undefined
+  const open = await mount(pair('working'), openCard)
+  await act(async () => useAppStore.setState({ sessions: pair('waiting') }))
+  if (layout === 'list') await dom.click('.focus-view-switch [aria-label="List"]')
+  const input = await search('exports')
+  await act(async () => input.focus())
+  await dom.press('ArrowDown', {}, input)
+  const highlighted = document.getElementById(input.getAttribute('aria-activedescendant')!)!
+  expect(highlighted).toBe(dom.container.querySelector(card('beta')))
+  const pointerAction = vi.fn()
+  for (const event of ['pointerdown', 'mousedown', 'dragstart', 'contextmenu']) highlighted.addEventListener(event, pointerAction)
+  expect(changed('beta')).not.toBeNull()
+  expectChanges(1)
+  expect(open).not.toHaveBeenCalled()
+  if (openCard) expect(openCard).not.toHaveBeenCalled()
+  await dom.press('Enter', {}, input)
+  if (openCard) {
+    expect(openCard).toHaveBeenCalledExactlyOnceWith('beta', { start: expect.any(Number), eventTimestamp: null })
+    expect(open).not.toHaveBeenCalled()
+  } else expect(open).toHaveBeenCalledExactlyOnceWith('beta', undefined)
+  expect(pointerAction).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(input)
+  expect(changed('beta')).toBeNull()
+  expectChanges(0)
+  await search('')
+  expect(changed('alpha')).not.toBeNull()
+  expect(changed('beta')).toBeNull()
+})
+
+it('does not open or acknowledge a namesake at the former search position', async () => {
+  const open = await mount()
+  await act(async () => useAppStore.setState({ sessions: [task('alpha', 'waiting'), task('beta', 'waiting')],
+    agentNames: { alpha: 'Review parser', beta: 'Review parser' } }))
+  const input = await search('parser')
+  await act(async () => input.focus())
+  await dom.press('ArrowDown', {}, input)
+  const active = document.getElementById(input.getAttribute('aria-activedescendant')!)!.dataset.sessionId!
+  const other = active === 'alpha' ? 'beta' : 'alpha'
+  expectChanges(2)
+  await act(async () => useAppStore.setState({ agentNames: { [active]: 'Check exports', [other]: 'Review parser' } }))
+  expect(dom.container.querySelector(card(active))).toBeNull()
+  expect(changed(other)).not.toBeNull()
+  await dom.press('Enter', {}, input)
+  expect(open).not.toHaveBeenCalled()
+  await search('')
+  expectChanges(2)
 })
 
 it('does not count a move that returns before the focused card can change groups', async () => {
