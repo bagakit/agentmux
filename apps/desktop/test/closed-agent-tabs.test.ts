@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
-import { createWorkspaceLayout } from '@agentmux/layout'
+import { createWorkspaceLayout, moveTabToNewGroup } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
-import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { addWorkbenchRegion, createWorkbenchTab, documentKey } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { resolveWorkbenchZone } from '../src/renderer/src/lib/workbench-projection'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
@@ -183,6 +183,44 @@ it('keeps a successor buffered during reconnect outside the early Stop receipt',
     pending.resolve(snapshot)
   }
   await vi.waitFor(() => expect(useAppStore.getState().sessions.find(s => s.id === closed.id)?.control.run.runId).toBe('successor'))
+})
+
+it.each(['tab-occurrence', 'region'] as const)('keeps the original draft and reports the retained %s when another Group acquires the Tab during save', async kind => {
+  const key = documentKey('workspace', 'retained.md')
+  useAppStore.setState(state => ({
+    layouts: { workspace: moveTabToNewGroup(state.layouts.workspace!, originalTab.id, 'group', 'group', 'right', 'other') },
+    documents: { ...state.documents, [key]: { path: 'retained.md', content: 'Original unsaved draft', revision: 'draft-file' } },
+    dirtyDocuments: { ...state.dirtyDocuments, [key]: true }
+  }))
+  await useAppStore.getState().retryWorkbenchSave()
+  const closeOwner = await connectWorkbenchCloseApiOwner()
+  try {
+    const state = useAppStore.getState()
+    const placement = { displayWorkspaceId: 'workspace', groupId: 'group', tabId: survivor.id }
+    const target = kind === 'region' ? { ...placement, kind, regionId: 'file-region' } : { ...placement, kind }
+    const prepared = await state.prepareWorkbenchClose({ target, keepAgentSessions: true })
+    expect(prepared.plan.projection.drafts).toMatchObject([{ document: { path: 'retained.md' } }])
+    let added = false
+    vi.mocked(api.spatial.commit).mockImplementationOnce(async input => {
+      const saved = await owner.bind({ kind: 'tab-group', displayWorkspaceId: 'workspace', groupId: 'other', tabId: survivor.id }, false)
+      added = saved.graph.layouts.workspace!.groups.find(group => group.id === 'other')!.tabOrder.includes(survivor.id)
+      return owner.commit(input)
+    })
+    const applied = await state.applyWorkbenchClose(prepared)
+    expect(added).toBe(true)
+    const saved = (await new AgentMuxSpatialStateStore(owner.path).readForLayout())!.graph
+    expect(saved.layouts.workspace!.groups.find(group => group.id === 'other')?.tabOrder).toContain(survivor.id)
+    expect(saved.regions.find(region => region.regionId === 'file-region')?.tabId).toBe(survivor.id)
+    expect(useAppStore.getState().tabs[survivor.id]?.regions['file-region']?.kind).toBe('file')
+    expect(useAppStore.getState().documents[key]?.content).toBe('Original unsaved draft')
+    expect(useAppStore.getState().dirtyDocuments[key]).toBe(true)
+    expect(JSON.parse((await api.ui.readWorkbenchState())!).state.documents[key]?.content).toBe('Original unsaved draft')
+    expect(applied).toBe(false)
+    const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: prepared.operationId })
+    expect(operation?.clientProjection).toMatchObject({ applied: false, removedRegions: [], retainedRegions: expect.arrayContaining(['file-region']) })
+    expect(operation?.spatialContribution.save).toMatchObject({ layoutApplied: false, diskDurability: 'confirmed' })
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  } finally { await closeOwner.dispose() }
 })
 
 it('checks the latest spatial position when another owner reuses the Region during the save', async () => {
