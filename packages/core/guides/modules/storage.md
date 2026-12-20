@@ -10,7 +10,8 @@ when: "Capture or inspect admitted storage owners without starting Agents or rep
 By default, saving a session updates the original store. To create a separate
 recovery point, run `amux storage backup create`. Keep the returned generationId
 and inspect that exact generation. Later changes are outside that backup.
-An embedded Host can opt into automatic backups at startup.
+Callers of `startHeadlessAgentMux` can enable automatic backups by setting
+`automaticBackups: true` at startup.
 
 Use `amux storage backup list` to see the retained generations. Run
 `amux storage recovery status` to check capture state and coverage gaps.
