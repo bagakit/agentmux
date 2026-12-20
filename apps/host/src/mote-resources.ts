@@ -558,24 +558,28 @@ export class ScratchTopics {
     }
   }
 
-  async ensure(workspace: WorkspaceRecord, topicId: string, initialTitle?: string, mote = topicId === PMO_TEAMS_TOPIC_ID): Promise<ScratchTopicSnapshot> {
+  async ensure(workspace: WorkspaceRecord, topicId: string, initialTitle?: string, mote = topicId === PMO_TEAMS_TOPIC_ID, originalPath?: string): Promise<ScratchTopicSnapshot> {
     requireScratchWorkspace(workspace)
-    const key = JSON.stringify([workspace.hostId, workspace.path, topicId, mote])
+    const key = JSON.stringify([workspace.hostId, workspace.path, topicId, mote, originalPath])
     const pending = pendingEnsures.get(key)
     if (pending) return await pending
-    const job = this.ensureTopic(workspace, topicId, initialTitle, mote)
+    const job = this.ensureTopic(workspace, topicId, initialTitle, mote, originalPath)
     pendingEnsures.set(key, job)
     try { return await job }
     finally { if (pendingEnsures.get(key) === job) pendingEnsures.delete(key) }
   }
 
-  private async ensureTopic(workspace: WorkspaceRecord, topicId: string, initialTitle: string | undefined, mote: boolean): Promise<ScratchTopicSnapshot> {
+  private async ensureTopic(workspace: WorkspaceRecord, topicId: string, initialTitle: string | undefined, mote: boolean, originalPath?: string): Promise<ScratchTopicSnapshot> {
     requireScratchWorkspace(workspace)
     const directoryName = scratchTopicDirectoryName(topicId)
     const roots = scratchTopicStorageRoots(workspace.path)
     const root = mote ? roots.motes : roots.topics
     await ensureScratchStorageRoot(root)
     const existing = await resolveScratchTopicDirectory(workspace.path, topicId)
+    // A recovery may fill missing auxiliary files, never recreate a vanished
+    // directory or topic.md from a template after preflight read the original.
+    if (originalPath && existing !== originalPath)
+      throw new AgentMuxError(`The directory for Topic ${topicId} changed. Restore the original directory and retry with the same ID.`, 'TOPIC_CONTENT_UNAVAILABLE')
     const contextKind = mote ? 'mote' : existing ? (await this.read(workspace, topicId))?.kind : 'topic'
     const absolutePath = existing ?? join(root, mote ? moteDirectoryName(topicId) : directoryName)
     let created = false
@@ -589,7 +593,7 @@ export class ScratchTopics {
       } else await retainDirectoryIdentity(absolutePath, context,
         { ...(this.options.directoryIdentityHelper ? { helperPath: this.options.directoryIdentityHelper } : {}) })
     }
-    await ensureDirectory(absolutePath)
+    if (!originalPath) await ensureDirectory(absolutePath)
     // Freeze the same identity read() will publish before a new ordinary Topic reaches Core.
     if (!existing && !mote) await retainDirectoryIdentity(absolutePath,
       await scratchIdentityContext(workspace.path, topicId, absolutePath),
@@ -606,7 +610,7 @@ export class ScratchTopics {
       ensureDirectory(join(absolutePath, '.agents')),
       ensureDirectory(join(absolutePath, '.agentmux'))
     ])
-    await ensureRegularFile(join(absolutePath, 'topic.md'), topicId === PMO_TEAMS_TOPIC_ID ? '# Mote\n\nYour global coordination partner.\n' : initialTitle ? renamedTopicContent(TOPIC_TEMPLATE, initialTitle) : TOPIC_TEMPLATE)
+    if (!originalPath) await ensureRegularFile(join(absolutePath, 'topic.md'), topicId === PMO_TEAMS_TOPIC_ID ? '# Mote\n\nYour global coordination partner.\n' : initialTitle ? renamedTopicContent(TOPIC_TEMPLATE, initialTitle) : TOPIC_TEMPLATE)
     const contextIssues: string[] = []
     try {
       if (!contextKind) throw new Error('The original object kind is unconfirmed; its existing instructions are kept.')
@@ -631,7 +635,8 @@ export class ScratchTopics {
     }
     await ensureRegularFile(join(absolutePath, SCRATCH_TOPIC_WIKI_PATH), topicId === PMO_TEAMS_TOPIC_ID ? DEFAULT_PMO_TEAMS_TOPIC_WIKI : DEFAULT_TOPIC_WIKI)
     await ensureRegularFile(join(absolutePath, SCRATCH_TOPIC_WIKI_STATE_PATH), '{"enabled":true}\n')
-    const snapshot = (await this.read(workspace, topicId))!
+    const snapshot = await this.read(workspace, topicId, { requireTopicFile: Boolean(originalPath) })
+    if (!snapshot) throw new AgentMuxError(`Topic ${topicId} is unavailable. Restore the original directory before retrying.`, 'TOPIC_CONTENT_UNAVAILABLE')
     return contextIssues.length ? { ...snapshot, readError: [snapshot.readError, ...contextIssues].filter(Boolean).join('\n') } : snapshot
   }
 
