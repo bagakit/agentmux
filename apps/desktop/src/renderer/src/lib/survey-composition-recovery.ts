@@ -10,6 +10,7 @@ export type SurveyCompositionRecovery = {
   requestId: string
   target: SurveyCompositionRequest['target']
   surveyGroupId?: string | null
+  anchorPage?: NonNullable<SurveyCompositionRequest['anchorPage']>
   createSurveyGroup?: true
   sources: ({ tabId: string; zoneId: string | null; owners: WorkbenchViewCloseSurfaceOwner[] } &
     ({ kind: 'tab' } | { kind: 'page'; promotedTabId: string }))[]
@@ -19,6 +20,7 @@ export type SurveyCompositionReview = { targetConfirmed: boolean; referencesRepa
 
 export function retainSurveyComposition(request: SurveyCompositionRequest, report: SurveyCompositionReport): SurveyCompositionRecovery {
   return { requestId: request.requestId, target: request.target, ...(request.createSurveyGroup ? { createSurveyGroup: true } : {}),
+    ...(request.anchorPage ? { anchorPage: request.anchorPage } : {}),
     ...(request.surveyGroupId === undefined ? {} : { surveyGroupId: request.surveyGroupId }), report, sources: request.sources.map(source => ({
     tabId: source.tab.id, zoneId: source.zoneId,
     ...(source.kind === 'page' ? { kind: 'page' as const, promotedTabId: source.promotedTabId } : { kind: 'tab' as const }),
@@ -58,6 +60,7 @@ export function isSurveyCompositionRecovery(value: unknown): value is SurveyComp
   if (!record(value) || !text(value.requestId) || !record(value.target) || !record(value.report) || !Array.isArray(value.sources) || !value.sources.length) return false
   const target = value.target, report = value.report
   return (target.kind === 'existing' || target.kind === 'new-research') && ['zoneId', 'workspaceId', 'displayWorkspaceId', 'groupId'].every(key => text(target[key])) &&
+    (value.anchorPage === undefined || record(value.anchorPage) && text(value.anchorPage.regionId) && text(value.anchorPage.browserId)) &&
     (value.createSurveyGroup === undefined || value.createSurveyGroup === true && target.kind === 'new-research' && text(value.surveyGroupId)) &&
     (value.surveyGroupId === undefined || value.surveyGroupId === null || text(value.surveyGroupId)) &&
     report.requestId === value.requestId && report.targetZoneId === target.zoneId && ['unknown', 'partial'].includes(report.outcome as string) &&

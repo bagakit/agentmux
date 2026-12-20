@@ -166,6 +166,7 @@ import type { AgentMuxDisplayLabel, AgentMuxNameTarget, AgentMuxDisplayLabelResu
 import { displayLabel, nameTargetKey } from '@agentmux/core/spatial-graph'
 import { createSurveyBrowser } from './lib/survey-browser-creation'
 import { reorderSurveyResearchTabs, type SurveyResearchTabOrder } from './lib/survey-research-tab-order'
+import { readSurveyRecents, reconcileSurveyRecents, visitSurveyItem, type SurveyRecents } from './lib/survey-recents'
 import { surveyPageKey, surveyPageTimes, type SurveyPageTimes } from './lib/survey-page-organization'
 import { resolveSurveyBrowsing } from '../../shared/survey-browsing'
 import { planSurveyTabComposition, reconcileResearchCompositionSelection, type SurveyCompositionRequest, type SurveyCompositionReport } from './lib/survey-tab-composition'
@@ -2035,6 +2036,8 @@ export type AppState = GitReadingActions & {
   surveyPinReadRecovery: SurveyPinReadRecovery | null
   retrySurveyPagesRead(): Promise<void>
   surveyPageReferences: import('@agentmux/core/control').AgentMuxSurveyPageReference[]
+  surveyRecents: SurveyRecents
+  setSurveyRecents(value: SurveyRecents, expected: SurveyRecents): void
   surveyPageAddedAt: SurveyPageTimes
   recordSurveyPageOpen(reference: AppState['surveyPageReferences'][number], reveal?: 'select'): void
   setSurveyPageCollected(reference: import('@agentmux/core/control').AgentMuxSurveyPageReference, collected: boolean, onApplied?: (pages: AppState['surveyPageReferences']) => void): Promise<import('@agentmux/core/control').AgentMuxSurveyListReport>
@@ -2051,7 +2054,7 @@ export type AppState = GitReadingActions & {
   setSurveySidebarCollapsed(collapsed: boolean): void
   setSurveySidebarWidth(width: number): void
   setSurveyPageOpening(opening: SurveyPageOpening | null): void
-  setSurveyZoneSelection(selection: SurveySelection | null): void
+  setSurveyZoneSelection(selection: SurveySelection | null, reason?: 'visit'): void
   setSurveyToolsOpen(open: boolean): void
   createProjectTopic(spaceId: string, source: import('@agentmux/core/control').AgentMuxZoneFact, title: string, topicId: string): Promise<string>
   createSurveyBrowser(input: Parameters<typeof createSurveyBrowser>[1]): ReturnType<typeof createSurveyBrowser>
@@ -5937,6 +5940,7 @@ type PersistedAppState = {
   surveyZoneSelection?: PersistedSurveySelection
   surveyProfileView?: unknown
   surveyPageReferences?: unknown
+  surveyRecents?: unknown
   surveyPageAddedAt?: unknown
   surveyCompositionRecoveries?: unknown
   surveyCollectedZones?: Record<string, true>
@@ -5999,6 +6003,7 @@ export type RestoredUiState = Pick<
   | 'surveyPageReadRecovery'
   | 'surveyPinReadRecovery'
   | 'surveyPageReferences'
+  | 'surveyRecents'
   | 'surveyPageAddedAt'
   | 'surveyCompositionRecoveries'
   | 'surveyCollectedZones'
@@ -6109,6 +6114,7 @@ export function restorePersistedUiState(
     | 'surveyZoneSelection'
   | 'surveyProfileView'
   | 'surveyPageReferences'
+    | 'surveyRecents'
     | 'surveyPageAddedAt'
   | 'surveyCompositionRecoveries'
   | 'surveyCollectedZones'
@@ -6185,6 +6191,7 @@ export function restorePersistedUiState(
     surveyProfileView: surveyView.view,
     surveyProfileViewReadRecovery: surveyView.recovery,
     surveyPageReferences: surveyPages.references,
+    surveyRecents: readSurveyRecents(persisted.surveyRecents),
     surveyPageAddedAt: surveyPageTimes(persisted.surveyPageAddedAt, surveyPages.references),
     surveyCompositionRecoveries: restoreSurveyCompositionRecoveries(persisted.surveyCompositionRecoveries),
     surveyPageReadRecovery: surveyPages.recovery,
@@ -6315,6 +6322,7 @@ function workbenchSaveSources(state: AppState) {
     surveyProfileViewReadRecovery: state.surveyProfileViewReadRecovery,
     surveyPageReferences: state.surveyPageReferences,
     surveyPageReadRecovery: state.surveyPageReadRecovery,
+    surveyRecents: state.surveyRecents,
     surveyPageAddedAt: state.surveyPageAddedAt,
     surveyCompositionRecoveries: state.surveyCompositionRecoveries,
     surveyCollectedZones: state.surveyCollectedZones,
@@ -6993,6 +7001,7 @@ async function saveSurveyCompositionReferences(get: () => AppState, set: (next: 
     !sourceZoneIds.has(zoneId) || zoneId === retained.target.zoneId || catalog.tabs.some(tab => tab.zoneId === zoneId)), retained.target.zoneId])]
   const pages = current.surveyPageReferences.filter(page => !movedPages.has(JSON.stringify([page.regionId, page.browserId])))
   return executeSurveyList({ get, set, hasZone: confirmedSurveyZones(current), hasPage: page => Boolean(surveyPageOwner(get().tabs, page)),
+    ...(retained.anchorPage ? { replace: { page: retained.anchorPage, zoneId: retained.target.zoneId } } : {}),
     save: saveSurveyPreferences }, { schemaVersion: 5, requestId: retained.requestId, operation: 'space.survey-list',
     ...(retained.surveyGroupId === undefined ? {} : {
       organization: moveSurveyListItem(organization, retained.target.zoneId, retained.surveyGroupId), expected: current.surveyOrganization }),
@@ -9067,6 +9076,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
   },
   surveyPageReferences: [],
+  surveyRecents: readSurveyRecents(null),
+  setSurveyRecents(surveyRecents, expected) {
+    if (get().surveyRecents !== expected) return
+    set({ surveyRecents })
+    void saveSurveyPreferences()
+  },
   surveyPageAddedAt: {},
   surveyCompositionRecoveries: [],
   surveyCollectedZones: {},
@@ -9092,24 +9107,36 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     void saveWorkbenchSelection(false, false)
   },
   surveyToolsOpen: false,
-  setSurveyZoneSelection(selection) {
+  setSurveyZoneSelection(selection, reason) {
     const surveyZoneSelection = restoredSurveySelection(persistedSurveySelection(selection))
-    // Re-emitting the current member preference is a refresh, not later navigation.
-    if (sameSpatialValue(get().surveyZoneSelection, surveyZoneSelection)) return
+    const state = get()
+    const surveyRecents = reason === 'visit' && surveyZoneSelection
+      ? visitSurveyItem(state, isSurveyPage(surveyZoneSelection) ? surveyZoneSelection : { zoneId: surveyZoneSelection.zoneId }) : state.surveyRecents
+    if (surveyRecents === state.surveyRecents && sameSpatialValue(state.surveyZoneSelection, surveyZoneSelection)) return
     // Local Survey selection never navigates Work; explicit focus owns that handoff.
-    set({ surveyZoneSelection })
+    set({ surveyZoneSelection, surveyRecents })
     void saveSurveyPreferences()
   },
   recordSurveyPageOpen(reference, reveal) {
     // An explicit open may reuse an already selected page. A selection alone never records a visit.
     const state = get(), pages = state.surveyPageReferences
     const index = pages.findIndex(page => samePage(page, reference))
-    if (index < 0) return
+    if (index < 0) {
+      // An explicit address submission inside a research visits its card, without
+      // creating a second saved-page reference or treating background loads as visits.
+      const selected = state.surveyZoneSelection
+      if (!selected || isSurveyPage(selected) || selected.active?.regionId !== reference.regionId) return
+      const surface = state.tabs[selected.active.tabId]?.regions[reference.regionId]
+      if (surface?.kind !== 'browser' || surface.browserId !== reference.browserId) return
+      state.setSurveyZoneSelection(selected, 'visit')
+      return
+    }
     const page = pages[index]!, selection = state.surveyZoneSelection
     const { pageGrouping } = resolveSurveyBrowsing(state.config?.browser.surveyBrowsing)
     const promote = index > 0 && (pageGrouping === 'day' || pageGrouping === 'time') &&
       !state.pinnedItems[SURVEY_PIN_SCOPE]?.includes(surveyPinKey({ kind: 'page', ...page }))
     set({
+      surveyRecents: visitSurveyItem(state, page),
       surveyPageAddedAt: { ...state.surveyPageAddedAt, [surveyPageKey(page)]: Date.now() },
       surveyPageReferences: promote ? [page, ...pages.slice(0, index), ...pages.slice(index + 1)] : pages,
       surveyZoneSelection: reveal && !(isSurveyPage(selection) && samePage(selection, page)) ? { kind: 'page', ...page } : selection
@@ -9163,7 +9190,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const surveyCollectedZones = changeSurveyCollection(state.surveyCollectedZones,
       collected ? [...members, zoneId] : members.filter(id => id !== zoneId), confirmedSurveyZones(state))
     if (!surveyCollectedZones) return false
-    set({ surveyCollectedZones })
+    set({ surveyCollectedZones, surveyRecents: reconcileSurveyRecents(state, { ...state, surveyCollectedZones }) })
     // Membership is a discrete user action, not a drag that can wait for a trailing write.
     void saveSurveyPreferences()
     return true
@@ -18825,7 +18852,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     state.botTaskSelections = restoredBotTaskSelections(state.botTaskSelections)
     const surveyPages = readSurveyPagePreferences(state.surveyPageReferences)
     const restored = { ...state, recallCardIntents: restoreRecallCardIntents(state.recallCardIntents), moteMainCreationReferences: restoredMoteMainCreationReferences(state.moteMainCreationReferences), agentLearningReviewDrafts: restoredLearningReviewDrafts(state.agentLearningReviewDrafts), manualConnectionIntents: restoredManualConnectionIntents(state.manualConnectionIntents), manualConnectionSelections: restoredManualConnectionSelections(state.manualConnectionSelections), workspaceAgentOrder: restoreWorkspaceAgentOrder(state.workspaceAgentOrder), moteBotRequests: restoredMoteBotRequests(state.moteBotRequests), connectorRoomIntents: restoredConnectorRoomIntents(state.connectorRoomIntents), connectorRoomDrafts: restoredConnectorRoomDrafts(state.connectorRoomDrafts), connectorServiceIntents: restoredConnectorServiceIntents(state.connectorServiceIntents), mailboxNotificationIntents: restoredMailboxNotificationIntents(state.mailboxNotificationIntents), mailboxNotificationFeedback: current.mailboxNotificationFeedback, mailboxNotificationHistory: current.mailboxNotificationHistory, moteConnectionSaveIntents: restoredMoteConnectionSaveIntents(state.moteConnectionSaveIntents), moteChatIntents: restoredMoteChatIntents(state.moteChatIntents), moteChatHosting: restoredMoteChatHosting(state.moteChatHosting), noteCanvasLayouts: restoreNoteCanvasLayouts(state.noteCanvasLayouts), focusQueryRounds: restoreFocusQueries(state.focusQueryRounds), recentMoteAgents: restoredRecentMoteAgents(state.recentMoteAgents), questionReplies: restoredQuestionReplies(state.questionReplies), capsuleQuestionEditors: restoredCapsuleQuestionEditors(state.capsuleQuestionEditors), goalAgentSelectionDrafts: restoredGoalAgentSelectionDrafts(state.goalAgentSelectionDrafts), goalAgentCreationDrafts: restoredGoalAgentCreationDrafts(state.goalAgentCreationDrafts), goalFiniteStartIntents: restoredGoalFiniteStartIntents(state.goalFiniteStartIntents), agentComposerHistory: restoreComposerHistory(state.agentComposerHistory),
-      agentComposerHistoryNavigation: adoptingOriginalWorkbench ? current.agentComposerHistoryNavigation : {}, ...restoreSurveyPinPreferences(restoredPinnedItems(state.pinnedItems), state.pinnedItems), surveyProfileView: readSurveyProfileView(state.surveyProfileView).view, surveyProfileViewReadRecovery: readSurveyProfileView(state.surveyProfileView).recovery, surveyPageReferences: surveyPages.references, surveyPageAddedAt: surveyPageTimes(state.surveyPageAddedAt, surveyPages.references), surveyPageReadRecovery: surveyPages.recovery, surveyOrganization: restoreSurveyOrganization(state.surveyOrganization), surveyZoneSelection: restoredSurveySelection(state.surveyZoneSelection), recallZoneSelection: restoredSurveyZoneSelection(state.recallZoneSelection) }
+      agentComposerHistoryNavigation: adoptingOriginalWorkbench ? current.agentComposerHistoryNavigation : {}, ...restoreSurveyPinPreferences(restoredPinnedItems(state.pinnedItems), state.pinnedItems), surveyProfileView: readSurveyProfileView(state.surveyProfileView).view, surveyProfileViewReadRecovery: readSurveyProfileView(state.surveyProfileView).recovery, surveyPageReferences: surveyPages.references, surveyRecents: readSurveyRecents(state.surveyRecents), surveyPageAddedAt: surveyPageTimes(state.surveyPageAddedAt, surveyPages.references), surveyPageReadRecovery: surveyPages.recovery, surveyOrganization: restoreSurveyOrganization(state.surveyOrganization), surveyZoneSelection: restoredSurveySelection(state.surveyZoneSelection), recallZoneSelection: restoredSurveyZoneSelection(state.recallZoneSelection) }
     const next = adoptingOriginalWorkbench ? adoptOriginalWorkbench(restored, current) : restored
     if (next.agentSteerQueues) {
       threadQueueLocations.clear()

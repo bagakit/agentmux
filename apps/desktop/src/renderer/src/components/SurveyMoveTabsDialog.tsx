@@ -35,6 +35,7 @@ export function SurveyMoveTabsDialog({ sources, catalog, visible, onClose, inten
     if (!destination || pending.current || consumed) return
     pending.current = true; setBusy(true); setIssue(null)
     const result = await useAppStore.getState().composeSurveyTabs({ requestId: requestId ?? mintObjectId(), sources, target: destination.target,
+      ...(intent?.kind === 'new-research' && intent.anchor ? { anchorPage: intent.anchor } : {}),
       ...(createSurveyGroup ? { createSurveyGroup } : {}), ...(surveyGroupId === undefined ? {} : { surveyGroupId }) })
     pending.current = false
     if (!mounted.current) return

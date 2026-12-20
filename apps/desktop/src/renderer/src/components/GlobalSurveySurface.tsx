@@ -32,6 +32,7 @@ import { BrowserAddressInput, type BrowserAddressInputHandle } from './BrowserAd
 import { BrowserToolsPanel } from './BrowserToolsPanel'
 import { SurveyZoneItem, type SurveyItemNameDraft } from './SurveyZoneItem'
 import { SurveyTabColumn } from './SurveyTabColumn'
+import { surveyRecentOrder, surveyPageOrderKey, surveyZoneOrderKey } from '../lib/survey-recents'
 import { SurveyPageRows } from './SurveyPageRows'
 import { SurveyPageTabHeader } from './SurveyPageTabHeader'
 import { surveyPinnedReferences, surveyPinKey } from '../lib/survey-pins'
@@ -347,7 +348,8 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     }
     const navigation = intent.current
     compositionBusy.current = true
-    void useAppStore.getState().composeSurveyTabs({ requestId: held.requestId, sources, target: destinations[0]!.target, ...(surveyGroupId === undefined ? {} : { surveyGroupId }) }).then(result => {
+    void useAppStore.getState().composeSurveyTabs({ requestId: held.requestId, sources, target: destinations[0]!.target,
+      ...(target.kind === 'page' ? { anchorPage: target } : {}), ...(surveyGroupId === undefined ? {} : { surveyGroupId }) }).then(result => {
       if (result.outcome === 'unknown' || result.outcome === 'partial') setReviewingComposition(result.requestId)
       else if (result.issue) setError(result.issue)
       if (result.outcome === 'moved') {
@@ -494,7 +496,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     if (!catalog) return
     intent.current += 1
     const held = useAppStore.getState().surveyZoneSelection
-    if (held?.zoneId !== zoneId) setSelection(surveyInitialZoneSelection(catalog, zoneId, layouts, tabs, activeWorkspaceId))
+    setSelection(held?.zoneId === zoneId ? held : surveyInitialZoneSelection(catalog, zoneId, layouts, tabs, activeWorkspaceId), 'visit')
     setError(null)
   }
 
@@ -608,7 +610,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     setError(null)
     const created = await createItemBrowser(preparation)
     if (created && held && !isSurveyPage(held) && intent.current === startedIntent && useAppStore.getState().surveyZoneSelection === held) {
-      setSelection(surveySelectReference(held, preparation.reference))
+      setSelection(surveySelectReference(held, preparation.reference), 'visit')
     }
   }
 
@@ -643,7 +645,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     intent.current += 1
     setError(null)
     const held = state.surveyZoneSelection?.zoneId === zoneId ? state.surveyZoneSelection : surveyInitialZoneSelection(catalog, zoneId, state.layouts, state.tabs, activeWorkspaceId)
-    setSelection(surveySelectReference(held, reference))
+    setSelection(surveySelectReference(held, reference), 'visit')
   }
 
   function closeItem(zoneId: string) {
@@ -767,7 +769,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     if (kind === 'agent') useLauncherState.getState().setSection(zone.workspaceId, 'agents', 'expanded')
     intent.current += 1
     setError(null)
-    setSelection(surveySelectReference(surveyInitialZoneSelection(catalog!, zoneId, before.layouts, before.tabs, target.displayWorkspaceId), preparation.reference))
+    setSelection(surveySelectReference(surveyInitialZoneSelection(catalog!, zoneId, before.layouts, before.tabs, target.displayWorkspaceId), preparation.reference), 'visit')
     if (kind === 'browser') await createItemBrowser(preparation)
   }
 
@@ -874,20 +876,26 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const ordinaryPages = useShallow((pages: typeof profileReferences.pages) =>
     pages.filter(page => !pinnedKeys.has(surveyPinKey({ kind: 'page', ...page }))))(profileReferences.pages)
   const { pageGrouping, groupGapMinutes } = resolveSurveyBrowsing(config?.browser.surveyBrowsing)
-  const day = useSurveyDay(visible && (pageGrouping === 'day' || pageGrouping === 'time'), ownerDocument)
+  const recents = useAppStore(state => state.surveyRecents)
+  const recentOrder = useMemo(() => recents.grouped ? null : surveyRecentOrder({ surveyRecents: recents, surveyOrganization: list.stored,
+    surveyCollectedZones: collected, surveyPageReferences: pageReferences, surveyPageAddedAt: pageAddedAt }),
+    [recents, list.stored, collected, pageReferences, pageAddedAt])
+  const day = useSurveyDay(visible && recents.grouped && (pageGrouping === 'day' || pageGrouping === 'time'), ownerDocument)
   const sections = useMemo(() => {
+    if (!recents.grouped) return null
     if (pageGrouping === 'day') return surveyPagesByDay(ordinaryPages, pageAddedAt, day)
     if (pageGrouping === 'time') return surveyPagesByTime(ordinaryPages, pageAddedAt, groupGapMinutes, day)
     return null
-  }, [pageGrouping, ordinaryPages, pageAddedAt, groupGapMinutes, day])
+  }, [recents.grouped, pageGrouping, ordinaryPages, pageAddedAt, groupGapMinutes, day])
   const automaticGroups = useMemo(() => {
+    if (!recents.grouped) return null
     if (sections) return sections.older
     if (pageGrouping === 'none') return null
     return surveyPagesBySite(ordinaryPages, page => {
       const browser = pageBrowsers.get(page)
       return browser ? surveyPageSite(browser) : undefined
     })
-  }, [sections, pageGrouping, ordinaryPages, pageBrowsers])
+  }, [recents.grouped, sections, pageGrouping, ordinaryPages, pageBrowsers])
   function activateContent(event: React.MouseEvent, reference: SurveyContentReference, navigate: () => void) {
     const additive = event.metaKey || event.ctrlKey
     if (!selectingContent && !additive && !event.shiftKey) {
@@ -934,8 +942,9 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       onClosePage: browser ? () => closePage(page) : undefined,
       onRemovePageReference: () => void removePageReference(page) }
   }
-  const pageItems = (references: typeof profileReferences.pages, reorderable = false) => references.length ? <SurveyPageRows
-    pages={references} reorderable={reorderable} visible={visible && !controlsCoverPage} enabled={observeWork && !controlsCoverPage}
+  const pageItems = (references: typeof profileReferences.pages, reorderable = false,
+    mixed?: (rows: ReadonlyMap<string, React.ReactNode>) => React.ReactNode) => references.length || mixed ? <SurveyPageRows
+    mixed={mixed} pages={references} reorderable={reorderable} visible={visible && !controlsCoverPage} enabled={observeWork && !controlsCoverPage}
     state={page => {
       const reference = { kind: 'page' as const, ...page }
       const hint = pageHints.get(surveyPageKey(page))
@@ -945,7 +954,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     }}
     options={page => pageOptionsFor({ kind: 'page', ...page })}
     commands={{
-      select: (page, event) => activateContent(event, { kind: 'page', ...page }, () => setSelection({ kind: 'page', ...page })),
+      select: (page, event) => activateContent(event, { kind: 'page', ...page }, () => setSelection({ kind: 'page', ...page }, 'visit')),
       close: page => closePage({ kind: 'page', ...page }),
       context: (page, button) => { contextOrigin.current = button; setContextItem({ kind: 'page', ...page }) }
     }} /> : null
@@ -959,7 +968,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     </section>
   }
   const todayPages = sections?.current.map(groupRows)
-  const ordinaryPageRows = automaticGroups === null ? pageItems(ordinaryPages, true) : automaticGroups.map(groupRows)
+  const ordinaryPageRows = recentOrder ? null : automaticGroups === null ? pageItems(ordinaryPages, true) : automaticGroups.map(groupRows)
   const [batch, setBatch] = useState<SurveyBatch | null>(null)
   const [batchNotice, setBatchNotice] = useState('')
   const [copying, setCopying] = useState(false)
@@ -1053,8 +1062,15 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
           <SurveyPageFinder key={finderProfileId} active={visible && !controlsCoverPage} profileId={finderProfileId}
             current={pageOpening ? null : pageSelection ?? currentBrowser}
             pages={pageBrowsers} hints={pageHints} titles={itemTitles} tabsByZone={tabsByZone} tabs={tabs}
-            onPage={page => setSelection({ kind: 'page', ...page })} onResearch={chooseTab} />
+            onPage={page => setSelection({ kind: 'page', ...page }, 'visit')} onResearch={chooseTab} />
         </div>
+        {!sidebarCollapsed && <div className="survey-list-view" role="group" aria-label="Survey order">
+          {[false, true].map(grouped => <button key={String(grouped)} type="button" aria-pressed={recents.grouped === grouped}
+            title={grouped ? 'Group saved pages using Survey settings' : 'Most recently visited first. Drag to an edge to reorder or onto a page to combine.'}
+            onClick={() => { if (recents.grouped !== grouped) useAppStore.getState().setSurveyRecents({ ...recents, grouped }, recents) }}>
+            {grouped ? 'Grouped' : 'Recent'}
+          </button>)}
+        </div>}
         {profileViewRecovery ? <p role="status" className="survey-relation-notice">{profileViewRecovery.issue}</p> : null}
         {pinReadRecovery ? <p className="survey-relation-notice" role="status">{pinReadRecovery.issue}</p> : null}
         {pageReadRecovery ? <p className="survey-relation-notice" role="status" data-survey-page-read-recovery>
@@ -1070,7 +1086,17 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
         </div> : null}
         {batchNotice ? <div role="status" className="survey-relation-notice">{batchNotice}
           <button type="button" className="survey-tab-view" onClick={() => setBatchNotice('')}>Dismiss</button></div> : null}
-        <SurveyItemList groupActions={(zoneIds, clear) => {
+        <SurveyItemList recent={recentOrder ? {
+          order: recentOrder, pages: ordinaryPages,
+          render: mixed => pageItems(ordinaryPages, true, mixed),
+          commit: order => useAppStore.getState().setSurveyRecents({ ...recents, order }, recents),
+          contentRow() {
+            const drag = compositionDrag.current
+            if (drag?.researchZoneId) return surveyZoneOrderKey(drag.researchZoneId)
+            const source = drag?.sources.length === 1 && drag.sources[0]
+            return source && source.kind === 'page' ? surveyPageOrderKey(source) : null
+          }
+        } : undefined} groupActions={(zoneIds, clear) => {
           const sets = zoneIds.map(zoneId => captureContent({ kind: 'research', zoneId }))
           return batchMenu(sets.flatMap(set => set ?? []), clear, true)
         }} onCancelSelection={selectingContent ? cancelSelection : undefined} leading={selectionControls} pinnedZoneIds={pinnedZoneIds} pinnedPages={pageItems(pinnedPages)} todayPages={todayPages} trailing={ordinaryPageRows} pageOrder={{ references: pageReferences, commit(next, expected) {

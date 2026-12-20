@@ -270,7 +270,7 @@
 
 /* Survey list groups organize references; drag handles do not intercept row navigation. */
 .survey-list-ungrouped, .survey-list-group-items { flex: none; display: flex; flex-direction: column; gap: var(--sp-1); min-height: 12px; }
-.survey-list-group { flex: none; min-width: 0; margin-top: var(--sp-2); border-top: 1px solid var(--survey-edge); }
+.survey-list-group { position: relative; flex: none; min-width: 0; margin-top: var(--sp-2); border-top: 1px solid var(--survey-edge); }
 .survey-list-label, .survey-list-empty { display: block; padding: var(--sp-2) var(--sp-3); font-size: var(--fs-meta); color: var(--text-3); }
 .survey-list-ungrouped[data-drop-over="true"], .survey-list-group[data-drop-over="true"] { background: var(--wash-1); border-radius: var(--radius-sm); box-shadow: inset 0 0 0 1px var(--focus-line); }
 .survey-list-item { position: relative; min-width: 0; }
@@ -352,9 +352,9 @@
 .survey-independent-target { display: block; margin: 6px 0 2px; padding: 10px 8px; border: 1px dashed var(--survey-edge); border-radius: var(--radius-sm); color: var(--text-2); text-align: center; font-size: var(--fs-meta); }
 
 
-.survey-list-item[data-sort-edge]::after { content: ''; position: absolute; z-index: 5; left: 8px; right: 4px; height: 2px; border-radius: 1px; background: var(--focus-line); pointer-events: none; }
-.survey-list-item[data-sort-edge="before"]::after { top: -2px; }
-.survey-list-item[data-sort-edge="after"]::after { bottom: -2px; }
+:is(.survey-list-item, .survey-list-group)[data-sort-edge]::after { content: ''; position: absolute; z-index: 5; left: 8px; right: 4px; height: 2px; border-radius: 1px; background: var(--focus-line); pointer-events: none; }
+:is(.survey-list-item, .survey-list-group)[data-sort-edge="before"]::after { top: -2px; }
+:is(.survey-list-item, .survey-list-group)[data-sort-edge="after"]::after { bottom: -2px; }
 
 .survey-composition-recovery { display: grid; gap: 4px; padding: 4px; color: var(--text-2); font-size: var(--fs-meta); }
 .survey-composition-recovery > button { border: 1px solid var(--survey-edge); border-radius: var(--radius-sm); padding: 6px 8px; background: var(--wash-1); color: inherit; text-align: left; font: inherit; cursor: pointer; }

@@ -28,6 +28,7 @@ export type SurveyCompositionRequest = {
   target: SurveyCompositionTarget
   /** User list placement, distinct from the target's physical display Group. */
   surveyGroupId?: string | null
+  anchorPage?: { regionId: string; browserId: string }
   createSurveyGroup?: true
 }
 export type SurveyCompositionPlan = {
@@ -203,6 +204,18 @@ export function planSurveyTabComposition(state: AppState, topics: readonly Scrat
     const next = addTabOccurrence(layouts[request.target.displayWorkspaceId]!, request.target.groupId, tabId)
     if (!next) changed('The destination display changed.')
     layouts[request.target.displayWorkspaceId] = next
+  }
+  // The drop target leads a new card. Keep the original request/receipt order and
+  // replace only the participants' slots in the chosen display, never adjacent Tabs.
+  const anchor = request.anchorPage
+  if (anchor && request.target.kind === 'new-research') {
+    const index = request.sources.findIndex(source => source.kind === 'page' && source.regionId === anchor.regionId && source.browserId === anchor.browserId)
+    if (index < 0) changed('The original destination page changed.')
+    const display = layouts[request.target.displayWorkspaceId]!, members = new Set(tabIds)
+    const order = [tabIds[index]!, ...tabIds.filter((_, i) => i !== index)]
+    let slot = 0
+    layouts[request.target.displayWorkspaceId] = { ...display, groups: display.groups.map(group => group.id === request.target.groupId
+      ? { ...group, tabOrder: group.tabOrder.map(id => members.has(id) ? order[slot++]! : id) } : group) }
   }
   for (const [displayId, layout] of Object.entries(layouts)) layouts[displayId] = keepDisplaySelection(base.layouts[displayId], layout)
   const nextState = { ...planningState, tabs, layouts }

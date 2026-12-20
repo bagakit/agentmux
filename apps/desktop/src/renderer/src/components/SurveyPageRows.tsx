@@ -39,18 +39,20 @@ const SavedPage = memo(function SavedPage({ page, order, browser, hint, ordinal,
 
 /** Preserve the entire drag and keyboard order. An unrelated page update
  * must not recreate every sortable, menu and drag subscription. */
-export function SurveyPageRows({ pages, reorderable, visible, enabled, state, commands, options }:
-  Visibility & { pages: readonly Page[]; reorderable: boolean; state(page: Page): PageState
+export function SurveyPageRows({ pages, mixed, reorderable, visible, enabled, state, commands, options }:
+  Visibility & { mixed?: ((rows: ReadonlyMap<string, ReactNode>) => ReactNode) | undefined
+    pages: readonly Page[]; reorderable: boolean; state(page: Page): PageState
     commands: PageActions; options(page: Page): SurveyItemOptionsProps }) {
   const actions = useRef(commands)
   useLayoutEffect(() => { actions.current = commands }, [commands])
   const stablePages = useShallow((rows: readonly Page[]) => rows)(pages)
   const ids = useMemo(() => reorderable ? stablePages.map(surveyPageOrderKey) : [], [reorderable, stablePages])
+  const rows = stablePages.map(page => <SavedPage key={surveyPageOrderKey(page)}
+    page={page} order={reorderable ? stablePages : null} visible={visible} enabled={enabled}
+    actions={actions} {...state(page)} />)
   return <SurveyPageOptionsContext.Provider value={options}>
-    <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-      <div aria-label="Saved Survey pages">{stablePages.map(page => <SavedPage key={surveyPageOrderKey(page)}
-        page={page} order={reorderable ? stablePages : null} visible={visible} enabled={enabled}
-        actions={actions} {...state(page)} />)}</div>
-    </SortableContext>
+    {mixed ? mixed(new Map(rows.map((row, index) => [ids[index]!, row]))) : <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+      <div aria-label="Saved Survey pages">{rows}</div>
+    </SortableContext>}
   </SurveyPageOptionsContext.Provider>
 }

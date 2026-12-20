@@ -1,16 +1,18 @@
 import * as Menu from './DropdownMenu'
-import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, closestCenter, pointerWithin, useDndContext, useDroppable, useSensor, useSensors, type PointerSensorProps, type DragEndEvent, type DragStartEvent, type KeyboardCoordinateGetter, type Modifier } from '@dnd-kit/core'
+import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, closestCenter, pointerWithin, useDndContext, useDroppable, useSensor, useSensors, type PointerSensorProps, type CollisionDetection, type DragEndEvent, type DragStartEvent, type KeyboardCoordinateGetter, type Modifier } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { getEventCoordinates, getOwnerDocument, CSS } from '@dnd-kit/utilities'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { TextInput } from '@agentmux/client-ui/input'
 import type { AgentMuxSurveyOrganization } from '@agentmux/core/control'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { createPortal } from 'react-dom'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import type { SurveyContentDrag, SurveyPageDrop, SurveyTabDrop, SurveyContentReference, SurveyCompositionDropTarget } from '../lib/survey-composition-drag'
 import type { SurveyListOrganizationModel } from '../hooks/useSurveyListOrganization'
 import { moveSurveyListItem } from '../lib/survey-list'
+import { moveSurveyRecents, surveyPageOrderKey, surveyZoneOrderKey as itemKey, surveyGroupOrderKey as groupKey } from '../lib/survey-recents'
 import { reorderSurveyPages, type SurveyPageOrderDrop } from '../lib/survey-page-order'
 import type { AgentMuxSurveyPageReference } from '@agentmux/core/control'
 
@@ -21,8 +23,13 @@ const EditIcon = semanticIconComponent('action.edit')
 const RemoveIcon = semanticIconComponent('action.remove')
 const ConfirmIcon = semanticIconComponent('action.confirm')
 const CancelIcon = semanticIconComponent('action.cancel')
-const itemKey = (id: string) => `survey-item:${id}`
-const groupKey = (id: string) => `survey-group:${id}`
+type RecentList = {
+  order: readonly string[]
+  pages: readonly AgentMuxSurveyPageReference[]
+  render(mixed: (pages: ReadonlyMap<string, ReactNode>) => ReactNode): ReactNode
+  commit(order: string[]): void
+  contentRow(): string | null
+}
 const ungroupedKey = 'survey-ungrouped'
 const independentKey = JSON.stringify(['independent-research'])
 const listSortingAxis: Modifier = ({ active, transform }) => active?.data.current?.kind === 'item' || active?.data.current?.kind === 'group' || active?.data.current?.kind === 'page-order'
@@ -31,6 +38,22 @@ const listSortingAxis: Modifier = ({ active, transform }) => active?.data.curren
 type Target = { kind: 'item'; zoneId: string; groupId: string | null; index: number } | { kind: 'group'; groupId: string } | { kind: 'ungrouped' }
 type Composition = { start(reference: SurveyContentReference): string | null; canDrop(target: SurveyCompositionDropTarget): boolean; drop(target: SurveyCompositionDropTarget | null): void }
 type DropData = Target | SurveyTabDrop | SurveyPageDrop | SurveyPageOrderDrop | { kind: 'composition-target'; target: SurveyCompositionDropTarget }
+// A list gap belongs to the two adjacent rows. Never infer an insertion from
+// external space or a pointer outside the sidebar.
+function betweenRows(args: Parameters<CollisionDetection>[0], peers: readonly string[], from: string) {
+  const pointer = args.pointerCoordinates
+  if (!pointer) return null
+  for (let i = 1; i < peers.length; i++) {
+    const previous = peers[i - 1]!, next = peers[i]!
+    const upper = args.droppableRects.get(previous), lower = args.droppableRects.get(next)
+    if (!upper || !lower || pointer.y < upper.bottom || pointer.y > lower.top || lower.top - upper.bottom > 16 ||
+      pointer.x < Math.max(upper.left, lower.left) || pointer.x > Math.min(upper.right, lower.right)) continue
+    if (previous === from || next === from) return []
+    return [{ id: previous, data: { insertionEdge: 'after' } }]
+  }
+  return null
+}
+
 const contentTarget = (data: DropData | undefined): SurveyCompositionDropTarget | null => data?.kind === 'item' ? { kind: 'research', zoneId: data.zoneId }
   : data?.kind === 'tab-order' ? data : data?.kind === 'page-target' ? data.reference : data?.kind === 'composition-target' ? data.target : null
 
@@ -66,7 +89,8 @@ class SurveyPointerSensor extends PointerSensor {
 const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
-export function SurveyItemList({ groupActions, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
+export function SurveyItemList({ recent, groupActions, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
+  recent?: RecentList | undefined
   pageOrder?: { references: readonly AgentMuxSurveyPageReference[]; commit(next: readonly AgentMuxSurveyPageReference[], expected: readonly AgentMuxSurveyPageReference[]): void }
   groupActions?(zoneIds: string[], clear: () => void): ReactNode
   onCancelSelection?: (() => void) | undefined
@@ -90,6 +114,13 @@ export function SurveyItemList({ groupActions, model, titles, renderItem, visibl
   const visibleMember = (id: string) => titles.has(id) && !pinnedSet.has(id)
   const ungrouped = model.effective.ungrouped.filter(visibleMember)
   const groups = model.effective.groups.map(group => ({ ...group, zoneIds: group.zoneIds.filter(visibleMember) }))
+  const recentDrag = useRef<{ from: string; order: readonly string[]; visible: string[] } | null>(null)
+  const available = new Set([...(recent?.pages.map(surveyPageOrderKey) ?? []), ...ungrouped.map(itemKey), ...groups.map(group => groupKey(group.groupId))])
+  const peers = useShallow((order: readonly string[]) => order.filter(key => available.has(key)))(recent?.order ?? [])
+  if (recent && groups.length > 1) {
+    const positions = new Map(peers.map((key, i) => [key, i]))
+    groups.sort((a, b) => positions.get(groupKey(a.groupId))! - positions.get(groupKey(b.groupId))!)
+  }
   const [groupSelection, setGroupSelection] = useState<string[]>([])
   const groupAnchor = useRef<string | null>(null)
   const picked = new Set(groupSelection)
@@ -134,6 +165,7 @@ export function SurveyItemList({ groupActions, model, titles, renderItem, visibl
     const rects = new Map([...args.context.droppableRects].filter(([id]) => {
       const data = args.context.droppableContainers.get(id)?.data.current as DropData | undefined
       if (!data || data.kind === 'composition-target' || data.kind === 'page-target' || data.kind === 'tab-order') return false
+      if (recentDrag.current) return available.has(String(id))
       if (pageDrag) return data.kind === 'page-order'
       if (data.kind === 'page-order') return false
       if (groupDrag) return data.kind === 'group'
@@ -190,7 +222,7 @@ export function SurveyItemList({ groupActions, model, titles, renderItem, visibl
   }, [visible])
   function start(event: DragStartEvent) {
     const page = event.active.data.current as SurveyPageOrderDrop | undefined
-    pageBaseline.current = page?.kind === 'page-order' && pageOrder ? { expected: [...pageOrder.references], visible: [...page.order] } : null
+    pageBaseline.current = !recent && page?.kind === 'page-order' && pageOrder ? { expected: [...pageOrder.references], visible: [...page.order] } : null
     if (event.active.data.current?.kind === 'content') { held.current = null; contentPresentation.current = (event.active.data.current as SurveyContentDrag).presentation; contentLabel.current = composition?.start((event.active.data.current as SurveyContentDrag).reference) ?? null }
     else {
       contentLabel.current = null
@@ -198,6 +230,8 @@ export function SurveyItemList({ groupActions, model, titles, renderItem, visibl
       const groupIds = drag?.kind === 'group' && picked.has(drag.groupId) ? picked : new Set<string>()
       held.current = { expected: model.stored, editable: model.editable, groupIds }
     }
+    const from = event.active.data.current?.kind === 'content' ? recent?.contentRow() : String(event.active.id)
+    recentDrag.current = recent && from && available.has(from) ? { from, order: recent.order, visible: peers } : null
     const node = listNode.current
     const bounds = node?.getBoundingClientRect()
     previewBounds.current = bounds?.width ? bounds : null
@@ -209,10 +243,21 @@ export function SurveyItemList({ groupActions, model, titles, renderItem, visibl
     }
     setDragging(true)
   }
-  function end({ active, over }: DragEndEvent) {
+  function end({ active, over, collisions }: DragEndEvent) {
     const baseline = held.current; held.current = null; setDragging(false)
     releasePointer()
     const originalPages = pageBaseline.current; pageBaseline.current = null
+    const drag = recentDrag.current; recentDrag.current = null
+    const edge = collisions?.[0]?.data?.insertionEdge
+    if (drag && (active.data.current?.kind !== 'content' || edge)) {
+      if (active.data.current?.kind === 'content') composition?.drop(null)
+      if (!recent || !over || recent.order !== drag.order || peers.length !== drag.visible.length || peers.some((key, i) => key !== drag.visible[i])) return
+      const to = String(over.id), moving = baseline?.groupIds.size ? new Set([...baseline.groupIds].map(groupKey)) : new Set([drag.from])
+      if (!available.has(to) || moving.has(to)) return
+      const after = edge ? edge === 'after' : peers.indexOf(drag.from) < peers.indexOf(to)
+      recent.commit(moveSurveyRecents(recent.order, peers, moving, to, after))
+      return
+    }
     if (active.data.current?.kind === 'page-order') {
       const from = active.data.current as SurveyPageOrderDrop, to = over?.data.current as SurveyPageOrderDrop | undefined
       if (!originalPages || to?.kind !== 'page-order' || !pageOrder) return
@@ -261,6 +306,18 @@ export function SurveyItemList({ groupActions, model, titles, renderItem, visibl
   const rows = (members: string[], groupId: string | null, enabled = visible) => <SortableContext items={members.map(itemKey)} strategy={verticalListSortingStrategy}>
     {members.map((zoneId, index) => <SortableItem index={index} key={zoneId} zoneId={zoneId} groupId={groupId} title={titles.get(zoneId)!} visible={enabled} render={renderItem} />)}
   </SortableContext>
+  const groupRow = (group: typeof groups[number]) => <SurveyListGroup key={groupKey(group.groupId)} group={group} model={model} visible={visible} composition={composition} selected={group === selectedGroup} picked={picked.has(group.groupId)} onSelectGroup={selectGroup}>
+    {rows(group.zoneIds, group.groupId, visible && !group.collapsed)}
+  </SurveyListGroup>
+  const mixedRows = (pages: ReadonlyMap<string, ReactNode>) => {
+    const entries = new Map(pages)
+    ungrouped.forEach((zoneId, index) => entries.set(itemKey(zoneId), <SortableItem index={index} key={itemKey(zoneId)} zoneId={zoneId}
+      groupId={null} title={titles.get(zoneId)!} visible={visible} render={renderItem} />))
+    groups.forEach(group => entries.set(groupKey(group.groupId), groupRow(group)))
+    return <SortableContext items={peers} strategy={verticalListSortingStrategy}>
+      {peers.map(key => entries.get(key))}
+    </SortableContext>
+  }
   return <div ref={listNode} className="survey-page-list" data-dragging={dragging || undefined} onKeyDown={event => {
     if (event.key !== 'Escape' || event.defaultPrevented || dragging || (!onCancelSelection && !pickedGroups.length) ||
       !(event.target as Element).closest('[data-survey-content-key], .survey-composition-checkbox, .survey-list-group-toggle, .survey-drag-handle, .survey-composition-toolbar')) return
@@ -269,7 +326,7 @@ export function SurveyItemList({ groupActions, model, titles, renderItem, visibl
     if (pickedGroups.length) clearGroups()
     else onCancelSelection?.()
   }}>
-    <DndContext sensors={sensors} modifiers={[listSortingAxis]} onDragStart={start} onDragEnd={end} onDragCancel={() => { releasePointer(); held.current = null; setDragging(false); composition?.drop(null) }}
+    <DndContext sensors={sensors} modifiers={[listSortingAxis]} onDragStart={start} onDragEnd={end} onDragCancel={() => { releasePointer(); recentDrag.current = null; held.current = null; setDragging(false); composition?.drop(null) }}
       accessibility={{ screenReaderInstructions: { draggable: 'Press Space to pick up. Use arrow keys to choose a destination. Press Space to drop, or Escape to cancel.' },
         announcements: {
           onDragStart: ({ active }) => active.data.current?.kind === 'content' ? `Picked up ${contentLabel.current ?? 'original content'}. Choose a research, a list group, or Make independent research.` : 'Picked up for reordering.',
@@ -286,6 +343,24 @@ export function SurveyItemList({ groupActions, model, titles, renderItem, visibl
         const content = args.active.data.current?.kind === 'content'
         const groupsOnly = args.active.data.current?.kind === 'group'
         const pagesOnly = args.active.data.current?.kind === 'page-order'
+        // Only a whole top-level row can be inserted at an edge. Selected batches and
+        // individual inner Tabs retain their exact composition targets.
+        const drag = recentDrag.current
+        if (drag && (!content || args.pointerCoordinates)) {
+          const candidates = { ...args, droppableContainers: args.droppableContainers.filter(container => available.has(String(container.id))) }
+          const hits = pointerWithin(candidates)
+          if (!hits.length && args.pointerCoordinates) {
+            const gap = betweenRows(args, peers, drag.from)
+            if (gap) return gap
+          }
+          if (!content) return args.pointerCoordinates ? hits : closestCenter(candidates)
+          const hit = hits[0], rect = hit && args.droppableRects.get(hit.id)
+          if (hit && rect && hit.id !== drag.from) {
+            const y = args.pointerCoordinates!.y, margin = Math.min(12, rect.height * 0.22)
+            const insertionEdge = y < rect.top + margin ? 'before' : y > rect.bottom - margin ? 'after' : null
+            if (insertionEdge) return [{ ...hit, data: { ...hit.data!, insertionEdge } }]
+          }
+        }
         const droppableContainers = args.droppableContainers.filter(container => {
           const data = container.data.current
           if (content) { const target = contentTarget(data as DropData | undefined); return Boolean(target && composition?.canDrop(target)) }
@@ -318,14 +393,17 @@ export function SurveyItemList({ groupActions, model, titles, renderItem, visibl
         </SortableContext>
         {pinnedPages}
       </div> : null}
-      {todayPages}
-      <Ungrouped hasRows={ungrouped.length > 0} hasGroups={groups.length > 0} composition={composition} visible={visible}>{rows(ungrouped, null)}</Ungrouped>
-      <SortableContext items={groups.map(group => groupKey(group.groupId))} strategy={verticalListSortingStrategy}>
-        {groups.map(group => <SurveyListGroup key={group.groupId} group={group} model={model} visible={visible} composition={composition} selected={group === selectedGroup} picked={picked.has(group.groupId)} onSelectGroup={selectGroup}>
-          {rows(group.zoneIds, group.groupId, visible && !group.collapsed)}
-        </SurveyListGroup>)}
-      </SortableContext>
-      {trailing}
+      {recent ? <>
+        {recent.render(mixedRows)}
+        {groups.length > 0 && dragging && <Ungrouped hasRows={false} hasGroups composition={composition} visible={visible}>{null}</Ungrouped>}
+      </> : <>
+        {todayPages}
+        <Ungrouped hasRows={ungrouped.length > 0} hasGroups={groups.length > 0} composition={composition} visible={visible}>{rows(ungrouped, null)}</Ungrouped>
+        <SortableContext items={groups.map(group => groupKey(group.groupId))} strategy={verticalListSortingStrategy}>
+          {groups.map(groupRow)}
+        </SortableContext>
+        {trailing}
+      </>}
       <IndependentDestination composition={composition} visible={visible} />
       {dragging && contentLabel.current ? createPortal(<SurveyDragOverlay label={contentLabel.current}
         presentation={contentPresentation.current} bounds={previewBounds.current} viewportHeight={ownerDocument.defaultView?.innerHeight ?? 0} />, ownerDocument.body) : null}
@@ -342,12 +420,15 @@ function Ungrouped({ children, hasRows, hasGroups, composition, visible }: { chi
 }
 
 function SortableItem({ zoneId, groupId, title, visible, render, index }: { index: number; zoneId: string; groupId: string | null; title: string; visible: boolean; render(id: string, handle: ReactNode, compositionEnabled: boolean): ReactNode }) {
-  const { setNodeRef, attributes, listeners, transform, transition, isDragging, isOver } = useSortable({ id: itemKey(zoneId), data: { kind: 'item', zoneId, groupId, index } satisfies Target, disabled: !visible })
-  const { active, over } = useDndContext(), content = active?.data.current?.kind === 'content'
+  const { setNodeRef, attributes, listeners, transform, transition, isDragging, isOver, activeIndex, overIndex } = useSortable({ id: itemKey(zoneId), data: { kind: 'item', zoneId, groupId, index } satisfies Target, disabled: !visible })
+  const { active, over, collisions } = useDndContext()
+  const insertion = isOver && collisions?.[0]?.data?.insertionEdge
+  const content = !insertion && active?.data.current?.kind === 'content'
   const from = active?.data.current as Target | undefined
-  const sortingOver = from?.kind === 'item' && over?.id === itemKey(zoneId)
-  const edge = sortingOver ? from.groupId === groupId ? from.index < index ? 'after' : 'before'
-    : active?.rect.current.translated && active.rect.current.translated.top > over.rect.top + over.rect.height / 2 ? 'after' : 'before' : undefined
+  const crossing = from?.kind === 'item' && from.groupId !== groupId && over?.id === itemKey(zoneId)
+  const edge = insertion || (crossing
+    ? active?.rect.current.translated && active.rect.current.translated.top > over.rect.top + over.rect.height / 2 ? 'after' : 'before'
+    : isOver && activeIndex >= 0 && activeIndex !== overIndex ? activeIndex < overIndex ? 'after' : 'before' : undefined)
   return <div ref={setNodeRef} data-sort-edge={edge} data-compose-over={content && isOver || undefined} className="survey-list-item" data-dragging={isDragging || undefined} style={{ transform: CSS.Translate.toString(transform), transition }}>
     {render(zoneId, <button type="button" className="survey-drag-handle" {...attributes} {...listeners} aria-label={`Move survey item: ${title}`} title="Drag to reorder"><DragIcon size={12} /></button>, visible)}
     {content && isOver ? <span className="survey-compose-cue" aria-hidden="true">Move into research</span> : null}
@@ -355,8 +436,8 @@ function SortableItem({ zoneId, groupId, title, visible, render, index }: { inde
 }
 
 function SurveyListGroup({ group, model, children, visible, selected, composition, picked, onSelectGroup }: { picked: boolean; onSelectGroup(id: string, event: React.MouseEvent): boolean; group: AgentMuxSurveyOrganization['groups'][number]; model: SurveyListOrganizationModel; children: ReactNode; visible: boolean; selected: boolean; composition?: Composition | undefined }) {
-  const { active } = useDndContext()
-  const { setNodeRef, attributes, listeners, transform, transition, isDragging, isOver } = useSortable({ id: groupKey(group.groupId), data: { kind: 'group', groupId: group.groupId } satisfies Target, disabled: !visible })
+  const { active, collisions } = useDndContext()
+  const { setNodeRef, attributes, listeners, transform, transition, isDragging, isOver, activeIndex, overIndex } = useSortable({ id: groupKey(group.groupId), data: { kind: 'group', groupId: group.groupId } satisfies Target, disabled: !visible })
   const [menuOpen, setMenuOpen] = useState(false)
   const menuBaseline = useRef({ expected: model.stored, editable: model.editable })
   const [edit, setEdit] = useState<{ draft: string; expected: AgentMuxSurveyOrganization; editable: AgentMuxSurveyOrganization } | null>(null)
@@ -369,7 +450,8 @@ function SurveyListGroup({ group, model, children, visible, selected, compositio
   }, [model.renamingGroupId, group.groupId, group.name, model.stored, model.editable, edit])
   useEffect(() => { if (!visible) setMenuOpen(false) }, [visible])
   const cancel = () => { ++generation.current; setEdit(null); model.setRenamingGroupId(null) }
-  return <section ref={setNodeRef} className="survey-list-group" data-survey-list-group={group.groupId} data-collapsed={group.collapsed} data-selected={selected || undefined} data-dragging={isDragging || undefined} data-drop-over={isOver && acceptsContainer(active?.data.current as Target | undefined, group.groupId) || undefined} style={{ transform: CSS.Translate.toString(transform), transition }}>
+  const edge = isOver ? collisions?.[0]?.data?.insertionEdge ?? (activeIndex < 0 || activeIndex === overIndex ? undefined : activeIndex < overIndex ? 'after' : 'before') : undefined
+  return <section ref={setNodeRef} data-sort-edge={edge} className="survey-list-group"  data-survey-list-group={group.groupId} data-collapsed={group.collapsed} data-selected={selected || undefined} data-dragging={isDragging || undefined} data-drop-over={!edge && isOver && acceptsContainer(active?.data.current as Target | undefined, group.groupId) || undefined} style={{ transform: CSS.Translate.toString(transform), transition }}>
     <CompositionDestination target={{ kind: 'list-group', groupId: group.groupId }} composition={composition} visible={visible && !edit} label={group.name || 'Unnamed group'}><div className="survey-list-group-heading" data-survey-group-header={group.groupId} onPointerDown={event => {
       // The name still clicks to collapse; the original sensor suppresses that click once a drag starts.
       // Explicit controls and the existing grip keep their own pointer/keyboard activators.

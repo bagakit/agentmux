@@ -88,7 +88,7 @@
   font-size: var(--fs-meta);
 }
 .settings-survey-browsing__reuse { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--sp-2); }
-.settings-survey-browsing__reuse small { display: block; margin-top: var(--sp-1); color: var(--text-3); font-size: var(--fs-micro); line-height: 1.45; }
+.settings-survey-browsing__field small, .settings-survey-browsing__reuse small { display: block; margin-top: var(--sp-1); color: var(--text-3); font-size: var(--fs-micro); line-height: 1.45; }
 .settings-survey-browsing__field { margin-block: var(--sp-3); }
 .settings-survey-browsing__gap {
   margin-block: calc(-1 * var(--sp-1)) var(--sp-4);

@@ -23,3 +23,8 @@
 .survey-page-finder .selection-field { width: 28px; padding: 0; border: 0; background: transparent; }
 .survey-page-finder .selection-field:is(:hover, [data-state="open"]) { background: var(--wash-2); }
 .survey-page-finder .selection-field > * { display: none; }
+
+.survey-list-view { display: flex; flex: none; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--wash-1); }
+.survey-list-view button { flex: 1; min-height: 26px; padding: 0 var(--sp-2); border: 0; background: transparent; color: var(--text-3); border-radius: var(--radius-sm); font-size: var(--fs-meta); cursor: pointer; }
+.survey-list-view button:hover { color: var(--text-1); background: var(--wash-2); }
+.survey-list-view button[aria-pressed="true"] { color: var(--text-1); background: var(--surface-2); box-shadow: var(--elev-1); font-weight: 600; }

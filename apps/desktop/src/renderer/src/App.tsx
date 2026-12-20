@@ -496,7 +496,7 @@ function DesktopApp() {
       void state.setSurveyProfileView({ kind: 'profile', profileId })
     }
     surveyOccurrence.current = reference ?? null
-    state.setSurveyZoneSelection(selected)
+    state.setSurveyZoneSelection(selected, 'visit')
   }
   const selectSurveyReference = useCallback<WorkbenchProjection['onSelect']>(reference => {
     const state = useAppStore.getState()
@@ -525,7 +525,7 @@ function DesktopApp() {
     const surface = tab.regions[reference.regionId]
     if (surface && isSessionSurface(surface)) state.focusExecutionSession(surface.sessionId, reference, { navigate: false })
     surveyOccurrence.current = reference
-    state.setSurveyZoneSelection(surveySelectReference(state.surveyZoneSelection, reference))
+    state.setSurveyZoneSelection(surveySelectReference(state.surveyZoneSelection, reference), 'visit')
   }, [surveySelection])
   const restoreWindowContext = useCallback((context: import('../../shared/workbench-windows').WorkbenchReturnContext) => {
     const state = useAppStore.getState(), reference = context.reference

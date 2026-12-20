@@ -11,7 +11,7 @@ const DragIcon = semanticIconComponent('action.drag')
 export function SortableSurveyPage({ page, order, title, enabled, children }: {
   page: Page; order: readonly Page[]; title: string; enabled: boolean; children(handle: ReactNode): ReactNode
 }) {
-  const { setNodeRef, attributes, listeners, transform, transition, isDragging, index, node } = useSortable({ id: surveyPageOrderKey(page),
+  const { setNodeRef, attributes, listeners, transform, transition, isDragging, index, node, isOver, activeIndex, overIndex } = useSortable({ id: surveyPageOrderKey(page),
     data: { kind: 'page-order', reference: page, order } satisfies SurveyPageOrderDrop, disabled: !enabled })
   // A keyboard drop keeps the original grip focused; reveal its row after the order commits.
   useLayoutEffect(() => {
@@ -22,9 +22,8 @@ export function SortableSurveyPage({ page, order, title, enabled, children }: {
     })
     return () => cancelAnimationFrame(frame)
   }, [index, node])
-  const { active, over } = useDndContext(), from = active?.data.current as SurveyPageOrderDrop | undefined
-  const edge = from?.kind === 'page-order' && over?.id === surveyPageOrderKey(page) && active?.id !== over.id
-    ? from.order.findIndex(member => surveyPageOrderKey(member) === surveyPageOrderKey(from.reference)) < order.findIndex(member => surveyPageOrderKey(member) === surveyPageOrderKey(page)) ? 'after' : 'before' : undefined
+  const { collisions } = useDndContext()
+  const edge = isOver ? collisions?.[0]?.data?.insertionEdge ?? (activeIndex < 0 || activeIndex === overIndex ? undefined : activeIndex < overIndex ? 'after' : 'before') : undefined
   return <div ref={setNodeRef} className="survey-list-item survey-sortable-page" data-sort-edge={edge} data-dragging={isDragging || undefined}
     data-survey-page-order={page.regionId} style={{ transform: CSS.Translate.toString(transform), transition }}>
     {children(<button type="button" className="survey-drag-handle" {...attributes} {...listeners} aria-label={`Reorder survey page: ${title}`} title="Drag to reorder page"><DragIcon size={12} /></button>)}

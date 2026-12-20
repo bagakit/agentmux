@@ -3,7 +3,7 @@ import { arrayMove } from '@dnd-kit/sortable'
 import { samePage } from './survey-list'
 
 export type SurveyPageOrderDrop = { kind: 'page-order'; reference: Page; order: readonly Page[] }
-export const surveyPageOrderKey = (page: Page) => 'survey-page-order:' + JSON.stringify([page.regionId, page.browserId])
+export { surveyPageOrderKey } from './survey-recents'
 
 /** Swap only visible slots; filtered or pinned originals stay in place, and unavailable references remain. */
 export function reorderSurveyPages(base: readonly Page[], visible: readonly Page[], from: Page, to: Page): readonly Page[] {

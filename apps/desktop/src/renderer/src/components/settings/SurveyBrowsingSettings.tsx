@@ -30,7 +30,7 @@ export function SurveyBrowsingSettings({ preferences, onSave }: {
         onChange={event => draft.setField('reuseOpenPages', event.target.checked)} />
     </label>
     <div className="settings-survey-browsing__field" data-settings-field="page-grouping">
-      <span>Group saved webpages</span>
+      <span>Group saved webpages<small>Applies to the Grouped view in Survey.</small></span>
       <SelectionField label="Group saved webpages" value={draft.value.pageGrouping} options={groupingOptions} searchable={false}
         onValueChange={value => draft.setField('pageGrouping', value as SurveyBrowsingPreferences['pageGrouping'])} />
     </div>

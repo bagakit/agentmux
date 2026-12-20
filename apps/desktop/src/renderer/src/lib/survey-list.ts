@@ -1,6 +1,7 @@
 import type { AgentMuxSpaceControlRequest, AgentMuxSurveyListReport, AgentMuxSurveyOrganization, AgentMuxSpatialSave } from '@agentmux/core/control'
 import { parseSurveyOrganization, parseSurveyCollectionChange, parseSurveyPinChange } from '@agentmux/core/control'
 import { changeSurveyPin, surveyPinnedReferences, surveyPinKey, type SurveyPinReadRecovery } from './survey-pins'
+import { reconcileSurveyRecents, type SurveyRecents } from './survey-recents'
 import { surveyPageKey, updateSurveyPageTimes, type SurveyPageTimes } from './survey-page-organization'
 
 export const EMPTY_SURVEY_ORGANIZATION: AgentMuxSurveyOrganization = { ungrouped: [], groups: [] }
@@ -62,12 +63,14 @@ type State = {
   surveyOrganization: AgentMuxSurveyOrganization
   surveyCollectedZones: Record<string, true>
   surveyPageReferences: Page[]
+  surveyRecents?: SurveyRecents
   surveyPageAddedAt?: SurveyPageTimes
   surveyPageReadRecovery?: { issue: string } | null
   pinnedItems: Record<string, string[]>
   surveyPinReadRecovery?: SurveyPinReadRecovery | null
 }
 type Ports = {
+  replace?: { page: Page; zoneId: string }
   get(): State
   set(state: Partial<Omit<State, 'surveyPageReadRecovery'>> & Pick<State, 'surveyPageReferences'>): void
   hasZone(zoneId: string): boolean
@@ -160,6 +163,8 @@ export async function executeSurveyList(ports: Ports, request: Request): Promise
   ports.set({ surveyOrganization: applied, surveyCollectedZones: appliedMembers,
     surveyPageReferences: pages === originalPages ? pages : pages.map(page => ({ ...page })),
     ...(pages !== originalPages && state.surveyPageAddedAt ? { surveyPageAddedAt: updateSurveyPageTimes(originalPages, pages, state.surveyPageAddedAt, Date.now()) } : {}),
+    ...(state.surveyRecents && (applied !== before || pages !== originalPages || appliedMembers !== state.surveyCollectedZones)
+      ? { surveyRecents: reconcileSurveyRecents(state, { surveyOrganization: applied, surveyCollectedZones: appliedMembers, surveyPageReferences: pages }, ports.replace) } : {}),
     ...pinChange })
   let save: AgentMuxSpatialSave
   try { save = await ports.save() }
