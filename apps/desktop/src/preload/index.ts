@@ -986,6 +986,7 @@ const api: AgentMuxPreloadApi = {
     reload: (id: string) => ipcRenderer.invoke('browser:reload', id),
     stopLoading: (id: string, navigationId: string) => ipcRenderer.invoke('browser:stopLoading', id, navigationId),
     zoom: (id, step) => ipcRenderer.invoke('browser:zoom', id, step),
+    readPageSummary: (id, navigationId, url) => ipcRenderer.invoke('browser:readPageSummary', id, navigationId, url),
     findInPage: (id, text, request) => ipcRenderer.invoke('browser:findInPage', id, text, request),
     stopFindInPage: (id, request) => ipcRenderer.invoke('browser:stopFindInPage', id, request),
     switchProfile: (id: string, profileId: string) => ipcRenderer.invoke('browser:switchProfile', id, profileId),

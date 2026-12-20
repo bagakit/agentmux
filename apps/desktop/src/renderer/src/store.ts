@@ -201,7 +201,7 @@ import { goalProjectContext, goalProjectContextText } from '@agentmux/host/goal-
 import { executeSpatialControl, spatialCatalog, createSpatialZone, planSpatialZone, zoneContext, type SpatialControlOptions } from './lib/space-agent-control'
 import { workbenchSessionCatalog } from './lib/workbench-navigation-catalog'
 import { executeWorkfaceAgentView } from './lib/workface-agent-view'
-import { changeSurveyCollection, executeSurveyList, moveSurveyListItem, restoreSurveyOrganization, samePage, surveyCollectedZoneIds } from './lib/survey-list'
+import { changeSurveyCollection, executeSurveyList, moveSurveyListItem, withSurveyGroup, restoreSurveyOrganization, samePage, surveyCollectedZoneIds } from './lib/survey-list'
 import { executeWorkspaceAgentOrder, restoreWorkspaceAgentOrder, workspaceAgentOrderMembers } from './lib/workspace-agent-order'
 import { executeWorkfaceRegionSwap } from './lib/workface-region-swap'
 import { executeWorkfaceFileOpen, resolveFileOpenTarget } from './lib/workface-file-open'
@@ -6976,7 +6976,14 @@ async function requestWorkbenchStorageFlush(includeSpatial = true, intent?: Rend
 /** Same original list owner after a composition or an explicit repair; never submits topology. */
 async function saveSurveyCompositionReferences(get: () => AppState, set: (next: Partial<AppState>) => void, retained: SurveyCompositionRecovery) {
   const current = get(), catalog = spatialCatalog(current, scratchTopicsForConfig(current.config, current.scratchTopicSnapshots) ?? [])
-  if (retained.surveyGroupId !== undefined && retained.surveyGroupId !== null && !current.surveyOrganization.groups.some(group => group.groupId === retained.surveyGroupId))
+  const group = current.surveyOrganization.groups.find(item => item.groupId === retained.surveyGroupId)
+  let organization = current.surveyOrganization
+  if (retained.createSurveyGroup && retained.surveyGroupId) {
+    if (group && !group.zoneIds.includes(retained.target.zoneId))
+      return { save: null, issues: [{ step: 'target', code: 'SURVEY_LIST_CONFLICT', message: 'The reserved list group already has another membership.',
+        recovery: 'Review the original research and group before organizing again.' }] }
+    if (!group) organization = withSurveyGroup(organization, retained.surveyGroupId)
+  } else if (retained.surveyGroupId !== undefined && retained.surveyGroupId !== null && !group)
     return { save: null, issues: [{ step: 'target', code: 'SURVEY_LIST_CONFLICT', message: 'The original destination list group no longer exists.',
       recovery: 'The original composition and group ID are kept. Restore that group before repairing this request; no content is moved again.' }] }
   const movedPages = new Set(retained.sources.flatMap(source => source.owners.flatMap(owner => owner.kind === 'browser' ? [JSON.stringify([owner.regionId, owner.browserId])] : [])))
@@ -6987,7 +6994,7 @@ async function saveSurveyCompositionReferences(get: () => AppState, set: (next: 
   return executeSurveyList({ get, set, hasZone: confirmedSurveyZones(current), hasPage: page => Boolean(surveyPageOwner(get().tabs, page)),
     save: saveSurveyPreferences }, { schemaVersion: 5, requestId: retained.requestId, operation: 'space.survey-list',
     ...(retained.surveyGroupId === undefined ? {} : {
-      organization: moveSurveyListItem(current.surveyOrganization, retained.target.zoneId, retained.surveyGroupId), expected: current.surveyOrganization }),
+      organization: moveSurveyListItem(organization, retained.target.zoneId, retained.surveyGroupId), expected: current.surveyOrganization }),
     collection: { zoneIds, expectedZoneIds: surveyCollectedZoneIds(current.surveyCollectedZones), pageReferences: pages, expectedPageReferences: current.surveyPageReferences } })
 }
 

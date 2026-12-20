@@ -375,3 +375,13 @@
 
 .global-survey-surface .survey-item-row:has(> .survey-item-shortcuts > .survey-pin-mark) { --survey-pin-space: 16px; }
 .global-survey-surface .survey-item-row[data-headerless="true"] .survey-pin-mark { position: static; }
+
+.survey-batch-dialog { --dialog-width: 480px; max-height: calc(100vh - 32px); }
+.survey-batch-dialog .confirmation-dialog__description { margin-bottom: var(--sp-3); }
+.survey-batch-list { margin: var(--sp-2) 0; padding-left: var(--sp-5); max-height: min(32vh, 320px); overflow: auto; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; user-select: text; }
+.survey-batch-list li { padding: var(--sp-2) var(--sp-2) var(--sp-2) 0; overflow-wrap: anywhere; }
+.survey-batch-list li + li { border-top: 1px solid var(--border); }
+.survey-batch-list strong { display: block; color: var(--text); font-weight: 500; font-size: var(--fs-body); }
+.survey-batch-list li > span { display: block; color: var(--text-2); }
+.survey-batch-list li > span + span { margin-top: var(--sp-1); color: var(--text-3); }
+.survey-batch-list p { margin: var(--sp-1) 0 0; }

@@ -38,10 +38,13 @@ import { surveyPinnedReferences, surveyPinKey } from '../lib/survey-pins'
 import type { AgentMuxSurveyPinReference } from '@agentmux/core/control'
 import { surveyCompositionDestinations, type SurveyCompositionDestinationIntent } from '../lib/survey-composition-destinations'
 import { surveyContentKey, type SurveyContentReference, type SurveyCompositionDropTarget, type SurveyCompositionSelectionControl } from '../lib/survey-composition-drag'
+import { SurveyBatchDialog, type SurveyBatch } from './SurveyBatchDialog'
+import { batchPages, readBrowserMaterial } from '../lib/survey-batch'
+import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { SurveyItemList } from './SurveyItemList'
 import { useSurveyListOrganization } from '../hooks/useSurveyListOrganization'
 import { surveyResearchTabOrder, type SurveyResearchTabOrder } from '../lib/survey-research-tab-order'
-import { moveSurveyListItem, samePage } from '../lib/survey-list'
+import { moveSurveyListItem, moveSurveyListItems, samePage, withSurveyGroup } from '../lib/survey-list'
 import { BrowserStartPage } from './BrowserStartPage'
 import { resolveBrowserStartPage } from '../../../shared/browser-start-page'
 import { SurveyPanelChoices } from './SurveyPanelChoices'
@@ -216,7 +219,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const [recallCapture, setRecallCapture] = useState<RecallCaptureTarget | null>(null)
   const [locationChoice, setLocationChoice] = useState<{ kind: 'note' | 'agent' | 'browser' | 'tab'; zoneId: string; choices: WorkbenchProjectionSelection[] } | { kind: 'close'; zoneId: string; subject: string; choices: WorkbenchProjectionSelection[] } | { kind: 'close-page'; page: SurveyPageSelection; choices: WorkbenchProjectionSelection[] } | null>(null)
   const [movingSources, setMovingSources] = useState<SurveyCompositionSource[] | null>(null)
-  const [movingIntent, setMovingIntent] = useState<{ intent: SurveyCompositionDestinationIntent; requestId: string; surveyGroupId?: string | null } | null>(null)
+  const [movingIntent, setMovingIntent] = useState<{ intent: SurveyCompositionDestinationIntent; requestId: string; surveyGroupId?: string | null; createSurveyGroup?: true } | null>(null)
   const [selectingContent, setSelectingContent] = useState(false)
   const [selectedSources, setSelectedSources] = useState<SurveyCompositionSource[]>([])
   const pendingCompositions = useAppStore(state => state.surveyCompositionRecoveries)
@@ -945,21 +948,78 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   }
   const todayPages = sections?.current.map(groupRows)
   const ordinaryPageRows = automaticGroups === null ? pageItems(ordinaryPages, true) : automaticGroups.map(groupRows)
-  const selectionControls = selectingContent ? <div className="survey-composition-toolbar" role="group" aria-label="Select content to combine">
-    <span role="status">{selectedSources.length} selected</span><Menu.Root modal={false}>
-      <Menu.Trigger asChild><button type="button" disabled={!selectedSources.length} aria-label="Actions for selected content">Actions</button></Menu.Trigger>
+  const [batch, setBatch] = useState<SurveyBatch | null>(null)
+  const [batchNotice, setBatchNotice] = useState('')
+  const [copying, setCopying] = useState(false)
+  const reportBatch = (message: string) => setError(previous => previous ? previous + '\n' + message : message)
+  async function copyPages(sources: SurveyCompositionSource[], summaries: boolean) {
+    setCopying(true); setBatchNotice(''); setError(null)
+    try {
+      const { material, issues } = await readBrowserMaterial(batchPages(sources), summaries)
+      if (issues.length) reportBatch(issues.join('\n'))
+      if (!material.length) return
+      const text = material.map(item => summaries ? [item.title, item.url, item.excerpt].join('\n') : item.url).join(summaries ? '\n\n' : '\n')
+      if (await copyTextToClipboard(text, cause => reportBatch(presentError(cause))))
+        setBatchNotice('Copied ' + material.length + (summaries ? material.length === 1 ? ' page summary' : ' page summaries' : material.length === 1 ? ' link' : ' links'))
+    } finally { setCopying(false) }
+  }
+  function batchMenu(sources: SurveyCompositionSource[], clear: () => void, groups = false) {
+    const pages = batchPages(sources).length
+    const members = new Map<string, SurveyCompositionSource[]>()
+    for (const source of sources) {
+      if (!source.zoneId) continue
+      const group = members.get(source.zoneId) ?? []
+      group.push(source); members.set(source.zoneId, group)
+    }
+    const whole = members.size > 0 && sources.every(source => source.zoneId) && [...members.values()].every(items => completeResearch(items))
+    const grouped = whole && list.stored.groups.some(group => group.zoneIds.some(id => members.has(id)))
+    async function organize(groupId: string | null, create = false) {
+      if (!whole) {
+        if (!create && canGroupContent(sources)) {
+          compositionDrag.current = { sources, researchZoneId: null, requestId: mintObjectId(), reservedZoneId: mintObjectId(), organization: list.stored, editable: list.editable }
+          dropComposition({ kind: 'list-group', groupId })
+        } else {
+          setMovingIntent({ intent: { kind: 'new-research', zoneId: mintObjectId() }, requestId: mintObjectId(), surveyGroupId: groupId, ...(create ? { createSurveyGroup: true } : {}) })
+          setMovingSources(sources)
+        }
+        return
+      }
+      const base = create && groupId ? withSurveyGroup(list.editable, groupId) : list.editable
+      const result = await list.commit(moveSurveyListItems(base, [...members.keys()], groupId), list.stored)
+      if (!result || result.issues.length) return
+      clear()
+      if (create) list.setRenamingGroupId(groupId)
+    }
+    function open(kind: SurveyBatch['kind']) {
+      setBatchNotice(''); setError(null); setBatch({ kind, sources })
+    }
+    return <Menu.Root modal={false}>
+      <Menu.Trigger asChild><button type="button" disabled={!sources.length || copying || tabClose.active || !!batch}
+        aria-label={groups ? 'Actions for selected groups' : 'Actions for selected content'}>{copying ? 'Copying…' : 'Actions'}</button></Menu.Trigger>
       <Menu.Portal><Menu.Content className="tab-context-menu" align="start" sideOffset={4}>
-        <Menu.Item className="tab-context-menu__item" onSelect={() => { setMovingIntent(null); setMovingSources([...selectedSources]) }}>Move selected to research…</Menu.Item>
-        <Menu.Item className="tab-context-menu__item" onSelect={() => { setMovingIntent({ intent: { kind: 'new-research', zoneId: mintObjectId() }, requestId: mintObjectId() }); setMovingSources([...selectedSources]) }}>New research from selected…</Menu.Item>
-        <Menu.Sub><Menu.SubTrigger className="tab-context-menu__item" disabled={!canGroupContent(selectedSources)} title="Select one complete Tab or one complete research to organize">Move selected to list group</Menu.SubTrigger>
+        <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => void copyPages(sources, false)}>Copy links</Menu.Item>
+        <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => void copyPages(sources, true)}>Copy page summaries</Menu.Item>
+        <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => open('derive')}>Derive with Agent…</Menu.Item>
+        <Menu.Separator className="tab-context-menu__separator" />
+        <Menu.Item className="tab-context-menu__item" onSelect={() => { setMovingIntent(null); setMovingSources(sources) }}>Move selected to research…</Menu.Item>
+        <Menu.Item className="tab-context-menu__item" onSelect={() => { setMovingIntent({ intent: { kind: 'new-research', zoneId: mintObjectId() }, requestId: mintObjectId() }); setMovingSources(sources) }}>New research from selected…</Menu.Item>
+        {sources.some(source => source.zoneId && collected[source.zoneId] && (source.kind === 'page' || (tabsByZone.get(source.zoneId)?.length ?? 0) > 1))
+          ? <Menu.Item className="tab-context-menu__item" onSelect={() => open('detach')}>Move out of research…</Menu.Item> : null}
+        <Menu.Item className="tab-context-menu__item" onSelect={() => void organize(mintObjectId(), true)}>{whole ? 'New list group' : 'New list group…'}</Menu.Item>
+        <Menu.Sub><Menu.SubTrigger className="tab-context-menu__item">Move selected to list group</Menu.SubTrigger>
           <Menu.SubContent className="tab-context-menu">{[{ groupId: null, name: 'Ungrouped' }, ...list.stored.groups].map(group =>
-            <Menu.Item key={JSON.stringify(['survey-list-group', group.groupId])} className="tab-context-menu__item" onSelect={() => {
-              compositionDrag.current = { sources: [...selectedSources], researchZoneId: completeResearch(selectedSources), requestId: mintObjectId(), reservedZoneId: mintObjectId(), organization: list.stored, editable: list.editable }
-              dropComposition({ kind: 'list-group', groupId: group.groupId })
-            }}>{group.name || 'Unnamed group'}</Menu.Item>)}</Menu.SubContent>
+            <Menu.Item key={JSON.stringify(['survey-list-group', group.groupId])} className="tab-context-menu__item" onSelect={() => void organize(group.groupId)}>{group.name || 'Unnamed group'}</Menu.Item>)}</Menu.SubContent>
         </Menu.Sub>
-      </Menu.Content></Menu.Portal></Menu.Root>
-      <button type="button" aria-label="Cancel content selection" onClick={cancelSelection}>Cancel</button>
+        {grouped ? <Menu.Item className="tab-context-menu__item" onSelect={() => void organize(null)}>Remove from group</Menu.Item> : null}
+        <Menu.Separator className="tab-context-menu__separator" />
+        <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => open('bookmark')}>Bookmark and close…</Menu.Item>
+        <Menu.Item className="tab-context-menu__item" onSelect={() => open('close')}>Close selected…</Menu.Item>
+      </Menu.Content></Menu.Portal>
+    </Menu.Root>
+  }
+  const selectionControls = selectingContent ? <div className="survey-composition-toolbar" role="group" aria-label="Select content to combine">
+    <span role="status">{selectedSources.length} selected</span>{batchMenu(selectedSources, cancelSelection)}
+    <button type="button" aria-label="Cancel content selection" onClick={cancelSelection}>Cancel</button>
   </div> : null
 
   const returnInTools = Boolean(windowChrome && controlsCoverPage && workspace && toolsOpen)
@@ -993,7 +1053,12 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
           {unresolvedCompositions.map(operation => <button key={operation.requestId} type="button" onClick={() => setReviewingComposition(operation.requestId)}>Review combination · {operation.sources.length} {operation.sources.every(source => source.kind === 'page') ? 'pages' : 'items'}</button>)}
           {pendingCompositions.length > unresolvedCompositions.length ? <details><summary>A saved combination record could not be read</summary><p>The original record is kept. Other content and combinations remain available.</p><pre>{JSON.stringify(pendingCompositions.filter(entry => !isSurveyCompositionRecovery(entry)), null, 2)}</pre></details> : null}
         </div> : null}
-        <SurveyItemList onCancelSelection={selectingContent ? cancelSelection : undefined} leading={selectionControls} pinnedZoneIds={pinnedZoneIds} pinnedPages={pageItems(pinnedPages)} todayPages={todayPages} trailing={ordinaryPageRows} pageOrder={{ references: pageReferences, commit(next, expected) {
+        {batchNotice ? <div role="status" className="survey-relation-notice">{batchNotice}
+          <button type="button" className="survey-tab-view" onClick={() => setBatchNotice('')}>Dismiss</button></div> : null}
+        <SurveyItemList groupActions={(zoneIds, clear) => {
+          const sets = zoneIds.map(zoneId => captureContent({ kind: 'research', zoneId }))
+          return batchMenu(sets.flatMap(set => set ?? []), clear, true)
+        }} onCancelSelection={selectingContent ? cancelSelection : undefined} leading={selectionControls} pinnedZoneIds={pinnedZoneIds} pinnedPages={pageItems(pinnedPages)} todayPages={todayPages} trailing={ordinaryPageRows} pageOrder={{ references: pageReferences, commit(next, expected) {
           const requestId = mintObjectId()
           void useAppStore.getState().executeControl({ schemaVersion: 5, requestId, operation: 'space.survey-list',
             collection: { pageReferences: [...next], expectedPageReferences: [...expected] } }).then(result => {
@@ -1026,9 +1091,16 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       </aside>
       {locationChoice ? <SurveyPanelChoices mode="button" open visible={visible && !controlsCoverPage} choices={locationChoice.choices} facts={useAppStore.getState()}
         onOpenChange={open => { if (!open) setLocationChoice(null) }} onSelect={reference => locationChoice.kind === 'close-page' ? closePage(locationChoice.page, reference) : locationChoice.kind === 'close' ? closeItemTab(locationChoice.zoneId, reference.tabId, locationChoice.subject, reference) : locationChoice.kind === 'note' ? newItemNote(locationChoice.zoneId, reference) : void newItemTab(locationChoice.zoneId, locationChoice.kind, reference)} /> : null}
+      {batch ? <SurveyBatchDialog batch={batch} visible={visible && !controlsCoverPage} catalog={catalog}
+        dismiss={() => setBatch(null)} notice={setBatchNotice} report={reportBatch} review={setReviewingComposition}
+        complete={source => setSelectedSources(current => current.filter(item => item !== source))}
+        close={steps => { intent.current += 1; void tabClose.requestBatch(steps) }} /> : null}
       {tabClose.dialog}
       {reviewingOperation ? <SurveyCompositionResultDialog key={reviewingOperation.requestId} operation={reviewingOperation} visible={visible && !controlsCoverPage} onClose={() => setReviewingComposition(null)} /> : null}
-      {movingSources ? <SurveyMoveTabsDialog onUnconfirmed={setReviewingComposition} onMoved={() => setSelectedSources(current => current.filter(source => !movingSources.includes(source)))} {...(movingIntent ?? {})} sources={movingSources} catalog={catalog} visible={visible && !controlsCoverPage} onClose={() => { setMovingSources(null); setMovingIntent(null) }} /> : null}
+      {movingSources ? <SurveyMoveTabsDialog onUnconfirmed={setReviewingComposition} onMoved={() => {
+        setSelectedSources(current => current.filter(source => !movingSources.includes(source)))
+        if (movingIntent?.createSurveyGroup && movingIntent.surveyGroupId) list.setRenamingGroupId(movingIntent.surveyGroupId)
+      }} {...(movingIntent ?? {})} sources={movingSources} catalog={catalog} visible={visible && !controlsCoverPage} onClose={() => { setMovingSources(null); setMovingIntent(null) }} /> : null}
       <div className="survey-sidebar-actions"><button type="button" className="survey-new-page" aria-label="New webpage" title="New browser" disabled={opening} onClick={() => void openBrowser('about:blank', true)}><ThemeActionCreateBrowserIcon size={16} /><span>New browser</span></button>
         <Menu.Root modal={false} open={visible && !controlsCoverPage && createMenuOpen} onOpenChange={setCreateMenuOpen}>
           <Menu.Trigger asChild><button type="button" className="survey-icon-button" aria-label="New browser options" title="New browser options" disabled={opening}><ThemeNavigationDisclosureIcon size={12} /></button></Menu.Trigger>

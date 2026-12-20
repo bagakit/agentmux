@@ -66,8 +66,9 @@ class SurveyPointerSensor extends PointerSensor {
 const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
-export function SurveyItemList({ model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
+export function SurveyItemList({ groupActions, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
   pageOrder?: { references: readonly AgentMuxSurveyPageReference[]; commit(next: readonly AgentMuxSurveyPageReference[], expected: readonly AgentMuxSurveyPageReference[]): void }
+  groupActions?(zoneIds: string[], clear: () => void): ReactNode
   onCancelSelection?: (() => void) | undefined
   leading?: ReactNode
   trailing?: ReactNode
@@ -305,6 +306,7 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
       {leading}
       {pickedGroups.length > 0 && !onCancelSelection && !sidebarCollapsed ? <div className="survey-composition-toolbar">
         <span role="status">{pickedGroups.length} {pickedGroups.length === 1 ? 'group' : 'groups'} selected</span>
+        {groupActions?.(pickedGroups.flatMap(group => group.zoneIds), clearGroups)}
         <button type="button" aria-label="Cancel group selection" onClick={clearGroups}>Cancel</button>
       </div> : null}
       {pinnedZoneIds.length || pinnedPages ? <div className="survey-pinned-items" role="group" aria-label="Pinned Survey items">

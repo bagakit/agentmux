@@ -11,11 +11,11 @@ import { SelectionField } from './SelectionField'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
 /** One opening holds its original source; target choices always name exact existing display Groups. */
-export function SurveyMoveTabsDialog({ sources, catalog, visible, onClose, intent, requestId, surveyGroupId, onMoved, onUnconfirmed }: {
+export function SurveyMoveTabsDialog({ sources, catalog, visible, onClose, intent, requestId, surveyGroupId, createSurveyGroup, onMoved, onUnconfirmed }: {
   onMoved?(): void
   onUnconfirmed?(requestId: string): void
   intent?: SurveyCompositionDestinationIntent; requestId?: string
-  surveyGroupId?: string | null
+  surveyGroupId?: string | null; createSurveyGroup?: true
   sources: readonly SurveyCompositionSource[]; catalog: AgentMuxSpaceCatalog | null; visible: boolean; onClose(): void
 }) {
   const names = useAppStore(state => state.surveyExplorationNames), collected = useAppStore(state => state.surveyCollectedZones)
@@ -35,7 +35,7 @@ export function SurveyMoveTabsDialog({ sources, catalog, visible, onClose, inten
     if (!destination || pending.current || consumed) return
     pending.current = true; setBusy(true); setIssue(null)
     const result = await useAppStore.getState().composeSurveyTabs({ requestId: requestId ?? mintObjectId(), sources, target: destination.target,
-      ...(surveyGroupId === undefined ? {} : { surveyGroupId }) })
+      ...(createSurveyGroup ? { createSurveyGroup } : {}), ...(surveyGroupId === undefined ? {} : { surveyGroupId }) })
     pending.current = false
     if (!mounted.current) return
     setBusy(false)
@@ -46,8 +46,8 @@ export function SurveyMoveTabsDialog({ sources, catalog, visible, onClose, inten
   return <Dialog.Root open={visible} onOpenChange={open => { if (!open) onClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
       <Dialog.Content className="confirmation-dialog dialog-surface">
-        <Dialog.Title className="confirmation-dialog__title">{intent?.kind === 'new-research' ? 'Combine into new research' : `${moveLabel} to research`}</Dialog.Title>
-        <Dialog.Description className="confirmation-dialog__description">{intent?.kind === 'new-research' ? 'Keep these original pages and Tabs. Choose where this independent research belongs.' : mixed ? 'Move only the selected exact pages and complete Tabs. Other panels stay in place.' : pageOnly ? 'Move only the selected pages. Other panels in their current Tabs stay in place.' : 'Keep each selected Tab’s pages, notes and running Agents together.'} Choose the research and its exact display location.</Dialog.Description>
+        <Dialog.Title className="confirmation-dialog__title">{createSurveyGroup ? 'New list group' : intent?.kind === 'new-research' ? 'Combine into new research' : `${moveLabel} to research`}</Dialog.Title>
+        <Dialog.Description className="confirmation-dialog__description">{createSurveyGroup ? 'Combine the selected pages and Tabs into one research in a new list group. Other panels stay in place.' : intent?.kind === 'new-research' ? 'Keep these original pages and Tabs. Choose where this independent research belongs.' : mixed ? 'Move only the selected exact pages and complete Tabs. Other panels stay in place.' : pageOnly ? 'Move only the selected pages. Other panels in their current Tabs stay in place.' : 'Keep each selected Tab’s pages, notes and running Agents together.'}{newResearch ? ' Choose its display location.' : ' Choose the research and its exact display location.'}</Dialog.Description>
         {sources.length > 1 ? <details className="confirmation-dialog__description"><summary>{scope}</summary><ul>
           {sources.map((source, index) => <li key={index}>{source.kind === 'page'
             ? `Page · ${(source.tab.regions[source.regionId] as { title?: string }).title || 'Original page'}`
@@ -58,7 +58,7 @@ export function SurveyMoveTabsDialog({ sources, catalog, visible, onClose, inten
         {!destinations.length ? <p role="status" className="confirmation-dialog__description">{newResearch ? 'An original location is not confirmed. Restore that position, then combine this same content.' : 'Create another research first. Your original content stays here.'}</p> : null}
         {issue ? <p role="alert" className="surface-inline-error">{issue}</p> : null}
         <footer className="confirmation-dialog__actions"><Button type="button" onClick={onClose}>{busy ? 'Keep working' : 'Cancel'}</Button>
-          <Button type="button" variant="secondary" disabled={!destination || busy || consumed} onClick={() => void move()}>{busy ? 'Moving…' : intent?.kind === 'new-research' ? 'Create research' : moveLabel}</Button></footer>
+          <Button type="button" variant="secondary" disabled={!destination || busy || consumed} onClick={() => void move()}>{busy ? 'Moving…' : createSurveyGroup ? 'Create group' : intent?.kind === 'new-research' ? 'Create research' : moveLabel}</Button></footer>
       </Dialog.Content>
     </DocumentOverlayPortal>
   </Dialog.Root>

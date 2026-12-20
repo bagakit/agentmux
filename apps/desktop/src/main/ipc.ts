@@ -2704,6 +2704,11 @@ export async function registerIpc(args: {
     },
     workbench: contents
   })
+  handle('browser:readPageSummary', async (id: unknown, navigationId: unknown, url: unknown) => {
+    if (typeof id !== 'string' || !id || typeof navigationId !== 'string' || !navigationId || typeof url !== 'string' || !url)
+      throw new TypeError('A page excerpt requires an exact Browser, navigation and URL.')
+    return await browsers.readPageSummary(id, navigationId, url)
+  })
   handle('browser:findInPage', async (id: unknown, text: unknown, request: unknown) => {
     const forward = request && typeof request === 'object' ? Reflect.get(request, 'forward') : undefined
     const newSession = request && typeof request === 'object' ? Reflect.get(request, 'newSession') : undefined

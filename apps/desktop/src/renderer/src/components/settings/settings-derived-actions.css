@@ -69,8 +69,8 @@
 .derive-inputs__bounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
 .derive-inputs__bounds label { display: flex; align-items: center; gap: var(--sp-2); }
 .derive-inputs__bounds input { width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
-.derive-inputs__citations { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-4); color: var(--text); cursor: pointer; }
-.derive-inputs__citations small { margin-inline-start: var(--sp-2); }
+.derive-inputs__citations, .derive-inputs__browser { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-4); color: var(--text); cursor: pointer; }
+.derive-inputs__citations small, .derive-inputs__browser small { margin-inline-start: var(--sp-2); }
 .derive-inputs__examples { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-5); border-top: 1px solid var(--line-soft); margin-top: var(--sp-4); padding-top: var(--sp-3); }
 .derive-inputs__examples > span { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .derive-inputs__examples [data-eligible='false'] { color: var(--text-3); }

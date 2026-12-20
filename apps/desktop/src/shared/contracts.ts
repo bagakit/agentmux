@@ -2525,6 +2525,7 @@ export type AgentMuxDesktopApi = {
     stopLoading(id: string, navigationId: string): Promise<void>
     /** A person's reading zoom; Chromium keeps it for the page's site in the Browser's Profile. */
     zoom(id: string, step: BrowserZoomStep): Promise<void>
+    readPageSummary(id: string, navigationId: string, url: string): Promise<string>
     findInPage(id: string, text: string, request: BrowserFindInPageRequest): Promise<BrowserFindInPageResult>
     stopFindInPage(id: string, request: { focusPage: boolean }): Promise<void>
     switchProfile(id: string, profileId: string): Promise<BrowserProfileBinding>

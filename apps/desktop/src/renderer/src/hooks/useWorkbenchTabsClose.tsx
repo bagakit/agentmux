@@ -18,8 +18,13 @@ import { observeWorkbenchDocumentReturn, workbenchDocumentHasPlacement, workbenc
 import type { WorkbenchWindowDocument } from '../../../shared/workbench-windows'
 
 export type WorkbenchTabsCloseRequest = { workspaceId: string; group: Pick<TabGroup, 'id' | 'tabOrder'>; tabIds: readonly string[]; subject?: string; keepAgentSessions?: boolean }
-type CloseRequest = Omit<WorkbenchTabsCloseRequest, 'group'> & { group: WorkbenchTabsCloseRequest['group'] | null; regionId?: string }
-type Pending = { request: CloseRequest; subject: string; remaining: string[]; record: SpaceCloseReceipt; keep: SpaceCloseReceipt | null; confirmation: LastViewCloseConfirmation }
+type CloseRequest = Omit<WorkbenchTabsCloseRequest, 'group'> & { group: WorkbenchTabsCloseRequest['group'] | null; regionId?: string
+  validate?(): boolean
+  onClosed?(): void
+}
+type CloseItem = Omit<CloseRequest, 'tabIds'> & { tabId: string }
+export type CloseStep = () => Promise<CloseItem | null> | CloseItem
+type Pending = { request: CloseItem; subject: string; remaining: CloseStep[]; record: SpaceCloseReceipt; keep: SpaceCloseReceipt | null; confirmation: LastViewCloseConfirmation }
 
 function tabCloseSubject(state: ReturnType<typeof useAppStore.getState>, tab: WorkbenchTab) {
   const surface = titleWorkbenchSurface(tab)
@@ -31,22 +36,28 @@ function tabCloseSubject(state: ReturnType<typeof useAppStore.getState>, tab: Wo
 export function useWorkbenchTabsClose() {
   const sourceClose = useSourceWorkbenchClose()
   const [pending, setPending] = useState<Pending | null>(null), [closing, setClosing] = useState(false), running = useRef(false)
-  async function advance(request: CloseRequest, ids: readonly string[], approved?: SpaceCloseReceipt): Promise<void> {
-    const remaining = [...ids]
+  // Each step resolves one original target only when the previous close is confirmed.
+  async function advance(remaining: CloseStep[], approved?: { request: CloseItem; record: SpaceCloseReceipt }): Promise<void> {
     try {
       while (approved || remaining.length) {
+        const request = approved?.request ?? await remaining.pop()!()
+        if (!request) continue
+        const validate = () => {
+          if (request.validate && !request.validate()) throw new Error('The original content changed. Review the remaining selection before closing.')
+        }
+        validate()
         const state = useAppStore.getState()
         let applied: Promise<boolean>
         if (approved) {
-          applied = state.applyWorkbenchClose(approved)
+          applied = state.applyWorkbenchClose(approved.record)
           approved = undefined
         } else {
-          const tabId = remaining.shift()!, tab = state.tabs[tabId]
+          const { tabId } = request, tab = state.tabs[tabId]
           const { group, workspaceId, regionId } = request
           if (!tab || group && !state.checkTabClose(workspaceId, group.id, tabId, regionId)) continue
           if (group && requiresSourceWorkbenchClose(state, tabId, regionId)) {
             applied = sourceClose.request({ displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId: regionId ?? tab.layout.activeRegionId },
-              regionId ? 'region' : 'tab', request.subject ?? tabCloseSubject(state, tab), remaining.length > 0)
+              regionId ? 'region' : 'tab', request.subject ?? tabCloseSubject(state, tab), remaining.length > 0 || !!request.onClosed)
           } else {
             const target = !group ? { kind: 'unplaced-tab' as const, workspaceId, tabId }
               : regionId ? { kind: 'region' as const, displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId }
@@ -59,19 +70,24 @@ export function useWorkbenchTabsClose() {
               if (keep && !samePreparedCloseReview(record, keep)) throw new Error('The draft changed while preparing the close choices. Review the current workface and close it again.')
               setPending({ request, subject: request.subject ?? tabCloseSubject(state, tab), remaining, record, keep, confirmation }); return
             }
+            validate()
             applied = state.applyWorkbenchClose(record)
           }
         }
         if (!await applied) return
+        request.onClosed?.()
       }
     } catch (error) { useAppStore.getState().reportError(error) }
   }
-  async function request(input: CloseRequest): Promise<void> {
+  async function requestBatch(steps: CloseStep[]): Promise<void> {
     if (running.current || pending) return
     running.current = true; setClosing(true)
-    const { group, tabIds } = input
-    try { await advance(input, group ? tabIds.filter(id => group.tabOrder.includes(id)) : tabIds) }
+    try { await advance([...steps].reverse()) }
     finally { running.current = false; setClosing(false) }
+  }
+  function request({ tabIds, ...input }: CloseRequest) {
+    const ids = input.group ? tabIds.filter(id => input.group!.tabOrder.includes(id)) : tabIds
+    return requestBatch(ids.map(tabId => () => ({ ...input, tabId })))
   }
   async function requestUnplacedTab(tabId: string, subject: string): Promise<void> {
     const state = useAppStore.getState(), target = unplacedWorkbenchCloseTarget(state, tabId)
@@ -94,7 +110,7 @@ export function useWorkbenchTabsClose() {
     const original = pending, record = keepAgentSessions ? original.keep : original.record
     if (!record) return
     setPending(null); running.current = true; setClosing(true)
-    try { await advance(original.request, original.remaining, record) }
+    try { await advance(original.remaining, { request: original.request, record }) }
     finally { running.current = false; setClosing(false) }
   }
   const copy = pending ? lastViewCloseCopy(pending.confirmation, pending.request.regionId ? 'split' : 'tab') : null
@@ -104,7 +120,7 @@ export function useWorkbenchTabsClose() {
     subject={pending?.subject ?? ''} confirmLabel={copy?.confirmLabel ?? 'Close'}
     {...(copy?.secondaryLabel ? { secondaryLabel: copy.secondaryLabel, onSecondary: () => void confirm(true) } : {})}
     busy={closing} onCancel={() => !closing && setPending(null)} onConfirm={() => void confirm()} />
-  return { request, requestRegion, requestUnplacedTab, dialog: <>{dialog}{sourceClose.dialog}</>, closing, active: closing || pending !== null }
+  return { request, requestBatch, requestRegion, requestUnplacedTab, dialog: <>{dialog}{sourceClose.dialog}</>, closing, active: closing || pending !== null }
 }
 
 /** Window-level intent consumer: a target need not mount or become the current Work to close. */

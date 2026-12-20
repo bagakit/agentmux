@@ -689,6 +689,39 @@ export class BrowserViewManager {
     return this.entries.get(id) === entry && entry.view === view ? context : null
   }
 
+  /** Read one already loaded document, without waking a parked page or changing its selection. */
+  async readPageSummary(id: string, navigationId: string, url: string): Promise<string> {
+    const entry = this.entries.get(id), view = entry?.view, contents = view?.webContents
+    const current = () => entry && this.entries.get(id) === entry && entry.view === view && entry.navigationId === navigationId &&
+      entry.committedNavigationId === navigationId && contents && !contents.isDestroyed() && !contents.isLoadingMainFrame() && contents.getURL() === url
+    if (!contents || !current()) throw new Error('The original page is unavailable or navigating.')
+    const read = contents.executeJavaScriptInIsolatedWorld(BROWSER_SELECTION_WORLD_ID, [{ code: String.raw`(() => {
+      const root = document.querySelector('article,main,[role="main"]') || document.body
+      if (!root) return ''
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      let text = ''
+      for (let i = 0; i < 3000 && text.length <= 600; i++) {
+        const node = walker.nextNode()
+        if (!node) break
+        const el = node.parentElement
+        if (!el || !node.nodeValue.slice(0, 1200).trim() || el.isContentEditable ||
+            el.closest('nav,form,label,input,textarea,select,button,script,style,noscript,template,[hidden],[aria-hidden="true"]') ||
+            !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue
+        text += ' ' + node.nodeValue.slice(0, 1200).replace(/\s+/g, ' ').trim()
+      }
+      text = text.trim()
+      return text.length > 600 ? text.slice(0, 599).trimEnd() + '…' : text
+    })()` }])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Page text was not available in time.')), 5000)
+    })
+    const text: unknown = await Promise.race([read, deadline]).finally(() => clearTimeout(timer))
+    if (!current()) throw new Error('The original page changed during extraction.')
+    if (typeof text !== 'string' || !text) throw new Error('No readable page text was found.')
+    return text
+  }
+
   private objectLink(entry: Pick<BrowserEntry, 'storage'>, url: string): string | undefined {
     return 'capsule' in entry.storage ? browserObjectLink({ url,
       capsuleId: entry.storage.capsule.record.capsuleId, capsuleOrigin: entry.storage.capsuleOrigin,

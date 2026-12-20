@@ -7,11 +7,22 @@ export const EMPTY_SURVEY_ORGANIZATION: AgentMuxSurveyOrganization = { ungrouped
 
 /** Move only an original Zone reference; never change its content or membership. */
 export function moveSurveyListItem(base: AgentMuxSurveyOrganization, zoneId: string, target: string | null, index?: number): AgentMuxSurveyOrganization {
-  const next = { ungrouped: base.ungrouped.filter(id => id !== zoneId),
-    groups: base.groups.map(group => ({ ...group, zoneIds: group.zoneIds.filter(id => id !== zoneId) })) }
+  return moveSurveyListItems(base, [zoneId], target, index)
+}
+
+export function moveSurveyListItems(base: AgentMuxSurveyOrganization, zoneIds: string[], target: string | null, index?: number): AgentMuxSurveyOrganization {
+  const moving = new Set(zoneIds)
+  const retained = (ids: string[]) => ids.filter(id => !moving.has(id))
+  const next = { ungrouped: retained(base.ungrouped),
+    groups: base.groups.map(group => ({ ...group, zoneIds: retained(group.zoneIds) })) }
   const ids = target === null ? next.ungrouped : next.groups.find(group => group.groupId === target)?.zoneIds
-  if (ids) ids.splice(index ?? ids.length, 0, zoneId)
+  if (!ids) return base
+  ids.splice(index ?? ids.length, 0, ...moving)
   return next
+}
+
+export function withSurveyGroup(base: AgentMuxSurveyOrganization, groupId: string): AgentMuxSurveyOrganization {
+  return { ...base, groups: [...base.groups, { groupId, name: 'New group', collapsed: false, zoneIds: [] }] }
 }
 
 /** Restore only client presentation. Missing topology never retires a saved reference. */

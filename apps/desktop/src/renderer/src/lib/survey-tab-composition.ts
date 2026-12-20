@@ -28,6 +28,7 @@ export type SurveyCompositionRequest = {
   target: SurveyCompositionTarget
   /** User list placement, distinct from the target's physical display Group. */
   surveyGroupId?: string | null
+  createSurveyGroup?: true
 }
 export type SurveyCompositionPlan = {
   graph: AgentMuxSpatialGraph
@@ -87,7 +88,10 @@ function keepDisplaySelection(before: WorkspaceLayout | undefined, after: Worksp
 /** Pure whole-request preparation. Promotion has no side effect until one original Core CAS accepts the complete graph. */
 export function planSurveyTabComposition(state: AppState, topics: readonly ScratchTopicSnapshot[], base: AgentMuxSpatialGraph,
   request: SurveyCompositionRequest): SurveyCompositionPlan {
-  if (request.surveyGroupId !== undefined && request.surveyGroupId !== null && !state.surveyOrganization.groups.some(group => group.groupId === request.surveyGroupId))
+  if (request.createSurveyGroup) {
+    if (!request.surveyGroupId || request.target.kind !== 'new-research' || state.surveyOrganization.groups.some(group => group.groupId === request.surveyGroupId))
+      changed('This new Survey list group is no longer available.')
+  } else if (request.surveyGroupId !== undefined && request.surveyGroupId !== null && !state.surveyOrganization.groups.some(group => group.groupId === request.surveyGroupId))
     changed('The selected Survey list group no longer exists.')
   // The desktop is a partial projection. Start from the confirmed document and check the
   // actual owners, not the enumeration order or presentation metadata of unrelated Tabs.

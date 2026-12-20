@@ -1594,6 +1594,7 @@ const mockApi: AgentMuxDesktopApi = {
       const current = requireMockBrowser(id)
       publishMockBrowser({ ...current, zoomFactor: steppedBrowserZoom(current.zoomFactor ?? DEFAULT_BROWSER_ZOOM_FACTOR, step) })
     },
+    readPageSummary: async () => { throw new Error('Page text is unavailable in the web preview.') },
     findInPage: async (id) => ({ status: 'found', navigationId: requireMockBrowser(id).navigationId, activeMatchOrdinal: 0, matches: 0 }),
     stopFindInPage: async (id) => { requireMockBrowser(id) },
     switchProfile: async (id, profileId) => {

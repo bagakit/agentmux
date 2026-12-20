@@ -18,10 +18,10 @@ const INPUTS = [
 ] as const
 type Rule = Pick<AgentDerivedAction, 'base' | 'sourceCount' | 'inputConditions'>
 
-export function inputSummary({ scope, minItems = 1, maxItems, citations }: AgentDeriveInputConditions): string {
+export function inputSummary({ scope, minItems = 1, maxItems, citations, browser }: AgentDeriveInputConditions): string {
   const count = maxItems === minItems ? String(minItems) : maxItems ? `${minItems}–${maxItems}` : `${minItems}+`
   const noun = scope === 'excerpts' ? 'excerpt' : scope === 'references' ? 'reference' : 'item'
-  return `${count} ${noun}${count === '1' ? '' : 's'}${scope === 'mixed' ? ' · Any mix' : ''}${citations ? ' · Citations' : ''}`
+  return `${count} ${noun}${count === '1' ? '' : 's'}${scope === 'mixed' ? ' · Any mix' : ''}${citations ? ' · Citations' : ''}${browser ? ' · Browser' : ''}`
 }
 
 function Choices<T extends string>({ label, values, selected, change }: {
@@ -99,6 +99,10 @@ export function DerivedActionInputs({ action, conditions = { scope: 'references'
       }} />
       <span>Request citations <small>Link claims to the selected excerpts.</small></span>
     </label> : null}
+    <label className="derive-inputs__browser">
+      <Switch checked={!!conditions.browser} onChange={event => update({ inputConditions: { ...conditions, browser: event.target.checked } })} />
+      <span>Accept Browser pages <small>Survey sends {conditions.scope === 'references' ? 'links' : 'links and page excerpts'}. Each page counts as one item. Agent counts apply only to Agent sources.</small></span>
+    </label>
     <DerivedInputExamples action={action} />
   </fieldset>
 }

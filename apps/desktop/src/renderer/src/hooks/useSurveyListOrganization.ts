@@ -3,7 +3,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentMuxSurveyOrganization } from '@agentmux/core/control'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useAppStore } from '../store'
-import { effectiveSurveyOrganization, moveSurveyListItem, surveyOrganizationZoneIds } from '../lib/survey-list'
+import { effectiveSurveyOrganization, moveSurveyListItem, surveyOrganizationZoneIds, withSurveyGroup } from '../lib/survey-list'
 
 export type SurveyItemGrouping = {
   groups: AgentMuxSurveyOrganization['groups']
@@ -39,7 +39,7 @@ export function useSurveyListOrganization() {
       onMove: groupId => { void commit(moveSurveyListItem(original, zoneId, groupId), expected) },
       onNewGroup: () => {
         const groupId = mintObjectId()
-        const next = moveSurveyListItem({ ...original, groups: [...original.groups, { groupId, name: 'New group', collapsed: false, zoneIds: [] }] }, zoneId, groupId)
+        const next = moveSurveyListItem(withSurveyGroup(original, groupId), zoneId, groupId)
         void commit(next, expected)
         if (useAppStore.getState().surveyOrganization.groups.some(group => group.groupId === groupId)) setRenamingGroupId(groupId)
       } }

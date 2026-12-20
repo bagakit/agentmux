@@ -46,12 +46,14 @@ export type AgentDeriveInputConditions = {
   minItems?: number
   maxItems?: number
   citations?: boolean
+  /** Also accept Browser pages. Item limits apply per page, independently of Agent count. */
+  browser?: boolean
 }
 
 /** These tasks need their own addressable reply. Their IDs are in the preset namespace. */
 export const AGENT_MATERIAL_PRESETS = immutableRows([
   { id: 'reply-summary', base: 'new-agent', label: 'Summarize with citations', description: 'Summarize selected evidence and cite the originals.',
-    sourceCount: 'both', inputConditions: Object.freeze({ scope: 'excerpts', minItems: 1, citations: true }) },
+    sourceCount: 'both', inputConditions: Object.freeze({ scope: 'excerpts', minItems: 1, citations: true, browser: true }) },
   { id: 'compare-versions', base: 'new-agent', label: 'Compare versions', description: 'Compare a baseline and a revision from the same Agent.',
     sourceCount: 'single', inputConditions: Object.freeze({ scope: 'excerpts', minItems: 2, maxItems: 2, citations: true }) },
   { id: 'cross-review', base: 'new-agent', label: 'Cross-review', description: 'Check agreement and evidence from different Agents.',
@@ -223,8 +225,8 @@ export function agentDeriveTargets(action: AgentBuiltInDerivedActionId | 'task' 
 function parseInputConditions(value: unknown, sourceCount: AgentDerivedActionSourceCount = 'single'): AgentDeriveInputConditions {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('Choose the kinds of input for this action.')
   const fields = value as Record<string, unknown>
-  if (Object.keys(fields).some(key => !['scope', 'minItems', 'maxItems', 'citations'].includes(key)))
-    invalid('Input conditions accept scope, minItems, maxItems and citations.')
+  if (Object.keys(fields).some(key => !['scope', 'minItems', 'maxItems', 'citations', 'browser'].includes(key)))
+    invalid('Input conditions accept scope, minItems, maxItems, citations and browser.')
   const { scope } = fields
   if (scope !== 'references' && scope !== 'excerpts' && scope !== 'mixed')
     invalid('Choose references, excerpts or mixed for the input scope.')
@@ -240,6 +242,10 @@ function parseInputConditions(value: unknown, sourceCount: AgentDerivedActionSou
   if (scope === 'references' && sourceCount === 'single' && (result.minItems ?? 1) > 1)
     invalid('One Agent supplies only one conversation reference. Allow multiple Agents or accept excerpts.')
   if (sourceCount === 'multiple' && result.maxItems === 1) invalid('Multiple Agents require at least two inputs.')
+  if (Object.hasOwn(fields, 'browser')) {
+    if (typeof fields.browser !== 'boolean') invalid('Set browser to true or false.')
+    result.browser = fields.browser
+  }
   if (Object.hasOwn(fields, 'citations')) {
     if (scope !== 'excerpts' || typeof fields.citations !== 'boolean') invalid('Only excerpts can set citations to true or false.')
     result.citations = fields.citations
@@ -284,6 +290,12 @@ function inputIssue(conditions: AgentDeriveInputConditions | undefined, count: n
   const { minItems, maxItems } = conditions ?? {}
   if (minItems !== undefined && count < minItems) return 'Choose at least ' + minItems + ' inputs.'
   if (maxItems !== undefined && count > maxItems) return 'Choose at most ' + maxItems + (maxItems === 1 ? ' input.' : ' inputs.')
+}
+
+export function acceptsBrowserPages(action: DeriveTask, count: number): boolean {
+  const conditions = action.inputConditions
+  return action.base === 'new-agent' && conditions?.browser === true && Number.isSafeInteger(count) && count > 0 &&
+    !inputIssue(conditions, count, conditions.scope === 'references' ? 'reference' : 'excerpt')
 }
 
 /** Pure Settings preview only. Delivery requires the original ordered inputs and an authorized target. */
