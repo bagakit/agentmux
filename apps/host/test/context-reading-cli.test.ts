@@ -152,7 +152,9 @@ it('negotiates column groups on the personal CLI and keeps detailed reads flat o
       ] : [{kind:'text',text:event.text}]
     }
   })
-  const page = await cli('context.sources',{source,rich:'structured'})
+  const page = await cli('context.sources',{source,rich:'structured',includeCapabilities:true})
+  expect(page.sources[0]!.capabilities).toEqual(expect.arrayContaining(['history', 'automation']))
+  expect((await cli('context.sources',{source})).sources[0]).not.toHaveProperty('capabilities')
   const rich = page.sources[0]!.canReadRichHistory!
   expect(rich).toBe('structured')
   const item = await cli('context.item',{source,sequence:1,rich})

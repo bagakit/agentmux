@@ -477,3 +477,20 @@ it('uses the exact sent timestamp and sequence together for conversation order',
   expect(() => result('context.sources', earlier, request)).toThrow()
   expect(result('context.sources', earlier, { source, previews:true })).toEqual(earlier)
 })
+
+it('confines channel capabilities to an explicitly requested directory projection', () => {
+  const request = params('context.sources', { source, includeCapabilities: true })
+  const page = (capabilities: unknown) => ({ sources: [{ ...status, capabilities }], next: null })
+  for (const capabilities of [[], ['document'], ['history', 'on-demand', 'document']]) {
+    expect(parseRpcNativeResult('context.sources', page(capabilities), request)).toEqual(page(capabilities))
+    expect(() => result('context.sources', page(capabilities), { source })).toThrow()
+    expect(() => result('context.source', { ...status, capabilities }, policy)).toThrow()
+    expect(() => params('context.source', { ...policy, capabilities })).toThrow()
+  }
+  const missing = { sources: [status], next: null }
+  expect(result('context.sources', missing, request)).toEqual(missing)
+  for (const value of [null, false, 0, 'document', ['unknown'], ['document', 'document'], [{}]]) {
+    expect(() => params('context.sources', { includeCapabilities: value })).toThrow()
+    expect(() => result('context.sources', page(value), request)).toThrow()
+  }
+})
