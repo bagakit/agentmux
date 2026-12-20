@@ -20,6 +20,7 @@ export type SpatialMerge = { graph: AgentMuxSpatialGraph; conflicts: SpatialConf
 type Layout = WorkspaceLayout;
 type TabLayout = WorkbenchViewLayout;
 type Tab = AgentMuxSpatialGraph['tabs'][number];
+type Region = AgentMuxSpatialGraph['regions'][number];
 const ENTITY_FIELDS = [['spaces', 'spaceId'], ['zones', 'zoneId'], ['tabs', 'tabId'], ['regions', 'regionId'], ['bindings', null], ['projectGroups', 'groupId']] as const;
 
 /**
@@ -314,19 +315,19 @@ function withoutMovedRegions(layout: TabLayout, tabId: string, owners: ReadonlyM
   return layout;
 }
 
-// A saved split can precede its Region details. Protect a new or changed
-// address until observed, but let an editor complete a gap it already saw.
-function unobservedLeaves(remote: AgentMuxSpatialGraph, records: ReadonlyMap<string, unknown>,
+// Match the reader: a Region still pointing at its old Tab is also incomplete.
+// Allow the writer to fill a gap only when it saw that same placement and content.
+function unobservedLeaves(remote: AgentMuxSpatialGraph, records: ReadonlyMap<string, Region>,
   base: AgentMuxSpatialGraph, intermediate: AgentMuxSpatialGraph): Set<string> {
   const missing = new Map<string, string>();
   for (const tab of remote.tabs) for (const id of tab.regionIds) {
-    if (!records.has(id)) missing.set(id, tab.tabId);
+    if (records.get(id)?.tabId !== tab.tabId) missing.set(id, tab.tabId);
   }
   for (const known of intermediate === base ? [base] : [base, intermediate]) {
     if (!missing.size) break;
-    const complete = new Set(known.regions.map(region => region.regionId));
+    const observed = new Map(known.regions.map(region => [region.regionId, region]));
     for (const tab of known.tabs) for (const id of tab.regionIds) {
-      if (missing.get(id) !== tab.tabId || complete.has(id)) continue;
+      if (missing.get(id) !== tab.tabId || !sameSpatialValue(observed.get(id), records.get(id))) continue;
       const key = 'region:' + id;
       if (sameSpatialValue(known.resources[key], remote.resources[key])) missing.delete(id);
     }
@@ -341,7 +342,7 @@ function unobservedLeaves(remote: AgentMuxSpatialGraph, records: ReadonlyMap<str
 export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
   intermediate: AgentMuxSpatialGraph = base): SpatialMerge {
   const result = structuredClone(remote), conflicts: SpatialConflict[] = [];
-  const records = new Map<string, unknown>(remote.regions.map(region => [region.regionId, region]));
+  const records = new Map(remote.regions.map(region => [region.regionId, region]));
   const retainedRegions = unobservedLeaves(remote, records, base, intermediate);
   const { retained: retainedTabs, layouts: retainedLayouts } =
     tabsChangedDuringRemoval(base, local, remote, intermediate, retainedRegions);
@@ -360,7 +361,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
       : JSON.stringify([(value as { zoneId: string }).zoneId, (value as { spaceId: string }).spaceId]);
     const index = (values: readonly unknown[] | undefined) => new Map((values ?? []).map(value => [identity(value), value]));
     const original = index(base[field]), changed = index(local[field]);
-    const current = field === 'regions' ? records : index(remote[field]);
+    const current: Map<string, unknown> = field === 'regions' ? records : index(remote[field]);
     const between = intermediate === base ? original : index(intermediate[field]);
     for (const id of new Set([...original.keys(), ...changed.keys(), ...between.keys()])) {
       if (field === 'tabs' && retainedTabs.has(id) || field === 'regions' && retainedRegions.has(id)) continue;
