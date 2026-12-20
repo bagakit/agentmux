@@ -68,7 +68,7 @@ export function parseAgentDiscoveryFilters(value: unknown): AgentDiscoveryFilter
 }
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const issue = (error: unknown) => ({ code: error instanceof AgentMuxError ? error.code : 'AGENT_DISCOVERY_UNAVAILABLE', message: error instanceof Error ? error.message : String(error) })
+const issue = (error: unknown, fallback = 'AGENT_DISCOVERY_UNAVAILABLE') => ({ code: error instanceof AgentMuxError ? error.code : fallback, message: error instanceof Error ? error.message : String(error) })
 const invalidCursor = (): never => { throw new AgentMuxError('Discovery cursor belongs to another route, participant filter or position. Read a fresh first page.', 'AGENT_DISCOVERY_CURSOR_INVALID') }
 
 /** First narrow metadata; only this page's candidates incur a Runtime status read. */
@@ -104,7 +104,7 @@ export async function readAgentDiscovery(scopes: readonly Scope[], filters: Agen
     ])
     const sessions = active.status === 'fulfilled' ? active.value.filter(session => session.hostId === sourceHost) : []
     const activeIds = new Set(sessions.map(session => session.agentSessionId))
-    if (active.status === 'rejected') page.errors.push({ hostId: scope.hostId, agentSessionId: filters.agentSessionId ?? null, ...issue(active.reason) })
+    if (active.status === 'rejected') page.errors.push({ hostId: scope.hostId, agentSessionId: filters.agentSessionId ?? null, ...issue(active.reason, 'AGENT_SESSION_STORE_READ_UNCONFIRMED') })
     if (history.status === 'rejected') page.errors.push({ hostId: scope.hostId, agentSessionId: filters.agentSessionId ?? null, ...issue(history.reason) })
     for (const session of sessions) {
       if (filters.agentSessionId && session.agentSessionId !== filters.agentSessionId || filters.executorId && session.executorId !== filters.executorId ||
