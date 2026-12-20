@@ -6,6 +6,7 @@ import { webcrypto } from 'node:crypto'
 import { act, createElement } from 'react'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { installFileTreeGeometry } from './helpers/file-tree-geometry'
+import { workspaceZoneId } from '../src/shared/space-addresses'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { AgentMuxControlServer, connectAgentMuxRpc, readSpaceSnapshot } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
@@ -22,7 +23,7 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals()
 })
 
-async function fixture() {
+async function fixture(ambiguous = false) {
   vi.resetModules(); window.localStorage.clear(); vi.stubGlobal('crypto', webcrypto)
   const hosts = await sourceFilesHosts(cleanup), source = hosts.sources[1]!
   hosts.routes.set('local', hosts.routes.get(source.id)!)
@@ -31,9 +32,13 @@ async function fixture() {
   const saved = await source.rpc.call('space.folder.register', { runtimeId: source.identity.runtimeId, directory: inspected.resource! })
   const snapshot = await readSpaceSnapshot(source.rpc, saved.reference)
   const zone = snapshot.scope.zones.find(item => item.zoneId === saved.zoneId)!
+  // Another working position is not another Folder registration. Exercise
+  // ambiguity with a second canonical Workspace at the same physical address.
+  const other = { ...zone, workspaceId: 'other-folder', zoneId: workspaceZoneId(saved.reference.spaceId, 'other-folder') }
   await source.rpc.call('space.apply', { reference: saved.reference, expectedRevision: snapshot.revision, changes: {
-    zones: [{ ...zone, zoneId: 'other-working-position' }],
-    bindings: [...snapshot.scope.bindings, { spaceId: saved.reference.spaceId, zoneId: 'other-working-position' }]
+    zones: [{ ...zone, zoneId: 'other-working-position' }, ...(ambiguous ? [other] : [])],
+    bindings: [...snapshot.scope.bindings, { spaceId: saved.reference.spaceId, zoneId: 'other-working-position' },
+      ...(ambiguous ? [{ spaceId: saved.reference.spaceId, zoneId: other.zoneId }] : [])]
   } })
   await writeFile(join(source.project, 'next.txt'), 'Another file in the original resource')
   const { api } = await import('../src/renderer/src/lib/api')
@@ -225,7 +230,7 @@ it.each([false, true])('public Work navigation changes Files while an opened doc
 }, 60000)
 
 it('a late Files observation cannot replace a later public Work choice and true ambiguity never selects a first Source', async () => {
-  const f = await fixture(), id = f.workspace.id
+  const f = await fixture(true), id = f.workspace.id
   await f.store.getState().resolveFilesSource(id)
   let release!: () => void, entered!: () => void
   const gate = new Promise<void>(yes => { release = yes }), started = new Promise<void>(yes => { entered = yes })
@@ -248,11 +253,12 @@ it('a late Files observation cannot replace a later public Work choice and true 
 }, 60000)
 
 it('changing Work preserves an unconfirmed original folder registration without replaying it', async () => {
-  const f = await fixture(), id = f.workspace.id
+  const f = await fixture(true), id = f.workspace.id
   await f.store.getState().resolveFilesSource(id)
   const inspected = await f.source.rpc.call('space.folder.inspect', { runtimeId: f.source.identity.runtimeId, path: f.source.project })
+  expect(inspected.registrations.map(item => item.workspaceId).sort()).toEqual([f.saved.workspaceId, 'other-folder'].sort())
   const packet = { runtimeId: f.source.identity.runtimeId, directory: inspected.resource! }
-  await expect(f.store.getState().useFilesSourceFolder(id, packet)).rejects.toThrow('Several original Folder resources')
+  await expect(f.store.getState().useFilesSourceFolder(id, packet)).rejects.toMatchObject({ code: 'SPACE_REGISTRATION_AMBIGUOUS' })
   expect(f.store.getState().sourceFilesInputs.selections[id]?.registrationStatus).toBe('unknown')
   const calls = vi.mocked(f.api.spaceMounts.call).mock.calls.filter(call => call[0] === 'register').length
   await f.focus('other-working-position')

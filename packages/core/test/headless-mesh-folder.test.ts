@@ -1,5 +1,6 @@
+import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { readSpaceSnapshot } from '../src/space-authority-stream.js'
-import { mkdir, realpath, writeFile, symlink, unlink, rename } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, stat, realpath, writeFile, symlink, unlink, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
@@ -96,16 +97,66 @@ it('an admitted Mesh device registers and reopens the same folder on a standalon
   await expect(remote.call('file.list',{...target,path:'outside',mode:'directory'})).rejects.toMatchObject({code:'SPACE_DIRECTORY_CHANGED'})
   await unlink(join(path,'outside'))
   await expect(remote.call('file.read',{...target,zoneId:'other',path:'original.txt'})).rejects.toMatchObject({code:'SPACE_DIRECTORY_CHANGED'})
+  const original = await remote.call('file.read', { ...target, path: 'original.txt' })
+  if (original.result.status !== 'read' || !original.resource) throw Error('Missing original file')
+  const edit = { ...target, path: 'original.txt', expectedResource: original.resource,
+    expectedRevision: original.result.document.revision, content: 'Original draft' }
+  await chmod(join(path, edit.path), 0o751)
+  const peer = await connect()
+  const writes = await Promise.all([remote.call('file.write', edit), peer.call('file.write', { ...edit, content: 'Concurrent draft' })])
+  expect(writes.map(x => x.result.status).sort()).toEqual(['conflict', 'written'])
+  const committed = writes.find(x => x.result.status === 'written')!.result
+  if (committed.status !== 'written') throw Error('No confirmed save')
+  const kept = writes[0]!.result.status === 'written' ? edit.content : 'Concurrent draft'
+  expect(await readFile(join(path, edit.path), 'utf8')).toBe(kept)
+  expect((await stat(join(path, edit.path))).mode & 0o777).toBe(0o751)
+  await expect(remote.call('file.write',edit)).resolves.toMatchObject({result:{status:'conflict',observedRevision:committed.revision}})
+  const fresh = { ...target, path: 'new 文本.md' }
+  const absent = await remote.call('file.read', fresh)
+  expect(absent.result).toEqual({status:'deleted'})
+  expect((await remote.call('file.stat',fresh)).result).toMatchObject({status:'observed',observation:{entry:{kind:'absent'}}})
+  const create = { ...fresh, expectedResource: absent.resource!, content: '第一行\n第二行\n', expectedRevision: null }
+  const creations = await Promise.all([remote.call('file.create',create), peer.call('file.create',create)])
+  expect(creations.map(x=>x.result.status).sort()).toEqual(['conflict','written'])
+  expect((await readdir(path)).sort()).toEqual([fresh.path,edit.path])
+  await symlink(scope.root,join(path,'escape'))
+  const escape = 'escape/not-allowed'
+  await expect(remote.call('file.create',{...create,path:escape,expectedResource:{...create.expectedResource,path:escape}}))
+    .rejects.toMatchObject({code:'SPACE_DIRECTORY_CHANGED'})
+  await expect(stat(join(scope.root,'not-allowed'))).rejects.toMatchObject({code:'ENOENT'})
+  await unlink(join(path,'escape'))
+  await expect(remote.call('file.write',{...edit,expectedResource:{...original.resource,zonePath:scope.root}})).rejects.toBeDefined()
+  await peer.dispose()
   await remote.dispose()
   const restarted = await scope.restart()
   expect(restarted.owner.runtimeId).toBe(runtimeId)
   expect(restarted.owner.ownerInstanceId).not.toBe(ownerInstanceId)
   const restored = await connect()
   // Read before any write so a re-registration cannot conceal a lost original.
+  const reread = await restored.call('file.read',{...target,path:edit.path})
+  expect(reread.result).toMatchObject({status:'read',document:{revision:committed.revision,content:kept}})
+  expect((await restored.call('file.read',fresh)).result).toMatchObject({status:'read',document:{content:create.content}})
+  await expect(restored.call('file.write',{...edit,expectedRevision:committed.revision,content:original.result.document.content}))
+    .resolves.toMatchObject({result:{status:'written',revision:edit.expectedRevision}})
+  const cli = objectCliEnvironment(scope.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + scope.socketPath })
+  const created = await restored.call('file.read', fresh)
+  if (created.result.status !== 'read') throw Error('Missing created text')
+  const savedCli = await runCompiledObjectCli(['file', 'write', '--zone', zoneId, '--space', spaceId,
+    '--path', fresh.path, '--resource', JSON.stringify(created.resource),
+    '--expected-revision', created.result.document.revision], cli, 'Saved from CLI')
+  expect(savedCli.code, savedCli.stderr).toBe(0)
+  expect((await restored.call('file.read', fresh)).result).toMatchObject({status:'read',document:{content:'Saved from CLI'}})
+  await unlink(join(path, fresh.path))
+  const createdCli = await runCompiledObjectCli(['file', 'create', '--input', '-'], cli, JSON.stringify(create))
+  expect(createdCli.code, createdCli.stderr).toBe(0)
+  expect(await readFile(join(path, fresh.path),'utf8')).toBe(create.content)
+  await unlink(join(path, fresh.path))
   await verify(restored)
   await expect(restored.call('space.folder.register', input)).resolves.toMatchObject({
     reference, zoneId, workspaceId, revision: saved.revision, created: false, diskDurability: 'confirmed' })
   await rename(path, path+'-prior')
   await mkdir(path)
+  await expect(restored.call('file.create',create)).rejects.toMatchObject({code:'SPACE_DIRECTORY_CHANGED'})
+  expect(await readdir(path)).toEqual([])
   await expect(restored.call('file.list',{...target,path:'.',mode:'directory'})).rejects.toMatchObject({code:'SPACE_DIRECTORY_CHANGED'})
 }, 120_000)
