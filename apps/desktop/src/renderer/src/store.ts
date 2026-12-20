@@ -551,7 +551,7 @@ import {
   type WorkbenchTab,
   fileDocumentKey, fileDocumentWorkspace
 } from './lib/workbench-tabs'
-import { checkpointTerminalViewReadings } from './lib/terminal-view-observation'
+import { checkpointTerminalViewReadings, terminalViewReadingsPending } from './lib/terminal-view-observation'
 import { pruneTerminalRegionReading } from './lib/terminal-region-reading'
 import { assertUnreachableSurface, isAgentOrLauncherSurface, isSessionSurface, surfaceCloseObligations } from './lib/workbench-surface-kinds'
 import { resolveSpatialCommit } from './lib/control-spatial-commit'
@@ -18952,7 +18952,7 @@ async function saveRendererState(intent: 'reload' | 'quit' | 'retry'): Promise<v
     if (spatial !== coreSpatialPersistence) throw new Error('The Core spatial owner changed while saving. The current workface is retained; retry saving through its current owner.')
     const state = useAppStore.getState()
     if (spatial?.ready && !spatial.pendingChanges && !persistentWorkbenchStorage.pending() && !auxiliaryUserDataPending() &&
-        !editorDraftsPending() && rootAuthoredRevision === rootConfirmedAuthoredRevision &&
+        !editorDraftsPending() && !terminalViewReadingsPending() && rootAuthoredRevision === rootConfirmedAuthoredRevision &&
         !Object.values(state.savingDocuments).some(Boolean) && !Object.values(state.fileViewReading).some(value => value.input > value.acknowledged) &&
         sameSpatialValue(captureSpatialWorkbench(spatial), spatial.current!.graph)) return
   }

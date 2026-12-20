@@ -2676,21 +2676,30 @@ function TerminalViewOwner({
     const focusFrame = focusWindow.requestAnimationFrame(() => {
       if (!disposed) focusUnclaimedTerminal(terminal)
     })
+    // Compare only the user's viewport and selection. Continuing live output
+    // at the latest row must not by itself keep an application from quitting.
+    const readingIntent = () => {
+      const reading = captureTerminalReading(terminal)
+      return JSON.stringify([reading?.viewport, reading?.selection])
+    }
+    let confirmedIntent: string | undefined
+    const readableRegion = () => readingCutKnown && readyForLiveOutput && !readingUnconfirmed && linkPreviewWrites === 0
+      ? readingRegion() : undefined
     const checkpointReading = async (): Promise<void> => {
-      const regionId = readingRegion()
-      if (!regionId || !readingCutKnown || !readyForLiveOutput || linkPreviewWrites !== 0) return
-      // The first available row is not a new user preference.
-      if (readingUnconfirmed) return
+      const regionId = readableRegion()
+      if (!regionId) return
+      const intent = readingIntent()
       const record = rememberTerminalRegionReading(regionId, readingSource, {
         throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {})
       }, terminal)
-      if (JSON.stringify(record) === JSON.stringify(savedReading)) return
-      try {
+      if (JSON.stringify(record) !== JSON.stringify(savedReading)) {
         await api.ui.writeTerminalRegionReading(regionId, record)
         savedReading = record
-      } catch (error) { reportError(error) }
+      }
+      confirmedIntent = intent
     }
-    const releaseCheckpoint = readingRegionId && registerTerminalReadingCheckpoint(readingRegionId, checkpointReading)
+    const releaseCheckpoint = readingRegionId && registerTerminalReadingCheckpoint(readingRegionId, checkpointReading,
+      () => Boolean(readableRegion()) && confirmedIntent !== readingIntent())
     return () => {
       disposed = true
       delivery.flush()
@@ -2706,7 +2715,7 @@ function TerminalViewOwner({
       }
       if (stopReadingIntent) cleanup(stopReadingIntent)
       if (releaseCheckpoint) cleanup(releaseCheckpoint)
-      cleanup(() => { void checkpointReading() })
+      cleanup(() => { void checkpointReading().catch(error => reportError(error)) })
       cleanup(() => focusWindow.cancelAnimationFrame(focusFrame))
       cleanup(() => incidents?.mark('observation-unavailable'))
       cleanup(() => initialRecovery.dispose())
