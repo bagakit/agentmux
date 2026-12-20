@@ -235,6 +235,59 @@ it('discards an obsolete batch when another writer advances the stream protectio
   expect(body(3)).toBe(json[2])
 })
 
+it('stops reading ahead once the first two old tools fill the batch', async ({ task, onTestFinished }) => {
+  const probe = await messageJournalIo()
+  onTestFinished(() => probe.close())
+  const observations = []
+  for (const count of [4, 64]) {
+    const { prepared, path, trigger, db, body, json } = await fixture(onTestFinished, count)
+    probe.target(path)
+    await trigger('prepare')
+    probe.reset()
+    await prepared()
+    const read = probe.stats()
+    expect(read).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
+    expect(read.readBytes).toBeGreaterThan(0)
+    await trigger('publish')
+    expect(body(2)).toBeInstanceOf(Uint8Array)
+    expect(body(3)).toBeInstanceOf(Uint8Array)
+    expect(body(4)).toBe(json[3])
+    expect(db.prepare('SELECT after_id FROM captured_frame_progress').get()?.after_id).toBe(3)
+    observations.push({ count, ...read })
+  }
+  Object.assign(task.meta, { observations })
+  // A larger tree can add lookup pages. The remaining sixty bodies must not
+  // add their leaf pages to every two-tool read.
+  expect(observations[1]!.readBytes - observations[0]!.readBytes).toBeLessThan(32 * 1024)
+})
+
+it('resumes at a deferred last row of a full window even across a rowid gap', async ({ onTestFinished }) => {
+  const { prepared, path, db, trigger, body, json, commits, tools, id } = await fixture(onTestFinished, 64)
+  db.exec('UPDATE captured_retirement_cuts SET after_sequence=61; UPDATE captured_record_versions SET rowid=512 WHERE sequence=64')
+  let now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  onTestFinished(() => { clock.mockRestore() })
+  await trigger('prepare')
+  await prepared()
+  await trigger('publish')
+  expect(body(61)).toBe(json[60])
+  expect(body(62)).toBeInstanceOf(Uint8Array)
+  expect(body(63)).toBeInstanceOf(Uint8Array)
+  expect(body(64)).toBe(json[63])
+  const progress = () => db.prepare('SELECT after_id,through_id FROM captured_frame_progress').get()
+  expect(progress()).toEqual({ after_id: 511, through_id: 513 })
+  now += 1000
+  const writer = new AgentMuxFileAgentSessionStore(path)
+  await trigger('resume', writer)
+  await prepared()
+  await trigger('finish', writer)
+  expect(progress()).toEqual({ after_id: 513, through_id: 513 })
+  const { id: recordId, revision } = commits[63]!.position
+  expect(decodeCapturedFrame(body(64) as Uint8Array, revision)).toEqual(Buffer.from(json[63]!))
+  const page = await new AgentMuxFileAgentSessionStore(path).readCapturedHistory(id, { recordId, recordRevision: revision, throughSequence: 64 })
+  expect(page.records[0]?.item).toEqual(tools[63])
+})
+
 it('releases overflow pages with a fixed metadata window and no repeated write or extra saved copy', async ({ task, onTestFinished }) => {
   const probe = await messageJournalIo()
   onTestFinished(() => probe.close())
