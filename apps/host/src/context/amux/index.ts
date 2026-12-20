@@ -1,6 +1,6 @@
 import { withoutLabels } from '../human/signals.js'
 import { messageResource } from '../human/message-resource.js'
-import { AgentMuxError, isHumanSourceMethod, isDocumentOnlyChannel, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
+import { AgentMuxError, contextCapabilitiesForReader, isHumanSourceMethod, isDocumentOnlyChannel, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -127,7 +127,11 @@ export class ContextMux implements UserContextPort {
         return { adapterId, accountId, conversations: page.conversations, ...(page.partial && { partial: page.partial }),
           next: page.next === null ? null : JSON.stringify([...scope, page.next]) }
       }
-      case 'context.connectors': return this.adapters.connectors()
+      case 'context.connectors': {
+        const { acceptCapabilities } = input as UserContextParamsMap['context.connectors']
+        const { connectors } = this.adapters.connectors()
+        return { connectors: connectors.map(row => ({ ...row, capabilities: contextCapabilitiesForReader(row.capabilities, acceptCapabilities) })) }
+      }
       case 'context.accounts': {
         const channel = this.adapters.channel((input as UserContextParamsMap['context.accounts']).adapterId)
         if (!channel.accounts) throw new AgentMuxError('This connector does not list saved accounts.', 'CONTROL_UNAVAILABLE')
@@ -144,7 +148,7 @@ export class ContextMux implements UserContextPort {
         return { adapterId: channel.adapterId, accountId }
       }
       case 'context.sources': {
-        const { source, after, previews, order, rich, includeCapabilities } = input as UserContextParamsMap['context.sources']
+        const { source, after, previews, order, rich, includeCapabilities, acceptCapabilities } = input as UserContextParamsMap['context.sources']
         const project = rich === 'structured' ? this.project : isStyledHistory(rich) ? this.adapters.messageParts : undefined
         let budget = 256 * 1024
         const preview = (row: HumanSource) => {
@@ -152,7 +156,7 @@ export class ContextMux implements UserContextPort {
           if (avatarDataUrl) budget -= avatarDataUrl.length
           const capabilities = includeCapabilities ? this.adapters.capabilities(row.source.adapterId) : undefined
           return { ...this.describeSource(row, rich), ...(avatarDataUrl && { avatarDataUrl }),
-            ...(capabilities !== undefined && { capabilities }) }
+            ...(capabilities !== undefined && { capabilities: contextCapabilitiesForReader(capabilities, acceptCapabilities) }) }
         }
         if (!source) {
           const page = this.store.sources.list(after, previews, order, project)
