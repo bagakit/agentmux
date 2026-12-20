@@ -33,21 +33,32 @@ Control the count with `toolkit.mobileConnection.showActiveDevices`.
 
 ## Agent observation
 
-`amux toolkit inspect builtin:agent-observation` reads five minutes of output
+`amux toolkit inspect builtin:agent-observation` reads five minutes of usage
 across supported local sources, including Agents outside AgentMux.
 `amux toolkit watch builtin:agent-observation` shares that read-only stream.
 Divide `observation.outputTokens` by `observation.windowMs / 1000` for Fleet
 in tok/s. Zero sources means unavailable. Check `providers` and `partial`
 before comparing samples. No transcript content or paths are returned.
 
+Compare each metric's `reports` with `observation.reports`. Missing evidence
+for one metric leaves the others usable.
+
+- `input.tokens` includes cached input. Divide by the same window length for input tok/s.
+- `cache.readTokens / cache.inputTokens` uses only reports that provide both counts.
+  A zero denominator gives no hit rate.
+- `decode.intervals * 1000 / decode.generationMs` measures server decode in tok/s.
+  Only responses with matching engine timing contribute. A child Agent needs its
+  own timing even when it shares a backend with its parent.
+
 Desktop defaults to this machine and all executors. Use
 `amux settings inspect toolkit.agentObservation` to discover
 `toolkit.agentObservation.enabled`, `.scope` and `.sessionMetric`.
 The selected scope changes the display only. For a specific Session use
 `amux agent history --host HOST --session ID --source native --kind model-usage`.
-Session estimates exclude paired tool waits. Decode estimates use a completed
-turn's first response with a matching first-token delay. Missing clocks stay
-unknown.
+Session estimates exclude paired tool waits. The single-session Decode estimate
+uses a completed turn's first response with a matching first-token delay.
+It cannot supply missing server timing. If only the timing record changed
+after the last history update, use Refresh to check that Session again.
 
 For custom tools, use the leaf help for `create` or `install` to choose a source,
 `run` for execution and autostart, and `stop` for the exact execution or a
