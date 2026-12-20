@@ -1,6 +1,6 @@
 import { AGENTMUX_DISPLAY_LABEL_RESOURCE, AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph';
 import { deriveObjectId } from '@agentmux/core/object-id';
-import { createWorkbenchViewLayout, closeWorkbenchRegion, groupIds, removeTab, leafIdsMatchRecords, regionIds, type TabGroup, type WorkbenchViewLayout, type WorkspaceLayout } from '@agentmux/layout';
+import { createWorkbenchViewLayout, closeWorkbenchRegion, groupIds, removeTab, leafIdsMatchRecords, regionIds, regionLeafId, replaceLeaf, splitWorkbenchRegion, type TabGroup, type WorkbenchViewLayout, type WorkspaceLayout } from '@agentmux/layout';
 
 /** Compare persisted facts without treating JSON property order as a content change. */
 export function sameSpatialValue(a: unknown, b: unknown): boolean {
@@ -141,10 +141,41 @@ function mergeLayout(key: string, before: Layout | undefined, middle: Layout | u
   return keepPlaced(merged, before, middle, local, remote, tabs, retained);
 }
 
+type RegionMerge = { retained: ReadonlySet<string>; closed: ReadonlySet<string>; owners: ReadonlyMap<string, string> };
+
+/** Keep the committed replacement in place, applying the independent changes to its siblings. */
+function keepSplitEdits(remote: TabLayout, local: TabLayout, { owners, closed }: RegionMerge, retained: boolean): TabLayout['root'] {
+  const theirs = new Set(regionIds(remote.root));
+  // A file or child page can finish opening during a close. Drop leaves
+  // removed by the ACK before grafting the new branch onto its surviving peer.
+  if (!retained) {
+    if (!regionIds(local.root).some(id => owners.has(id) && !theirs.has(id))) return remote.root;
+    for (const id of regionIds(local.root)) if (!owners.has(id)) local = closeWorkbenchRegion(local, id);
+  }
+  const mine = regionIds(local.root);
+  const shared = mine.filter(id => theirs.has(id) && owners.has(id));
+  // Reuse the local subtree at its sole shared anchor or the vacated position.
+  const anchor = shared.length <= 1 && mine.every(id => owners.has(id))
+    ? shared[0] ?? (retained ? [...theirs].find(id => closed.has(id)) : undefined) : undefined;
+  if (retained) for (const id of theirs) if (id !== anchor && closed.has(id)) remote = closeWorkbenchRegion(remote, id);
+  if (anchor) return replaceLeaf(remote.root, regionLeafId, anchor, local.root);
+  // With competing trees, keep their established geometry and insert new leaves in local reading order.
+  let previous: string | undefined;
+  for (const id of mine) {
+    if (!owners.has(id)) continue;
+    if (!theirs.has(id)) remote = splitWorkbenchRegion(remote, previous ?? shared[0] ?? remote.activeRegionId, previous ? 'right' : 'left', id);
+    previous = id;
+  }
+  return remote.root;
+}
+
 /** A Tab's split tree and its active Region are independent facts; the selection must stay a leaf. */
 function mergeTabLayout(key: string, before: TabLayout | undefined, middle: TabLayout | undefined, local: TabLayout, remote: TabLayout,
-  conflicts: SpatialConflict[]): TabLayout {
-  const root = choose(key + ':tree', before?.root, middle?.root, local.root, remote.root, conflicts).take === 'local' ? local.root : remote.root;
+  regions: RegionMerge, conflicts: SpatialConflict[]): TabLayout {
+  // A replacement can occupy an unchanged leaf. Its saved tree must win over the stale close.
+  const retained = regions.retained.size > 0 && regionIds(remote.root).some(id => regions.retained.has(id));
+  const useLocal = !retained && choose(key + ':tree', before?.root, middle?.root, local.root, remote.root, conflicts).take === 'local';
+  const root = useLocal ? local.root : keepSplitEdits(remote, local, regions, retained);
   const active = choose(key + ':selection', before?.activeRegionId, middle?.activeRegionId, local.activeRegionId, remote.activeRegionId, conflicts)
     .take === 'local' ? local.activeRegionId : remote.activeRegionId;
   const leaves = regionIds(root);
@@ -189,7 +220,7 @@ function tabsChangedDuringRemoval(base: AgentMuxSpatialGraph, local: AgentMuxSpa
     const known = knownPlacements(base.layouts[workspace], intermediate.layouts[workspace]);
     for (const group of layout.groups) for (const id of group.tabOrder) {
       const target = affected(id);
-      if (target && present.has(id) && !known.get(group.id)?.has(id) && !target.has(id)) target.set(id, 'new-placement');
+      if (target && present.has(id) && !known.get(group.id)?.has(id) && (target === layouts || !target.has(id))) target.set(id, 'new-placement');
     }
   }
   return { retained, layouts };
@@ -258,9 +289,11 @@ function rescueNewSplits(result: AgentMuxSpatialGraph, base: AgentMuxSpatialGrap
 }
 
 /** A promoted Region retains its identity. Compare the source splits without leaves now owned by another Tab. */
-function withoutMovedRegions(layout: TabLayout, tabId: string, owners: ReadonlyMap<string, string>): TabLayout {
+function withoutMovedRegions(layout: TabLayout, tabId: string, owners: ReadonlyMap<string, string>): TabLayout | undefined {
   for (const id of regionIds(layout.root)) {
-    if (owners.has(id) && owners.get(id) !== tabId) layout = closeWorkbenchRegion(layout, id);
+    if (!owners.has(id) || owners.get(id) === tabId) continue;
+    if (layout.root.type === 'leaf') return undefined;
+    layout = closeWorkbenchRegion(layout, id);
   }
   return layout;
 }
@@ -274,9 +307,10 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
   const result = structuredClone(remote), conflicts: SpatialConflict[] = [];
   const { retained: retainedTabs, layouts: retainedLayouts } = tabsChangedDuringRemoval(base, local, remote, intermediate);
   const retainedRegions = new Set<string>();
-  // A leaf close protects the tree only. withShownRegions restores its missing
-  // leaves without rolling back edits to surviving Regions or to the Tab.
+  // A new placement needs the original tree. A changed binding protects
+  // only that leaf, so unrelated sibling edits can still be applied.
   for (const [id, change] of retainedLayouts) conflicts.push({ key: 'tabs:' + id + ':' + change });
+  const closedRegions = new Set<string>();
   if (retainedTabs.size) {
     for (const region of remote.regions) if (retainedTabs.has(region.tabId)) retainedRegions.add(region.regionId);
     for (const [id, change] of retainedTabs) conflicts.push({ key: 'tabs:' + id + ':' + change });
@@ -298,7 +332,19 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
         const owned = (tab: unknown) => tab && { ...tab as Tab, name, regionIds };
         before = owned(before); after = owned(after); middle = owned(middle);
       }
-      if (choose(`${field}:${id}`, before, middle, after, current.get(id), conflicts).take !== 'local') continue;
+      let theirs = current.get(id);
+      const closingRegion = field === 'regions' && after === undefined && theirs !== undefined;
+      if (closingRegion) {
+        // A close applies to the content the writer knew, including its own unacknowledged save.
+        const content = (region: unknown, graph: AgentMuxSpatialGraph) => region && [region, graph.resources['region:' + id]];
+        before = content(before, base); middle = content(middle, intermediate); theirs = content(theirs, remote);
+      }
+      if (choose(`${field}:${id}`, before, middle, after, theirs, conflicts).take !== 'local') {
+        if (closingRegion) retainedRegions.add(id);
+        continue;
+      }
+      // A missing Region record alone cannot authorize removing an unknown leaf.
+      if (closingRegion) closedRegions.add(id);
       if (after === undefined) current.delete(id);
       else current.set(id, after);
     }
@@ -306,6 +352,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
   }
   const tabs = new Set(result.tabs.map(tab => tab.tabId));
   const owners = new Map(result.regions.map(region => [region.regionId, region.tabId]));
+  const regions = { retained: retainedRegions, closed: closedRegions, owners };
   // Each writer may detach a different half of a split. Neither can detach the
   // last remaining leaf. Reject the losing move together with its source layout.
   const retainedSplits = new Set<string>();
@@ -326,7 +373,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
   for (const field of ['layouts', 'tabLayouts', 'resources'] as const) {
     for (const id of new Set([...Object.keys(base[field]), ...Object.keys(local[field]), ...Object.keys(intermediate[field])])) {
       if (field === 'resources' && (id === AGENTMUX_DISPLAY_LABEL_RESOURCE || id === AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE)) continue;
-      if (field === 'tabLayouts' && (retainedTabs.has(id) || retainedSplits.has(id) || retainedLayouts.has(id)) || field === 'resources' &&
+      if (field === 'tabLayouts' && (retainedTabs.has(id) || retainedSplits.has(id) || retainedLayouts.get(id) === 'new-placement') || field === 'resources' &&
         (id.startsWith('tab:') && retainedTabs.has(id.slice(4)) || id.startsWith('region:') && retainedRegions.has(id.slice(7)))) continue;
       const before = base[field][id], after = local[field][id], middle = intermediate[field][id], current = remote[field][id];
       // Closing a source Tab must not clear the resource of its detached leaf.
@@ -337,8 +384,15 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
       }
       if (field === 'tabLayouts' && after && current && !sameSpatialValue(after, current)) {
         const source = (layout: TabLayout) => withoutMovedRegions(layout, id, owners);
+        const mine = source(after as TabLayout), theirs = source(current as TabLayout);
+        // A Region close cannot leave an empty Tab or borrow a leaf promoted to another Tab.
+        if (!mine || !theirs) {
+          conflicts.push({ key: `tabLayout:${id}:tree` });
+          result.tabLayouts[id] = mine ?? theirs!;
+          continue;
+        }
         result.tabLayouts[id] = mergeTabLayout(`tabLayout:${id}`, before ? source(before as TabLayout) : undefined, middle ? source(middle as TabLayout) : undefined,
-          source(after as TabLayout), source(current as TabLayout), conflicts);
+          mine, theirs, regions, conflicts);
         continue;
       }
       if (choose(`${field}:${id}`, before, middle, after, current, conflicts).take !== 'local') continue;
