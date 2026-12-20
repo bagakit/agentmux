@@ -1,5 +1,5 @@
 import { configureSessionDatabase } from './agent-session-database.js'
-import { capturedBodyBytes, encodeCapturedBody, capturedFrameWriter, parseCapturedBody, retireCapturedFrame } from './captured-body.js'
+import { capturedBodyBytes, compressCapturedFrame, decodeCapturedFrame, encodeCapturedBody, capturedFrameWriter, parseCapturedBody, retireCapturedFrame } from './captured-body.js'
 import { coldUnavailable, isColdFrame, type ColdFrameCache } from './captured-cold-file.js'
 import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
@@ -64,7 +64,7 @@ const processHeaderTable = `CREATE TABLE IF NOT EXISTS captured_process_headers 
   record_id TEXT NOT NULL, revision TEXT NOT NULL, header_json TEXT NOT NULL, header_revision TEXT NOT NULL,
   PRIMARY KEY(session_id,epoch,sequence))`
 
-export type CapturedMaintenance = CapturedOrderMaintenance & { retired?: RetiredSummary }
+export type CapturedMaintenance = CapturedOrderMaintenance & { retired?: RetiredSummary; compactHeader?: boolean }
 
 // Only a failed projection or a selected historical gap can supply a hint. Do
 // not scan the much larger set of ordinary retirements to find rare misses.
@@ -105,14 +105,55 @@ export class RetiredProcessHeaders {
   }
 }
 
+// An older reader can rebuild a missing projection from a single inline
+// original within the minimum public read budget. Keep text summaries for
+// larger bodies and for frames that could move to a cold segment.
+const inlineHeaderBudget = 4096
+
+function smallInlineBody(body: unknown) {
+  return typeof body === 'string' && body.length <= inlineHeaderBudget && Buffer.byteLength(body) <= inlineHeaderBudget
+}
+
+// The invocation already carries its own live summary in the short original.
+// Reading that same version must not recreate the transient projection.
+function inlineProgress(item: AgentTimelineItem) {
+  return item.kind === 'tool_call' && item.status === 'streaming' && !!item.conversation?.invocations?.length
+}
+
+function encodeHeader(json: string, revision: string) {
+  const bytes = Buffer.byteLength(json)
+  if (bytes < 512) return json
+  try {
+    const frame = compressCapturedFrame(json, revision)
+    if (frame.length + 128 <= bytes) return frame
+  } catch { /* The original text projection remains available. */ }
+  return json
+}
+
+function headerText(value: unknown, revision: string) {
+  if (value instanceof Uint8Array) return decodeCapturedFrame(value, revision).toString('utf8')
+  return String(value)
+}
+
 function putProcessHeader(db: DatabaseSync, id: string, epoch: string, sequence: number, recordId: string,
-  revision: string, header: CapturedConversationProcessHeader, summaryRevision: string) {
+  revision: string, header: CapturedConversationProcessHeader, summaryRevision: string, compact?: boolean) {
+  const json = JSON.stringify(header)
+  // A replay or a repair can meet a valid projection from either writer.
+  // Compare the decoded representation without recompressing or converting it.
+  if (compact === undefined) {
+    const current = db.prepare(`SELECT header_json FROM captured_process_headers WHERE session_id=? AND epoch=?
+      AND sequence=? AND record_id=? AND revision=? AND header_revision=?`)
+      .get(id, epoch, sequence, recordId, revision, summaryRevision)
+    try {
+      if (current && headerText(current.header_json, summaryRevision) === json) return
+    } catch { /* Repair damaged derived bytes using the verified original. */ }
+  }
   db.prepare(`INSERT INTO captured_process_headers VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(session_id,epoch,sequence) DO UPDATE SET record_id=excluded.record_id,revision=excluded.revision,
     header_json=excluded.header_json,header_revision=excluded.header_revision
     WHERE record_id<>excluded.record_id OR revision<>excluded.revision OR header_json<>excluded.header_json
       OR header_revision<>excluded.header_revision`)
-    .run(id, epoch, sequence, recordId, revision, JSON.stringify(header), summaryRevision)
+    .run(id, epoch, sequence, recordId, revision, compact ? encodeHeader(json, summaryRevision) : json, summaryRevision)
 }
 
 /** The read snapshot has closed. Recheck original membership and retirement under the derived writer. */
@@ -128,14 +169,14 @@ export function repairCapturedProcessHeaders(db: DatabaseSync, id: string, epoch
   db.exec('COMMIT')
 }
 
-function updateProcessHeader(db: DatabaseSync, { id, stream, version, retired }: CapturedMaintenance, eligible: boolean) {
+function updateProcessHeader(db: DatabaseSync, { id, stream, version, retired, change, compactHeader }: CapturedMaintenance, eligible: boolean) {
   const { sequence, revision, item } = version
   db.exec(processHeaderTable)
   if (retired) db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND epoch=? AND sequence=?')
     .run(id, stream.epoch, retired.sequence)
   if (eligible) {
     const header = capturedConversationProcessHeader(item)
-    putProcessHeader(db, id, stream.epoch, sequence, item.id, revision, header, conversationRevision(header))
+    putProcessHeader(db, id, stream.epoch, sequence, item.id, revision, header, conversationRevision(header), change && compactHeader)
   }
 }
 
@@ -155,9 +196,12 @@ export function maintainCapturedProjections(db: DatabaseSync, work: CapturedMain
   }
   let order: ReturnType<typeof capturedOrderUpdate>
   try { order = capturedOrderUpdate(db, work) } catch (cause) { warn(cause, CAPTURE_ORDER_UNAVAILABLE) }
-  const eligible = canReadCapturedProcessHeader(version.item)
+  const live = work.compactHeader && inlineProgress(version.item)
+  const eligible = canReadCapturedProcessHeader(version.item) && !live
   const header = retired !== undefined || eligible
-  if (!order && !header) return
+  // A legacy stream may still have no ordering index. A changed live tool
+  // must keep its opportunity to publish a prepared pack or a cleanup hint.
+  if (!order && !header && !(live && work.change)) return
   let headerCommitted = false
   try {
     withProjection(projection => {
@@ -258,7 +302,7 @@ function capturedHead(db: DatabaseSync, id: string, epoch: string, recordId: str
   const record = requireHead(current);
   if (record.item.id !== recordId || record.item.agentSessionId !== id)
     throw new AgentMuxError('The current captured head body disagrees with its original record identity.', 'INVALID_AGENT_TIMELINE');
-  return { ...record, compressed: row.item_json instanceof Uint8Array, kind: row.kind, activity: row.activity };
+  return { ...record, compressed: row.item_json instanceof Uint8Array, compactHeader: smallInlineBody(row.item_json), kind: row.kind, activity: row.activity };
 }
 
 export function hasCapturedActivity(db: DatabaseSync, id: string, epoch: string, recordId: string): boolean {
@@ -289,7 +333,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   const changed = next !== items;
   const header = { epoch: stream.epoch, sequence: stream.sequence, revision: stream.revision, origin: stream.origin, gaps: JSON.parse(stream.gaps_json) };
   if (!changed) {
-    afterCommit?.({ id, stream, version: head! })
+    afterCommit?.({ id, stream, version: head!, compactHeader: head!.compactHeader })
     return { agentSessionId: id, revision: stream.revision, changed: false, mutation, stream: header,
       position: { id: recordId, firstSequence: head!.firstSequence, sequence: head!.sequence, revision: head!.revision } };
   }
@@ -339,6 +383,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
   const firstSequence = head?.firstSequence ?? sequence
   afterCommit?.({ id, stream, version: { sequence, revision: itemRevision, firstSequence, item }, change: { previous },
+    compactHeader: smallInlineBody(body),
     ...(retire && canReadCapturedProcessHeader(head.item)
       ? { retired: { sequence: head.sequence, recordId, revision: head.revision } } : {}) })
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
@@ -442,14 +487,14 @@ function processVersionDecoder(db: DatabaseSync, id: string, epoch: string, rema
   return (row: Record<string, unknown>): ConversationVersion => {
     if (row.item_json !== null) {
       const original = decode(row)
-      if (row.item_json === 'null' && typeof row.header_json === 'string') {
+      if (row.item_json === 'null' && (typeof row.header_json === 'string' || row.header_json instanceof Uint8Array)) {
         repair?.(epoch, { sequence: original.sequence, recordId: String(row.record_id), revision: original.revision })
       }
       return original
     }
     const sequence = Number(row.sequence), recordId = String(row.record_id), revision = String(row.revision)
     try {
-      const header = JSON.parse(String(row.header_json)) as CapturedConversationProcessHeader
+      const header = JSON.parse(headerText(row.header_json, String(row.header_revision))) as CapturedConversationProcessHeader
       if (header.kind === 'captured' && header.item.agentSessionId === id && header.item.id === recordId &&
           conversationRevision(header) === row.header_revision)
         return { sequence, recordId, revision, firstSequence: Number(row.first_sequence), processHeader: header, summaryRevision: String(row.header_revision) }
@@ -467,7 +512,7 @@ function processVersionDecoder(db: DatabaseSync, id: string, epoch: string, rema
       throw new AgentMuxError('The original captured process body disagrees with its selected identity or revision.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
     const processHeader = capturedConversationProcessHeader(original.item)
     const projected = { recordId, firstSequence, sequence, revision, processHeader, summaryRevision: conversationRevision(processHeader) }
-    repair?.(epoch, projected)
+    if (!inlineProgress(original.item) || !smallInlineBody(value.item_json)) repair?.(epoch, projected)
     return projected
   }
 }
@@ -493,8 +538,17 @@ export function readCapturedUserPage(db: DatabaseSync, id: string, input: AgentC
 export function readCapturedProcessPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {},
   maxBytes = CONVERSATION_DEFAULT_READ_BYTES, repair?: CapturedProcessRepair): CapturedConversationPage {
   const { cut, rows, limit, epoch, orderPage } = selectCapturedPage(db, id, input, 'deferred')
-  const records = rows.slice(0, limit).map(processVersionDecoder(db, id, epoch, maxBytes, repair))
-  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, orderPage)
+  const read = processVersionDecoder(db, id, epoch, maxBytes, repair)
+  const records: ConversationVersion[] = []
+  const frozen = !orderPage && input.afterSequence !== undefined && input.throughSequence !== undefined
+  for (const row of rows.slice(0, limit)) {
+    const record = read(row)
+    // Frozen changes need the original input membership. If the next version
+    // fits a fresh page, keep its sequence for that page, not a permanent gap.
+    if (frozen && records.length && 'bodyBytes' in record && record.bodyBytes <= maxBytes) break
+    records.push(record)
+  }
+  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > records.length, input.afterSequence !== undefined, orderPage)
 }
 
 export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit: number, processDetails?: 'deferred',

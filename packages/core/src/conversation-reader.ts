@@ -857,13 +857,20 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
           positions.set(id, record.firstSequence)
         }
         capturedBodyGap = capturedBodyGaps(page.records)[0]
-        let inputGap=false
-        const sourceRows=page.records.flatMap(record=>{
+        const from = cut.inputJournal, to = upper?.inputJournal
+        // A real empty journal has an identity and sequence zero. A missing
+        // boundary cannot authorize an earlier input projected into this batch.
+        const invalidBounds = !!upper && !!(from || to) && (!from || !to || from.queueId !== to.queueId ||
+          from.incarnation !== to.incarnation || from.sequence > to.sequence)
+        let inputGap = invalidBounds
+        const sourceRows = page.records.flatMap(record => {
           const origin = 'item' in record ? record.item?.inputOrigin : undefined
-          if(state.through&&origin){
-            const from=cut.inputJournal,to=upper?.kind==='captured'?upper.inputJournal:undefined
-            if(!to||origin.queueId!==to.queueId||origin.incarnation!==to.incarnation||from&&(origin.queueId!==from.queueId||origin.incarnation!==from.incarnation)){inputGap=true;return []}
-            if(origin.sequence>to.sequence||from&&origin.sequence<=from.sequence)return []
+          if (upper && origin) {
+            if (invalidBounds || !from || !to || origin.queueId !== to.queueId || origin.incarnation !== to.incarnation) {
+              inputGap = true
+              return []
+            }
+            if (origin.sequence > to.sequence || origin.sequence <= from.sequence) return []
           }
           return capturedRows(ref, cut.epoch, record)
         })
@@ -882,7 +889,9 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
         const bodyUnavailable=Boolean(capturedBodyGap)
         const gaps=inputGap?[...(bodyUnavailable?page.stream.gaps.slice(0,-1):page.stream.gaps),{code:'AGENT_CONVERSATION_INPUT_SOURCE_UNCONFIRMED',message:'Original input journal membership is outside or unconfirmed for this frozen range. Retain the original Session.'},...(bodyUnavailable?page.stream.gaps.slice(-1):[])]:page.stream.gaps
         const nextCoverage: ConversationSourceCoverage = { source, origin: stream.origin, readExtent: { from: String(cut.sequence), through: String(sequence) }, earlier: stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: sequence < stream.sequence || bodyUnavailable || inputGap || missing.length ? 'partial' : 'complete-through-cut', gaps: [...missing, ...gaps] }
-        const inputJournal = upper?.inputJournal ?? stream.inputJournal
+        // A partial batch may leave inputs from this same journal range on
+        // the next page. Advancing both cuts now would silently exclude them.
+        const inputJournal = invalidBounds || sequence < stream.sequence ? cut.inputJournal : (upper ?? stream).inputJournal
         rows.push(...sourceRows); cuts[cuts.indexOf(cut)] = { kind: 'captured', epoch: cut.epoch, sequence, ...(inputJournal ? { inputJournal } : {}) }
         more ||= sequence < stream.sequence; coverage[at] = nextCoverage
       } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, String(cut.sequence)) }
