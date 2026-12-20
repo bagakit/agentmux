@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { mintObjectId, mintCapabilityToken } from '@agentmux/core/object-id'
 import { installTextEditContextMenu } from './text-edit-context-menu.js'
 
@@ -348,27 +349,77 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
     return null
   }
 
+  private captureQuitGeometry(): Map<number, WindowGeometry> {
+    const captured = new Map<number, WindowGeometry>()
+    for (const record of this.windows.values()) {
+      if (!record.native || record.native.isDestroyed()) continue
+      record.geometry = this.geometry(record.native)
+      captured.set(record.native.id, record.geometry)
+    }
+    return captured
+  }
+
+  private async saveQuitArrangement(): Promise<Map<number, WindowGeometry>> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new AbortController()
+    const save = async () => {
+      await this.ready
+      deadline.signal.throwIfAborted()
+      const captured = this.captureQuitGeometry()
+      // Unread original arrangement, with no new native window, is not permission to overwrite it.
+      if (this.storageWritable || captured.size) {
+        if (!await this.persistWindows()) throw new Error('The original window arrangement is not yet durable. Current windows are retained; retry saving before Quit.')
+        for (const operation of this.operations.values()) {
+          deadline.signal.throwIfAborted()
+          if (!await this.persistOperation(operation)) throw new Error('The original window operation receipt is not yet durable. Keep its original operation and retry saving before Quit.')
+        }
+        deadline.signal.throwIfAborted()
+        await this.store.flush()
+      }
+      return captured
+    }
+    // A late writer may finish its admitted write. It cannot authorize closing windows.
+    try {
+      return await Promise.race([save(), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new Error('Window saving did not respond within five seconds. Current windows are retained; retry Quit.')
+          deadline.abort(error)
+          reject(error)
+        }, 5_000)
+      })])
+    } finally { clearTimeout(timer) }
+  }
+
   async prepareQuit(saveRenderer?: () => Promise<void>): Promise<void> {
-    // Leave native close protections in place until the final Renderer save.
-    // Edits during the arrangement flush belong to that same checkpoint.
     const contents = this.main.isDestroyed() ? undefined : this.main.webContents
     let replaced = false
     const onCommit = () => { replaced = true }
     contents?.once('did-navigate', onCommit)
     try {
-      await this.ready
-      // Unread original arrangement, with no new native window, is not permission to overwrite it.
-      if (this.storageWritable || [...this.windows.values()].some(record => record.native && !record.native.isDestroyed())) {
-        for (const record of this.windows.values()) if (record.native && !record.native.isDestroyed()) record.geometry = this.geometry(record.native)
-        if (!await this.persistWindows()) throw new Error('The original window arrangement is not yet durable. Current windows are retained; retry saving before Quit.')
-        for (const operation of this.operations.values()) if (!await this.persistOperation(operation)) throw new Error('The original window operation receipt is not yet durable. Keep its original operation and retry saving before Quit.')
-        await this.store.flush()
+      // Neither owner waits for the other to start. If the Renderer finished
+      // first, edits during the native wait still need a final checkpoint.
+      let rendererSaved = false
+      const [native, renderer] = await Promise.allSettled([
+        this.saveQuitArrangement().then(bounds => ({ bounds, rendererSaved })),
+        saveRenderer?.().then(() => { rendererSaved = true })
+      ])
+      if (renderer.status === 'rejected') throw renderer.reason
+      if (native.status === 'rejected') throw native.reason
+      let saved = native.value.bounds
+      if (!replaced && native.value.rendererSaved && isDeepStrictEqual(saved, this.captureQuitGeometry())) await saveRenderer?.()
+      // A move during either wait may still be in the 150ms debounce. Re-save
+      // both owners once, then leave the windows open on further changes.
+      if (!replaced && !isDeepStrictEqual(saved, this.captureQuitGeometry())) {
+        saved = await this.saveQuitArrangement()
+        if (!replaced) await saveRenderer?.()
+        if (!isDeepStrictEqual(saved, this.captureQuitGeometry())) throw new Error('Window positions changed again during saving. Retry Quit to save the current arrangement.')
       }
-      if (!replaced && saveRenderer) await saveRenderer()
       if (replaced) throw new Error('The interface document changed while saving windows. Retry Quit to save the current workbench.')
       this.quitting = true
     } finally { contents?.removeListener('did-navigate', onCommit) }
   }
+
+  cancelQuit(): void { this.quitting = false }
 
   dispose(): void {
     this.disposed = true

@@ -10,7 +10,7 @@ import type { WorkbenchWindows } from './workbench-windows.js'
 export function registerWorkbenchQuit(io: {
   app: Pick<App, 'on' | 'quit' | 'getVersion'>
   window(): BrowserWindow | null
-  windows(): Pick<WorkbenchWindows, 'prepareQuit'> | null
+  windows(): Pick<WorkbenchWindows, 'prepareQuit' | 'cancelQuit'> | null
   geometry: WindowGeometryStore
   disposeOwners(): Promise<void>
   persistDiagnostic(record: CrashRecord): void
@@ -18,6 +18,7 @@ export function registerWorkbenchQuit(io: {
   pid: number
 }): () => boolean {
   let state: 'open' | 'saving' | 'closing' | 'disposing' | 'done' = 'open'
+  let closingWindows: ReturnType<typeof io.windows> = null
   const prepare = async () => {
     const window = io.window(), windows = io.windows()
     let phase: 'renderer-save' | 'window-save' = 'window-save'
@@ -46,6 +47,7 @@ export function registerWorkbenchQuit(io: {
       if (current) reportWorkbenchQuitFailure(current, error)
       return
     }
+    closingWindows = windows
     state = 'closing'
     io.app.quit()
   }
@@ -62,7 +64,19 @@ export function registerWorkbenchQuit(io: {
     io.app.quit()
   }
   io.app.on('before-quit', event => {
-    if (state === 'closing' || state === 'done') return
+    if (state === 'done') return
+    if (state === 'closing') {
+      // A review window can veto this native Quit after our listener ran.
+      // Only this attempt owns the permission to close the workbench.
+      queueMicrotask(() => {
+        if (state !== 'closing' || !event.defaultPrevented) return
+        closingWindows?.cancelQuit()
+        closingWindows = null
+        state = 'open'
+      })
+      return
+    }
+    if (event.defaultPrevented) return
     event.preventDefault()
     if (state !== 'open') return
     state = 'saving'

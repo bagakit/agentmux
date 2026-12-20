@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, nativeTheme, nativeImage, screen, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, nativeImage, screen, type IpcMainInvokeEvent } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile, rename, link, unlink, open, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -128,13 +128,18 @@ export class CaptureSequenceOwner {
     // The capture document can outlive a workbench. Keep its handler on its own
     // WebContents so reopening the workbench never replaces another window's IPC.
     window.webContents.ipc.handle(CAPTURE_SEQUENCE_CHANNEL, (event, action, input) => this.invoke(record, event, action, input))
-    window.on('close', event => {
-      if (record.window === window && !record.ending && record.input?.mode === 'scroll' && !['recording', 'stopping'].includes(record.receipt.state)) {
+    const requestClose = (event: { preventDefault(): void; readonly defaultPrevented: boolean }) => {
+      if (!event.defaultPrevented && record.window === window && !record.ending && record.input?.mode === 'scroll' && !['recording', 'stopping'].includes(record.receipt.state)) {
         event.preventDefault()
         window.webContents.send(CAPTURE_SEQUENCE_CLOSE_REQUESTED)
       }
-    })
+    }
+    // Ask before Electron starts closing sibling windows, so cancelling review
+    // keeps the original workbench and its detached windows available.
+    app.on('before-quit', requestClose)
+    window.on('close', requestClose)
     window.once('closed', () => {
+      app.removeListener('before-quit', requestClose)
       if (record.window !== window) return
       clearTimeout(record.timer); this.closeFrame(record)
       if (!record.ending && record.receipt.state !== 'completed' && record.receipt.state !== 'failed') void this.end(record, 'cancelled')
