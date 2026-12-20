@@ -7,6 +7,7 @@ import { useAppStore } from '../store'
 import type { AgentFocusHistoryEntry } from './agent-focus'
 import { api } from './api'
 import { focusTimelineForSession, type FocusContext } from './focus-context'
+import { focusContextIdentityKey } from './focus-context-identity'
 import { useFocusHistorySources, type FocusHistoryCatalogue } from './focus-history-sources'
 import { observeFocusInputTracks, resolveFocusInputTrack } from './focus-history-timeline'
 import type { FocusProjectLane } from './focus-project-lanes'
@@ -111,9 +112,15 @@ export function useFocusTimelineReader({ active, collapsed, open, contexts, curr
   const inputMessages = useMemo(() => projected.filter(item => item.agentSessionId === inputReference?.agentSessionId), [projected, inputReference?.agentSessionId])
   const messagesByReference = useMemo(() => {
     const result = new Map(readMessagesByReference)
+    // An explicit empty partition also prevents compact fallback for a
+    // revoked local source, without affecting other Runtime identities.
+    if (archives.deleted.size) for (const context of contexts) {
+      const key = focusContextIdentityKey(context.hostId, context.id)
+      if (!context.access && !sources.current.has(key)) result.set(key, EMPTY_FOCUS_MESSAGES)
+    }
     if (inputKey && inputReference && !historical) result.set(inputKey, inputMessages)
     return result
-  }, [readMessagesByReference, inputKey, inputReference, historical, inputMessages])
+  }, [readMessagesByReference, inputKey, inputReference, historical, inputMessages, archives.deleted, contexts, sources])
 
   const inputNativeSource = useMemo(() => inputMessages.find(item => item.source.kind === 'native')?.source, [inputMessages])
   const sourceIdentity = inputNativeSource?.kind === 'native' ? JSON.stringify([inputNativeSource.providerId, inputNativeSource.nativeSessionId]) : undefined
@@ -166,7 +173,9 @@ export function useFocusTimelineReader({ active, collapsed, open, contexts, curr
       void current.refresh?.()
     }
   }
+  const origin = useMemo(() => presentationReference && { scope: readingScope, runtimeId, presentationReference },
+    [readingScope, runtimeId, presentationReference])
   return { reader, window, readers, observeWork, records, messagesByReference,
     deleted: archives.deleted, sourceCount: sources.size, sourceIdentity, latestIncomplete,
-    inputContext, inputName, inputReference, runId, origin: presentationReference && { scope: readingScope, runtimeId, presentationReference } }
+    inputContext, inputName, inputReference, runId, origin }
 }

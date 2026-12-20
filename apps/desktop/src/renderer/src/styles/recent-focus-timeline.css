@@ -28,7 +28,7 @@
 .recent-focus__track-content { height: 100%; content-visibility: auto; overflow-clip-margin: 8px; }
 .recent-focus__track-content[data-in-view] { will-change: transform; }
 /* Reuse avatar rasters on zoom, with a per-row layer budget. */
-.recent-focus__track-content[data-in-view] .recent-focus__message:nth-child(-n + 12 of .recent-focus__message) { will-change: transform; }
+.recent-focus__track-content[data-in-view] .recent-focus__message[data-layer] { will-change: transform; }
 .recent-focus__track .recent-focus__gutter { content-visibility: auto; overflow-clip-margin: 4px; font-size: var(--fs-meta); font-weight: 550; color: var(--text); }
 .recent-focus__future {
   position: absolute;

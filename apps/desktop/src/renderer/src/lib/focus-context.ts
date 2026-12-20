@@ -1,5 +1,6 @@
-import { capturedDirectMessage } from '@agentmux/client-ui/conversation-records'
-import { focusClipCues, EMPTY_CLIP_CUES, type FocusClipCue, type FocusFrameSource } from './focus-work-clips'
+import { speakerOfUserMessage } from '@agentmux/client-ui/conversation-speaker'
+import { capturedDirectMessage, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
+import { focusClipCues, focusPeerExcerpt, EMPTY_CLIP_CUES, type FocusClipCue, type FocusFrameSource } from './focus-work-clips'
 import { agentStatusRefreshAt } from './agent-status-decay'
 import { changedTimelineIds } from './session-timeline-patch'
 import { sessionPresentationReplacementPosition } from './session-presentation'
@@ -287,29 +288,43 @@ function focusSummaryRecords(timeline: AgentTimelineSnapshot) {
   return projectConversationSummary({ agentSessionId: timeline.agentSessionId, timeline:
     display === timeline.items ? timeline : { ...timeline, items: display ?? [] } })
 }
-// Only unopened tracks with visible work ask for this compact projection.
+// Unopened tracks share one compact projection for captions, speakers and receipts.
 // Track changes are local. Unrelated directory and preview reads pay no clip cost.
 export function createFocusClipSelector(framesFor?: FocusFrameSource) {
   let stamp: FocusTimelineStamp | undefined
-  let previous: { cues: readonly FocusClipCue[]; inputs?: string } = { cues: EMPTY_CLIP_CUES }
+  let lastMessages: readonly AgentTimelineItem[] | undefined
+  let previous: { cues: readonly FocusClipCue[]; messages: readonly ConversationRecord[]; inputs?: string } = { cues: EMPTY_CLIP_CUES, messages: [] }
   return (timeline: AgentTimelineSnapshot | undefined) => {
     if (sameTimelineStamp(stamp, timeline)) return previous
+    const before = stamp, previousItems = lastMessages
     stamp = focusTimelineStamp(timeline)
     // Process events cannot become captions. Keep their potentially large
     // payloads out of conversation projection, even when a tool streams updates.
     const messages = timeline?.items.filter(item => item.kind === 'user_message' || item.kind === 'assistant_message')
-    const next = timeline && messages?.length
-      ? focusClipCues(focusSummaryRecords({ ...timeline, items: messages }), timeline.agentSessionId, framesFor) : EMPTY_CLIP_CUES
+    // Compare original immutable items before expanding compact excerpts.
+    // Unrelated lifecycle and tool updates must not rebuild any speaker.
+    lastMessages = messages
+    if (messages && previousItems && before && before.agentSessionId === stamp.agentSessionId &&
+        before.sourceHostId === stamp.sourceHostId && before.streamEpoch === stamp.streamEpoch &&
+        previousItems.length === messages.length && messages.every((item, i) => item === previousItems[i])) return previous
+    const records = timeline && messages?.length ? focusSummaryRecords({ ...timeline, items: messages }) : []
+    const next = timeline && records.length ? focusClipCues(records, timeline.agentSessionId, framesFor) : EMPTY_CLIP_CUES
+    const eligible = new Set(next.map(cue => cue.recordId))
+    const bubbles: ConversationRecord[] = []
+    for (const record of records) {
+      if (record.role !== 'message' || !record.author || record.author.kind === 'system' || record.author.kind === 'unknown' ||
+          record.original.kind !== 'captured' ||
+          record.agentSessionId !== timeline?.agentSessionId || record.original.item.agentSessionId !== record.agentSessionId ||
+          !(eligible.has(record.id) || focusPeerExcerpt(record))) continue
+      const profile = record.original.item.authorProfile
+      bubbles.push({ ...record, speaker: speakerOfUserMessage({ author: record.author, ...(profile && { authorProfile: profile }) }) })
+    }
     const arrivals = timeline && messages?.flatMap(item => {
       const direct = item.inputRef?.kind === 'message' && capturedDirectMessage(item, timeline.agentSessionId)
       return direct ? [{ ...direct, recipientSessionId: timeline.agentSessionId, at: item.createdAt }] : []
     })
     const inputs = arrivals?.length ? JSON.stringify(arrivals) : undefined
-    if (previous.inputs !== inputs || previous.cues.length !== next.length || next.some((cue, index) => {
-      const old = previous.cues[index]!
-      return cue.recordId !== old.recordId || cue.at !== old.at || cue.runId !== old.runId || cue.source !== old.source || cue.text !== old.text || cue.image !== old.image ||
-        cue.frames?.length !== old.frames?.length || cue.frames?.some((frame, i) => frame.key !== old.frames?.[i]?.key)
-    })) previous = { cues: next, ...(inputs && { inputs }) }
+    previous = { cues: next, messages: bubbles, ...(inputs && { inputs }) }
     return previous
   }
 }

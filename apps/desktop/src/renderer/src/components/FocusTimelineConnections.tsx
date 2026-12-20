@@ -8,7 +8,7 @@ import type { RelationPoint } from '../lib/relation-curve'
 import { TIMELINE_MARKER_RADIUS, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { indexAnchors } from '../lib/focus-timeline-anchors'
 import { projectTimelineMessages } from '../lib/focus-timeline-messages'
-import { timelineClipRouter, timelineSeams, type TimelineObstacle, type TimelineCrossing } from '../lib/focus-timeline-route'
+import { timelineClipRouter, timelineObstacleIndex, timelineSeams, type TimelineObstacle, type TimelineCrossing } from '../lib/focus-timeline-route'
 
 // Work timestamps and displayed message positions already belong to the
 // ruler. Reading these values avoids a layout query for each clip or avatar.
@@ -79,13 +79,26 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
   const occupied = new Map<HTMLElement, TimelineCrossing>()
   const left = scale.left - layer.left
   const below = new Map<number, HTMLElement>()
+  // Clip tips and markers can coincide in time. Stop at the outer contour
+  // without moving the endpoint sideways or reading another DOMRect.
+  const markerSpans = new Map<HTMLElement, ReturnType<typeof timelineObstacleIndex>>()
+  const topEdge = (row: Track, x: number, face: number) => {
+    let spans = markerSpans.get(row.node)
+    if (!spans) {
+      watch.observe(row.node, { subtree: true, attributes: true, attributeFilter: ['data-display-fraction', 'data-side'] })
+      spans = timelineObstacleIndex(laneMarkers(row.node, left, scale.width), 0)
+      markerSpans.set(row.node, spans)
+    }
+    return spans.covers(x - layer.left)
+      ? Math.min(face, row.top + layer.top) : face
+  }
   const reserve = timelineSeams(y => {
     const row = below.get(y)
     if (!row) return []
     const crossing = occupied.get(row)
     if (crossing) return crossing.obstacles.filter(box => box.marker)
     watch.observe(row, { subtree: true, attributes: true, attributeFilter: ['data-display-fraction', 'data-side'] })
-    return laneMarkers(row, left, scale.width)
+    return markerSpans.get(row)?.blocked ?? laneMarkers(row, left, scale.width)
   })
   // Consecutive messages of a pair traverse exactly the same occupied rows.
   let lastCrossing: { low: number; high: number; router: ReturnType<typeof timelineClipRouter> } | undefined
@@ -160,9 +173,10 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     // DOMRect rounding can differ from the ruler by a fraction of a pixel.
     if (!first.width || !last.width || !first.height || !last.height || x < viewport.left || toX > viewport.right ||
         x < first.left - .5 || x > first.right + .5 || toX < last.left - .5 || toX > last.right + .5) return
-    const start = down ? first.bottom - clipInset(first, x) : first.top + clipInset(first, x)
+    const start = down ? first.bottom - clipInset(first, x) : topEdge(from, x, first.top + clipInset(first, x))
     const inset = clipInset(last, toX, b.dataset.directMessageId ? TIMELINE_MARKER_RADIUS : 4)
-    const end = down ? last.top + inset : last.bottom - inset
+    const end = !down ? last.bottom - inset : b.dataset.directMessageId
+      ? last.top + inset : topEdge(to, toX, last.top + inset)
     const min = offset + Math.max(start, end) - viewport.bottom + 4, max = offset + Math.min(start, end) - top - 4
     const visible = offset >= min && offset <= max
     checks.push({ min, max, visible })

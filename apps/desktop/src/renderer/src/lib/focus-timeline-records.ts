@@ -11,6 +11,31 @@ import { EMPTY_FOCUS_WORK_ITEMS, type FocusWorkFacts } from './focus-work-histor
 
 export const EMPTY_FOCUS_MESSAGES: readonly ConversationRecord[] = []
 
+/** A compact marker owns only captured addresses. Resolve the entire
+ * group against the chosen reader, never by speaker, text or native ID. */
+export function focusMarkerSelection(context: FocusContext, records: readonly ConversationRecord[]) {
+  const session = records[0]!.agentSessionId
+  return { key: focusContextIdentityKey(context.hostId, context.id), session, runtimeId: context.access?.identity.runtimeId,
+    targets: new Map(records.map(record => [record.rawId, record.recordedAt])) }
+}
+
+export function focusMarkerOriginals(selection: ReturnType<typeof focusMarkerSelection>, messages: readonly ConversationRecord[]) {
+  const found = new Set<string>(), group: ConversationRecord[] = []
+  for (const record of messages) {
+    if (record.role !== 'message' || record.agentSessionId !== selection.session) continue
+    let matches = false
+    for (const { original } of record.records ?? [record]) {
+      if (original.kind !== 'captured' || original.item.agentSessionId !== selection.session ||
+          selection.targets.get(original.item.id) !== original.item.createdAt) continue
+      if (found.has(original.item.id)) return
+      found.add(original.item.id)
+      matches = true
+    }
+    if (matches) group.push(record)
+  }
+  if (found.size === selection.targets.size) return group
+}
+
 /** One accepted immutable frame. Live and historical views share its records, status and actions. */
 export type FocusTimelinePartition = {
   scope: string; reference: SessionHistoryReference | undefined

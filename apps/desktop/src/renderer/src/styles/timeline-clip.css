@@ -112,3 +112,17 @@
   color: var(--text-2);
   font: 450 var(--fs-micro)/12px var(--font-sans);
 }
+
+/* Summary markers leave the baseline free for even the shortest clips. */
+.recent-focus__message[data-excerpt] > :is(.recent-focus__message-avatar, .recent-focus__message-count, .recent-focus__image-cut) {
+  scale: .8;
+  transform-origin: top center;
+}
+.recent-focus__message[data-excerpt] :is(.recent-focus__voice-icon, .recent-focus__message-direction) { bottom: 6px; }
+.recent-focus__working > .recent-focus__clip-body[data-plain][data-caption-below] {
+  max-height: 11px;
+  line-height: 11px;
+  white-space: normal;
+  word-break: break-all;
+  text-align: start;
+}

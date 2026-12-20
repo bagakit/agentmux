@@ -15,13 +15,13 @@ const reach = shoulder + radius
 // Keep just the horizontal extent of each slot, never scan prior paths.
 export function timelineSeams(markersAt: (y: number) => TimelineObstacle[]) {
   const spans = new Map<number, TimelineObstacle>()
-  const markers = new Map<number, ReturnType<typeof obstacleIndex>>()
+  const markers = new Map<number, ReturnType<typeof timelineObstacleIndex>>()
   return (seam: number, a: number, b: number, prefer: number, min = -Infinity, max = Infinity, badge?: { x: number }) => {
     const left = Math.min(a, b), right = Math.max(a, b)
     // A button starts on the seam itself. Only runs over that button
     // must use the two slots in the upper track's remaining 5px.
     let index = markers.get(seam)
-    if (!index) markers.set(seam, index = obstacleIndex(markersAt(seam), 12))
+    if (!index) markers.set(seam, index = timelineObstacleIndex(markersAt(seam), 12))
     const narrow = (index.blocked[index.firstObstacle(left)]?.left ?? Infinity) < right
     // Reserve the half-width of the widest count plus one pixel. Merge
     // neighbours before placing the badge so a dense group costs one lookup.
@@ -51,7 +51,7 @@ export function timelineSeams(markersAt: (y: number) => TimelineObstacle[]) {
 
 type Seams = { top: number; bottom: number; reserve: ReturnType<typeof timelineSeams> }
 
-function obstacleIndex(occupied: TimelineObstacle[], padding = radius) {
+export function timelineObstacleIndex(occupied: TimelineObstacle[], padding = radius) {
   const blocked: TimelineObstacle[] = []
   for (const box of occupied.sort((a, b) => a.left - b.left)) {
     const last = blocked.at(-1)
@@ -75,8 +75,8 @@ function obstacleIndex(occupied: TimelineObstacle[], padding = radius) {
 function crossingIndex(rows: readonly TimelineCrossing[]) {
   return rows.map(({ top, bottom, obstacles }) => ({
     top, bottom,
-    work: obstacleIndex(obstacles.filter(box => !box.marker)).covers,
-    marker: obstacleIndex(obstacles.filter(box => box.marker)).covers
+    work: timelineObstacleIndex(obstacles.filter(box => !box.marker)).covers,
+    marker: timelineObstacleIndex(obstacles.filter(box => box.marker)).covers
   }))
 }
 
@@ -118,13 +118,24 @@ function passBehind(rows: ReturnType<typeof crossingIndex>, left: number, right:
 // Plan once per visible track pair. Only index individual rows when
 // neither nearby bend can clear all the intervening clips.
 export function timelineClipRouter(left: number, right: number, occupied: TimelineObstacle[], rows: readonly TimelineCrossing[], seams: Seams) {
-  const { blocked, firstObstacle } = obstacleIndex(occupied)
+  const { blocked, firstObstacle } = timelineObstacleIndex(occupied)
   const budget = Math.max(2 * reach, Math.min(6 * reach, (right - left) / 5))
   const adjacent = !rows.length && Math.abs(seams.bottom - seams.top) < .5
   let crossing: ReturnType<typeof crossingIndex> | undefined
   const uses = new Map<number, number>()
   let previousRight = -Infinity
   return (x: number, from: number, to: number, message: boolean, targetSeam?: number, nextGap = Infinity, targetX = x, reverse = false) => {
+    // Only a sufficiently long clear column fits both the source and
+    // arrowhead. A stand-alone receipt has no clip at its time. Approach
+    // it vertically only at the same x, never diagonally through its row.
+    const low = Math.min(x, targetX), high = Math.max(x, targetX)
+    const height = Math.abs(to - from)
+    if (!adjacent && (targetSeam === undefined || x === targetX) && height >= (reverse ? 2 * shoulder : shoulder) + 4 &&
+        high - low <= Math.min(reach, height / 2) && low - previousRight >= TIMELINE_LINK_HIT_WIDTH &&
+        x + nextGap - high >= TIMELINE_LINK_HIT_WIDTH && (blocked[firstObstacle(low)]?.left ?? Infinity) >= high) {
+      previousRight = high
+      return timelineClipRoute(x, from, to, message, undefined, targetX, reverse, seams, { direct: true })
+    }
     // A long handoff in a single seam needs no obstacle search or stem.
     // Rounded clip corners can make its two tips look a row farther apart.
     if (adjacent && Math.abs(targetX - x) >= 2 * reach) {
@@ -182,7 +193,8 @@ export function timelineClipRouter(left: number, right: number, occupied: Timeli
 // Each tip stays at its own fact time. Approach the
 // receiving clip at an angle so the arrow points into it, not along its edge.
 function timelineClipRoute(x: number, from: number, to: number, message: boolean, targetSeam: number | undefined,
-  targetX: number, reverse: boolean, seams: Seams, bend?: { stem: number; inset: number }) {
+  targetX: number, reverse: boolean, seams: Seams, route?: { stem: number; inset: number } | { direct: true }) {
+  const bend = route && 'stem' in route ? route : undefined
   const stem = bend?.stem ?? (x + targetX) / 2, offset = bend?.inset ?? 3.5
   const outgoing = { x, y: from }, incoming = { x: targetX, y: to }
   const dy = Math.sign(to - from), height = Math.abs(to - from)
@@ -196,7 +208,7 @@ function timelineClipRoute(x: number, from: number, to: number, message: boolean
   const segments: RelationSegment[] = []
   const shallow = Math.abs(head.y - from) < 2 * radius + Math.abs(inset)
   const badge = { x: stem, y: (from + (targetSeam ?? to)) / 2 }
-  if (!bend) {
+  if (!route) {
     const travel = Math.sign(targetX - x)
     // Use the actual seam even at rounded corners. A straight run keeps
     // opposite messages apart for its full length, including the centre.
@@ -204,9 +216,9 @@ function timelineClipRoute(x: number, from: number, to: number, message: boolean
     const y = seams.reserve(seams.top, start, end, 0, Math.min(from, to) + 2, Math.max(from, to) - 2, badge)
     badge.y = y
     segments.push({ end: { x: start, y } }, { end: { x: end, y } })
-  } else if (shallow) {
+  } else if (bend && shallow) {
     segments.push({ end: head, controls: [{ x: x + side * 17, y: from }, { x: x + side * 17, y: head.y - dy * 2 }] })
-  } else {
+  } else if (bend) {
     const corner = stem - side * radius
     const turn = Math.min(radius, Math.abs(stem - head.x))
     const exit = stem - approach * turn
@@ -234,7 +246,7 @@ function timelineClipRoute(x: number, from: number, to: number, message: boolean
     badge,
     outgoing, incoming, path: relationPathData(outgoing, segments),
     terminals: message ? terminal(false) + (reverse ? ' ' + terminal(true) : '') : '',
-    length: height + Math.abs(stem - x) + Math.abs(stem - targetX),
+    length: route && 'direct' in route ? Math.hypot(targetX - x, height) : height + Math.abs(stem - x) + Math.abs(stem - targetX),
     bounds: { x: left - 5, y: Math.min(from, to) - 5, width: right - left + 10, height: height + 10 }
   }
 }
