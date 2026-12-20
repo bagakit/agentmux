@@ -53,7 +53,7 @@ export function rejectedRead(error: unknown) {
     'code' in error && error.code === 'CONTROL_PERMISSION_DENIED'
 }
 
-async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich: DirectoryFormat = legacy ? false : 'detailed'): Promise<Page<Conversation, ContextSource>> {
+async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich: DirectoryFormat = legacy ? false : 'structured'): Promise<Page<Conversation, ContextSource>> {
   try {
     const { sources, next } = await api.userContext.call('context.sources', {
       ...filter, previews: true, ...(rich && {rich}), ...(!legacy && { order: 'sent' as const })
@@ -61,6 +61,7 @@ async function conversations(filter: { source: ContextSource; after?: never } | 
     return { items: sources, next, legacy, directoryFormat: rich }
   } catch (error) {
     if (legacy || filter.after || !invalidRequest(error)) throw error
+    if (rich === 'structured') return conversations(filter, false, 'detailed')
     if (rich === 'detailed') return conversations(filter, false, 'styled')
     if (rich) return conversations(filter, false, rich === 'styled')
     return conversations(filter, true)

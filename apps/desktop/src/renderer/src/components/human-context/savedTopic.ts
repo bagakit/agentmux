@@ -58,7 +58,7 @@ function useSavedReferences(scope: WindowScope, target: Message | undefined, mis
     }
     void readHistory({
       source: scope.source, recent: true, order: 'sent', bodies: true, referencesOf: sequence
-    }, 'detailed').then(({ events }) => {
+    }, target?.rich).then(({ events }) => {
       if (!active) return
       const additions = current.includeReply ? events : events.filter(row => row.sequence !== sequence)
       if (additions.length) receive(additions)
@@ -70,7 +70,7 @@ function useSavedReferences(scope: WindowScope, target: Message | undefined, mis
       finish({ ...current, busy: false, invalid, error })
     })
     return () => { active = false }
-  }, [scope, sequence, start, current, completed, receive])
+  }, [scope, sequence, start, current, completed, receive, target?.rich])
   return current && { ...current, retry: () => set({ ...current, busy: true }) }
 }
 
@@ -117,7 +117,7 @@ export function useSavedTopic(item: HumanSource, items: Message[], hasEarlier: b
   const topic = reply && timeline.byMessage.get(reply.id)
   const pageRows = useMemo(() => topic?.rows.filter(row => timeline.paged.has(row.id)), [topic, timeline])
   const topicId = pageRows?.find(row => row.threadId)?.threadId
-  const target = item.canReadRichHistory === 'detailed' && reply?.rich === 'detailed' && reply.parentId &&
+  const target = (reply?.rich === 'detailed' || reply?.rich === 'structured') && item.canReadRichHistory === reply.rich && reply.parentId &&
     !reply.deleted && !reply.retained && reply.kind !== 'document' ? reply : undefined
   const missing = !!target?.parentId && !timeline.paged.has(target.parentId)
   const references = useSavedReferences(scope, target, missing && !refreshing && !held, receive)
