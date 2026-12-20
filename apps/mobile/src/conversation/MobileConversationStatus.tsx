@@ -21,6 +21,7 @@ export function mobileConversationStatusLabel(status: MobileConversationStatus |
   if (status.connection.state !== 'connected' || status.connection.issue) return 'Mac 连接需要查看'
   if (status.metadata.issue || status.metadata.state === 'unconfirmed') return '对话信息待确认'
   if (status.readingIssue) return status.retryReading ? '对话记录读取需要重试' : '对话记录暂未更新'
+  if (status.connection.updatesUnconfirmed) return '会话更新待确认'
   if (status.agentIssue) return 'Agent 有状态说明'
   if (status.metadata.state === 'retired') return '历史对话'
   if (status.metadata.state === 'deleted') return '对话记录已删除'
@@ -45,8 +46,9 @@ export function MobileConversationStatusDetails({ status, onConnection, returnTo
       : status.metadata.state === 'deleted' ? <p>这段记录已删除。本设备保留的草稿和请求仍可查看。</p>
       : status.metadata.state === 'loading' ? <p>正在读取对话信息。</p>
       : status.metadata.state === 'unconfirmed' ? <p>暂时读不到对话信息。草稿会保留，可重新核对这段对话。</p> : null}
-    {diagnostic || connection.state !== 'connected' ? <div className="mobile-session-diagnostic__source"><h4>Mac 连接</h4>
-      <p>{connection.state === 'connected' ? 'Mac 已连接，部分信息待确认。对话和草稿会保留。' : connection.message}</p>
+    {diagnostic || connection.state !== 'connected' || connection.updatesUnconfirmed ? <div className="mobile-session-diagnostic__source"><h4>Mac 连接</h4>
+      <p>{connection.state !== 'connected' ? connection.message : connection.updatesUnconfirmed
+        ? '会话更新待确认。对话和草稿会保留。' : 'Mac 已连接，部分信息待确认。对话和草稿会保留。'}</p>
       <button type="button" className="mobile-text-button" onClick={onConnection}>查看连接</button>
       {diagnostic && <NoticeDiagnostics scrollOnOpen={false} summary="连接详情" text={diagnostic} identity={connection.state} copyLabel="复制连接诊断" />}
     </div> : null}

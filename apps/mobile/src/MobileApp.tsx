@@ -53,7 +53,7 @@ import { MobileAttentionNotice } from './navigation/MobileAttentionNotice'
 import { useMobileScreenMotion } from './navigation/use-mobile-screen-motion'
 import './navigation/shell.css'
 import './conversation/chrome.css'
-import { MobileConnectPage, MobileDrawerConnection } from './connection/MobileConnectionStatus'
+import { MobileConnectPage, MobileDrawerConnection, mobileConnectionIndicator } from './connection/MobileConnectionStatus'
 import type { MobileSpatialContext } from './navigation/MobileSpatialNavigation'
 import { readMobileHome, saveMobileHome, type MobileHome, type MobilePrimaryWorkface } from './navigation/home-preference'
 
@@ -539,7 +539,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const conversationStatus = conversationObservation?.client === conversationClient && conversationObservation.agentSessionId === workface.selectedSessionId ? conversationObservation : null
   const selected = conversationStatus?.session ?? undefined
   const conversationStatusLabel = mobileConversationStatusLabel(conversationStatus)
-  const conversationStatusMark = conversationStatusLabel ? conversationStatus?.metadata.state === 'retired' && !conversationStatus.connection.issue && conversationStatus.connection.state === 'connected' && !conversationStatus.readingIssue && !conversationStatus.agentIssue ? 'history' : 'issue' : undefined
+  const conversationStatusMark = conversationStatusLabel ? conversationStatus?.metadata.state === 'retired' && !conversationStatus.connection.issue && !conversationStatus.connection.updatesUnconfirmed && conversationStatus.connection.state === 'connected' && !conversationStatus.readingIssue && !conversationStatus.agentIssue ? 'history' : 'issue' : undefined
   const reportError = (error: unknown) => setNotice(error instanceof Error ? error.message : String(error))
 
   useEffect(() => {
@@ -594,7 +594,9 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
 
 
   const connectionAddress = relayEndpoint ?? gatewayEndpoint ?? (import.meta.env.MODE === 'standalone' ? '' : location.host)
-  const label = connected ? '已连接' : connection.state === 'connecting' ? '连接中' : connection.state === 'disconnected' ? '连接中断' : '尚未连接'
+  const indicator = mobileConnectionIndicator(connection)
+  const { label } = indicator
+  const settingsHint = conversationStatus?.connection.updatesUnconfirmed && indicator.state === 'unconfirmed' ? '连接与设备' : label
   const primaryHeader = workspaceVisible && current.inlineHeader
   const sessionBackLabel = showGoalWork && workface.panel === 'terminal' ? '返回终端' : showGoalWork || workface.panel === 'terminal' ? '返回对话'
     : moteConversation && threadDetail ? '返回 Threads' : `返回 ${pageName}`
@@ -614,7 +616,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const menuButton = <button type="button" className="mobile-header-menu mobile-settings-button" onClick={event => {
     sheetFocus.current = event.currentTarget
     setSheet(workspaceVisible ? 'settings' : 'connection')
-  }} aria-label={workspaceVisible ? '手机设置与连接' : '连接你的 Mac'}><ThemeActionMenuIcon size={22} /><span className="mobile-status-dot" aria-label={label} /></button>
+  }} aria-label={workspaceVisible ? '手机设置与连接' : '连接你的 Mac'} aria-description={label}><ThemeActionMenuIcon size={22} /><span className="mobile-status-dot" aria-label={label} /></button>
   const terminalToggle = <IconButton className="mobile-icon-button mobile-session-view-toggle"
     aria-label={workface.panel === 'terminal' && !showGoalWork ? '查看对话' : '查看终端'}
     title={workface.panel === 'terminal' && !showGoalWork ? '查看对话' : '查看终端'}
@@ -833,7 +835,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const moteContext = workspaceVisible && current.session && teamSpaceId && !workPanel ? moteRoot ? 'main' as const : 'member' as const : null
   const spatialRoot = focusRoot || moteDirectoryRoot
   const sidebarLabel = moteConversation ? ' Mote 目录' : '会话列表'
-  return <ClientUiProvider platform={platform}><MobileLocalDraftsOwner><MobileHeaderMenuContext.Provider value={menuButton}><MobileAgentMenuContext.Provider value={openAgentMenu}><MobileNoticeScope owner={client} identity={[ getDeviceWorkface().recordIdentity()]}><MobileGoalOperationSafety /><div className="mobile-app" data-wide-shell={wideShell || undefined} data-wide-workface={wideWorkface || undefined} data-short={layout.short || undefined} data-sidebar-collapsed={sidebarCollapsed || undefined} data-focus-root={focusRoot || undefined} data-spatial-root={spatialRoot || undefined} data-connection={connection.state} data-mobile-workface={moteConversation ? 'mote' : 'workspace'} data-page-header={primaryHeader ? 'inline' : 'shell'}>
+  return <ClientUiProvider platform={platform}><MobileLocalDraftsOwner><MobileHeaderMenuContext.Provider value={menuButton}><MobileAgentMenuContext.Provider value={openAgentMenu}><MobileNoticeScope owner={client} identity={[ getDeviceWorkface().recordIdentity()]}><MobileGoalOperationSafety /><div className="mobile-app" data-wide-shell={wideShell || undefined} data-wide-workface={wideWorkface || undefined} data-short={layout.short || undefined} data-sidebar-collapsed={sidebarCollapsed || undefined} data-focus-root={focusRoot || undefined} data-spatial-root={spatialRoot || undefined} data-connection={indicator.state} data-mobile-workface={moteConversation ? 'mote' : 'workspace'} data-page-header={primaryHeader ? 'inline' : 'shell'}>
     <aside ref={setFocusTarget} className="mobile-companion-pane mobile-focus-pane" role={focusRoot ? 'main' : undefined} aria-label="Focus 会话列表" hidden={!focusShown} />
     <aside ref={attachMoteDirectory} className="mobile-companion-pane mobile-mote-pane" role={moteDirectoryRoot ? 'main' : undefined} aria-label="Mote 目录" hidden={!moteDirectoryShown} />
     <div className="mobile-primary-pane">
@@ -1037,7 +1039,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
             onConfigure={() => { if (objectIdentity) openProfile(objectIdentity) }} />
         </> : sheet === 'settings' ? <>
           <Dialog.Description id="mobile-sheet-description">工作面与手机设置</Dialog.Description>
-          <MobileDrawerConnection connection={connection} label={label} appIcon={hostAppearance.appIcon} address={connectionAddress} onOpen={() => setSheet('connection')} />
+          <MobileDrawerConnection indicator={indicator} appIcon={hostAppearance.appIcon} address={connectionAddress} onOpen={() => setSheet('connection')} />
           <nav className="mobile-drawer-workfaces" aria-label="其他工作面">
             <button className="mobile-menu-row" aria-current={secondary === 'survey' ? 'page' : undefined} onClick={() => {
               navigationRevision.current += 1
@@ -1088,11 +1090,11 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           }}><ThemeObjectGoalIcon size={18} /><span>目标与结果</span></button>}
           {native && selected && !showGoalWork && workface.panel !== 'terminal' && <button className="mobile-menu-row" aria-label="撰写消息" onClick={() => { composeAfterClose.current = { client, sessionId: selected.agentSessionId }; setSheet(null) }}><ThemeActionComposeIcon size={17} /><span>撰写消息</span></button>}
           {workface.selectedSessionId && <MobileAgentActions client={conversationClient} agentSessionId={workface.selectedSessionId} connected={connected} copyText={platform.copyText} />}
-          <button type="button" className="mobile-menu-row mobile-sheet-app-menu" aria-label="手机设置、提醒与诊断" onClick={() => setSheet('settings')}><ThemeActionMenuIcon size={18} /><span>手机设置、提醒与诊断<small>{label}{notices?.hasDismissed ? ' · 有已收起的提醒' : ''}</small></span><ThemeNavigationSubmenuIcon size={16} /></button>
+          <button type="button" className="mobile-menu-row mobile-sheet-app-menu" aria-label="手机设置、提醒与诊断" aria-description={settingsHint} onClick={() => setSheet('settings')}><ThemeActionMenuIcon size={18} /><span>手机设置、提醒与诊断<small>{settingsHint}{notices?.hasDismissed ? ' · 有已收起的提醒' : ''}</small></span><ThemeNavigationSubmenuIcon size={16} /></button>
         </> : <>
-          <Dialog.Description id="mobile-sheet-description">连接同一私网里的 Mac。Agent 与会话由 Mac 管理。</Dialog.Description>
+          <Dialog.Description id="mobile-sheet-description">{gatewayEndpoint ? '通过网关连接原 Mac。' : '连接同一私网里的 Mac。'}Agent 与会话由 Mac 管理。</Dialog.Description>
           <p>{gatewayEndpoint ? '网关：' + gatewayEndpoint : relayEndpoint ? 'Mac：' + relayEndpoint : import.meta.env.MODE === 'standalone' ? '尚未选择网关' : 'Mac：' + location.origin}</p>
-          <p className="mobile-connection-state" role="status">{connection.message}</p>
+          <p className="mobile-connection-state" role="status">{indicator.message}</p>
           {connectionPanel}
           {connection.issue && <p>{connection.issue}</p>}
           {connection.diagnostic && <NoticeDiagnostics text={connection.diagnostic} summary="连接详情" copyLabel="复制连接诊断" identity={connection.state} />}

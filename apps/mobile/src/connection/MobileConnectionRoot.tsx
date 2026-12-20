@@ -99,7 +99,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
     let owned: AgentMuxHostedClient | undefined, release: (() => void) | undefined, timer: ReturnType<typeof setTimeout> | undefined
     let checkBoundWorkface: (() => void) | undefined, recheckBoundReader: (() => void) | undefined
     let pinKey: KeyPair | undefined
-    let attempt = 0, working = false, manualRetryRequired = false, bindingNotice = '', offerNotice = '', relayNotice = ''
+    let attempt = 0, working = false, manualRetryRequired = false, bindingNotice = '', offerNotice = ''
     // Saving the verified link only lets this device reconnect later without opening it again.
     // A failed save is reported beside the connection; it never stops the connection itself.
     const keepOffer = (value: ConnectionOffer) => {
@@ -292,11 +292,18 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
           relay: currentRelay?.() ?? openingRelay ?? selected!.relay, ...(readCurrentWorkface ? { readCurrentWorkface } : {}) }
         owned = value; setClient(value); attempt = 0
         let observation: MobileConnection = { state: 'connected', message: '已连接 Mac' }
+        // Losing the event reader does not revoke the original owner's exact reads or controls.
+        let updatesUnconfirmed = !deviceAccess && value.sessionObservation?.().state === 'unavailable'
         const publish = () => {
           if (controller.signal.aborted || binding.current?.client !== value) return
           binding.current.state = observation.state
-          const issue = [observation.issue, bindingNotice, offerNotice, relayNotice].filter(Boolean).join('\n')
-          setConnection({ ...observation, paired: true, ...(issue ? { issue } : {}) })
+          const issue = [observation.issue, bindingNotice, offerNotice].filter(Boolean).join('\n')
+          setConnection({ ...observation, paired: true, updatesUnconfirmed, ...(issue ? { issue } : {}) })
+        }
+        const noteUpdates = (unconfirmed: boolean) => {
+          if (updatesUnconfirmed === unconfirmed) return
+          updatesUnconfirmed = unconfirmed
+          publish()
         }
         release = value.onEvent(event => {
           if (currentRelay && (event.type === 'session-observation-state' || event.type === 'connection-state')) {
@@ -306,7 +313,11 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
               if (!deviceAccess) { setGateway(relay.useTls ? relay.endpoint : undefined); publish() }
             }
           }
-          if (deviceAccess && event.type === 'session-observation-state') {
+          if (event.type === 'session-observation-state') {
+            if (!deviceAccess) {
+              if (event.observation.state !== 'unconfirmed') noteUpdates(event.observation.state === 'unavailable')
+              return
+            }
             const diagnostic = event.observation.diagnostic
             setDesktopReaderUnconfirmed(event.observation.state !== 'ready')
             observation = { state: 'connected', message: '已连接 Mac', ...(diagnostic ? {
@@ -316,7 +327,6 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
             return
           }
           if (event.type !== 'connection-state' || event.observationOrigin?.boundary !== 'consumer-core') return
-          if (event.state === 'restored') relayNotice = ''
           const detail = event.diagnostic ? { diagnostic: `${event.diagnostic.code}: ${event.diagnostic.message}` } : {}
           observation = event.state === 'restored'
             ? { state: 'connected', message: '已连接 Mac', ...(event.diagnostic ? { issue: '部分状态仍待确认，当前连接可以继续使用。', ...detail } : {}) }
@@ -333,11 +343,10 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
               try {
                 const result = await value.recheckRelayReader?.()
                 if (result === undefined) { await value.connect(); return }
-                relayNotice = result === 'unconfirmed' ? '原 Mac 的事件连接暂未确认，原工作面与草稿保留。回到前台或网络恢复时会重新检查。' : ''
-              } catch {
-                relayNotice = '原 Mac 的事件连接暂未恢复，原工作面与草稿保留。回到前台或网络恢复时会重新检查。'
-              }
-              publish()
+                // A handover is not complete until the new reader reports ready.
+                if (result === 'unconfirmed') noteUpdates(true)
+                if (result === 'retained' && value.sessionObservation().state === 'ready') noteUpdates(false)
+              } catch { noteUpdates(true) }
             })()
           }
         }

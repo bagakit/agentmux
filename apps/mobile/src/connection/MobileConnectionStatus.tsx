@@ -56,10 +56,19 @@ export function MobileConnectPage({ connection, appIcon, panel, gatewayEndpoint,
 }
 
 /** The drawer's first group: which Mac this phone uses and whether it is reached, one tap from Connection & devices. */
-export function MobileDrawerConnection({ connection, label, appIcon, address, onOpen }: {
-  connection: MobileConnection; label: string; appIcon?: AppIcon; address: string; onOpen(): void
+const connectionLabels = { connected: '已连接', connecting: '连接中', disconnected: '连接中断', unavailable: '尚未连接', unconfirmed: '更新待确认' }
+
+export function mobileConnectionIndicator(connection: MobileConnection) {
+  const state = connection.state === 'connected' && connection.updatesUnconfirmed ? 'unconfirmed' : connection.state
+  return { state, label: connectionLabels[state], message: state === 'unconfirmed'
+    ? '会话更新待确认。网络恢复或回到前台时会重新检查。' : connection.message }
+}
+
+export function MobileDrawerConnection({ indicator, appIcon, address, onOpen }: {
+  indicator: ReturnType<typeof mobileConnectionIndicator>; appIcon?: AppIcon; address: string; onOpen(): void
 }) {
-  return <button type="button" className="mobile-drawer-connection" data-connection={connection.state} aria-label={`连接与设备 · ${address || 'Mac 地址未记录'} · ${label}`} onClick={onOpen}>
+  const { state, label } = indicator
+  return <button type="button" className="mobile-drawer-connection" data-connection={state} aria-label={`连接与设备 · ${address || 'Mac 地址未记录'} · ${label}`} onClick={onOpen}>
     <BrandIcon icon={appIcon} className="mobile-drawer-connection__icon" size={36} />
     <span className="mobile-drawer-connection__text">
       <span className="mobile-drawer-connection__address" data-missing={address ? undefined : true}>{address || 'Mac 地址未记录'}</span>

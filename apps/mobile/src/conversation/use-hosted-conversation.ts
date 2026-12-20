@@ -7,7 +7,7 @@ import { agentEvidenceStale, msUntilSemanticStatusStale, type AgentObservation }
 import { readMobileConversationSession, type MobileConversationMetadata } from './mobile-conversation-session'
 
 /** `paired` says whether this device holds a Mac connection link; absent when the owner has not established it. */
-export type MobileConnection = { state: 'unavailable' | 'connecting' | 'connected' | 'disconnected'; message: string; issue?: string; diagnostic?: string; paired?: boolean }
+export type MobileConnection = { state: 'unavailable' | 'connecting' | 'connected' | 'disconnected'; message: string; issue?: string; diagnostic?: string; paired?: boolean; updatesUnconfirmed?: boolean }
 type PageOwner = { client: MobileConversationClient; agentSessionId: string; hostId?: string; workspacePath?: string }
 type Metadata = { owner: MobileConversationClient | null; id: string | null; session: AgentMuxAgentSession | null; metadata: MobileConversationMetadata; agentIssue: string | null; disconnected: boolean;
   activity: { owner: object; hostId: string; runId: string; observation: AgentObservation } | null }
