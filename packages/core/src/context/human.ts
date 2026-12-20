@@ -55,6 +55,12 @@ export type UserContextChannel = {
    * Names are display hints. Images must be static local raster data, never remote URLs. */
   senderProfiles?(source: ContextSource, senderIds: readonly string[], assertCurrent: () => Promise<void>, signal: AbortSignal):
     Promise<ContextSenderProfile[]>
+  /** This channel can include reactions with a personal page without fetching each message. */
+  inlineReactions?: true
+  /** Optional, batched read of reactions on original personal messages. Recheck account and authority
+   * before each native read. Return only confirmed observations, including any verified removals. */
+  messageReactions?(source: ContextSource, messageIds: readonly string[], assertCurrent: () => Promise<void>, signal: AbortSignal):
+    Promise<import('./reactions.js').ContextMessageReactions[]>
   /** Local account metadata only. No credentials or network requests. */
   accounts?(signal?: AbortSignal): Promise<{ adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }>
   /** Verify the original user without accessing a conversation. Return the exact connector account ID. */
@@ -75,11 +81,13 @@ export type UserContextChannel = {
   /** Recheck the original authority immediately before each channel read. Only live checks may
    * request native classification. An unconfirmed lookup leaves history usable, with a safe issue. */
   collect(source: ContextSource, cursor: string | null, assertCurrent: () => Promise<void>, signal?: AbortSignal,
-    options?: { automation: boolean }): Promise<{ events: ContextSignal[]; cursor: string; more: boolean; automationIssue?: string }>
+    options?: { automation: boolean; reactions?: true }): Promise<{ events: ContextSignal[]; cursor: string; more: boolean;
+      automationIssue?: string; reactions?: import('./reactions.js').ContextMessageReactions[] }>
   /** Explicit personal read of one topic page. The Host supplies a current saved
    * message and its thread on this exact source. Separate from collection windows and automation. */
   collectTopic?(source: ContextSource, anchor: { id: string; threadId: string }, cursor: string | null,
-    assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<{ events: ContextSignal[]; cursor: string; more: boolean }>
+    assertCurrent: () => Promise<void>, signal?: AbortSignal, options?: { reactions?: true }):
+    Promise<{ events: ContextSignal[]; cursor: string; more: boolean; reactions?: import('./reactions.js').ContextMessageReactions[] }>
   /** Authenticate the source account first. Await assertCurrent exactly once just before the external write.
    * Rejection prohibits the write. Never retry after admission. Verify the destination, sender and receipt. */
   send?(source: ContextSource, input: { operationId: string; text: string }, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<{ messageId: string }>

@@ -1,4 +1,5 @@
-import { hasContextAuthor } from './capabilities.js'
+import { checkReactionPage, type ContextMessageReactions } from './reactions.js'
+import { contextCapabilitiesForReader, hasContextAuthor } from './capabilities.js'
 import { checkParts, checkResource, isDetailedHistory, isStyledHistory, type ContextHistoryFormat, type ContextMessagePart } from './message-content.js'
 import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
@@ -55,13 +56,13 @@ export type HumanSourceParamsMap = {
   )
   'context.accounts': { adapterId: string }
   'context.account': { adapterId: string; accountId?: string }
-  'context.connectors': Record<string, never>
-  'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { includeCapabilities?: true; previews?: true; order?: 'sent'; rich?: ContextHistoryFormat }
+  'context.connectors': { acceptCapabilities?: string[] }
+  'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { acceptCapabilities?: string[]; includeCapabilities?: true; previews?: true; order?: 'sent'; rich?: ContextHistoryFormat }
   'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true; topic?: { anchor: number; restart?: true } }
   /** Sent order requires recent. Continue with both the last at (beforeAt) and sequence (after). */
-  'context.history': { source: ContextSource; recent?: true; bodies?: true; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; expectedVersion?: string; referencesOf?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
+  'context.history': { source: ContextSource; recent?: true; bodies?: true; reactions?: true; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; expectedVersion?: string; referencesOf?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number; rich?: ContextHistoryFormat; expectedVersion?: string }
   'context.resource': { source: ContextSource; sequence: number; resourceId: string; purpose?: 'preview' }
 }
@@ -78,7 +79,7 @@ export type HumanSourceResultMap = {
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
   'context.collect': HumanSource & { page?: { received: number; written: number }; topicPage?: { anchor:number; received:number; written:number; more:boolean } }
-  'context.history': { source: ContextSource; people?: (ContextSenderProfile & { observedAt:number })[]; events: (Preview & { parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
+  'context.history': { source: ContextSource; reactions?: ContextMessageReactions[]; people?: (ContextSenderProfile & { observedAt:number })[]; events: (Preview & { parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal; parts?: ContextMessagePart[] }
   'context.resource': HumanSourceParamsMap['context.resource'] & { mimeType: string; base64: string }
 }
@@ -95,12 +96,12 @@ const fields = {
   'context.discover':['adapterId','accountId','after','groupQuery','directQuery'],
   'context.accounts': ['adapterId'],
   'context.account': ['adapterId', 'accountId'],
-  'context.connectors': [],
-  'context.sources': ['after', 'source', 'includeCapabilities', 'previews', 'order', 'rich'],
+  'context.connectors': ['acceptCapabilities'],
+  'context.sources': ['after', 'source', 'includeCapabilities', 'acceptCapabilities', 'previews', 'order', 'rich'],
   'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
-  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich', 'expectedVersion'],
+  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'reactions', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich', 'expectedVersion'],
   'context.item': ['source', 'sequence', 'rich', 'expectedVersion'],
   'context.resource': ['source', 'sequence', 'resourceId', 'purpose']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.search'|'context.query'|'context.around'>, readonly string[]>
@@ -116,6 +117,12 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
   if (method==='context.query') return parseQuery(value) as HumanSourceParamsMap[M]
   if (method==='context.around') return parseAround(value) as HumanSourceParamsMap[M]
   const p = rpcRecord(value, fields[method as keyof typeof fields], code)
+  if ('acceptCapabilities' in p) {
+    const accept = p.acceptCapabilities
+    if (method === 'context.sources' && p.includeCapabilities !== true ||
+        !Array.isArray(accept) || !accept.length || accept.length > 64 || new Set(accept).size !== accept.length) invalid(code)
+    for (const name of accept) if (typeof name !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/u.test(name)) invalid(code)
+  }
   if ('rich' in p && p.rich !== true && !isStyledHistory(p.rich)) invalid(code)
   if ('expectedVersion' in p) {
     if (method === 'context.history' && !('anchor' in p)) invalid(code)
@@ -163,6 +170,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       }
       if ('purpose' in p && p.purpose !== 'preview') invalid(code)
       if ('rich' in p && method === 'context.history' && !p.bodies) invalid(code)
+      if ('reactions' in p && (p.reactions !== true || p.rich !== 'structured' || !p.bodies || !p.recent)) invalid(code)
       if ('bodies' in p && (p.bodies !== true || !p.recent)) invalid(code)
       if (method === 'context.resource') id(p.resourceId, code)
       if (method === 'context.item' || method === 'context.resource') integer(p.sequence, code, 1)
@@ -226,12 +234,13 @@ export function parseHumanSource(value: unknown, rich?: ContextHistoryFormat): H
   return { ...p, source } as HumanSource
 }
 
-function checkCapabilities(capabilities: unknown) {
+function checkCapabilities(capabilities: unknown, accept?: string[]) {
   if (!Array.isArray(capabilities) || new Set(capabilities).size !== capabilities.length) invalid()
-  for (const capability of capabilities) if (!contextCapabilities.includes(capability)) invalid()
+  const supported = contextCapabilitiesForReader(contextCapabilities, accept)
+  for (const capability of capabilities) if (!supported.includes(capability)) invalid()
 }
 
-function connectors(value: unknown) {
+function connectors(value: unknown, accept?: string[]) {
   const p = rpcRecord(value, ['connectors'], protocol)
   if (!Array.isArray(p.connectors)) invalid()
   const names = new Set<string>()
@@ -241,7 +250,7 @@ function connectors(value: unknown) {
     const name = identity + ':' + id(adapterId)
     if (names.has(name)) invalid()
     names.add(name)
-    checkCapabilities(capabilities)
+    checkCapabilities(capabilities, accept)
   }
 }
 
@@ -306,11 +315,11 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     const accountId = id(p.accountId)
     if ('accountId' in input && input.accountId !== accountId) invalid()
   } else if (method === 'context.connectors') {
-    connectors(value)
+    connectors(value, (input as HumanSourceParamsMap['context.connectors']).acceptCapabilities)
   } else if (method === 'context.sources') {
     const p = rpcRecord(value, ['sources', 'next'], protocol)
     if (!Array.isArray(p.sources) || p.sources.length > 50) invalid()
-    const { after, source, previews, order, rich, includeCapabilities } = input as HumanSourceParamsMap['context.sources']
+    const { after, source, previews, order, rich, includeCapabilities, acceptCapabilities } = input as HumanSourceParamsMap['context.sources']
     if (source && (p.sources.length > 1 || p.next !== null)) invalid()
     const seen = new Set<string>()
     let last: ContextSource | undefined
@@ -320,7 +329,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       const { latest, avatarDataUrl, capabilities, ...metadata } = entry
       if ('capabilities' in entry) {
         if (!includeCapabilities) invalid()
-        checkCapabilities(capabilities)
+        checkCapabilities(capabilities, acceptCapabilities)
       }
       if ('avatarDataUrl' in entry && (!previews || typeof avatarDataUrl !== 'string' || avatarDataUrl.length > 16_384 ||
         !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u.test(avatarDataUrl))) invalid()
@@ -351,14 +360,16 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     if ('existing' in receipt ? existing !== true :
         !current.enabled || !current.continuous || current.retention !== 'metadata') invalid()
   } else if (method === 'context.history') {
-    const p = rpcRecord(value, ['source', 'events', 'next', 'people'], protocol)
+    const p = rpcRecord(value, ['source', 'events', 'next', 'people', 'reactions'], protocol)
     const request = input as HumanSourceParamsMap['context.history']
     if (!sameSource(parseContextSource(p.source), request.source)) invalid()
+    if ('reactions' in p && (!request.reactions || !request.recent || !request.bodies || request.rich !== 'structured')) invalid()
     if ('people' in p && (!request.rich || !request.recent || !request.bodies)) invalid()
     if (request.recent) {
       if (!Array.isArray(p.events) || p.events.length > (request.limit ?? 10)) invalid()
       const events = p.events.map(row => recentPreview(row, request.bodies, request.rich))
       checkContextPreviews(events, p.next, request.after, request.limit, request.range, request)
+      if ('reactions' in p) checkReactionPage(p.reactions, events)
       if (request.referencesOf !== undefined) {
         const current = events.find(row => row.sequence === request.referencesOf)
         if (!current || p.next !== null || events.length > 3) invalid()
