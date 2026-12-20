@@ -3,6 +3,9 @@ import { PassThrough, Transform, type Readable, type Writable } from 'node:strea
 import type { AgentMuxRpcEndpoint } from './public-rpc.js'
 import { AgentMuxError } from './errors.js'
 import { rpcTransportError as transportError } from './rpc-transport-error.js'
+import { isAppCaptureMethod } from './app-capture.js'
+import { isDesktopSurface } from './desktop-focus-control.js'
+import { isAppPermissionMethod, requiresAppPagePermission } from './app-permission.js'
 import { isAgentMuxRpcDeviceMethod } from './public-rpc-device.js'
 import { AgentMuxRpcLines, parseRpcRequest, rpcFailure, rpcEncode } from './public-rpc-frame.js'
 
@@ -38,6 +41,19 @@ export function createAgentMuxRpcFrameStream(consume: (value: unknown, raw: Buff
   return stream
 }
 
+function localPageOperation({ method, params }: ReturnType<typeof parseRpcRequest>): boolean {
+  if (isAppPermissionMethod(method) || method === 'app.scroll') return true
+  const surface = (params as { target?: { surface?: unknown } } | undefined)?.target?.surface
+  if (method === 'app.focus' || method === 'space.focus') return requiresAppPagePermission(surface)
+  if (!isAppCaptureMethod(method)) return false
+  if (requiresAppPagePermission(surface)) return true
+  // A managed caller keeps its exact identity at the receiver. Without one,
+  // a window, Region or recording ID could expose the local person's content.
+  // Explicit ordinary screenshots retain their independent page check in Main.
+  if (Object.hasOwn(params ?? {}, 'caller')) return false
+  return method !== 'app.capture' || !isDesktopSurface(surface)
+}
+
 /** Standard SSH stdio forwarding relays to the existing Unix business owner. It owns no Runtime. */
 export async function forwardAgentMuxRpcStdio(options: { endpoint: AgentMuxRpcEndpoint; input: Readable; output: Writable; signal?: AbortSignal }): Promise<void> {
   if (options.endpoint.transport !== 'unix') throw new AgentMuxError('Stdio forwarding requires a Unix RPC endpoint.', 'INVALID_CLI_ARGUMENT')
@@ -49,9 +65,12 @@ export async function forwardAgentMuxRpcStdio(options: { endpoint: AgentMuxRpcEn
     const requests = (Array.isArray(value) ? value : [value]).map(parseRpcRequest)
     // Preserve the managed caller for the original Host to authenticate. A
     // callerless remote request must never acquire the Unix user's authority.
-    if (!requests.some(request => isAgentMuxRpcDeviceMethod(request.method) &&
+    const localPage = requests.some(localPageOperation)
+    if (!localPage && !requests.some(request => isAgentMuxRpcDeviceMethod(request.method) &&
       (request.method !== 'device.link' || !Object.hasOwn(request.params ?? {}, 'caller')))) return raw
-    const error = new AgentMuxError('Device management cannot be forwarded through stdio. Use the local Unix client and original Host confirmation.', 'CONTROL_PERMISSION_DENIED')
+    const error = new AgentMuxError(localPage
+      ? 'This page or recording request requires the original local endpoint. No part of the frame was forwarded.'
+      : 'Device management cannot be forwarded through stdio. Use the local Unix client and original Host confirmation.', 'CONTROL_PERMISSION_DENIED')
     const responses = requests.filter(request => Object.hasOwn(request, 'id')).map(request => rpcFailure(request.id!, error))
     if (responses.length) {
       const encoded = rpcEncode(Array.isArray(value) ? responses : responses[0])

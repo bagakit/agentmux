@@ -30,6 +30,8 @@ export type AgentMuxRpcConnection = {
   openingSignal?: AbortSignal
   /** Trusted original author restriction; JSON cannot supply a callback. */
   assertCurrent?(): void | Promise<void>
+  /** Set only by the actual batch dispatcher, never by business parameters. */
+  batchSize?: number
   beforeReply?(check: ContextReplyCheck): void
   stream: boolean
   send(frame: AgentMuxRpcFrame): void | Promise<void>
@@ -66,6 +68,7 @@ export class AgentMuxRpcDispatcher {
           const context: AgentMuxRpcCallContext = { signal: channel.signal, afterResponse: channel.afterResponse, responseId: request.id ?? null,
             ...(channel.openingSignal ? { openingSignal: channel.openingSignal } : {}),
             ...(channel.assertCurrent ? { assertCurrent: channel.assertCurrent } : {}),
+            ...(channel.batchSize ? { batchSize: channel.batchSize } : {}),
             ...(channel.beforeReply ? { beforeReply: channel.beforeReply } : {}),
             ...(runtimeFence === undefined ? {} : { runtimeFence: rpcRecord(runtimeFence, ['runtimeId', 'ownerInstanceId']) as NonNullable<AgentMuxRpcCallContext['runtimeFence']> }),
             ...(channel.principal === undefined ? {} : { principal: channel.principal }),
@@ -173,7 +176,7 @@ export class AgentMuxRpcDispatcher {
       // The library collapses a single batch response. Retain the spec's array shape.
       const checks = new Map<number, ContextReplyCheck>()
       const results = await Promise.all(value.map((item, index) => this.receiveOne(item, {
-        ...channel, stream: false, beforeReply(check) { checks.set(index,check) }
+        ...channel, stream: false, batchSize: value.length, beforeReply(check) { checks.set(index,check) }
       })))
       if (checks.size) await admitContextReplies(results,checks)
       const responses = results.filter((item): item is JSONRPCResponse => item !== null)
