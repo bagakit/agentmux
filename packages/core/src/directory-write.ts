@@ -14,6 +14,8 @@ export type DirectoryWriteParent = {
 type NativeDirectoryCalls = {
   openat(fd: number, name: string, flags: number, modeType: string, mode: number): number
   mkdirat(fd: number, name: string, mode: number): number
+  flock(fd: number, operation: number): number
+  linkat(oldFd: number, oldName: string, newFd: number, newName: string, flags: number): number
   renameat(oldFd: number, oldName: string, newFd: number, newName: string): number
   unlinkat(fd: number, name: string, flags: number): number
   fcntl(fd: number, command: number, argumentType: string, argument: Buffer): number
@@ -38,6 +40,8 @@ function nativeDirectoryCalls(): NativeDirectoryCalls {
     calls = {
       openat: library.func('int openat(int fd, const char *path, int flags, ...)'),
       mkdirat: library.func('int mkdirat(int fd, const char *path, unsigned int mode)'),
+      flock: library.func('int flock(int fd, int operation)'),
+      linkat: library.func('int linkat(int oldfd, const char *oldpath, int newfd, const char *newpath, int flags)'),
       renameat: library.func('int renameat(int oldfd, const char *oldpath, int newfd, const char *newpath)'),
       unlinkat: library.func('int unlinkat(int fd, const char *path, int flags)'),
       fcntl: library.func('int fcntl(int fd, int cmd, ...)')
@@ -69,7 +73,7 @@ function validName(name: string): void {
 export async function openDirectoryWriteParent(path: string, expected: (DirectoryIdentity & { realpath: string }) | { identity: DirectoryIdentity; realpath: string }): Promise<DirectoryWriteParent> {
   assertDirectoryWriteSupport()
   const identity = 'identity' in expected ? expected.identity : expected
-  const handle = await open(path, 'r')
+  const handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NONBLOCK)
   try {
     const stats = await handle.stat({ bigint: true })
     if (!stats.isDirectory() || stats.dev.toString(10) !== identity.dev || stats.ino.toString(10) !== identity.ino ||
@@ -108,7 +112,7 @@ export async function syncDirectoryWriteParent(parent: DirectoryWriteParent): Pr
 export function directoryOpenAt(parent: DirectoryWriteParent, name: string, flags: number, mode: number): number {
   validName(name)
   assertDirectoryLocation(parent)
-  const result = nativeDirectoryCalls().openat(parent.handle.fd, name, flags, 'unsigned int', mode)
+  const result = nativeDirectoryCalls().openat(parent.handle.fd, name, flags | closeOnExec, 'unsigned int', mode)
   if (result < 0) throw nativeError('openat', result)
   return result
 }
@@ -171,4 +175,23 @@ export function directoryUnlinkAt(parent: DirectoryWriteParent, name: string): v
   assertDirectoryLocation(parent)
   const result = nativeDirectoryCalls().unlinkat(parent.handle.fd, name, 0)
   if (result !== 0) throw nativeError('unlinkat', result)
+}
+
+/** Cooperate with the native Workspace writer without blocking the Core event loop.
+ * Closing this dedicated directory descriptor releases the lock. */
+export function tryLockDirectory(parent: DirectoryWriteParent): boolean {
+  assertDirectoryLocation(parent)
+  const result = nativeDirectoryCalls().flock(parent.handle.fd, 2 | 4) // LOCK_EX | LOCK_NB
+  if (result === 0) return true
+  const error = nativeError('flock', result)
+  if (error.code === 'EAGAIN' || error.code === 'EWOULDBLOCK') return false
+  throw error
+}
+
+/** An exclusive, same-directory publication. Existing names are never replaced. */
+export function directoryLinkAt(parent: DirectoryWriteParent, from: string, to: string): void {
+  validName(from); validName(to)
+  assertDirectoryLocation(parent)
+  const result = nativeDirectoryCalls().linkat(parent.handle.fd, from, parent.handle.fd, to, 0)
+  if (result !== 0) throw nativeError('linkat', result)
 }

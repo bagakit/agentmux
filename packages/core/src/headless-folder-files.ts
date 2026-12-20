@@ -2,6 +2,8 @@ import { lstat, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, resolve, sep } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { readPinnedDirectory } from './node-publishing-files.js'
+import { saveHeadlessFile } from './headless-folder-save.js'
+import type { FileWriteParams, FileCreateParams, FileWriteContext, FileWriteResult } from './public-rpc-files.js'
 import { withDirectory } from './space-folder-owner.js'
 import { FILE_LIST_MAX_RESULT_BYTES, fileUploadRevision, type AgentMuxRpcFilesOwner, type FileReadParams,
   type FileReadResource, type FileStatResult, type FileEntryWitness, type FileNameListing, type FileReadResult, type FileListResult } from './public-rpc-files.js'
@@ -15,15 +17,16 @@ function witness(info: import('node:fs').BigIntStats): FileEntryWitness {
 function changed(): never {
   throw new AgentMuxError('The original directory or its binding changed. Reopen the Folder on its owning device.', 'SPACE_DIRECTORY_CHANGED')
 }
-async function readOnly(): Promise<never> {
-  throw new AgentMuxError('This Core provides read-only project files. Keep the draft and save through the original file host.', 'CONTROL_UNAVAILABLE')
+const missing = (error: unknown) => {
+  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  return null
 }
 
 /** Only explicit, durable admissions can supply a file root. In particular a
  * path in a caller-authored layout, an alias or a Node publication cannot. */
 export function headlessFolderFiles(spatial: AgentMuxSpatialStateStore, runtimeId: string): AgentMuxRpcFilesOwner {
-  async function scoped<T>(p: FileReadParams, use: (resource: FileReadResource,
-    target: string, read: (action: 'list' | 'read' | 'workspace-files', limit: number) => Promise<unknown>) => Promise<T>): Promise<T> {
+  async function admittedRoot<T>(p: FileReadParams, use: (resource: FileReadResource, root: string,
+    confirm: () => Promise<void>, rootWitness: { device: string; inode: string }) => Promise<T>): Promise<T> {
     const { workspaceId, workspacePath, hostId } = p.expectedResource
     const admitted = async () => {
       const facts = await spatial.readFolderDirectories([workspaceId])
@@ -38,31 +41,64 @@ export function headlessFolderFiles(spatial: AgentMuxSpatialStateStore, runtimeI
       const matches = (w: typeof saved) => w.realPath === root.realPath && w.device === root.device && w.inode === root.inode
       if (!matches(saved)) return changed()
       const path = p.path.split('/').filter(x => x && x !== '.').join('/') || '.'
-      const target = await realpath(resolve(root.realPath, path))
-      if (target !== root.realPath && !target.startsWith(root.realPath === sep ? sep : root.realPath + sep)) return changed()
+      const confirm = async () => {
+        await current()
+        if (!matches(await admitted())) return changed()
+      }
+      return use({ hostId, workspaceId, workspacePath, zoneId: p.zoneId, zonePath: workspacePath, path }, root.realPath, confirm, root)
+    })
+  }
+
+  function save(p: FileWriteParams | FileCreateParams, context?: FileWriteContext) {
+    return admittedRoot<FileWriteResult>(p, async (resource, root, confirm) => {
+      const expected = p.expectedResource
+      if (resource.path === '.' || expected.zoneId !== resource.zoneId || expected.zonePath !== resource.zonePath ||
+        expected.path !== resource.path || expected.logicalDirectory !== undefined) return changed()
+      return { resource, result: await saveHeadlessFile(root, { ...p, path: resource.path }, confirm, context) }
+    })
+  }
+
+  async function scoped<T>(p: FileReadParams, use: (resource: FileReadResource,
+    target: string | null, read: (action: 'list' | 'read' | 'workspace-files', limit: number) => Promise<unknown>) => Promise<T>): Promise<T> {
+    return admittedRoot(p, async (resource, root, confirm, rootWitness) => {
+      const location = resolve(root, resource.path)
+      const lookup = async () => {
+        const target = await realpath(location).catch(missing)
+        const inside = target ?? await realpath(dirname(location))
+        if (inside !== root && !inside.startsWith(root === sep ? sep : root + sep)) return changed()
+        if (!target && await lstat(location).catch(missing)) return changed()
+        return target
+      }
+      const target = await lookup()
       const read = async (action: 'list' | 'read' | 'workspace-files', limit: number) => {
+        if (!target) return changed()
         const directory = action === 'read' ? dirname(target) : target
         const info = await stat(directory, { bigint: true })
-        return readPinnedDirectory({ root: { ...root, path: root.realPath }, action, name: action === 'read' ? basename(target) : '',
+        return readPinnedDirectory({ root: { ...rootWitness, path: root }, action, name: action === 'read' ? basename(target) : '',
           directory: { path: directory, device: String(info.dev), inode: String(info.ino) }, logicalDirectory: directory,
           denied: [], offset: 0, limit, maxBytes: action === 'read' ? p.maxBytes ?? 16 * 1024 * 1024 : FILE_LIST_MAX_RESULT_BYTES })
       }
-      const result = await use({ ...p.expectedResource, zoneId: p.zoneId, zonePath: workspacePath, path }, target, read)
-      await current()
-      if (!matches(await admitted()) || await realpath(resolve(root.realPath, path)) !== target) return changed()
+      const result = await use(resource, target, read)
+      await confirm()
+      if (await lookup() !== target) return changed()
       return result
     })
   }
   return {
-    write: readOnly, create: readOnly,
+    write: save, create: save,
     async stat(p) {
       return scoped<FileStatResult>(p, async (resource, target) => {
         const platform = process.platform
         if (platform !== 'linux' && platform !== 'darwin') throw new AgentMuxError('Unsupported original Files platform.', 'CONTROL_UNAVAILABLE')
         const root = await stat(resource.workspacePath, { bigint: true })
-        const original = resource.path === '.' ? root : await lstat(resolve(resource.workspacePath, resource.path), { bigint: true })
         const parentPath = dirname(resource.path)
         const parent = parentPath === '.' ? root : await stat(resolve(resource.workspacePath, parentPath), { bigint: true })
+        if (!target) return { resource, result: { status: 'observed', observation: {
+          root: witness(root), parent: witness(parent), parentPath, entry: { kind: 'absent' },
+          implementation: { platform, stat: 'native', mkdir: 'generation-unavailable' },
+          ...(p.includeRevision ? { revision: { status: 'not-applicable' as const } } : {})
+        } } }
+        const original = resource.path === '.' ? root : await lstat(resolve(resource.workspacePath, resource.path), { bigint: true })
         const kind = original.isDirectory() ? 'directory' : original.isSymbolicLink() ? 'symlink' : original.isFile() ? 'file' : 'other'
         let revision
         if (p.includeRevision && kind === 'file') {
@@ -82,6 +118,7 @@ export function headlessFolderFiles(spatial: AgentMuxSpatialStateStore, runtimeI
     },
     async read(p) {
       return scoped<FileReadResult>(p, async (resource, target, read) => {
+        if (!target) return { resource, result: { status: 'deleted' } }
         const metadata = await stat(target)
         if (metadata.isDirectory()) return { resource, result: { status: 'directory' } }
         const limit = p.maxBytes ?? 16 * 1024 * 1024
