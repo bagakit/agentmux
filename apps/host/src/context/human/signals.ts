@@ -69,7 +69,7 @@ function metadata(event: ContextSignal): ContextSignal {
     ...(updatedAt === undefined ? {} : { updatedAt }), ...(updatedAtUs === undefined ? {} : { updatedAtUs }) }
 }
 
-function revision(event: ContextSignal) {
+export function revision(event: ContextSignal) {
   return event.updatedAtUs ?? (event.updatedAt ?? event.at) * 1000
 }
 
@@ -228,6 +228,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
   let next = initial
   let completed = 0
   let update: StatementSync | undefined
+  let moveReactions: StatementSync | null | undefined
   for (const original of events) {
     let withheld = !allowsSummaryText(original)
     const item = capturedSignal(original)
@@ -280,6 +281,14 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
       }
       if (prior.data !== JSON.stringify(event)) archive.run(prior.seq!,key,prior.data!)
       if (allowsSummaryText(saved)) forget.run(prior.seq!)
+      // A shared reread can move the same original between tables. Carry
+      // only committed private hints, never a pending lookup or a new version.
+      if (promoted && !event.retained && !event.deleted) {
+        if (moveReactions === undefined) moveReactions =
+          db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_reactions'").get()
+            ? db.prepare('UPDATE personal_reactions SET seq=?,claim=NULL WHERE seq=? AND data IS NOT NULL') : null
+        moveReactions?.run(next + 1, prior.seq!)
+      }
       remove[Number(prior.personal)]!.run(prior.seq!)
     }
     const writer = access === 'existing' && prior?.personal
@@ -362,7 +371,7 @@ function referenceRows(db: DatabaseSync, key: string, sequence: number) {
 // seq is the rowid suffix of both (source, savedTime) indexes. SQLite does not
 // seek a tuple bound on an expression index. Seek the remaining ties by rowid
 // first, then seek earlier times only if the page still needs more records.
-function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range, topicId, anchor, referencesOf }: PersonalHistory, count: number) {
+export function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range, topicId, anchor, referencesOf }: PersonalHistory, count: number) {
   if (referencesOf !== undefined) return referenceRows(db,key,referencesOf)
   function read(where: string, values: number[], take: number, ties = false, order: 'ASC' | 'DESC' = 'DESC') {
     const select = ['signals','personal_signals'].flatMap(table => {

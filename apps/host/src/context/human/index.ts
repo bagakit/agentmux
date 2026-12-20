@@ -1,7 +1,7 @@
 import { AgentMuxError, isDocumentOnlyChannel, parseContextSignal, type ContextRange, type ContextSubscription, type UserContextChannel,
   type UserContextCaller, type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
 import { contextCollectionIssue } from '@agentmux/connectors'
-import { supportsRange, supportsTopic } from '../connectors/human.js'
+import { supportsRange, supportsReactions, supportsTopic } from '../connectors/human.js'
 import type { ContextStore } from '../store.js'
 import { sourceConflict, sourceKey, type Collection } from './sources.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
@@ -53,6 +53,8 @@ export class HumanContext {
     const request = { source, anchor: topic.anchor, expectedRevision }
     const position = this.store.beginTopic(request)
     const { id, threadId } = position
+    const reactions = supportsReactions(channel) && this.store.reactions.available
+    const inline = reactions && channel.inlineReactions === true
     const cursor = topic.restart ? null : position.cursor
     const current = async () => {
       await caller.assertCurrent()
@@ -61,7 +63,8 @@ export class HumanContext {
     try {
       let response: Awaited<ReturnType<typeof channel.collectTopic>>
       try {
-        response = await channel.collectTopic({ ...source }, { id, threadId }, cursor, current, caller.signal)
+        response = await channel.collectTopic({ ...source }, { id, threadId }, cursor, current, caller.signal,
+          ...(inline ? [{ reactions: true as const }] : []))
       } catch (error) {
         await current()
         throw new AgentMuxError(contextCollectionIssue(error) ?? 'Topic page unavailable. Retry this topic or restart from its first page.', 'CONTROL_UNAVAILABLE')
@@ -72,6 +75,8 @@ export class HumanContext {
         throw new AgentMuxError('The connector returned messages outside this topic.', 'CONTROL_PROTOCOL_ERROR')
       const saved = this.store.appendTopic(request, position, page, channel.resourceKeys)
       if (page.events.length) void this.store.people.refresh(saved, page.events, channel, caller.signal)
+      if (reactions) void this.store.reactions.refresh(saved, page.events, channel, inline ? response : undefined,
+        caller.signal, threadId)
       return saved
     } catch (error) {
       this.store.abandonTopic(request, position)
@@ -127,8 +132,13 @@ export class HumanContext {
       catch (error) { authorityFailure = { error }; throw error }
     }
     let page: Awaited<ReturnType<UserContextChannel['collect']>>
+    const reactions = explicit && 'generation' in access && access.retention === 'full' &&
+      supportsReactions(channel) && this.store.reactions.available
+    const inline = reactions && channel.inlineReactions === true
+    let result: typeof page
     try {
-      const result = await channel.collect({ ...access.source }, start, beforeRead, signal)
+      result = await channel.collect({ ...access.source }, start, beforeRead, signal,
+        ...(inline ? [{ automation: false, reactions: true as const }] : []))
       page = verifiedPage(result, start, range, channel.capabilities)
     } catch (error) {
       if (authorityFailure) throw authorityFailure.error
@@ -146,6 +156,8 @@ export class HumanContext {
     // Only an ordinary manual empty page may supplement the recent archive.
     if (saved && !isDocumentOnlyChannel(channel.capabilities) && (page.events.length || explicit && !range))
       void this.store.people.refresh(saved, page.events, explicit ? channel : undefined, signal)
+    if (saved && reactions && (page.events.length || !range))
+      void this.store.reactions.refresh(saved, page.events, channel, inline ? result : undefined, signal)
     return saved
   }
 }

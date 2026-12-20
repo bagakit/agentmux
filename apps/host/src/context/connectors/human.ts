@@ -39,6 +39,11 @@ export function supportsRange(channel: UserContextChannel): channel is UserConte
     !isDocumentOnlyChannel(channel.capabilities)
 }
 
+export function supportsReactions(channel: UserContextChannel) {
+  return !!channel.capabilities?.includes('message-reactions') && !isDocumentOnlyChannel(channel.capabilities) &&
+    (channel.inlineReactions === true || typeof channel.messageReactions === 'function')
+}
+
 function supportsAutomation(channel: UserContextChannel) {
   return !!channel.capabilities?.includes('automation') && !channel.capabilities.includes('on-demand') &&
     (!isDocumentOnlyChannel(channel.capabilities) || !!channel.automationEvents?.includes('document'))
@@ -51,6 +56,7 @@ function capabilities(channel: UserContextChannel): ContextCapability[] {
   }
   if (!supportsRange(channel)) result.delete('range')
   if (!supportsTopic(channel)) result.delete('topic-history')
+  if (!supportsReactions(channel)) result.delete('message-reactions')
   if (!supportsAutomation(channel)) result.delete('automation')
   if (supportsSend(channel)) result.add('send')
   else result.delete('send')
