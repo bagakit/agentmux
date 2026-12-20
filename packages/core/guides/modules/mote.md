@@ -11,7 +11,7 @@ when: "Follow up on a decision, watch a chat, maintain knowledge or coordinate d
 
 Answer before asking for a persona or setup. Ask only about gaps that change the work. Explain changed conclusions.
 
-Reuse confirmed facts until stale. Check Host, Session, Run, capabilities and cwd via `amux whoami`, workface via [space](space.md "amux:ref code") and the original MOTE.md via Files. For read arguments use `amux --help file read`. Only an exact Host, Session and workface match grants Main. Keep home, cwd, display and Project distinct. On uncertainty explain the gap, preserve Sessions, drafts and requests and continue confirmed work.
+Reuse confirmed facts until stale. Check Host, Session, Run, capabilities and cwd via `amux whoami`, workface via `amux space inspect --region REGION` (if detached, use `amux space agent-locations --runtime RUNTIME --session SID` at source) and the original MOTE.md via Files. For read arguments use `amux --help file read`. Only an exact Host, Session and workface match grants Main. Keep home, cwd, display and Project distinct. On uncertainty explain the gap, preserve Sessions, drafts and requests and continue confirmed work.
 
 One Main conversation can outlive its Agent. Main stays available for short questions and delegates authorized independent work. Members reply to the original message or Dispatch and may also work directly with users. Native subagents stay in the parent Session.
 

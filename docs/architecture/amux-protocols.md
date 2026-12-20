@@ -27,7 +27,7 @@ Core 将 `packages/core/protocols/` 中的 `.amux.prompt.md` 元数据、模板�
 
 长步骤在构建时组成独立手册，实际任务只带权限边界和读取命令。CLI 根据[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)中的静态文档标识，在本地返回一个手册的 Markdown。操作名、只读标志和正文可核对。没有远端资源、模型调用或业务写入。读取回执只能证明返回过说明，采用与复用由[后续任务评测](../testing/mote-knowledge-reuse.md)另行验证。
 
-新 Session 的 `MEMORY.md` 只提供导航。Host 按知识文件上限读取至多 1 MiB，替换受管标记后再判断大小。Core 以最终转义后的消息试装可选上下文，依次尝试 `text`、可选的 `compactText` 和标明原路径的 `omittedText`。三者随同一次创建意图冻结并签名。紧凑版保留全组状态，状态超过 8 KiB 时只报各类数量，另列至多 12 个不同的本地 Markdown 路径提示。省略或未列出均不能推定规则有效。超出读取上限、版本不稳或解码失败时保留诊断和原路径。接班仍须核对当前原件。
+新 Session 的 `MEMORY.md` 只提供导航。Host 从准确原件读取至多 1 MiB，通过 Core 的 `memoryIndexForLaunch` 取受管状态和至多 12 个不同的本地 Markdown 路径，连同原路径与版本交给 Core。普通笔记、链接标题及标记原文不进入创建意图。状态超过 8 KiB 时只报各类数量。缺项不能证明规则有效或不存在。超限、版本不稳或解码失败仍给出诊断和原路径。Core 按最终转义后的预算试装 `text`、调用方提供的 `compactText` 和 `omittedText`，创建意图冻结并签名。已有 Session 和重试沿用原内容。
 
 ### 记忆的主体与范围
 

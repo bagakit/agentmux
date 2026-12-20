@@ -33,11 +33,13 @@ alone proves nothing. Leave conflicts, unclear scope and missing originals open.
 
 For a history candidate give the exact source references, closure evidence, expected savings and a recovery check. Never publish a move.
 
-Follow relevant outcome links in this window back to the same task and method
-version. Compare the first delivery before reminders and its verified outcome,
-even after a successful retry. Silence settles nothing. Distinguish a missed read, save or
-execution step from a faulty method. A counterexample can justify
-a method proposal, never a user decision or ticket.
+Follow relevant links to the same task and method version. Compare the
+first delivery before reminders and its verified outcome with the original promise.
+Which promised result could still be wrong even if the check passed? Prefer
+an independent check of that result over another copy of the same signal.
+What did a fix, rollback or outside help change? Separate a planned safeguard,
+new scope or a skipped step from a faulty method. Silence settles nothing.
+A counterexample can justify a method proposal, never a user decision or ticket.
 If no decision or lookup changes, finish without a draft. Use amux knowledge correct
 only in check mode. Never change live notes for a trial.
 Where possible replay a nearby exception and a later correction under both methods.
@@ -45,7 +47,7 @@ Where possible replay a nearby exception and a later correction under both metho
 Give the reviewer the scope, source, saved version, minimal correction, adjacent
 exception and reuse check. Include the ticket and trial result when present.
 Keep a method-candidate report about one change. In sources cite only shareable
-originals supporting it, including the first delivery, failure and verified outcome.
+originals supporting it, including the first delivery, discrepancy and verified outcome.
 Use replaces for the prior method version if known and falsifier for what would
 disprove the change.
 Separate observations from predictions. Verify only an authorized draft.
