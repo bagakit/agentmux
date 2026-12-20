@@ -67,20 +67,32 @@ function mergeGroup(key: string, before: TabGroup | undefined, middle: TabGroup 
 /** Every Tab shown in some Group of this display Workspace. */
 const placed = (layout: Layout | undefined) => new Set(layout?.groups.flatMap(group => group.tabOrder) ?? []);
 
+/** The same Group id can occur in several display Workspaces. Compare one Workspace at a time. */
+function knownPlacements(before: Layout | undefined, middle: Layout | undefined) {
+  const known = new Map(before?.groups.map(group => [group.id, new Set(group.tabOrder)]));
+  if (middle && middle !== before) for (const group of middle.groups) {
+    const ids = known.get(group.id);
+    if (ids) for (const id of group.tabOrder) ids.add(id);
+    else known.set(group.id, new Set(group.tabOrder));
+  }
+  return known;
+}
+
 /**
  * A Tab that either side shows here and neither side closed stays shown, even when the other side's split
  * tree won and dropped the Group it was in. It returns to a Group either side had it in, else the active one.
  */
-function keepPlaced(merged: Layout, before: Layout | undefined, local: Layout, remote: Layout, tabs: ReadonlySet<string>,
+function keepPlaced(merged: Layout, before: Layout | undefined, middle: Layout | undefined, local: Layout, remote: Layout, tabs: ReadonlySet<string>,
   retained: ReadonlyMap<string, string>): Layout {
   const was = placed(before), mine = placed(local), theirs = placed(remote), shown = placed(merged);
+  if (middle && middle !== before) for (const group of middle.groups) for (const id of group.tabOrder) was.add(id);
   const missing = new Set([...mine, ...theirs].filter(id => tabs.has(id) && !shown.has(id) &&
     (!was.has(id) || mine.has(id) && theirs.has(id))));
   // If the selected split tree dropped a newly bound Group, keep its occurrence
   // in this Workspace alone. A placement elsewhere cannot reopen a closed view.
   const surviving = new Set(merged.groups.map(group => group.id));
   if (retained.size && remote.groups.some(group => !surviving.has(group.id))) {
-    const known = new Map(before?.groups.map(group => [group.id, new Set(group.tabOrder)]));
+    const known = knownPlacements(before, middle);
     for (const group of remote.groups) if (!surviving.has(group.id)) for (const id of group.tabOrder)
       if (retained.has(id) && !shown.has(id) && !known.get(group.id)?.has(id)) missing.add(id);
   }
@@ -107,12 +119,26 @@ function mergeLayout(key: string, before: Layout | undefined, middle: Layout | u
   const structure = choose(key + ':tree', tree(before), tree(middle), tree(local), tree(remote), conflicts).take === 'local' ? local : remote;
   const index = (layout: Layout | undefined) => new Map(layout?.groups.map(group => [group.id, group]));
   const base = index(before), between = middle === before ? base : index(middle), left = index(local), right = index(remote);
+  const collapsed = new Map<string, string>();
   const groups = groupIds(structure.root).map(id => {
     const mine = left.get(id), theirs = right.get(id);
-    if (!mine || !theirs) return mine ?? theirs!;
-    return mergeGroup(`${key}:${id}`, base.get(id), between.get(id), mine, theirs, conflicts);
+    if (!theirs) return mine!;
+    if (mine) return mergeGroup(`${key}:${id}`, base.get(id), between.get(id), mine, theirs, conflicts);
+    // The remote tree still names a Group the local close collapsed.
+    // Subtract known occurrences in one pass, preserving any new arrivals.
+    if (!base.has(id) && !between.has(id)) return theirs;
+    const remaining = mergeGroup(`${key}:${id}`, base.get(id), between.get(id), { ...theirs, tabOrder: [] }, theirs, conflicts);
+    if (remaining.tabOrder.length || !theirs.tabOrder.length) return remaining;
+    // Let the layout owner remove the last member and collapse its leaf once.
+    const last = theirs.tabOrder.at(-1)!;
+    collapsed.set(id, last);
+    return { ...remaining, tabOrder: [last], activeTabId: last };
   });
-  return keepPlaced({ root: structure.root, activeGroupId: structure.activeGroupId, groups }, before ?? middle, local, remote, tabs, retained);
+  let merged = { root: structure.root, activeGroupId: structure.activeGroupId, groups };
+  for (const [groupId, tabId] of collapsed) merged = removeTab(merged, groupId, tabId);
+  if (merged.activeGroupId !== structure.activeGroupId && merged.groups.some(group => group.id === structure.activeGroupId))
+    merged.activeGroupId = structure.activeGroupId;
+  return keepPlaced(merged, before, middle, local, remote, tabs, retained);
 }
 
 /** A Tab's split tree and its active Region are independent facts; the selection must stay a leaf. */
@@ -125,30 +151,31 @@ function mergeTabLayout(key: string, before: TabLayout | undefined, middle: TabL
   return { ...remote, root, activeRegionId: leaves.includes(active) ? active : leaves.includes(remote.activeRegionId) ? remote.activeRegionId : leaves[0]! };
 }
 
-/** A close can remove only occurrences known at its baseline. Reordering a Group isn't a new occurrence. */
-function tabsChangedDuringRemoval(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph) {
+/** A close knows its baseline and its own attempted write, even if the reply was lost. */
+function tabsChangedDuringRemoval(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
+  intermediate: AgentMuxSpatialGraph) {
   const localTabs = new Set(local.tabs.map(tab => tab.tabId));
   // Editing one split is not a request to remove the entire Tab. A concurrent
   // mirror shares those edits, including any new Region or attached Agent.
   const removals = new Set(base.tabs.filter(tab => !localTabs.has(tab.tabId)).map(tab => tab.tabId));
+  if (intermediate !== base) for (const tab of intermediate.tabs) if (!localTabs.has(tab.tabId)) removals.add(tab.tabId);
   const retained = new Map<string, 'new-placement' | 'new-region'>();
   if (!removals.size) return retained;
   const present = new Set(remote.tabs.map(tab => tab.tabId));
   const originals = new Map(base.regions.map(region => [region.regionId, region]));
+  const attempted = intermediate !== base ? new Map(intermediate.regions.map(region => [region.regionId, region])) : null;
   for (const region of remote.regions) {
     if (!removals.has(region.tabId) || !present.has(region.tabId)) continue;
-    const previous = originals.get(region.regionId);
-    if (!sameSpatialValue(previous, region) ||
-        !sameSpatialValue(base.resources['region:' + region.regionId], remote.resources['region:' + region.regionId]))
-      retained.set(region.tabId, 'new-region');
+    // A known Region with a new binding still belongs to the other writer.
+    const key = 'region:' + region.regionId;
+    if (sameSpatialValue(originals.get(region.regionId), region) && sameSpatialValue(base.resources[key], remote.resources[key])) continue;
+    if (attempted && sameSpatialValue(attempted.get(region.regionId), region) && sameSpatialValue(intermediate.resources[key], remote.resources[key])) continue;
+    retained.set(region.tabId, 'new-region');
   }
   for (const [workspace, layout] of Object.entries(remote.layouts)) {
-    const previous = new Map(base.layouts[workspace]?.groups.map(group => [group.id, group.tabOrder]));
-    for (const group of layout.groups) {
-      const known = new Set(previous.get(group.id));
-      for (const id of group.tabOrder)
-        if (removals.has(id) && present.has(id) && !known.has(id) && !retained.has(id)) retained.set(id, 'new-placement');
-    }
+    const known = knownPlacements(base.layouts[workspace], intermediate.layouts[workspace]);
+    for (const group of layout.groups) for (const id of group.tabOrder)
+      if (removals.has(id) && present.has(id) && !known.get(group.id)?.has(id) && !retained.has(id)) retained.set(id, 'new-placement');
   }
   return retained;
 }
@@ -230,7 +257,7 @@ function withoutMovedRegions(layout: TabLayout, tabId: string, owners: ReadonlyM
 export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
   intermediate: AgentMuxSpatialGraph = base): SpatialMerge {
   const result = structuredClone(remote), conflicts: SpatialConflict[] = [];
-  const retainedTabs = tabsChangedDuringRemoval(base, local, remote), retainedRegions = new Set<string>();
+  const retainedTabs = tabsChangedDuringRemoval(base, local, remote, intermediate), retainedRegions = new Set<string>();
   if (retainedTabs.size) {
     for (const region of remote.regions) if (retainedTabs.has(region.tabId)) retainedRegions.add(region.regionId);
     for (const [id, change] of retainedTabs) conflicts.push({ key: 'tabs:' + id + ':' + change });
