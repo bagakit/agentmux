@@ -4159,7 +4159,8 @@ export class AgentMuxRpcService {
         result = { ...remote, hostId: input.hostId }
       } else {
         const { hostId, agentSessionId, ...request } = input
-        const descriptor = (await client.sessionHistorySources()).find(entry => entry.hostId === hostId && entry.agentSessionId === agentSessionId)
+        const descriptor = (await client.sessionHistorySources({ agentSessionId, ...(context.signal ? { signal: context.signal } : {}) }))
+          .find(entry => entry.hostId === hostId && entry.agentSessionId === agentSessionId)
         if (!descriptor) throw new AgentMuxError('No exact retained Session exists at the requested Host.', 'UNKNOWN_AGENT_SESSION')
         result = { hostId, ...await client.sessionHistoryResource(agentSessionId, { ...request,
           ...(context.signal ? { signal: context.signal } : {}) }) }

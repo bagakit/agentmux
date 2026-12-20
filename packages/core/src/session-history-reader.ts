@@ -64,7 +64,8 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
   if (isSessionHistoryQuery(input)) return await readAgentSessionHistoryQuery(client, input, options)
   const cursor = decode(input)
   const descriptor = options.resolveSource ? await options.resolveSource(input.agentSessionId)
-    : (await client.sessionHistorySources()).find(entry => entry.hostId === input.hostId && entry.agentSessionId === input.agentSessionId)
+    : (await client.sessionHistorySources({ agentSessionId: input.agentSessionId, ...(options.signal ? { signal: options.signal } : {}) }))
+      .find(entry => entry.hostId === input.hostId && entry.agentSessionId === input.agentSessionId)
   if (!descriptor || descriptor.hostId !== input.hostId || descriptor.agentSessionId !== input.agentSessionId) return fail('No exact retained Session exists at the requested Host.', 'UNKNOWN_AGENT_SESSION')
   const limit = input.limit ?? (input.kind === 'follow-ups' ? 12 : 30)
   let items: Array<AgentSessionHistoryItem | AgentTimelineItem | null>, revision: string, afterNative: string | null = null
