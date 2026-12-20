@@ -15,9 +15,10 @@ const ThemeActionMoreIcon = semanticIconComponent('action.more')
 
 export type ProjectMenuActions = {
   target: SpaceIconTarget
+  actionLabel?: string
   onChangeIcon?(target: SpaceIconTarget): void
   onRename?(): void
-  onCopyLink(): void
+  onCopyLink?(): void
   directoryItems?(Item: typeof ContextMenu.Item, Separator: typeof ContextMenu.Separator): ReactNode
 }
 
@@ -27,10 +28,19 @@ export function projectMenuItems(Item: typeof ContextMenu.Item, Separator: typeo
   return <>
     {actions.onChangeIcon ? <Item className="tab-context-menu__item" onSelect={() => openDialog(() => actions.onChangeIcon?.(actions.target))}><ThemeObjectShapesIcon size={14} /><span>{actions.target.kind === 'folder' ? 'Change icon…' : 'Change avatar…'}</span></Item> : null}
     {actions.onRename ? <Item className="tab-context-menu__item" onSelect={() => openDialog(actions.onRename!)}><ThemeActionEditIcon size={14} /><span>Rename project…</span></Item> : null}
-    {actions.onChangeIcon || actions.onRename ? <Separator className="tab-context-menu__separator" /> : null}
-    <Item className="tab-context-menu__item" onSelect={actions.onCopyLink}><ThemeObjectLinkIcon size={14} /><span>Copy project link</span></Item>
+    {actions.onCopyLink && (actions.onChangeIcon || actions.onRename) ? <Separator className="tab-context-menu__separator" /> : null}
+    {actions.onCopyLink ? <Item className="tab-context-menu__item" onSelect={actions.onCopyLink}><ThemeObjectLinkIcon size={14} /><span>Copy project link</span></Item> : null}
     {actions.directoryItems?.(Item, Separator)}
   </>
+}
+
+export function ProjectMenuEntry({ children, ...actions }: ProjectMenuActions & { children: ReactNode }) {
+  return <ProjectContextMenu {...actions}>
+    <div className="project-rail-entry" data-space-entry>
+      {children}
+      <ProjectActionsMenu {...actions} />
+    </div>
+  </ProjectContextMenu>
 }
 
 export function ProjectContextMenu({ children, ...actions }: ProjectMenuActions & { children: ReactNode }) {
@@ -46,10 +56,11 @@ export function ProjectContextMenu({ children, ...actions }: ProjectMenuActions 
 }
 
 export function ProjectActionsMenu(actions: ProjectMenuActions) {
+  const name = actions.actionLabel ?? `Actions for project ${actions.target.name}`
   const menu = useSpaceObjectActionsMenu()
   return <DropdownMenu.Root onOpenChange={menu.onOpenChange}>
     <DropdownMenu.Trigger asChild><IconButton ref={menu.trigger} type="button" className="space-row-action"
-      aria-label={`Actions for project ${actions.target.name}`} title={`Actions for project ${actions.target.name}`}
+      aria-label={name} title={name}
       onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}
       onKeyDown={event => { if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) event.stopPropagation() }}><ThemeActionMoreIcon size={13} /></IconButton></DropdownMenu.Trigger>
     <DocumentOverlayPortal component={DropdownMenu.Portal}>

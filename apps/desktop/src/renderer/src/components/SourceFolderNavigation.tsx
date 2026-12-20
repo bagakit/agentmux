@@ -193,7 +193,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
     } catch (cause) { reportError(cause) }
   }
   return <>
-    <ProjectRailGroups groups={groups} parentKey={parentId} filtering={filtering} visible={visible}
+    <ProjectRailGroups groups={groups} icons={icons} onChangeIcon={onChangeIcon} parentKey={parentId} filtering={filtering} visible={visible}
       row={(node, parent, disclosure) => {
         const { project, depth } = node
         const source = project.source

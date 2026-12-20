@@ -30,7 +30,7 @@ export function spaceProjects(projects: readonly WorkspaceProject[], overviews: 
     const { spaceId: id, title: name, hostId, directoryPath: repoPath } = overview.category
     const project = byId.get(id)
     if (!project) {
-      byId.set(id, { id, name, hostId, repoPath, workspaces: [], overview, groupByPath: false })
+      byId.set(id, { id, name, hostId, repoPath, workspaces: [], overview, groupByPath: 'siblings' })
     } else if (project.hostId === hostId && project.repoPath === repoPath) {
       project.name = name
       project.overview = overview

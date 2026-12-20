@@ -5,7 +5,7 @@ import { api } from '../lib/api'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { revealInFileManagerLabel } from '../lib/host-platform'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
-import { ProjectActionsMenu, ProjectContextMenu, type ProjectMenuActions } from './ProjectMenu'
+import { ProjectMenuEntry, type ProjectMenuActions } from './ProjectMenu'
 import { useSpaceObjectMenu } from './SpaceObjectContextMenu'
 import { useAppStore } from '../store'
 
@@ -159,15 +159,7 @@ export function WorkspaceRowContextMenu({
       })}
     </>
   }
-  if (project) {
-    const actions = { ...project, directoryItems }
-    return <ProjectContextMenu {...actions}>
-      <div className="project-rail-entry" data-space-entry>
-        {children}
-        <ProjectActionsMenu {...actions} />
-      </div>
-    </ProjectContextMenu>
-  }
+  if (project) return <ProjectMenuEntry {...project} directoryItems={directoryItems}>{children}</ProjectMenuEntry>
   return <DirectoryContextMenu onChangeIcon={onChangeIcon} directoryItems={directoryItems}>
     {children}
   </DirectoryContextMenu>

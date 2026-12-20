@@ -3,8 +3,8 @@ export type RailProject = {
   id: string
   hostId: string
   repoPath: string
-  /** A private backing path carries no user-facing hierarchy. */
-  groupByPath?: boolean
+  /** A shared parent can be a navigation root without registering it as a project. */
+  groupByPath?: boolean | 'siblings'
 }
 function basename(path: string): string { return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path }
 
@@ -63,7 +63,7 @@ function parentPath(path: string): string {
 
 // Only a proper path prefix ending at a separator can be an ancestor.
 // Equal directories are peers, even if their trailing separators differ.
-function ancestorId(path: string, index: ReadonlyMap<string, string>): string | null {
+function ancestorId(path: string, index: ReadonlyMap<string, string | null>): string | null {
   for (let i = path.length - 1; i >= 0; i--) {
     if (path[i] !== '/' && path[i] !== '\\') continue
     const id = index.get(path.slice(0, i))
@@ -85,7 +85,7 @@ function ancestorId(path: string, index: ReadonlyMap<string, string>): string | 
  * 就有了两套嵌套。这里遍历的是 Project（每个 Project 一个 repoPath），worktree 天然不在其中。
  */
 export function projectRailTree<T extends RailProject>(projects: readonly T[]): ProjectRailGroup<T>[] {
-  const hosts = new Map<string, Map<string, string>>()
+  const hosts = new Map<string, Map<string, string | null>>()
   const directories = projects.map(project => {
     if (project.groupByPath === false) return { project }
     let index = hosts.get(project.hostId)
@@ -95,7 +95,11 @@ export function projectRailTree<T extends RailProject>(projects: readonly T[]): 
     }
     const path = project.repoPath.replace(/[\\/]+$/, '')
     // A path lookup places children only. Never merge distinct project IDs.
-    if (!index.has(path)) index.set(path, project.id)
+    if (project.groupByPath === 'siblings') {
+      // Stop the ancestor walk at this directory. A registered parent wins in either order.
+      const root = parentPath(path)
+      if (!index.has(root)) index.set(root, null)
+    } else if (index.get(path) == null) index.set(path, project.id)
     return { project, path, index }
   })
   const children = new Map<string | null, T[]>()
