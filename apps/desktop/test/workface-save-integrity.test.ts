@@ -976,6 +976,67 @@ describe('a Launcher Agent position is recorded by Core at creation', () => {
     expect(saved.resources['region:unresolved']).toMatchObject({ path: 'later.md' })
   })
 
+  it('distinguishes filling missing file details from replaying an old projection', () => {
+    const original = derive(['a'])
+    const gap = structuredClone(original)
+    gap.regions = []
+    const restored = structuredClone(original)
+    restored.resources['region:a-region'] = { workspaceId: 'project', path: 'corrected.md' }
+    const filled = reconcileSpatialGraphs(gap, restored, gap).graph
+    expect(desktopWorkbenchFromSpatial(filled).tabs.a?.regions['a-region']).toMatchObject({ path: 'corrected.md' })
+    const unchanged = reconcileSpatialGraphs(original, original, gap).graph
+    expect(unchanged.regions).toEqual([])
+    expect(unchanged.tabLayouts).toEqual(gap.tabLayouts)
+  })
+
+  it.each(['new', 'renamed'] as const)('keeps an unresolved %s file addressable after a stale whole Tab close', async change => {
+    const { store, closer, work, project } = await openSplit()
+    const tabId = 'launch-tab', regionId = change === 'new' ? 'unresolved' : 'launch-tab-region'
+    const tab = change === 'new' ? addWorkbenchRegion(work.tabs[tabId], 'launch-tab-region', 'down',
+      { kind: 'file', workspaceId: 'project', regionId, path: 'later.md' }) : work.tabs[tabId]
+    const remote = project({ ...work, tabs: { [tabId]: tab } })
+    if (change === 'renamed') remote.resources['region:' + regionId] = { workspaceId: 'project', path: 'later.md' }
+    const missing = remote.regions.find(region => region.regionId === regionId)!
+    remote.regions = remote.regions.filter(region => region !== missing)
+    await store.commitLayout({ expectedRevision: 1, graph: remote, allowEntityRemoval: change === 'renamed' })
+
+    const state = { config, sessions: [], tabs: {}, layouts: { project: createWorkspaceLayout('group') },
+      spaceZoneBindings: {}, spatialRequests: {}, scratchTopicSnapshots: {}, projectGroups: [] }
+    await closer.commitClose(() => ({ state, removed: new Set([tabId]) }))
+    const reader = new AgentMuxSpatialStateStore(store.path)
+    const { graph, revision } = (await reader.readForLayout())!
+    expect(spatialCatalog(graph, { regionId }).locations).toMatchObject([{ tabId, regionId, displayWorkspaceId: 'project', groupId: 'group' }])
+    expect(graph.tabLayouts[tabId]!.root).toEqual(tab.layout.root)
+    expect(graph.regions.some(region => region.regionId === regionId)).toBe(false)
+    expect(graph.resources['region:' + regionId]).toMatchObject({ path: 'later.md' })
+    const restored = await reader.commitLayout({ expectedRevision: revision, graph: { ...graph, regions: [...graph.regions, missing] } })
+    expect(desktopWorkbenchFromSpatial(restored.graph).tabs[tabId]?.regions[regionId]).toMatchObject({ kind: 'file', path: 'later.md' })
+  })
+
+  it.each(['Tab', 'Region'] as const)('keeps a promoted file without its Region record during a stale %s close', async target => {
+    const { store, closer, work, project } = await openSplit()
+    const tabId = 'launch-tab', regionId = 'launch-tab-region'
+    const moved = promoteRegionToTab({ ...work, workspaceId: 'project', tabId, regionId, mint: { tabId: 'moved' } })
+    if (moved.kind !== 'promoted') throw new Error('Expected the file to move')
+    const remote = project(moved)
+    const missing = remote.regions.find(region => region.regionId === regionId)!
+    remote.regions = remote.regions.filter(region => region !== missing)
+    await store.commitLayout({ expectedRevision: 1, graph: remote, allowEntityRemoval: true })
+
+    const next: Pick<typeof moved, 'tabs' | 'layouts'> = target === 'Tab'
+      ? { tabs: {}, layouts: { project: createWorkspaceLayout('group') } }
+      : { tabs: { [tabId]: removeWorkbenchRegion(work.tabs[tabId], regionId)! }, layouts: work.layouts }
+    const state = { ...next, config, sessions: [], spaceZoneBindings: {}, spatialRequests: {}, scratchTopicSnapshots: {}, projectGroups: [] }
+    await closer.commitClose(() => ({ state, removed: new Set([target === 'Tab' ? tabId : regionId]) }))
+    const reader = new AgentMuxSpatialStateStore(store.path)
+    const { graph, revision } = (await reader.readForLayout())!
+    expect(spatialCatalog(graph, { regionId }).locations).toMatchObject([{ tabId: 'moved', regionId, displayWorkspaceId: 'project', groupId: 'group' }])
+    expect(graph.regions.some(region => region.regionId === regionId)).toBe(false)
+    expect(graph.resources['region:' + regionId]).toMatchObject({ path: 'launch-tab.md' })
+    const repaired = await reader.commitLayout({ expectedRevision: revision, graph: { ...graph, regions: [...graph.regions, missing] } })
+    expect(desktopWorkbenchFromSpatial(repaired.graph).tabs.moved?.regions[regionId]).toMatchObject({ kind: 'file', path: 'launch-tab.md' })
+  })
+
   it('rejects the stale last-leaf close when the only other split was promoted', async () => {
     const { store, closer, work, project } = await openSplit()
     const moved = promoteRegionToTab({ ...work, workspaceId: 'project', tabId: 'launch-tab', regionId: 'launch-tab-region', mint: { tabId: 'moved' } })
