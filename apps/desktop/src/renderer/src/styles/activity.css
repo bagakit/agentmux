@@ -278,6 +278,9 @@
 
 .activity-feed-frame { position: relative; height: 100%; min-height: 0; }
 .conversation-reference-frame { min-width: 0; container: conversation-reference / inline-size; }
+/* The frame already applied the pending queue inset to its height.
+   Stop inheritance here before container layout resolves the message tree. */
+.activity-feed-frame > .conversation-reference-layout { --pending-delivery-inset: initial; }
 .conversation-reference-layout { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); height: 100%; }
 .conversation-reference-layout[data-reference-state="open"] { grid-template-columns: minmax(0, 1fr) clamp(268px, 34%, 430px); }
 .conversation-reference-layout[data-reference-state="collapsed"] { grid-template-rows: minmax(0, 1fr) auto; }
