@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { buildRelayWebSocketUrl, parseHostPort } from '../src/daemon-endpoints.js'
 import { connectionOfferUrl, connectionLinkUrl, hasConnectionOffer, parseConnectionLinkUrl, parseConnectionOffer, parseConnectionOfferUrl, type ConnectionOffer } from '../src/connection-offer.js'
 
 const key = Buffer.from(Array.from({ length: 32 }, (_, i) => i * 7 + 3)).toString('base64')
@@ -19,6 +20,29 @@ it('keeps bounded, distinct alternate addresses within the original offer transp
 })
 
 describe('the compact phone connection link', () => {
+  it.each([
+    ['https://gateway.example.test/', 'gateway.example.test', 'wss://gateway.example.test'],
+    ['https://mobile.example.test/', 'gateway.example.test', 'wss://gateway.example.test'],
+    ['https://mobile.example.test/', 'gateway.example.test:443', 'wss://gateway.example.test'],
+    ['https://[2001:db8::1]/', '[2001:db8::1]', 'wss://[2001:db8::1]'],
+    ['https://gateway.example.test:8444/', 'gateway.example.test:8444', 'wss://gateway.example.test:8444'],
+    ['http://localhost/', 'localhost', 'ws://localhost'],
+    ['http://[::1]:8080/', '[::1]:8080', 'ws://[::1]:8080']
+  ])('dials the original scoped endpoint from %s through %s', (page, endpoint, expectedOrigin) => {
+    const original = { ...offer('original-host', endpoint, page.startsWith('https:')), originPeerId: 'a'.repeat(64) }
+    const parsed = parseConnectionOfferUrl(connectionOfferUrl(page, original))!
+    const url = new URL(buildRelayWebSocketUrl({ ...parsed.relay, role: 'client', serverId: parsed.serverId, originPeerId: parsed.originPeerId }))
+    expect(url.origin + url.pathname).toBe(expectedOrigin + '/ws')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ role: 'client', serverId: original.serverId, v: '2', originPeerId: original.originPeerId })
+  })
+
+  it('keeps explicit host:port parsing strict and refuses non-authorities when dialing', () => {
+    expect(() => parseHostPort('gateway.example.test')).toThrow()
+    for (const endpoint of ['', ':443', 'host:', 'host:0', 'host:65536', 'user@host', 'host/path', 'host?query', 'host#fragment', 'host\\path']) {
+      expect(() => buildRelayWebSocketUrl({ endpoint, useTls: true, role: 'client', serverId: 'original-host' })).toThrow()
+    }
+  })
+
   it('round-trips the full key and exact Host identity, and omits a Relay endpoint equal to the page', () => {
     const value = offer('ff7c2a51-0d4e-4f3b-9a8c-1b2c3d4e5f60', '10.20.30.100:8443')
     const url = connectionOfferUrl('http://10.20.30.100:8443/', value)
