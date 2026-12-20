@@ -6,6 +6,7 @@ await verifyRendererSourceMutations({
   tests: ['apps/desktop/test/agent-input-protected-cost.test.tsx', 'apps/desktop/test/agent-reading-pin.test.tsx'],
   owningConfig: 'apps/desktop/test/vitest.mote-context.config.mts',
   sources: ['vitest.config.ts', 'vitest.setup.ts', component, 'apps/desktop/src/renderer/src/lib/session-user-messages.ts',
+    'apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs',
     'packages/client-ui/src/lib/use-conversation-view.ts',
     'apps/desktop/test/helpers/agent-card-conversation-fixture.ts',
     'apps/desktop/test/helpers/conversation-read-bridge.ts',

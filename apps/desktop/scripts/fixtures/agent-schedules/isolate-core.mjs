@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, afterAll } from 'vitest'
+import { beforeEach, afterEach, afterAll, onTestFinished } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,13 +15,21 @@ function selectPrivate(root) {
 }
 const baseline = await mkdtemp(join(tmpdir(), 'amux-schedule-baseline-'))
 selectPrivate(baseline)
-let root
+const roots = new Set()
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'amux-schedule-test-'))
+  const root = await mkdtemp(join(tmpdir(), 'amux-schedule-test-'))
+  roots.add(root)
   selectPrivate(root)
+  // Finish hooks run in reverse order, after afterEach. Let clients dispose
+  // their observers before removing the directory those observers still own.
+  onTestFinished(async () => {
+    await rm(root, { recursive: true, force: true })
+    roots.delete(root)
+  })
 })
-afterEach(async () => {
-  selectPrivate(baseline)
-  if (root) await rm(root, { recursive: true, force: true })
+afterEach(() => selectPrivate(baseline))
+afterAll(async () => {
+  // A dynamically skipped test can bypass its finish hooks.
+  for (const root of roots) await rm(root, { recursive: true, force: true })
+  await rm(baseline, { recursive: true, force: true })
 })
-afterAll(async () => { await rm(baseline, { recursive: true, force: true }) })
