@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { moteWorkEvents, type MoteWorkEvent } from '../lib/use-mote-dialogue.js'
+export { moteWorkEvents, type MoteWorkEvent } from '../lib/use-mote-dialogue.js'
 import type { DispatchObservation } from '@agentmux/core'
 import type { MoteDialogueLink, MoteDialoguePage } from '@agentmux/core/mote-dialogue'
 import type { ConversationRef } from '@agentmux/core/conversation'
@@ -26,23 +28,11 @@ const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 type Work = Extract<MoteDialogueLink, { kind: 'work' }>
 type Source = Extract<MoteDialogueLink, { kind: 'main' }>
 type ReadWork = { source: Work; value: DispatchObservation }
-export type MoteWorkEvent = { id: string; sources: Work[]; at: number | null }
 export type MoteWorkReader = (source: Work) => Promise<DispatchObservation>
 type ThreadSummary = { key: string; search: string; read: boolean; reported: boolean; question: boolean; replies: number }
 type ThreadFilter = 'all' | 'question' | 'reported' | 'unconfirmed'
 const workKey = (event: MoteWorkEvent) => JSON.stringify(event.sources.map(source => [source.origin.hostId, source.origin.messageId]))
 const sameActor = (a: ConversationRef, b: ConversationRef) => a.hostId === b.hostId && a.agentSessionId === b.agentSessionId
-/** Multiple workers and repeated role generations retain one original event/source identity. */
-export function moteWorkEvents(links: readonly MoteDialogueLink[]): MoteWorkEvent[] {
-  const events = new Map<string, MoteWorkEvent>()
-  for (const link of links) if (link.kind === 'work') {
-    const prior = events.get(link.eventId)
-    if (prior) { prior.sources.push(link); if (link.origin.createdAt !== null && (prior.at === null || link.origin.createdAt < prior.at)) prior.at = link.origin.createdAt }
-    else events.set(link.eventId, { id: link.eventId, sources: [link], at: link.origin.createdAt })
-  }
-  for (const event of events.values()) event.sources.sort((a, b) => a.origin.createdAt === b.origin.createdAt ? a.sequence - b.sequence : a.origin.createdAt === null ? 1 : b.origin.createdAt === null ? -1 : a.origin.createdAt - b.origin.createdAt)
-  return [...events.values()].sort((a, b) => a.at === b.at ? a.sources[0]!.sequence - b.sources[0]!.sequence : a.at === null ? 1 : b.at === null ? -1 : a.at - b.at)
-}
 function recordedTime(at: number | null) {
   const date = at === null ? null : new Date(at)
   return date && Number.isFinite(date.getTime()) ? <time className="mote-work-event__time" dateTime={date.toISOString()}>{date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time> : <span className="mote-work-event__time">时间未记录</span>

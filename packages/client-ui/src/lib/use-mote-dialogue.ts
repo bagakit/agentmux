@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { parseMoteDialogueResult, sameMoteDialogue, type MoteDialogueRead, type MoteDialoguePage } from '@agentmux/core/mote-dialogue'
+import { parseMoteDialogueResult, sameMoteDialogue, type MoteDialogueRead, type MoteDialogueLink, type MoteDialoguePage } from '@agentmux/core/mote-dialogue'
+export type MoteWorkEvent = { id: string; sources: Extract<MoteDialogueLink, { kind: 'work' }>[]; at: number | null }
+/** Multiple workers and repeated role generations retain one original event/source identity. */
+export function moteWorkEvents(links: readonly MoteDialogueLink[]): MoteWorkEvent[] {
+  const events = new Map<string, MoteWorkEvent>()
+  for (const link of links) if (link.kind === 'work') {
+    const prior = events.get(link.eventId)
+    if (prior) { prior.sources.push(link); if (link.origin.createdAt !== null && (prior.at === null || link.origin.createdAt < prior.at)) prior.at = link.origin.createdAt }
+    else events.set(link.eventId, { id: link.eventId, sources: [link], at: link.origin.createdAt })
+  }
+  for (const event of events.values()) event.sources.sort((a, b) => a.origin.createdAt === b.origin.createdAt ? a.sequence - b.sequence : a.origin.createdAt === null ? 1 : b.origin.createdAt === null ? -1 : a.origin.createdAt - b.origin.createdAt)
+  return [...events.values()].sort((a, b) => a.at === b.at ? a.sources[0]!.sequence - b.sources[0]!.sequence : a.at === null ? 1 : b.at === null ? -1 : a.at - b.at)
+}
+
 export type MoteDialogueReader = (input: MoteDialogueRead) => Promise<MoteDialoguePage>
 type Snapshot = { page: MoteDialoguePage | null; issue: string | null; unavailable: boolean; loading: boolean }
 const empty: Snapshot = { page: null, issue: null, unavailable: false, loading: false }
