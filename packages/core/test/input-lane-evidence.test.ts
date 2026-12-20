@@ -139,11 +139,12 @@ it.each(['same process', 'different process'] as const)('retains the original ru
     }
     expect(retried[0]).toMatchObject({ result: 'completed', serviceMs: 49, phases: {
       operation: 49, 'submission-store': 49, 'provider-send': 8, 'provider-send-check': 3, 'provider-request': 5,
-      'input-authority': 17, 'input-receipt': 24
+      'input-authority': 17, 'input-receipt': 24, 'input-journal': 13, 'native-receipt': 11
     } })
     for (const phase of ['submission-store', 'session-state', 'input-authority', 'input-claim', 'provider-verify', 'provider-send', 'provider-cleanup', 'input-receipt'] as const) {
       expect(retried[0]!.phases[phase], phase + ' must be measured at its real consumer').not.toBeNull()
     }
+    expect(messageQueue.recordInputSubmission).toHaveBeenCalledWith(expect.objectContaining({ agentSessionId: 'recipient' }), expect.any(Number), true)
     expect(send).toHaveBeenCalledTimes(1)
     const toolkit = deepMetricsSnapshot(), observation = toolkit.observation!
     observation.diagnostics = { state: 'available', observedAt: 1000, lastSuccessAt: 1000, reason: null,

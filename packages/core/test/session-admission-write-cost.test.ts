@@ -165,14 +165,48 @@ it('confirms a dispatch and idempotent mailbox recording without losing the orig
   expect(gate?.gateId).toBeTruthy()
   const dispatchMs = performance.now() - started
   const accepted = performance.now()
-  await queue.recordInputSubmission(key, 100)
+  const transactions = vi.spyOn(DatabaseSync.prototype, 'exec')
+  await queue.recordInputSubmission(key, 100, true)
+  const writes = transactions.mock.calls.filter(([sql]) => /BEGIN IMMEDIATE/i.test(sql)).length
+  transactions.mockRestore()
+  expect(writes).toBe(0)
   const recordingMs = performance.now() - accepted
   expect(io).toMatchObject({ file: 2, directory: 2, overlaps: 2, opened: 0 })
   const reopened = new DurableAgentMuxMessageQueue(queue.path)
   const retained = await reopened.inspectInput({ key })
   expect(retained?.sequence).toBe(original.sequence)
   expect(retained?.control).toMatchObject({ state: 'dispatch-authorized', ...gate })
-  Object.assign(task.meta, { benchmark: { journal: { dispatchMs, recordingMs, fileSyncs: io.file, directorySyncs: io.directory, overlaps: io.overlaps } } })
+  Object.assign(task.meta, { benchmark: { journal: { dispatchMs, recordingMs, writes, fileSyncs: io.file, directorySyncs: io.directory, overlaps: io.overlaps } } })
+})
+
+it('checks missing dispatch records again in the writer before publication', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'am-receipt-miss-')); roots.push(root)
+  const queue = new DurableAgentMuxMessageQueue(join(root, 'messages.ndjson'))
+  const key = { kind: 'prompt' as const, agentSessionId: 'original', expectedRun: { runId: 'original-run' }, submissionId: 'A' }
+  const second = { ...key, submissionId: 'B' }
+  await queue.recordInputSubmission(key, 100, true)
+  await queue.recordInputSubmission(second, 101, true)
+  const reopened = new DurableAgentMuxMessageQueue(queue.path)
+  expect((await reopened.readConversationInputOrigin(key))?.sequence).toBe(1)
+  expect((await reopened.readConversationInputOrigin(second))?.sequence).toBe(2)
+})
+
+it('confirms retained input even after a lost directory ACK and rejects an identity collision', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'am-receipt-confirm-')); roots.push(root)
+  const queue = new DurableAgentMuxMessageQueue(join(root, 'messages.ndjson'))
+  const key = { kind: 'prompt' as const, agentSessionId: 'original', expectedRun: { runId: 'original-run' }, submissionId: 'A' }
+  await queue.recordInputSubmission(key, 100)
+  const before = await queue.readConversationInputOrigin(key)
+  expect(before?.sequence).toBeGreaterThan(0)
+  io.database = queue.path
+  io.beforeSync = async target => { if (target === 'directory') throw Object.assign(Error('lost ACK'), { code: 'EIO' }) }
+  await expect(queue.recordInputSubmission(key, 101, true)).rejects.toMatchObject({ storageFailure: { stage: 'finalize' } })
+  io.beforeSync = undefined
+  await queue.recordInputSubmission(key, 102, true)
+  expect(io).toMatchObject({ file: 2, directory: 2, opened: 0 })
+  await expect(queue.recordInputSubmission({ kind: 'message', agentSessionId: key.agentSessionId,
+    expectedRun: key.expectedRun, messageId: key.submissionId }, 103, true)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  expect(await new DurableAgentMuxMessageQueue(queue.path).readConversationInputOrigin(key)).toEqual(before)
 })
 
 it.each(['EMFILE', 'ENFILE'])('keeps publication and single-descriptor confirmation ordered under %s', async pressure => {

@@ -7,7 +7,7 @@ const mutants: Record<string, [string, string, string]> = {
   'omit-message-input': ['agent-global-message-queue.ts', 'rows.slice(0, limit).map(row => {', "rows.slice(0, limit).filter(row => !String(row.original).includes('originalControlOperationId')).map(row => {"],
   'replace-message-key-with-control': ['agent-global-message-queue.ts', 'intent: saved.intent, control: saved.control,', "intent: saved.intent.source.kind === 'message' ? { ...saved.intent, key: { ...saved.intent.key, messageId: saved.intent.source.originalControlOperationId } } : saved.intent, control: saved.control,"],
   'trust-recipient-cursor': ['agent-global-message-queue.ts', 'cut.agentSessionId !== input.agentSessionId ||', 'false ||'],
-  'omit-accepted-submission': ['client.ts', 'await this.messageQueue.recordInputSubmission(key, at)', 'await Promise.resolve()'],
+  'omit-accepted-submission': ['client.ts', 'await this.messageQueue.recordInputSubmission(key, at, dispatched)', 'await Promise.resolve()'],
   'conflate-wait-generation': ['client.ts', 'ref: saved.control.ref, control: saved.control,', 'ref: { ...saved.control.ref, waitGeneration: saved.sequence }, control: saved.control,'],
   'trust-readonly-producer': ['agent-global-message-queue.ts', "if (!isDeepStrictEqual(original.kind === 'input-submission' ? original.key : original.intent.key, key))", 'if (false)']
 }
