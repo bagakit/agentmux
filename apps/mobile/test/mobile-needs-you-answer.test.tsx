@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxAgentSession, AgentMuxInteractionOperationReceipt, AgentMuxInteractionRequest } from '@agentmux/core'
+import { MobileApp } from '../src/MobileApp'
 import { MobileSpatialNavigation } from '../src/navigation/MobileSpatialNavigation'
 import { mobileTicketChoices } from '../src/navigation/MobileNeedsYouAnswer'
 import { MobileLocalDraftsOwner, useMobileLocalDrafts, type MobileLocalDrafts } from '../src/conversation/local-drafts-owner'
@@ -9,7 +10,7 @@ import { createBrowserPlatform } from '../src/platform/browser'
 import { mobileNeedsYou } from '../src/navigation/needs-you'
 import type { MobileAgentPresentation } from '../src/navigation/mobile-agent-status'
 import { DEVICE_WORKFACE_KEY, DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { button, click, deferred, editor, evidence, fixture, mount, mounted, paste, session } from './conversation-fixture'
+import { button, click, deferred, editor, evidence, fixture, mount, mounted, paste, session, waitForElement } from './conversation-fixture'
 
 const permission = (options: Extract<AgentMuxInteractionRequest, { kind: 'permission' }>['options'] = [{ id: 'allow', label: '允许本次', kind: 'allow-once' }, { id: 'deny', label: '拒绝', kind: 'reject-once' }]): Extract<AgentMuxInteractionRequest, { kind: 'permission' }> => ({
   kind: 'permission', id: 'request-1', agentSessionId: 'waiting', title: '读取 ~/资料 目录', options, permissionHook: { receiptId: 'hook-1' },
@@ -66,6 +67,55 @@ describe('which requests fit one tap', () => {
 })
 
 describe('the one-tap answer on a needs-you ticket', () => {
+  it.each(['before', 'after'] as const)('refreshes the original badge when a Focus answer settles %s opening another conversation', async timing => {
+    const f = fixture(), pending = deferred<AgentMuxInteractionOperationReceipt>()
+    f.sessions.set('waiting', waiting(permission()))
+    f.client.runtimeIdentity = () => ({ hostId: 'host-original' } as ReturnType<typeof f.client.runtimeIdentity>)
+    f.respond.mockImplementation(() => pending.promise)
+    const other = { ...row, agentSessionId: 'peer', name: '另一个 Agent', state: 'working', group: 'working', stateMark: 'working' }
+    const catalog = { spaces: [], zones: [], tabs: [], regions: [], locations: [], bindings: [], agentPresentation: [row, other] }
+    const stale = deferred<{ catalog: typeof catalog }>(), refreshes: AbortSignal[] = []
+    const status = vi.fn(() => ({ catalog: { ...catalog, agentPresentation: f.sessions.get('waiting')?.pendingInteraction ? [row, other] : [other] } }))
+    let initial = true
+    f.client.forwardRpc = vi.fn().mockImplementation(async (method, params, context) => {
+      if (method !== 'space.ls') throw Error('Unexpected observation: ' + method)
+      if (params.presentation === 'status') return status()
+      if (initial) { initial = false; return { catalog } }
+      refreshes.push(context.signal)
+      return stale.promise
+    })
+    await getDeviceWorkface().updatePresentation({ selectedSessionId: null, hostUrl: '', panel: 'sessions' },
+      { primary: 'focus', showSession: false, showGoalWork: false, identity: null, profile: null })
+    const view = await mount(<MobileApp restoreWorkface client={f.client} connection={{ state: 'connected', message: '原 Host' }} platform={createBrowserPlatform()} />)
+    const card = await waitForElement(view.element, '.mobile-needs-you-card')
+    const open = button(view.element, '另一个 Agent · 更多操作').closest('li')!.querySelector<HTMLButtonElement>('.mobile-agent-row__open')!
+    await click(button(card, '允许本次'))
+    const input = f.respond.mock.calls[0]![0]
+    expect(input.agentSessionId).toBe('waiting')
+    const badge = () => view.element.querySelector('.mobile-back-badge')?.textContent
+    if (timing === 'after') {
+      await click(open)
+      expect(badge()).toBe('1')
+      expect(status).not.toHaveBeenCalled()
+    }
+    await act(async () => pending.resolve(receipt(input, 'hook-written')))
+    if (timing === 'after') expect(status).toHaveBeenCalledOnce()
+    else expect(refreshes).toHaveLength(1)
+    await act(async () => f.emit({ type: 'agent-session', session: session('waiting') }))
+    if (timing === 'before') {
+      expect(refreshes).toHaveLength(2)
+      await click(open)
+      expect(refreshes.every(signal => signal.aborted)).toBe(true)
+    }
+    expect(status).toHaveBeenCalledTimes(timing === 'before' ? 1 : 2)
+    expect(badge()).toBeUndefined()
+    await act(async () => stale.resolve({ catalog }))
+    expect(badge()).toBeUndefined()
+    expect(view.element.querySelector('.mobile-conversation')?.getAttribute('data-agent-session-id')).toBe('peer')
+    expect(f.respond).toHaveBeenCalledOnce()
+    expect(f.submit).not.toHaveBeenCalled()
+  })
+
   it('lets the person inspect the original permission on Focus and answer only the current same-title request', async () => {
     const described = (id: string, description: string, command: string): ReturnType<typeof permission> => ({
       ...permission(), id, title: '检查工作区', toolName: 'Shell',

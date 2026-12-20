@@ -82,6 +82,50 @@ describe('the shell attention reader', () => {
     expect(commits).toBe(before)
   })
 
+  it('uses the remaining polling interval on leaving Focus, without delaying foreground, explicit, failed or changed-owner reads', async () => {
+    vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    const f = fixture(), read = vi.fn(async () => ({ catalog: catalog() }))
+    f.client.forwardRpc = read as unknown as typeof f.client.forwardRpc
+    let state!: ReturnType<typeof useMobileAttentionCatalog>
+    function Reader({ focus }: { focus: boolean }) {
+      state = useMobileAttentionCatalog(f.client, true, focus, focus)
+      return <output>{state.names.size}</output>
+    }
+    const view = await mount(<Reader focus />)
+    const publish = async (issue: string | null = null) => act(async () => state.publish(f.client, issue ? undefined : [row], issue))
+    const tick = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    await publish()
+    await tick(4_000)
+    await view.render(<Reader focus={false} />)
+    await tick(10_999)
+    expect(read).not.toHaveBeenCalled()
+    await tick(1)
+    expect(read).toHaveBeenCalledOnce()
+    await tick(15_000)
+    expect(read).toHaveBeenCalledTimes(2)
+    await view.render(<Reader focus />)
+    await publish()
+    await view.render(<Reader focus={false} />)
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(read).toHaveBeenCalledTimes(3)
+    await act(async () => state.refresh())
+    expect(read).toHaveBeenCalledTimes(4)
+    await view.render(<Reader focus />)
+    await publish('catalog unavailable')
+    await view.render(<Reader focus={false} />)
+    expect(read).toHaveBeenCalledTimes(5)
+    await view.render(<Reader focus />)
+    await publish()
+    await tick(15_001)
+    await view.render(<Reader focus={false} />)
+    expect(read).toHaveBeenCalledTimes(6)
+    await view.render(<Reader focus />)
+    await publish()
+    f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'replacement-runtime' })
+    await view.render(<Reader focus={false} />)
+    expect(read).toHaveBeenCalledTimes(7)
+  })
+
   it('retains the last membership as unconfirmed on failure and disconnect, then uses the same read-only recovery', async () => {
     const f = fixture(), timer = intervals(); let fails = false, state!: ReturnType<typeof useMobileAttentionCatalog>
     f.client.forwardRpc = vi.fn().mockImplementation(async () => { if (fails) throw Error('original attention read failed'); return { catalog: catalog() } })
