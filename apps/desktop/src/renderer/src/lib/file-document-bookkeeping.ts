@@ -140,7 +140,9 @@ export async function disposeClosedFileOwners(previous: FileObservationState, ne
   const releases = new Map<string, FileWorkbenchSurface>()
   for (const [key, { surface, native }] of openFileRefs(previous)) {
     if (nextRefs.has(key) || hasFileDocumentConsumer(key)) continue
-    advanceDocumentLifetime(key)
+    // The last View can leave while its document is still saving. Release
+    // its watcher now, but let that document consume its own write receipt.
+    if (!next.documents[key] || !fileSaveTails.has(key)) advanceDocumentLifetime(key)
     const nativeKey = documentKey(surface.workspaceId, surface.path)
     const pending = endPendingObservation(nativeKey, key)
     if ((native || pending) && !liveNativeReaders.has(nativeKey) && !hasFileDocumentConsumer(nativeKey)) releases.set(nativeKey, surface)
