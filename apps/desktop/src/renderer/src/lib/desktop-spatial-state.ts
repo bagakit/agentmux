@@ -650,8 +650,9 @@ export class DesktopSpatialPersistence {
     const close = this.unreadClose;
     const state = await (close ? this.readWithinDeadline() : this.port.read());
     if (!state) throw new Error('The original Core spatial document is unconfirmed. Its workface and pending edits are retained; refresh the original owner.');
+    const canConfirm = close && this.unreadClose === close && !this.pendingChanges;
     this.observe(state);
-    if (this.unreadClose === close) this.unreadClose = null;
+    if (canConfirm && this.unreadClose === close) this.unreadClose = null;
   }
   private observe(state: AgentMuxSpatialState): void {
     if (this.remember(state) === state && (!this.applied || state.revision > this.applied.revision) &&
