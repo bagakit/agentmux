@@ -622,7 +622,11 @@
     "app-page-forwarding": "packages/core/test/app-permission-forwarding.test.ts",
     "app-page-navigation": "packages/core/test/app-windows.test.ts",
     "member-question-authority": "packages/core/test/space-member-question.test.ts",
-    "mobile-snapshot-contract": "packages/core/test/mobile-snapshot.test.ts"
+    "mobile-snapshot-contract": "packages/core/test/mobile-snapshot.test.ts",
+    "captured-cold-segments": "packages/core/test/captured-cold-segments.test.ts",
+    "captured-cold-reads": "packages/core/test/captured-cold-reads.test.ts",
+    "session-tier-recovery": "packages/core/test/session-tier-recovery.test.ts",
+    "session-tier-control": "packages/core/test/session-tier-control.test.ts"
   },
   "coverage": {
     "performance": [
@@ -740,7 +744,8 @@
       "usage-lookback",
       "executor-rotation",
       "native-stream-reconnect",
-      "app-page-forwarding"
+      "app-page-forwarding",
+      "captured-cold-reads"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -876,7 +881,11 @@
       "input-handoff-crash",
       "decode-timing",
       "executor-rotation",
-      "executor-launch-origin"
+      "executor-launch-origin",
+      "captured-cold-segments",
+      "captured-cold-reads",
+      "session-tier-recovery",
+      "session-tier-control"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -910,5 +919,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "64853feedf6168d030a74c3f954c5ac15a9ab3388992eec6a7fe0572427af58b"
+  "revision": "73231c7ce2d315047570a496c18d8f31e468a030ee7e6dc3b841eb4aaa6aa0e2"
 }
