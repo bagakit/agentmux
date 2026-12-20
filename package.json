@@ -10,6 +10,7 @@
     "package:mac": "pnpm --filter @agentmux/desktop package:mac",
     "package:mac:install": "pnpm --filter @agentmux/desktop package:mac:install",
     "package:mac:report": "pnpm --filter @agentmux/desktop report:package",
+    "package:mac:bindings": "node apps/desktop/scripts/report-package-bindings.mjs",
     "audit:features": "pnpm --filter @agentmux/desktop audit:features",
     "typecheck": "pnpm build:test-dependencies && pnpm -r typecheck",
     "test:workspace-files": "pnpm --filter @agentmux/client-ui... build && pnpm --filter @agentmux/desktop build:workspace-move-helper && vitest run apps/desktop/test/workspace-files.test.ts",
