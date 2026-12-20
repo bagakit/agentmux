@@ -192,6 +192,23 @@ it('distinguishes identical opaque payloads by native type and never grants keys
   expect(visible(capture({user_id:'ou_private'},'share_user'))).toBe('Shared contact')
 })
 
+it('keeps archived post media ahead of newly readable emoji-only translations and body versions', () => {
+  const original = {content:[[{tag:'img',image_key:'img_saved'}]]}
+  for (const icon of [{tag:'emoji',key:'OK'},{tag:'emotion',token:'[OK]'}]) {
+    const newer = {content_v2:[[icon]]}
+    for (const body of [{...newer,...original},{zh_cn:newer,en_us:original},{...original,zh_cn:newer}]) {
+      const event = capture(body,'post')
+      expect(event.resources).toEqual(['img_saved'])
+      const archived = {...event,resources:['img_saved']}
+      expect(feishuResourceType(archived,'img_saved')).toBe('image')
+      for (const channel of [api,cli]) {
+        expect(channel.messageParts!(archived,'structured')).toEqual([{kind:'image',resourceId:'img_saved'}])
+      }
+    }
+    expect(visible(capture({zh_cn:newer},'post'))).toBe('[OK]')
+  }
+})
+
 it('reads public location, meeting, calendar, poll and task fields without exposing opaque metadata', () => {
   expect(visible(capture({name:'Park',latitude:'31.1',longitude:'121.3'},'location'))).toBe('Location\nPark\n31.1, 121.3')
   const clock = (minutes: number) => new Date(at + minutes * 60_000).toISOString().slice(11, 16)
@@ -229,4 +246,25 @@ it('retains readable content and media when the column count exceeds the public 
   const event = capture({elements:[row(...many),{tag:'img',img_key:'img_original'}]})
   const projected = api.messageParts!(event,'structured')!
   expect(projected).toEqual([text('a\n'.repeat(many.length)),{kind:'image',resourceId:'img_original'}])
+})
+
+it('falls back to styled runs and the original image when structured styles exceed the serialized budget', () => {
+  const name = 'M'.repeat(255)
+  const person = {tag:'person',user_id:'ou_user',text_align:'center'}
+  const image = {kind:'image',resourceId:'img_saved'}
+  for (const count of [800,810]) {
+    const event = capture({json_attachment:{persons:{ou_user:{content:name}}},
+      elements:[Array(count).fill(person),{tag:'img',img_key:'img_saved'}]})
+    const result = api.messageParts!(event,'structured')!
+    const styled = api.messageParts!(event,'styled')!
+    expect(result).toHaveLength(count + 2)
+    expect(result.at(-1)).toEqual(image)
+    expect(feishuResourceType(event,'img_saved')).toBe('image')
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(262144)
+    if (count === 800) expect(result[0]).toEqual({...text(name),style:{role:'person',align:'center'}})
+    else {
+      expect(result).toEqual(styled)
+      expect(result[0]).toEqual({...text(name),style:{role:'mention'}})
+    }
+  }
 })
