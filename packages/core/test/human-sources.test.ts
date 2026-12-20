@@ -63,6 +63,33 @@ const outputs = {
 } satisfies HumanSourceResultMap
 const methods = Object.keys(inputs) as (keyof typeof inputs)[]
 
+it('negotiates structured bodies and confines columns and disclosures to their containing range', () => {
+  const request = params('context.item', { ...inputs['context.item'], rich:'structured' })
+  const page = (canReadRichHistory: unknown) => ({ sources: [{ ...status, canReadRichHistory }], next:null })
+  for (const format of [true,'styled','detailed','structured']) {
+    expect(result('context.sources', page(format), {source,rich:'structured'})).toEqual(page(format))
+  }
+  expect(() => result('context.sources', page('structured'), {source,rich:'detailed'})).toThrow()
+  const column = { kind:'columns', sizes:[1,2], weights:[1,3] }
+  const title = { kind:'text', text:'News', style:{role:'title',level:2,align:'center'}, disclosure:{expanded:true,size:1} }
+  const tag = { kind:'text', text:'Ready', style:{role:'tag',tone:'teal'} }
+  const grid = { kind:'table', header:['Score'], rows:[['5']], align:['right'] }
+  const code = { kind:'text', format:'code', language:'C++', text:'std::cout' }
+  const row = (parts: unknown[]) => ({ ...outputs['context.item'], parts })
+  const body = row([column, tag, title, grid, code])
+  expect(parseRpcNativeResult('context.item',body,request)).toEqual(body)
+  for (const parts of [[column,tag,title,grid],[tag],[grid],[code],[{ ...title, disclosure:{expanded:false,size:1} }, tag]]) {
+    expect(() => result('context.item', row(parts), { ...request, rich:'detailed' })).toThrow()
+  }
+  for (const parts of [
+    [column, title, tag, grid], [column, tag, title], [title, column, tag, tag, tag],
+    [{...column, sizes:[1,0]},tag], [{...column, weights:[1]},tag,tag,tag],
+    [{...column, weights:[1,0]},tag,tag,tag], [{...grid,align:['left',null]}],
+    [{...grid,align:['diagonal']}], [{...tag,style:{level:7}}], [{...tag,style:{align:'auto'}}],
+    [{...code,language:'x y'}], [{...tag,language:'js'}], [{...tag,style:{role:'tag',css:'hidden'}}]
+  ]) expect(() => result('context.item',row(parts),request)).toThrow()
+})
+
 it('binds the advertised reading format to the directory request and accepts a less capable source', () => {
   const page = (canReadRichHistory: unknown) => ({ sources: [{ ...status, canReadRichHistory }], next: null })
   const detailed = params('context.sources', { source, rich: 'detailed' })
