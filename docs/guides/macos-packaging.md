@@ -199,6 +199,21 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 - 用 `connectAgentMuxRpc()` 的只读 `app.inspect` 核对实际加载的 UI 身份和完整工作面，成败都释放连接。观察失败保留原状态，不能据此判定 Main、Session 或 Run 失效或停机。
 - 交付说明里的关键用户能力沿用任务验收已有的「设计约束 → 生产实现 → 测试调用者」三段证据。删除了实现文件时，指出替代实现与仍在生产路径上的调用者，或标为待人工复核；单元测试本身不能证明能力没有被并发改动从产品路径上去掉。
 
+### 分辨绑定未确认和连接异常
+
+安装回执的 `ui.unconfirmedBindings` 按更新前的展示地址分列原空间投影与其他区域。投影可以指向仍在运行的会话。两组均保留原身份和缺失 Run 检查，单凭未确认总数无法推断掉线数。
+
+在本机仓库按需运行 [`pnpm package:mac:bindings`](../../apps/desktop/scripts/report-package-bindings.mjs) 复核当前工作面。命令使用现有 `amux` 的 `app inspect`、`space state`、`agent ls` 和 `settings hosts` 只读接口，可向已配置的 Host 发起查询。安装不依赖这一步。需要逐项比对时加 `--details`，原始区域地址可能包含本机路径，不要直接对外分享。
+
+| 分组 | 判定依据 |
+| --- | --- |
+| `retiredProjection` | 同一原本机 Runtime 有明确退役记录，当前本机空间图没有对应位置和会话，且未见原位置仍在的回执 |
+| `localSession` | 原位置、会话、执行端和当前 Run 的身份可核实。这里只报告当前状态，不证明更新前后的 Run 连续性 |
+| `connectionFailure` | 精确 Host 和配置的 Runtime 相符，传输已断开，owner 不可用且诊断明确返回连接失败或超时。按关联区域计数，Host 单独列出 |
+| `unknown` | 其余证据不足或冲突，包括能确认原位置却没有运行证据的投影。辅助查询错误另见 `unavailable` |
+
+本次统计按区域出现次数计，`projections` 是其中属于原空间投影的数量，不能和四个分组相加。报告不替代更新前的原始回执，也不执行重连修复、清理、停止或恢复。
+
 ## 必要核对与触发式补查
 
 | 阶段 | 本次应消费的证据 | 何时才补查 |
