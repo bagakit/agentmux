@@ -4,6 +4,9 @@ import type { SpaceMountRecord } from './space-mount'
 export const sourceWorkspacePrefix = 'original-source-workspace:'
 const sourceTabPrefix = 'original-source-tab:'
 const sourceRegionPrefix = 'original-source-region:'
+export function isSourceProjectionTarget(target: import('@agentmux/core').AgentMessageSpatialTarget): boolean {
+  return target.kind === 'tab' ? target.tabId.startsWith(sourceTabPrefix) : target.regionId.startsWith(sourceRegionPrefix)
+}
 const sourceGroupPrefix = 'original-source-group:'
 type SourceProjectionLocation = Pick<SpaceMountRecord, 'reference' | 'zoneId' | 'workspaceId'> & Partial<Pick<SpaceMountRecord, 'hostId'>>
 const qualified = (prefix: string, target: SourceProjectionLocation, id: string) => prefix + JSON.stringify([target.reference.runtimeId, target.reference.spaceId, target.zoneId, id])

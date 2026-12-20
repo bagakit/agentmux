@@ -3472,6 +3472,10 @@ export class RuntimeController {
       return { carrier, rpc: carrier.rpc, context: { ...(signal ? { signal } : {}), runtimeFence } }
     }, onReplaced)
   }
+  async connectMessageProjection(hostId: string, expectedRuntimeId: string, signal?: AbortSignal) {
+    const { rpc, context } = await this.mountedSpaceControl({ hostId, expectedRuntimeId }, signal)
+    return { rpc, fence: context.runtimeFence }
+  }
   /** Durable original conversation reads need a Core, independent of Region placement or Run. */
   async connectOriginalConversation(source: import('../shared/conversation-read.js').ConversationReadSource, signal?: AbortSignal): Promise<Pick<AgentMuxRpcClient, 'call' | 'subscribe'>> {
     const { rpc, context } = await this.mountedSpaceControl(source, signal)

@@ -66,6 +66,7 @@ export class DesktopControlIpcBridge {
   execute(request: MetricsRendererRequest, signal?: AbortSignal): Promise<MetricsRendererResult>
   execute(request: SystemWebUrlRequest, signal?: AbortSignal): Promise<SystemWebUrlResult>
   execute(request: SystemWebFileRequest, signal?: AbortSignal): Promise<SystemWebFileResult>
+  execute(request: Extract<DesktopControlRequest, { operation: 'workbench.message.target' }>, signal?: AbortSignal): Promise<Extract<DesktopControlResult, { operation: 'workbench.message.target' }>>
   execute(request: Extract<DesktopControlRequest, { operation: 'worktree.closeout.prepare' }>, signal?: AbortSignal): Promise<Extract<DesktopControlResult, { operation: 'worktree.closeout.prepare' }>>
   execute(request: import('../shared/workbench-close-control.js').WorkbenchCloseRendererRequest, signal?: AbortSignal): Promise<import('../shared/workbench-close-control.js').WorkbenchCloseRendererResult>
   async execute(request: DesktopControlRequest, signal?: AbortSignal, authorizePageFocus?: () => Promise<void>): Promise<DesktopControlResult> {
@@ -91,7 +92,7 @@ export class DesktopControlIpcBridge {
           request.requestId,
           bridgeError('CONTROL_TIMEOUT', 'Desktop Control request timed out.')
         )
-      }, agentMuxControlTimeoutMs(request.operation === 'workbench.close.capture' || request.operation === 'workbench.close.reserve' || request.operation === 'workbench.close.validate' || request.operation === 'workbench.close.release' || request.operation === 'workbench.close.commit' || request.operation === 'worktree.closeout.prepare' ? 'space.mv' : request.operation === 'metrics.renderer' ? 'metrics.get' : request.operation === 'browser.openFromSystem' || request.operation === 'browser.openFileFromSystem' ? 'open.browser' : request.operation))
+      }, agentMuxControlTimeoutMs(request.operation === 'workbench.message.target' ? 'inspect.region' : request.operation === 'workbench.close.capture' || request.operation === 'workbench.close.reserve' || request.operation === 'workbench.close.validate' || request.operation === 'workbench.close.release' || request.operation === 'workbench.close.commit' || request.operation === 'worktree.closeout.prepare' ? 'space.mv' : request.operation === 'metrics.renderer' ? 'metrics.get' : request.operation === 'browser.openFromSystem' || request.operation === 'browser.openFileFromSystem' ? 'open.browser' : request.operation))
       const admission = authorizePageFocus && { ticket: mintObjectId(), authorize: authorizePageFocus }
       this.pending.set(request.requestId, { request: structuredClone(request), ...(admission && { admission }),
         nameRequest: nameChangeRequests.getStore(), resolve, reject, timeout })

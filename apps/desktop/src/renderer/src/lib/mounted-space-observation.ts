@@ -1,6 +1,6 @@
 import type { DesktopWorkbenchObservation } from '../../../shared/client-observation'
 import { acceptsMountedSnapshot, mountedSpaceRegions, mountedSpaceTarget, mountedSpaceInput, projectMountedSpaceView } from './space-mount-view'
-import { originalSourceEntryForSelection, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId,
+import { originalSourceEntryForSelection, originalSourceProjectionAt, originalSourceSessionId, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId,
   type OriginalSpaceSelectionState } from './original-space-navigation'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { sourceRegionProjectionReference } from './workbench-tabs'
@@ -74,4 +74,37 @@ export function observeMountedSpaceWindow(input: OriginalSpaceSelectionState): D
     fact.input = { kind, connected: element.isConnected, visible: desktopElementVisible(element), inert: !!element.closest('[inert]') }
   }
   return fact
+}
+
+/** Address the current view without requiring a terminal attachment or input focus.
+ * Never decode a carrier, Session or Run from caller-provided text. */
+export function observeMessageProjection(state: OriginalSpaceSelectionState,
+  target: import('@agentmux/core').AgentMessageSpatialTarget): import('@agentmux/core').AgentMessageProjection | null {
+  const matches = target.kind === 'tab' ? [state.tabs?.[target.tabId]]
+    : Object.values(state.tabs ?? {}).filter(tab => Object.hasOwn(tab.regions, target.regionId))
+  const tab = matches[0]
+  if (matches.length !== 1 || !tab?.source || target.kind === 'tab' && tab.id !== target.tabId) return null
+  const key = spaceMountKey(tab.source.reference)
+  const mount = mountedSpaceTarget(state.mountedSpaceInputs, key)
+  const snapshot = state.mountedSpaceObservations?.[key]?.snapshot
+  if (!mount || !snapshot?.scope.space || !acceptsMountedSnapshot(mount, snapshot) ||
+      originalSourceWorkspaceId(mount) !== tab.workspaceId) return null
+  // Use the view only to name the requested occurrences. Core checks the live
+  // original membership. A sibling's display failure cannot veto one exact Region.
+  const { runtimeId, spaceId } = mount.reference
+  const { zoneId, workspaceId } = mount
+  const { tabId } = tab.source
+  const regions = []
+  for (const displayRegionId of target.kind === 'tab' ? Object.keys(tab.regions) : [target.regionId]) {
+    const surface = tab.regions[displayRegionId]
+    const reference = originalSourceProjectionAt(tab, tab.workspaceId, tab.id, displayRegionId)
+    if (!surface || surface.regionId !== displayRegionId || !reference) return null
+    if (surface.kind === 'agent') {
+      if (surface.phase !== 'attached' || !reference.agentSessionId ||
+          surface.sessionId !== originalSourceSessionId(mount, tabId, reference.regionId, reference.agentSessionId)) return null
+    } else if (reference.agentSessionId || surface.kind === 'launcher' && surface.sourceUnavailable?.kind === 'agent') return null
+    regions.push({ regionId: reference.regionId, displayRegionId, agentSessionId: reference.agentSessionId ?? null, runId: reference.runId ?? null })
+  }
+  const fence = { runtimeId, ownerInstanceId: snapshot.source.ownerInstanceId }
+  return regions.length ? { hostId: mount.hostId, fence, spaceId, zoneId, workspaceId, tabId, regions } : null
 }

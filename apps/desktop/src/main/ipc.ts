@@ -345,6 +345,7 @@ import { executeBrowserProfileControl, isBrowserProfileControlRequest } from './
 import { createBrowserProfileNetworkControl } from './browser-profile-network-control.js'
 import { APP_LINK_SCHEME_CHOICES, BROWSER_FIND_MAX_LENGTH, CONFIG_CHANGED_CHANNEL, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, type AppLinkSchemeChoice, type BrowserZoomStep } from '../shared/contracts.js'
 import { stepInterfaceZoom, type ZoomCommands } from './zoom-commands.js'
+import { projectedMessagePort } from './projected-message.js'
 import { DesktopControlIpcBridge } from './control-ipc-bridge.js'
 import { normalizeExternalUrl } from './external-url.js'
 import { assertAppDocumentSender, isAppDocumentSender } from './ipc-sender-trust.js'
@@ -3242,6 +3243,7 @@ export async function registerIpc(args: {
     tailcatConfiguration: new SettingsTailcatConfiguration(configOwner, async signal => (await args.runtime.callOriginalCore('local', 'settings.hosts.inspect', { hostId: 'local' }, { transport: 'unix', ...(signal ? { signal } : {}) })).tailcat),
     notesStorage: notesStorageOwner,
     coreClients: hostId => args.runtime.rpcClients(hostId),
+    messageProjection: projectedMessagePort(controlBridge, args.runtime),
     callOriginalCore: (hostId, method, params, context) => args.runtime.callOriginalCore(hostId, method, params, context),
     snapshot: params => observeClientRpcSnapshot(config, args.scratchTopics, params),
     nativeAgentSessions: params => args.runtime.nativeAgentSessions({ hostId: params.hostId, executorId: params.executorId,

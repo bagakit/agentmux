@@ -1531,8 +1531,10 @@ export type HostExecutorInventory = import('@agentmux/core').AgentMuxHostExecuto
 export type HostExecutorConfiguration = import('@agentmux/core').AgentMuxHostExecutorConfiguration & { routeHostId: string }
 
 export type DesktopControlRequest = import('./workbench-close-control').WorkbenchCloseRendererRequest | AgentMuxControlRequest | import('@agentmux/core/control').MetricsRendererRequest | import('./system-web-url').SystemWebUrlRequest | import('./system-web-file').SystemWebFileRequest
+  | { operation: 'workbench.message.target'; requestId: string; target: import('@agentmux/core').AgentMessageSpatialTarget }
   | { operation: 'worktree.closeout.prepare'; requestId: string }
 export type DesktopControlResult = import('./workbench-close-control').WorkbenchCloseRendererResult | AgentMuxControlResult | import('@agentmux/core/control').MetricsRendererResult | import('./system-web-url').SystemWebUrlResult | import('./system-web-file').SystemWebFileResult
+  | { operation: 'workbench.message.target'; projection: import('@agentmux/core').AgentMessageProjection | null }
   | { operation: 'worktree.closeout.prepare'; requestId: string; diskDurability: 'confirmed' }
 
 export type DesktopControlResponse =

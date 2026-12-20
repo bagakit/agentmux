@@ -29,7 +29,7 @@ import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
 import type { FileMutationEffect, FileMutationInspectResult, FileReadIdentity } from '@agentmux/core/files'
 import { retainFocusSourceReadings, type FocusSourceDirectoryReadings } from './lib/focus-source-model'
 import { openSourceFolderInput } from './lib/space-mount-view'
-import { observeMountedSpaceWindow, observeSourceTabProjections } from './lib/mounted-space-observation'
+import { observeMessageProjection, observeMountedSpaceWindow, observeSourceTabProjections } from './lib/mounted-space-observation'
 import { editMountedAgentOpen, type MountedAgentOpenInput } from './lib/space-mount-launch'
 import { editSourceCoordinatorInput, sourceCoordinatorInputKey, type SourceCoordinatorInput } from './lib/source-coordinator-input'
 import { associateCreatedSourceCoordinator } from './lib/source-coordinator-request'
@@ -9547,7 +9547,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       else get().applyBrowserEvent(event)
     })
-    const disposeControl = api.control.onRequest((request, signal) => isWorkbenchCloseRendererRequest(request) ? get().executeWorkbenchClose(request) : request.operation === 'worktree.closeout.prepare'
+    const disposeControl = api.control.onRequest((request, signal) => request.operation === 'workbench.message.target'
+      ? { operation: request.operation, projection: observeMessageProjection(get(), request.target) }
+      : isWorkbenchCloseRendererRequest(request) ? get().executeWorkbenchClose(request) : request.operation === 'worktree.closeout.prepare'
       ? (async () => {
           if (!coreSpatialPersistence?.ready) throw new Error('Original workface storage is unconfirmed. Keep the worktree and restore storage before closing it.')
           await coreSpatialPersistence.flush()
