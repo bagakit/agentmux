@@ -69,6 +69,36 @@ function persistent() {
   return { sample, db }
 }
 
+test('keeps a personal type hint across reopen without publishing it or joining links across columns', async () => {
+  const { sample } = persistent()
+  const event = message('untyped', 1, {kind:'other', text:'{"key":"not-a-label"}'})
+  sample.append(first,[event])
+  Object.assign(sample.channel, {structuredParts:true})
+  sample.channel.messageParts.mockImplementation((original, rich) => original.nativeType === 'saved_note' ? rich === 'structured'
+    ? [{kind:'columns',sizes:[1,1]}, {kind:'text',text:'https://example.org'}, {kind:'text',text:'draft',style:{role:'tag'}}]
+    : [{kind:'text',text:'draft'}] : undefined)
+  const search = (text: string) => sample.search({sources:'all', text})
+  expect((await search('draft')).items).toEqual([])
+  sample.append(first,[{...event,nativeType:'saved_note'}])
+  sample.append(first,[{...event,nativeType:'conflicting'}])
+  sample.reopen()
+  const hit = (await search('draft')).items[0]!
+  expect(hit.ref).toEqual({source:first,sequence:1})
+  expect(hit.snippet).toBe('https://example.org\ndraft')
+  expect((await search('orgdraft')).items).toEqual([])
+  const item = await sample.owner.call('context.item',{...hit.ref,rich:'structured'},person)
+  expect(item.event).toEqual(event)
+  expect(item.parts?.[0]).toEqual({kind:'columns',sizes:[1,1]})
+  const read = {source:first, recent:true, bodies:true, order:'sent'} as const
+  const old = await sample.owner.call('context.history',{...read,rich:'detailed'},person)
+  expect(old.events[0]).not.toHaveProperty('nativeType')
+  expect(old.events[0]?.parts).toEqual([{kind:'text',text:'draft'}])
+  const directory = await sample.owner.call('context.sources',{source:first,rich:'structured',previews:true},person)
+  expect(directory.sources[0]?.latest).not.toHaveProperty('nativeType')
+  expect(directory.sources[0]?.canReadRichHistory).toBe('structured')
+  expect(sample.channel.resource).not.toHaveBeenCalled()
+})
+
 test('Host searches only saved personal sources and locates each current original across accounts', async () => {
   const sample = fixture()
   const input = { sources: 'all', text: '海报' } as const
