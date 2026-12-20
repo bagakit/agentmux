@@ -1,0 +1,154 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import type { ContextSignal, UserContextChannel } from '@agentmux/core'
+import { fixture, person, ref, source, target } from './helpers/context-heartbeat.js'
+
+const settings = { source, enabled: true, retention: 'full' } as const
+const grant = { ...ref, source, target, userId: 'local' } as const
+const archive = { ...grant, subscriptionId: 'archive', scope: { read: 'full', range: { from: 1, to: 20 } } } as const
+const action = { ...ref, operationId: 'original' }
+const denied = { code: 'CONTROL_PERMISSION_DENIED' }
+const manual = ['account', 'history', 'on-demand', 'send', 'automation'] as const
+const documents = ['account', 'document', 'automation'] as const
+const note: ContextSignal = { id: 'item', at: 10, senderId: 'author', kind: 'text', text: 'Original text' }
+
+function channel(capabilities: UserContextChannel['capabilities'] = ['account', 'history', 'send', 'automation']) {
+  const collect = vi.fn<UserContextChannel['collect']>(async (_source, _cursor, current) => {
+    await current()
+    return { cursor: 'next', more: false, events: [note] }
+  })
+  const send = vi.fn<NonNullable<UserContextChannel['send']>>(async (_source, _input, current) => {
+    await current()
+    return { messageId: 'sent' }
+  })
+  return { adapterId: source.adapterId, capabilities, account: async () => source.accountId, collect, send }
+}
+
+afterEach(() => { vi.useRealTimers() })
+
+it('keeps dated reading and manual checks on an on-demand adapter even when it exposes live methods', async () => {
+  const adapter = channel(manual)
+  const f = fixture(false, undefined, undefined, [adapter])
+  const { owner } = f.host
+  await expect(f.grant()).rejects.toMatchObject(denied)
+  await expect(owner.call('context.source', { ...settings, continuous: true }, person)).rejects.toMatchObject(denied)
+  await owner.call('context.source', settings, person)
+  await owner.call('context.collect', { source }, person)
+  const saved = await owner.call('context.subscribe', archive, person)
+  await owner.call('context.sync', { subscriptionId: archive.subscriptionId }, person)
+  const events = await owner.call('context.events', { subscriptionId: archive.subscriptionId }, person)
+  expect(events.events).toMatchObject([{ text: note.text }])
+  expect(saved.scope).toEqual(archive.scope)
+  expect(adapter.collect).toHaveBeenCalledOnce()
+  await expect(owner.call('context.approve', { source, subscriptionId: archive.subscriptionId,
+    operationId: 'out', text: 'Send' }, person)).rejects.toMatchObject(denied)
+  expect(owner.supportsAutomation(source.adapterId)).toBe(false)
+  expect(() => owner.automationChannel(source.adapterId)).toThrow()
+  expect(adapter.send).not.toHaveBeenCalled()
+})
+
+it('checks the mounted adapter after reopening without consuming a pending action or advancing a live cursor', async () => {
+  const adapter = channel()
+  const f = fixture(false, undefined, undefined, [adapter])
+  await f.grant()
+  await f.host.owner.call('context.approve', { ...action, source, text: 'Send' }, person)
+  adapter.capabilities = manual
+  f.reopen()
+  const { owner } = f.host
+  await expect(f.sync()).rejects.toMatchObject(denied)
+  expect(adapter.collect).not.toHaveBeenCalled()
+  await expect(owner.call('context.send', action, person)).rejects.toMatchObject(denied)
+  expect(adapter.send).not.toHaveBeenCalled()
+  expect(await owner.call('context.inspect', action, person)).toMatchObject({ status: 'approved' })
+  const paused = await owner.call('context.delivery', { ...ref, target, receiving: false, expectedRevision: 0 }, person)
+  await expect(owner.call('context.delivery', { ...ref, target, receiving: true, expectedRevision: paused.deliveryRevision },
+    person)).rejects.toMatchObject(denied)
+  expect((await owner.call('context.ls', { target }, person)).subscriptions).toMatchObject([{ receiving: false }])
+  adapter.capabilities = ['history', 'send']
+  f.reopen()
+  await f.host.owner.call('context.delivery', { ...ref, target, receiving: true, expectedRevision: paused.deliveryRevision }, person)
+  expect(await f.host.owner.call('context.send', action, person)).toMatchObject({ status: 'sent' })
+  expect(adapter.send).toHaveBeenCalledOnce()
+})
+
+it('does not run an existing scheduled check after its channel becomes manual, and still collects manually', async () => {
+  vi.useFakeTimers()
+  const adapter = channel()
+  const f = fixture(false, undefined, undefined, [adapter])
+  await f.host.owner.call('context.source', { ...settings, continuous: true }, person)
+  adapter.capabilities = manual
+  f.reopen()
+  await vi.advanceTimersByTimeAsync(1100)
+  expect(adapter.collect).not.toHaveBeenCalled()
+  const { owner } = f.host
+  await owner.call('context.source', { ...settings, continuous: false }, person)
+  await owner.call('context.collect', { source }, person)
+  expect(adapter.collect).toHaveBeenCalledOnce()
+  expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ text: note.text }])
+})
+
+it('returns only unique mounted Human capabilities when requested, independent of Agent identities', async () => {
+  const adapter = channel()
+  const channels: UserContextChannel[] = [adapter]
+  const f = fixture(false, undefined, undefined, channels)
+  const saved = await f.host.owner.call('context.source', settings, person)
+  await f.host.owner.call('context.collect', { source }, person)
+  const agent = (await f.host.owner.call('context.connectors', {}, person)).connectors.find(c => c.identity === 'agent')!
+  const other = { ...source, adapterId: agent.adapterId }
+  const missing = { ...source, adapterId: 'not-mounted' }
+  channels.push({ ...channel(), adapterId: missing.adapterId }, { ...channel(manual), adapterId: other.adapterId })
+  f.reopen()
+  for (const chosen of [other, missing]) await f.host.owner.call('context.source', { ...settings, source: chosen }, person)
+  channels.splice(1, 1, channel())
+  f.reopen()
+  const { owner } = f.host
+  const directory = await owner.call('context.connectors', {}, person)
+  expect(directory.connectors).toContainEqual(agent)
+  expect(directory.connectors.filter(item => item.identity === 'human')).toEqual([
+    { identity: 'human', adapterId: other.adapterId, capabilities: ['account', 'history', 'on-demand'] }
+  ])
+  expect(owner.supportsAutomation(source.adapterId)).toBe(false)
+  await expect(owner.call('context.collect', { source }, person)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ text: note.text }])
+  const page = await owner.call('context.sources', { includeCapabilities: true }, person)
+  expect(page.sources).toHaveLength(3)
+  for (const row of page.sources) {
+    if (row.source.adapterId === other.adapterId) expect(row.capabilities).toEqual(['account', 'history', 'on-demand'])
+    else expect(row).not.toHaveProperty('capabilities')
+  }
+  expect(saved).not.toHaveProperty('capabilities')
+  const original = await owner.call('context.sources', { source: other }, person)
+  expect(original.sources[0]).not.toHaveProperty('capabilities')
+})
+
+it('permits document metadata and exact retries without accepting chat grants or full retention', async () => {
+  const adapter = { ...channel(documents), automationEvents: ['document'] as const }
+  const f = fixture(false, undefined, undefined, [adapter])
+  const { owner } = f.host
+  await expect(owner.call('context.source', settings, person)).rejects.toMatchObject(denied)
+  const saved = await owner.call('context.source', { ...settings, retention: 'metadata' }, person)
+  const same = await owner.call('context.source', { ...settings, createOnly: true }, person)
+  expect(same).toMatchObject({ existing: true, retention: 'metadata', revision: saved.revision })
+  const list = await owner.call('context.sources', { source, includeCapabilities: true }, person)
+  expect(list.sources[0]?.capabilities).toEqual(documents)
+  await expect(f.grant()).rejects.toMatchObject(denied)
+  await expect(owner.call('context.subscribe', { ...grant, scope: { read: 'summary' } }, person)).rejects.toMatchObject(denied)
+  await owner.call('context.subscribe', { ...grant, scope: { read: 'metadata' } }, person)
+  await expect(owner.call('context.approve', { ...action, source, text: 'Send' }, person)).rejects.toMatchObject(denied)
+  expect(owner.supportsAutomation(source.adapterId)).toBe(true)
+  adapter.collect.mockResolvedValueOnce({ cursor: 'doc', more: false, events: [{ ...note, kind: 'document', text: '' }] })
+  await f.sync()
+  expect((await owner.call('context.events', ref, person)).events).toMatchObject([{ kind: 'document', text: '' }])
+})
+
+it('does not advance a document cursor or store unrelated chat rows when a document adapter returns the wrong kind', async () => {
+  const adapter = channel(documents)
+  const { owner } = fixture(false, undefined, undefined, [adapter]).host
+  await owner.call('context.source', { ...settings, retention: 'metadata' }, person)
+  const failed = await owner.call('context.collect', { source }, person)
+  expect(failed.issue).toBeTruthy()
+  expect((await owner.call('context.history', { source }, person)).events).toEqual([])
+  adapter.collect.mockResolvedValueOnce({ cursor: 'correct', more: false, events: [{ ...note, kind: 'document', text: '' }] })
+  await owner.call('context.collect', { source }, person)
+  expect(adapter.collect.mock.calls.map(args => args[1])).toEqual([null, null])
+  expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ kind: 'document' }])
+})
