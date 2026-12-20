@@ -97,7 +97,7 @@ async function run() {
  const configStore=new ConfigStore(join(directory,'config.json'))
  const initial={...structuredClone(DEFAULT_CONFIG),hosts:[{id:'local',kind:'local',label:'Private Profile Survey proof'}],workspaces:[{id:workspaceId,name:'Private mixed task',kind:'folder',hostId:'local',path:join(directory,'workspace')},{id:legacyWorkspaceId,name:'Original whole-Zone exploration',kind:'folder',hostId:'local',path:join(directory,'legacy-workspace')}],executors:{proof:{providerId:'codex',label:'Private synthetic Provider',command:join(source,'packages/core/test/fixtures/fake-codex-cli.mjs'),args:[],injectAgentMuxGuide:false,env:{AGENTMUX_FAKE_READY_MODE:'before',AGENTMUX_FAKE_NATIVE_RECORD:'1',AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY:join(directory,'native-records')}}},browser:{...DEFAULT_CONFIG.browser,agentAutomation:true},notifications:{mode:'off'}}
  if(selectedCase==='complete'||selectedCase==='workface-exit')(initial.executors.proof.env as Record<string,string>).AGENTMUX_FAKE_CAPABILITY_RECEIPT=join(directory,'workface-credential.json')
- if (selectedCase === 'survey-opening-latency' && phase === 'first') {
+ if ((selectedCase === 'survey-opening-latency' || selectedCase === 'survey-drag') && phase === 'first') {
   const scratch = join(directory, 'scratch')
   await mkdir(scratch, { recursive: true })
   initial.workspaces.push({ id: SCRATCH_WORKSPACE_ID, name: 'Scratch', kind: 'folder', hostId: 'local', path: scratch })

@@ -415,6 +415,48 @@ it('[composition] original Work, Survey and Recall choices follow the same exact
   for (const id of [resource.id, display.id, target.id]) expect(current.layouts[id]!.groups[0]!.activeTabId).toBe(state.layouts[id]!.groups[0]!.activeTabId)
 })
 
+it('[drag-composition] an original Core graph in another enumeration order keeps its descriptors during page grouping', async () => {
+  const state = useAppStore.getState(), { graph, revision } = (await core.read())!
+  graph.tabs.reverse()
+  graph.regions.reverse()
+  graph.resources['tab:target-tab'] = { preservedHostField: 'keep' }
+  graph.resources['region:composition-page'] = { ...(graph.resources['region:composition-page'] as object), title: 'A newer page title' }
+  const frozen = structuredClone(graph)
+  const plan = planSurveyTabComposition(state, [], graph, request('page'))
+  expect(graph).toEqual(frozen)
+  expect(plan.graph.tabs.slice(0, graph.tabs.length).map(tab => tab.tabId)).toEqual(graph.tabs.map(tab => tab.tabId))
+  for (const region of graph.regions) if (region.regionId !== 'composition-page')
+    expect(plan.graph.regions.find(other => other.regionId === region.regionId)).toEqual(region)
+  expect(plan.graph.resources['tab:target-tab']).toEqual(graph.resources['tab:target-tab'])
+  expect(plan.graph.resources['region:composition-page']).toEqual(graph.resources['region:composition-page'])
+  const saved = await core.commit({ expectedRevision: revision, graph: plan.graph })
+  const moved = saved.graph.tabs.find(tab => tab.tabId === plan.tabIds[0])
+  expect(moved).toMatchObject({ zoneId: zones.target, regionIds: ['composition-page'] })
+})
+
+it('[drag-composition] a changed sibling stays with its original owner on a page-only move and blocks a stale whole Tab move', async () => {
+  const state = useAppStore.getState(), { graph } = (await core.read())!
+  const file = graph.regions.find(region => region.regionId === 'composition-file')!
+  file.file = { workspaceId: resource.id, path: 'new-file.txt' }
+  graph.resources['region:composition-file'] = { ...file.file }
+  expect(() => planSurveyTabComposition(state, [], graph, request())).toThrow(/binding changed/)
+  const plan = planSurveyTabComposition(state, [], graph, request('page'))
+  expect(plan.graph.regions.find(region => region.regionId === file.regionId)).toEqual(file)
+  expect(plan.graph.resources['region:composition-file']).toEqual(file.file)
+})
+
+it('[drag-composition] the original Core owner and exact destination must still match even if the renderer is stale', async () => {
+  const state = useAppStore.getState(), { graph } = (await core.read())!, held = request('page')
+  const replaced = structuredClone(graph)
+  replaced.regions.find(region => region.regionId === 'composition-page')!.browserId = 'replaced'
+  expect(() => planSurveyTabComposition(state, [], replaced, held)).toThrow(/original/i)
+  const moved = structuredClone(graph)
+  moved.zones.find(zone => zone.zoneId === zones.target)!.workspaceId = display.id
+  expect(() => planSurveyTabComposition(state, [], moved, held)).toThrow(/destination/i)
+  delete graph.layouts[target.id]
+  expect(() => planSurveyTabComposition(state, [], graph, held)).toThrow(/destination/i)
+})
+
 it('[composition] direct pure planning refuses a newer Core graph before rewriting any unconsumed owner or unrelated fact', async () => {
   const original = (await core.read())!.graph, fresh = structuredClone(original)
   fresh.tabs.find(tab => tab.tabId === source().id)!.zoneId = zones.target
@@ -2786,4 +2828,91 @@ it.each([1, 32])('[page-render] updating one title leaves %i other grips idle an
   await click(named('Remove page from Survey'))
   await vi.waitFor(() => expect(useAppStore.getState().surveyPageReferences).toEqual(retained))
   expect(source().regions[page.regionId]).toMatchObject({ title: 'Current document' })
+})
+
+async function modifiedClick(node: HTMLElement, modifiers: MouseEventInit) {
+  await act(async () => node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...modifiers })))
+}
+
+it('[survey-multiselect] modifier clicks, a visible page range and Escape keep the original reading and graph', async () => {
+  const { from, to } = await dragPagePair(), before = useAppStore.getState()
+  const second = to.querySelector<HTMLElement>('[data-survey-content-key]')!
+  vi.mocked(api.spatial.commit).mockClear()
+  await modifiedClick(from, { metaKey: true })
+  expect(document.querySelector('.survey-composition-toolbar')?.textContent).toContain('1 selected')
+  await modifiedClick(second, { shiftKey: true })
+  expect(document.querySelectorAll('[data-survey-page-region-id] input:checked')).toHaveLength(2)
+  await modifiedClick(from, { ctrlKey: true })
+  expect(document.querySelectorAll('[data-survey-page-region-id] input:checked')).toHaveLength(1)
+  await act(async () => second.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  expect(document.querySelector('.survey-composition-toolbar')).toBeNull()
+  expect(useAppStore.getState().surveyZoneSelection).toBe(before.surveyZoneSelection)
+  expect(api.spatial.commit).not.toHaveBeenCalled()
+  await click(second)
+  expect(useAppStore.getState().surveyZoneSelection).toMatchObject({ kind: 'page', regionId: 'target-page' })
+})
+
+it('[survey-multiselect] select whole researches and individual Tabs, then drag just the selected original Tabs', async () => {
+  const first = await prepareDetach(), before = useAppStore.getState()
+  const row = (id: string) => [...document.querySelectorAll<HTMLElement>('[data-survey-zone-id]')].find(item => item.dataset.surveyZoneId === id)!
+  const research = (id: string) => row(id).querySelector<HTMLElement>('.survey-item')!
+  await modifiedClick(research(zones.source), { metaKey: true })
+  await modifiedClick(research(zones.target), { metaKey: true })
+  expect(document.querySelector('.survey-composition-toolbar')?.textContent).toContain('3 selected')
+  await modifiedClick(research(zones.target), { metaKey: true })
+  const sibling = document.querySelector<HTMLElement>('[data-survey-tab-id="detach-neighbor"]')!
+  await modifiedClick(sibling, { ctrlKey: true })
+  expect(row(zones.source).querySelector('input')?.getAttribute('aria-checked')).toBe('mixed')
+  await modifiedClick(first, { shiftKey: true })
+  expect(row(zones.source).querySelectorAll('.survey-tab-cell input:checked')).toHaveLength(2)
+  expect(useAppStore.getState().surveyZoneSelection).toBe(before.surveyZoneSelection)
+  const rect = row(zones.target).getBoundingClientRect()
+  vi.mocked(api.spatial.commit).mockClear()
+  await dragPointer(sibling, { x: rect.left + 90, y: rect.top + 15 })
+  await vi.waitFor(() => expect(document.querySelector('.survey-composition-toolbar')?.textContent).toContain('0 selected'))
+  const graph = (await core.read())!.graph
+  for (const id of ['composition-tab', 'detach-neighbor']) expect(graph.tabs.find(tab => tab.tabId === id)?.zoneId).toBe(zones.target)
+  expect(api.spatial.commit).toHaveBeenCalledOnce()
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+})
+
+it('[drag-composition] a real drop consumes the original Core owners even when the read enumerates Tabs differently', async () => {
+  const { from, destination } = await dragPagePair()
+  const prior = (await core.read())!
+  vi.mocked(api.spatial.read).mockImplementation(async () => {
+    const current = (await core.read())!
+    if (current.revision === prior.revision) current.graph.tabs.reverse()
+    return current
+  })
+  vi.mocked(api.spatial.commit).mockClear()
+  await dragPointer(from, destination)
+  await vi.waitFor(() => expect(useAppStore.getState().surveyPageReferences).toEqual([]), { timeout: 5000 })
+  const submitted = vi.mocked(api.spatial.commit).mock.calls
+  expect(submitted).toHaveLength(1)
+  const { graph, expectedRevision } = submitted[0]![0]
+  expect(expectedRevision).toBe(prior.revision)
+  expect(graph.tabs.slice(0, prior.graph.tabs.length).map(tab => tab.tabId)).toEqual(prior.graph.tabs.map(tab => tab.tabId).reverse())
+  const original = graph.regions.filter(region => region.browserId)
+  expect(original.map(region => region.browserId).sort()).toEqual(['composition-page', 'target-page'])
+  expect(new Set(original.map(region => graph.tabs.find(tab => tab.tabId === region.tabId)!.zoneId)).size).toBe(1)
+})
+
+it('[drag-composition] a single movement to an adjacent page both activates and targets the real drop', async () => {
+  const { from, to, destination } = await dragPagePair()
+  const bounds = from.getBoundingClientRect()
+  const send = (node: EventTarget, type: string, x: number, y: number) => act(async () => {
+    node.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 16, pointerType: 'mouse',
+      isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y }))
+  })
+  vi.mocked(api.spatial.commit).mockClear()
+  await send(from, 'pointerdown', destination.x, bounds.top + bounds.height / 2)
+  await send(document, 'pointermove', destination.x, destination.y)
+  await vi.waitFor(() => expect(to.dataset.composeOver).toBe('true'))
+  await send(document, 'pointerup', destination.x, destination.y)
+  await vi.waitFor(() => expect(useAppStore.getState().surveyPageReferences).toEqual([]), { timeout: 5000 })
+  const graph = (await core.read())!.graph
+  const targets = graph.tabs.filter(tab => tab.regionIds.some(id => id === 'composition-page' || id === 'target-page'))
+  expect(targets).toHaveLength(2)
+  expect(new Set(targets.map(tab => tab.zoneId))).toHaveLength(1)
+  expect(api.spatial.commit).toHaveBeenCalledOnce()
 })

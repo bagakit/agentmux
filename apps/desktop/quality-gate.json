@@ -665,6 +665,7 @@
     "agent-menu-section-navigation": "apps/desktop/scripts/capture-focus-project-appearance.mjs",
     "derive-reader-navigation": "apps/desktop/test/derived-action-menu.test.tsx",
     "terminal-menu-first-level": "apps/desktop/scripts/verify-terminal-region-menu.mjs",
+    "survey-drag-selection": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/survey-drag-case.ts",
     "survey-page-rendering": "apps/desktop/test/survey-tab-composition.test.tsx",
     "background-tab-rendering": "apps/desktop/test/workbench-retained-tab-cost.fixture.tsx",
     "survey-opening-latency": "apps/desktop/scripts/verify-browser-profile-survey-workface.mjs",
@@ -1431,6 +1432,7 @@
       "terminal-menu-first-level",
       "survey-opening-latency",
       "survey-page-rendering",
+      "survey-drag-selection",
       "survey-page-location",
       "focus-first-activity",
       "background-tab-rendering",
@@ -1860,5 +1862,5 @@
       "app-capture-notice"
     ]
   },
-  "revision": "966e53e1d8632615bdd037c0f046caba3b90b1bc07e229b525d8de22ff7b9421"
+  "revision": "35db49236d1cf20e743c52eb557c3841fb9b49beedbf65989eff9252d3ccc010"
 }

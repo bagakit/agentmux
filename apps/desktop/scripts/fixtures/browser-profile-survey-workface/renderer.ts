@@ -37,6 +37,14 @@ Object.assign(window, { profileSurveyNative: {
    await checkpointSpatialWorkbench()
    return { workspaceId, groupId, zoneId: target.zoneId, tabs, regions, unrelated }
  },
+ async prepareSurveyGroups() {
+   const state = useAppStore.getState(), expected = state.surveyOrganization
+   const groups = ['Reading', 'Research notes', 'Archive'].map((name, i) => ({
+     groupId: 'survey-collection-' + i, name, collapsed: i === 1, zoneIds: []
+   }))
+   return state.setSurveyOrganization({ ...expected, groups }, expected)
+ },
+ surveyGroups() { return useAppStore.getState().surveyOrganization.groups },
  checkpoint() { return prepareRendererUpdate('quit') },
  api,
 } })

@@ -568,3 +568,27 @@ it.runIf(Boolean(process.env.SURVEY_LIST_UI_RESTART_PHASE))('[survey-list-ui-res
       selected: useAppStore.getState().surveyZoneSelection, originalSessionIds: saved.protected.sessions.map((session: { id: string }) => session.id) }))
   }
 })
+
+it('[survey-multiselect] moves expanded and folded list groups together, preserving order, membership and the current workface', async () => {
+  const tree = groups()
+  tree.groups[1]!.collapsed = true
+  tree.groups.push({ groupId: 'empty', name: 'Empty', collapsed: false, zoneIds: [] })
+  await write(tree)
+  const commit = vi.spyOn(useAppStore.getState(), 'setSurveyOrganization')
+  await render()
+  const before = protectedFacts()
+  const first = button('Collapse survey group: First group'), second = button('Expand survey group: Second group')
+  await act(async () => first.dispatchEvent(new MouseEvent('click', { metaKey: true, bubbles: true })))
+  await act(async () => second.dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true })))
+  expect(first.getAttribute('aria-pressed')).toBe('true')
+  expect(second.getAttribute('aria-pressed')).toBe('true')
+  expect(commit).not.toHaveBeenCalled()
+  const from = second.getBoundingClientRect(), to = group('empty').getBoundingClientRect()
+  await pickUp(second, from.left + 60, from.top + 16)
+  await drop(to.left + 60, to.top + 16)
+  await vi.waitFor(() => expect(organization().groups).toEqual([tree.groups[2], tree.groups[0], tree.groups[1]]))
+  expect(commit).toHaveBeenCalledOnce()
+  await key(second, 'Escape')
+  expect(button('Cancel group selection')).toBeUndefined()
+  unchanged(before)
+})

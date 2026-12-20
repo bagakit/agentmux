@@ -4,7 +4,12 @@ import { relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-export default defineConfig({ ...owning, plugins: [{ name: 'original-composition-source', enforce: 'pre', transform(source, id) {
+export default defineConfig({ ...owning,
+  resolve: { ...owning.resolve, alias: [
+    { find: '@agentmux/connectors/human-catalog', replacement: fileURLToPath(new URL('../../../../../packages/connectors/src/human-catalog.ts', import.meta.url)) },
+    ...owning.resolve!.alias as { find: string; replacement: string }[]
+  ] },
+  plugins: [{ name: 'original-composition-source', enforce: 'pre', transform(source, id) {
   const file = relative(process.cwd(), id.split('?')[0]!)
   const mutant = process.env.SURVEY_COMPOSITION_MUTANT ? JSON.parse(process.env.SURVEY_COMPOSITION_MUTANT) : null
   let code = source
