@@ -13,6 +13,7 @@ Desktop Main 的 [`WorkspaceFiles`](../../apps/desktop/src/main/workspace-files.
   - `expectedRevision` 为 `null`（新建文件）时用 `link` 独占发布，目标已存在就失败，不会覆盖别人刚建的同名文件；
   - 临时写入或发布失败时删除临时文件，原文件字节不变。
 - **合作写入。** helper 收齐输入后，对实际父目录持有 `flock`，在锁内比较原 revision、发布、核对已发布文件的实际字节与 inode，并同步父目录后确认。不同进程经同一 File 写入实现提交同一旧 revision 时，只有一个成功；同目录的独立保存等待当前短事务，其他目录不受此锁影响。不遵循这把锁的外部写入，以及目录移动，不由这项串行保证覆盖。
+- **无界面 Core。** 由原 Core 的[目录登记与读取](../../packages/core/src/headless-folder-files.ts)按 Runtime、Space、Zone、Workspace、物理目录见证和完整文件地址核验。目录须已登记，不能用展示别名或 Node 发布代替授权。Desktop、CLI 和 SDK 沿用 `file.write` 与 `file.create`。在实际父目录上用 [Core 的描述符相对操作](../../packages/core/src/directory-write.ts)实现[同一合作写入协议](../../packages/core/src/headless-folder-save.ts)，非阻塞尝试目录锁，有界等待，发布前重验修订和目录，发布后重读命名文件并比对身份及字节。确认前丢失结果保留草稿，重读不能补签丢失的回执。普通 UTF-8 文件上限 16 MiB，拒绝跟随末端符号链接写入。专用笔记交给原历史服务。
 - **观察。** Main 按解析后的根目录、父目录和文件名复用本地观察，只发布 `WorkspaceFileInvalidated`。Renderer 按原 File 绑定选择消费视图，记录尚未落入工作面的读取申请。同名但来源不同的视图不会续持观察，最后一个消费者离开时释放。
 - **远端限制。** `WorkspaceFiles.observe` 对远端抛出 `REMOTE_WORKSPACE_FILE_OBSERVATION_UNSUPPORTED`。[观察登记](../../apps/desktop/src/main/file-observation-registry.ts) 只在调用者指定 `reportUnsupported` 时将其转为 `{ status: 'unsupported' }`。这两种结果都不表示已开始观察。
 

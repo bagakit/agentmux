@@ -136,6 +136,13 @@ original resource, operation ID, byte length and SHA-256. This is separate from 
 never writes a Note draft. After unknown, read that same target; current bytes do not prove a lost
 operation receipt. Remote byte writes remain unsupported. Keep the source and never replay blindly.
 
+A standalone headless Core with an admitted folder accepts ordinary UTF-8 text up to
+16 MiB over the original authenticated Mesh route. Use `file write --zone ID --path PATH --resource JSON --expected-revision REV` with
+the exact resource and revision returned by file.read and the text on standard input.
+For `file create --input FILE|-`, use an observed missing entry and expectedRevision null.
+Creation never replaces another entry. Save conflicts retain the original draft. A
+symlink leaf, binary file or a Note requiring its history owner cannot be edited here.
+
 Pin file write/create to the original resource and observed revision; retain the original result. A save
 request is not a confirmed disk write. Partial results certify only their explicitly confirmed
 stages; unknown stages remain unconfirmed. Upload

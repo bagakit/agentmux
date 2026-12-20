@@ -159,7 +159,10 @@ a path string or a Node-published root is not an execution or sharing grant.
 A standalone headless Core serves its own durable Folder registrations to admitted
 Mesh devices without a Desktop. Discover the registered workspace and Zone on that
 Runtime, then use file.stat, file.list and file.read with the original expected resource.
-A replaced directory requires a new inspection. File edits require a writable Files owner.
+A replaced directory requires a new inspection. To edit ordinary text, pass the exact
+resource from file.read and its revision to file.write. For a missing file use
+file.create with that original resource and expectedRevision null. Keep the draft on
+conflict. Read the original file again after an unconfirmed outcome before deciding what to do.
 
 An explicit register may use the full {runtimeId,directory,workspaceId?} request, retaining
 the exact returned directory and witness. Only the transport-approved original user/device
