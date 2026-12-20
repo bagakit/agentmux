@@ -24,6 +24,7 @@
 .general-settings__retention-field > span { grid-area: 1 / 1; display: grid; gap: var(--sp-2); }
 .general-settings__retention-field strong { color: var(--text); font-size: var(--fs-body); font-weight: 600; }
 .general-settings__retention-field small { color: var(--text-3); font-size: var(--fs-body); line-height: 1.5; }
+.general-settings__retention-field code { display: inline-block; max-width: 100%; font-family: var(--font-mono); user-select: text; }
 .general-settings__retention-field [role='alert'] { color: var(--red-text); }
 .general-settings__retention-status { margin: var(--sp-3) 0 0; color: var(--text-3); font-size: var(--fs-body); line-height: 1.6; }
 .general-settings__retention-current { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-3); }

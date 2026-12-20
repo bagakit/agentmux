@@ -33,6 +33,12 @@ function retentionDetails(point: KeptPoint): string[] {
   }), ...otherReasons.map(reason => reasonLabels[reason])]
 }
 
+function retentionSummary({ configuration, ordinaryGenerations, defaultOrdinaryGenerations }: RetentionRead['policy']) {
+  if (configuration === 'default') return `Default limit ${defaultOrdinaryGenerations}`
+  const label = configuration === 'confirmed' ? 'Saved limit' : 'Current limit'
+  return `${label} ${ordinaryGenerations} · Default ${defaultOrdinaryGenerations}`
+}
+
 function message(cause: unknown): string { return cause instanceof Error ? cause.message : String(cause) }
 
 function RecoveryPointList({ title, points }: { title: string; points: readonly (RetentionPoint | KeptPoint)[] }) {
@@ -137,7 +143,8 @@ export function RecoveryRetentionSettings({ active }: { active: boolean }) {
   const changeLabel = checkCleanup ? 'Review remaining cleanup' : saved && requested < saved.policy.ordinaryGenerations ? 'Review change' : 'Save retention'
   return <section className="general-settings__retention" aria-label="Recovery point retention" data-settings-field="recovery-point-retention">
     <div className="general-settings__retention-controls">
-      <FormRow className="general-settings__retention-field" label="Recovery point retention" description="Keep this many ordinary recovery points on this device."
+      <FormRow className="general-settings__retention-field" label="Ordinary recovery point limit"
+        description={<>Changing this limit doesn’t create a backup. To create one, run <code>amux storage backup create</code> in a local terminal.</>}
         invalid={draft !== null && !valid} error={draft !== null && !valid ? 'Enter a whole number of 1 or more.' : null}>
         {attributes => <TextInput {...attributes} type="number" min="1" step="1" value={text} disabled={!saved || !!pending || !!unconfirmed}
           onChange={event => { setDraft(event.target.value); setReceipt(null) }} />}
@@ -146,7 +153,7 @@ export function RecoveryRetentionSettings({ active }: { active: boolean }) {
         onClick={() => void reviewChange()}>{pending === 'previewing' ? 'Checking…' : pending === 'applying' ? 'Saving…' : changeLabel}</Button>
     </div>
     {saved ? <div className="general-settings__retention-current">
-      <p className="general-settings__retention-status">{saved.policy.configuration === 'confirmed' ? 'Saved window' : 'Currently keeping'} {saved.policy.ordinaryGenerations} · Default {saved.policy.defaultOrdinaryGenerations}</p>
+      <p className="general-settings__retention-status">{retentionSummary(saved.policy)}</p>
       <Button type="button" aria-expanded={kept !== null} disabled={!!pending || !!unconfirmed} onClick={() => void showKeptPoints()}>
         {pending === 'reading-kept' ? 'Checking…' : kept ? 'Hide extra points' : 'Show extra points'}
       </Button>
