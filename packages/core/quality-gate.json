@@ -630,7 +630,9 @@
     "session-tier-recovery": "packages/core/test/session-tier-recovery.test.ts",
     "session-tier-control": "packages/core/test/session-tier-control.test.ts",
     "session-compaction": "packages/core/test/session-compaction.test.ts",
-    "session-compaction-check": "packages/core/test/session-compaction-check.test.ts"
+    "session-compaction-check": "packages/core/test/session-compaction-check.test.ts",
+    "headless-mesh-folder": "packages/core/test/headless-mesh-folder.test.ts",
+    "host-migration-control": "packages/core/test/agentmux-cli-settings-hosts.test.ts"
   },
   "coverage": {
     "performance": [
@@ -894,7 +896,8 @@
       "session-tier-recovery",
       "session-tier-control",
       "session-compaction",
-      "session-compaction-check"
+      "session-compaction-check",
+      "headless-mesh-folder"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -928,5 +931,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "41f51f2d62ee2b5640fb1279411693651b8d0ac0db1d81f15f3b7d2be31e960e"
+  "revision": "cea70d440077cff2cc7d81106206a1105bf4f5440d10e30ba63701530a1c6689"
 }

@@ -20,6 +20,8 @@ beforeEach(async () => {
   root = await mkdtemp(fixturePath("tmp/amux-hosts-cli-")); seen.splice(0)
   server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], async execute(request): Promise<AgentMuxControlResult> {
     seen.push(request)
+    if (request.operation === 'settings.workspaces.migrate') return { operation: request.operation, planId: 'b'.repeat(64),
+      items: [{ name: 'Project', path: '/work', status: 'ready' }] }
     if (request.operation === 'settings.hosts.create') return { operation: request.operation, host: request.value }
     if (request.operation === 'settings.hosts.configure' || request.operation === 'settings.hosts.update') return { operation: request.operation, host: request.candidate }
     if (request.operation === 'settings.hosts.delete') return { operation: request.operation, id: request.id, removed: true }
@@ -159,3 +161,19 @@ it('reads Host carrier leaf help offline without RPC while input-bearing option-
     { operation: 'settings.hosts.update', id: '--help' }, { operation: 'settings.hosts.delete', id: '--help' }
   ])
 }, 30_000)
+
+it('carries the exact saved pair over the compiled migration CLI and rejects an unreviewed apply', async () => {
+  const pair = {source:{id:'old',runtimeId:'a'},target:{id:'current',runtimeId:'b'}}
+  const command = async (body: object) => {
+    const pending = exec(process.execPath, [cli, 'settings', 'workspaces', 'migrate', '--input', '-'], {
+      env: {...objectCliEnvironment(root), AGENTMUX_RUNTIME_DIRECTORY:root, NODE_NO_WARNINGS:'1'}
+    })
+    pending.child.stdin!.end(JSON.stringify(body))
+    return JSON.parse((await pending).stdout)
+  }
+  const input = {...pair,step:'preview'}
+  expect(await command(input)).toMatchObject({ok:true,result:{planId:'b'.repeat(64),items:[{status:'ready'}]}})
+  expect(seen).toMatchObject([{operation:'settings.workspaces.migrate',input}])
+  await expect(command({...pair,step:'apply'})).rejects.toThrow()
+  expect(seen).toHaveLength(1)
+})

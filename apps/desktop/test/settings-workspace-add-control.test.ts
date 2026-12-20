@@ -31,6 +31,7 @@ vi.mock('../src/main/browser-view-manager.js', async original => {
  const { BrowserViewManager } = await original<typeof import('../src/main/browser-view-manager.js')>()
  return { BrowserViewManager: class {
   constructor(_window: unknown, readonly profiles: import('./helpers/settings-ipc-fixture.js').SettingsBrowserProfiles) { ipc.profileOwner = profiles }
+  resourceTargets() { return [] }
   setPresentationWindowOwner() {} async release() {} async flushProfileActivity() {} dispose() {}
   agentWorkspaceSource(id: string) { return ipc.browserSource?.browserId === id ? ipc.browserSource : null }
   // The real label owner handles unread display metadata; Native page creation stays isolated.
@@ -54,11 +55,12 @@ import { configOwnerFixture, deferred } from './helpers/config-owner-fixture.js'
 
 const directories: string[] = []
 const envelope = { requestId: 'owned-workspace-add', schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION } as const
-async function fixture(files = settingsWorkspaceFiles()) {
+async function fixture(files = settingsWorkspaceFiles(), extra?: Pick<AppConfig, 'hosts' | 'workspaces'>) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-workspace-add-')));directories.push(root);ipc.root=root
   await prepareSettingsIpcDirectory(root)
   const store = new ConfigStore(join(root, 'config.json'))
-  const initial = await store.save({ ...structuredClone(DEFAULT_CONFIG), workspaces: [
+  const initial = await store.save({ ...structuredClone(DEFAULT_CONFIG), hosts: [...DEFAULT_CONFIG.hosts, ...extra?.hosts ?? []], workspaces: [
+    ...extra?.workspaces ?? [],
     { id: '__scratch__', name: 'Owned Topics', hostId: 'local', path: join(root, 'topics'), kind: 'folder' }] })
   vi.spyOn(store, 'get').mockResolvedValue(initial)
   const runtime = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
@@ -93,6 +95,24 @@ async function fixture(files = settingsWorkspaceFiles()) {
 afterEach(async()=>{vi.restoreAllMocks();await Promise.all(directories.splice(0).map(path=>rm(path,{recursive:true,force:true})))})
 
 describe('Workspace registration owns current Main facts for UI and public CLI',()=>{
+ it('previews the same exact instance pair in Settings and local Control without adding a Workspace',async()=>{
+  const source = {kind:'ssh',id:'retained',label:'Build',hostname:'build.invalid',runtimeId:'old'} as const
+  const target = {...source,id:'current',runtimeId:'new'}
+  const f = await fixture(undefined,{hosts:[source,target],workspaces:[
+    {id:'old-project',kind:'folder',hostId:source.id,name:'Project',path:'/srv/project'}]})
+  try {
+    const inspect = vi.spyOn(f.runtime,'inspectProjectDirectory').mockResolvedValue({
+      source:{runtimeId:target.runtimeId,ownerInstanceId:'server'},resource:null,registrations:[],
+      issue:{code:'ENOENT',message:'Not present on the destination.'}})
+    const ui = await f.invoke('workspaces:migrateProjects',{step:'preview',source,target})
+    const control = await ipc.execute!({...envelope,operation:'settings.workspaces.migrate',input:{step:'preview',
+      source:{id:source.id,runtimeId:source.runtimeId},target:{id:target.id,runtimeId:target.runtimeId}}})
+    expect(ui).toMatchObject({items:[{path:'/srv/project',status:'skipped',detail:'Not present on the destination.'}]})
+    expect(control).toEqual({operation:'settings.workspaces.migrate',...ui as object})
+    expect(inspect).toHaveBeenCalledTimes(2)
+    expect(f.save).not.toHaveBeenCalled()
+  } finally { await f.dispose() }
+ })
  it('derives a nonempty strict input contract from the actual shared type and Settings add fields',async()=>{
   const contract=ts.createSourceFile('contracts.ts',await readFile(new SourceURL('../src/shared/contracts.ts',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true)
   const type=contract.statements.find(node=>ts.isTypeAliasDeclaration(node)&&node.name.text==='CreateWorkspaceInput')
