@@ -6,6 +6,9 @@
  */
 
 .activity-feed { height: 100%; overflow: auto; padding:0 0 var(--sp-6); background: radial-gradient(80% 24% at 50% 0, color-mix(in oklab, var(--blue) 7%, transparent), transparent 72%), var(--surface-0); }
+/* Only the scrollport consumes the inset. Ruler wrapping must not
+   invalidate every message and its SVG descendants. */
+@property --activity-ruler-height { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .activity-feed:not([data-mote-conversation]) { scroll-padding-top: var(--activity-ruler-height, 0px); }
 @media (pointer: coarse) { .activity-feed { --conversation-message-action-size: 44px; } }
 .activity-feed__empty { padding-top:70px; color: var(--text-3); font-size: var(--fs-meta); text-align: center; }
