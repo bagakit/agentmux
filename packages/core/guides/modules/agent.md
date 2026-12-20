@@ -9,8 +9,10 @@ when: "Inspect, open, communicate with or recover an Agent"
 <!-- amux:content -->
 ## Find the right Session
 
-Start with `amux agent ls` and `amux agent inspect --session SID`. Keep the full
-Session ID, `routeHostId`, current Run and original receipts. Core owns the durable
+Use `amux agent ls` to discover the full Session ID and `routeHostId`. On the same
+endpoint, `amux agent inspect --host ROUTE_HOST_ID --session SID` reads just that
+route. Without a known route use `amux agent inspect --session SID` to check for
+duplicates across Hosts. Keep the current Run and original receipts. Core owns the durable
 Session, Provider semantics, input permission and recovery. ctxmux owns Run,
 process and bytes. Executor and display Region are separate identities. A failed
 observation never authorizes stopping a healthy Run.
