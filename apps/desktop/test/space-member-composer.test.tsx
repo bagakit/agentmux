@@ -288,18 +288,132 @@ it.each(['check', 'stop', 'rejoin'] as const)('routes a journal-only %s to the o
   expect(dom.draft(owner)).toBe('Leave this member draft alone')
 })
 
+const secondPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
+async function pasteMemberImage(owner: string, bytes: Uint8Array, count: number) {
+  const file = new File([new Uint8Array(bytes)], 'selection.png', { type: 'image/png' })
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { files: [file], types: ['Files'], getData: () => '',
+    items: [{ kind: 'file', type: file.type, getAsFile: () => file }] } })
+  await act(async () => { dom.editor().dispatchEvent(event) })
+  await vi.waitFor(() => expect(expandComposerInput(dom.draft(owner) ?? '').inputImages).toHaveLength(count))
+  return expandComposerInput(dom.draft(owner)!)
+}
+
+it.each([0, 1])('retains the other member image after removing node %s from a pending message', async removed => {
+  const { render, owner, member, queue, submit, observer, delivery, d } = await mountedComposer('Inspect pair ' + removed)
+  vi.spyOn(api.ui, 'savePastedImage').mockResolvedValue('preview-only.png')
+  await render('working')
+  await pasteMemberImage(owner, png, 1)
+  const pair = await pasteMemberImage(owner, secondPng, 2)
+  const expected = pair.inputImages[1 - removed]!
+  expect(pair.inputImages.map(image => image.upload.revision)).toEqual([fileUploadRevision(png), fileUploadRevision(secondPng)])
+  await dom.press('Enter')
+  const original = queue()[0]!
+  expect(original).toMatchObject({ originalMember: member, text: pair.text, inputImages: pair.inputImages, promptCondition: null })
+  const card = document.querySelector<HTMLElement>('.composer-pending [data-operation-id="' + original.operationId + '"]')!
+  const click = (selector: string) => act(async () => card.querySelector<HTMLButtonElement>(selector)!.click())
+  await click('[aria-label="编辑这条待发消息"]')
+  const editor = card.querySelector<HTMLElement>('[aria-label="编辑待发消息"]')!
+  const images = () => editor.querySelectorAll<HTMLButtonElement>('.composer-image__remove')
+  expect(images()).toHaveLength(2)
+  expect(editor.innerHTML).not.toContain('operationId')
+  const save = card.querySelector<HTMLButtonElement>('[aria-label="保存待发消息"]')!
+  await act(async () => { editor.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
+  await dom.press('Escape', { isComposing: true }, editor)
+  expect(save.disabled).toBe(true)
+  await act(async () => { editor.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })) })
+  expect(save.disabled).toBe(false)
+  await act(async () => images()[removed]!.click())
+  expect(images()).toHaveLength(1)
+  expect(document.activeElement).toBe(editor)
+  const rich = (editor as HTMLElement & { editor: import('@tiptap/core').Editor }).editor
+  await act(async () => { rich.commands.undo() })
+  expect(images()).toHaveLength(2)
+  await act(async () => { rich.commands.redo() })
+  expect(images()).toHaveLength(1)
+  await click('[aria-label="保存待发消息"]')
+  expect(document.activeElement).toBe(card)
+  const saved = queue()[0]!
+  expect(saved.text).not.toContain('agentmux-image:')
+  expect(saved.text.match(/\[Selected image\]/g)).toHaveLength(1)
+  expect(saved.inputImages?.map(image => image.upload)).toEqual([expected.upload])
+  expect(submit).not.toHaveBeenCalled()
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer')
+  await click('.composer-pending__send')
+  expect(send).toHaveBeenCalledWith(owner, original.operationId)
+  await act(async () => { await send.mock.results[0]!.value })
+  expect(queue()[0]?.inputReceipt?.key).toBeDefined()
+  expect(submit.mock.calls[0]![0]).toEqual({ kind: 'space-member-target', target: member })
+  expect(delivery).toHaveBeenCalledOnce()
+  expect(delivery.mock.calls[0]![0]).toMatchObject({ operationId: original.operationId, prompt: saved.text, inputImages: saved.inputImages })
+  const key = queue()[0]!.inputReceipt!.key
+  const bytes = removed === 0 ? secondPng : png
+  expect(await d.core.readAgentInputResource({ key, index: 0, revision: expected.upload.revision, maxBytes: bytes.length }))
+    .toMatchObject({ status: 'available', dataBase64: bytes.toString('base64') })
+  expect(observer).not.toHaveBeenCalled()
+})
+
+it('keeps ambiguous text-only edits and stale image edits out of the original pending member message', async () => {
+  const { render, owner, queue, submit } = await mountedComposer('Read two images')
+  vi.spyOn(api.ui, 'savePastedImage').mockResolvedValue('preview-only.png')
+  await render('working')
+  const single = await pasteMemberImage(owner, png, 1)
+  const pair = await pasteMemberImage(owner, secondPng, 2)
+  await dom.press('Enter')
+  const original = queue()[0]!
+  const edit = useAppStore.getState().editQueuedAgentSteer
+  expect(() => edit(owner, original.operationId, pair.text, single.text)).toThrow('which image to keep')
+  const foreign = { ...single.inputImages[0]!, upload: { ...single.inputImages[0]!.upload, operationId: 'other-upload' } }
+  expect(() => edit(owner, original.operationId, pair.text, single.text, { expected: pair.inputImages, next: [foreign] })).toThrow('not in the original')
+  expect(queue()[0]).toBe(original)
+  const reversed = pair.inputImages.map((image, index) => ({ ...image, upload: pair.inputImages[1 - index]!.upload }))
+  await act(async () => edit(owner, original.operationId, pair.text, pair.text, { expected: pair.inputImages, next: reversed }))
+  expect(() => edit(owner, original.operationId, pair.text, single.text, { expected: pair.inputImages, next: single.inputImages })).toThrow('changed while')
+  expect(queue()[0]?.inputImages).toEqual(reversed)
+  // Replacing the other node with an identical typed label preserves the body, but not its upload.
+  const mixed = reversed.slice(0, 1)
+  await act(async () => edit(owner, original.operationId, pair.text, pair.text, { expected: reversed, next: mixed }))
+  expect(() => edit(owner, original.operationId, pair.text, single.text)).toThrow('which image to keep')
+  expect(queue()[0]?.inputImages).toEqual(mixed)
+  await act(async () => edit(owner, original.operationId, pair.text, 'Updated ' + pair.text))
+  expect(queue()[0]?.inputImages?.map(image => image.upload)).toEqual([mixed[0]!.upload])
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it.each(['send', 'queue'])('distinguishes two member image uploads with the same display text on rapid %s', async mode => {
+  const { render, owner, queue, observer, delivery } = await mountedComposer('')
+  vi.spyOn(api.ui, 'savePastedImage').mockResolvedValue('preview-only.png')
+  await render(mode === 'queue' ? 'working' : 'done')
+  const first = await pasteMemberImage(owner, png, 1)
+  // Keep only the submit clock fixed across RPC and rendering delays.
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now())
+  const send = () => mode === 'queue' ? dom.press('Enter') : dom.click('.composer-send')
+  await send()
+  if (mode === 'send') await vi.waitFor(() => expect(queue()[0]?.inputReceipt?.key).toBeDefined())
+  const second = await pasteMemberImage(owner, secondPng, 1)
+  const draft = dom.draft(owner)!
+  expect(second.text).toBe(first.text)
+  await send()
+  expect(dom.draft(owner) ?? '').toBe('')
+  expect(queue().map(entry => entry.inputImages?.[0]?.upload.revision)).toEqual([fileUploadRevision(png), fileUploadRevision(secondPng)])
+  if (mode === 'send') {
+    await vi.waitFor(() => expect(queue()[1]?.inputReceipt?.key).toBeDefined())
+    expect(delivery.mock.calls.map(call => call[0].inputImages?.[0]?.upload.revision)).toEqual([fileUploadRevision(png), fileUploadRevision(secondPng)])
+  } else expect(delivery).not.toHaveBeenCalled()
+  await act(async () => useAppStore.getState().setAgentComposerDraft(owner, draft))
+  await send()
+  expect(dom.draft(owner)).toBe(draft)
+  expect(queue()).toHaveLength(2)
+  expect(observer).not.toHaveBeenCalled()
+  clock.mockRestore()
+})
+
 it('delivers the pasted bytes and original upload span only to the execution member', async () => {
   const { render, member, original, owner, observer, delivery, queue, surface, d } = await mountedComposer('Inspect my selection')
   vi.spyOn(api.ui, 'savePastedImage').mockResolvedValue('preview-only.png')
   const localUpload = vi.spyOn(api.ui, 'retainInputImage')
   await render('done')
-  const file = new File([new Uint8Array(png)], 'selection.png', { type: 'image/png' })
-  const event = new Event('paste', { bubbles: true, cancelable: true })
-  Object.defineProperty(event, 'clipboardData', { value: { files: [file], types: ['Files'], getData: () => '',
-    items: [{ kind: 'file', type: file.type, getAsFile: () => file }] } })
-  await act(async () => { dom.editor().dispatchEvent(event) })
-  await vi.waitFor(() => expect(expandComposerInput(dom.draft(owner)!).inputImages).toHaveLength(1))
-  const { text, inputImages } = expandComposerInput(dom.draft(owner)!)
+  const { text, inputImages } = await pasteMemberImage(owner, png, 1)
   const image = inputImages[0]!
   expect(text.slice(image.start, image.end)).toBe('[Selected image]')
   expect(text).not.toContain('preview-only.png')

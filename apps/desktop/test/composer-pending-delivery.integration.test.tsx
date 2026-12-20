@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { fileUploadRevision } from '@agentmux/core/files'
+import { encodeSelectedImageReference, expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
@@ -364,6 +366,69 @@ it('opening and closing the original Mailbox retains the floating edit draft whi
   expect(strip()).toBeNull();expect(document.querySelector('.composer-pending[hidden] textarea')).toBe(textarea)
   await dom.click('[aria-label="Close mailbox"]')
   expect(strip()!.querySelector('textarea')).toBe(textarea);expect(textarea.value).toBe('Unsaved local edit survives Mailbox');expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('returns focus to the same image editor after Mail closes and after a delayed save fails', async () => {
+  const source = ['', 'fixture', '.agentmux', 'pasted', 'pending.png'].join('/')
+  const upload = { hostId: 'local', agentSessionId: 'agent-1', expectedRun: { runId: 'run-agent-1' },
+    operationId: 'pending-upload', name: 'image', mimeType: 'image/png', byteLength: 3, revision: fileUploadRevision(new Uint8Array([1, 2, 3])) }
+  const input = expandComposerInput('Keep ' + encodeSelectedImageReference('@' + source, upload))
+  const original = { ...queued('image-edit'), ...input, promptCondition: null }
+  vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue({ dataUrl: 'data:image/png;base64,AQID' })
+  let reject!: (error: Error) => void
+  const delayed = new Promise<void>((_, failure) => { reject = failure })
+  const edit = vi.spyOn(useAppStore.getState(), 'editQueuedAgentSteer').mockImplementationOnce(() => delayed)
+  useAppStore.setState({ agentSteerQueues: { 'agent-1': [original] } })
+  await mount()
+  await pendingClick('[aria-label="编辑这条待发消息"]')
+  const field = () => strip()?.querySelector<HTMLElement>('[role="textbox"][aria-label="编辑待发消息"]')
+  const editor = field()!
+  expect(editor.querySelector('.composer-image__preview')).not.toBeNull()
+  const rich = (editor as HTMLElement & { editor: import('@tiptap/core').Editor }).editor
+  await act(async () => { rich.commands.insertContentAt(1, 'Updated ') })
+  const panel = dom.container.querySelector<HTMLElement>('.composer-mailbox')!
+  await act(async () => { panel.showPopover(); dom.editor().focus() })
+  expect(strip()).toBeNull()
+  await dom.click('[aria-label="Close mailbox"]')
+  expect(field()).toBe(editor)
+  expect(document.activeElement).toBe(editor)
+  const save = strip()!.querySelector<HTMLButtonElement>('[aria-label="保存待发消息"]')!
+  await act(async () => { save.focus(); save.click() })
+  expect(edit).toHaveBeenCalledWith('agent-1', original.operationId, input.text, 'Updated ' + input.text,
+    { expected: input.inputImages, next: [expect.objectContaining({ upload, start: 'Updated Keep '.length })] })
+  expect(rich.isEditable).toBe(false)
+  await act(async () => reject(new Error('Original message changed')))
+  expect(field()).toBe(editor)
+  expect(rich.isEditable).toBe(true)
+  expect(document.activeElement).toBe(editor)
+  expect(editor.getAttribute('aria-description')).toContain('Original message changed')
+  expect(editor.textContent).toContain('Updated Keep')
+  expect(useAppStore.getState().agentSteerQueues['agent-1']![0]).toBe(original)
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it.each(['saved', 'saved elsewhere', 'failed elsewhere'])('returns focus only for a save still owned by the pending card (%s)', async outcome => {
+  let finish!: () => void
+  const delayed = new Promise<void>((resolve, reject) => {
+    finish = () => outcome === 'failed elsewhere' ? reject(new Error('Original changed')) : resolve()
+  })
+  vi.spyOn(useAppStore.getState(), 'editQueuedAgentSteer').mockImplementationOnce(() => delayed)
+  useAppStore.setState({ agentSteerQueues: { 'agent-1': [{ ...queued('save-focus'), promptCondition: null }] } })
+  await mount()
+  const card = selectedCard()
+  await pendingClick('[aria-label="编辑这条待发消息"]')
+  const field = await setEditText('Pending edit')
+  const save = card.querySelector<HTMLButtonElement>('[aria-label="保存待发消息"]')!
+  await act(async () => { save.focus(); save.click() })
+  expect(save.disabled).toBe(true)
+  // A disabled button loses focus in Chromium. It cannot own the pending save.
+  expect(document.activeElement).not.toBe(save)
+  expect(card.contains(document.activeElement)).toBe(true)
+  if (outcome !== 'saved') await act(async () => { dom.editor().focus() })
+  await act(async () => finish())
+  expect(field.isConnected).toBe(outcome === 'failed elsewhere')
+  expect(document.activeElement).toBe(outcome === 'saved' ? card : dom.editor())
+  expect(dom.draft()).toBe('Keep my draft')
 })
 
 it('compact rows keep original actions and open just one full reader without a native full-text tooltip', async () => {
