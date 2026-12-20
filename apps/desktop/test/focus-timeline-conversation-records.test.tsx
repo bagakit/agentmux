@@ -859,24 +859,54 @@ it('the actual Focus consumer labels one retained Core observation without count
   expect(overlay().querySelector('[data-conversation-source="native"]')).toBeNull()
   expect(JSON.parse(overlay().querySelector<HTMLElement>('[data-conversation-author]')!.dataset.conversationAuthor!)).toEqual({kind:'unknown'})
   healthy()
-  // Watch installation may interrupt the empty source's opening cursor.
-  // Count accepted frames, and separately constrain the interrupted attempt.
-  const attempts = await Promise.allSettled(reads.mock.results.map((call): ReturnType<typeof api.conversation.readAgentConversation> => call.value))
-  const accepted = attempts.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
-  const first = accepted[0]!
+  // Installing the watch can cancel the opening cursor. Changes may supply
+  // the retained item directly, or recover a lost receipt by replaying the
+  // original view. A visible marker alone does not settle that handoff.
+  const first: Awaited<ReturnType<typeof api.conversation.readAgentConversation>> = await reads.mock.results[0]!.value
   expect(first.window.id).toBeTruthy()
+  const changes = vi.mocked(api.conversation.readConversationChanges)
+  await wait(() => {
+    const last = changes.mock.settledResults.at(-1)
+    expect(last).toMatchObject({ type: 'fulfilled', value: {
+      window: { id: first.window.id, itemCount: 1 }, more: false
+    } })
+    const cuts = last?.type === 'fulfilled' ? last.value.window.checkpoint.frontier.cuts : []
+    expect(cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
+  })
+  expect(recordCount()).toBe(1)
+  expect(markers()[0]?.dataset.recordKind).toBe('observation')
+  const attempts = await Promise.allSettled(reads.mock.results.map((call): ReturnType<typeof api.conversation.readAgentConversation> => call.value))
   const opening = first.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
-  expect(accepted).toHaveLength(opening ? 2 : 1)
-  expect(accepted.every(page => page.window.id === first.window.id)).toBe(true)
   expect(reads.mock.calls[0]![0].cursor).toBeUndefined()
-  expect(attempts.length - accepted.length).toBeLessThanOrEqual(1)
+  if (!first.window.itemCount) {
+    expect(opening).toBeTruthy()
+    expect(reads.mock.calls[1]?.[0].cursor).toBe(opening)
+  }
+  // At most one cancellation, one lost receipt and one successful follow-up.
+  const lostBase = (reason: unknown) => reason instanceof Error && 'code' in reason &&
+    (reason.code === 'AGENT_CONVERSATION_VIEW_EXPIRED' || reason.code === 'AGENT_CONVERSATION_BASE_MISMATCH')
+  const accepted = attempts.filter(result => result.status === 'fulfilled')
+  expect(accepted.length).toBeLessThanOrEqual(opening ? 2 : 1)
   for (const [index, result] of attempts.entries()) {
     const [input, options] = reads.mock.calls[index]!
-    if (index) {
+    if (index && input.view) {
+      expect(index).toBe(attempts.length - 1)
+      expect(input.cursor).toBeUndefined()
+      expect(input.view).toEqual(first.window.view)
+      const prior = attempts[index - 1]!
+      const signal = options?.signal
+      expect(signal).toBeDefined()
+      const lostCursor = prior.status === 'rejected' && lostBase(prior.reason) && reads.mock.calls[index - 1]![1]?.signal === signal
+      const lostChange = changes.mock.settledResults.some((change, i) => change.type === 'rejected' &&
+        lostBase(change.value) && changes.mock.calls[i]![1]?.signal === signal)
+      expect(lostCursor || lostChange).toBe(true)
+    } else if (index) {
       expect(opening).toBeTruthy()
       expect(input.cursor).toBe(opening)
     }
-    if (result.status === 'rejected') {
+    if (result.status === 'fulfilled') expect(result.value.window.id).toBe(first.window.id)
+    else if (lostBase(result.reason)) expect(reads.mock.calls[index + 1]?.[0].view).toBeTruthy()
+    else {
       expect(index).toBe(1)
       expect(options?.signal?.aborted).toBe(true)
       expect(result.reason.name).toBe('AbortError')
