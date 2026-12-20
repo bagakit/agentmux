@@ -167,6 +167,13 @@
 .focus-project-lanes__axis:hover { color: var(--text); }
 .focus-project-lanes__track { min-width: 0; overflow: hidden; }
 .focus-project-lanes__groups { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; padding: var(--sp-1); gap: var(--sp-1); }
+/* Placement belongs to the group. Pass the column count only to its grid,
+   so a new allocation does not invalidate the contents of every card.
+   Keep fractional lengths as tokens until grid layout to avoid rounding twice. */
+@property --focus-group-offset { syntax: '*'; inherits: false; initial-value: 0px; }
+@property --focus-group-width { syntax: '*'; inherits: false; initial-value: 180px; }
+@property --focus-card-columns { syntax: '<integer>'; inherits: false; initial-value: 1; }
+.focus-context-group > .focus-context-group__cards { --focus-card-columns: inherit; }
 .focus-project-lanes__groups > .focus-context-group { grid-column: 1; margin-inline-start: var(--focus-group-offset, 0px); }
 .focus-project-lanes__groups .focus-context-card { content-visibility: auto; contain-intrinsic-block-size: auto var(--focus-card-track-height, 52px); }
 .focus-context-group { min-width: min(100%, 180px); flex: 0 0 auto; width: min(100%, var(--focus-group-width, 180px)); }
