@@ -12,7 +12,7 @@ import { ContextScene } from './ContextScene'
 import { ConversationPicker, useConversationPicker, type Conversation } from './ConversationPicker'
 import { sourceKey } from '../../../lib/context-source'
 import { grantSelection } from './grantReview'
-import { humanConnectorName, larkDocument, validChannelId } from './HumanConnectorCatalog'
+import { documentSourceFor, humanConnectorName, sourceCapabilities, validChannelId } from './HumanConnectorCatalog'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
 import './SourceSetup.css'
 
@@ -34,12 +34,19 @@ export function SourcePolicies({ children }: { children: ReactNode }) {
   return <PolicyCatalog.Provider value={{ ...catalog, observe }}>{children}</PolicyCatalog.Provider>
 }
 
-export function PolicyFields({ adapterId, value, onChange }: { adapterId: string; value: Policy; onChange(value: Policy): void }) {
+export function PolicyFields({ adapterId, value, onChange, documentDraft = false }: {
+  adapterId: string
+  value: Policy
+  onChange(value: Policy): void
+  documentDraft?: boolean
+}) {
   const { connectors, error, reload, observe } = useContext(PolicyCatalog)!
   useEffect(observe, [observe])
-  const connector = connectors?.find(item => item.adapterId === adapterId)
-  const manual = connector?.capabilities.includes('on-demand')
-  const document = adapterId === larkDocument.id
+  const current = connectors?.find(item => item.adapterId === adapterId)
+  const { document: reportedDocument, onDemand } = sourceCapabilities(adapterId, current?.capabilities)
+  const document = documentDraft || reportedDocument
+  const connector = documentDraft && !reportedDocument ? undefined : current
+  const manual = connector && onDemand
   const timing = useId()
   return <div className="context-policy source-policy">
     {document ? <div className="source-policy__retention">
@@ -154,13 +161,18 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
     draftOwner.current = undefined
     edit(null, true)
   }
-  const { connectors } = useContext(PolicyCatalog)!
+  const { connectors, error, reload } = useContext(PolicyCatalog)!
   const connector = connectors?.find(item => item.adapterId === account?.adapterId)
   const picker = useConversationPicker(active ? account : undefined, connector?.capabilities)
   const id = manual?.trim()
-  const supportsDocuments = account?.adapterId === larkDocument.account &&
-    connectors?.some(item => item.adapterId === larkDocument.id && item.capabilities.includes('document'))
-  const valid = document ? supportsDocuments && (!id || /^[a-zA-Z0-9_-]{1,256}$/u.test(id)) :
+  // A document draft keeps its account and kind while the Host is missing or
+  // unconfirmed. Only the same document adapter can enable the write.
+  const declaration = account && documentSourceFor(account.adapterId, undefined)
+  const supportsDocuments = account && declaration && connectors &&
+    documentSourceFor(account.adapterId, connectors)?.id === declaration.id
+  const sourceAdapterId = document ? declaration?.id : account?.adapterId
+  const valid = document ? supportsDocuments && (!id || declaration.channel.test(id)) &&
+    [...chats.keys()].every(token => declaration.channel.test(token)) :
     !id || account && validChannelId(account.adapterId, id)
   const count = chats.size + (id && !chats.has(id) ? 1 : 0)
 
@@ -176,7 +188,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   }
 
   function save() {
-    if (!account || !verified || !active || !count || !valid) return
+    if (!account || !sourceAdapterId || !verified || !active || !count || !valid) return
     const submitted = visit.current
     const selection = new Map(chats)
     if (id && !selection.has(id)) selection.set(id, { channelId: id })
@@ -187,7 +199,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
       for (const { channelId, name } of selection.values()) {
         try {
           saved.push(await api.userContext.call('context.source', {
-            source: { adapterId: document ? larkDocument.id : account.adapterId, accountId: account.accountId, channelId },
+            source: { adapterId: sourceAdapterId, accountId: account.accountId, channelId },
             createOnly: true, ...policy, ...(document && { retention: 'metadata' as const }), ...(name && { displayName: name })
           }))
         } catch (cause) { failures.set(channelId, presentError(cause)) }
@@ -244,11 +256,12 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
       </div>}
       {document ? <div className="context-detail">
         <label>Document token
-          <TextInput value={manual ?? ''} spellCheck={false} placeholder="Token from /docx/…" aria-label="Document token"
+          <TextInput value={manual ?? ''} spellCheck={false} placeholder={declaration?.hint} aria-label="Document token"
             onChange={e => retain({ manual: e.target.value })} />
         </label>
-        <small>Enter the identifier after /docx/ in a Feishu document link. Requires Drive metadata access.</small>
-        {connectors && !supportsDocuments && <p role="alert">Document checks are unavailable on this Host. Your draft is kept.</p>}
+        {declaration && <small>{declaration.help}</small>}
+        {(!declaration || connectors && !supportsDocuments) && <p role="alert">Document checks are unavailable on this Host. Your draft is kept.
+          {declaration && !error && <Button onClick={reload}>Retry connectors</Button>}</p>}
         {id && supportsDocuments && !valid && <p role="alert">Enter the document identifier only.</p>}
         <div><Button disabled={!id || !valid || chats.has(id)} onClick={() => id && toggle({ channelId: id })}>Add document</Button></div>
       </div> : <ConversationPicker picker={picker} multiple={chats} choice={manual}
@@ -272,7 +285,8 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
       </div>}
       {errors.size > 0 && <div role="alert">{[...errors].map(([key, error]) =>
         <p key={key}><code>{key}</code> · {error}</p>)}</div>}
-      <PolicyFields adapterId={document ? larkDocument.id : account.adapterId} value={policy} onChange={policy => retain({ policy })} />
+      {sourceAdapterId && <PolicyFields adapterId={sourceAdapterId} documentDraft={document}
+        value={policy} onChange={policy => retain({ policy })} />}
     </>}
     <div className="source-setup__actions">
       {account && <span>Existing sources keep their settings and progress.</span>}

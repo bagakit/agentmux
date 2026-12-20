@@ -10,7 +10,7 @@ const routes = [
     ['object.history', 'Read history', 'History opens what this Host has saved. If you kept details only, choose Full message in Edit source and collect those dates again for text.']
   ] },
   { title: 'For a Mote', steps: [
-    ['toolkit.key', 'Grant access', 'Choose Share with Mote… to review who can read what. For live updates on a Lark CLI chat, set up background checks first and grant the separate OpenAPI source.'],
+    ['toolkit.key', 'Grant access', 'Choose Share with Mote… to review who can read what. For an on-demand connector, share saved history by date. For live updates, set up background checks where available and grant the live source separately.'],
     ['object.notifications', 'Receive', 'Turn on receiving in Access & Permissions. For live events, choose a source with live access. A dated archive is for reading saved messages.'],
     ['object.automation', 'Create Hook', 'In Automation → Hooks, choose a receiving source, event, prompt and destination. Background checks alone do not run a Mote.']
   ] }

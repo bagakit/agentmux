@@ -9,7 +9,7 @@ import type { SettingsPaneProps } from '../settings-catalog'
 import { ContextScene } from './ContextScene'
 import './HumanConnectors.css'
 import { useContextRead } from './useContextRead'
-import { HumanConnectorIcon, humanAdapter, humanAdapters, type HumanAdapter } from './HumanConnectorCatalog'
+import { HumanConnectorIcon, humanAccountAdapter, humanAdapter, humanAdapters, type HumanAdapter } from './HumanConnectorCatalog'
 
 type Account = UserContextResultMap['context.account']
 type Inventory = UserContextResultMap['context.accounts']
@@ -89,8 +89,8 @@ export function HumanDirectory({ active, open }: { active: boolean; open(value: 
 }
 
 export function SourceAccount({ source }: { source: Account }) {
-  const adapter = humanAdapter(source.adapterId)
-  return adapter && <AccountEditor selection={{ adapter }} original={source} active />
+  const adapter = humanAccountAdapter(source.adapterId)
+  return adapter && <AccountEditor selection={{ adapter }} original={{ adapterId: adapter.id, accountId: source.accountId }} active />
 }
 
 function accountSelection(adapter: HumanAdapter, accountId: string, fromFile: boolean): Selection {

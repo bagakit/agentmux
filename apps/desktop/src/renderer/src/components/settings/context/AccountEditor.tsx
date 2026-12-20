@@ -9,6 +9,12 @@ import { useContextRead } from './useContextRead'
 import { HumanConnectorIcon, type HumanAdapter, TokenSetup, SetupHelp, tokenVariable } from './HumanConnectorCatalog'
 
 type Account = UserContextResultMap['context.account']
+
+function ProfileCommand({ command }: { command: string }) {
+  return <code className="human-scope-check">{command.split(/(--[\w-]+)/u).map((part, index) =>
+    index % 2 ? <span key={index}>{part}</span> : part)}</code>
+}
+
 export type Selection = {
   adapter: HumanAdapter
   accountId?: string
@@ -148,11 +154,11 @@ export function AccountEditor({ selection, active, onReset, onVerified, original
           </NativeSelect>
         </label> : <p>No user profiles found. Sign in with <code>{adapter.command}</code> on this Host, then refresh.</p>}
       <SetupHelp title="How do I sign in?" guide={adapter.guide}
-        text={<>Install Lark CLI and configure your app on this Host. Replace NAME with your profile.
-          <code className="human-scope-check">lark-cli auth check --profile NAME <span>--scope</span> "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"</code>
+        text={<>{adapter.profileHelp}
+          <ProfileCommand command={adapter.scopeCheck} />
           Only check contact access if you want to find direct chats by name.
-          <code className="human-scope-check">lark-cli auth check --profile NAME <span>--scope</span> "{adapter.directScope}"</code>
-          To grant access, replace <code>auth check</code> with <code>auth login</code> and keep only the scopes you need. Then refresh profiles.</>} />
+          <ProfileCommand command={adapter.directCheck} />
+          {adapter.profileGrantHelp}</>} />
       <div className="context-actions">
         {(fixed || !!profiles.length) && checkButton}
         {fixed && failure && onChooseProfile && <Button onClick={onChooseProfile}>Choose another profile</Button>}
