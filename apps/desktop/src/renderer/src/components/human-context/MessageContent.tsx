@@ -27,6 +27,25 @@ export function projectedText(parts: readonly ContextMessagePart[]) {
   return readParts(parts).text
 }
 
+// Quotes are buttons. Keep the original reading offsets and approved
+// mentions, but never mount links or media controls inside the quote.
+export function quotedText(parts: readonly ContextMessagePart[], limit: number) {
+  const reading = readParts(parts)
+  const text = reading.text.slice(0, limit)
+  const fragments: React.ReactNode[] = []
+  let offset = 0
+  for (const word of reading.words) {
+    if (word.start >= text.length) break
+    const style = 'style' in word.node && word.node.style
+    if (!style || typeof style !== 'object' || !('role' in style) || style.role !== 'mention') continue
+    if (word.start > offset) fragments.push(text.slice(offset, word.start))
+    offset = word.start + word.text.length
+    fragments.push(<span key={word.start} data-part-role="mention">{text.slice(word.start, offset)}</span>)
+  }
+  if (offset < text.length) fragments.push(text.slice(offset))
+  return fragments
+}
+
 export function MessageContent({ source, sequence, text, parts }: MessageRef & { text: string; parts: ContextMessagePart[] | undefined }) {
   const term = useContext(MatchTerm)
   const reading = useMemo(() => readParts(parts?.length ? parts : [{ kind: 'text', text }]), [text, parts])

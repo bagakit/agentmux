@@ -1,3 +1,4 @@
+import { hasContextAuthor } from '@agentmux/core/context-capabilities'
 import type { Message } from './inboxPages'
 
 export type MessageThread = {
@@ -19,12 +20,36 @@ export function mergeMessages(messages: Map<string, Message>, events: Iterable<M
   }
 }
 
+// A page can omit a photo to fit its byte budget. A message that becomes
+// the first of a group can still use an observation from this same source.
+function sharePhotos(byId: Map<string, Message>, items: Message[], extra?: ReadonlyMap<string, Message>) {
+  const authors = new Map<string, NonNullable<Message['person']>>()
+  function remember(row: Message) {
+    const person = row.person
+    if (!person?.avatarDataUrl || person.senderId !== row.senderId || !hasContextAuthor(row) ||
+        byId.get(row.id)?.sequence !== row.sequence) return
+    const prior = authors.get(row.senderId)
+    if (!prior || person.observedAt > prior.observedAt) authors.set(row.senderId, person)
+  }
+  items.forEach(remember)
+  extra?.forEach(remember)
+  if (!authors.size) return
+  for (const row of byId.values()) {
+    if (!row.rich || row.person?.avatarDataUrl || !hasContextAuthor(row)) continue
+    const author = authors.get(row.senderId)
+    if (!author?.avatarDataUrl) continue
+    const person = row.person ? { ...row.person, avatarDataUrl: author.avatarDataUrl } : author
+    byId.set(row.id, { ...row, person })
+  }
+}
+
 /** One saved source. Local sequence paginates changes, including edits and
  * backfills. Native IDs connect messages, and send time orders them. */
 export function messageTimeline(items: Message[], extra?: ReadonlyMap<string, Message>) {
   const byId = new Map<string, Message>()
   mergeMessages(byId, items)
   if (extra) mergeMessages(byId, extra.values())
+  sharePhotos(byId, items, extra)
   const rows = [...byId.values()].sort(sentOrder)
   const byMessage = new Map<string, MessageThread>()
   const native = new Map<string, MessageThread>()

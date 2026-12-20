@@ -15,7 +15,7 @@ import { useContextRead } from '../settings/context/useContextRead'
 import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
 import { type Message, preview, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
-import { MatchText, MessageContent, projectedText } from './MessageContent'
+import { MatchText, MessageContent, projectedText, quotedText } from './MessageContent'
 import { ExpandedMessageGallery } from './MessageAttachments'
 
 const minute = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -163,19 +163,24 @@ export function threadCount(thread: MessageThread) {
 
 type OpenThread = { thread: MessageThread; selected: boolean; open(trigger: HTMLButtonElement): void }
 
+function quotePreview(parent: Message) {
+  return parent.parts?.length && !parent.deleted && !parent.retained && parent.kind !== 'document'
+    ? quotedText(parent.parts, 200) : messageLabel(parent).slice(0, 200)
+}
+
 function ThreadLink({ thread, event, account, parent, selected, open }: OpenThread & {
   event: Message; account: string | undefined; parent: Message | undefined
 }) {
   const title = 'View thread · ' + threadCount(thread) + ' loaded'
   if (event.parentId) return <ConversationQuote className="hi-open-thread hi-quote" selected={selected} title={title} onOpen={open}>
-    {parent ? <><bdi>{senderLabel(parent, account)}</bdi>{(!selected || parent !== thread.root) && ' · ' + messageLabel(parent).slice(0, 200)}</>
+    {parent ? <><bdi>{senderLabel(parent, account)}</bdi>{(!selected || parent !== thread.root) && <> · {quotePreview(parent)}</>}</>
       : 'Reply · Parent not loaded'}
   </ConversationQuote>
 
   const lead = (thread.root ?? thread.rows[0]) === event
   const authors = new Map<string, Message>()
   if (lead) for (const row of thread.rows) {
-    if (row !== event) authors.set(row.senderId, row)
+    if (row !== event && hasContextAuthor(row) && !authors.has(row.senderId)) authors.set(row.senderId, row)
     if (authors.size === 3) break
   }
   return <button className="hi-open-thread" aria-label={title} title={title} aria-expanded={selected}
