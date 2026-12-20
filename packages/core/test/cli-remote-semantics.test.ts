@@ -252,3 +252,66 @@ it('compiled help, command help and skill share exact service-relative remote se
   }
   keepRun(h)
 }, 15_000)
+it('returns a confirmed exact inspection with a named gap while another route still owes its read', async ({ task }) => {
+  const h = await originalOwner()
+  const target = { kind: 'agent-session', agentSessionId: 'healthy' } as const
+  const reads: string[] = []
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let cancelled = false
+  const slow = new Proxy(h.routed, { get(client, key) {
+    if (key !== 'readAgentSession') return Reflect.get(client, key)
+    return async (id: string, options?: { signal?: AbortSignal }) => {
+      reads.push(id)
+      options?.signal?.addEventListener('abort', () => { cancelled = true }, { once: true })
+      await pending
+      return client.readAgentSession(id)
+    }
+  } })
+  const routes = [{ hostId: 'slow', client: slow }, { hostId: 'local', client: h.client }]
+  const service = new AgentMuxRpcService({ coreClients: id => routes.filter(scope => !id || id === scope.hostId) })
+  cleanup.push(() => service.dispose())
+  const started = performance.now()
+  const fallback = setTimeout(release, 2500)
+  try {
+    const result = await service.call('agent.inspect', { target })
+    Object.assign(task.meta, { benchmark: { partialInspectionMs: performance.now() - started, reads: reads.length } })
+    expect(cancelled).toBe(true)
+    expect(reads).toEqual(['healthy'])
+    expect(result.routeHostId).toBe('local')
+    expect(result.session.agentSessionId).toBe('healthy')
+    expect(result.unavailable).toContainEqual(expect.objectContaining({ code: 'RUNTIME_UNAVAILABLE',
+      message: expect.stringContaining('slow') }))
+  } finally { clearTimeout(fallback); release() }
+  // No negative cache. A later read sees both owners and a scoped read still reaches the peer.
+  await expect(service.call('agent.inspect', { target })).rejects.toMatchObject({ code: 'AMBIGUOUS_AGENT_SESSION' })
+  expect((await service.call('agent.inspect', { target: { ...target, hostId: 'slow' } })).routeHostId).toBe('slow')
+  keepRun(h)
+})
+
+it('overlaps durable native lookups and preserves all matches even when a peer replies first', async () => {
+  const h = await originalOwner()
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const order: string[] = []
+  const routes = ['one', 'two'].map(hostId => ({ hostId, client: new Proxy(h.routed, { get(client, key) {
+    if (key === 'readAgentSessions') return async () => {
+      order.push(hostId)
+      if (hostId === 'one') await pending
+      else release()
+      order.push(hostId + '-done')
+      return (await client.readAgentSessions()).map(row => ({ ...row,
+        nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'same-thread' } }))
+    }
+    return Reflect.get(client, key)
+  } }) }))
+  const service = new AgentMuxRpcService({ coreClients: () => routes })
+  cleanup.push(() => service.dispose())
+  const fallback = setTimeout(release, 2000)
+  try {
+    await expect(service.call('agent.inspect', { target: { kind: 'provider-native', providerId: 'codex', sessionId: 'same-thread' } }))
+      .rejects.toMatchObject({ code: 'AMBIGUOUS_AGENT_SESSION' })
+    expect(order).toEqual(['one', 'two', 'two-done', 'one-done'])
+  } finally { clearTimeout(fallback); release() }
+  keepRun(h)
+})

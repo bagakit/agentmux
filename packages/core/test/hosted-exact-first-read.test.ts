@@ -96,11 +96,10 @@ it('one control discovery serves concurrent exact reads and a released old reply
   let calls = 0, firstOwner: AgentMuxRuntimeOwnerIdentity | undefined
   const rpc = {
     call: async (method, params, context) => {
+      if (method !== 'runtime.owner.identity') return service.call(method, params, context)
       const result = await service.call(method, params, context)
-      if (method === 'runtime.owner.identity') {
-        calls++
-        if (calls === 1) { firstOwner = result.owner; entered.resolve(); await release.promise }
-      }
+      calls++
+      if (calls === 1) { firstOwner = result.owner; entered.resolve(); await release.promise }
       return result
     },
     subscribe: f.rpc.subscribe.bind(f.rpc)
@@ -179,11 +178,15 @@ it('rejects an old initial Session body after exact control confirms a newer sem
   // The original service is the authority; only delivery of its first body is held.
   const rpc = {
     call: service.call.bind(service),
-    subscribe: async (method, params, handlers) => {
+    subscribe: async (method: string, params: unknown, handlers: {
+      onInitial(value: unknown): void
+      onEvent: Parameters<AgentMuxHostedRuntimeService['subscribe']>[2]
+      signal?: AbortSignal
+    }) => {
       const subscription = await service.subscribe(method, params, async event => {
         if (hold) { hold = false; entered.resolve(); await release.promise }
         handlers.onEvent(event)
-      }, { signal: handlers.signal })
+      }, handlers.signal ? { signal: handlers.signal } : {})
       try {
         handlers.onInitial(foreignOpening ? { ...subscription.initial as object, owner: { ...owner, ownerInstanceId: 'foreign-opening' } } : subscription.initial)
       } catch (error) { await subscription.dispose(); throw error }
@@ -216,4 +219,21 @@ it('rejects an old initial Session body after exact control confirms a newer sem
     expect((await client.readAgentSession('caller'))?.run.runId).toBe('run-caller')
     expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   } finally { release.resolve(); await opening }
+})
+
+it('cancels only the exact remote metadata reader and keeps the original connection usable', async () => {
+  const f = await actualRelayOwner(), client = await f.hosted(), entered = held(), release = held()
+  const read = f.host.client.readAgentSession.bind(f.host.client)
+  vi.spyOn(f.host.client, 'readAgentSession').mockImplementationOnce(async id => {
+    entered.resolve(); await release.promise; return read(id)
+  })
+  const controller = new AbortController()
+  const first = client.readAgentSession('caller', { signal: controller.signal }).catch(error => error)
+  try {
+    await Promise.race([entered.promise, first])
+    controller.abort(new AgentMuxError('Cancelled only this observation.', 'CONTROL_CANCELLED'))
+    expect(await first).toMatchObject({ code: 'CONTROL_CANCELLED' })
+  } finally { release.resolve() }
+  expect((await client.readAgentSession('caller'))?.run.runId).toBe('run-caller')
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
