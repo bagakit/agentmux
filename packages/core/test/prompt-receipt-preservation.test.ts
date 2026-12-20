@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -49,7 +50,88 @@ async function fixture(kind: 'file' | 'memory') {
   return { root, store, read, close: () => rm(root, { recursive: true, force: true }) }
 }
 
+it('checks prior prompt claims in an unarchived latest slot without rewriting it', async () => {
+  const f = await fixture('file'), one = session(), query = { hostId: one.hostId, agentSessionId: one.agentSessionId, submissionId: 'original-input' }
+  try {
+    await f.store.compareAndSwap(null, project(one, record(one)))
+    const db = new DatabaseSync(join(f.root, 'sessions.sqlite'))
+    try {
+      db.prepare('DELETE FROM prompt_admissions WHERE session_id=?').run(one.agentSessionId)
+      const before = db.prepare('SELECT json FROM sessions WHERE id=?').get(one.agentSessionId)
+      expect(await f.store.hasPromptClaim(query)).toBe(true)
+      expect(await f.store.hasPromptClaim({ ...query, submissionId: 'fresh' })).toBe(false)
+      expect(db.prepare('SELECT json FROM sessions WHERE id=?').get(one.agentSessionId)).toEqual(before)
+      expect(db.prepare('SELECT 1 FROM prompt_admissions').get()).toBeUndefined()
+      db.exec('DROP TABLE prompt_admissions')
+      expect(await f.store.hasPromptClaim(query)).toBe(true)
+      await expect(f.store.hasPromptClaim({ ...query, submissionId: 'fresh' })).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+      expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='prompt_admissions'").get()).toBeUndefined()
+      expect(db.prepare('SELECT json FROM sessions WHERE id=?').get(one.agentSessionId)).toEqual(before)
+    } finally { db.close() }
+  } finally { await f.close() }
+})
+
+it('seeks prior prompt claims without reading unrelated input history', async () => {
+  const f = await fixture('file'), one = session(), query = { hostId: one.hostId, agentSessionId: one.agentSessionId, submissionId: 'original-input' }
+  const measure = async () => {
+    const reader = new AgentMuxFileAgentSessionStore(join(f.root, 'sessions.sqlite'))
+    const prepare = DatabaseSync.prototype.prepare, plans: string[] = []
+    let bytes = 0
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
+      const statement = prepare.call(this, sql)
+      if (!/FROM prompt_admissions/iu.test(sql)) return statement
+      for (const method of ['get', 'all'] as const) {
+        const execute = statement[method].bind(statement)
+        vi.spyOn(statement, method).mockImplementation(((...args: SQLInputValue[]) => {
+          const value = execute(...args)
+          bytes += Buffer.byteLength(JSON.stringify(value) ?? '')
+          plans.push(...prepare.call(this, 'EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => String(row.detail)))
+          return value
+        }) as typeof statement[typeof method])
+      }
+      return statement
+    })
+    try {
+      expect(await reader.hasPromptClaim(query)).toBe(true)
+      expect(await reader.hasPromptClaim({ ...query, submissionId: 'fresh' })).toBe(false)
+      expect(plans).toContainEqual(expect.stringMatching(/session_id=\? AND run_id>\?/u))
+      expect(plans).toContainEqual(expect.stringMatching(/session_id=\? AND run_id=\? AND record_id=\?/u))
+      expect(plans.every(plan => plan.startsWith('SEARCH '))).toBe(true)
+      return { plans, bytes }
+    } finally { spy.mockRestore() }
+  }
+  try {
+    await f.store.compareAndSwap(null, project(one, record(one)))
+    const small = await measure()
+    for (let i = 0; i < 16; i++) {
+      const before = (await f.store.readMetadata(one.agentSessionId))!
+      await f.store.compareAndSwapMetadata(before, project({ ...before, updatedAt: before.updatedAt + 1 }, record(one, 'other-' + i)))
+    }
+    expect(await measure()).toEqual(small)
+    expect((await f.read())?.admission?.acknowledged).toBe(true)
+  } finally { await f.close() }
+})
+
 for (const kind of ['memory', 'file'] as const) describe(kind + ' original PTY receipts', () => {
+  it('checks prior prompt claims by Session and producer until explicit record deletion', async () => {
+    const f = await fixture(kind), one = session(), query = { hostId: one.hostId, agentSessionId: one.agentSessionId, submissionId: 'original-input' }
+    try {
+      await f.store.compareAndSwap(null, project(one, record(one, query.submissionId, false)))
+      await expect(f.store.hasPromptClaim({ ...query, agentSessionId: 'unknown' })).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' })
+      const other = { ...one, hostId: 'other-host', agentSessionId: 'another-session', run: { runId: 'another-run' } }
+      await f.store.compareAndSwap(null, other)
+      await expect(f.store.hasPromptClaim({ ...query, agentSessionId: other.agentSessionId })).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+      expect(await f.store.hasPromptClaim({ ...query, hostId: other.hostId, agentSessionId: other.agentSessionId })).toBe(false)
+      expect(await f.store.hasPromptClaim(query)).toBe(true)
+      const retirement = await retire(f.store, (await f.store.readMetadata(one.agentSessionId))!)
+      expect(await f.store.hasPromptClaim({ hostId: one.hostId, agentSessionId: one.agentSessionId, messageId: query.submissionId })).toBe(false)
+      expect(await f.store.hasPromptClaim(query)).toBe(true)
+      const deleted = await f.store.deleteRecord(retirement, 'original-delete')
+      await f.store.cleanRecord(deleted.retirement)
+      await expect(f.store.hasPromptClaim(query)).rejects.toMatchObject({ code: 'AGENT_SESSION_RECORD_DELETED' })
+    } finally { await f.close() }
+  })
+
   it('commits the observed position once across a newer input receipt without replacing that receipt', async () => {
     const f = await fixture(kind), one = session()
     try {

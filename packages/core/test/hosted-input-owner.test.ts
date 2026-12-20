@@ -67,6 +67,22 @@ async function fixture() {
 }
 
 describe('Hosted live input owner fence', () => {
+  it('checks prior prompt claims at the Hosted owner without assigning a new Run or producer', async () => {
+    const f = await fixture(), query = { hostId: 'local', agentSessionId: f.agent.agentSessionId, submissionId: 'original-prompt' }
+    expect(await f.client.hasAgentPromptClaim(query)).toBe(false)
+    await f.client.submitAgentPrompt({ ...f.agent, afterSubmissionId: null, prompt: 'An original task',
+      operationId: query.submissionId, authorHuman: true })
+    const writes = vi.mocked(f.inner.kernel.input as () => unknown).mock.calls.length
+    expect(writes).toBeGreaterThan(0)
+    f.client.disconnect()
+    expect(await f.client.hasAgentPromptClaim(query)).toBe(true)
+    expect(await f.client.hasAgentPromptClaim({ hostId: query.hostId, agentSessionId: query.agentSessionId, messageId: query.submissionId })).toBe(false)
+    await expect(f.client.hasAgentPromptClaim({ ...query, expectedRun: f.agent.expectedRun } as typeof query))
+      .rejects.toMatchObject({ code: 'INVALID_AGENT_PROMPT' })
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(writes)
+    expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  })
+
   it('discovers cold input once and sends sequential Agent typing, paste and Terminal bytes once each', async () => {
     const f = await fixture()
     f.client.disconnect(); f.calls.length = 0
