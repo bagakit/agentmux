@@ -14,13 +14,15 @@ import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWork
 import { WorkbenchRegionOwners } from '../src/renderer/src/components/WorkbenchRegionOwners'
 import { WorkbenchCloseRequests } from '../src/renderer/src/hooks/useWorkbenchTabsClose'
 import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
+import { ProjectGroupsTree } from '../src/renderer/src/components/ProjectGroupsTree'
 import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
 import { useAgentAttentionNotifications } from '../src/renderer/src/hooks/useAgentAttentionNotifications'
 import { useConversationReactions } from '../src/renderer/src/lib/conversation-reactions'
 import { createSessionServiceNoticeSelector } from '../src/renderer/src/lib/session-service-notices'
 import { nextAgentStatusDecayDelayMs, useAgentStatusDecay } from '../src/renderer/src/lib/agent-status-decay'
 import { serviceNoticeFingerprint, type ServiceNoticeItem } from '../src/renderer/src/lib/use-service-notices'
-import { replaceSessionPresentation, sessionPresentationById } from '../src/renderer/src/lib/session-presentation'
+import { replaceSessionPresentation, sessionPresentationById, sessionPresentationChildPaths, sessionPresentationsAtPath } from '../src/renderer/src/lib/session-presentation'
+import { useDirectorySessions } from '../src/renderer/src/lib/workbench-session-subscriptions'
 import { createWorkbenchTab, documentKey, type WorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 import * as tabPresentation from '../src/renderer/src/lib/workbench-tab-presentation'
 import { SurfaceMemoryBudgetProvider, type SurfaceMemoryBudgetState } from '../src/renderer/src/lib/surface-memory-budget-coordinator'
@@ -558,6 +560,146 @@ async function appendTimeline(revision: number, observedAt: number) {
   expect(state.sessions.at(-1)?.updatedAt).toBe(observedAt)
 }
 
+async function directoryListenerCost(count: number) {
+  const target = fixture(1).sessions[0]!
+  const { hostId, workspacePath: path } = target
+  let reads = 0, siblingPathReads = 0
+  Object.defineProperty(target, 'workspacePath', { get() { reads++; return path } })
+  const siblingPath = (index: number) => path + '/sibling-' + index
+  const scopes = Array.from({ length: count + 1 }, (_, i) => [{ hostId, get path() {
+    if (!i) return path
+    siblingPathReads++
+    return siblingPath(i)
+  } }])
+  function Folder({ index }: { index: number }) {
+    const sessions = useDirectorySessions(scopes[index]!)
+    return <output>{sessions.find(session => session.id === target.id)?.status.state}</output>
+  }
+  await dom.render(<>{scopes.map((_, index) => <Folder key={index} index={index} />)}</>)
+  const rows = () => [...dom.container.querySelectorAll('output')].map(row => row.textContent)
+  expect(rows()).toEqual(['running', ...Array(count).fill('')])
+  expect(reads).toBeGreaterThan(0)
+  expect(siblingPathReads).toBeGreaterThanOrEqual(count)
+  reset(); reads = siblingPathReads = 0
+  await status(target.id, 'working')
+  const cost = { targetPathReads: reads, siblingPathReads }
+  sample('directory-listeners', count, cost)
+  expect(rows()).toEqual(['working', ...Array(count).fill('')])
+  const { sessions } = useAppStore.getState()
+  const current = sessions[0]!
+  await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, current,
+    { ...current, workspacePath: siblingPath(count) }) }))
+  expect(rows()).toEqual([...Array(count).fill(''), 'working'])
+  expect(siblingPathReads).toBeGreaterThan(0)
+  await act(async () => useAppStore.setState({ sessions: [] }))
+  expect(rows().every(row => !row)).toBe(true)
+  await dom.render(null)
+  return cost
+}
+
+it('routes the actual updated row past mounted sibling directories on the same Host', async ({ task }) => {
+  const one = await directoryListenerCost(1)
+  const many = await directoryListenerCost(100)
+  Object.assign(task.meta, { benchmark: { 'directory-listeners-1': one, 'directory-listeners-100': many } })
+  expect(one.targetPathReads).toBeGreaterThan(0)
+  expect(many).toEqual(one)
+  expect(many.siblingPathReads).toBe(0)
+})
+
+it('keeps both Host owners of one SID when a project group member leaves and reenters the directory', async () => {
+  const now = Date.now()
+  const local = { ...composerSession('same-session'), label: 'Original local', status: { state: 'working' as const,
+    source: 'native-hook' as const, observedAt: now } }
+  const remote = { ...local, hostId: 'remote', label: 'Original remote',
+    control: { ...local.control, hostId: 'remote', run: { runId: 'original-remote-run' } } }
+  const projects = [local, remote].map(({ hostId, workspacePath }) => {
+    const workspace = { ...composerConfig.workspaces[0]!, hostId, id: 'workspace-' + hostId, path: workspacePath }
+    return { hostId, repoPath: workspacePath, id: hostId, name: hostId, preferredWorkspaceId: workspace.id,
+      workspaces: [workspace, { ...workspace, id: workspace.id + '-alias' }] }
+  })
+  const selectSession = vi.fn(), reportError = vi.fn()
+  useAppStore.setState({ sessions: [local, remote], tabs: {}, layouts: {}, selectSession, reportError, agentNames: {}, timelines: {},
+    projectGroups: [{ groupId: 'paired', name: 'Paired', projectIds: projects.map(project => project.id) }],
+    collapsedProjectGroups: { 'project-group:paired': true } })
+  await dom.render(<ProjectGroupsTree projects={projects} onOpen={vi.fn()} query="" activeProjectId={null}
+    onCreate={vi.fn()} onEdit={vi.fn()} onDissolve={vi.fn()} visible />)
+  const trigger = () => dom.container.querySelector<HTMLButtonElement>('.project-group__heading .project-activity')!
+  expect(trigger().getAttribute('aria-label')).toContain('2 Working')
+  async function replace(path: string) {
+    const { sessions } = useAppStore.getState()
+    await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, sessions[1]!, { ...remote, workspacePath: path }) }))
+  }
+  await replace(remote.workspacePath + '/outside')
+  expect(trigger().getAttribute('aria-label')).toContain('1 Working')
+  await replace(remote.workspacePath)
+  expect(trigger().getAttribute('aria-label')).toContain('2 Working')
+  await act(async () => trigger().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
+  const cards = [...document.querySelectorAll<HTMLButtonElement>('.project-activity-menu .focus-context')]
+  expect(cards.map(card => card.dataset.activityPosition)).toEqual([local, remote].map(session => JSON.stringify([session.hostId, session.id])))
+  for (const card of cards) await act(async () => card.click())
+  expect(selectSession).not.toHaveBeenCalled()
+  expect(reportError).toHaveBeenCalledTimes(2)
+})
+
+it.for([1, 100])('projects directory changes from current slots without rereading %i peer directories', async (count, { task }) => {
+  const { sessions } = fixture(count)
+  const before = useAppStore.getState().sessions
+  const target = before.at(-1)!
+  const { hostId, workspacePath: path } = target
+  let peerReads = 0, scopeReads = 0
+  sessions.forEach((peer, i) => {
+    const other = path + '/outside-' + i
+    Object.defineProperty(peer, 'workspacePath', { get() { peerReads++; return other } })
+  })
+  const directories = [{ hostId, get path() { scopeReads++; return path } }]
+  function Members({ visible = true }) {
+    const members = useDirectorySessions(directories, visible)
+    return <output>{members.map(session => [session.id, session.status.state].join('/')).join(' ')}</output>
+  }
+  await dom.render(<Members />)
+  const text = () => dom.container.querySelector('output')?.textContent
+  expect(text()).toBe('unrelated/running')
+  expect(peerReads).toBeGreaterThanOrEqual(count)
+  expect(scopeReads).toBeGreaterThan(0)
+  reset(); peerReads = scopeReads = 0
+  await status(target.id, 'working')
+  expect(text()).toBe('unrelated/working')
+  expect(sessionPresentationsAtPath(before, hostId, path)[0]).toBe(target)
+  expect(target.status.state).toBe('running')
+  const current = useAppStore.getState().sessions
+  expect(sessionPresentationsAtPath(current, hostId, path)[0]).toBe(current.at(-1))
+  const peerPathReads = peerReads
+  scopeReads = 0
+  await status('owned-0', 'working')
+  await act(async () => useAppStore.getState().setAgentComposerDraft('owned-0', 'New unsent draft'))
+  const cost = { peerPathReads, scopeReads }
+  sample('directory-slots', count, cost)
+  Object.assign(task.meta, { benchmark: { [`directory-slots-${count}`]: cost } })
+  expect(cost).toEqual({ peerPathReads: 0, scopeReads: 0 })
+  expect(text()).toBe('unrelated/working')
+
+  async function move(nextHost: string, nextPath: string) {
+    const { sessions } = useAppStore.getState()
+    const source = sessions.at(-1)!
+    if (source.kind !== 'agent') throw Error('Missing original Agent')
+    const next = { ...source, hostId: nextHost, workspacePath: nextPath, control: { ...source.control, hostId: nextHost } }
+    await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, source, next) }))
+  }
+  await move('remote', path)
+  expect(text()).toBe('')
+  await move(hostId, path + '/moved')
+  expect(sessionPresentationChildPaths(useAppStore.getState().sessions, hostId, path).has(path + '/moved')).toBe(true)
+  expect(text()).toBe('')
+  await move(hostId, path)
+  expect(sessionPresentationChildPaths(useAppStore.getState().sessions, hostId, path).has(path + '/moved')).toBe(false)
+  expect(text()).toBe('unrelated/working')
+  await dom.render(<Members visible={false} />)
+  await move(hostId, path + '/outside')
+  expect(text()).toBe('unrelated/working')
+  await dom.render(<Members />)
+  expect(text()).toBe('')
+})
+
 it.each([1, 500])('retains the original Host index across status and timeline publications with %i foreign aliases', async count => {
   fixture(1)
   const local = composerSession('unrelated')
@@ -658,6 +800,45 @@ it.each([1, 32, 100])('keeps unchanged global inbox on fresh status transitions 
       expect(paired).toEqual({ commits: 0, peerReads: 0, signatureChars: 0 })
     }
   } finally { spy.mockRestore() }
+})
+
+it.for([1, 100])('checks only the changed notice owner when full working receipts advance beside %i peers', async (count, { task }) => {
+  const reads = countPeerStatusReads(count, true)
+  const { providerId, executorId, hostId, workspacePath, control: { run, agentSessionId } } = composerSession('unrelated')
+  const start = Date.now()
+  async function publish(sequence: number, source: 'native-hook' | 'native-transcript') {
+    const observedAt = start + sequence
+    const session = { kind: 'agent' as const, agentSessionId, providerId, executorId, hostId, workspacePath, run, retiredRuns: [],
+      createdAt: 1, updatedAt: observedAt, retainedTaskActivityAt: observedAt, taskHistoryRunId: run.runId,
+      nativeBinding: { source: 'native-hook' as const, run, observedAt },
+      semanticStatus: { state: 'working' as const, source, observedAt, detail: `Working observation ${sequence}`,
+        stateEnteredAt: start, currentActivityRevision: sequence + 1, evidenceRevision: sequence + 1 } }
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId, event: { type: 'agent-session', session } }))
+    expect(useAppStore.getState().sessions.at(-1)).toMatchObject({ retainedTaskActivityAt: observedAt,
+      nativeBinding: { observedAt }, semanticStatus: { source, observedAt }, control: { agentSessionId, run } })
+  }
+  await publish(0, 'native-hook')
+  await dom.render(<Profiler id="notices" onRender={() => { commitCount++ }}><GlobalSystemNotices /></Profiler>)
+  const bell = dom.container.querySelector('.global-system-notices__trigger')!
+  const label = bell.getAttribute('aria-label')
+  const before = reads()
+  expect(before).toBeGreaterThanOrEqual(count)
+  reset(); commitCount = 0
+  await publish(1, 'native-hook')
+  await publish(2, 'native-transcript')
+  const cost = { commits: commitCount, peerReads: reads() - before }
+  sample('notice-working-receipts', count, cost)
+  Object.assign(task.meta, { benchmark: { [`notice-working-receipts-${count}`]: cost } })
+  expect(cost).toEqual({ commits: 0, peerReads: 0 })
+  expect(bell.getAttribute('aria-label')).toBe(label)
+
+  await pairedNoticeStatus('native-transcript', 'error', start + 3, 4)
+  await toggleNotificationCenter(dom.container, 'open')
+  const key = JSON.stringify([hostId, agentSessionId, 'provider-request'])
+  const row = () => currentNotificationRows(dom.container).find(item => item.dataset.noticeId === key)
+  expect(row()?.textContent).toContain('Agent request failed')
+  await publish(4, 'native-hook')
+  expect(row()).toBeUndefined()
 })
 
 it('updates the original notice from a paired Session even when its display stays disconnected', async () => {

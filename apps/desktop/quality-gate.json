@@ -346,9 +346,9 @@
     },
     "workbench-window-fanout": {
       "config": "apps/desktop/test/vitest.renderer-fanout.config.mts",
-      "scenario": "Advance the active Agent inside a visible tab strip.",
-      "invariant": "Only the target tab commits. Status changes skip mode derivation. Route and mode changes still propagate, and Stop follows the original Run.",
-      "adversary": "Compare a single tab with larger groups, advance a working clock, change status and input route, then exit the original Run.",
+      "scenario": "Advance the active Agent inside a visible tab strip, then publish status and full Session receipts to mounted directory and window inbox consumers.",
+      "invariant": "Only the target tab commits. Status changes skip mode derivation. Route and mode changes still propagate, and Stop follows the original Run. Unchanged membership and notices avoid reading peer directories and observations.",
+      "adversary": "Compare a single tab with larger groups, advance a working clock, change status and input route, then exit the original Run. Change Host and directory, update native bindings from two activity sources and deliver a new failure. Grow the number of mounted sibling directories on the same Host and select identical Session IDs across Hosts.",
       "samples": {
         "tabs-1": [
           "peerRenders",
@@ -370,6 +370,30 @@
           "targetCommits",
           "tabMetadata",
           "workbenchModes"
+        ],
+        "directory-slots-1": [
+          "peerPathReads",
+          "scopeReads"
+        ],
+        "notice-working-receipts-1": [
+          "commits",
+          "peerReads"
+        ],
+        "directory-slots-100": [
+          "peerPathReads",
+          "scopeReads"
+        ],
+        "notice-working-receipts-100": [
+          "commits",
+          "peerReads"
+        ],
+        "directory-listeners-1": [
+          "targetPathReads",
+          "siblingPathReads"
+        ],
+        "directory-listeners-100": [
+          "targetPathReads",
+          "siblingPathReads"
         ]
       }
     },
@@ -1910,5 +1934,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "3ba255449b5808ecc46c6e873cd5316e3fb20c951b17ddfef95e5800cd40ce7e"
+  "revision": "c9b6a50d83a220e43ed457c6ede76d7d384e0859f49c37e2d678c0ffa693016c"
 }
