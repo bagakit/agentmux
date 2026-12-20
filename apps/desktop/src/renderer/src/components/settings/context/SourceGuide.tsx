@@ -6,11 +6,11 @@ import './source-guide.css'
 const routes = [
   { title: 'For you', steps: [
     ['action.save', 'Save', 'Choose Add source, verify your account and select a chat. Choose Full message to keep text. Saving alone gives no Mote access.'],
-    ['action.download', 'Collect', 'Collect now reads one page. The first regular chat check starts 7 days back. Later checks resume at the saved position. Use Backfill dates to choose any start and end time.'],
+    ['action.download', 'Collect', 'Collect now reads one page. Choose Automatic in Edit source for regular checks. Start 7 days back, then resume from saved progress. Use Backfill dates for a different period.'],
     ['object.history', 'Read history', 'History opens what this Host has saved. If you kept details only, choose Full message in Edit source and collect those dates again for text.']
   ] },
   { title: 'For a Mote', steps: [
-    ['toolkit.key', 'Grant access', 'Choose Share with Mote… to review who can read what. For an on-demand connector, share saved history by date. For live updates, set up background checks where available and grant the live source separately.'],
+    ['toolkit.key', 'Grant access', 'Choose Share with Mote… to review who can read what. For an on-demand connector, share saved history by date. Automatic personal checks do not grant live access. To receive live events, grant a compatible source separately.'],
     ['object.notifications', 'Receive', 'Turn on receiving in Access & Permissions. For live events, choose a source with live access. A dated archive is for reading saved messages.'],
     ['object.automation', 'Create Hook', 'In Automation → Hooks, choose a receiving source, event, prompt and destination. Background checks alone do not run a Mote.']
   ] }

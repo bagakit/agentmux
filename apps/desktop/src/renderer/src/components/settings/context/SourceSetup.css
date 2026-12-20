@@ -194,15 +194,20 @@
 }
 .context-settings .source-facts > p { max-width: none; margin: 0; }
 .source-facts .source-hint:not(:hover, :focus-visible) { text-decoration: none; }
-.source-facts .context-source-state::before {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  margin-inline-end: var(--sp-2);
-  background: currentColor;
-  vertical-align: 1px;
+.source-facts .context-source-state .small-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
+  min-height: 22px;
+  font: inherit;
+  color: inherit;
+  background: var(--surface-1);
+  box-shadow: none;
+}
+.source-facts .context-source-state[data-enabled=true] .small-button { background: var(--green-bg); color: var(--green-text); }
+.source-facts .context-source-state .small-button:is(:hover, :focus-visible, [aria-expanded=true]) {
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 .source-facts .saved-coverage[open] { flex-basis: 100%; }
 .context-settings fieldset.source-row-actions:not([hidden]) {

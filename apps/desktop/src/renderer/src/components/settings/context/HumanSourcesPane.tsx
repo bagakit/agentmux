@@ -4,6 +4,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { SearchInput, TextInput } from '@agentmux/client-ui/input'
+import { supportsPersonalChecks } from '@agentmux/core/context-capabilities'
 import type { ContextSource, HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import type { PendingSourceSetup } from '../../../../../shared/source-setup-draft'
 import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
@@ -25,7 +26,7 @@ import { useContextRead } from './useContextRead'
 import { useInlinePanel } from './useInlinePanel'
 import { forSelected, readSavedSource, readSelected } from './selected-sources'
 import {
-  AddSource, ConfirmedSources, PolicyFields, SourcePolicies, retentionTitles, savedReceipt,
+  AddSource, automaticCheckHelp, ConfirmedSources, PolicyFields, SourcePolicies, retentionTitles, savedReceipt,
   type Policy, type SavedReceipt, type SavedSource, type VerifiedAccount
 } from './SourceSetup'
 
@@ -173,7 +174,14 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
   }
   const page = check?.revision === item.revision && !issue ? check.page : undefined
   const pendingRange = range && item.coverage === 'partial'
-  const timing = !enabled ? 'Off' : continuous ? 'Background' : 'On demand'
+  const timing = !enabled ? 'Paused' : continuous ? 'Automatic' : 'On demand'
+  const automatic = supportsPersonalChecks(item.capabilities)
+  const timingHelp = !enabled ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
+    : continuous ? pendingRange ? 'Finish or stop the pending backfill to resume automatic checks.'
+      : document ? 'This Host checks the latest edit automatically.'
+      : automatic ? automaticCheckHelp : 'Automatic checks are configured. This Host has not confirmed support.'
+    : automatic ? 'Choose Automatic to check for updates on this Host without changing what you save.'
+    : 'This source reads only when requested.'
   const keepHint = document ? 'Only the latest edit time and editor are collected. Document contents are not saved.'
     : retention === 'metadata' ? 'Keep sender, time, ID and type. To keep text, choose Full message in Edit source before collecting.'
     : !canBackfill ? 'Keep the text of newly collected messages.'
@@ -197,14 +205,16 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
       </div>
       <div className="source-facts">
         {distinguish && <SourceCoordinates source={source} />}
-        <strong className="context-source-state" data-enabled={enabled}>
-          <SourceHint label={timing} detail={!enabled ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
-            : continuous ? 'This Host checks automatically. Grant access and configure a Hook separately for Mote work.'
-            : 'This source reads only when requested. Saving it does not start background checks.'} />
+        <strong className="context-source-state" data-enabled={enabled && continuous && !issue && !pendingRange && automatic}>
+          <SourceAction icon="action.edit" detail={timingHelp + ' Edit collection timing for this source.'}
+            aria-label={'Edit collection timing · ' + timing + ' · ' + sourceLabel(item) + (distinguish ? ' · ' + source.channelId + ' · ' + source.accountId : '')}
+            aria-expanded={tool === 'policy'} disabled={action.saving || changed}
+            onClick={() => choose('policy')}>{timing}</SourceAction>
         </strong>
         <p className="source-policy-line"><SourceHint label={retentionTitles[retention]} detail={keepHint} /></p>
-        <p data-collection-status role="status" hidden={selecting && !issue && !page && !more}>
+        <p data-collection-status role="status" hidden={selecting && !issue && !page && !more && !pendingRange}>
           {page && <><PageResult {...page} /> · </>}
+          {enabled && continuous && pendingRange && 'Waiting for backfill · '}
           {item.collectedAt === null ? 'No successful check yet' : <>Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
           {document && ' · Latest edit only'}{more && ' · More available'}
         </p>
@@ -248,12 +258,12 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
           ref={backfill.trigger} aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</SourceAction>}
         <SourceAction icon="action.edit" detail="Change the name, collection timing or what gets saved. Existing records stay in place."
           aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</SourceAction>
-        {target && <SourceAction detail="Verify a separate background source for this chat. New sources keep details only. History, grants and Hooks stay here."
-          aria-expanded={tool === 'background'} onClick={() => choose('background')}>Set up background checks</SourceAction>}
+        {target && <SourceAction detail={`Verify ${humanConnectorName(target.adapterId)} for this chat. The new source keeps details only and needs its own sharing permissions.`}
+          aria-expanded={tool === 'background'} onClick={() => choose('background')}>Create separate source…</SourceAction>}
         {item.savedSpan === undefined && <SavedSpan span={item.savedSpan} />}
       </div>
       {tool === 'background' && target && <div className="context-detail">
-        <h3>Check this chat in the background</h3>
+        <h3>Create a separate source for this chat</h3>
         <p>Use <strong>{humanConnectorName(target.adapterId)}</strong> with account <code>{target.accountId}</code> for <code>{target.channelId}</code>.</p>
         <p>A new source collects sender, time, ID and type only. Existing settings stay unchanged. History, sharing and Hooks stay with the original source.</p>
         <div className="context-actions">
@@ -270,7 +280,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
           <TextInput value={name} maxLength={4096} placeholder={source.channelId} onChange={event => setEditor({ name: event.target.value, policy })} />
         </label>
         {invalidName && <p role="alert">Enter a name without control characters.</p>}
-        <PolicyFields adapterId={source.adapterId} value={policy} onChange={policy => setEditor({ name, policy })} />
+        <PolicyFields adapterId={source.adapterId} reported={item.capabilities} value={policy} onChange={policy => setEditor({ name, policy })} />
         <div className="context-actions">
           <Button variant="primary" disabled={changed || invalidName || !dirty} onClick={() => save(policy)}>Save changes</Button>
           <Button onClick={discard}>Cancel</Button>
@@ -361,7 +371,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     onNavigate(values.length === 1 ? { section: 'context-access', humanSource: values[0] }
       : { section: 'context-access', humanSources: values })
   }
-  const { page, error, reload, update } = useContextRead(active, 'context.sources', { includeCapabilities: true, ...(after && { after }) })
+  const { page, error, reload, update } = useContextRead(active, 'context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'], ...(after && { after }) })
   const listed = new Map(page?.sources.map(item => [sourceKey(item.source), item]))
   const pinned = new Set<string>()
   if (active && (page || error)) for (const [key, entry] of saved) {
@@ -531,7 +541,8 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         !visible.size && !adding && <p>{query.trim() ? 'No matching sources on this page.' : after ? 'No more sources.' : 'Add a source from a personal account to get started.'}</p>}
       {!!visible.size && <details className="context-home">
         <summary>What does a check cover?</summary>
-        <p>The first regular chat check starts 7 days back. Later checks resume at the saved position. Each check reads one page. A successful check can return no records. Counts apply to that page only.
+        <p>Choose the timing beside a source to change it. {automaticCheckHelp} Saving full messages does not change the schedule.</p>
+        <p>Each check reads one page. A successful check can return no records. Counts apply to that page only.
           Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>
       </details>}
       <ul>{[...rows].map(([key, item]) =>

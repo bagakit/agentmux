@@ -4,7 +4,8 @@ import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedContro
 import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
-import type { ContextSource, HumanSource } from '@agentmux/core'
+import { supportsPersonalChecks } from '@agentmux/core/context-capabilities'
+import type { ContextCapability, ContextSource, HumanSource } from '@agentmux/core'
 import type { PendingSourceSetup } from '../../../../../shared/source-setup-draft'
 import { api } from '../../../lib/api'
 import { useSettingsSave } from '../SettingsSaveBar'
@@ -26,7 +27,7 @@ const PolicyCatalog = createContext<(ReturnType<typeof useHumanConnectors> & { o
 export function SourcePolicies({ children }: { children: ReactNode }) {
   const readers = useRef(0)
   const [active, setActive] = useState(false)
-  const catalog = useHumanConnectors(active)
+  const catalog = useHumanConnectors(active, ['scheduled-history'])
   const observe = useCallback(() => {
     if (++readers.current === 1) setActive(true)
     return () => { if (--readers.current === 0) setActive(false) }
@@ -34,7 +35,10 @@ export function SourcePolicies({ children }: { children: ReactNode }) {
   return <PolicyCatalog.Provider value={{ ...catalog, observe }}>{children}</PolicyCatalog.Provider>
 }
 
-export function PolicyFields({ adapterId, value, onChange, documentDraft = false }: {
+export const automaticCheckHelp = 'While this Host runs, it normally checks about once a minute. It reads updates from saved progress, or starts 7 days back.'
+
+export function PolicyFields({ adapterId, value, onChange, reported, documentDraft = false }: {
+  reported?: readonly ContextCapability[] | undefined
   adapterId: string
   value: Policy
   onChange(value: Policy): void
@@ -43,10 +47,13 @@ export function PolicyFields({ adapterId, value, onChange, documentDraft = false
   const { connectors, error, reload, observe } = useContext(PolicyCatalog)!
   useEffect(observe, [observe])
   const current = connectors?.find(item => item.adapterId === adapterId)
-  const { document: reportedDocument, onDemand } = sourceCapabilities(adapterId, current?.capabilities)
+  // Only Host responses can offer automatic collection. Local descriptions are labels only.
+  const capabilities = current?.capabilities ?? reported
+  const { document: reportedDocument } = sourceCapabilities(adapterId, capabilities)
   const document = documentDraft || reportedDocument
-  const connector = documentDraft && !reportedDocument ? undefined : current
-  const manual = connector && onDemand
+  const confirmed = documentDraft && !reportedDocument ? undefined : capabilities
+  const automatic = supportsPersonalChecks(confirmed)
+  const archiveOnly = confirmed?.includes('on-demand')
   const timing = useId()
   return <div className="context-policy source-policy">
     {document ? <div className="source-policy__retention">
@@ -65,18 +72,20 @@ export function PolicyFields({ adapterId, value, onChange, documentDraft = false
       <NativeSelect id={timing} value={!value.enabled ? 'off' : value.continuous ? 'background' : 'on'}
         onChange={e => onChange({ ...value, enabled: e.target.value !== 'off', continuous: e.target.value === 'background' })}>
         <option value="on">On demand</option>
-        {(value.continuous || connector && !manual) && <option value="background">In the background</option>}
-        <option value="off">Off</option>
+        {(value.continuous || automatic) && <option value="background">Automatic</option>}
+        <option value="off">Paused</option>
       </NativeSelect>
       <small>{!value.enabled ? 'Pause personal collection. Keep saved history.' :
-        value.continuous ? document ? 'This Host checks the latest edit automatically.' : 'This Host checks for new messages automatically.' :
-          manual ? 'Use Collect now or the CLI. Background collection is unavailable.' :
+        value.continuous ? !automatic ? 'This Host has not confirmed automatic checks.' :
+          document ? 'This Host checks the latest edit automatically.' : automaticCheckHelp :
+        automatic ? 'Use Collect now, or choose Automatic to check about once a minute while this Host runs.' :
+          archiveOnly ? 'Use Collect now or the CLI. Automatic checks are unavailable on this Host.' :
             'Choose Collect now when you’re ready.'}</small>
     </div>
     <small className="source-policy__scope">
-      {manual ? 'Share saved history by date only. No live sync or Hook runs.' :
-        connector?.capabilities.includes('automation') ? 'Applies to new records for you, Motes and Hooks.' : 'Applies to new records only.'}
-      {' '}Saved history stays unchanged.
+      {archiveOnly ? 'Share saved history by date only. No live sync or Hook runs.' :
+        confirmed?.includes('automation') ? 'Applies to new records for you, Motes and Hooks.' : 'Applies to new records only.'}
+      {' '}Saved history stays unchanged.{!document && ' Saving full messages does not change the schedule.'}
     </small>
     {error && <p role="alert">{error} <Button onClick={reload}>Retry connectors</Button></p>}
   </div>
