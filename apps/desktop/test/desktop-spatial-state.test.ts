@@ -35,7 +35,8 @@ function resizeTab(graph: ReturnType<typeof desktopSpatialGraph>, ratio: number)
   edited.tabLayouts.tab = setWorkbenchRegionSplitRatio(graph.tabLayouts.tab!, '', ratio);
   return edited;
 }
-const worker = resolve(`.tmp/durable-spatial-index/desktop-restore-${process.pid}-${crypto.randomUUID()}.mjs`);
+// Resolve the external native file lock from its owning Core package in a clean checkout.
+const worker = resolve(`packages/core/.tmp/durable-spatial-index/desktop-restore-${process.pid}-${crypto.randomUUID()}.mjs`);
 afterAll(() => rm(worker, { force: true }));
 beforeAll(async () => {
   await build({ stdin: { contents: `
@@ -302,6 +303,37 @@ describe('Desktop consumes the Core spatial owner', () => {
       dispose();
     }
   });
+  it('reopens a concurrently bound Agent and neighboring file after the old window closed its last known occurrence', async () => {
+    const store = await owner(), original = workbench();
+    original.layouts.resource = createWorkspaceLayout('group', ['tab']);
+    const graph = desktopSpatialGraph(original, []);
+    graph.layouts.mirror = createWorkspaceLayout('group');
+    await store.commit({ expectedRevision: 0, graph });
+    const warnings: unknown[] = [];
+    const closer = new DesktopSpatialPersistence({ read: () => store.readForLayout(), commit: input => store.commit(input),
+      onChange: listener => store.subscribe(listener) }, warning => warnings.push(warning));
+    await closer.read();
+    const another = new AgentMuxSpatialStateStore(store.path);
+    await another.bind({ kind: 'tab-group', displayWorkspaceId: 'mirror', groupId: 'group', tabId: 'tab' }, false);
+    closer.removeEntity('tab');
+    const closing = desktopSpatialGraph({ ...original, tabs: {}, layouts: {
+      resource: createWorkspaceLayout('group'), mirror: createWorkspaceLayout('group')
+    } }, [], graph, closer.removedEntities);
+    closer.stage(closing);
+    await closer.flush();
+    expect(warnings).toContainEqual(expect.objectContaining({ code: 'SPATIAL_ENTITY_CONFLICT' }));
+    const restoredConfig = { ...config, workspaces: [...config.workspaces, { ...config.workspaces[0]!,
+      id: 'mirror', path: _hygiene_fixturePath('mirror') }] };
+    for (let restart = 0; restart < 2; restart++) {
+      const restored = await processWorker([store.path, JSON.stringify(restoredConfig)]);
+      expect(restored.layouts.resource.groups[0].tabOrder).toEqual([]);
+      expect(restored.layouts.mirror.groups[0].tabOrder).toEqual(['tab']);
+      expect(restored.tabs.tab.layout).toEqual(graph.tabLayouts.tab);
+      expect(restored.tabs.tab.regions.agent.sessionId).toBe('original-session');
+      expect(restored.tabs.tab.regions.file.path).toBe('research.md');
+    }
+  });
+
   it('restores the original resource and split tree in two actual fresh client processes', async () => {
     const store = await owner(), graph = desktopSpatialGraph(workbench(), []);
     await store.commit({ expectedRevision: 0, graph });
