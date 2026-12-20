@@ -349,6 +349,16 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     expect(warnings.at(-1)).toMatchObject({ code: 'SPATIAL_ENTITY_CONFLICT' })
   })
 
+  it('allows a Region to move to a separate Tab while another Group acquires the source Tab', () => {
+    const { project, work, promote } = promotion()
+    const remote = project(work)
+    remote.layouts.mirror = createWorkspaceLayout('group', ['a'])
+    const merged = reconcileSpatialGraphs(project(work), promote('moved'), remote)
+    expect(merged.graph.tabs.find(tab => tab.tabId === 'a')!.regionIds).toEqual(['a-region'])
+    expect(merged.graph.regions.filter(region => region.regionId === 'notes').map(region => region.tabId)).toEqual(['moved'])
+    expect(merged.conflicts).not.toContainEqual({ key: 'tabs:a:new-placement' })
+  })
+
   it('shares a new split with a concurrent mirror without rolling back the original edit', () => {
     const { project, work } = promotion()
     const remote = project(work)
@@ -537,7 +547,7 @@ describe('a merge never hides a Tab or produces a graph Core rejects', () => {
     expect(saved.layouts.project!.groups.map(group => group.tabOrder)).toEqual([['a'], ['c']])
     expect(saved.layouts.another!.groups[0]).toMatchObject({ tabOrder: ['a'], activeTabId: 'a', recentTabIds: [] })
     expect(saved.resources.separate).toEqual({ draft: 'local' })
-    expect(persistence.conflicts).toContainEqual({ key: 'tabs:b:new-placement' })
+    expect(persistence.conflicts).toContainEqual({ key: 'tabs:b:removed' })
     expect(warnings).toContainEqual(expect.objectContaining({ code: 'SPATIAL_ENTITY_CONFLICT' }))
   })
 
@@ -560,7 +570,9 @@ describe('a merge never hides a Tab or produces a graph Core rejects', () => {
   it('preserves a split Region the confirmed new placement still uses, even when the original Group stays', () => {
     const base = original(), remote = structuredClone(base)
     remote.layouts.project = addTabOccurrence(remote.layouts.project!, 'side', 'b')!
-    const merged = reconcileSpatialGraphs(base, derive(['a', 'b', 'c'], {}, split(['a', 'b', 'c'])), remote)
+    const local = derive(['a', 'b', 'c'], { b: 'Independent edit' }, split(['a', 'b', 'c']))
+    const merged = reconcileSpatialGraphs(base, local, remote)
+    expect(merged.graph.resources['tab:b']).toMatchObject({ title: 'Independent edit' })
     expect(merged.graph.tabLayouts.b).toEqual(remote.tabLayouts.b)
     expect(merged.graph.regions.find(region => region.regionId === 'agent')).toMatchObject({
       runId: 'original-run', agentSessionId: 'original-session', execution: { runtimeId: 'original-runtime' }
@@ -568,12 +580,11 @@ describe('a merge never hides a Tab or produces a graph Core rejects', () => {
     expect(merged.conflicts).toContainEqual({ key: 'tabs:b:new-placement' })
   })
 
-  it('keeps a new placement in a Group the closing snapshot would also collapse', () => {
+  it('keeps a new placement reachable while moving the original neighbor out of the collapsed Group', () => {
     const base = original(), remote = structuredClone(base)
     remote.layouts.project = addTabOccurrence(remote.layouts.project!, 'side', 'b')!
     const merged = reconcileSpatialGraphs(base, derive(['a', 'c']), remote)
-    expect(merged.graph.layouts.project!.groups.find(group => group.id === 'side')?.tabOrder).toEqual(['b'])
-    expect(merged.graph.layouts.project!.groups.find(group => group.id === 'group')?.tabOrder).toEqual(['a', 'c'])
+    expect(merged.graph.layouts.project!.groups.map(group => [group.id, group.tabOrder])).toEqual([['group', ['a', 'c', 'b']]])
     expect(unshown(merged.graph)).toEqual([])
   })
 
