@@ -84,5 +84,5 @@ it('the actual Performance popover closes before opening original Browser settin
   expect(document.querySelector('.performance-popover')).toBeNull()
   await click('.performance-trigger'); await act(async () => byText('Configure').click())
   expect(opened).toEqual(['browser', 'toolkit']); expect(order).toEqual(['close', 'open:browser', 'close', 'open:toolkit'])
-  expect(document.querySelector('.performance-popover')).toBeNull(); expect(inspect).toHaveBeenCalled(); expect(capture).not.toHaveBeenCalled()
+  expect(document.querySelector('.performance-popover')).toBeNull(); expect(inspect).not.toHaveBeenCalled(); expect(capture).not.toHaveBeenCalled()
 })

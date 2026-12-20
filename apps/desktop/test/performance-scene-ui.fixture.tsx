@@ -94,7 +94,9 @@ const sceneNode = () => document.querySelector<HTMLElement>('[aria-label="Perfor
 const button = (name: string, scope: ParentNode = document) => [...scope.querySelectorAll<HTMLButtonElement>('button')].find(x => x.textContent === name)!
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve() })
 const click = async (element: HTMLElement) => { expect(element).toBeDefined(); expect(element.isConnected).toBe(true); await act(async () => element.click()); await settle() }
-const open = async () => { await click(document.querySelector<HTMLButtonElement>('.performance-trigger')!); expect(sceneNode()).not.toBeNull() }
+const overview = () => click(document.querySelector<HTMLButtonElement>('.performance-trigger')!)
+const selectTab = (id: string) => click(document.querySelector<HTMLButtonElement>(`[data-performance-section-tab="${id}"]`)!)
+const open = async () => { await overview(); await selectTab('artifacts'); expect(sceneNode()).not.toBeNull() }
 const close = async () => { await click(document.querySelector<HTMLButtonElement>('[data-toolkit-close]')!); expect(sceneNode()).toBeNull() }
 const collect = async () => click(sceneNode().querySelector<HTMLButtonElement>('[data-performance-scene-capture]')!)
 const render = async () => { await act(async () => root.render(<Fixture />)); await settle() }
@@ -117,7 +119,21 @@ beforeEach(async () => {
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); bridge.invoke.mockReset() })
 
-it('opens the actual Panel with inspect only and sends one exact scene click through preload and the registered Main delegate', async () => {
+it('reads saved scene material only on the first Artifacts visit per open panel', async () => {
+  latest = material(target())
+  await overview(); await close(); await overview()
+  await selectTab('resources'); await selectTab('diagnostics')
+  expect(inspectPort).not.toHaveBeenCalled()
+  await selectTab('artifacts')
+  expect(sceneNode().textContent).toContain('Scene captured')
+  await selectTab('overview'); await selectTab('artifacts')
+  expect(inspectPort).toHaveBeenCalledExactlyOnceWith({})
+  await close(); await open()
+  expect(inspectPort).toHaveBeenCalledTimes(2)
+  expect(capturePort).not.toHaveBeenCalled()
+})
+
+it('opens Artifacts with inspect only and sends one exact scene click through preload and the registered Main delegate', async () => {
   expect(inspectPort).not.toHaveBeenCalled(); expect(capturePort).not.toHaveBeenCalled()
   await open(); expect(inspectPort).toHaveBeenCalledExactlyOnceWith({}); expect(capturePort).not.toHaveBeenCalled()
   await collect()
