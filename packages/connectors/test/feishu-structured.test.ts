@@ -1,0 +1,232 @@
+import { expect, it } from 'vitest'
+import { createFeishuContextChannel } from '../src/human/feishu.js'
+import { createFeishuCliContextChannel } from '../src/human/feishu-cli.js'
+import { feishuMessageParts, feishuResources, feishuResourceType } from '../src/human/feishu-content.js'
+import { messagePage } from '../src/human/feishu-history.js'
+import { openHistoryWindow } from '../src/human/history.js'
+
+const source = {adapterId:'feishu',accountId:'ou_reader',channelId:'oc_room'}
+const at = 365 * 86_400_000
+const cardTime = at + 61_234
+const page = messagePage(source, openHistoryWindow(source, null, {from:at,to:at + 1}))
+function capture(data: object, msg_type = 'interactive', deleted = false) {
+  const content = JSON.stringify(data)
+  const event = page.decode({has_more:false,items:[{
+    chat_id:'oc_room',message_id:'om_one',create_time:String(at),sender:{id:'ou_writer'},msg_type,deleted,
+    body:{content}
+  }]}).events[0]!
+  if (!deleted) expect(event.text).toBe(content)
+  return event
+}
+const api = createFeishuContextChannel()
+const cli = createFeishuCliContextChannel()
+const plain = (content:string) => ({tag:'plain_text',content})
+const column = (weight: number, ...elements: object[]) => ({tag:'column',weight,elements})
+const row = (...columns: object[]) => ({tag:'column_set',columns})
+const text = (text:string) => ({kind:'text',text})
+const visible = (event: ReturnType<typeof capture>) =>
+  api.messageParts!(event,'structured')?.map(part => 'text' in part ? part.text : part.kind).join('')
+
+it('keeps weighted columns contiguous across empty columns, nested rows and disclosure boundaries', () => {
+  const fold = {tag:'collapsible_panel',header:{title:plain('Details')},expanded:true,elements:[plain('Body')]}
+  const first = {tag:'column',property:{weight:3,elements:[fold]}}
+  const nested = row(column(500,plain('A')),column(-2,{tag:'img',img_key:'img_public'}))
+  const event = capture({body:{elements:[row(column(2),first,column(2,plain(' ')),column(1,nested)),plain('After')]}})
+  expect(event.resources).toEqual(['img_public'])
+  expect(feishuResourceType(event,'img_public')).toBe('image')
+  for (const channel of [api,cli]) {
+    expect(channel.structuredParts).toBe(true)
+    expect(channel.messageParts!(event,'structured')).toEqual([
+      {kind:'columns',sizes:[2,3],weights:[3,1]},
+      {...text('Details'),style:{role:'title'},disclosure:{size:1,expanded:true}},text('\nBody'),
+      {kind:'columns',sizes:[1,1]},text('A'),{kind:'image',resourceId:'img_public'},text('\nAfter')
+    ])
+    for (const mode of ['styled',true,false] as const) {
+      const parts = channel.messageParts!(event,mode)!
+      expect(parts.some(part => part.kind === 'columns')).toBe(false)
+      expect(parts.filter(part => part.kind === 'image')).toEqual([{kind:'image',resourceId:'img_public'}])
+    }
+  }
+})
+
+it('drops a one-column wrapper and preserves the neighboring text after a fully blank set', () => {
+  const single = row(column(1),column(2,plain('Only')),column(1,plain(' ')))
+  const empty = row(column(1),column(1))
+  const event = capture({elements:[single,empty,plain('After')]})
+  expect(visible(event)).toBe('Only\nAfter')
+})
+
+it('negotiates heading levels, semantic tags, colors, names, emoji and table alignment', () => {
+  const event = capture({
+    json_attachment:{persons:{ou_x:{display_name:'Maya',avatar_key:'img_private'}}},
+    newBody:{elements:[
+      {tag:'heading',property:{level:3,textAlign:'center',elements:[plain('Brief'),{tag:'emoji',key:'CustomOK'}]}},
+      {tag:'text_tag',color:'purple',text:plain('Pending')},
+      {tag:'person',property:{userID:'ou_x'}},{tag:'at',property:{userID:'ou_x'}},
+      {tag:'table',columns:[
+        {name:'name',dataType:'lark_md',horizontalAlign:'left'},{name:'cost',horizontal_align:'right'},
+        {name:'open',horizontal_align:'unsupported'}
+      ],rows:[{name:'**Item**',cost:2,open:true,private:'unrelated'}]}
+    ]}
+  })
+  const structured = api.messageParts!(event,'structured')!
+  expect(visible(event)).toContain('Brief[CustomOK]')
+  expect(structured.filter(part => part.kind !== 'text' || part.text.trim())).toEqual([
+    {...text('Brief'),style:{role:'title',level:3,align:'center'}},
+    {...text('[CustomOK]'),style:{role:'emoji',align:'center'}},
+    {...text('Pending'),style:{role:'tag',tone:'purple'}},
+    {...text('Maya'),style:{role:'person'}},{...text('@Maya'),style:{role:'mention'}},
+    {kind:'table',header:['name','cost','open'],rows:[['**Item**','2','true']],markdownColumns:[0],align:['left','right',null]}
+  ])
+  expect(event.resources).toBeUndefined()
+  expect(cli.messageParts!(event,'structured')).toEqual(structured)
+  expect(JSON.stringify(api.messageParts!(event,'styled'))).not.toMatch(/level|align|purple|person|emoji|"tag"/u)
+})
+
+it('uses declared post and card code languages and native Markdown mentions without interpreting code', () => {
+  const mention = '<at user_id="ou_1">Maya</at>'
+  const runs = [{tag:'code_block',language:'C++',content:mention},{tag:'code_block',language:'bad name',text:'x'},
+    {tag:'md',content:mention},{tag:'emotion',emoji_type:'FutureEmoji'}]
+  for (const event of [capture({elements:runs}),capture({content_v2:[runs]},'post')]) {
+    expect(api.messageParts!(event,'structured')?.filter(part => 'text' in part && part.text.trim())).toEqual([
+      {...text(mention),format:'code',language:'C++'},{...text('x'),format:'code'},
+      {...text('@Maya'),style:{role:'mention'}},{...text('[FutureEmoji]'),style:{role:'emoji'}}
+    ])
+    expect(JSON.stringify(api.messageParts!(event,'styled'))).not.toContain('language')
+  }
+})
+
+it('uses only resolved native mention placeholders for plain text and leaves authored syntax alone', () => {
+  const original = '**Hi** @_user_1 and @_user_2 @Maya [OK]'
+  const event = page.decode({has_more:false,items:[{
+    chat_id:'oc_room',message_id:'om_text',create_time:String(at),sender:{id:'ou_writer'},msg_type:'text',
+    body:{content:JSON.stringify({text:original})},mentions:[{key:'@_user_1',id:'ou_1',name:'Maya'}]
+  }]}).events[0]!
+  expect(event.text).toBe(original)
+  expect(api.messageParts!(event,'structured')).toEqual([
+    text('**Hi** '),{...text('@Maya'),style:{role:'mention'}},text(' and @_user_2 @Maya [OK]')
+  ])
+  expect(cli.messageParts!(event,'styled')).toEqual([text('**Hi** @Maya and @_user_2 @Maya [OK]')])
+})
+
+it('shows only read-only control captions, checked state and declared chart axes', () => {
+  const hidden = {tag:'img',img_key:'img_private'}
+  const elements = [
+    {tag:'action',actions:[
+      {tag:'checker',checked:true,text:plain('Read'),value:hidden},
+      {tag:'checker',checked:false,text:plain('Reply')},
+      {tag:'select_person',placeholder:plain('Owner'),options:[{text:plain('private')}],fields:[hidden]},
+      {tag:'date_picker',placeholder:plain('Due date'),initialDate:'private'}
+    ]},
+    {tag:'local_datetime',milliseconds:cardTime},
+    {tag:'chart',chart_spec:{title:{text:'Progress'},xField:'day',yField:'total',seriesField:'day',dataId:'days',
+      data:[{id:'days',values:[{day:'Mon',total:0,private:'secret'},{day:'Tue',total:2}]},{url:'https://private.example'}]}}
+  ]
+  const event = capture({elements})
+  expect(visible(event)).toBe(`☑ Read\n☐ Reply\nOwner\nDue date\n${new Date(cardTime).toISOString()}\nProgress\ntable`)
+  expect(api.messageParts!(event,'structured')?.at(-1)).toEqual({
+    kind:'table',header:['day','total'],rows:[['Mon','0'],['Tue','2']]
+  })
+  expect(event.resources).toBeUndefined()
+  expect(() => feishuResourceType({...event,resources:['img_private']},'img_private')).toThrow()
+})
+
+it('does not materialize chart rows or unrelated attachment dictionaries to collect images', () => {
+  for (const count of [1,500]) {
+    let reads = 0
+    const chart = {tag:'chart',chartSpec:{xField:'day',data:{get values() { reads++; return [] }}}}
+    const card = {elements:[...Array(count).fill(chart),{tag:'img',img_key:'img_visible'}]}
+    expect([...feishuResources('card',card).keys()]).toEqual(['img_visible'])
+    expect(reads).toBe(0)
+  }
+})
+
+it('omits hidden chart titles, unrelated data sets and transformed or ambiguous series', () => {
+  const data = [
+    {id:'public',values:[{day:'Mon',total:0,private:'secret'}]},
+    {id:'extra',values:[{day:'private',total:9}]}
+  ]
+  const chart = (spec: object) => capture({elements:[plain('Start'),{tag:'chart',chartSpec:{
+    title:{visible:false,text:'secret'},xField:'day',yField:'total',data,...spec
+  }}]})
+  expect(api.messageParts!(chart({dataId:'public'}),'structured')).toEqual([
+    text('Start\n'),{kind:'table',header:['day','total'],rows:[['Mon','0']]}
+  ])
+  for (const spec of [{},{dataId:'missing'},{dataId:'public',series:[{}]},
+    {dataId:'public',data:[data[0],data[0]]},{data:{...data[0],transforms:[{}]}}])
+    expect(visible(chart(spec))?.trim()).toBe('Start')
+})
+
+it('keeps the original visible language and its media when a supplemental label becomes readable', () => {
+  const image = {tag:'img',img_key:'img_original'}
+  for (const extra of [
+    {tag:'chart',chartSpec:{title:{text:'Chart'}}},
+    {tag:'action',actions:[{tag:'checker',checked:true}]},
+    {tag:'local_datetime',milliseconds:cardTime}
+  ]) {
+    const old = capture({newBody:{elements:[extra]},body:{elements:[image]}})
+    const translated = capture({i18n_elements:{zh_cn:[extra],en_us:[image]}})
+    for (const event of [old,translated]) {
+      expect(event.resources).toEqual(['img_original'])
+      expect(feishuResourceType(event,'img_original')).toBe('image')
+      expect(api.messageParts!(event,'structured')).toEqual([{kind:'image',resourceId:'img_original'}])
+    }
+    expect(visible(capture({i18n_elements:{zh_cn:[extra]}}))).toBeTruthy()
+  }
+})
+
+it('distinguishes identical opaque payloads by native type and never grants keys through a display hint', () => {
+  const raw = {file_key:'file_private',file_name:'Project'}
+  for (const [kind, label] of [['sticker','Sticker'],['folder','Folder\nProject']] as const) {
+    const event = capture(raw,kind)
+    expect(event).toMatchObject({kind:'other',nativeType:kind})
+    expect(visible(event)).toBe(label)
+    expect(event.resources).toBeUndefined()
+    expect(() => feishuResourceType({...event,resources:['file_private']},'file_private')).toThrow()
+    expect(capture(raw,kind,true)).not.toHaveProperty('nativeType')
+  }
+  const unknown = capture(raw,'future_type')
+  expect(unknown).not.toHaveProperty('nativeType')
+  expect(feishuMessageParts(unknown,'structured')).toBeUndefined()
+  expect(visible(capture({chat_id:'oc_private'},'share_chat'))).toBe('Shared group')
+  expect(visible(capture({user_id:'ou_private'},'share_user'))).toBe('Shared contact')
+})
+
+it('reads public location, meeting, calendar, poll and task fields without exposing opaque metadata', () => {
+  expect(visible(capture({name:'Park',latitude:'31.1',longitude:'121.3'},'location'))).toBe('Location\nPark\n31.1, 121.3')
+  const clock = (minutes: number) => new Date(at + minutes * 60_000).toISOString().slice(11, 16)
+  const start = clock(0), end = clock(30), due = clock(60)
+  expect(visible(capture({topic:'Standup',start_time:start},'video_chat'))).toBe(`Meeting\nStandup\n${start}`)
+  expect(visible(capture({summary:'Planning',start_time:start,end_time:end},'share_calendar_event')))
+    .toBe(`Calendar event\nPlanning\n${start}\n${end}`)
+  expect(visible(capture({topic:'Day?',options:[{text:'Mon',value:'private'},'Tue']},'vote'))).toBe('Poll\nDay?\n• Mon\n• Tue')
+  expect(visible(capture({task_id:'private',summary:{content:[[{tag:'text',text:'Review'}]]},due_time:due},'todo')))
+    .toBe(`Task\nReview\n${due}`)
+  expect(visible(capture({content:'Merged and Forwarded Message',actions:['private']},'merge_forward')))
+    .toBe('Merged and Forwarded Message')
+  expect(visible(capture({text:'[红包]'},'hongbao'))).toBe('[红包]')
+})
+
+it('keeps a full original when only the optional native label exceeds the record budget', () => {
+  const mentions = Array.from({length:31},(_,i) => ({id:String(i).padEnd(4096,'x')}))
+  function read(padding: number) {
+    const content = JSON.stringify({text:'Visible',extra:'x'.repeat(padding)})
+    return page.decode({has_more:false,items:[{
+      chat_id:'oc_room',message_id:'om_one',create_time:String(at),sender:{id:'ou_writer'},
+      msg_type:'hongbao',body:{content},mentions
+    }]}).events[0]!
+  }
+  const original = read(0)
+  expect(original.nativeType).toBe('hongbao')
+  const exact = read(131072 - JSON.stringify(original).length + 1)
+  expect(exact).not.toHaveProperty('nativeType')
+  expect(exact.mentions).toEqual(mentions.map(row => row.id))
+  expect(visible(exact)).toBe('Visible')
+})
+
+it('retains readable content and media when the column count exceeds the public part budget', () => {
+  const many = Array.from({length:1024},() => ({tag:'column',text:'a'}))
+  const event = capture({elements:[row(...many),{tag:'img',img_key:'img_original'}]})
+  const projected = api.messageParts!(event,'structured')!
+  expect(projected).toEqual([text('a\n'.repeat(many.length)),{kind:'image',resourceId:'img_original'}])
+})
