@@ -66,7 +66,7 @@ function observeSessionStorage() {
   const originalPrepare = DatabaseSync.prototype.prepare
   const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, query: string) {
     const stmt = originalPrepare.call(this, query)
-    if (/^SELECT json(?:,\s*future_present)? FROM sessions WHERE id=\?/i.test(query)) {
+    if (/\bFROM\s+sessions\s+WHERE\s+id\s*=\s*\?/i.test(query)) {
       const get = stmt.get.bind(stmt)
       stmt.get = (...args: unknown[]) => {
         const row = Reflect.apply(get, undefined, args)

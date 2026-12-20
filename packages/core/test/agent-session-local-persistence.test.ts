@@ -1,3 +1,4 @@
+import { retainedFileBytes } from '../../../test/helpers/retained-file-bytes.mjs'
 import { fixturePath } from './helpers/fixture-values.js'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
@@ -132,6 +133,93 @@ describe('target-local durable Session ownership', () => {
     console.log('__SESSION_LOCAL_IO__', JSON.stringify(samples))
   })
 
+  it.each([1, 256])('writes only changed Session metadata with %i unrelated future intents', async count => {
+    const { root, path, store } = await fixture()
+    const original = { ...session('target', count, 512),
+      creation: { createOperationId: 'create-target', initialPrompt: 'not-requested' as const } }
+    await store.compareAndSwap(null, original)
+    // Exercise the same expression index maintained after the first creator query.
+    await store.listSpawns({ participantSessionId: 'parent', direction: 'created' })
+    const registry = new AgentMuxAgentSessionRegistry(store)
+    await registry.load('local')
+    const initialBytes = await retainedFileBytes(root)
+    probe.reset()
+    const started = performance.now()
+    const saved = await registry.update('target', original.run, current => ({ ...current, updatedAt: 2,
+      semanticStatus: { state: 'working', source: 'native-transcript', observedAt: 2 } }))
+    const changed = probe.stats(), elapsedMs = performance.now() - started
+    expect(saved).toMatchObject({ updatedAt: 2, semanticStatus: { state: 'working' } })
+    const reopened = new AgentMuxFileAgentSessionStore(path)
+    expect(await reopened.readMetadata('target')).toEqual(saved)
+    expect(await reopened.loadCreationSessionId('create-target')).toBe('target')
+    const committed = vi.fn()
+    probe.reset()
+    await reopened.compareAndSwapMetadata(saved, structuredClone(saved), undefined, undefined, undefined, committed)
+    const replay = probe.stats(), retainedBytes = await retainedFileBytes(root)
+    expect(committed).toHaveBeenCalledWith(saved)
+
+    // A stale physical key requires a real index repair even if the JSON is authoritative.
+    const db = new DatabaseSync(path)
+    try { db.prepare('UPDATE sessions SET creation_operation=? WHERE id=?').run('create-legacy', 'target') }
+    finally { db.close() }
+    expect(await reopened.loadCreationSessionId('create-target')).toBeNull()
+    probe.reset()
+    const repaired = { ...saved, updatedAt: 3 }
+    await reopened.compareAndSwapMetadata(saved, repaired)
+    const repair = probe.stats()
+    const final = new AgentMuxFileAgentSessionStore(path)
+    expect(await final.loadCreationSessionId('create-target')).toBe('target')
+    expect(await final.load()).toEqual([{ ...repaired, futurePromptIntents: original.futurePromptIntents }])
+    console.log('__SESSION_METADATA_IO__', JSON.stringify({ count, elapsedMs, changed, replay, repair, initialBytes, retainedBytes }))
+    expect(changed.syncs).toBeGreaterThan(0)
+    expect(changed.dirSyncs).toBeGreaterThan(0)
+    expect(changed.readBytes).toBeLessThan(128 * 1024)
+    expect(changed.writeBytes).toBeGreaterThan(0)
+    expect.soft(changed.writeBytes).toBeLessThan(repair.writeBytes)
+    expect.soft(replay.writeBytes).toBe(0)
+    expect(retainedBytes).toBe(initialBytes)
+  })
+
+  it('repairs the exact creation key and Run binding on a metadata replay without losing future intents', async () => {
+    const { path, store } = await fixture()
+    const original = session('target', 0)
+    await store.compareAndSwap(null, original)
+    const before = (await store.readMetadata('target'))!
+    const key = 'create-target'
+    const created = { ...before, creation: { createOperationId: key, initialPrompt: 'not-requested' as const } }
+    await store.compareAndSwapMetadata(before, created)
+    expect(await store.loadCreationSessionId(key)).toBe('target')
+    for (const broken of [null, key + '\0suffix', Buffer.from(key)]) {
+      const db = new DatabaseSync(path)
+      try {
+        db.prepare('UPDATE sessions SET creation_operation=? WHERE id=?').run(broken, 'target')
+      } finally { db.close() }
+      expect(await store.loadCreationSessionId(key)).toBeNull()
+      await store.compareAndSwapMetadata(created, created)
+      const reopened = new AgentMuxFileAgentSessionStore(path)
+      expect(await reopened.loadCreationSessionId(key)).toBe('target')
+    }
+
+    // With no creation, an unchanged SQL NULL must avoid the index too.
+    await store.compareAndSwapMetadata(created, before)
+    const db = new DatabaseSync(path)
+    try {
+      expect(db.prepare('SELECT creation_operation FROM sessions').get()?.creation_operation).toBeNull()
+      db.prepare('DELETE FROM run_bindings WHERE session_id=?').run('target')
+      db.exec(`CREATE TRIGGER redundant_key BEFORE UPDATE OF creation_operation ON sessions
+        BEGIN SELECT RAISE(ABORT, 'Unexpected creation index update'); END`)
+    } finally { db.close() }
+    expect(await store.hasAgentRun(before.run)).toBe(false)
+    await store.compareAndSwapMetadata(before, before)
+    expect(await store.hasAgentRun(before.run)).toBe(true)
+    const changed = { ...before, updatedAt: 2 }
+    await store.compareAndSwapMetadata(before, changed)
+    await store.compareAndSwap({ ...changed, futurePromptIntents: {} }, changed)
+    expect(await new AgentMuxFileAgentSessionStore(path).load()).toEqual([changed])
+    await store.compareAndSwapMetadata(changed, changed, undefined, { intentId: 'new', expected: null, next: intent() })
+    expect(await new AgentMuxFileAgentSessionStore(path).load()).toEqual([{ ...changed, futurePromptIntents: { new: intent() } }])
+  })
+
   it('retains every other intent on metadata CAS and rejects a concurrent exact intent change before any claim can commit', async () => {
     const { path, store } = await fixture(), original = session('target', 4)
     await store.compareAndSwap(null, original)
@@ -234,6 +322,25 @@ describe('target-local durable Session ownership', () => {
     expect(current.run).toEqual(original.run); expect(await reopened.readFuturePromptIntent('target', 'intent-3')).toEqual(original.futurePromptIntents!['intent-3'])
     await reopened.compareAndSwapMetadata(current, { ...current, updatedAt: 2 })
     expect(await reopened.load()).toEqual([{ ...original, updatedAt: 2 }])
+  })
+
+  it('withholds the metadata replay receipt until directory sync succeeds on the original owner', async () => {
+    const { path, store } = await fixture(), original = session()
+    await store.compareAndSwap(null, original)
+    const current = (await store.readMetadata('target'))!, committed = vi.fn()
+    const replay = (owner: AgentMuxFileAgentSessionStore) =>
+      owner.compareAndSwapMetadata(current, structuredClone(current), undefined, undefined, undefined, committed)
+    probe.reset()
+    ctl.directoryFailure = true
+    await expect(replay(store)).rejects.toMatchObject({
+      code: 'AGENT_SESSION_STORE_DURABILITY_UNCONFIRMED', replacementApplied: true, commitOutcome: 'applied'
+    })
+    expect(committed).not.toHaveBeenCalled()
+    const reopened = new AgentMuxFileAgentSessionStore(path)
+    expect(await reopened.load()).toEqual([original])
+    await replay(reopened)
+    expect(committed).toHaveBeenCalledExactlyOnceWith(current)
+    expect(probe.stats().writeBytes).toBe(0)
   })
 
   it('keeps the committed original Session usable after a lost directory ACK and confirms the exact binding in-band', async () => {
