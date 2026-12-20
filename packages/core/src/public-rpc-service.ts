@@ -185,7 +185,7 @@ import { AgentMuxSpatialStateStore, spatialCatalog, spatialAgentLocationCatalog,
 import { projectCatalog, type ProjectGraph } from './project-model.js'
 import { addProjectTopic, planProjectTopicMutation, projectTopicZoneId } from './project-topic.js'
 import { spatialDirectoryCatalog } from './spatial-graph.js'
-import { displayLabel, type AgentMuxNameContext } from './display-label.js'
+import type { AgentMuxNameContext } from './display-label.js'
 import { createHash } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { parseAgentNativeSessionConfirmation } from './agent-native-session-confirmation.js'
@@ -5186,9 +5186,7 @@ export class AgentMuxRpcService {
         } catch (error) { status = null; issues.push(unavailable(error)) }
         let displayName: import('./public-rpc.js').AgentMuxRpcAgentInspection['displayName'] = { override: null, source: null, nameRevision: null, availability: 'unavailable' }
         try {
-          const state = await this.spatial.readForLayout()
-          if (!state) throw new AgentMuxError('The name owner is unavailable; original names are retained.', 'SPATIAL_STATE_ABSENT')
-          const label = displayLabel(state.graph, { kind: 'agent-session', id: session.agentSessionId })
+          const label = await this.spatial.readAgentDisplayLabel(session.agentSessionId)
           displayName = { override: label?.value ?? null, source: label?.source ?? null, nameRevision: label?.nameRevision ?? 0, availability: 'observed' }
         } catch (error) { issues.push(unavailable(error)) }
         await readHistory

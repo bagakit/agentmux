@@ -21,7 +21,7 @@ import { assertAgentMuxSpatialGraph, parseAgentMuxSpatialGraph, retainAdmittedAg
 import { indexMoteMainAdmissions, AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE, spatialAgentOpenDigest, admitSpatialAgentOpen, admitSpatialAgentAssociation, spatialAgentAssociationRecord, spatialAgentOpenRecord, retainedMoteMainBindingReceipt, parseMoteMainBaseline, sameMoteMainBaseline, type MoteMainFollowUpInput, spatialAgentOpenDocument, matchesMoteMainBindingInput, validateMoteMainBindingObservation, type MoteMainBindingObservation } from './spatial-agent-open.js';
 export * from './spatial-agent-open.js';
 import { AGENTMUX_DISPLAY_LABEL_RESOURCE, displayLabelDocument, setDisplayLabelDocument, projectSpatialState, nameTargetKey, validateNameIntent,
-  type AgentMuxNameTarget, type AgentMuxNameContext, type AgentMuxNameChangeIntent, type AgentMuxNameChangeRecord,
+  type AgentMuxDisplayLabelDocument, type AgentMuxNameTarget, type AgentMuxNameContext, type AgentMuxNameChangeIntent, type AgentMuxNameChangeRecord,
   type AgentMuxNameChangeAdmission, type AgentMuxNameChangeSettlement, type AgentMuxDisplayLabelMutation, type AgentMuxDisplayLabelResult } from './display-label.js';
 export * from './spatial-graph.js';
 function invalid(message: string): never { throw new AgentMuxError(message, 'SPATIAL_STATE_INVALID'); }
@@ -45,7 +45,8 @@ type SpatialZone = AgentMuxSpatialGraph['zones'][number];
 type SpatialSpace = AgentMuxSpatialGraph['spaces'][number];
 type SpatialRegion = AgentMuxSpatialGraph['regions'][number];
 type SpatialIndexCache<T> = { current?: { stamp: string; load: Promise<T> } | undefined };
-type NameHistorySnapshot = { stamp: string; all: AgentMuxNameChangeRecord[]; byTarget: Map<string, AgentMuxNameChangeRecord[]> };
+type NameSnapshot = { stamp: string; labels: AgentMuxDisplayLabelDocument['labels'];
+  all: AgentMuxNameChangeRecord[]; byTarget: Map<string, AgentMuxNameChangeRecord[]> };
 type SpaceAgentSnapshot = {
   spaces: Map<string, SpatialSpace>; zones: Map<string, SpatialZone>; bindings: Set<string>;
   zonesBySpace: Map<string, string[]>; spacesByZone: Map<string, string[]>;
@@ -92,7 +93,7 @@ const requireNative = createRequire(import.meta.url);
 /** A single filesystem owner. Lock inode is never removed, including after process death. */
 export class AgentMuxSpatialStateStore {
   private readonly agentMembership: SpatialIndexCache<SpaceAgentSnapshot> = {};
-  private readonly nameHistory: SpatialIndexCache<NameHistorySnapshot> = {};
+  private readonly names: SpatialIndexCache<NameSnapshot> = {};
   private readonly listeners = new Set<(state: AgentMuxSpatialState) => void>();
   private readonly observationErrors = new Map<(state: AgentMuxSpatialState) => void, (error: unknown) => void>();
   private watcher: FSWatcher | null = null;
@@ -809,23 +810,30 @@ export class AgentMuxSpatialStateStore {
       return record;
     });
   }
-  /** One validated file revision per store. Keep only the history and references into it. */
-  private async readNameHistory<T>(target: AgentMuxNameTarget | undefined, select: (records: AgentMuxNameChangeRecord[]) => T): Promise<T> {
-    const page = await this.readIndexed(this.nameHistory, async file => {
+  /** Current labels and history share the same validated file. Retain no unrelated layout. */
+  private async readNames<T>(select: (snapshot: NameSnapshot) => T): Promise<T> {
+    const page = await this.readIndexed(this.names, async file => {
       const { graph } = this.decode(await file.readFile('utf8'));
       // decode already validated the original document. Never expose its records to callers.
-      const document = graph.resources[AGENTMUX_DISPLAY_LABEL_RESOURCE] as unknown as import('./display-label.js').AgentMuxDisplayLabelDocument | undefined;
-      const all = document?.records ?? [], byTarget: NameHistorySnapshot['byTarget'] = new Map();
+      const document = graph.resources[AGENTMUX_DISPLAY_LABEL_RESOURCE] as unknown as AgentMuxDisplayLabelDocument | undefined;
+      const all = document?.records ?? [], byTarget: NameSnapshot['byTarget'] = new Map();
       for (const record of all) {
         const key = nameTargetKey(record.target), group = byTarget.get(key);
         if (group) group.push(record);
         else byTarget.set(key, [record]);
       }
-      return { all, byTarget, stamp: spatialFileStamp(await file.stat({ bigint: true })) };
-    }, snapshot => structuredClone(select(target ? snapshot.byTarget.get(nameTargetKey(target)) ?? [] : snapshot.all)));
-    if (page !== null) return page;
+      return { labels: document?.labels ?? {}, all, byTarget, stamp: spatialFileStamp(await file.stat({ bigint: true })) };
+    }, snapshot => ({ value: structuredClone(select(snapshot)) }));
+    if (page) return page.value;
     await this.missingSpatialState();
     return this.absentState();
+  }
+  async readAgentDisplayLabel(agentSessionId: string) {
+    const key = nameTargetKey({ kind: 'agent-session', id: agentSessionId });
+    return this.readNames(snapshot => snapshot.labels[key] ?? null);
+  }
+  private async readNameHistory<T>(target: AgentMuxNameTarget | undefined, select: (records: AgentMuxNameChangeRecord[]) => T): Promise<T> {
+    return this.readNames(snapshot => select(target ? snapshot.byTarget.get(nameTargetKey(target)) ?? [] : snapshot.all));
   }
   async listNameChanges(target?: AgentMuxNameTarget, limit = 50): Promise<AgentMuxNameChangeRecord[]> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) invalid('Name history limit must be between 1 and 1000.');
