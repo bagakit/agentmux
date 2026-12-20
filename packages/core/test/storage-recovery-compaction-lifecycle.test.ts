@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, rename, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -109,8 +109,75 @@ it('keeps an expired maintenance deadline across a busy capture and charges the 
   expect(work).toHaveBeenCalledTimes(2)
 })
 
-it.each(['healthy', 'damaged witness', 'damaged complete cut'] as const)(
-  'limits cold automatic retirement to the sources replacing expired history (%s)', async mode => {
+async function publish(cold: AgentMuxStorageRecovery, id: string, trigger: 'manual' | 'scheduled') {
+  if (trigger === 'manual') return cold.capture()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    cold.changed(id)
+    vi.advanceTimersByTime(30_001)
+    expect(cold.status().state).toBe('capturing')
+    return await cold.capture({ changedOnly: true })
+  } finally { vi.useRealTimers() }
+}
+
+async function coldHistory(bytes: number) {
+  const { owner, source, target } = await fixture()
+  let now = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => ++now)
+  const first = await owner.capture()
+  const history = Buffer.alloc(bytes, 7), blob = owner.blobPath(recoveryDigest(history))
+  await writeFile(target, history)
+  const second = await owner.capture()
+  await owner.dispose()
+  await writeFile(target, 'third')
+  const cold = new AgentMuxStorageRecovery(owner.directory, owner.namespace, [source], 2)
+  onTestFinished(() => cold.dispose())
+  return { cold, first, second, blob }
+}
+
+it.for([16, 1024 * 1024])('limits cold automatic retirement after manual capture with %i unrelated bytes', async (bytes, { task }) => {
+  const { cold, first, second, blob } = await coldHistory(bytes)
+  const hash = snapshot.hashRecoveryFile
+  let readBytes = 0
+  vi.spyOn(snapshot, 'hashRecoveryFile').mockImplementation(async path => {
+    const result = await hash(path)
+    if (path === blob) readBytes += result.bytes
+    return result
+  })
+  const latest = await cold.capture()
+  const publicationBytes = readBytes
+  expect(latest).toMatchObject({ verification: 'members', gaps: [], memberCount: 1 })
+  expect((await cold.list()).map(point => point.generationId)).toEqual([latest.generationId, second.generationId])
+  await expect(cold.inspect(first.generationId)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(lstat(cold.blobPath(recoveryDigest('saved')))).rejects.toMatchObject({ code: 'ENOENT' })
+  const plan = await cold.retentionPreview({ ordinaryGenerations: 1 })
+  Object.assign(task.meta, { cold: { historyBytes: bytes, publicationBytes, throughPreviewBytes: readBytes } })
+  expect(publicationBytes).toBe(0)
+  expect(readBytes).toBe(bytes)
+  expect(plan.removeGenerations.map(point => point.generationId)).toEqual([second.generationId])
+  await writeFile(blob, Buffer.alloc(bytes, 8))
+  await expect(cold.retentionApply(plan)).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+  await expect(cold.inspect(second.generationId)).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+  await expect(cold.restorePreflight({ operationId: 'damaged', generationId: second.generationId, manifestHash: second.manifestHash }))
+    .rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+  await expect(cold.inspect(latest.generationId)).resolves.toMatchObject({ manifestHash: latest.manifestHash })
+})
+
+it('stops cold automatic retirement after manual capture if an unrelated retained object was truncated', async () => {
+  const { cold, first, second, blob } = await coldHistory(16)
+  await truncate(blob, 15)
+  const latest = await cold.capture()
+  expect((await cold.list()).map(point => point.generationId)).toEqual([latest.generationId, second.generationId, first.generationId])
+  expect(cold.status()).toMatchObject({ state: 'unavailable', issue: 'STORAGE_RECOVERY_INVALID' })
+  await expect(cold.inspect(first.generationId)).resolves.toMatchObject({ manifestHash: first.manifestHash })
+  await expect(cold.inspect(latest.generationId)).resolves.toMatchObject({ manifestHash: latest.manifestHash })
+})
+
+it.each([
+  ['scheduled', 'healthy'], ['scheduled', 'damaged witness'], ['scheduled', 'damaged complete cut'],
+  ['manual', 'damaged witness'], ['manual', 'damaged complete cut']
+] as const)(
+  'limits cold automatic retirement to the sources replacing expired history (%s, %s)', async (trigger, mode) => {
     const { owner, target, root } = await fixture()
     let firstCut = true
     const source: snapshot.RecoverySource = {
@@ -148,17 +215,13 @@ it.each(['healthy', 'damaged witness', 'damaged complete cut'] as const)(
       if (path === old || path === recent) reads.push(path)
       return hash(path)
     })
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-    cold.changed(source.id)
-    vi.advanceTimersByTime(30_001)
-    expect(cold.status().state).toBe('capturing')
-    await cold.capture({ changedOnly: true })
-    vi.useRealTimers()
+    const latest = await publish(cold, source.id, trigger)
     const points = (await cold.list()).map(point => point.generationId)
+    expect(points).toContain(latest.generationId)
     expect(points).toContain(witness.generationId)
     if (damaged) {
-      expect(reads).toEqual([recent])
       expect(points).toContain(first.generationId)
+      expect(reads).toEqual([recent])
       await expect(cold.inspect(first.generationId)).resolves.toMatchObject({ manifestHash: first.manifestHash })
       await expect(cold.retentionPreview({ ordinaryGenerations: 2 })).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
     } else {
@@ -171,8 +234,9 @@ it.each(['healthy', 'damaged witness', 'damaged complete cut'] as const)(
   })
 
 it.each([
-  ['provider.native', false], ['provider.native', true], ['ledger', false], ['ledger', true]
-] as const)('checks only the replacing cohort during a cold sweep (%s, corrupt peer = %s)', async (id, corrupt) => {
+  ['provider.native', false, 'scheduled'], ['provider.native', true, 'scheduled'], ['ledger', false, 'scheduled'], ['ledger', true, 'scheduled'],
+  ['provider.native', false, 'manual'], ['provider.native', true, 'manual']
+] as const)('checks only the replacing cohort during a cold sweep (%s, corrupt peer = %s, %s)', async (id, corrupt, trigger) => {
   const { owner, root } = await fixture()
   let revision = -1
   const source: snapshot.RecoverySource = { id, async capture(directory) {
@@ -201,12 +265,7 @@ it.each([
     if (path.startsWith(join(owner.directory, 'objects') + '/')) reads.push(path)
     return hash(path)
   })
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-  cold.changed(source.id)
-  vi.advanceTimersByTime(30_001)
-  expect(cold.status().state).toBe('capturing')
-  await cold.capture({ changedOnly: true })
-  vi.useRealTimers()
+  await publish(cold, source.id, trigger)
   const ids = (await cold.list()).map(point => point.generationId)
   expect(ids).toContain(unrelatedComplete.generationId)
   expect(ids.includes(first.generationId)).toBe(corrupt)
