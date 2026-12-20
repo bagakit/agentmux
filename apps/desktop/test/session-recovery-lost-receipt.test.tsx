@@ -484,10 +484,16 @@ it.each([true, false])('recovery receipt: actual original Pane keeps explicit re
   vi.mocked(api.sessions.recover).mockResolvedValue(pending())
   await dom.render(<WorkspaceWorkbench workspaceId="workspace" />)
   expect(dom.container.textContent).toContain('Recovery is not confirmed')
-  expect(dom.container.textContent).toContain(diagnostic ? `${errorCode}: ${error}`
-    : 'Your conversation and unsent draft are kept. Continue to check and resume this conversation.')
+  const surface = dom.container.querySelector('[data-workbench-region-id="original-region"] .full-page-loading')!.cloneNode(true) as HTMLElement
+  surface.querySelector('.surface-state__details')!.remove()
+  expect(surface.textContent).toContain('Your conversation and unsent draft are kept.')
+  expect(surface.textContent).toContain('Choose Continue original to check the last request and resume this conversation.')
+  if (diagnostic) {
+    expect(surface.textContent).not.toContain(errorCode)
+    expect(surface.textContent).not.toContain(error)
+  }
   const details = dom.container.querySelector('[data-workbench-region-id="original-region"] .full-page-loading .surface-state__details')!
-  if (diagnostic) expect(details.textContent).toContain(error)
+  if (diagnostic) expect(details.textContent).toContain(`${errorCode}: ${error}`)
   expect(details.textContent).toContain('The process exited on its own. Exit code 1.')
   const button = dom.container.querySelector<HTMLButtonElement>('[data-workbench-region-id="original-region"] .session-recovery-actions > button')
   expect(button).not.toBeNull(); expect(button!.disabled).toBe(false)
