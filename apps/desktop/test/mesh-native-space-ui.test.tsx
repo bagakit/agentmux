@@ -364,6 +364,11 @@ it('separates Host transport loss from path formatting and leaves healthy Hosts 
     await dom.render(<WorkspaceSidebar />)
     expect(dom.container.textContent).toContain('Home path unconfirmed')
     expect(dom.container.textContent).not.toContain('Host disconnected')
+    const notice = dom.container.querySelector('.mesh-space-notice')!
+    expect(notice.textContent).toContain('Couldn’t reach AgentMux over SSH')
+    expect(notice.textContent).toContain('Retry checks only this home directory')
+    expect(notice.querySelector('details details')?.textContent).toContain('Lost')
+    expect(notice.querySelector('details details')?.hasAttribute('open')).toBe(false)
     expect(dom.container.querySelector('.mesh-space-notice button')?.getAttribute('aria-busy')).toBe('true')
     down = false
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
@@ -1240,4 +1245,30 @@ it('Space icons release all overdue reads, showing the next project even when ho
     }
     expect(rows[3]?.querySelector('img')?.getAttribute('src')).toBe(originalIcon)
   } finally { vi.useRealTimers() }
+})
+
+it('directs permission recovery to the selected receiving device and network, including an alternate route', async () => {
+  vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.networks') return { owner, networks: [domain, 'other-domain'].map(domain => ({ domain, mode: 'signed' })) } as never
+    const selected = (params as { domain: string }).domain
+    return { owner, domain: selected, network: {
+      identity: { peerId: own }, records: [], membership: { members: [peerId, own] },
+      routes: [selected === domain ? route : { ...route, path: [own, 'relay', peerId], hops: 2 }],
+      publishedNodes: [{ displayName: selected === domain ? 'Main studio' : 'Field station', peerId, runtimeId }]
+    } } as never
+  })
+  const mount = vi.spyOn(api.spaceMounts, 'call')
+    .mockRejectedValue(Object.assign(new Error('Receiver refused'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-trigger')
+  const details = () => dom.container.querySelector('.mesh-space-notice')!.textContent
+  expect(details()).toContain('owner of Main studio')
+  const alternate = [...dom.container.querySelectorAll<HTMLButtonElement>('.mesh-space-paths button')].find(b => b.textContent === 'other-domain')!
+  await act(async () => alternate.click())
+  expect(details()).toContain('owner of Field station')
+  expect(details()).toContain('other-domain')
+  expect(details()).not.toContain('Main studio')
+  expect(details()).toContain('Settings → Node → Gateway → Device access to this Core')
+  expect(details()).toContain('access fingerprint')
+  expect(mount.mock.calls.map(([, input]) => input)).toEqual([{ hostId }, { hostId: approvedHostId }])
 })

@@ -192,3 +192,41 @@ it('distinguishes repeated names, shows keyboard details and keeps path search o
   await act(async () => library.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })))
   expect(document.querySelector('[role="tooltip"]')).toBeNull()
 })
+
+it('keeps direct project matches ahead of Host ID fragments without losing device-only or combined search', async () => {
+  const alpha = { ...station, id: 'lab-engine-81bf', label: 'Lab' }
+  const beta = { ...station, id: 'lab-cn4', label: 'Lab', runtimeId: 'another' }
+  const hosts = [alpha, beta]
+  const read = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (_, { hostId }) =>
+    ({ runtimeId: hosts.find(item => item.id === hostId)?.runtimeId, home: root }) as never)
+  useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, ...hosts],
+    workspaces: [folder(alpha.id, 'Engine', '/work/engine'), folder(alpha.id, 'Docs', '/work/docs'),
+      folder(alpha.id, 'Tools', '/work/engine-utils'), folder(beta.id, 'Other', '/work/other')] }, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  const badges = [...dom.container.querySelectorAll('.device-qualifier')]
+  expect(badges.map(el => el.textContent).sort()).toEqual(['SSH · 81bf', 'SSH · cn4'])
+  const heading = dom.container.querySelector<HTMLButtonElement>('[data-folder-host="lab-engine-81bf"] .space-section-label')!
+  await act(async () => heading.focus())
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(alpha.id)
+  await search('Engine')
+  expect(row(alpha.id, 'Engine')).toBeTruthy()
+  expect(row(alpha.id, 'Tools').querySelector('small')?.textContent).toBe('/work/engine-utils')
+  expect(row(alpha.id, 'Docs')).toBeUndefined()
+  expect(rows(beta.id)).toHaveLength(0)
+  await search('81bf')
+  expect(rows(alpha.id)).toHaveLength(3)
+  await search('81bf Docs')
+  expect(rows(alpha.id)).toEqual([row(alpha.id, 'Docs')])
+  await search('')
+  expect(rows(beta.id)).toHaveLength(1)
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('keeps separate sources identifiable even when several pairs share their last ID segment', async () => {
+  const hosts = ['north-build', 'south-build', 'west-test', 'east-test'].map(id => ({ ...station, id, runtimeId: id }))
+  useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, ...hosts], workspaces: [] } })
+  await dom.render(<WorkspaceSidebar />)
+  const badges = [...dom.container.querySelectorAll('.device-qualifier')]
+  expect(new Set(badges.map(el => el.textContent)).size).toBe(hosts.length)
+  expect(badges.map(el => el.getAttribute('title')).sort()).toEqual(hosts.map(host => host.id).sort())
+})
