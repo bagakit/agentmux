@@ -787,7 +787,8 @@ export function SessionPane({
   const disconnected = session?.processState === 'running' && session.status.state === 'disconnected'
   const missing = session?.processState === 'interrupted'
   const exited = session?.processState === 'exited'
-  const interruptionReason = session?.interruptionReason
+  const terminalRestarted = session?.kind === 'terminal' && runEndedByRuntimeRestart(session)
+  const terminalUnobserved = session?.kind === 'terminal' && session.runUnobserved && (missing || exited)
   const continuity = session?.status.continuity
   // Which of Core's reasons this is decides the title, the body and whether retry can work.
   // The conflict class comes along too: its two values ask for opposite actions.
@@ -798,7 +799,9 @@ export function SessionPane({
     ? storageCapacityNotice(originalRecovery.storageCapacity, agentControl.hostId) : undefined
   const continuityNotice = pendingResume ? {
     title: 'Recovery is not confirmed',
-    reason: 'Your conversation and unsent draft are kept. Choose Continue original to check the last request and resume this conversation.',
+    reason: projectionPolicy.allowsRecovery
+      ? 'Your conversation and unsent draft are kept. Choose Continue original to check the last request and resume this conversation.'
+      : 'Your conversation and unsent draft are kept.',
     remedy: { kind: 'retry' as const }, actionLabel: 'Continue original'
   } : classifyContinuityFailure(
     continuity,
@@ -1075,14 +1078,13 @@ export function SessionPane({
   // Core owns the durable replacement. Remount only reenters that original intent;
   // this automatic observer never authorizes continuing an uncertain creation.
   useEffect(() => {
-    if (!session || session.kind !== 'terminal') return
-    if (!missing || interruptionReason !== 'daemon_restart') return
+    if (!terminalRestarted) return
     if (autoRecoveredRef.current === session.id) return
     autoRecoveredRef.current = session.id
     void recover('startup')
     // recover()/recovering are stable enough; we intentionally key only on the dead-session signal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.id, session?.kind, missing, interruptionReason])
+  }, [session?.id, terminalRestarted])
 
   const renderMessageActions = useConversationReactions(sessionId, observationVisible && !readOnly && surfaceKind === 'agent')
 
@@ -1414,7 +1416,10 @@ export function SessionPane({
         : 'The saved Session is retained. Its process state is not yet confirmed.'))
   } : null
   // Retained output has the same Run observation as the recovery stage and History.
-  const unobservedOutput = readingRetainedOutput && session.runUnobserved && !continuityNotice ? restorePresentation : null
+  const unobservedOutput = terminalUnobserved ? {
+    title: 'Terminal state unconfirmed',
+    detail: 'The original terminal is kept. Check its current state before restarting it.'
+  } : readingRetainedOutput && session.runUnobserved && !continuityNotice ? restorePresentation : null
   const bannerDisconnected = disconnected || Boolean(frontendNotice || unobservedOutput)
   const bannerFailed = !frontendNotice && !unobservedOutput && session.status.state === 'error'
   const hasAgentComposer = projectionPolicy.allowsRecovery && surfaceKind === 'agent' && session.kind === 'agent'
@@ -1635,8 +1640,8 @@ export function SessionPane({
                 {!projectionPolicy.allowsRecovery ? (
                   <span className="terminal-recovery__readonly">Open this Session in its Project to recover it.</span>
                 ) : session.kind === 'terminal' ? (
-                  disconnected ? (
-                    <Button type="button" disabled={refreshing} onClick={() => void refresh()}>
+                  disconnected || terminalUnobserved ? (
+                    <Button type="button" disabled={refreshing} onClick={() => void (terminalUnobserved ? refreshOriginal() : refresh())}>
                       <ThemeActionRefreshIcon size={12} /> {refreshing ? 'Checking…' : 'Check again'}
                     </Button>
                   ) : (
