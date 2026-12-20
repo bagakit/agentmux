@@ -15,7 +15,7 @@ import { AgentMuxError, decideContinuousProgress, validateAgentPromptInputBindin
   type AgentMuxAgentSession, type AgentMuxAgentCreationInspection, type AgentMuxAgentRuntimeStatus, type AgentMuxClientEvent,
   type AgentMuxRunRef, type AgentMuxRun, type AgentMuxRpcCallContext, type AgentPromptInputBinding,
   type AgentPromptExecution, type AgentPromptPreparationRetryFence,
-  type AgentMessageChannel, type AgentPromptSubmissionRecord, type AgentTimelineSnapshot,
+  type AgentMessageChannel, type AgentPromptClaimQuery, type AgentPromptSubmissionRecord, type AgentTimelineSnapshot,
   type ContinuousProgressObservation, type ContinuousProgressTarget, type ContinuousProgressLoop,
   type AgentScheduleCheckInPolicy } from '@agentmux/core'
 import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE } from '@agentmux/core/schedule'
@@ -76,6 +76,7 @@ export interface GoalRuntimePort {
   sessionTimeline(target: { hostId: string; agentSessionId: string }): Promise<AgentTimelineSnapshot>
   saveGoalAttention(input: Attention & { intentId: string; agentMuxNote: string }): Promise<void>
   disableGoalAttention(input: Omit<Attention, 'supervisorRunId'> & { intentId: string; agentMuxNote: string }): Promise<void>
+  hasGoalInputClaim(query: AgentPromptClaimQuery): Promise<boolean>
   inspectGoalAttention(input: Attention): Promise<AgentPromptSubmissionRecord | null>
   inspectGoalStart(input: DemandDispatch): Promise<AgentPromptSubmissionRecord | null>
   authorizeFutureIntent(target: ContinuousProgressTarget, context?: AgentMuxRpcCallContext): Promise<void>
@@ -313,6 +314,13 @@ export function createGoalRuntime(options: {
       if (original && (original.operationId !== input.operationId || original.message.systemContext !== input.agentMuxNote)) throw new AgentMuxError('The original Goal reminder intent differs from this request.', 'CONTROL_REQUEST_CONFLICT')
       if (original) await client.saveAgentFuturePromptIntent({ agentSessionId: input.supervisorAgentSessionId, intentId: input.intentId,
         operationId: input.operationId, prompt: '', agentMuxNote: input.agentMuxNote, active: false })
+    },
+    hasGoalInputClaim: async query => {
+      const { hostId } = query
+      const client = exact(hostId), claimed = await client.hasAgentPromptClaim(query)
+      if (exact(hostId) !== client || typeof claimed !== 'boolean')
+        throw new AgentMuxError('The original input owner could not confirm this operation.', 'CONTROL_UNAVAILABLE')
+      return claimed
     },
     inspectGoalAttention: inspect,
     inspectGoalStart: async input => {
