@@ -1197,7 +1197,7 @@ export class DemandStore {
 
   /** Append at the current plan under the writer lock. Revisions to existing nodes compare the observed version. */
   async revisePlan(id: string, input: GoalPlanRevisionInput, author: GoalPlanReviewer, proposals: GoalPlanProposalReceipt[] = [],
-    assertAuthorized?: (current: Demand) => void, ended?: GoalEndedExecution): Promise<DemandReceipt> {
+    assertAuthorized?: (current: Demand) => void, ended?: GoalEndedExecution, refreshExecution?: () => Promise<void>): Promise<DemandReceipt> {
     let revision: GoalPlanRevisionInput
     try { revision = parseGoalPlanRevisionInput(input) } catch (error) { this.rejectDelegation(error instanceof Error ? error.message : String(error)) }
     const signing = await this.readTicketSigner()
@@ -1300,7 +1300,10 @@ export class DemandStore {
       demand.updatedAt = Math.max(now, demand.updatedAt + 1)
       validateNewDemand(demand, this.storePath)
       return demand
-    }, undefined, revision.operationId)
+    }, undefined, revision.operationId, undefined, ended && refreshExecution ? async snapshot => {
+      const current = findDemand(snapshot, id, this.storePath)
+      if (!current.plan?.history.some(record => record.operationId === revision.operationId)) await refreshExecution()
+    } : undefined)
   }
 
   /** Compare the observed plan and write one node under the original store's writer lock. */
@@ -2253,7 +2256,8 @@ export class DemandStore {
     return this.addDecision(id, input)
   }
 
-  private async mutate(operation: string, fn: (snapshot: DemandStoreSnapshot, names: DemandSnapshotRead['namesById']) => Demand | { unchanged: Demand }, titleAttempt?: TitleAttempt, requestedOperationId?: string, activityAttempt?: ActivityAttempt): Promise<DemandReceipt> {
+  private async mutate(operation: string, fn: (snapshot: DemandStoreSnapshot, names: DemandSnapshotRead['namesById']) => Demand | { unchanged: Demand }, titleAttempt?: TitleAttempt, requestedOperationId?: string, activityAttempt?: ActivityAttempt,
+    confirmExecution?: (snapshot: DemandStoreSnapshot) => Promise<void>): Promise<DemandReceipt> {
     if (requestedOperationId !== undefined && (typeof requestedOperationId !== 'string' || !requestedOperationId.trim() || requestedOperationId.length > 4096 || requestedOperationId.includes('\0')))
       throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'A Goal operation ID must be a non-empty string.')
     let context: DemandNameChangeRecord['context'] | undefined
@@ -2327,6 +2331,9 @@ export class DemandStore {
             demand = findDemand(snapshot, titleAttempt.targetId, this.storePath)
           }
         } else {
+          // The execution can change while queued for the writer. Only the
+          // bounded, read-only binding check belongs at this decision point.
+          if (confirmExecution) await confirmExecution(snapshot)
           const updated = fn(snapshot, prior.namesById)
           if ('unchanged' in updated) {
             await this.confirmSnapshot()

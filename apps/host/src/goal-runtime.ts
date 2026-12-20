@@ -1,3 +1,4 @@
+import { checkEndedGoalWorker, type GoalWorkerCheck, type GoalWorkerTarget } from '@agentmux/core/goal-responsibility'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { optionalInputEpoch, agentPromptNotApplied } from '@agentmux/core/prompt-condition'
 import { isDeepStrictEqual } from 'node:util'
@@ -57,6 +58,7 @@ export interface GoalRuntimePort {
   spatialCreationCandidates(tabId: string, regionId: string): Promise<AgentMuxAgentSession[]>
   readInputEpoch(hostId: string): Promise<string | undefined>
   agentCreation(hostId: string, agentSessionId: string): Promise<AgentMuxAgentCreationInspection>
+  checkEndedWorker(target: GoalWorkerTarget): Promise<GoalWorkerCheck>
   observeGoalAgent(hostId: string, agentSessionId: string): Promise<AgentMuxAgentRuntimeStatus>
   goalHostRuntimeId(hostId: string): Promise<string>
   locateGoalAgentHost(agentSessionId: string, expectedHostId?: string, verifiedHostIds?: readonly string[]): string
@@ -183,6 +185,13 @@ export function createGoalRuntime(options: {
       if (exact(hostId) !== client) throw new AgentMuxError('The original Core creation owner changed during observation. Its Goal and Session remain retained.', 'STALE_AGENT_SESSION')
       if (value.agentSessionId !== sessionId || value.hostId !== 'local' && value.hostId !== hostId) throw new AgentMuxError('The original Goal Agent identity changed.', 'STALE_AGENT_SESSION')
       return { ...value, hostId }
+    },
+    checkEndedWorker: async target => {
+      const client = exact(target.hostId)
+      return checkEndedGoalWorker(client, target, () => {
+        const matches = options.clients().filter(entry => entry.hostId === target.hostId)
+        return matches.length === 1 && matches[0]!.client === client
+      }, options.subscribeClients)
     },
     observeGoalAgent: status,
     readInputEpoch: hostId => exact(hostId).readAgentInputEpoch(),

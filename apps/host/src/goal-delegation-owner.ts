@@ -4,7 +4,6 @@ import { checkUnsubmittedWorker, workflowDispatch } from './goal-workflow-dispat
 import { prepareGoalDelegationMaterials } from './goal-delegation-materials.js'
 import type { FileReadParams, FileReadResult } from '@agentmux/core/files'
 import { AgentMuxError, sessionSemanticResumeSourceRuns } from '@agentmux/core'
-import { goalExecutionContinuity } from '@agentmux/core/goal-responsibility'
 import { assertGoalDelegationSource, readGoalDelegationWireReport, readGoalDelegationSource, formatGoalDelegationReportMessage, goalDelegationApplication, goalReportApplication, sameGoalDelegationReport } from '@agentmux/core/goal-delegation'
 import type { GoalDelegationAuthority, GoalDelegationMethod, GoalDelegationParamsMap,
   GoalDelegationResult, GoalDelegationResultMap, GoalActivePlanQuery, GoalActivePlanResult, GoalDelegationObservation, GoalDelegationsOwner } from '@agentmux/core/goal-delegation'
@@ -42,7 +41,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
   workflowBudget?: () => Promise<{ maxConcurrent: number; maxAttempts: number }>
   closeout?: ReturnType<typeof import('./goal-worker-closeout.js').createGoalWorkerCloseout>
   constructor(private readonly demands: DemandStore,
-    private readonly runtime: Pick<GoalRuntimePort, 'agentCreation'> & Partial<Pick<GoalRuntimePort, 'resolveGoalAgent' | 'locateGoalAgentHost' | 'goalHostRuntimeId'>>,
+    private readonly runtime: Pick<GoalRuntimePort, 'agentCreation'> & Partial<Pick<GoalRuntimePort, 'resolveGoalAgent' | 'locateGoalAgentHost' | 'goalHostRuntimeId' | 'checkEndedWorker'>>,
     private readonly readMaterials?: (input: FileReadParams) => Promise<FileReadResult>,
     private readonly core?: GoalDelegationCorePort,
     private readonly readAttention?: (goalId: string, delegation: DemandDelegation) => Promise<GoalDelegationObservation['attention']>,
@@ -149,9 +148,12 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           author: { agentSessionId: attempt.workerAgentSessionId, runtimeId } } satisfies GoalPlanProposalReceipt
       }))
       await context.assertCurrent?.()
-      if (ended && attempt) await this.checkWorkerContinuity(attempt)
-      await this.demands.revisePlan(input.goalId, revision,
-        { ...authority.actor, ...(authority.hostId ? { hostId: authority.hostId } : {}), ...(authority.runtimeId ? { runtimeId: authority.runtimeId } : {}) }, proposals, assertAuthorized, ended)
+      const worker = ended && attempt ? await this.checkWorkerContinuity(attempt) : undefined
+      try {
+        await this.demands.revisePlan(input.goalId, revision,
+          { ...authority.actor, ...(authority.hostId ? { hostId: authority.hostId } : {}), ...(authority.runtimeId ? { runtimeId: authority.runtimeId } : {}) }, proposals,
+          assertAuthorized, ended, worker?.refresh)
+      } finally { worker?.dispose() }
     }
     if (method === 'goal.plan.review') {
       // The store refuses the node's own executor; any other admitted Agent or person may review.
@@ -472,25 +474,10 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     if (!this.core) throw new AgentMuxError('The original Core communication owner is unavailable. Frozen input and original Agents are retained.', 'CONTROL_UNAVAILABLE')
     return this.core
   }
-  private async checkWorkerContinuity(attempt: DemandDelegation): Promise<void> {
-    const hostId = delegationWorkerHostId(attempt)
-    const unconfirmed = new AgentMuxError('The original worker Session continuity is unconfirmed. Inspect the same Session and retry this Ticket.', 'CONTROL_UNAVAILABLE')
-    if (attempt.runtimeIdentity && await this.runtime.goalHostRuntimeId?.(hostId) !== attempt.runtimeIdentity.workerRuntimeId) throw unconfirmed
-    const worker = await this.runtime.agentCreation(hostId, attempt.workerAgentSessionId)
-    if (worker.kind === 'retired-agent' && worker.run.runId === attempt.workerRunId) return
-    if (worker.kind !== 'agent') throw unconfirmed
-    const continuity = goalExecutionContinuity(attempt.workerAgentSessionId, attempt.workerRunId, worker)
-    if (continuity === 'unknown') throw unconfirmed
-    if (continuity === 'resumed') {
-      const current = await this.requireCore().observeRun(hostId, worker.run.runId)
-      if (current.runId !== worker.run.runId) throw unconfirmed
-      if (current.state === 'running') throw new AgentMuxError(
-        'The original worker resumed this Session and is still running. Keep this attempt and check its report.', 'CONTROL_REQUEST_CONFLICT')
-      if (current.state !== 'interrupted' && current.state !== 'exited') throw unconfirmed
-      const latest = await this.runtime.agentCreation(hostId, attempt.workerAgentSessionId)
-      if (latest.kind !== 'agent' || latest.run.runId !== current.runId ||
-          goalExecutionContinuity(attempt.workerAgentSessionId, attempt.workerRunId, latest) !== 'resumed') throw unconfirmed
-    }
+  private async checkWorkerContinuity(attempt: DemandDelegation) {
+    if (!this.runtime.checkEndedWorker) throw new AgentMuxError('The original worker Session continuity is unconfirmed.', 'CONTROL_UNAVAILABLE')
+    return this.runtime.checkEndedWorker({ hostId: delegationWorkerHostId(attempt), agentSessionId: attempt.workerAgentSessionId,
+      runId: attempt.workerRunId, ...(attempt.runtimeIdentity && { runtimeId: attempt.runtimeIdentity.workerRuntimeId }) })
   }
   private async deliveryScope(saved: DemandDelegation, reply: DurableAgentMuxMessage, authorRuntimeId?: string): Promise<GoalDeliveryScope | undefined> {
     if (!saved.planNodeId || !saved.predecessors) return undefined
