@@ -3,36 +3,47 @@ const { contentTracing } = require('electron')
 const { readFile } = require('node:fs/promises')
 const { join } = require('node:path')
 
-// Change only the sticky ruler's block size. The browser must update the
-// scroll inset without restyling the conversation underneath it.
-async function measureRulerInset({ window, read, settle, temporary }) {
+// Count style resolutions too. Chromium can resolve descendants inside
+// Layout without including them in UpdateLayoutTree's elementCount.
+async function measureReadingInsets({ window, read, settle, temporary }) {
   const measure = () => read(() => ({
     height: Math.ceil(document.querySelector('.activity-ruler').getBoundingClientRect().height),
     inset: parseFloat(getComputedStyle(document.querySelector('.activity-feed')).scrollPaddingTop),
+    viewport: document.querySelector('.activity-feed').clientHeight,
     turns: document.querySelectorAll('.activity-feed .log-turn').length
   }))
+  await settle()
   const before = await measure()
   assert.ok(before.turns >= 30 && before.height === before.inset && before.height > 0)
-  await contentTracing.startRecording({ included_categories: ['devtools.timeline'] })
+  await contentTracing.startRecording({ included_categories: [
+    'devtools.timeline', 'blink', 'disabled-by-default-devtools.timeline.invalidationTracking'
+  ] })
   let file
   try {
     await read(() => {
       const ruler = document.querySelector('.activity-ruler')
       ruler.style.minHeight = Math.ceil(ruler.getBoundingClientRect().height) + 12 + 'px'
+      window.readingDensityPreview.reserve(66)
     })
     await settle()
   } finally { file = await contentTracing.stopRecording(join(temporary, 'ruler-inset.json')) }
   const changed = await measure()
   assert.ok(changed.height > before.height && changed.inset === changed.height)
+  assert.equal(changed.viewport, before.viewport - 66 - 8)
   const { traceEvents } = JSON.parse(await readFile(file, 'utf8'))
   const pid = window.webContents.getOSProcessId()
   const elements = traceEvents.filter(e => e.pid === pid && e.name === 'UpdateLayoutTree' && e.ph === 'X').map(e => e.args.elementCount)
   assert.ok(elements.length && elements.every(Number.isFinite) && elements.some(n => n > 0))
   assert.ok(Math.max(...elements) < before.turns, 'Ruler inset invalidated retained messages: ' + elements)
-  await read(() => document.querySelector('.activity-ruler').style.removeProperty('min-height'))
+  const resolutions = traceEvents.filter(e => e.pid === pid && e.name === 'StyleResolver::ResolveStyle').length
+  assert.ok(resolutions > 0 && resolutions < before.turns * 2, 'Reading inset style resolutions: ' + resolutions)
+  await read(() => {
+    document.querySelector('.activity-ruler').style.removeProperty('min-height')
+    window.readingDensityPreview.reserve(0)
+  })
   await settle()
   assert.deepEqual(await measure(), before)
-  return { before, changed, elements }
+  return { before, changed, elements, resolutions }
 }
 
 module.exports = async function rulerReturn({ window, read, until, settle, frame, temporary }) {
@@ -54,7 +65,7 @@ module.exports = async function rulerReturn({ window, read, until, settle, frame
     ] })
     await read(`window.readingDensityPreview.appearance('${width === 332 ? 'light' : 'dark'}')`)
     await until(() => Boolean(document.querySelector('[data-native-record-id="earlier-14"]') && document.querySelector('.activity-ruler__track')))
-    const inset = width === 900 ? await measureRulerInset({ window, read, settle, temporary }) : undefined
+    const inset = width === 900 ? await measureReadingInsets({ window, read, settle, temporary }) : undefined
     // Establish a place halfway down the retained originals before operating the actual timeline.
     await read(() => document.querySelector('[data-native-record-id="earlier-14"]').scrollIntoView({ block: 'center' }))
     await until(() => document.querySelector('.activity-ruler__in-view')?.textContent.includes('正在看第'))

@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { usePendingDeliveryLayout } from '../../../src/renderer/src/lib/pending-delivery-layout'
 import { DensityDesktop } from './desktop'
 import { ConversationReceiptGallery } from '../../../src/renderer/src/components/ConversationReceiptGallery'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
@@ -28,6 +29,7 @@ const watchers = new Set<(observation: ConversationObservation) => void>()
 let updated = false
 const loadingFixture = new URLSearchParams(location.search).has('loading')
 let finishRead = () => {}
+const rulerReturn = new URLSearchParams(location.search).has('ruler-return')
 const roundtrip = new URLSearchParams(location.search).has('roundtrip')
 let releaseEarlier = () => {}
 const earlierGate = roundtrip ? new Promise<void>(resolve => { releaseEarlier = resolve }) : undefined
@@ -91,6 +93,8 @@ const client = { ...reader, agentSession: () => data.session, agentSessions: () 
   submitAgentPrompt: prohibit, submitAgentMessage: prohibit, respondAgentInteraction: prohibit, catalog: () => [] } as unknown as AgentMuxHostedClient
 const mobilePlatform = { ...createBrowserPlatform(), copyText: async (text: string) => { copies.push(text); return true } }
 function Scene() {
+  const body = useRef<HTMLDivElement>(null)
+  const layout = usePendingDeliveryLayout({ boundaryRef: body, bodyRef: body })
   const [mode, setMode] = useState('desktop'), [revision, setRevision] = useState(0)
   const [visible, setVisible] = useState(true)
   const [draft, setDraft] = useState(data.expected.draft)
@@ -99,13 +103,18 @@ function Scene() {
       setMode(next)
     }, visible: setVisible, finishRead, releaseEarlier, armRetry: () => { retryAllowed = true }, finishRetry, profileName, setProfileName,
     appearance: (appAppearance: 'dark' | 'light') => updateThemeSelection({ appAppearance }),
+    reserve(overlap: number) {
+      const rect = body.current!.getBoundingClientRect()
+      layout.reserveReadingSpace?.(overlap ? new DOMRect(rect.left, rect.bottom - overlap, rect.width, overlap) : null)
+    },
     unrelated: () => setRevision(value => value + 1),
     append: () => { updated = true; for (const listener of watchers) listener({ ...data.frame.scope, hostId: 'local', agentSessionId: data.expected.sessionId,
       sourceHostId: data.frame.sourceHostId, source: data.frame.scope.sources.find((source: { kind: string }) => source.kind === 'native'), kind: 'invalidated' }) }
   } })
   return <main className="reading-density-preview" data-scene={mode} data-revision={revision}>
     <header><strong>Conversation</strong><span>原记录与来源贡献</span></header>
-    <div className={mode === 'mobile' ? 'reading-density-preview__reading mobile-app' : 'reading-density-preview__reading'}>
+    <div ref={body} data-observation-surface={rulerReturn ? 'workflow' : undefined}
+      className={`reading-density-preview__reading${mode === 'mobile' ? ' mobile-app' : rulerReturn ? ' agent-body' : ''}`}>
       {receiptGallery ? <DesktopClientUiProvider><ConversationReceiptGallery /></DesktopClientUiProvider>
         : mode === 'mobile' ? <MobileConversationSurface client={client} agentSessionId={data.expected.sessionId} displayName="Conversation review"
         connection={{ state: 'connected', message: 'Private original reading sample' }} platform={mobilePlatform} />
