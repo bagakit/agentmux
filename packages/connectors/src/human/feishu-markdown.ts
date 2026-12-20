@@ -2,13 +2,23 @@ import type { Nodes } from 'mdast'
 import { parseFragment } from 'parse5'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
-import { line, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
+import { line, styled, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
 
 const parser = unified().use(remarkParse)
 const native = /<br\s*\/?>|<(a|font|at)\s[^<>]*>([^<]*)<\/\1\s*>|&sim;/giu
 const escape = (text: string) => text.replace(/[\\`*_{}[\]()<>~&|]/gu, '\\$&')
 
-export function cardTone(value: unknown): FeishuStyle['tone'] {
+export function cardTone(value: unknown, structured = false): FeishuStyle['tone'] {
+  if (structured) switch (value) {
+    case 'neutral': case 'gray': case 'grey': return 'neutral'
+    case 'purple': case 'teal': case 'pink': case 'yellow': case 'orange': return value
+    case 'violet': return 'purple'
+    case 'turquoise': return 'teal'
+    case 'carmine': return 'pink'
+    case 'indigo': return 'info'
+    case 'wathet': return 'info'
+    case 'lime': return 'success'
+  }
   switch (value) {
     case 'blue': case 'primary': return 'info'
     case 'green': return 'success'
@@ -61,7 +71,7 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
       const attr = (key: string) => node.attrs.find(a => a.name === key)?.value
       const label = cardEntities(inner!)
       if (node.tagName === 'at') {
-        const id = attr('id') ?? ''
+        const id = attr('id') ?? attr('user_id') ?? ''
         if (!/^(?:[\w-]{1,128}|@_(?:user_\d{1,56}|all))$/u.test(id)) { prose(raw); continue }
         const name = line(label) || out.labels.get(id) || id
         const display = name.startsWith('@') ? name : '@' + name
@@ -74,7 +84,7 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
         if (source) markdown += raw
         else out.link(href, label, style)
       } else {
-        const tone = cardTone(attr('color'))
+        const tone = cardTone(attr('color'), out.rich === 'structured')
         if (!source && tone) out.text(label, { ...style, tone })
         else emit(label, inner!)
       }
@@ -85,7 +95,7 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
   // Use parser positions to protect spans, fenced and indented code and
   // Markdown destinations without splitting emphasis around a native tag.
   let cursor = 0
-  const styledTags = out.rich === 'styled' && !run && /<(?:at|font)\s/iu.test(value)
+  const styledTags = styled(out) && !run && /<(?:at|font)\s/iu.test(value)
   if (styledTags || /[`~]|^(?: {4}|\t)|\]\(/mu.test(value)) {
     const visit = (node: Nodes) => {
       if (node.type === 'inlineCode' || node.type === 'code' || node.type === 'link' || node.type === 'image') {

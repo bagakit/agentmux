@@ -155,6 +155,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
   return {
     adapterId,
     messageParts: feishuMessageParts,
+    structuredParts: true,
     resourceKeys: feishuResourceKeys,
     async resource(source, event, key, current, signal) {
       const user = await verify(selection(source.accountId), signal)

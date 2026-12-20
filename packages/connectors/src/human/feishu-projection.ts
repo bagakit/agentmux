@@ -3,8 +3,9 @@ import type { ContextMessageStyle } from '@agentmux/core'
 export type FeishuNode = Record<string, unknown>
 export type MediaKind = 'image' | 'file' | 'audio' | 'video'
 export type FeishuStyle = ContextMessageStyle
+export type Alignment = NonNullable<FeishuStyle['align']>
 export type FeishuProjection = {
-  rich: boolean | 'styled'
+  rich: boolean | 'styled' | 'structured'
   collecting?: true
   probe?: { mode: 'any' | 'text'; found(): void }
   readonly done?: boolean
@@ -14,9 +15,24 @@ export type FeishuProjection = {
   beginDisclosure?(title: () => void, expanded: boolean): () => void
   link(href: unknown, label: string, style?: FeishuStyle): void
   markdown(value: string, style?: FeishuStyle): void
-  code(value: string, style?: FeishuStyle): void
+  code(value: string, style?: FeishuStyle, language?: unknown): void
   media(id: unknown, kind: MediaKind, name?: string): boolean
-  table(header: string[], rows: string[][], markdownColumns: number[]): void
+  table(header: string[], rows: string[][], markdownColumns: number[], align?: (Alignment | null)[]): void
+  columns?(columns: FeishuNode[], render: (column: FeishuNode) => void): void
+}
+
+export function styled(out: FeishuProjection) {
+  return out.rich === 'styled' || out.rich === 'structured'
+}
+
+export function alignment(value: unknown) {
+  if (value === 'left' || value === 'center' || value === 'right') return value
+}
+
+export function emoji(node: FeishuNode, out: FeishuProjection, style?: FeishuStyle, label?: string) {
+  const key = line(node.emoji_type ?? node.key)
+  const text = label || (key ? '[' + key + ']' : line(node.token))
+  if (text) out.text(text, out.rich === 'structured' ? { ...style, role:'emoji' } : style)
 }
 
 export function object(value: unknown): value is FeishuNode {

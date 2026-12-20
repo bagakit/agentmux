@@ -2,7 +2,7 @@ import { contextTableText, type ContextMessagePart, type ContextSignal } from '@
 import { projectFeishuCard } from './feishu-card.js'
 import { cardEntities, projectFeishuMarkdown } from './feishu-markdown.js'
 import { resourceUnavailable } from './message-resource.js'
-import { hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, webLink,
+import { emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, styled, webLink,
   type FeishuNode as Node, type FeishuProjection, type FeishuStyle, type MediaKind } from './feishu-projection.js'
 
 const validName = (value: unknown): value is string =>
@@ -105,16 +105,14 @@ function projectPostContent(content: unknown, out: FeishuProjection) {
       case 'at': {
         const key = line(value.user_id ?? value.id)
         const name = line(value.user_name ?? value.name) || out.labels.get(key) || key
-        if (name) out.text(mention(name), out.rich === 'styled' ? { ...style, role: 'mention' } : undefined)
+        if (name) out.text(mention(name), styled(out) ? { ...style, role: 'mention' } : undefined)
         return
       }
       case 'md': case 'markdown': case 'lark_md': return projectFeishuMarkdown(caption, out, style)
-      case 'code_block': return out.code(caption, style)
-      case 'emotion':
-        if (nonblank(value.emoji_type)) out.text('[' + line(value.emoji_type) + ']', style)
-        return
+      case 'code_block': return out.code(caption, style, value.language)
+      case 'emoji': case 'emotion': return emoji(value, out, style, caption)
       case 'hr':
-        if (out.rich === 'styled') out.text('───', { role: 'divider' })
+        if (styled(out)) out.text('───', { role: 'divider' })
         else out.text('\n')
         return
       default: out.text(value.un_escape === true && !out.collecting ? cardEntities(caption) : caption, style)
@@ -154,12 +152,64 @@ function projectPost(body: Node, out: FeishuProjection) {
   }
 }
 
-function projectBody(kind: ContextSignal['kind'], body: Node, out: FeishuProjection) {
+// These Open API messages share the 'other' envelope. Never infer a type
+// from opaque identifiers or turn a sticker/folder key into a download.
+const otherLabels = new Map([
+  ['sticker','Sticker'], ['folder','Folder'], ['share_chat','Shared group'], ['share_user','Shared contact'],
+  ['location','Location'], ['video_chat','Meeting'], ['todo','Task'], ['vote','Poll'],
+  ['share_calendar_event','Calendar event'], ['share_calendar','Calendar'], ['general_calendar','Calendar'],
+  ['hongbao','Red packet'], ['merge_forward','Forwarded messages']
+])
+
+export function knownOtherType(type: string) {
+  return otherLabels.has(type)
+}
+
+function projectOther(type: string, body: Node, out: FeishuProjection) {
+  const detail = (text: unknown) => {
+    if (nonblank(text)) { out.separate(); out.text(text) }
+  }
+  if (!(type === 'hongbao' && nonblank(body.text) || type === 'merge_forward' && nonblank(body.content)))
+    out.text(otherLabels.get(type)!, {role:'title'})
+  for (const value of [body.title, body.text, body.content, body.description]) detail(value)
+  switch (type) {
+    case 'folder': detail(body.file_name); break
+    case 'location': {
+      detail(body.name)
+      const {latitude, longitude} = body
+      const coordinate = (value: unknown, limit: number) => typeof value === 'string' &&
+        /^-?\d{1,3}(?:\.\d+)?$/u.test(value) && Math.abs(Number(value)) <= limit
+      if (coordinate(latitude, 90) && coordinate(longitude, 180)) detail(latitude + ', ' + longitude)
+      break
+    }
+    case 'share_calendar_event': case 'share_calendar': case 'general_calendar':
+      detail(body.summary)
+      detail(body.start_time)
+      detail(body.end_time)
+      break
+    case 'video_chat': detail(body.topic); detail(body.start_time); break
+    case 'todo':
+      if (object(body.summary)) { out.separate(); projectPost(body.summary, out) }
+      else detail(body.summary)
+      detail(body.due_time)
+      break
+    case 'vote':
+      detail(body.topic)
+      if (Array.isArray(body.options)) for (const option of body.options) {
+        const text = object(option) ? option.text : option
+        if (nonblank(text)) detail('• ' + text)
+      }
+      break
+  }
+}
+
+function projectBody(kind: ContextSignal['kind'], body: Node, out: FeishuProjection, nativeType?: string) {
   switch (kind) {
     case 'post': return projectPost(body, out)
     case 'card': return projectFeishuCard(body, out)
     case 'video': case 'audio': case 'file': case 'image': return attachment(body, kind, out)
     case 'other': {
+      if (nativeType && knownOtherType(nativeType)) return projectOther(nativeType, body, out)
       const notice = systemText(body)
       if (notice) out.text(notice)
       else for (const field of [body.title, body.text, body.content, body.description]) {
@@ -194,12 +244,29 @@ function boundedParts(parts: ContextMessagePart[]) {
 }
 
 /** Personal, offline projection. Never execute card actions or fetch a URL from the body. */
-export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled' = true): ContextMessagePart[] | undefined {
+export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection['rich'] = true): ContextMessagePart[] | undefined {
   if (!event.text || event.retained || event.deleted) return
   const labels = displayLabels(event.mentionLabels)
   if (event.kind === 'text') {
     if (!labels.size) return
-    const value = event.text.replace(/@_(?:user_\d+|all)\b/gu, key => labels.get(key) ?? key)
+    const nativeMention = /@_(?:user_\d+|all)\b/gu
+    if (rich === 'structured') {
+      const parts: ContextMessagePart[] = []
+      let offset = 0
+      for (const match of event.text.matchAll(nativeMention)) {
+        const name = labels.get(match[0])
+        if (!name) continue
+        if (match.index > offset) parts.push({kind:'text',text:event.text.slice(offset,match.index)})
+        parts.push({kind:'text',text:name,style:{role:'mention'}})
+        offset = match.index + match[0].length
+        if (parts.length > 1024) break
+      }
+      if (!parts.length) return
+      if (offset < event.text.length) parts.push({kind:'text',text:event.text.slice(offset)})
+      const styled = boundedParts(parts)
+      if (styled) return styled
+    }
+    const value = event.text.replace(nativeMention, key => labels.get(key) ?? key)
     return value === event.text ? undefined : boundedParts([{ kind: 'text', text: value }])
   }
   let body: unknown
@@ -207,10 +274,15 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
   if (!object(body)) return
   const parts: ContextMessagePart[] = []
   const saved = new Set(event.resources)
-  let styled = rich === 'styled'
+  let withStyles = rich === 'styled' || rich === 'structured'
   let boundary = 0
+  let columnStart = -1
   function hint(style?: FeishuStyle) {
-    return styled && style && Object.keys(style).length ? { style } : {}
+    if (style?.level && style.role !== 'title') {
+      style = { ...style }
+      delete style.level
+    }
+    return withStyles && style && Object.keys(style).length ? { style } : {}
   }
   function text(value: string, style?: FeishuStyle) {
     if (!value) return
@@ -243,9 +315,34 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
       }
     }
   }
+  function columns(columns: Node[], render: (column: Node) => void) {
+    const index = parts.length
+    const sizes: number[] = []
+    const weights: number[] = []
+    const marker = {kind:'columns' as const, sizes, weights}
+    parts.push(marker)
+    const outer = columnStart
+    for (const column of columns) {
+      const start = parts.length
+      columnStart = boundary = start
+      render(column)
+      if (!parts.slice(start).some(part => part.kind !== 'text' || part.text.trim())) {
+        parts.length = start
+        continue
+      }
+      sizes.push(parts.length - start)
+      const weight = column.weight
+      weights.push(typeof weight === 'number' && Number.isInteger(weight) && weight >= 1 && weight <= 100 ? weight : 1)
+    }
+    columnStart = outer
+    if (sizes.length < 2) parts.splice(index, 1)
+    else if (weights.every(value => value === 1)) parts[index] = { kind:'columns', sizes }
+    boundary = parts.length
+  }
   const projection: FeishuProjection = {
-    rich, labels, text, ...(styled && {beginDisclosure}),
+    rich, labels, text, ...(withStyles && {beginDisclosure}), ...(rich === 'structured' && { columns }),
     separate() {
+      if (parts.length === columnStart) return
       const last = parts.at(-1)
       if (last && (last.kind !== 'text' || !last.text.endsWith('\n'))) text('\n')
     },
@@ -257,8 +354,9 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
     markdown(value, style) {
       if (value) parts.push({ kind: 'text', text: value, format: 'markdown', ...hint(style) })
     },
-    code(value, style) {
-      if (value) parts.push({ kind: 'text', text: value, format: 'code', ...hint(style) })
+    code(value, style, language) {
+      const named = rich === 'structured' && typeof language === 'string' && /^[a-zA-Z0-9_+#.-]{1,48}$/u.test(language)
+      if (value) parts.push({ kind: 'text', text: value, format: 'code', ...hint(style), ...(named && { language }) })
     },
     media(id, kind, name) {
       if (!resourceKey(id) || !saved.has(id)) return false
@@ -266,23 +364,25 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
       parts.push({ kind, resourceId: id, ...(label && { name: label }) })
       return true
     },
-    table(header, rows, markdownColumns) {
+    table(header, rows, markdownColumns, align) {
       if (!header.length || header.length * (rows.length + 1) > 2048) return
-      const table = { kind: 'table' as const, header, rows, ...(markdownColumns.length && { markdownColumns }) }
+      const table = { kind: 'table' as const, header, rows, ...(markdownColumns.length && { markdownColumns }),
+        ...(rich === 'structured' && align?.some(Boolean) && { align }) }
       const value = contextTableText(table)
       if (value.trim() && value.length <= 65536) parts.push(table)
     }
   }
-  projectBody(event.kind, body, projection)
+  projectBody(event.kind, body, projection, event.nativeType)
   const result = boundedParts(parts)
   // Styling can split a long paragraph into more runs than the public page
   // admits. Its readable rich projection must remain available.
-  if (!result && styled && parts.some(part => 'style' in part)) {
-    styled = false
+  if (!result && rich === 'structured') return feishuMessageParts(event, 'styled')
+  if (!result && withStyles && parts.some(part => 'style' in part)) {
+    withStyles = false
     boundary = 0
     delete projection.beginDisclosure
     parts.length = 0
-    projectBody(event.kind, body, projection)
+    projectBody(event.kind, body, projection, event.nativeType)
     return boundedParts(parts)
   }
   return result

@@ -2,7 +2,7 @@ import { discoveryLimits } from '@agentmux/core/context-discovery'
 import { AgentMuxError, parseContextSignal, type ContextRange, type ContextSignal, type ContextSource } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
-import { feishuMentionLabels, feishuResources, feishuSenderName } from './feishu-content.js'
+import { feishuMentionLabels, feishuResources, feishuSenderName, knownOtherType } from './feishu-content.js'
 import { historyWindow, topicHistory } from './history.js'
 
 export const chats = '/im/v1/chats'
@@ -77,6 +77,9 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
   if (event.kind !== 'text' && event.kind !== 'other') {
     try { body = JSON.parse(content) }
     catch { throw new AgentMuxError('Invalid structured message content.', 'FEISHU_CONTENT_INVALID') }
+  }
+  if (event.kind === 'other' && knownOtherType(row.msg_type)) {
+    try { return parseContextSignal({ ...event, nativeType:row.msg_type }) } catch { /* Keep the original at the record limit. */ }
   }
   // Optional names can exceed the remaining record budget. The original
   // body, IDs, resource references and page must still pass full validation.

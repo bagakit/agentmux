@@ -1,10 +1,12 @@
-import { hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey,
+import { alignment, emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, styled,
   type FeishuNode as Node, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
 import { cardEntities, cardTone, projectFeishuMarkdown } from './feishu-markdown.js'
+import { projectChart } from './feishu-chart.js'
 
 const array = (value: unknown): value is unknown[] => Array.isArray(value) && value.length > 0
 const fields = (node: Node): Node => object(node.property) ? { ...node.property, ...node } : node
 const controls = new Set<unknown>(['select_static','multi_select_static','input','overflow','select_img'])
+const captions = new Set<unknown>(['checker','date_picker','picker_datetime','picker_time','multi_select_person','select_person'])
 const markdownTags = new Set<unknown>(['markdown_v1','markdown','lark_md','md'])
 const readable = (value: unknown): value is string => nonblank(value) && nonblank(cardEntities(value))
 const readableMarkdown = (value: unknown): value is string => nonblank(value) &&
@@ -77,21 +79,30 @@ function table(node: Node, out: FeishuProjection, inline: (node: Node) => string
   const markdownColumns: number[] = []
   const header = keys.map((key, index) => {
     const field = columns.get(key)!
-    if (out.rich === 'styled' && field.data_type === 'lark_md') markdownColumns.push(index)
+    if (styled(out) && (field.data_type ?? field.dataType) === 'lark_md') markdownColumns.push(index)
     return line(label(field.display_name ?? field.displayName)) || line(key)
   })
-  out.table(header, node.rows.filter(object).map(row => keys.map(key => cell(row[key], inline))), markdownColumns)
+  const align = out.rich === 'structured' ? keys.map(key => {
+    const field = columns.get(key)!
+    return alignment(field.horizontal_align ?? field.horizontalAlign) ?? null
+  }) : undefined
+  out.table(header, node.rows.filter(object).map(row => keys.map(key => cell(row[key], inline))), markdownColumns, align)
 }
 
-function styleOf(node: Node, parent?: FeishuStyle): FeishuStyle | undefined {
+function styleOf(node: Node, structured: boolean, parent?: FeishuStyle): FeishuStyle | undefined {
   const style = object(node.textStyle) ? node.textStyle : undefined
   const marks = nativeMarks(style?.attributes ?? node.style, parent?.marks)
   if (node.tag === 'markdown_emphasis') marks.add('italic')
   if (node.tag === 'code_span') marks.add('code')
-  const tone = cardTone(style?.color ?? node.color ?? node.template ?? node.type)
+  const tone = cardTone(style?.color ?? node.color ?? node.template ?? node.type, structured)
   const role = node.tag === 'button' ? 'action' : node.tag === 'blockquote' ? 'quote'
-    : node.tag === 'heading' ? 'title' : node.tag === 'note' ? 'note' : undefined
-  if (tone || role || marks.size) return { ...parent, ...(role && {role}), ...(tone && {tone}), ...(marks.size && {marks:[...marks]}) }
+    : node.tag === 'heading' ? 'title' : node.tag === 'note' ? 'note'
+    : structured && (node.tag === 'text_tag' || node.tag === 'number_tag') ? 'tag' : undefined
+  const align = structured && alignment(node.text_align ?? node.textAlign ?? node.horizontal_align ?? node.horizontalAlign)
+  const level = structured && role === 'title' && node.level
+  if (tone || role || marks.size || align) return { ...parent, ...(role && {role}), ...(tone && {tone}),
+    ...(marks.size && {marks:[...marks]}), ...(align && {align}),
+    ...(level === 1 || level === 2 || level === 3 || level === 4 || level === 5 || level === 6 ? {level} : {}) }
   return parent
 }
 
@@ -119,7 +130,20 @@ function codeText(node: Node) {
  * A callback, form value or attached metadata cannot become a message link
  * or media reference. Collection uses this same traversal for native keys. */
 export function projectFeishuCard(body: Node, target: FeishuProjection) {
-  const visibility = {any:new WeakMap<object, boolean>(), text:new WeakMap<object, boolean>()}
+  const cache = () => ({any:new WeakMap<object, boolean>(), text:new WeakMap<object, boolean>()})
+  const primary = cache()
+  const supplemental = cache()
+  let visibility = primary
+  // Supplemental captions must not displace the visible body or language
+  // which owns an already archived image. Try them only for an empty choice.
+  function select<T>(out: FeishuProjection, read: () => T) {
+    const first = read()
+    if (first != null || out.probe) return first
+    visibility = supplemental
+    const result = read()
+    visibility = primary
+    return result
+  }
   function cellText(node: Node) {
     let value = ''
     const append = (text: string) => { value += text }
@@ -139,7 +163,9 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     const attachment = body.json_attachment ?? body.jsonAttachment
     const people = object(attachment) && attachment.persons
     const entry = object(people) && Object.hasOwn(people, key) && people[key]
-    return object(entry) && line(displayLabel(entry.content)) || out.labels.get(key)
+    const extra = !out.probe || visibility !== primary
+    return object(entry) && line(displayLabel(entry.content ?? (extra && (entry.name ?? entry.display_name ?? entry.en_us_name)))) ||
+      out.labels.get(key)
   }
   function visible(value: unknown, depth: number, markdown = false, mode: 'any' | 'text' = 'any'): value is Node | string | unknown[] {
     if (!object(value) && !array(value)) return readable(value)
@@ -174,23 +200,27 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     if (!object(value)) return
     const node = fields(value)
     const { tag } = node
-    const style = out.collecting ? undefined : styleOf(node, parent)
+    const structured = out.rich === 'structured'
+    const extra = !out.probe || visibility !== primary
+    const style = out.collecting ? undefined : styleOf(node, structured, parent)
     const next = (child: unknown, nested = style, flow = inline, md = markdown) => visit(child, depth + 1, out, nested, flow, md)
     const usable = (child: unknown) => visible(child, depth + 1, markdown)
+    const chosenBody = () => node.i18n_elements || node.i18nElements
+      ? select(out, () => bodyElements(node, usable)) : bodyElements(node, usable)
     const block = (child: unknown, role?: FeishuStyle['role']) => {
       if (child == null) return
       out.separate()
-      next(child, role && out.rich === 'styled' ? { ...style, role } : style, false)
+      next(child, role && styled(out) ? { ...style, role } : style, false)
     }
     switch (tag) {
       case 'br': out.text('\n'); return
       case 'collapse_divider': return
       case 'hr':
-        if (out.rich === 'styled') out.text('───', {role:'divider'})
+        if (styled(out)) out.text('───', {role:'divider'})
         else out.text('\n')
         return
       case 'table': if (!inline || out === target || out.probe) table(node, out, cellText); return
-      case 'code_block': if (!out.collecting) out.code(codeText(node), style); return
+      case 'code_block': if (!out.collecting) out.code(codeText(node), style, node.language); return
       case 'code_span': {
         if (out.collecting) return
         const literal = markdown ? cardEntities(label(node)) : label(node)
@@ -213,7 +243,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
           const name = listName(fields(entry), out)
           if (!name) continue
           if (separated) out.text(', ', style)
-          out.text(name, { ...style, role:'mention' })
+          out.text(name, { ...style, role:structured ? 'person' : 'mention' })
           separated = true
         }
         return
@@ -221,17 +251,23 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       case 'at_all': case 'at': case 'person': case 'person_v1': {
         if (out.collecting) return
         const key = line(node.user_id ?? node.userID ?? (node.property ? undefined : node.id))
-        const name = line(node.user_name ?? node.name) || line(label(node)) || out.labels.get(key) ||
+        const name = line(node.user_name ?? node.name) || line(label(node)) || (key && listName({id:key}, out)) ||
           (tag === 'at_all' ? 'all' : key)
-        if (name) out.text(tag.startsWith('at') && !name.startsWith('@') ? '@' + name : name, { ...style, role:'mention' })
+        const at = tag.startsWith('at')
+        if (name) out.text(at && !name.startsWith('@') ? '@' + name : name, { ...style, role:structured && !at ? 'person' : 'mention' })
         return
       }
-      case 'emotion': case 'emoji': {
-        const name = line(node.emoji_type ?? node.key)
-        out.text(label(node) || (name ? '[' + name + ']' : line(node.token)), style)
+      case 'emotion': case 'emoji': return emoji(node, out, style, label(node))
+      case 'local_datetime': {
+        if (!extra) return out.text(label(node.fallbackText), style)
+        const fallback = displayLabel(node.fallbackText ?? node.fallback_text) || displayLabel(node)
+        if (fallback) out.text(fallback, style)
+        else if (typeof node.milliseconds === 'number' && Number.isSafeInteger(node.milliseconds)) {
+          const instant = new Date(node.milliseconds)
+          if (Number.isFinite(instant.getTime())) out.text(instant.toISOString(), style)
+        }
         return
       }
-      case 'local_datetime': out.text(label(node.fallbackText), style); return
       case 'img': case 'image': image(node, out, style); return
       case 'file': case 'video': case 'audio': case 'media': {
         const name = out.collecting ? '' : displayLabel(line(node.file_name ?? node.name)) || displayLabel(node)
@@ -263,7 +299,8 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
         return
       }
       case 'action':
-        if (array(node.actions)) next(node.actions.filter(child => object(child) && (child.tag === 'button' || controls.has(child.tag))))
+        if (array(node.actions)) next(node.actions.filter(child => object(child) &&
+          (child.tag === 'button' || controls.has(child.tag) || extra && captions.has(child.tag))))
         return
     }
 
@@ -277,7 +314,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       return
     }
 
-    if (controls.has(tag)) {
+    if (controls.has(tag) || extra && captions.has(tag)) {
       if (out.collecting && tag !== 'select_img') return
       const action: FeishuStyle = { ...style, role:'action' }
       const caption = (value: string) => {
@@ -286,10 +323,17 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
         out.text(value, action)
       }
       if (!out.collecting) {
-        caption(displayLabel(node.label))
-        if (!out.done) caption(displayLabel(node.placeholder) || displayLabel(node.text ?? content(node)))
+        if (tag === 'checker') {
+          const text = displayLabel(node.text ?? content(node)) || displayLabel(node.label)
+          const state = typeof node.checked === 'boolean' ? node.checked ? '☑' : '☐' : ''
+          caption([state, text].filter(Boolean).join(' '))
+        } else {
+          caption(displayLabel(node.label))
+          if (!out.done) caption(displayLabel(node.placeholder) || displayLabel(node.text ?? content(node)))
+        }
       }
-      if (tag !== 'input' && array(node.options)) for (const option of node.options) {
+      if ((tag === 'select_static' || tag === 'multi_select_static' || tag === 'select_img' || tag === 'overflow') &&
+          array(node.options)) for (const option of node.options) {
         if (out.done) break
         if (!object(option)) continue
         if (out.collecting) {
@@ -311,7 +355,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     if (panel) {
       const title = !out.collecting && panelTitle(node, value => visible(value, depth + 1, false, 'text'))
       if (title && out.probe) return out.probe.found()
-      body = bodyElements(node, usable)
+      body = chosenBody()
       if (title) {
         if (array(body)) {
           const divider = body.findIndex(item => object(item) && item.tag === 'collapse_divider')
@@ -345,12 +389,17 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       else next(text)
     }
     if (out.done) return
-    const main = panel ? body : bodyElements(node, usable)
+    if (tag === 'chart' && extra) projectChart(node, out)
+    const main = panel ? body : chosenBody()
     if (main !== undefined) {
-      if (inline && !panel) next(main)
+      if (tag === 'heading') next(main, style, true)
+      else if (inline && !panel) next(main)
       else block(main)
     }
-    block(node.columns)
+    if (tag === 'column_set' && out.columns && array(node.columns) && node.columns.every(object)) {
+      out.separate()
+      out.columns(node.columns.map(fields), column => visit(column, depth + 2, out, style, false, markdown))
+    } else block(node.columns)
     block(node.fields)
     block(node.description)
     block(node.extra)
@@ -359,7 +408,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       next(images.filter(item => object(item) && (item.tag === 'img' || item.tag === 'image')))
     endDisclosure?.()
   }
-  visit(localized(body, value => visible(value, 0)) ?? body, 0, target)
+  visit(select(target, () => localized(body, value => visible(value, 0))) ?? body, 0, target)
 }
 
 const inlineTags = new Set(['text','plain_text','at','at_all','br','code_span','emoji','link','local_datetime',

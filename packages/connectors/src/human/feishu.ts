@@ -96,6 +96,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
   return {
     adapterId: 'feishu',
     messageParts: feishuMessageParts,
+    structuredParts: true,
     resourceKeys: feishuResourceKeys,
     async resource(source, event, key, current, signal) {
       const type = feishuResourceType(event, key)
