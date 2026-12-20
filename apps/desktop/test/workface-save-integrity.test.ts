@@ -571,6 +571,29 @@ describe('a merge never hides a Tab or produces a graph Core rejects', () => {
     expect(merged.graph.layouts.project!.groups.map(group => group.tabOrder)).toEqual([['a'], ['c']])
   })
 
+  it.each(['Tab', 'Region'])('retains a %s first written during a lost acknowledgement if another Group acquired it', kind => {
+    const ids = kind === 'Tab' ? ['a', 'c'] : ['a', 'b', 'c']
+    const base = derive(ids, {}, split(ids)), attempted = original(), remote = structuredClone(attempted)
+    remote.layouts.project = addTabOccurrence(remote.layouts.project!, 'side', 'b')!
+    const merged = reconcileSpatialGraphs(base, structuredClone(base), remote, attempted)
+    expect(merged.graph.layouts.project!.groups.find(group => group.id === 'side')?.tabOrder).toContain('b')
+    expect(merged.graph.tabs.find(tab => tab.tabId === 'b')).toEqual(remote.tabs.find(tab => tab.tabId === 'b'))
+    expect(merged.graph.tabLayouts.b).toEqual(remote.tabLayouts.b)
+    expect(merged.graph.regions.find(region => region.regionId === 'agent')).toMatchObject({ agentSessionId: 'original-session' })
+    expect(merged.conflicts).toContainEqual({ key: 'tabs:b:new-placement' })
+  })
+
+  it.each(['first', 'last'])('leaves no dangling selection when the last Tab in a Group closes %s during a focus conflict', order => {
+    const base = derive(['a', 'c'], {}, split(['a', 'c'])), focused = structuredClone(base)
+    focused.layouts.project!.activeGroupId = base.layouts.project!.activeGroupId === 'side' ? 'group' : 'side'
+    const closed = derive(['a'])
+    const merged = order === 'first' ? reconcileSpatialGraphs(base, focused, closed) : reconcileSpatialGraphs(base, closed, focused)
+    expect(merged.graph.tabs.map(tab => tab.tabId)).toEqual(['a'])
+    const groups = merged.graph.layouts.project!.groups
+    expect(groups.flatMap(group => group.tabOrder)).toEqual(['a'])
+    expect(groups.flatMap(group => [group.activeTabId, ...group.recentTabIds])).not.toContain('c')
+  })
+
   it('keeps a Tab this window moved into a new Group when another writer changed the split tree', () => {
     const base = derive(['a', 'b'])
     const local = structuredClone(base)

@@ -7,6 +7,7 @@ import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { createWorkspaceLayout, moveTabToNewGroup } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
+import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 import { useAppStore } from '../src/renderer/src/store'
 import { addWorkbenchRegion, createWorkbenchTab, documentKey } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
@@ -214,7 +215,8 @@ it.each(['tab-occurrence', 'region'] as const)('keeps the original draft and rep
     expect(useAppStore.getState().tabs[survivor.id]?.regions['file-region']?.kind).toBe('file')
     expect(useAppStore.getState().documents[key]?.content).toBe('Original unsaved draft')
     expect(useAppStore.getState().dirtyDocuments[key]).toBe(true)
-    expect(JSON.parse((await api.ui.readWorkbenchState())!).state.documents[key]?.content).toBe('Original unsaved draft')
+    const raw = __AGENTMUX_WEB_PREVIEW__ ? localStorage.getItem(WORKBENCH_USER_STATE_KEY) : await api.ui.readWorkbenchState()
+    expect(JSON.parse(raw!).state.documents[key]?.content).toBe('Original unsaved draft')
     expect(applied).toBe(false)
     const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: prepared.operationId })
     expect(operation?.clientProjection).toMatchObject({ applied: false, removedRegions: [], retainedRegions: expect.arrayContaining(['file-region']) })
