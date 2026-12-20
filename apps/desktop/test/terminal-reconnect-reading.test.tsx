@@ -860,6 +860,27 @@ it('rejects a controlled checkpoint when the mounted terminal cannot persist its
   expect(api.sessions.write).not.toHaveBeenCalled()
 })
 
+it('clears a reading whose write landed without a receipt when the user returns to latest', async () => {
+  let disk: TerminalRegionReadingRecord | null = null
+  vi.spyOn(api.ui, 'readTerminalRegionReading').mockResolvedValue(null)
+  const write = vi.spyOn(api.ui, 'writeTerminalRegionReading').mockImplementation(async (_id, reading) => {
+    disk = reading
+    if (reading) throw new Error('Lost reading receipt')
+  })
+  const initial = attachment(history)
+  if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+  initial.terminal.checkpoint.readPosition = { seedId: crypto.randomUUID(), throughByte: fence, resizeRevision: 3 }
+  const terminal = await ready(initial)
+  await act(() => terminal.scrollToLine(290))
+  await expect(checkpointTerminalViewReadings()).rejects.toThrow('Lost reading receipt')
+  expect(disk).toMatchObject({ line: 290 })
+  await act(() => terminal.scrollToLine(terminal.buffer.normal.baseY))
+  await checkpointTerminalViewReadings()
+  expect(disk).toBeNull()
+  expect(write).toHaveBeenCalledTimes(2)
+  expect(terminalViewReadingsPending()).toBe(false)
+})
+
 it('restores the persisted original viewport after the Renderer forgets its Region cache', async () => {
   let saved: TerminalRegionReadingRecord | null = null
   const read = vi.spyOn(api.ui, 'readTerminalRegionReading').mockImplementation(async () => saved)
