@@ -127,7 +127,7 @@ export function focusTopicMembership(index: ReturnType<typeof createFocusCollect
 }
 
 export function focusCollectionMembers(group: FocusScanLane, members: readonly FocusScanMember[]): FocusScanLane {
-  const { orderPriority: _priority, collection, ...scope } = group
+  const { orderPriority: _priority, openingActivityAt: _opening, collection, ...scope } = group
   const result: FocusScanLane = { ...scope, activeAgentRefs: [], contextRefs: [], lastActivityAt: null }
   const active = new Set<string>(), contexts = new Set<string>()
   for (const topic of members) {

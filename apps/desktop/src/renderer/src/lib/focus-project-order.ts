@@ -5,8 +5,9 @@ import { compareFocusWork } from '@agentmux/client-ui/focus-order'
 
 export type FocusProjectOrder = 'priority' | 'activity' | 'delivery' | 'interaction' | 'name'
 export type FocusProjectFilter = (members: readonly FocusScanLane[]) => FocusScanLane[]
-type Rank = { lastActivityAt: number; priority: number; index: number }
+type Rank = { lastActivityAt: number; openingActivityAt: number; priority: number; index: number }
 export type FocusPosition = {
+  openedAt: number
   order: FocusProjectOrder
   revision: number
   ranks: ReadonlyMap<string, Rank>
@@ -58,7 +59,7 @@ function groupTime(lanes: readonly FocusScanLane[], visible: readonly FocusScanL
   return result
 }
 
-type Group = FocusGroupTime & { lanes: FocusScanLane[]; priority: number; name: string }
+type Group = FocusGroupTime & { openingActivityAt: number; lanes: FocusScanLane[]; priority: number; name: string }
 
 /** One sortable slot per displayed project. Keep the original sections and their preference keys. */
 export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: readonly FocusProjectPreference[],
@@ -71,15 +72,16 @@ export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: r
     const topics = frame.topics?.lanes ?? []
     const members = [...frame.lanes, ...topics]
     const visible = filter ? filter(members) : members
-    let priority = Infinity
+    let priority = Infinity, openingActivityAt = 0
     for (const lane of members) {
       owner.set(focusScanOrderKey(lane), key)
       priority = Math.min(priority, lane.orderPriority ?? Infinity)
+      openingActivityAt = Math.max(openingActivityAt, lane.openingActivityAt ?? 0)
     }
     const orderTime = { ...groupTime(members, visible, deliveries, interactions),
       topics: topics.length ? groupTime(topics, visible, deliveries, interactions) : undefined }
     const rows = visible.map(lane => ({ ...lane, orderTime }))
-    groups.set(key, { lanes: rows, priority, name, ...orderTime })
+    groups.set(key, { lanes: rows, priority, name, openingActivityAt, ...orderTime })
   }
   const pins = new Set<string>()
   for (const preference of preferences) {
@@ -99,10 +101,17 @@ export function focusProjectRoute({ groups, pins }: Groups, order: FocusProjectO
     ? group.delivery?.at ?? 0 : group.interactionAt ?? group.lastActivityAt ?? 0
   const ranks = new Map<string, Rank>()
   const retained: string[] = [], incoming: string[] = []
+  let restore = false
+  const opening = continuing && order === 'activity' && revision === 0
   for (const [key, group] of groups) {
     const old = prior?.ranks.get(key)
     const current = at(group)
-    ranks.set(key, { lastActivityAt: current, priority: group.priority, index: old?.index ?? prior?.ranks.size ?? 0 })
+    // A live update must not move this neighbour when another project's
+    // pre-visit directory or Session evidence arrives late.
+    const openingActivityAt = opening && current >= prior.openedAt
+      ? Math.max(old?.openingActivityAt ?? 0, group.openingActivityAt) : current
+    ranks.set(key, { lastActivityAt: current, openingActivityAt, priority: group.priority, index: old?.index ?? prior?.ranks.size ?? 0 })
+    if (opening && old?.lastActivityAt && openingActivityAt > old.openingActivityAt) restore = true
     if (continuing && order !== 'name' && old && !!old.lastActivityAt === !!current &&
       (order !== 'priority' || old.priority === group.priority)) retained[old.index] = key
     else incoming.push(key)
@@ -111,6 +120,14 @@ export function focusProjectRoute({ groups, pins }: Groups, order: FocusProjectO
     const first = ranks.get(left)!, second = ranks.get(right)!
     if (order === 'name') return groups.get(left)!.name.localeCompare(groups.get(right)!.name, undefined, { numeric: true, sensitivity: 'base' })
     return order === 'priority' ? compareFocusWork(first, second) : second.lastActivityAt - first.lastActivityAt
+  }
+  // Only reorder slots with pre-visit facts. A project first seen live keeps
+  // the slot it entered against the current clocks, even between two old projects.
+  if (restore) {
+    const openingTime = (key: string) => ranks.get(key)!.openingActivityAt
+    const known = retained.filter(openingTime).sort((left, right) => openingTime(right) - openingTime(left))
+    let index = 0
+    retained.forEach((key, slot) => { if (openingTime(key)) retained[slot] = known[index++]! })
   }
   const byCurrentFacts = (left: string, right: string) => compare(left, right) || ranks.get(left)!.index - ranks.get(right)!.index
   incoming.sort(byCurrentFacts)

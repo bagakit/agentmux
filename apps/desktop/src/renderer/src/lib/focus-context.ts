@@ -49,6 +49,8 @@ export type FocusContext = {
   executorId?: string
   hostId: string; topicId: string | null; workspaceId: string; workspaceName: string; workspacePath: string; liveAgent: boolean; actionable: boolean
   lastActivityAt: number | null
+  /** Original directory evidence can arrive under a newer live observation. */
+  directoryActivityAt?: number
   lastCompletedAt?: number
   lastHumanInputAt?: number
   runId: string; workingEnteredAt: number | null
@@ -386,8 +388,9 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   const name = resolvedName ? resolvedName.name : userName ?? session.label
   const history = session.kind === 'agent' && timeline ? originalTimelineTimes(session, timeline, now) : undefined
   const lastHumanInputAt = history?.lastHumanInputAt
+  const directory = session.kind === 'agent' && !conflicted && !session.taskHistoryRunId ? retained : undefined
   const { lastActivityAt, lastCompletedAt } = session.kind === 'agent' && !conflicted
-    ? mergeTaskTimes(mergeTaskTimes(sessionTaskTimes(session, now), history), session.taskHistoryRunId ? undefined : retained)
+    ? mergeTaskTimes(mergeTaskTimes(sessionTaskTimes(session, now), history), directory)
     : { lastActivityAt: null, lastCompletedAt: null }
   const stateEnteredAt = session.kind === 'agent' && session.currentActivity ? undefined : agentStateEnteredAt(session, now)
   let detail = 'No activity details observed', detailIsMessage = false
@@ -441,6 +444,7 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
     ...(session.kind === 'agent' ? { executorId: session.executorId, control: session.control, ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}), ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}) } : {}),
     hostId: session.hostId, topicId, workspace, workspaceId: workspace?.id ?? `${session.hostId}:${session.workspacePath}`, workspaceName: workspace?.name ?? session.workspacePath.split('/').filter(Boolean).at(-1) ?? 'Unassigned', workspacePath: session.workspacePath,
     liveAgent: session.kind === 'agent' && session.processState === 'running', actionable: needsYou(session) || session.kind === 'agent' && state === 'error', lastActivityAt,
+    ...(directory?.lastActivityAt ? { directoryActivityAt: directory.lastActivityAt } : {}),
     ...(lastCompletedAt ? { lastCompletedAt } : {}),
     ...(lastHumanInputAt === undefined ? {} : { lastHumanInputAt }),
     runId: session.control.run.runId, ...(stateEnteredAt === undefined ? {} : { stateEnteredAt }), workingEnteredAt: activitySemantic === 'active' && !(session.kind === 'agent' && session.currentActivity) ? workingEntryTime(session) : null,
@@ -523,6 +527,7 @@ export function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
     && (a.workspace === b.workspace || Boolean(a.access && shallow(a.workspace, b.workspace)))
     && a.hostId === b.hostId && a.workspacePath === b.workspacePath && a.topicId === b.topicId
     && a.workspaceId === b.workspaceId && a.workspaceName === b.workspaceName && a.liveAgent === b.liveAgent && a.bucket === b.bucket && a.lastActivityAt === b.lastActivityAt && a.lastCompletedAt === b.lastCompletedAt
+    && a.directoryActivityAt === b.directoryActivityAt
 }
 function retainFocusContext(previous: FocusContext | null | undefined, next: FocusContext): FocusContext {
   if (!previous) return next

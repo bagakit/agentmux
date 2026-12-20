@@ -441,7 +441,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     agentRegionExecution, locationsKnown, originalGraph, sourceFacts.identities)
   const contextIdentities = lastIdentities.current
   const { placements } = contextIdentities
-  const allLanes = useMemo(() => deriveFocusProjectLanes(sourceFacts.contexts.length ? [...ordinaryLaneContexts, ...sourceFacts.contexts] : ordinaryLaneContexts, config, facts, placements, Date.now(), topicSnapshots),
+  const allLanes = useMemo(() => deriveFocusProjectLanes(sourceFacts.contexts.length ? [...ordinaryLaneContexts, ...sourceFacts.contexts] : ordinaryLaneContexts, config, facts, placements, Date.now(), topicSnapshots, projectOrder.visit.current?.openedAt),
     [ordinaryLaneContexts, sourceFacts.laneRevision, config, facts, topicSnapshots, placements])
   observedProjectLanes.current = allLanes
   const coordinationLanes = useMemo(() => deriveFocusProjectLanes(coordinationContexts, config, undefined, placements, Date.now(), topicSnapshots), [coordinationContexts, config, topicSnapshots, placements])

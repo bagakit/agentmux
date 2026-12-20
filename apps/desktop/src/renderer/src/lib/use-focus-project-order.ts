@@ -24,7 +24,8 @@ export function useFocusOrderChoice(preferences: readonly FocusProjectPreference
     pinnedFirst: action === 'toggle-pins' ? !previous.pinnedFirst : previous.pinnedFirst,
     revision: previous.revision + 1
   }), defaultOrder)
-  return { choice, controls: {
+  const visit = useRef<FocusPosition | null>(null)
+  return { choice: { ...choice, visit }, controls: {
     order: choice.order, pinnedFirst: choice.pinnedFirst, onOrderChange: change,
     onTogglePinned: choice.pinnedFirst || preferences.some(item => item.pinned) ? () => change('toggle-pins') : undefined
   } }
@@ -37,7 +38,7 @@ type FocusProjectOrderOptions = {
   layout: RefObject<HTMLElement | null>
   pointer: RefObject<FocusScanPointer>
   preferences?: readonly FocusProjectPreference[] | undefined
-  choice?: OrderChoice
+  choice: ReturnType<typeof useFocusOrderChoice>['choice']
   interactions?: ReadonlyMap<string, number> | undefined
   contexts?: readonly FocusContext[]
   filter?: FocusProjectFilter
@@ -45,11 +46,10 @@ type FocusProjectOrderOptions = {
 
 /** Translate live interactions to occupied project slots. */
 export function useFocusProjectOrder({ lanes, visible, retainVisit, layout, pointer, preferences = EMPTY_FOCUS_PROJECTS,
-  choice = defaultOrder, interactions, contexts, filter }: FocusProjectOrderOptions) {
-  const { order, revision, pinnedFirst } = choice
+  choice, interactions, contexts, filter }: FocusProjectOrderOptions) {
+  const { order, revision, pinnedFirst, visit: committed } = choice
   const deliveries = useMemo(() => order === 'delivery' ? focusDeliveries(contexts ?? []) : undefined, [order, contexts])
   const visits = order === 'interaction' ? interactions : undefined
-  const committed = useRef<FocusPosition | null>(null)
   const [released, release] = useReducer(value => value + 1, 0)
   const model = useMemo(() => focusOrderGroups(lanes, preferences, filter, deliveries, visits), [lanes, preferences, filter, deliveries, visits])
   const { displayed, ranks, refreshable, pending } = useMemo(() => {
@@ -68,11 +68,11 @@ export function useFocusProjectOrder({ lanes, visible, retainVisit, layout, poin
     const keys = placeFocusProjects(desired, rank, occupied)
     return { displayed: [...pinned, ...keys], ranks, refreshable,
       pending: keys.some((key, index) => key !== desired[index]) ? held : undefined }
-  }, [model, order, revision, pinnedFirst, visible, layout, pointer, released])
+  }, [model, order, revision, pinnedFirst, visible, layout, pointer, released, committed])
   useLayoutEffect(() => {
-    if (visible) committed.current = { order, revision, ranks, visible: displayed }
+    if (visible) committed.current = { openedAt: committed.current?.openedAt ?? Date.now(), order, revision, ranks, visible: displayed }
     else if (!retainVisit) committed.current = null
-  }, [order, revision, ranks, displayed, visible, retainVisit])
+  }, [order, revision, ranks, displayed, visible, retainVisit, committed])
   useEffect(() => {
     if (!visible || !layout.current) return
     const root = layout.current, doc = root.ownerDocument
