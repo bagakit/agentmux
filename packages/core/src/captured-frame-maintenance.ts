@@ -32,14 +32,16 @@ function select(db: DatabaseSync, prior?: Progress) {
   const incarnation = db.prepare('SELECT incarnation FROM identity').get()!.incarnation as string
   const through = prior?.through_id ?? Number(db.prepare('SELECT max(rowid) AS last FROM captured_record_versions').get()!.last)
   const pageSize = Number(db.prepare('PRAGMA page_size').get()!.page_size)
+  // Stop fetching leaf pages as soon as the next original has to wait.
   const rows = db.prepare(`SELECT rowid, CASE WHEN typeof(item_json)='text' THEN octet_length(item_json) ELSE 0 END AS bytes
     FROM captured_record_versions WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`)
-    .all(prior?.after_id ?? 0, through, windowRows)
+    .iterate(prior?.after_id ?? 0, through, windowRows)
   const read = db.prepare(`SELECT v.rowid,v.session_id,v.epoch,v.sequence,v.record_id,v.revision,CAST(v.item_json AS BLOB) AS original
     FROM captured_record_versions v WHERE v.rowid=? AND ${eligible}`)
   const originals: Original[] = []
-  let remaining = 32 * 1024, after = through
+  let remaining = 32 * 1024, after = through, scanned = 0
   for (const row of rows) {
+    if (++scanned === windowRows) after = Number(row.rowid)
     const bytes = Number(row.bytes)
     if (bytes < pageSize || bytes > maxFrameBytes) continue
     // A larger original can only be considered by itself.
@@ -47,7 +49,6 @@ function select(db: DatabaseSync, prior?: Progress) {
     const version = read.get(row.rowid!) as Original | undefined
     if (version) { originals.push(version); remaining -= bytes }
   }
-  if (rows.length === windowRows) after = Math.min(after, Number(rows.at(-1)!.rowid))
   return { incarnation, prior, after, through, pageSize, originals }
 }
 
