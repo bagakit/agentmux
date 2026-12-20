@@ -860,6 +860,54 @@ it('rejects a controlled checkpoint when the mounted terminal cannot persist its
   expect(api.sessions.write).not.toHaveBeenCalled()
 })
 
+it.each(['row', 'row and selection', 'selection at latest'] as const)(
+  'distinguishes scrollback trimming from a new reading during save (%s)', async scenario => {
+    const write = persistReading()
+    const initial = attachment(history + '\r\nROW800'.repeat(24))
+    if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+    initial.terminal.checkpoint.historyPolicy = { status: 'observed', scrollbackRows: 800 }
+    initial.terminal.checkpoint.readPosition = { seedId: crypto.randomUUID(), throughByte: fence, resizeRevision: 3 }
+    const terminal = await ready(initial)
+    const buffer = terminal.buffer.normal
+    const following = scenario === 'selection at latest'
+    await act(() => {
+      if (!following) terminal.scrollToLine(290)
+      if (scenario !== 'row') terminal.restoreSelection({
+        anchor: { x: 0, y: 290 }, active: { x: 6, y: 290 }, minimumEnd: { x: 3, y: 290 }, mode: 'word', selectAll: false })
+    })
+    const suffix = '\r\nNEXT'
+    for (let pass = 0; pass < 2; pass++) {
+      let acknowledge!: () => void
+      const receipt = new Promise<void>(resolve => { acknowledge = resolve })
+      write.mockImplementationOnce(() => receipt)
+      const saving = checkpointTerminalViewReadings()
+      const throughByte = fence + pass * suffix.length
+      expect(write).toHaveBeenLastCalledWith(origin.regionId, expect.objectContaining({ throughByte, line: following ? null : 290 - pass }))
+      await deliver(output(throughByte, suffix))
+      expect(buffer.baseY).toBe(800)
+      expect(buffer.viewportY).toBe(following ? buffer.baseY : 289 - pass)
+      expect(buffer.getLine(289 - pass)?.translateToString(true)).toBe('ROW290')
+      if (scenario !== 'row') expect(terminal.getSelection()).toBe('ROW290')
+      expect(terminalViewReadingsPending()).toBe(true)
+      acknowledge()
+      await saving
+      expect.soft(terminalViewReadingsPending()).toBe(false)
+    }
+    // Moving back to the same numeric row now chooses a different original row.
+    await act(() => {
+      if (scenario === 'row') terminal.scrollToLine(289)
+      else terminal.select(1, 288, 4)
+    })
+    expect(terminalViewReadingsPending()).toBe(true)
+    await checkpointTerminalViewReadings()
+    expect(terminalViewReadingsPending()).toBe(false)
+    await act(() => { terminal.clearSelection(); terminal.scrollToLine(buffer.baseY) })
+    expect(terminalViewReadingsPending()).toBe(true)
+    await checkpointTerminalViewReadings()
+    expect(write).toHaveBeenLastCalledWith(origin.regionId, null)
+    expect(terminalViewReadingsPending()).toBe(false)
+  })
+
 it.each(['new line', 'return to latest', 'following output', 'unknown position'] as const)(
   'checkpoints reading during a live parser write (%s)', async scenario => {
     const write = persistReading()
