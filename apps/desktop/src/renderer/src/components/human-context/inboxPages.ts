@@ -2,13 +2,17 @@ import { hasContextAuthor } from '@agentmux/core/context-capabilities'
 import { useCallback, useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
-import type { ContextHistoryFormat, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import type { ContextHistoryFormat, ContextReaction, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../lib/api'
 import { invalidRequest, sourceKey } from '../../lib/context-source'
 
 export type Conversation = UserContextResultMap['context.sources']['sources'][number]
 type History = UserContextResultMap['context.history']
-export type Message = History['events'][number] & { rich?: ContextHistoryFormat; person?: NonNullable<History['people']>[number] | undefined }
+export type Message = History['events'][number] & {
+  rich?: ContextHistoryFormat
+  person?: NonNullable<History['people']>[number] | undefined
+  reactions?: ContextReaction[]
+}
 
 export function autoImages(item: Conversation) {
   return item.enabled && item.retention === 'full' && item.canPreviewImages === true
@@ -26,16 +30,31 @@ export async function readFullMessage(source: ContextSource, row: Message, expec
   return { ...row, ...full.event, ...(full.parts && { parts: full.parts }), truncated: false }
 }
 
-export async function readHistory(request: UserContextParamsMap['context.history'], rich?: ContextHistoryFormat): Promise<{ events: Message[]; next: number | null }> {
-  const page = await api.userContext.call('context.history', { ...request, ...(rich && { rich }) })
+type HistoryRequest = Omit<UserContextParamsMap['context.history'], 'rich' | 'reactions'>
+
+export async function readHistory(request: HistoryRequest, rich?: ContextHistoryFormat): Promise<{ events: Message[]; next: number | null }> {
+  const original = { ...request, ...(rich && { rich }) }
+  const includeReactions = rich === 'structured' && request.recent && request.bodies
+  let page: History
+  try {
+    page = await api.userContext.call('context.history', includeReactions ? { ...original, reactions: true } : original)
+  } catch (error) {
+    // Older Hosts can still serve the exact structured page, including its anchor and cursor.
+    if (!includeReactions || !invalidRequest(error)) throw error
+    page = await api.userContext.call('context.history', original)
+  }
   if (sourceKey(page.source) !== sourceKey(request.source) ||
     request.anchor !== undefined && !page.events.some(event => event.sequence === request.anchor)) {
     throw mismatchedVersion()
   }
   if (!rich) return page
   const people = new Map(page.people?.map(person => [person.senderId, person]))
-  const events: Message[] = page.events.map(event => ({ ...event, rich,
-    ...(hasContextAuthor(event) && { person: people.get(event.senderId) }) }))
+  const groups = includeReactions && page.reactions ? new Map(page.reactions.map(row => [row.messageId, row.reactions])) : undefined
+  const events: Message[] = page.events.map(event => {
+    if (!hasContextAuthor(event)) return { ...event, rich }
+    const reactions = groups?.get(event.id)
+    return { ...event, rich, person: people.get(event.senderId), ...(reactions && { reactions }) }
+  })
   return { ...page, events }
 }
 

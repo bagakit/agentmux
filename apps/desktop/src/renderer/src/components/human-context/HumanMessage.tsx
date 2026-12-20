@@ -1,7 +1,7 @@
 import { hasContextAuthor } from '@agentmux/core/context-capabilities'
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext, useId, useState } from 'react'
 import './HumanMessage.css'
-import type { ContextSource } from '@agentmux/core'
+import type { ContextReaction, ContextSource } from '@agentmux/core'
 import '@agentmux/client-ui/styles/avatar-group.css'
 import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProfileAvatar'
 import { AvatarGroup } from '@agentmux/client-ui/components/AvatarGroup'
@@ -80,6 +80,34 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
     {!!references?.length && <details><summary>{references.length} attachment references</summary>
       {references.map((id, index) => <code key={index}>{id}</code>)}</details>}
   </>
+}
+
+function MessageReactions({ groups }: { groups: ContextReaction[] }) {
+  const [expanded, show] = useState<string>()
+  const panel = useId()
+  const selected = groups.find(group => group.key === expanded)
+  return <div className="hi-reactions" role="group" aria-label="Reactions">
+    {groups.map(({ key, label, emoji, count, names, self }) => {
+      const description = label + ' · ' + count + (count === 1 ? ' person' : ' people') + (self ? ', including you' : '')
+      const content = <>
+        <bdi>{emoji || label}</bdi>
+        <span>{count}</span>
+        {self && <SemanticIcon name="action.confirm" size={12} aria-hidden="true" />}
+      </>
+      if (!names?.length) return <span key={key} className="hi-reaction" data-self={self}
+        role="img" aria-label={description} title={description}>{content}</span>
+      const open = expanded === key
+      const hint = description + (open ? ' · Hide names' : ' · View names')
+      return <button key={key} className="hi-reaction" data-self={self} type="button" title={hint}
+        aria-label={hint} aria-expanded={open} aria-controls={open ? panel : undefined} onClick={() => show(open ? undefined : key)}>
+        {content}<SemanticIcon name="navigation.down" size={11} aria-hidden="true" />
+      </button>
+    })}
+    {!!selected?.names?.length && <div id={panel} className="hi-reaction-names">
+      {selected.names.length < selected.count && 'Known names · '}
+      {selected.names.map((name, index) => <bdi key={index}>{name}</bdi>)}
+    </div>}
+  </div>
 }
 
 function HookActivity({ event }: { event: Message }) {
@@ -216,6 +244,7 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
       renderBody={() => <ConversationMessageBody>
         {event.parentId && link}
         {children ?? (!missing && <MessageText source={source} event={event} revision={revision} />)}
+        {!!event.reactions?.length && <MessageReactions groups={event.reactions} />}
         <HookActivity event={event} />
         {!event.parentId && link}
       </ConversationMessageBody>} />
