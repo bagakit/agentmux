@@ -52,6 +52,8 @@ Focus 导航、菜单和讨论入口共用原位置解析。选定原 Tab 与 Re
 
 在同一进程的 `prompt-submit` 记录里，`provider-send` 包含发送前复核与等待原生协议回执。支持细分的 Provider 另记 `provider-send-check` 和 `provider-request`。前者包含同一已认证连接上的并行只读检查，后者从进入协议调用算到结果或异常。缺项表示没有该观察。不能把子项与外层累计相加，也不能从回执时间推算首条回复时间。可用[输入通道回归](../../packages/core/test/input-lane-evidence.test.ts)检查经过 Hosted、公共指标与 Toolkit 的同一条记录。
 
+`input-receipt` 累计同一次提交中的回执处理时间。可选的 `input-journal` 记录原消息日志记账与确认耗时，`native-receipt` 记录将原生结果写入 Session Store 的耗时。复查原提交时还可能读取先前回执。两项已计入外层，缺项表示未观测到该步骤。
+
 重新交付等价的 Session Tab 快照时，原工作面可以保留。用[隐藏会话回归](../../apps/desktop/test/hidden-session-presentation.test.tsx)对照同一时段的真实 Run 移除、其他面板的提交和同址替换后的新内容。单凭长任务和某次提交落在同一采样区间，无法判定调用栈。
 
 ## 函数样本的解释

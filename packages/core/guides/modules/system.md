@@ -81,6 +81,9 @@ For prompt-submit, optional provider-send-check and provider-request durations
 are inside provider-send. They cover final verification and the native request
 through its reply or error. Missing timings are unknown. None measure first
 model output or authorize replay after an unknown receipt.
+Within input-receipt, input-journal measures mailbox recording and confirmation.
+Native result settlement in the Session Store appears as native-receipt.
+Looking up an earlier receipt can also contribute to the parent duration.
 Input diagnostics preserve an optional Renderer parent {observerId,source,sequence}; it is an
 untrusted correlation label, never identity, an operation ID or an input receipt. Compare
 Host/Session/Run and execution owner too; Main sender/window facts are captured independently.
