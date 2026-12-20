@@ -5,14 +5,15 @@ import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from '@agentmux/core'
 import { APP_CAPTURE_LIMITS, parseAppCaptureFrame, parseAppCaptureParams, parseAppRecording,
   type AppCaptureContext, type AppCaptureFrame, type AppCaptureMethod, type AppCaptureParamsMap,
-  type AppCaptureResultMap, type AppCaptureTarget, type AppRecordPage, type AppRecordStart, type AppRecording } from '@agentmux/core/app-capture'
+  type AppCaptureResultMap, type AppRecordPage, type AppRecordStart, type AppRecording } from '@agentmux/core/app-capture'
 import { AppRecordingEncoder } from './app-recording-encoder.js'
+import type { AppCaptureSource } from './app-capture.js'
 
 type RecordMethod = Exclude<AppCaptureMethod, 'app.capture'>
 type FrameObservation = Pick<AppCaptureFrame, 'startedAt' | 'observedAt' | 'bounds' | 'layers'>
 type Producer = { pid: number; instanceId: string }
-type Active = { recording: AppRecording; done: Promise<void>; stop: boolean; interrupted: boolean; abort: AbortController; wake?: () => void }
-type Options = { directory: string; capture(target: AppCaptureTarget): Promise<AppCaptureFrame> }
+type Active = { recording: AppRecording; done: Promise<void>; stop: boolean; interrupted: boolean; abort: AbortController; sampling: AbortController; wake?: () => void }
+type Options = { directory: string; prepare: AppCaptureSource['prepare'] }
 const terminal = (record: AppRecording) => ['completed', 'partial', 'failed', 'interrupted'].includes(record.state)
 const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
 const issue = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -41,6 +42,7 @@ async function waitForSettlement(promise: Promise<unknown>, budget: number): Pro
 export class AppRecordingOwner {
   private readonly active = new Map<string, Active>()
   private readonly starts = new Map<string, Promise<AppRecordPage>>()
+  private readonly preparing = new Map<string, { recording: AppRecording; abort: AbortController }>()
   private readonly writes = new Map<string, Promise<void>>()
   private readonly producers = new WeakMap<AppRecording, Producer>()
   private readonly producer: Producer = { pid: process.pid, instanceId: randomUUID() }
@@ -67,13 +69,23 @@ export class AppRecordingOwner {
       finally { if (this.starts.get(id) === start) this.starts.delete(id) }
     }
     const pending = this.starts.get(id)
-    if (pending) await pending
+    if (pending && !this.preparing.has(id) && !await waitForSettlement(pending.catch(() => {}), STOP_WAIT_MS) &&
+        !this.preparing.has(id) && !this.active.has(id)) {
+      throw new AgentMuxError('The original recording admission is still unconfirmed. Inspect this operation ID again before retrying.', 'APP_RECORDING_OWNER_UNCONFIRMED')
+    }
     const recording = await this.load(id, context)
     if (!recording) return { recording: null } as AppCaptureResultMap[M]
     if (method === 'app.record.stop') {
+      const admission = this.preparing.get(id)
+      if (admission) {
+        admission.abort.abort(new RecordingObservationEnded('Recording stopped before the first frame. No pixels were retained.'))
+        if (pending) await waitForSettlement(pending.catch(() => {}), STOP_WAIT_MS)
+        return { recording: structuredClone(admission.recording) } as AppCaptureResultMap[M]
+      }
       const active = this.active.get(id)
       if (active && !terminal(active.recording)) {
         active.stop = true; active.recording.state = 'stopping'; active.wake?.()
+        active.sampling.abort()
         await this.save(active.recording)
         if (!await waitForSettlement(active.done, STOP_WAIT_MS)) {
           if (!terminal(active.recording)) {
@@ -122,7 +134,7 @@ export class AppRecordingOwner {
     }
   }
   private async load(id: string, context: AppCaptureContext): Promise<AppRecording | null> {
-    const live = this.active.get(id)
+    const live = this.active.get(id) ?? this.preparing.get(id)
     let recording: AppRecording
     if (live) recording = live.recording
     else {
@@ -137,7 +149,8 @@ export class AppRecordingOwner {
         throw error
       }
     }
-    if (recording.operationId !== id || !isDeepStrictEqual(recording.actor, context.actor)) {
+    if (recording.operationId !== id || !isDeepStrictEqual(recording.actor, context.actor) ||
+        (context.actor.kind === 'user' && !context.originalLocalUser)) {
       throw new AgentMuxError('This recording belongs to another original actor. No capture or Agent was changed.', 'CONTROL_PERMISSION_DENIED')
     }
     if (!live && !terminal(recording)) {
@@ -185,13 +198,34 @@ export class AppRecordingOwner {
       if (!retained) throw error
       this.sameStart(retained, input); return { recording: retained }
     }
+    // Only the exclusive producer announces a new recording. A failed notice
+    // leaves a readable original receipt, never an unannounced retry.
+    const abort = new AbortController()
+    const signal = context.signal ? AbortSignal.any([abort.signal, context.signal]) : abort.signal
+    this.preparing.set(input.operationId, { recording, abort })
+    let readFrame: (signal: AbortSignal) => Promise<AppCaptureFrame>, releaseAuthority: (() => void) | undefined
+    try {
+      if (this.disposed) throw new RecordingObservationEnded('The original owner closed before recording preparation.')
+      readFrame = await observed(this.options.prepare(recording.target, { ...context, signal }, recording.durationMs),
+        signal, 'Recording preparation', SOURCE_WAIT_MS)
+      signal.throwIfAborted()
+      releaseAuthority = context.assertCurrent?.retainForRecording?.()
+    } catch (error) {
+      recording.state = signal.aborted || this.disposed ? 'interrupted' : 'failed'
+      abort.abort(error)
+      recording.finishedAt = Date.now(); recording.issues.push(issue(error))
+      await this.save(recording)
+      throw error
+    } finally { this.preparing.delete(input.operationId) }
     // The business effect is admitted. Reader cancellation cannot replay or stop it.
-    const active: Active = { recording, stop: this.disposed, interrupted: this.disposed, abort: new AbortController(), done: Promise.resolve() }
+    const active: Active = { recording, stop: this.disposed, interrupted: this.disposed,
+      abort: new AbortController(), sampling: new AbortController(), done: Promise.resolve() }
+    if (releaseAuthority) active.abort.signal.addEventListener('abort', releaseAuthority, { once: true })
     this.active.set(input.operationId, active)
-    active.done = this.run(active)
+    active.done = this.run(active, readFrame)
     return { recording: structuredClone(recording) }
   }
-  private async run(active: Active): Promise<void> {
+  private async run(active: Active, readFrame: (signal: AbortSignal) => Promise<AppCaptureFrame>): Promise<void> {
     const record = active.recording, frames: FrameObservation[] = []
     let encoder: AppRecordingEncoder | undefined, deadline: ReturnType<typeof setTimeout> | undefined
     let stage = 'capture', unconfirmed = false
@@ -200,10 +234,14 @@ export class AppRecordingOwner {
       const timer = setTimeout(() => { delete active.wake; resolve() }, ms)
       active.wake = () => { clearTimeout(timer); delete active.wake; resolve() }
     })
+    // Stop prevents late preflight checks from initiating a new pixel read.
+    // A read already in flight can settle and the original encoder can finish.
+    const sampling = AbortSignal.any([active.sampling.signal, active.abort.signal])
     const capture = async (): Promise<AppCaptureFrame | null> => {
       const startedAt = Date.now()
-      try { return parseAppCaptureFrame(await observed(this.options.capture(record.target), active.abort.signal, 'Source frame', SOURCE_WAIT_MS), record.target) }
+      try { return parseAppCaptureFrame(await observed(readFrame(sampling), active.abort.signal, 'Source frame', SOURCE_WAIT_MS), record.target) }
       catch (error) {
+        if (active.stop && active.sampling.signal.aborted && error === active.sampling.signal.reason) return null
         if ((error as { code?: string }).code !== 'APP_CAPTURE_FRAME_CHANGED') throw error
         record.gaps.push({ code: 'APP_CAPTURE_FRAME_CHANGED', startedAt, observedAt: Date.now() })
         return null
@@ -217,12 +255,12 @@ export class AppRecordingOwner {
     try {
       if (active.stop) { record.state = 'interrupted'; record.issues.push('The Desktop recording owner ended before the first capture.'); return }
       const start = performance.now(), interval = 1000 / record.fps
-      deadline = setTimeout(() => { active.stop = true; record.state = 'stopping'; active.wake?.() }, record.durationMs)
+      deadline = setTimeout(() => { active.stop = true; record.state = 'stopping'; active.sampling.abort(); active.wake?.() }, record.durationMs)
       let first: AppCaptureFrame | null = null
       while (!first && !active.stop) {
         first = await capture()
         if (!first) {
-          if (performance.now() - start >= record.durationMs) break
+          if (active.stop || performance.now() - start >= record.durationMs) break
           await pause(interval)
         }
       }
@@ -279,6 +317,7 @@ export class AppRecordingOwner {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    for (const { abort } of this.preparing.values()) abort.abort(new RecordingObservationEnded('The original owner closed before the first frame.'))
     await waitForSettlement(Promise.allSettled(this.starts.values()), STOP_WAIT_MS)
     const pending = [...this.active.values()]
     for (const active of pending) {

@@ -744,8 +744,8 @@ export async function registerIpc(args: {
     if (saved.appearance !== previous.appearance) updateCapsuleThemes()
   })
   nativeTheme.on('updated', updateCapsuleThemes)
-  const appCaptureSource = new AppCaptureSource(args.workbenchWindows, browsers)
-  const appRecordings = new AppRecordingOwner({ directory: join(app.getPath('userData'), 'workface-captures'), capture: target => appCaptureSource.capture(target) })
+  const appCaptureSource = new AppCaptureSource(args.workbenchWindows, browsers, notice => notifier.announce(notice))
+  const appRecordings = new AppRecordingOwner({ directory: join(app.getPath('userData'), 'workface-captures'), prepare: appCaptureSource.prepare.bind(appCaptureSource) })
   const browserInputContextPorts = createBrowserInputContextPorts({ hostId: deliveryAttempts.hostId,
     browsers, home: app.getPath('home'), directory: join(app.getPath('userData'), 'browser-input-context'),
     createFromBuffer: bytes => nativeImage.createFromBuffer(bytes) })

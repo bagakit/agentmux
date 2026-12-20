@@ -1,10 +1,20 @@
 import { nativeImage, type BrowserWindow, type WebContentsView } from 'electron'
-import { AgentMuxError, APP_CAPTURE_LIMITS, parseAppCaptureFrame, parseAppCaptureTarget,
-  type AppCaptureFrame, type AppCaptureRect, type AppCaptureTarget } from '@agentmux/core/control'
+import { AgentMuxError, APP_CAPTURE_LIMITS, isDesktopSurface, parseAppCaptureFrame, parseAppCaptureTarget,
+  type AppCaptureContext, type AppCaptureFrame, type AppCaptureRect, type AppCaptureTarget } from '@agentmux/core/control'
+import type { NotificationDelivery } from './agent-notifier.js'
 import type { WorkbenchWindows } from './workbench-windows.js'
 import type { BrowserViewManager } from './browser-view-manager.js'
 
 type Layer = { view: WebContentsView; bounds: AppCaptureRect; browserId: string | null; navigationId?: string }
+type Page = { surface: string; epoch: number; settings: boolean; ready: boolean }
+type Settings = { personal: boolean; epoch: number }
+type Announce = (notice: { title: string; body: string }) => Promise<NotificationDelivery>
+const presentationCode = `(() => {
+  document.documentElement.dispatchEvent(new Event('agentmux-capture-observe'));
+  const { capturePage, captureSettings, capturePagePending, captureSettingsPending } = document.documentElement.dataset;
+  if (capturePagePending !== undefined || captureSettingsPending !== undefined) return 'painting';
+  return [JSON.parse(capturePage ?? 'null'), JSON.parse(captureSettings ?? 'null')];
+})()`
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const intersects = (a: AppCaptureRect, b: AppCaptureRect) => a.x < b.x + b.width && a.y < b.y + b.height && a.x + a.width > b.x && a.y + a.height > b.y
 function unavailable(message: string): never { throw new AgentMuxError(message + ' Original workfaces, input and Agents remain available.', 'APP_CAPTURE_UNAVAILABLE') }
@@ -13,7 +23,8 @@ function frameChanged(message: string): never { throw new AgentMuxError(message 
 /** Read-only pixel owner. The original window and child views keep focus and input. */
 export class AppCaptureSource {
   constructor(private readonly windows: Pick<WorkbenchWindows, 'windowForDocument'>,
-    private readonly browsers: Pick<BrowserViewManager, 'captureWorkbenchViews'>) {}
+    private readonly browsers: Pick<BrowserViewManager, 'captureWorkbenchViews'>,
+    private readonly announce: Announce) {}
 
   private layers(window: BrowserWindow): Layer[] {
     const browsers = new Map(this.browsers.captureWorkbenchViews(window).map(entry => [entry.view, entry]))
@@ -49,17 +60,85 @@ export class AppCaptureSource {
     return crop
   }
 
-  async capture(raw: AppCaptureTarget): Promise<AppCaptureFrame> {
-    const target = parseAppCaptureTarget(raw), startedAt = Date.now()
-    const window = this.windows.windowForDocument(target)
-    if (window.isDestroyed() || window.webContents.isDestroyed() || window.isMinimized() || !window.isVisible()) {
+  private async presentation(window: BrowserWindow, target: AppCaptureTarget, context: AppCaptureContext) {
+    if (this.windows.windowForDocument(target) !== window || window.isDestroyed() || window.webContents.isDestroyed() ||
+        window.isMinimized() || !window.isVisible()) {
       unavailable('The original window is hidden, minimized or unavailable; its current pixels are unconfirmed.')
     }
+    const receipt = await window.webContents.executeJavaScriptInIsolatedWorld(998, [{ code: presentationCode }]) as [Page | null, Settings | null] | 'painting'
+    if (receipt === 'painting') frameChanged('The page is still being presented.')
+    if (!Array.isArray(receipt) || receipt.length !== 2) unavailable('The page receipt is unconfirmed.')
+    const [page, settings] = receipt
+    if (page !== null && (!page || !isDesktopSurface(page.surface) || typeof page.ready !== 'boolean' ||
+          typeof page.settings !== 'boolean' || !Number.isSafeInteger(page.epoch) || page.epoch <= 0) ||
+        settings !== null && (!settings || typeof settings.personal !== 'boolean' || !Number.isSafeInteger(settings.epoch) || settings.epoch <= 0)) {
+      unavailable('The page identity or its access boundary is unconfirmed.')
+    }
+    if (target.surface && (!page?.ready || page.surface !== target.surface)) {
+      unavailable('The requested surface is not presented here. Check app inspect or navigate explicitly before retrying.')
+    }
+    if (target.region && page && !page.ready) {
+      unavailable('The original Region is covered or not ready. Check app inspect before retrying.')
+    }
+    // Detached Tab/Region, Survey and Recall windows do not mount the main App or its personal Settings.
+    if ((this.windows.windowForDocument() === window && !page) ||
+        Boolean(page?.settings) !== Boolean(settings) || (page?.settings && page.ready)) {
+      unavailable('The main page is not confirmed. Check app inspect before retrying.')
+    }
+    if ((page?.surface === 'human-context' || settings?.personal) &&
+        (context.actor.kind !== 'user' || !context.originalLocalUser)) {
+      throw new AgentMuxError('Only the original local user can observe personal pages. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
+    }
+    await context.assertCurrent?.()
+    if (this.windows.windowForDocument(target) !== window) unavailable('The observed window document changed.')
+    return [page, settings]
+  }
+
+  async capture(raw: AppCaptureTarget, context: AppCaptureContext): Promise<AppCaptureFrame> {
+    const read = await this.prepare(raw, context)
+    return read()
+  }
+
+  /** One admission per operation. The returned reader is private to this screenshot or recording. */
+  async prepare(raw: AppCaptureTarget, context: AppCaptureContext, durationMs?: number) {
+    const target = parseAppCaptureTarget(raw), window = this.windows.windowForDocument(target)
+    context.signal?.throwIfAborted()
+    const original = await this.presentation(window, target, context)
+    context.signal?.throwIfAborted()
+    if (target.region) await this.crop(window, target)
+    context.signal?.throwIfAborted()
+    const delivery = await this.announce(durationMs === undefined
+      ? { title: 'AgentMux · 截图', body: '即将截取指定的应用画面。' }
+      : { title: 'AgentMux · 录制', body: `即将录制指定的应用画面，最长 ${durationMs / 1000} 秒。` })
+    if (delivery.status !== 'shown') {
+      throw new AgentMuxError('System notification display was not confirmed. No pixels were read. Check notification access and request a new observation.', 'APP_CAPTURE_NOTIFICATION_UNCONFIRMED')
+    }
+    context.signal?.throwIfAborted()
+    if (!equal(original, await this.presentation(window, target, context))) unavailable('The active page changed during the notification.')
+    context.signal?.throwIfAborted()
+    // The reader may end independently of the original actor's current authority.
+    const authority: AppCaptureContext = durationMs === undefined ? context
+      : { actor: { ...context.actor }, ...(context.originalLocalUser ? { originalLocalUser: true } : {}),
+        ...(context.assertCurrent ? { assertCurrent: context.assertCurrent } : {}) }
+    return async (signal = authority.signal) => {
+      signal?.throwIfAborted()
+      const before = await this.presentation(window, target, authority)
+      if ((target.surface || durationMs === undefined) && !equal(before, original)) unavailable('The requested page changed before capture.')
+      signal?.throwIfAborted()
+      return this.frame(window, target, signal, async () => {
+        if (!equal(before, await this.presentation(window, target, authority))) frameChanged('The active page changed during capture.')
+      })
+    }
+  }
+
+  private async frame(window: BrowserWindow, target: AppCaptureTarget, signal: AbortSignal | undefined, recheck: () => Promise<void>): Promise<AppCaptureFrame> {
+    const startedAt = Date.now()
     const contents = window.webContents, crop = await this.crop(window, target), size = window.getContentSize()
     const width = crop.width, height = crop.height
     if (width <= 0 || height <= 0 || width * height > APP_CAPTURE_LIMITS.maxPixels) unavailable('This window exceeds the capture pixel memory budget.')
     const layers = this.layers(window).filter(layer => intersects(layer.bounds, crop))
     const verify = () => {
+      signal?.throwIfAborted()
       if (this.windows.windowForDocument(target) !== window || window.isDestroyed() || contents.isDestroyed() ||
         !window.isVisible() || window.isMinimized()) unavailable('The original capture document is no longer presented during observation.')
       if (!equal(size, window.getContentSize())) frameChanged('The original window resized during this frame.')
@@ -96,6 +175,7 @@ export class AppCaptureSource {
     }
     verify()
     if (!equal(crop, await this.crop(window, target))) frameChanged('The exact Region moved during capture; no stale crop was returned.')
+    await recheck()
     verify()
     const captured = nativeImage.createFromBitmap(base, { width, height, scaleFactor: 1 })
     const png = captured.toPNG(), dimensions = captured.getSize()
