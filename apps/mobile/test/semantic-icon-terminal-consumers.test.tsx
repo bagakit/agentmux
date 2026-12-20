@@ -42,7 +42,7 @@ beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); release(); document.body.replaceChildren(); localStorage.clear(); canvases.length = 0; reports.length = 0 })
 async function mount() {
   const write = vi.fn(), resize = vi.fn()
-  const client = { runtimeIdentity: () => ({ hostId: 'original-host', instanceId: 'original-runtime' }), agentSession: () => ({ agentSessionId: 'original-session', run: { runId: 'original-run' } }), writeAgent: write, resizeAgent: resize } as unknown as AgentMuxHostedClient
+  const client = { runtimeOwnerIdentity: () => ({ runtimeId: 'source' }), onEvent: vi.fn(), reattachAgent: vi.fn(), releaseRunAttachment: vi.fn(), runtimeIdentity: () => ({ hostId: 'original-host', instanceId: 'original-runtime' }), agentSession: () => ({ agentSessionId: 'original-session', run: { runId: 'original-run' } }), writeAgent: write, resizeAgent: resize } as unknown as AgentMuxHostedClient
   const node = document.createElement('div'); document.body.append(node)
   const root = createRoot(node); roots.push(root)
   const platform = createBrowserPlatform({ overlayContainer: () => document.body })
@@ -92,7 +92,7 @@ it('actual terminal reading, font controls and notices follow the theme without 
 })
 
 it('theme changes keep the exact durable unknown terminal intent and original recovery action', async () => {
-  const key = 'agentmux-mobile-terminal-intent-v1:original-session'
+  const key = 'agentmux-mobile-terminal-intent-v2:["source","original-session"]'
   const pending = JSON.stringify({ version: 1, intentId: 'original-intent', runId: 'original-run', kind: 'input', createdAt: fixtureEpoch(0, 0, 12) })
   localStorage.setItem(key, pending)
   const view = await mount(), original = canvases[0]!

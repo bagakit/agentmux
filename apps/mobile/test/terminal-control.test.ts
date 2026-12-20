@@ -17,11 +17,11 @@ function harness(backing = new Map<string, string>()) {
   const client = { runtimeIdentity: () => ({ hostId: 'local', instanceId: 'runtime-original', buildIdentity: 'fixture', protocolVersion: 1, processId: null }),
     agentSession: () => current, writeAgent: write, resizeAgent: resize }
   const control = createMobileTerminalControl({ client,
-    agentSessionId: 'session-original', report: state => reports.push(state), storage: () => storage })
+    agentSessionId: 'session-original', targetRuntimeId: 'runtime-original', report: state => reports.push(state), storage: () => storage })
   return { control, client, write, resize, reports, backing, storage, setRun: (runId: string) => { current = { ...current, run: { runId } } } }
 }
 const settle = async () => { for (let index = 0; index < 8; index++) await Promise.resolve() }
-const key = 'agentmux-mobile-terminal-intent-v1:session-original'
+const key = 'agentmux-mobile-terminal-intent-v2:["runtime-original","session-original"]'
 
 describe('explicit original Run terminal control', () => {
   it('shares the actual Desktop input source, admits only explicit user control and drops DA/DSR parser replies in either mode', async () => {

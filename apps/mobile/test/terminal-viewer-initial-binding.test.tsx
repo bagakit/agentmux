@@ -43,7 +43,7 @@ vi.mock('../src/terminal/reader', () => ({ createMobileTerminalReader: ({ report
 vi.mock('@agentmux/client-ui/terminal/images', () => ({ activateTerminalImages: () => {
   if (imageRefusal.active) throw new Error('Graphics configuration unavailable')
 } }))
-const key = 'agentmux-mobile-terminal-intent-v1:initial-original-session'
+const key = 'agentmux-mobile-terminal-intent-v2:["source","initial-original-session"]'
 const connection = { state: 'connected' as const, message: '原连接' }
 const platform = { copyText: async () => true, overlayContainer: () => document.body } as Parameters<typeof MobileTerminalViewer>[0]['platform']
 const roots: ReturnType<typeof createRoot>[] = []
@@ -57,7 +57,7 @@ afterEach(async () => { for (const root of roots.splice(0)) await act(async () =
 
 function port() {
   const write = vi.fn(), resize = vi.fn()
-  const client = { runtimeIdentity: () => ({ hostId: 'original-host', instanceId: 'original-runtime' }),
+  const client = { runtimeOwnerIdentity: () => ({ runtimeId: 'source' }), onEvent: vi.fn(), reattachAgent: vi.fn(), releaseRunAttachment: vi.fn(), runtimeIdentity: () => ({ hostId: 'original-host', instanceId: 'original-runtime' }),
     agentSession: () => ({ agentSessionId: 'initial-original-session', run: { runId: 'original-run' } }), writeAgent: write, resizeAgent: resize } as unknown as AgentMuxHostedClient
   return { client, write, resize }
 }

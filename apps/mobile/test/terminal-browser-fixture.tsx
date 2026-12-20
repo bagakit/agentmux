@@ -39,8 +39,8 @@ const finite = {
   // Optional public read transport is absent in this bounded terminal SDK fixture.
   subscribeRpc: undefined as AgentMuxHostedClient['subscribeRpc'],
   forwardRpc: undefined as AgentMuxHostedClient['forwardRpc'],
-  // This bounded SDK fixture has no observed public RPC owner; diagnostics remain unknown.
-  runtimeOwnerIdentity() { return null },
+  // Replacing the SDK keeps this same identified terminal owner.
+  runtimeOwnerIdentity() { return { runtimeId: 'fixture-runtime', ownerInstanceId: 'fixture-owner' } },
   runtimeIdentity() { return { hostId: 'local', instanceId: 'private-fixture-runtime', buildIdentity: 'fixture', protocolVersion: 1, processId: null } },
   agentSession(id: string) { if (id !== session.agentSessionId) throw new Error('Fixture Session mismatch'); return session },
   agentSessions() { return [session] },
@@ -132,7 +132,8 @@ async function clickReadingDetail(label: string) {
   document.querySelector<HTMLButtonElement>('[aria-label="关闭终端阅读"]')!.click()
   await until(() => document.querySelector('[role="dialog"]') === null, 'reading Dialog explicitly closed')
 }
-const originalInputAcknowledged = () => localStorage.getItem(`agentmux-mobile-terminal-intent-v1:${session.agentSessionId}`) === null
+const intentKey = `agentmux-mobile-terminal-intent-v2:${JSON.stringify([finite.runtimeOwnerIdentity().runtimeId, session.agentSessionId])}`
+const originalInputAcknowledged = () => localStorage.getItem(intentKey) === null
 
 
 export async function runBrowserProof() {
@@ -286,7 +287,7 @@ export async function runControlBrowserProof() {
   render(false); await until(() => calls.some(value => value.method === 'releaseRunAttachment'), 'hidden viewer releases own observation')
   render(true); await until(() => document.querySelector('[data-reading="reading"]') !== null, 'same canvas resumes')
   assert(writes().length === count && terminal!.options.disableStdin === true, 'Foreground/reconnect never repeats uncertain bytes or opens keyboard')
-  const saved = localStorage.getItem(`agentmux-mobile-terminal-intent-v1:${session.agentSessionId}`)!
+  const saved = localStorage.getItem(intentKey)!
   assert(saved && !saved.includes('uncertain original'), 'Restart guard persists only unresolved metadata, no terminal log or credential')
   root.unmount(); root = createRoot(document.getElementById('root')!); terminal = null
   render(); await until(() => terminal !== null && document.querySelector('[data-reading="reading"]') !== null, 'new actual component instance')
@@ -349,7 +350,7 @@ export async function runRebindBrowserProof() {
   assert(terminal === originalCanvas && terminal!.options.disableStdin && button('控制终端').disabled, 'SDK replacement keeps the canvas and returns to watch with unknown intent')
   await clickReadingDetail('复制未发送输入'); await until(() => copies.at(-1) === 'same-page suffix', 'original never-called suffix remains copyable')
   assert(writes().length === 1, 'Replacement cannot replay an uncertain operation or its suffix')
-  const stored = localStorage.getItem(`agentmux-mobile-terminal-intent-v1:${session.agentSessionId}`)!
+  const stored = localStorage.getItem(intentKey)!
   assert(stored && !stored.includes('original unknown') && !stored.includes('suffix'), 'Rebinding never persists terminal payload')
   await clickReadingDetail('已核对，继续输入')
   await until(() => !button('控制终端').disabled, 'original unknown intent explicitly reviewed')
