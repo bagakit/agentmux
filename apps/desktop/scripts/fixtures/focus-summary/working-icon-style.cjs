@@ -44,6 +44,26 @@ function sampleOverlay() {
   return { count }
 }
 
+// Rewrite the allocator's inputs without moving a single card. A style
+// update proportional to the group size here is pure inheritance cost.
+function sampleGroupPlacement() {
+  const group = document.querySelector('.focus-project-lanes__groups > .focus-context-group[data-bucket="idle"]')
+  const grid = group.querySelector('.focus-context-group__cards')
+  const geometry = () => [group.offsetLeft, group.offsetWidth, grid.offsetHeight, getComputedStyle(grid).gridTemplateColumns]
+  const columns = Number(group.style.getPropertyValue('--focus-card-columns'))
+  const before = geometry()
+  const original = group.style.cssText
+  performance.mark('style-start')
+  for (const [key, zero] of [['--focus-group-offset', '0px'], ['--focus-group-width', '0px'], ['--focus-card-columns', '0']]) {
+    const value = group.style.getPropertyValue(key)
+    group.style.setProperty(key, 'calc(' + value + ' + ' + zero + ')')
+  }
+  const after = geometry()
+  performance.mark('style-end')
+  group.style.cssText = original
+  return { cards: grid.childElementCount, columns, before, after }
+}
+
 function sampleReader() {
   const host = document.createElement('div')
   host.style.cssText = 'position:fixed;visibility:hidden'
@@ -135,6 +155,14 @@ exports.verifyWorkingIcon = async function ({ win, read, until, stable, shot, re
     assert.ok(reader.mounted && reader.removed && reader.elements.length && reader.elements.every(Number.isFinite))
     result.readers[size] = reader.elements
   }
+  const group = await measure(win, read, sampleGroupPlacement)
+  result.group = group
+  assert.ok(group.cards >= 600 && group.columns > 1)
+  assert.equal(group.before[3].split(' ').length, group.columns)
+  assert.deepEqual(group.after, group.before)
+  assert.equal(group.layouts, 0)
+  assert.ok(group.elements.length && group.elements.every(Number.isFinite))
+  assert.ok(group.elements.reduce((sum, n) => sum + n, 0) < group.cards, 'Equivalent placement must not restyle every card')
   assert.deepEqual(result.overlay[650], result.overlay[count], 'Moving a sibling must not restyle retained cards')
   assert.deepEqual(result.readers[650], result.readers[count], 'Mounting a reader must not restyle retained cards')
   await shot('working.png', 'Visible Working cards during motion')

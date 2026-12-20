@@ -41,11 +41,11 @@ beforeEach(async () => {
   })
   const computedStyle = globalThis.getComputedStyle
   vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((node, pseudo) => {
-    if (node.matches('.focus-project-lanes__groups, .focus-context-group__cards')) styleReads.push(node)
+    if (node.matches('.focus-project-lanes__rows, .focus-project-lanes__groups, .focus-context-group__cards')) styleReads.push(node)
     return computedStyle(node, pseudo)
   })
   style = document.createElement('style')
-  style.textContent = '.focus-project-lanes__groups { padding-left: 3.5px; padding-right: 4.5px; column-gap: 3px } .focus-context-group__cards { column-gap: 5px }'
+  style.textContent = '.focus-project-lanes__groups { padding-left: 3.5px; padding-right: 4.5px; column-gap: 3px }'
   document.head.append(style)
   const config = await api.config.get(), snapshot = await api.sessions.snapshot()
   const base = snapshot.sessions.find(session => session.kind === 'agent')!
@@ -78,18 +78,20 @@ it('synchronously measures actual initial columns before paint, then consumes RO
   const card = container.querySelector('[data-session-id="original"]')
   expect(card).not.toBeNull(); expect(groups().dataset.focusCardSlots).toBe('5')
   expect(geometryReads, 'One actual visible initial content width').toHaveLength(1)
-  expect(styleReads, 'Visible initial actual CSS gaps').toHaveLength(2)
+  expect(styleReads, 'One read each for group padding and shared row gap').toHaveLength(2)
+  expect(styleReads).toContain(groups())
+  expect(styleReads).toContain(groups().closest('.focus-project-lanes__rows'))
   expect(activeObservers()).toHaveLength(1)
   physicalWidth = 17 // Later observer contentRect, rather than another live geometry read, owns this width.
   await act(async () => { for (const observer of activeObservers()) deliver(observer, 1000.5) })
-  expect(compute.mock.calls.at(-1)![1]).toEqual({ width: 1000.5, padding: 8, gap: 3, cardGap: 5, replyLines: 2 })
+  expect(compute.mock.calls.at(-1)![1]).toEqual({ width: 1000.5, padding: 8, gap: 3, cardGap: 3, replyLines: 2 })
   expect(groups().dataset.focusCardSlots).toBe('5')
   await resize(363.5) // Content box excludes the observer's deliberately wider scroll-bar border box.
   expect(groups().dataset.focusCardSlots).toBe('1')
   expect(compute.mock.calls.at(-1)![1].width).toBe(363.5)
-  style.textContent = '.focus-project-lanes__groups { padding-left: 10px; padding-right: 12px; column-gap: 7px } .focus-context-group__cards { column-gap: 9px }'
+  style.textContent = '.focus-project-lanes__groups { padding-left: 10px; padding-right: 12px; column-gap: 7px } .focus-project-lanes__rows { --focus-card-gap: 9px }'
   await resize(500.25)
-  expect(compute.mock.calls.at(-1)![1]).toEqual({ width: 500.25, padding: 22, gap: 7, cardGap: 9, replyLines: 2 })
+  expect(compute.mock.calls.at(-1)![1]).toEqual({ width: 500.25, padding: 22, gap: 9, cardGap: 9, replyLines: 2 })
   compute.mockClear(); const slots = groups().dataset.focusCardSlots, styles = styleReads.length
   await resize(0); await resize(500.25)
   expect(compute).not.toHaveBeenCalled(); expect(groups().dataset.focusCardSlots).toBe(slots)
