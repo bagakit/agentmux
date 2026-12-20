@@ -694,6 +694,9 @@ type WaitingPromptControls = Pick<AgentPromptProtocolInputBoundary, 'targetReadF
   frozen?: NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']>['intent']
 }
 
+/** Only the validated Runtime observation at the input lane establishes this fact. */
+class InputRunEnded extends AgentMuxError {}
+
 class TerminalStartupPending extends AgentMuxError {
   constructor() {
     super('The original terminal is still initializing.', 'AGENT_TERMINAL_STARTUP_PENDING', undefined,
@@ -10644,7 +10647,7 @@ export class AgentMuxClient {
         const beforeClaim = continuation && !targetChanged && !authorizationFailed && !context.controller.signal.aborted &&
           !admission && !attempt?.authorized && !attempt?.declined && isDeepStrictEqual(controlled?.control.ref, context.ref)
         const transportGap = isTransportUnavailable(firstTargetFailure ?? error)
-        const staleTarget = !targetChanged && error instanceof AgentMuxError && error.code === 'STALE_AGENT_SESSION'
+        const staleTarget = !targetChanged && error instanceof AgentMuxError && error.code === 'STALE_AGENT_SESSION' ? error : undefined
         const unclaimedNative = isUnclaimedNativeInputObservation(error)
         const channelGap = transportGap || unclaimedNative && isNativeTransportGap(error)
         const leaseBusy = context.continueGate === true && error instanceof AgentMuxError && error.code === 'AGENT_PROMPT_SUBMISSION_BUSY'
@@ -10696,7 +10699,11 @@ export class AgentMuxClient {
           const nativeGap = eligible && !targetReadFailure && this.connected && this.kernel.isConnected() && unclaimedNative
           if (nativeGap) recipient?.watchNative(context, attemptRun.runId)
           sustained = eligible && (targetReadFailure ? isTransportUnavailable(targetReadFailure) : channelGap)
-          const transientTarget = sustained || nativeGap || targetReadFailure !== undefined || staleTarget
+          // submitPromptInternal preserves the lane error as the diagnostic's cause.
+          // A confirmed exit waits for a Session change. Polling the ended Run
+          // would exhaust the stale-read budget and detach its live observer.
+          const transientTarget = sustained || nativeGap || targetReadFailure !== undefined ||
+            staleTarget !== undefined && !(staleTarget.cause instanceof InputRunEnded)
           await waiting(context.controller.signal.aborted
           ? { phase: 'observer', reason: 'observer-stopped', wake: 'explicit-rejoin', failure: deliveryFailure(error), observation: { phase: preparationPhase } }
           : authorizationFailed
@@ -10803,7 +10810,7 @@ export class AgentMuxClient {
       const frozen = structuredClone(input)
       authority = { assertCurrent: async () => { await context?.assertCurrent?.(); await owner.assertCurrent(structuredClone(frozen)) } }
       await authority.assertCurrent()
-    }
+    } else authority = this.inputCallAuthority(undefined, context)
     safeId(input.operationId, 'Question reply operation id')
     input.signal?.throwIfAborted()
     const session = await this.registry.resolveMetadata(input.agentSessionId, 'local', () => input.signal?.throwIfAborted())
@@ -11567,6 +11574,8 @@ export class AgentMuxClient {
       await context?.assertCurrent?.()
     }
     const requested = await this.registry.resolveMetadata(input.agentSessionId, 'local', () => context?.requestSignal?.throwIfAborted())
+    // Saving a response reserves the request against other authorized answers.
+    if (response.kind === 'question') await context?.assertCurrent?.()
     let send = false
     await this.updateExactAgentSession(input.agentSessionId, input.expectedRun, current => {
       send = false
@@ -15106,7 +15115,7 @@ export class AgentMuxClient {
       }
       completePromptPreparationPhase(protocolInput)
       if (run.state.type !== 'running') {
-        throw new AgentMuxError(
+        throw new InputRunEnded(
           'Agent Run exited before Input could be accepted.',
           'STALE_AGENT_SESSION'
         )

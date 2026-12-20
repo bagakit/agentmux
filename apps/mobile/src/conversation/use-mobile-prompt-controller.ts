@@ -10,7 +10,8 @@ import { parseAgentInputSubmissionReceipt } from '@agentmux/core/agent-input-rec
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
 import { pendingMainInputMessage } from '@agentmux/client-ui/message-delivery-presentation'
 import { canWakeOwnedInput, isOriginalInputWaitStopped, originalInputAcceptance, originalInputCanRejoin, originalInputDeliveryConfirmed, projectInputReceipt, sameOriginalInputWait } from '@agentmux/core/input-receipt-projection'
-import { ClientDeliveryDiagnostics, startDeliveryAttempt, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
+import { mobileDiagnosticOwner, syncMobileDeliveryDiagnostics } from './mobile-delivery-diagnostics'
+import { startDeliveryAttempt, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
 import { deliveryOutcome, errorMessage } from './delivery'
 import { mobileMainThreadScope, mobileManualInputKey, mobilePromptConflictVisible, visiblePromptAttempts, type createLocalDrafts, type PromptAttempt } from './local-drafts'
 import type { MobileConnection } from './use-hosted-conversation'
@@ -158,7 +159,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   // Each asynchronous producer retains the maps of its original device record.
   const drafts = useMemo(() => ({ current: local.drafts }), [local])
   const attempts = useMemo(() => ({ current: local.attempts }), [local])
-  const [diagnostics] = useState(() => new ClientDeliveryDiagnostics())
+  const diagnostics = local.diagnostics
   const [revision, redraw] = useState(0)
   const protectUpdate = useMobileWebUpdatePendingAction()
   const dispatched = useMobileWebDispatchedOperations()
@@ -762,21 +763,12 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     }
   }, [timeline, session, agentSessionId, draftKey, runtimeId, threadScope, memberSource, revision])
 
-  const diagnosticOwner = (originalClient: MobileConversationClient | null): string | null => {
-    const identity = originalClient?.runtimeOwnerIdentity?.()
-    return identity ? `runtime:${identity.runtimeId}` : null
-  }
-  const reportDiagnostics = (originalClient: MobileConversationClient | null) => {
-    const owner = diagnosticOwner(originalClient)
-    if (owner && originalClient?.forwardRpc) void diagnostics.sync(owner, record => originalClient.forwardRpc!(
-      'message.delivery.report', { hostId: 'local', record }))
-  }
   useEffect(() => diagnostics.subscribe(() => redraw(value => value + 1)), [diagnostics])
-  useEffect(() => { if (connection.state === 'connected') reportDiagnostics(client) }, [client, connection.state])
+  useEffect(() => { if (connection.state === 'connected') syncMobileDeliveryDiagnostics(diagnostics, client) }, [diagnostics, client, connection.state])
   async function retainFailure(original: PromptAttempt, seed: DeliveryAttemptSeed, error: unknown, stage: string,
     originalClient: MobileConversationClient | null, key: string, retry: boolean) {
     const ownerId = original.manualInput?.runtimeId ?? original.request?.runtimeId
-    const owner = ownerId ? `runtime:${ownerId}` : diagnosticOwner(originalClient)
+    const owner = ownerId ? `runtime:${ownerId}` : mobileDiagnosticOwner(originalClient)
     if (original.phase !== 'confirmed' && mounted.current && attempts.current.get(key) === original) {
       original.phase = error instanceof MainPromptNotApplied ? 'rejected' : original.inputRequested === false ? 'rejected'
         : retry && original.phase !== 'rejected' ? 'unknown' : deliveryOutcome(error, 'prompt')
@@ -785,7 +777,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       redraw(value => value + 1)
     }
     const log = await diagnostics.failed(seed, error, stage, owner)
-    reportDiagnostics(originalClient)
+    syncMobileDeliveryDiagnostics(diagnostics, originalClient)
     if (!mounted.current || attempts.current.get(key) !== original) return
     // A refusal of this click cannot settle an older unknown logical message.
     if (original.phase === 'confirmed') {

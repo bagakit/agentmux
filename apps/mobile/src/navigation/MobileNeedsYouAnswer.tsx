@@ -46,9 +46,22 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
   heading(open: () => void): ReactNode; onOpen(origin?: MobileFocusRequest): void; onAnswered(): void
 }) {
   const local = useMobileLocalDrafts()
-  // One point read per relevant event; a projection that returns the same object still counts as new.
+  // Use the local projection on the common path. A missing directory does not
+  // prevent one exact read of this visible ticket on the authenticated client.
   const [observed, observe] = useState(0)
-  const session = useMemo(() => readSession(client, agentSessionId), [client, agentSessionId, observed])
+  const selection = useMemo(() => ({ cached: readSession(client, agentSessionId) }), [client, agentSessionId, observed, connected])
+  const [exact, setExact] = useState<{ selection: typeof selection; session: AgentMuxAgentSession }>()
+  const session = selection.cached ?? (exact?.selection === selection ? exact.session : null)
+  useEffect(() => {
+    if (selection.cached || !client || !connected) return
+    let live = true
+    const owner = client.runtimeOwnerIdentity()?.runtimeId
+    void client.readAgentSession(agentSessionId).then(value => {
+      if (live && value?.agentSessionId === agentSessionId && (!owner || owner === client.runtimeOwnerIdentity()?.runtimeId))
+        setExact({ selection, session: value })
+    }).catch(() => { /* The ticket still opens the original conversation for a new read. */ })
+    return () => { live = false }
+  }, [client, agentSessionId, selection, connected])
   const [chosen, setChosen] = useState<{ requestKey: string | null; choiceId: string } | null>(null)
   useEffect(() => {
     if (!client) return

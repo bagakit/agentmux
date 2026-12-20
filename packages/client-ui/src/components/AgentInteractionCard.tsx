@@ -40,7 +40,7 @@ const permissionScopeLabels = { once: 'This request', always: 'Always', scopeUnk
 const permissionScope = {
   'allow-once': 'once', 'reject-once': 'once', 'allow-always': 'always', 'reject-always': 'always'
 } as const satisfies Record<AgentMuxPermissionOption['kind'], keyof typeof permissionScopeLabels>
-export type AgentInteractionLabels = { [K in keyof typeof defaultLabels]: string } & Partial<typeof defaultRecoveryLabels & typeof permissionScopeLabels>
+export type AgentInteractionLabels = { [K in keyof typeof defaultLabels]: string } & Partial<typeof defaultRecoveryLabels & typeof permissionScopeLabels> & { focusTextAnswer?: string }
 
 /** Keep native option text intact. The protocol, never that text or a risk tier, determines scope. */
 export function PermissionOptionText({ option, labels }: { option: AgentMuxPermissionOption; labels: AgentInteractionLabels }) {
@@ -94,6 +94,7 @@ export function AgentInteractionCard({
   observedResponse,
   sourceNotice,
   questionDraft,
+  questionMarker,
   onOpenTerminal,
   onInspect,
   getMoteSource,
@@ -104,6 +105,7 @@ export function AgentInteractionCard({
   request: AgentMuxInteractionRequest
   /** Client-owned chrome only; native request and option text stay unchanged. */
   labels?: AgentInteractionLabels
+  questionMarker?: ReactNode
   disabled?: boolean
   readOnly?: boolean
   responseUnavailableReason?: string | undefined
@@ -340,7 +342,7 @@ export function AgentInteractionCard({
 
   if (hasQuestionForm) {
     const answers = questionDraft ? new Map([...questionForm.answers, ...questionDraft.answers]) : questionForm.answers
-    return card(<NativeQuestionForm key={questionForm.revision} request={request} disabled={unavailable}
+    return card(<NativeQuestionForm marker={questionMarker} key={questionForm.revision} request={request} disabled={unavailable}
       answers={answers} onAnswer={questionDraft?.onAnswer ?? (answer => setQuestionForm(current => ({
         ...current, answers: new Map(current.answers).set(answer.questionId, answer)
       })))}
@@ -378,7 +380,8 @@ function initialQuestionAnswers(request: AgentMuxInteractionRequest): Map<string
   return answers
 }
 
-function NativeQuestionForm({ request, disabled, labels, answers, onAnswer, onRespond }: {
+function NativeQuestionForm({ request, disabled, labels, answers, onAnswer, onRespond, marker }: {
+  marker?: ReactNode
   request: AgentMuxQuestionRequest
   disabled: boolean
   labels: AgentInteractionLabels
@@ -405,6 +408,7 @@ function NativeQuestionForm({ request, disabled, labels, answers, onAnswer, onRe
       <fieldset className="agent-question__field" key={question.id} id={id} disabled={disabled}>
         <legend>{multiple && <span className="agent-question__number">{number}. </span>}{question.prompt}</legend>
         {question.options.length ? <AgentQuestionChoices options={question.options} selectedId={answer?.optionId ?? null}
+          marker={marker}
           disabled={disabled} onChoose={optionId => onAnswer({ questionId: question.id, optionId })} /> : null}
         {question.acceptsText && <label className="agent-question__custom">
           <span>{question.options.length ? labels.writeAlongsideOptions ?? defaultRecoveryLabels.writeAlongsideOptions
@@ -425,6 +429,9 @@ function NativeQuestionForm({ request, disabled, labels, answers, onAnswer, onRe
         }}>{number}</button>)}
     </div>}
     <div className="agent-interaction__actions">
+      {!multiple && labels.focusTextAnswer && !disabled && fields[0]?.question.acceptsText &&
+        fields[0].question.options.length > 0 && <button type="button" className="agent-question__focus-text"
+          onClick={event => event.currentTarget.form?.querySelector('textarea')?.focus()}>{labels.focusTextAnswer}</button>}
       <button type="button" className="agent-interaction__dismiss" disabled={disabled}
         onClick={() => void onRespond({ kind: 'question', requestId: request.id, outcome: 'cancelled' })}>{labels.cancel}</button>
       {request.canDecline && <button type="button" disabled={disabled}

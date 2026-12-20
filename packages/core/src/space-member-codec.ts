@@ -2,7 +2,9 @@ import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { decodeHostedValue } from './hosted-value.js'
 import { AGENTMUX_HOSTED_RPC_FIELDS } from './hosted-client-contract.js'
-import { parseSpaceMemberIdentity, SPACE_MEMBER_CALLS, SPACE_MEMBER_STREAMS, SPACE_MEMBER_INVOCATIONS, SPACE_MEMBER_NATIVE_SESSION_CALLS, SPACE_MEMBER_NATIVE_MAIL_CALLS, parseSpaceMemberAdmission, type SpaceMemberTarget, type SpaceMemberRoute, type SpaceMemberParams } from './space-member.js'
+import { isSpaceMemberQuestionInvocation, parseSpaceMemberIdentity, SPACE_MEMBER_CALLS, SPACE_MEMBER_STREAMS, SPACE_MEMBER_INVOCATIONS, SPACE_MEMBER_NATIVE_SESSION_CALLS, SPACE_MEMBER_NATIVE_MAIL_CALLS, parseSpaceMemberAdmission, type SpaceMemberTarget, type SpaceMemberRoute, type SpaceMemberParams } from './space-member.js'
+import { validateAgentPromptCondition } from './agent-prompt-condition.js'
+import { parseAgentInputMoteSource } from './mote/input-source.js'
 import { validateAgentInputControlId, validateAgentInputWaitRef } from './agent-input-wait.js'
 import { parseConversationTimelineReadInput, parseConversationCheckpointInput, parseConversationChangesInput, parseConversationWatchInput, parseConversationViewReleaseInput } from './conversation-changes.js'
 import { validateSessionHistoryReadInput, type AgentSessionHistoryReadInput } from './session-history-read-codec.js'
@@ -102,7 +104,9 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
     run(ref); return
   }
   const invocation = rpcRecord(decodeHostedValue(p.invocation), ['method', 'args'])
-  if (!(SPACE_MEMBER_INVOCATIONS as readonly unknown[]).includes(invocation.method) || !Array.isArray(invocation.args)) throw new AgentMuxError('This invocation is outside the original Space member controls.', 'CONTROL_PERMISSION_DENIED')
+  const question = isSpaceMemberQuestionInvocation(invocation.method)
+  if (!Array.isArray(invocation.args) || !question && !(SPACE_MEMBER_INVOCATIONS as readonly unknown[]).includes(invocation.method))
+    throw new AgentMuxError('This invocation is outside the original Space member controls.', 'CONTROL_PERMISSION_DENIED')
   const [first] = invocation.args
   const conversationParser = invocation.method === 'readAgentConversation' ? parseConversationTimelineReadInput
     : invocation.method === 'conversationCheckpoint' ? parseConversationCheckpointInput
@@ -137,6 +141,35 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
   }
   if (invocation.method === 'readAgentInputEpoch') { if (invocation.args.length !== 0) mismatch(); return }
   if (!('expectedRun' in target)) throw new AgentMuxError('This original member target grants conversation reading only, without Native or input control.', 'CONTROL_PERMISSION_DENIED')
+  if (question) {
+    if (invocation.args.length !== 1) throw new AgentMuxError('A member question accepts one original answer without caller context.', 'INVALID_CONTROL_REQUEST')
+    // Keep the finite human answer surface. Hosted authenticates the person or
+    // device. Neither external attribution nor Provider launch options travel here.
+    const common = ['agentSessionId', 'expectedRun', 'operationId', 'moteSource']
+    const answer = rpcRecord(first, invocation.method === 'respondAgentInteraction'
+      ? [...common, 'expectedRequest', 'response']
+      : [...common, 'source', 'turnId', 'recordId', 'answers', 'afterSubmissionId', 'inputEpoch', 'authorHuman', 'sourceChannel'])
+    if (answer.agentSessionId !== target.agentSessionId) mismatch()
+    run(rpcRecord(answer.expectedRun, ['runId']))
+    rpcString(answer.operationId, 'Original question operation')
+    if (answer.moteSource !== undefined) {
+      const source = parseAgentInputMoteSource(answer.moteSource)
+      if (source.spaceId !== target.reference.spaceId || source.regionId !== target.regionId) mismatch()
+    }
+    if (invocation.method === 'respondAgentInteraction') {
+      const request = rpcRecord(answer.expectedRequest), response = rpcRecord(answer.response)
+      if (request.kind !== 'question' || response.kind !== 'question') throw new AgentMuxError(
+        'Member question answers cannot grant permissions. Use the original authorized interaction.', 'CONTROL_PERMISSION_DENIED')
+      if (request.agentSessionId !== target.agentSessionId || response.requestId !== rpcString(request.id, 'Original question')) mismatch()
+      run(rpcRecord(rpcRecord(request.evidence).run, ['runId']))
+    } else {
+      validateAgentPromptCondition(answer)
+      if (answer.authorHuman !== undefined && answer.authorHuman !== true || answer.sourceChannel !== undefined && answer.sourceChannel !== 'question-reply')
+        throw new AgentMuxError('Only the original human question reply is supported.', 'INVALID_CONTROL_REQUEST')
+      rpcRecord(answer.source, ['providerId', 'nativeSessionId'])
+    }
+    return
+  }
   if (invocation.method === 'rejoinAgentInputWaiting') {
     if (invocation.args.length !== 1) throw new AgentMuxError('Member rejoin accepts only its original waiting reference.', 'INVALID_CONTROL_REQUEST')
     const input = rpcRecord(first, ['ref', 'scope']), ref = validateAgentInputWaitRef(input.ref)

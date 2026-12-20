@@ -12,7 +12,7 @@ const readingMethods = ['readAgentInputEpoch', 'readAgentConversation', 'convers
   'releaseConversationView', 'observeConversation', 'readAgentSessionHistory', 'sessionHistoryResource', 'readAgentInputMailbox'] as const
 const controlMethods = ['connect', 'agentSession', 'agentSessions', 'catalog', 'onEvent', 'runtimeOwnerIdentity', 'statusAgent',
   'readAgentSession', 'submitAgentPrompt', 'inspectAgentInput', 'inspectAgentPromptSubmission', 'stopAgentInputWaiting',
-  'rejoinAgentInputWaiting', 'inspectAgentInteractionOperation', 'signalAgent', 'runtimeIdentity', 'reattachAgent',
+  'rejoinAgentInputWaiting', 'inspectAgentInteractionOperation', 'respondAgentInteraction', 'replySessionQuestion', 'signalAgent', 'runtimeIdentity', 'reattachAgent',
   'readRunReplay', 'releaseRunAttachment', 'writeAgent', 'resizeAgent'] as const satisfies readonly (keyof SpaceMemberClient)[]
 
 export async function connectMobileMember(source: AgentMuxHostedClient, selection: MobileMemberSelection): Promise<{ client: MobileConversationClient; issue?: string }> {
@@ -30,7 +30,9 @@ export async function connectMobileMember(source: AgentMuxHostedClient, selectio
   const reading = await connectSpaceMember(rpc, { ...identity, kind: 'conversation', expectedAdmission: target.expectedAdmission })
   const control = 'expectedRun' in target ? await connectSpaceMember(rpc, target) : undefined
   const client: MobileConversationClient = { ...Object.fromEntries(readingMethods.map(key => [key, reading[key].bind(reading)])),
-    dispose: async () => { await Promise.all([reading.dispose(), control?.dispose()]) } } as Pick<MobileConversationClient, typeof readingMethods[number] | 'dispose'>
+    memberRuntimeId: target.runtimeId,
+    dispose: async () => { await Promise.all([reading.dispose(), control?.dispose()]) }
+  } as Pick<MobileConversationClient, typeof readingMethods[number] | 'memberRuntimeId' | 'dispose'>
   client.forwardRpc = async (method, params, context, expectedOwner) => {
     if (!(SPACE_MEMBER_NATIVE_CALLS as readonly string[]).includes(method) || expectedOwner !== undefined) throw Object.assign(new Error(
       '原成员尚未提供这项准确操作；原目标、对话和草稿保持不变。'), { code: 'CONTROL_PERMISSION_DENIED' })
@@ -52,7 +54,7 @@ export async function connectMobileMember(source: AgentMuxHostedClient, selectio
   }) as NonNullable<MobileConversationClient['readMessage']>
   if (control) {
     for (const key of controlMethods) Object.assign(client, { [key]: control[key].bind(control) })
-    Object.assign(client, { providers: control.providers })
+    Object.assign(client, { providers: control.providers, questionOnlyInteractions: true })
   }
   return { client }
 }

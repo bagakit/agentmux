@@ -12,8 +12,7 @@ import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection
 import { useMobilePosture } from './use-mobile-posture'
 import { projectSessionInputs } from '@agentmux/core/conversation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
-import { mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
-import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
+import { mobileQuestionKey, mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
 import { conversationAwaitingFirstContent } from '@agentmux/client-ui/use-conversation-view'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { DeliveryLogDetails } from '@agentmux/client-ui/components/DeliveryLogDetails'
@@ -115,6 +114,7 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   onAttach?: () => void
   onMailboxBackChange?: ((back: (() => void) | null) => void) | undefined
   onShowTerminal?: () => void
+  onShowConversationActions?: (trigger: HTMLButtonElement) => void
   onShowGoals?: (trigger: HTMLButtonElement) => void
   toolbarTarget?: HTMLElement | null
   /** Header slots owned by the shell. Omitted renders inline; null renders nothing until the slot mounts. */
@@ -146,7 +146,7 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   attachmentOwner?: AttachmentPageOwner | undefined
 }
 /** A first-party SDK reader and input client. Core owns ordering, authorship and admission. */
-export function MobileConversationSurface({ client, agentSessionId, preferFirstPage = false, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onMailboxBackChange, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, composerPresented = visible, sessionShortcuts, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, moteThreadNavigationRevision, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
+export function MobileConversationSurface({ client, agentSessionId, preferFirstPage = false, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onMailboxBackChange, onShowTerminal, onShowGoals, onShowConversationActions, toolbarTarget, statusTarget, noticeTarget, visible = true, composerPresented = visible, sessionShortcuts, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, moteThreadNavigationRevision, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
   openWorkspaceFile, readPastedImage, openHttpLink }: MobileConversationSurfaceProps) {
   const conversationIoPlatform = useMemo(() => ({ ...platform,
     readA2AMessage: async (reference: { hostId: string; agentSessionId: string }, messageId: string, notificationId?: string) => {
@@ -269,6 +269,12 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   const attachmentControls = useRef<MobileAttachmentControls>(null)
   const attachmentOwner = useMobileWebAttachmentOwner(providedAttachmentOwner)
   const [hasPendingAttachments, setHasPendingAttachments] = useState(false)
+  // An unchanged, saved manual input can only wake its original wait. A new body or
+  // attachment keeps the normal Send affordance and its own operation.
+  const pendingDraft = attemptKey === draftKey && attempt?.manualInput && !attempt.moteMain && !attempt.movedToDraft &&
+    attempt.phase === 'unknown' && attempt.draft === draft && !hasPendingAttachments &&
+    attempt.inputReceipt?.persistence === 'confirmed' && attempt.inputReceipt.status === 'waiting' &&
+    !promptActions(attemptKey, attempt).stopped
   const insertion = useRef<ComposerInsertionHandle>(null)
   const originalEditorTarget = () => mounted.current && (composer ? currentComposer.current?.text.token === composer.text.token &&
     currentComposer.current.sourceCurrent(composerSource) : currentComposer.current === null)
@@ -288,8 +294,9 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   const hasDraftText = Boolean(draft.trim())
   const providerCapabilities = (() => {
     try {
-      if (client?.sessionObservation?.().state === 'unconfirmed') return {}
       const provider = session?.providerId ? client?.catalog?.().find(entry => entry.id === session.providerId) : undefined
+      // A provider declaration can outlive the directory stream. Answering still checks the exact request and owner.
+      if (client?.sessionObservation?.().state === 'unconfirmed') return { route: provider?.capabilities.asyncQuestionReply }
       return { followUps: provider?.capabilities.followUpPrompts, route: provider?.capabilities.asyncQuestionReply, postureControl: provider?.postureControl, commands: provider?.composer?.commands }
     } catch (error) { return { route: undefined, postureControl: undefined, commands: undefined, issue: errorMessage(error) } }
   })()
@@ -496,6 +503,13 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
     return client.sessionHistoryResource(agentSessionId, input)
   }, [client, agentSessionId])
   const pageClient = reading.pageOwner?.client, pageSessionId = reading.pageOwner?.agentSessionId
+  // Frame ownership is available before the exact Session read. Late metadata
+  // can enable submission but must never move an answer to a different draft.
+  const questionScope = {
+    hostId: reading.frame?.sourceHostId,
+    runtimeId: pageClient?.memberRuntimeId ?? pageClient?.runtimeOwnerIdentity?.()?.runtimeId
+  }
+  const originalQuestionPage = currentPage && questionScope.hostId === session?.hostId && questionScope.runtimeId === runtimeId
   const readMoteInput = useMemo(() => createMobileMoteInputReader(pageClient ?? null, pageSessionId ?? null), [pageClient, pageSessionId])
   const conversationPlatform = useMemo(() => ({ ...conversationIoPlatform,
     conversationToolLabels: chineseConversationToolLabels,
@@ -529,6 +543,9 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
     const accepted = originalInputAcceptance(receipt)
     const actions = promptActions(key, original)
     const canStop = !accepted && receipt?.persistence === 'confirmed' && receipt.status === 'waiting' && !actions.stopped
+    const showRecoveryOptions = canStop && waiting?.phase === 'session' && waiting.reason === 'session-resume-needed' &&
+      original.manualInput?.agentSessionId === agentSessionId && runtimeId && original.manualInput?.runtimeId === runtimeId &&
+      original.originalHostId === session?.hostId && !original.moteMain && client?.ensureAgentContinuity && onShowConversationActions
     const { stopIntent, stopReceipt } = promptWaitControl(original)
     const retryStop = stopIntent && stopIntent.ref.waitGeneration === receipt?.ref.waitGeneration && stopIntent.cancelOperationId !== stopReceipt?.cancelOperationId
     const canResend = receipt?.persistence === 'confirmed' && receipt.status === 'not-applied' && actions.canContinue
@@ -574,6 +591,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
                   {wakeThread ? <button type="button" onClick={wakeThread}>接回原等待</button> : null}
                   {original.mainThread ? <button type="button" onClick={() => { void actions.check() }}>核对主对话消息</button> : null}
                   {checkOnly ? <button type="button" onClick={() => { void actions.check() }}>核对原输入</button> : null}
+                  {showRecoveryOptions ? <button type="button" onClick={event => showRecoveryOptions(event.currentTarget)}>查看恢复选项</button> : null}
                   {canStop ? <button type="button" onClick={() => { void actions.stop() }}>
                     {retryStop ? '重试停止等待' : '停止等待'}</button> : null}
                   {canResend ? <button type="button" onClick={() => { clearDismissedForOperation(); void actions.resend() }}>重新发送</button> : null}
@@ -683,27 +701,23 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
           renderCurrent={insertions => <>
             {!insertions.length && !reading.explicitReading && !reading.readError && conversationAwaitingFirstContent(reading.frame) &&
               <p className="mobile-conversation__empty" role="status">正在读取对话…</p>}
-            <ConversationView key={readingKey} insertions={insertions}
+            <ConversationView language="zh" key={readingKey} insertions={insertions}
             outline={reading.frame?.outline} openProcessGroup={reading.openProcessGroup} readProcessDetail={reading.readProcessDetail} sourceLabelsInDetails detailsOnlyMetadata coverageSummary="阅读范围与来源" readingGeometry={readingGeometry} presentation={{ controller: presentation, pending: reading.held, onRelease: reading.acceptHeld, intent: presentationIntent.current }} page={reading.page} readActivity={reading.readActivity} timeline={reading.timeline ?? undefined} questionAnswerContext={reading.answerContext} records={reading.projection?.records ?? []} originalRecords={reading.projection?.originalRecords ?? []} coverage={reading.projection?.timeline.coverage ?? []} showInputSource={false} sessionId={agentSessionId} describeSpeaker={describeSpeaker}
             renderProcess={props => <NativeProcessObservation {...props} compact />}
-            questionReplyState={target => {
-              const state = mobileQuestionReplyState(local, agentSessionId, target), original = state?.original
-              return original && (original.hostId !== reading.pageOwner?.hostId || original.runtimeId &&
-                original.runtimeId !== pageClient?.runtimeOwnerIdentity?.()?.runtimeId) ? undefined : state
-            }}
-            questionReplyDraft={target => local.questionDrafts.get(questionReplyKey(agentSessionId, target))}
+            questionReplyState={target => mobileQuestionReplyState(local, agentSessionId, target, questionScope)}
+            questionReplyDraft={target => local.questionDrafts.get(mobileQuestionKey(agentSessionId, target, questionScope))}
             onQuestionDraftChange={(target, answers) => {
-              local.questionDrafts.set(questionReplyKey(agentSessionId, target), structuredClone(answers))
+              local.questionDrafts.set(mobileQuestionKey(agentSessionId, target, questionScope), structuredClone(answers))
               void local.save().then(() => { if (mounted.current) redraw(value => value + 1) })
             }}
             onQuestionReply={input => submitMobileQuestionReply(local, agentSessionId, pageClient ?? null, input,
-              () => { if (mounted.current) redraw(value => value + 1) }, pageClient === client ? moteSource : undefined)}
+              () => { if (mounted.current) redraw(value => value + 1) }, { session, runtimeId }, pageClient === client ? moteSource : undefined)}
             questionDraftNotice={local.notice ?? undefined}
-            questionReplyRoute={questionCapability.route}
-            questionReplyTarget={pageClient === client && session && !nativeTargetSourceUnconfirmed(session) && session.nativeHandle?.kind === 'provider' ? {
+            questionReplyRoute={originalQuestionPage && questionScope.runtimeId && pageClient?.replySessionQuestion ? questionCapability.route : undefined}
+            questionReplyTarget={originalQuestionPage && session && !nativeTargetSourceUnconfirmed(session) && session.nativeHandle?.kind === 'provider' ? {
               source: { providerId: session.nativeHandle.providerId, nativeSessionId: session.nativeHandle.sessionId }, run: session.run
             } : undefined}
-            questionReplyContext={JSON.stringify([session?.hostId, agentSessionId, session?.run.runId, client?.runtimeOwnerIdentity?.()?.runtimeId])}
+            questionReplyContext={JSON.stringify([questionScope.hostId, agentSessionId, session?.run.runId, questionScope.runtimeId])}
             {...(onShowTerminal && pageClient === client ? { onOpenQuestionTerminal: onShowTerminal } : {})}
             {...(reading.page ? nativeReadingProps : readingProps)} /></>} />
           : !reading.reading ? <p className="mobile-conversation__empty">暂无已确认的对话内容，可发送消息或查看 Terminal。</p> : null}
@@ -727,8 +741,8 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
           <button type="button" className="mobile-text-button" onClick={onReturnFocus}>返回 Focus</button>
         </MobileNotice>
       </aside> : null}
-      {request && requestKey && !focusRequestChanged ? <div className="mobile-conversation__interaction">
-        <AgentInteractionCard key={requestKey} request={request} labels={mobileInteractionLabels} disabled={responseDisabled}
+      {request && requestKey && !focusRequestChanged ? <div className="mobile-conversation__interaction" data-kind={request.kind}>
+        <AgentInteractionCard key={requestKey} request={request} labels={mobileInteractionLabels} disabled={responseDisabled} questionMarker={<SemanticIcon name="action.confirm" size={12} />}
           getMoteSource={() => moteSource}
           responseUnavailableReason={responseUnavailableReason}
           responseStatus={responseAttempt?.original ? responseStatus(responseEntry![0], responseAttempt, true) : undefined}
@@ -797,7 +811,8 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
               actionFor={posture.actionFor} />
           } : {})}
           {...(isWorking && available ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})}
-          {...(isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
+          {...(pendingDraft ? { submitCaption: '继续确认', submitLabel: '继续确认原投递' } :
+            isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
           value={draft} disabled={false} placeholder={connection.state !== 'connected' || reading.disconnected ? '离线草稿' : conversationStatus.metadata.state === 'retired' || conversationStatus.metadata.state === 'deleted' ? '保留一份草稿' : '发消息'}
           hasPendingContent={hasPendingAttachments}
           onChange={setDraft} {...(conversationStatus.metadata.state !== 'retired' && conversationStatus.metadata.state !== 'deleted' && attempt?.phase !== 'sending' && !preparing ? {

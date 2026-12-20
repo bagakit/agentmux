@@ -399,7 +399,7 @@ export const ConversationView = memo(function ConversationView({
           {...reading} />
       return <div key={recordId} data-conversation-layout-key={record.presentationKey ?? record.id} className="conversation-native-thread__record" data-native-source={JSON.stringify([page.source.providerId, page.source.nativeSessionId])} data-native-record-id={item.id}>
         {wrapBody ? wrapBody(body) : body}
-        {question ? <AgentAsyncQuestionCard key={JSON.stringify([sessionId, recordId, reading.executionHostId, questionReplyContext])} request={question.request} recordedAnswers={question.recordedAnswers} replyTargetCurrent={replyTargetCurrent}
+        {question ? <AgentAsyncQuestionCard language={language} key={JSON.stringify([sessionId, recordId, reading.executionHostId, questionReplyContext])} request={question.request} recordedAnswers={question.recordedAnswers} replyTargetCurrent={replyTargetCurrent}
           {...(questionDraftNotice ? { draftNotice: questionDraftNotice } : {})}
           {...(questionReplyRoute ? { replyRoute: questionReplyRoute } : {})}
           {...(onOpenQuestionTerminal ? { onOpenTerminal: onOpenQuestionTerminal } : {})}

@@ -37,6 +37,15 @@ export function questionReplyFailurePhase(previous: QuestionReplyPhase | undefin
   return 'rejected'
 }
 
+// A permission error by itself says nothing about input already claimed.
+function refusedBeforeDispatch(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const { code, detail, controlFailure } = error as { code?: unknown; detail?: unknown;
+    controlFailure?: { disposition?: unknown; confirmedInputBytes?: unknown } }
+  return code === 'CONTROL_PERMISSION_DENIED' && detail === 'not_applied' &&
+    controlFailure?.disposition === 'not_applied' && controlFailure.confirmedInputBytes === 0
+}
+
 /** Hosts retain their own records; both clients share the one explicit reply transition. */
 export async function submitQuestionReply<T extends QuestionReplyAttempt>({ sessionId, get, create, retain, submit }: {
   sessionId: string
@@ -51,11 +60,12 @@ export async function submitQuestionReply<T extends QuestionReplyAttempt>({ sess
   // Editing never changes an unresolved original operation or its answers.
   const attempt = { ...(previous?.phase === 'unknown' ? previous : create()), phase: 'sending' as const }
   parseQuestionReplyAttempt(attempt)
-  let dispatched = false
+  let dispatched = false, returned = false
   try {
     await retain(attempt, previous)
     dispatched = true
     const receipt = await submit(attempt.input)
+    returned = true
     if (!questionReplyReceiptMatches(sessionId, attempt.input, receipt)) throw new Error('The original question reply receipt does not match this operation.')
     await retain({ ...attempt, phase: 'submitted', diagnostic: undefined }, attempt)
   } catch (error) {
@@ -63,7 +73,8 @@ export async function submitQuestionReply<T extends QuestionReplyAttempt>({ sess
       ? error.code : 'QUESTION_REPLY_UNCONFIRMED', message: presentError(error) }
     // A failed save may already have retained the record in memory. Never replace another callback's result.
     if (get() === attempt) {
-      await retain({ ...attempt, phase: questionReplyFailurePhase(previous?.phase, dispatched), diagnostic }, attempt).catch(() => {})
+      const mayHaveDispatched = returned || dispatched && !refusedBeforeDispatch(error)
+      await retain({ ...attempt, phase: questionReplyFailurePhase(previous?.phase, mayHaveDispatched), diagnostic }, attempt).catch(() => {})
     }
     throw error
   }

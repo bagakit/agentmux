@@ -1,3 +1,4 @@
+import { ClientDeliveryDiagnostics } from '@agentmux/client-ui/delivery-diagnostics'
 import type { MobileQuestionReplyAttempt } from './question-replies'
 import type { MobileMoteMainInput } from './mote-main-input'
 import type { AgentInputMoteSource, AgentInputSubmissionReceipt, AgentInputWaitRef, AgentInputWaitStopReceipt, AgentSessionHistoryQuestionAnswer, AgentMuxAgentInteractionInput, AgentMuxInteractionOperationReceipt, AgentPromptSubmissionRecord } from '@agentmux/core'
@@ -201,7 +202,10 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   const attachmentDrafts = new SessionIntents<string>((_, encoded) => [readAttachmentDraft(encoded).sessionId])
   const textValues = { drafts, moteTextSources, attachmentDrafts }
   const owner = getDeviceWorkface(storage)
-  const state = { drafts, moteTextSources, attachmentDrafts, saveAttachmentDraft, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
+  // Reading a directory alone should not scan the delivery backlog.
+  let diagnostics: ClientDeliveryDiagnostics | undefined
+  const state = { get diagnostics() { return diagnostics ??= new ClientDeliveryDiagnostics() },
+    drafts, moteTextSources, attachmentDrafts, saveAttachmentDraft, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
     get saveIssue() { return owner.snapshotIssue() },
     get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision || unconfirmedFullRevision !== undefined || failed.size > 0 } }
   let baseline: DraftRecord = { version: 1, drafts: [], attempts: [], responses: [] }

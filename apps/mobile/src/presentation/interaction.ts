@@ -10,5 +10,5 @@ export const mobileInteractionLabels: AgentInteractionLabels = {
   toolDescription: '来自工具请求', originalToolParameters: '原始参数',
   retry: '可选择同一选项重试。', retryAnswers: '点击“发送答复”可重试。', cancel: '取消', question: 'Agent 提问',
   permission: 'Agent 权限请求', native: '此请求需要在终端确认',
-  writeAlongsideOptions: '或填写其他答案', writeAnswer: '你的答案', sendAnswers: '发送答复', decline: '拒绝'
+  focusTextAnswer: '自己填写', writeAlongsideOptions: '或填写其他答案', writeAnswer: '你的答案', sendAnswers: '发送答复', decline: '拒绝'
 }

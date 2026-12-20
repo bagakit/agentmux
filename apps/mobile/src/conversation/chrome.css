@@ -112,6 +112,70 @@
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions > button:not(.agent-interaction__dismiss) { flex: 1 1 0; justify-content: center; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions > button.is-primary { order: -1; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions > .agent-interaction__dismiss { order: 1; flex: 1 0 100%; margin: 0; color: var(--text-2); background: transparent; border: 0; box-shadow: none; }
+/* Keep the form actions within thumb reach. The question owns one scroll area, even when
+ * the keyboard shortens the viewport. Permission decisions keep their separate dismiss row. */
+.mobile-conversation__interaction[data-kind="question"] {
+  --question-surface: var(--mobile-group);
+  max-height: min(62%, 440px);
+  padding: var(--sp-2) var(--sp-3);
+  scroll-padding-block: 32px 56px;
+  overscroll-behavior: contain;
+}
+.mobile-conversation__interaction[data-kind="question"] .agent-interaction {
+  margin: 0; padding: var(--sp-4) var(--sp-5) var(--sp-2); background: var(--question-surface);
+}
+.mobile-conversation__interaction[data-kind="question"]:has([data-original-response]:is([data-phase="unknown"], [data-phase="confirmed"])) form > .agent-interaction__actions { display: none; }
+.mobile-conversation__interaction[data-kind="question"] .agent-interaction__summary-text {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-4);
+}
+.mobile-conversation__interaction[data-kind="question"] .agent-interaction__summary .agent-interaction__status {
+  margin: 0; color: var(--text-2);
+}
+.mobile-conversation__interaction[data-kind="question"] .agent-interaction__body { padding: 0; }
+.mobile-conversation__interaction[data-kind="question"] .conversation-disclosure__clip { overflow: clip; }
+.mobile-conversation__interaction[data-kind="question"] .agent-question__field { margin-block-start: var(--sp-3); }
+.mobile-app .mobile-conversation__interaction[data-kind="question"] .agent-interaction__options { gap: var(--sp-2); margin-block-start: var(--sp-3); }
+.mobile-app .mobile-conversation__interaction[data-kind="question"] .agent-interaction__options button {
+  min-height: 44px; padding: var(--sp-3) var(--sp-4); border-radius: var(--mobile-radius-sm);
+}
+.mobile-app .mobile-conversation__interaction[data-kind="question"] form > .agent-interaction__actions {
+  position: sticky; bottom: 0; z-index: 2; margin: 0; padding-block: var(--sp-2);
+  background: var(--question-surface); gap: var(--sp-2);
+}
+.mobile-app .mobile-conversation__interaction[data-kind="question"] form > .agent-interaction__actions > .agent-interaction__dismiss {
+  flex: 0 1 auto; min-width: 56px;
+}
+.mobile-conversation .agent-question__custom textarea { font-size: 16px; }
+.mobile-conversation .agent-interaction--async .agent-interaction__options button {
+  align-items: center; min-height: 44px; border-radius: var(--mobile-radius-sm); font-size: var(--fs-body);
+}
+.mobile-conversation .agent-question__write > summary { min-height: 44px; align-content: center; font-size: var(--fs-meta); }
+.mobile-conversation .agent-question__footer { margin-block-start: var(--sp-2); }
+.mobile-conversation .agent-question__footer > button { min-height: 44px; border-radius: var(--mobile-radius-sm); }
+.mobile-app :is(.mobile-conversation, .mobile-mote-composer) button.composer-send[data-caption] {
+  width: auto; min-width: 76px; color: var(--green-text); background: var(--surface-2); font-size: var(--fs-body);
+}
+.mobile-conversation__interaction[data-kind="question"] .agent-question__field:only-of-type legend {
+  position: sticky; top: 0; z-index: 1; width: 100%; padding-block: var(--sp-1); background: var(--question-surface);
+}
+.mobile-conversation__interaction[data-kind="question"] .agent-question__field .agent-interaction__options button {
+  grid-template-columns: 14px minmax(0, 1fr); gap: var(--sp-3); align-items: center;
+}
+.mobile-conversation__interaction[data-kind="question"] .agent-interaction__options small { grid-column: 2; }
+.mobile-conversation__interaction[data-kind="question"] .agent-interaction__options button[aria-pressed="true"] {
+  opacity: 1; color: var(--text); box-shadow: inset 0 0 0 1px var(--green); background: var(--surface-3);
+}
+.mobile-conversation__interaction[data-kind="question"] button[aria-pressed="true"] .agent-question__choice-mark {
+  background: var(--green); color: var(--bg); box-shadow: none;
+}
+@media (max-height: 600px) {
+  .mobile-app .mobile-conversation__interaction[data-kind="question"] .agent-interaction { padding-top: var(--sp-2); }
+  .mobile-conversation__interaction[data-kind="question"] .agent-question__field { margin-block-start: 0; }
+}
+@media (max-height: 500px) {
+  .mobile-app .mobile-conversation__interaction[data-kind="question"] { max-height: 74%; padding-block: 0; }
+}
+
 /* A kept reply status is one line on the reading gutter: what happened, then how to check it. */
 .mobile-app .mobile-send-status[data-original-response] { display: block; margin: 2px var(--mobile-gutter) 0; }
 .mobile-app .agent-interaction .mobile-send-status[data-original-response] { margin: 4px 0 0; }

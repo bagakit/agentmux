@@ -7,6 +7,9 @@ import type { AgentMuxRpcClient } from './public-rpc-client.js'
 import type { AgentMuxHostedClient, AgentMuxHostedRpcPort, AgentMuxHostedStreamEvent } from './hosted-client-contract.js'
 import type { SpaceMemberTarget, SpaceMemberReadingTarget, SpaceMemberRoute } from './space-member.js'
 
+type Interaction = Parameters<AgentMuxHostedClient['respondAgentInteraction']>[0]
+type Reply = Parameters<AgentMuxHostedClient['replySessionQuestion']>[0]
+
 export type SpaceMemberClient = Pick<AgentMuxHostedClient, 'connect' | 'dispose' | 'onEvent' | 'onRunEvent' | 'runtimeOwnerIdentity' | 'runtimeIdentity' |
   'readAgentInputEpoch' | 'catalog' | 'providers' | 'agentSessions' | 'agentSession' | 'readAgentSession' | 'reattachAgent' |
   'refreshRunAttachment' | 'readRunReplay' | 'releaseRunAttachment' | 'resizeAgent' | 'writeAgent' | 'pasteAgent' |
@@ -14,6 +17,14 @@ export type SpaceMemberClient = Pick<AgentMuxHostedClient, 'connect' | 'dispose'
   'stopAgentInputWaiting' | 'signalAgent' |
   'readAgentConversation' | 'conversationCheckpoint' | 'readConversationChanges' | 'releaseConversationView' | 'observeConversation' |
   'readAgentSessionHistory' | 'sessionHistoryResource' | 'readAgentInputMailbox'> & {
+    respondAgentInteraction(input: Pick<Interaction, 'agentSessionId' | 'expectedRun' | 'operationId' | 'moteSource'> & {
+      expectedRequest: Extract<Interaction['expectedRequest'], { kind: 'question' }>
+      response: Extract<Interaction['response'], { kind: 'question' }>
+    }): ReturnType<AgentMuxHostedClient['respondAgentInteraction']>
+    replySessionQuestion(input: Pick<Reply, 'agentSessionId' | 'expectedRun' | 'operationId' | 'moteSource' | 'source' |
+      'turnId' | 'recordId' | 'answers' | 'afterSubmissionId' | 'inputEpoch'> & {
+      authorHuman?: true; sourceChannel?: 'question-reply'
+    }): ReturnType<AgentMuxHostedClient['replySessionQuestion']>
     /** Original exact-SID full metadata and Provider declarations, without an event lease prerequisite. */
     metadata(): Promise<import('./hosted-client-contract.js').AgentMuxHostedBootstrap>
     rejoinAgentInputWaiting(input: { ref: import('./agent-input-wait.js').AgentInputWaitRef; scope?: 'wake-only' }): ReturnType<AgentMuxHostedClient['rejoinAgentInputWaiting']>

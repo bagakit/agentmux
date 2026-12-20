@@ -37,6 +37,8 @@ export type AgentComposerProps = Omit<ComposerCompletionProps, 'onChoiceBlockedC
   tools?: ReactNode | ((references: ReactNode) => ReactNode)
   // Accessible name for Send when its timing differs, e.g. it waits for a pending Agent request.
   submitLabel?: string
+  /** Visible short action for an existing draft operation in place of the send glyph. */
+  submitCaption?: string
   // Name the host’s regular Enter action only when it differs from explicit Send.
   enterActionLabel?: string
   submitHint?: string
@@ -93,6 +95,7 @@ export function AgentComposer({
   onCompletionQuery,
   completionFeedback,
   submitLabel,
+  submitCaption,
   enterActionLabel,
   submitHint,
   feedback,
@@ -133,10 +136,10 @@ export function AgentComposer({
     disabled={disabled} onClick={onInterrupt} aria-label="Interrupt the current turn" title="Interrupt the current reply. Keep this session.">
     <SemanticIcon name="conversation.interrupt-turn" size={16} aria-hidden="true" />
   </button> : null
-  const sendButton = !onInterrupt || hasContent ? <button type="button" className="composer-send"
+  const sendButton = !onInterrupt || hasContent ? <button type="button" className="composer-send" data-caption={submitCaption ? true : undefined}
     onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault() }}
     disabled={!canSubmit} onClick={onSubmit} aria-label={sendLabel} title={submitLabel ?? (onInterrupt ? 'Send now' : sendLabel)}>
-    <SemanticIcon name="conversation.send-draft" size={16} aria-hidden="true" />
+    {submitCaption ?? <SemanticIcon name="conversation.send-draft" size={16} aria-hidden="true" />}
   </button> : null
   const sendOptions = enterActionLabel && onQueue && canSubmit ? <DropdownMenu.Root modal={false}>
     <DropdownMenu.Trigger asChild>

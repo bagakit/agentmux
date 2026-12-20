@@ -11,7 +11,7 @@ import type { AgentMuxSpatialStateStore } from './spatial-state.js'
 import type { HostRouteGateway } from './host-route-gateway.js'
 import type { AgentMuxRpcCallContext, AgentMuxRpcCoreClient } from './public-rpc-service.js'
 import type { SpaceMemberParams, SpaceMemberCallMethod, SpaceMemberStreamMethod } from './space-member.js'
-import { SPACE_MEMBER_INPUT_READING_INVOCATIONS, SPACE_MEMBER_NATIVE_CALLS, isSpaceMemberNativeWrite } from './space-member.js'
+import { SPACE_MEMBER_INPUT_READING_INVOCATIONS, SPACE_MEMBER_NATIVE_CALLS, isSpaceMemberNativeWrite, isSpaceMemberQuestionInvocation } from './space-member.js'
 import type { AgentMuxHostedStreamEvent } from './hosted-client-contract.js'
 
 type RuntimePort = {
@@ -35,6 +35,10 @@ export async function spaceMemberRuntime(ports: {
   }
   const p = rpcRecord(input.call.params)
   const invocation = input.call.method === 'runtime.invoke' ? rpcRecord(decodeHostedValue(p.invocation)) : undefined
+  const question = isSpaceMemberQuestionInvocation(invocation?.method)
+  if (question && (initial.adoptedRoute || original.routeDelegation)) throw new AgentMuxError(
+    'A delegated route cannot answer this question. Keep the answer and use the original authorized execution connection.',
+    'CONTROL_PERMISSION_DENIED', 'not_applied', { disposition: 'not_applied', confirmedInputBytes: 0 })
   const prompt = invocation?.method === 'submitAgentPrompt' && Array.isArray(invocation.args) ? rpcRecord(invocation.args[0]) : undefined
   const rejoin = invocation?.method === 'rejoinAgentInputWaiting' && Array.isArray(invocation.args) ? rpcRecord(invocation.args[0]) : undefined
   const inputKey = prompt?.admissionIntent ? validateAgentPromptInputKey({ kind: 'prompt', agentSessionId: prompt.agentSessionId, expectedRun: prompt.expectedRun, submissionId: prompt.operationId })
@@ -118,7 +122,7 @@ export async function spaceMemberRuntime(ports: {
   }
   // These original methods already validate the exact SID/expected Run at D.
   // Re-reading it here would add a second network admission before each key.
-  const fencedInput = invocation && ['writeAgent', 'pasteAgent', 'submitAgentPrompt', 'stopAgentInputWaiting', 'rejoinAgentInputWaiting', 'signalAgent'].includes(String(invocation.method))
+  const fencedInput = question || invocation && ['writeAgent', 'pasteAgent', 'submitAgentPrompt', 'stopAgentInputWaiting', 'rejoinAgentInputWaiting', 'signalAgent'].includes(String(invocation.method))
   const originalReceipt = invocation && ['inspectAgentInput', 'inspectAgentPromptSubmission', 'inspectAgentInteractionOperation'].includes(String(invocation.method))
   const exactAttachment = (input.call.method === 'runtime.attachment-watch' || input.call.method === 'runtime.replay-watch') && rpcRecord(p.target).kind === 'agent-session'
   // A signed window belongs to its Session. A new Run must not prevent its original reader from returning it.

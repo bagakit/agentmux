@@ -10,7 +10,11 @@ export type MobileConversationClient = Pick<AgentMuxHostedClient, 'dispose' | 'r
   'inspectAgentPromptSubmission' | 'stopAgentInputWaiting' | 'rejoinAgentInputWaiting' |
   'inspectAgentInteractionOperation' | 'respondAgentInteraction' | 'replySessionQuestion' |
   'inspectAgentPosture' | 'setAgentPosture' | 'signalAgent' | 'ensureAgentContinuity' |
-  'runtimeIdentity' | 'reattachAgent' | 'readRunReplay' | 'releaseRunAttachment' | 'writeAgent' | 'resizeAgent'>>
+  'runtimeIdentity' | 'reattachAgent' | 'readRunReplay' | 'releaseRunAttachment' | 'writeAgent' | 'resizeAgent'>> & {
+  /** A read-only member can scope local drafts without acquiring a control channel. */
+  readonly memberRuntimeId?: string
+  readonly questionOnlyInteractions?: boolean
+}
 
 export type MobileTerminalClient = Partial<Pick<AgentMuxHostedClient, 'runtimeOwnerIdentity' | 'runtimeIdentity' |
   'agentSession' | 'readAgentSession' | 'onEvent' | 'reattachAgent' | 'readRunReplay' | 'releaseRunAttachment' | 'writeAgent' | 'resizeAgent'>>

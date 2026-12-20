@@ -43,7 +43,13 @@ export const SPACE_MEMBER_INVOCATIONS = [
   'readAgentConversation', 'conversationCheckpoint', 'readConversationChanges', 'releaseConversationView',
   ...SPACE_MEMBER_INPUT_READING_INVOCATIONS,
 ] as const
-export type SpaceMemberInvocation = typeof SPACE_MEMBER_INVOCATIONS[number]
+// HOST_ROUTE_INVOCATIONS includes SPACE_MEMBER_INVOCATIONS. An exact question
+// answer is not an independently delegable Hosted method or permission grant.
+const MEMBER_QUESTION_INVOCATIONS = ['respondAgentInteraction', 'replySessionQuestion'] as const
+export function isSpaceMemberQuestionInvocation(method: unknown): method is typeof MEMBER_QUESTION_INVOCATIONS[number] {
+  return (MEMBER_QUESTION_INVOCATIONS as readonly unknown[]).includes(method)
+}
+export type SpaceMemberInvocation = typeof SPACE_MEMBER_INVOCATIONS[number] | typeof MEMBER_QUESTION_INVOCATIONS[number]
 export const SPACE_MEMBER_HOSTED_CALLS = ['runtime.owner.identity', 'runtime.bootstrap', 'runtime.invoke', 'runtime.release-consumer'] as const
 /** Original public owners, not additional Hosted SDK invocations. */
 export const SPACE_MEMBER_NATIVE_SESSION_CALLS = ['skill.ls', 'agent.progress.list', 'agent.progress.create', 'agent.progress.action', 'agent.progress.update'] as const

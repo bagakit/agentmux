@@ -984,7 +984,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
             moteConfigurationIssue={moteEntryIssue?.client === client && moteEntryIssue.spaceId === teamSpaceId ? moteEntryIssue.message : null} onRefreshMoteConfiguration={() => { void refreshMoteConfiguration() }}
             moteSource={mobileMoteInputSource(objectIdentity, workface.selectedSessionId, identityRecipient)} connection={connection} platform={platform} toolbarTarget={conversationToolsTarget} statusTarget={conversationStatusTarget} noticeTarget={moteNoticeTarget} {...(sessionTitle ? { displayName: sessionTitle } : {})} visible={exposed && composerPresented}
             composerPresented={composerPresented} sessionShortcuts={sessionShortcuts} onShowTerminal={() => { navigationRevision.current++; setWorkface(value => ({ ...value, panel: 'terminal' })) }}
-            onMailboxBackChange={registerMailboxBack} onShowGoals={showConversationGoals} openHttpLink={openBrowserHttpLink} />}
+            onMailboxBackChange={registerMailboxBack} onShowConversationActions={openConversationActions} onShowGoals={showConversationGoals} openHttpLink={openBrowserHttpLink} />}
         </div>
         </MobileMoteComposer>}
         </MobileConversation>
