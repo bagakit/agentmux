@@ -83,8 +83,7 @@
   font-size: 0; line-height: 0; vertical-align: middle; user-select: none;
 }
 .log-turn .conversation-card span[data-part-role='quote'] {
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
+  display: inline-block; box-sizing: border-box; max-inline-size: 100%;
 }
 .log-turn .conversation-card div[data-part-role='quote'] {
   padding-block: var(--sp-1); padding-inline-start: var(--sp-4);
