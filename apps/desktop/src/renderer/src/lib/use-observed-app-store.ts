@@ -7,7 +7,7 @@ import { composerDraftEditOwner } from './composer-draft-edits'
 import { changedDemandIds } from './goal-current-work'
 import { directReceiptEdit } from './notification-read-identity'
 import { rendererPerformance } from './renderer-performance'
-import { agentSessionPresentationIndex, onlyAgentDisplayChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationReplacementPosition, sessionPresentationSettings, sameSessionViewModeSource, uniqueSessionPresentation } from './session-presentation'
+import { agentSessionPresentationIndex, onlyAgentDisplayChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationReplacementPosition, sessionPresentationSettings, sameSessionViewModeSource } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import type { WorkbenchNavigationTab } from './workbench-tabs'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
@@ -418,8 +418,7 @@ function notify(current: State, previous: State): void {
       const previousSession = (before ??= sessionPresentationById(previous.sessions)).get(id)
       const nextSession = (after ??= sessionPresentationById(current.sessions)).get(id)
       // The last row can stay in place while a second occurrence appears or disappears.
-      if (previousSession === nextSession &&
-        uniqueSessionPresentation(previous.sessions, id) === uniqueSessionPresentation(current.sessions, id)) continue
+      if (previousSession === nextSession && before.hasDuplicate(id) === after.hasDuplicate(id)) continue
       const prior = previousSession?.kind === 'agent' ? previousSession.control : undefined
       const next = nextSession?.kind === 'agent' ? nextSession.control : undefined
       const identityChanged = prior?.hostId !== next?.hostId || prior?.agentSessionId !== next?.agentSessionId

@@ -45,6 +45,7 @@ class SessionPresentationIndex {
 
   get size(): number { return this.positions.byId.size }
   has(id: string): boolean { return this.positions.byId.has(id) }
+  hasDuplicate(id: string): boolean { return this.positions.duplicates.has(id) }
   get(id: string): SessionSnapshot | undefined {
     const position = this.positions.byId.get(id)
     return position === undefined ? undefined : this.sessions[position]
@@ -95,14 +96,14 @@ function sessionPresentations(sessions: readonly SessionSnapshot[]): SessionPres
 }
 
 /** Shared lookup over the immutable Store projection; references remain owned by the Store. */
-export function sessionPresentationById(sessions: readonly SessionSnapshot[]): Pick<SessionPresentationIndex, 'size' | 'has' | 'get' | 'values'> {
+export function sessionPresentationById(sessions: readonly SessionSnapshot[]): Pick<SessionPresentationIndex, 'size' | 'has' | 'hasDuplicate' | 'get' | 'values'> {
   return sessionPresentations(sessions)
 }
 
 /** Null marks a conflicting presentation. Undefined leaves the saved/history route available. */
 export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], id: string): SessionSnapshot | null | undefined {
   const index = sessionPresentations(sessions)
-  return index.positions.duplicates.has(id) ? null : index.get(id)
+  return index.hasDuplicate(id) ? null : index.get(id)
 }
 
 export function recoveryPresentation(sessions: readonly SessionSnapshot[], hostId: string, agentSessionId: string) {
