@@ -4646,6 +4646,7 @@ function cancelSessionMembershipResync(): void {
   sessionTimelineDemand.clearObservations()
   membershipTimelineReads.clear()
   startupRecoveryReaders.clear()
+  pendingStartupRecoveries.clear()
   for (const entry of sessionMembershipResyncs.values()) entry.cancelDelay?.()
   sessionMembershipResyncs.clear()
   startupHistoryReads.clear()
@@ -4735,11 +4736,12 @@ function savedAgentPresentationId(references: ReadonlyMap<string, SavedSessionEx
 
 function startupSnapshotForSavedReferences(snapshot: RuntimeSnapshot, tabs: PersistedWorkbench['tabs'], config: AppConfig | null): {
   snapshot: RuntimeSnapshot; savedTerminalHosts: ReadonlyMap<string, string>
+  references: ReadonlyMap<string, SavedSessionExecution | null>; presentations: ReadonlyMap<string, string | null>
 } {
   const references = originalSavedSessionExecutions(tabs, config)
   const presentations = savedAgentPresentationIndex(references)
   const savedTerminalHosts = new Map([...references].flatMap(([id, execution]) => execution?.kind === 'terminal' ? [[id, execution.hostId] as const] : []))
-  if (!references.size) return { snapshot, savedTerminalHosts }
+  if (!references.size) return { snapshot, savedTerminalHosts, references, presentations }
   // Keep unrelated new Sessions. A same-ID fact can bind a saved Region only if
   // every original occurrence has this exact kind and Core execution Host.
   const accepts = (kind: SessionSnapshot['kind'], hostId: string, id: string) => {
@@ -4756,7 +4758,7 @@ function startupSnapshotForSavedReferences(snapshot: RuntimeSnapshot, tabs: Pers
   })
   const recoveryCandidates = snapshot.recoveryCandidates.filter(candidate =>
     savedAgentPresentationId(references, presentations, candidate.hostId, candidate.agentSessionId) !== null)
-  return { snapshot: { ...snapshot, sessions, recoveryCandidates }, savedTerminalHosts }
+  return { snapshot: { ...snapshot, sessions, recoveryCandidates }, savedTerminalHosts, references, presentations }
 }
 
 function startupSnapshotConfirmedSessionIds(snapshot: RuntimeSnapshot, tabs: PersistedWorkbench['tabs'], config: AppConfig | null): Set<string> {
@@ -4849,13 +4851,30 @@ async function readStartupHistorySources(entry: SessionMembershipResync): Promis
 
 // These are only outstanding Desktop readers. Core still owns recovery identity and serialization.
 const startupRecoveryReaders = new Map<string, Promise<unknown>>()
+// A restored Host can provide the first usable observation much later. Only original
+// saved executions can still be awaiting startup; another Run does not renew it.
+const pendingStartupRecoveries = new Set<string>()
+
+function rememberStartupRecoveries(tabs: PersistedWorkbench['tabs']): Set<string> {
+  const state = useAppStore.getState()
+  const references = originalSavedSessionExecutions(tabs, state.config)
+  const hosts = new Set<string>()
+  for (const [key, id] of savedAgentPresentationIndex(references)) if (id !== null) {
+    pendingStartupRecoveries.add(key)
+    hosts.add(references.get(id)!.hostId)
+  }
+  return hosts
+}
 
 function dispatchStartupRecovery(session: Extract<SessionSnapshot, { kind: 'agent' }>, mote: boolean): void {
   const key = JSON.stringify(session.control)
   if (startupRecoveryReaders.has(key)) return
   const generation = sessionObservationGeneration
   const current = () => generation === sessionObservationGeneration
-  const job = mote ? recoverMoteConversationAtStartup(session) : useAppStore.getState().recoverSession(session.id, undefined, { stillCurrent: current, trigger: 'startup', preserveView: true })
+  const job = mote ? recoverMoteConversationAtStartup(session) : useAppStore.getState().recoverSession(session.id, undefined, {
+    stillCurrent: current, preserveView: true,
+    trigger: pendingStartupRecoveries.delete(savedAgentExecutionKey(session.control.hostId, session.control.agentSessionId)) ? 'startup' : 'reconnect'
+  })
   startupRecoveryReaders.set(key, job)
   void job.catch(error => { if (current()) useAppStore.getState().reportError(error, { kind: 'indeterminate', subject: session.control,
     summary: 'Restoring this original Session failed. Other Sessions remain available.' }) })
@@ -5355,11 +5374,9 @@ function startSessionMembershipRead(
         const savedSessionIds = entry.recoverSavedAgents
           ? persistedSessionSurfaceIds(projectPersistedWorkbench(useAppStore.getState()))
           : new Set<string>()
-        const savedExecutions = entry.recoverSavedAgents ? originalSavedSessionExecutions(useAppStore.getState().tabs, useAppStore.getState().config) : new Map<string, SavedSessionExecution | null>()
-        const savedPresentations = savedAgentPresentationIndex(savedExecutions)
         const startupCandidates = entry.recoverSavedAgents ? [
           ...snapshot.recoveryCandidates.map(candidate => ({ candidate,
-            sessionId: savedAgentPresentationId(savedExecutions, savedPresentations, candidate.hostId, candidate.agentSessionId) })),
+            sessionId: savedAgentPresentationId(savedCut.references, savedCut.presentations, candidate.hostId, candidate.agentSessionId) })),
           ...snapshot.sessions.flatMap((session) => session.kind === 'agent'
             ? [{ candidate: { ...session, agentSessionId: session.control.agentSessionId, run: session.control.run }, sessionId: session.id }]
             : [])
@@ -6512,7 +6529,15 @@ export async function checkpointSpatialWorkbench(): Promise<void> {
 }
 
 /** The spatial observer lives with its own owner, independently of Runtime startup success. */
-function connectSpatialWorkbench(spatial: DesktopSpatialPersistence): () => void {
+function connectSpatialWorkbench(spatial: DesktopSpatialPersistence, observing: () => boolean): () => void {
+  // A failed first read may leave no saved Agent references in the preference shell.
+  // Select only the original executions before merge, then observe their Hosts after
+  // those Regions have actually been projected. New local work has no startup grant.
+  let deferredHosts: Set<string> | undefined
+  spatial.onLateRead = original => {
+    if (observing() && coreSpatialPersistence === spatial)
+      deferredHosts = rememberStartupRecoveries(desktopWorkbenchFromSpatial(original.graph).tabs)
+  }
   const apply=(saved:import('@agentmux/core/spatial-graph').AgentMuxSpatialState,baseline:import('@agentmux/core/spatial-graph').AgentMuxSpatialGraph|null)=>{
     if (coreSpatialPersistence !== spatial) return
     const current=useAppStore.getState()
@@ -6550,6 +6575,11 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence): () => void
       surveyZoneSelection:isSurveyPage(current.surveyZoneSelection)?current.surveyZoneSelection:reconcileResearchCompositionSelection(current.surveyZoneSelection,saved.graph),
       recallZoneSelection:reconcileResearchCompositionSelection(current.recallZoneSelection,saved.graph)})
     applyNameAcknowledgement(saved)
+    if (deferredHosts && observing()) {
+      const hosts = deferredHosts
+      deferredHosts = undefined
+      for (const hostId of hosts) startSessionMembershipRead(hostId, undefined, { recoverSavedAgents: true })
+    }
   }
   const offRemote = spatial.connect(apply, applyNameAcknowledgement)
   const offLocal = useAppStore.subscribe((state, previous) => {
@@ -9359,7 +9389,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     let disposeOwnedSpatialObservation: (() => void) | null = null
     const observeOwnedSpatial = () => {
       if (!ownedSpatial || coreSpatialPersistence !== ownedSpatial || disposeOwnedSpatialObservation) return
-      disposeOwnedSpatialObservation = connectSpatialWorkbench(ownedSpatial)
+      disposeOwnedSpatialObservation = connectSpatialWorkbench(ownedSpatial, () => observing)
       disposeCoreSpatial = disposeOwnedSpatialObservation
     }
     const disposeOwnedSpatial = () => {
@@ -9540,7 +9570,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         ownedSpatial = spatialOwner
         coreSpatialPersistence = spatialOwner
         try {
-          const spatial=await spatialOwner.read()
+          const spatial=await spatialOwner.open()
           const durableWorkbench = get().restoredWorkbench ?? projectPersistedWorkbench({ tabs: get().tabs, layouts: get().layouts })
           if(spatial) set({topicCategories:categoriesFromSpatial(spatial.graph),projectGroups:spatial.graph.projectGroups ?? [],restoredWorkbench:preserveOriginalSourceProjection(durableWorkbench,{...desktopWorkbenchFromSpatial(spatial.graph,id=>get().reportWorkbenchSaveFailure(new Error('Host resources are unavailable for saved Tab '+id+'. Its Core identity is retained. Restore the original Host connection.'))),layouts:spatial.graph.layouts}),spaceZoneBindings:desktopBindingsFromSpatial(spatial.graph,get().config)})
         } catch(error) {get().reportWorkbenchSaveFailure(error)}
@@ -9719,7 +9749,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           if (check?.hostId === initialHost.id) set({ startupAgentAvailability: { ...check, pending: false } })
         })
       }
-      // Publication releases the boot buffer before any optional reader can wait.
+      // Apply any newer Core workface before choosing original startup executions
+      // or replaying connection events from the boot buffer.
+      observeOwnedSpatial()
+      if (ownedSpatial?.ready) rememberStartupRecoveries(get().tabs)
       booting = false
       disposeTimelineBodyDemand = observeTimelineBodyDemand()
       const queuedNotesStorage = pendingNotesStorage; pendingNotesStorage = null
@@ -9768,9 +9801,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           refreshKnownGoalResponsibilities(goals.map(goal => goal.id))
         }
       }).finally(() => startupGoals[Symbol.dispose]())
-      // Keep observing and saving through the original Core spatial owner. A failed first
-      // read retains the original preference projection until Core can confirm its document.
-      observeOwnedSpatial()
       let finishSpatialNames: (() => Promise<void>) | undefined
       // An absent Core graph leaves Desktop's legacy layout as a possible
       // source. An unread document cannot confirm that the shell is its seed.

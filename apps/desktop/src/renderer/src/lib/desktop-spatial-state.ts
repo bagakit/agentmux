@@ -368,6 +368,8 @@ export class DesktopSpatialPersistence {
   // Exact resource readers can observe ahead without consuming the UI's apply frontier.
   private applied: AgentMuxSpatialState | null = null;
   private readConfirmed = false;
+  /** One original document, before any work done offline has been merged into it. */
+  onLateRead?: (original: AgentMuxSpatialState) => void;
   private startup: { baseline: AgentMuxSpatialGraph; graph: AgentMuxSpatialGraph } | null = null;
   private pending: {
     graph: AgentMuxSpatialGraph;
@@ -389,6 +391,7 @@ export class DesktopSpatialPersistence {
   private apply: ((state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null) => void) | null = null;
   private acknowledgeName: ((state: AgentMuxSpatialState) => void) | undefined;
   private unsubscribe: (() => void) | null = null;
+  private openingChange: AgentMuxSpatialState | null = null;
   private readonly warn: (error: unknown) => void;
   constructor(private readonly port: Pick<DesktopSpatialPort, 'read' | 'commit' | 'onChange'>, warn: (error: unknown) => void,
     private readonly clock: SpatialSaveClock = defaultSaveClock) {
@@ -468,6 +471,9 @@ export class DesktopSpatialPersistence {
   /** A replaced owner never retries or reports again; its pending intent belongs to the next owner. */
   dispose(): void {
     this.disposed = true;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    this.openingChange = null;
     if (this.watchdog !== null) this.clock.clearTimeout(this.watchdog);
     this.watchdog = null;
   }
@@ -517,6 +523,25 @@ export class DesktopSpatialPersistence {
   acceptNames(state: AgentMuxSpatialState): void {
     this.remember(state);
   }
+  /** Subscribe before reading. While configuration is loading the shell cannot yet apply changes.
+   * Core sends complete documents, so a single newest revision covers the whole interval. */
+  private subscribe(): void {
+    this.unsubscribe ??= this.port.onChange(state => {
+      if (this.apply) this.observe(state);
+      else if (!this.openingChange || state.revision >= this.openingChange.revision) this.openingChange = state;
+    });
+  }
+  async open(): Promise<AgentMuxSpatialState | null> {
+    try { this.subscribe(); } catch (error) { this.warn(error); }
+    // A missing first reply must not hold configuration or the local workbench. Only the
+    // winner may confirm a read; bootstrap will re-read before it can seed or merge.
+    let timer: unknown;
+    const overdue = new Promise<never>((_, reject) => {
+      timer = this.clock.setTimeout(() => reject(new Error('Reading the original Core workface timed out. Local work is retained. Retry saving to restore it.')), SAVE_STALL_AFTER_MS);
+    });
+    try { return this.confirmRead(await Promise.race([this.port.read(), overdue])); }
+    finally { this.clock.clearTimeout(timer); }
+  }
   async read(): Promise<AgentMuxSpatialState | null> {
     return this.confirmRead(await this.port.read());
   }
@@ -540,8 +565,10 @@ export class DesktopSpatialPersistence {
     if (!startup)
       throw new Error('The original workbench is still loading. Retry saving when it is ready.');
     // A failed read is unknown, never an absent document. Read again before any write.
+    const firstRead = !this.readConfirmed;
     const remote = this.confirmRead(await this.awaitReply(this.port.read()));
     if (remote) {
+      if (firstRead) this.onLateRead?.(remote);
       const uncertain = this.unconfirmed;
       const carried = uncertain && reconcileSpatialGraphs(uncertain.input, startup.graph, uncertain.graph);
       const merged = uncertain && carried
@@ -566,7 +593,13 @@ export class DesktopSpatialPersistence {
     this.apply = apply;
     this.applied = this.state;
     this.acknowledgeName = acknowledgeName;
-    this.unsubscribe = this.port.onChange(state => this.observe(state));
+    this.subscribe();
+    const latest = this.openingChange;
+    this.openingChange = null;
+    if (latest) {
+      if (this.readConfirmed) this.observe(latest);
+      else this.remember(latest);
+    }
     return () => { this.unsubscribe?.(); this.unsubscribe = null; this.apply = null; this.acknowledgeName = undefined; };
   }
   /** Explicit refresh and subscription observations use the same revision and pending-edit owner. */
