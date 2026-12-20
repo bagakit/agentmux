@@ -184,7 +184,7 @@ function mergeTabLayout(key: string, before: TabLayout | undefined, middle: TabL
 
 /** A mirror shares edits and detached Regions. A pure close must retain leaves that mirror still displays. */
 function tabsChangedDuringRemoval(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
-  intermediate: AgentMuxSpatialGraph) {
+  intermediate: AgentMuxSpatialGraph, unresolved: ReadonlySet<string>) {
   const localTabs = new Map(local.tabs.map(tab => [tab.tabId, tab.regionIds]));
   const present = new Map(remote.tabs.map(tab => [tab.tabId, tab]));
   const removals = new Map<string, Tab[]>(), inUse = new Set<string>();
@@ -218,7 +218,7 @@ function tabsChangedDuringRemoval(base: AgentMuxSpatialGraph, local: AgentMuxSpa
     if (!versions.some(known => known.workspaceId === tab.workspaceId && known.zoneId === tab.zoneId))
       retained.set(id, 'new-owner');
     const members = new Set(versions.flatMap(known => known.regionIds));
-    if (tab.regionIds.some(regionId => !members.has(regionId))) retained.set(id, 'new-region');
+    if (tab.regionIds.some(regionId => !members.has(regionId) || unresolved.has(regionId))) retained.set(id, 'new-region');
   }
   const originals = new Map(base.regions.map(region => [region.regionId, region]));
   const attempted = intermediate !== base ? new Map(intermediate.regions.map(region => [region.regionId, region])) : null;
@@ -314,6 +314,26 @@ function withoutMovedRegions(layout: TabLayout, tabId: string, owners: ReadonlyM
   return layout;
 }
 
+// A saved split can precede its Region details. Protect a new or changed
+// address until observed, but let an editor complete a gap it already saw.
+function unobservedLeaves(remote: AgentMuxSpatialGraph, records: ReadonlyMap<string, unknown>,
+  base: AgentMuxSpatialGraph, intermediate: AgentMuxSpatialGraph): Set<string> {
+  const missing = new Map<string, string>();
+  for (const tab of remote.tabs) for (const id of tab.regionIds) {
+    if (!records.has(id)) missing.set(id, tab.tabId);
+  }
+  for (const known of intermediate === base ? [base] : [base, intermediate]) {
+    if (!missing.size) break;
+    const complete = new Set(known.regions.map(region => region.regionId));
+    for (const tab of known.tabs) for (const id of tab.regionIds) {
+      if (missing.get(id) !== tab.tabId || complete.has(id)) continue;
+      const key = 'region:' + id;
+      if (sameSpatialValue(known.resources[key], remote.resources[key])) missing.delete(id);
+    }
+  }
+  return new Set(missing.keys());
+}
+
 /**
  * Rebase local intent onto the committed remote graph. Every key merges independently; a conflict on one
  * key keeps the remote value for that key, is returned by name, and never blocks the other keys.
@@ -321,8 +341,10 @@ function withoutMovedRegions(layout: TabLayout, tabId: string, owners: ReadonlyM
 export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
   intermediate: AgentMuxSpatialGraph = base): SpatialMerge {
   const result = structuredClone(remote), conflicts: SpatialConflict[] = [];
-  const { retained: retainedTabs, layouts: retainedLayouts } = tabsChangedDuringRemoval(base, local, remote, intermediate);
-  const retainedRegions = new Set<string>();
+  const records = new Map<string, unknown>(remote.regions.map(region => [region.regionId, region]));
+  const retainedRegions = unobservedLeaves(remote, records, base, intermediate);
+  const { retained: retainedTabs, layouts: retainedLayouts } =
+    tabsChangedDuringRemoval(base, local, remote, intermediate, retainedRegions);
   // A new placement needs the original tree. A changed binding protects
   // only that leaf, so unrelated sibling edits can still be applied.
   for (const [id, change] of retainedLayouts) conflicts.push({ key: 'tabs:' + id + ':' + change });
@@ -337,7 +359,8 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
     const identity = (value: unknown) => key ? String((value as Record<string, unknown>)[key])
       : JSON.stringify([(value as { zoneId: string }).zoneId, (value as { spaceId: string }).spaceId]);
     const index = (values: readonly unknown[] | undefined) => new Map((values ?? []).map(value => [identity(value), value]));
-    const original = index(base[field]), changed = index(local[field]), current = index(remote[field]);
+    const original = index(base[field]), changed = index(local[field]);
+    const current = field === 'regions' ? records : index(remote[field]);
     const between = intermediate === base ? original : index(intermediate[field]);
     for (const id of new Set([...original.keys(), ...changed.keys(), ...between.keys()])) {
       if (field === 'tabs' && retainedTabs.has(id) || field === 'regions' && retainedRegions.has(id)) continue;
@@ -456,7 +479,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
     }
     for (const id of rejected) conflicts.push({ key: 'tabs:' + id + ':removed' });
   }
-  return { graph: withShownRegions(result, local, remote, owners), conflicts };
+  return { graph: withShownRegions(result, local, remote, regions), conflicts };
 }
 
 /**
@@ -464,7 +487,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
  * stays, with its resource, while the other side's winning tree still shows it; restore needs every one.
  */
 function withShownRegions(graph: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
-  owners: Map<string, string>): AgentMuxSpatialGraph {
+  { owners, retained }: { owners: Map<string, string>; retained: ReadonlySet<string> }): AgentMuxSpatialGraph {
   const index = () => [remote, local].map(source => ({ source, regions: new Map(source.regions.map(region => [region.regionId, region])) }));
   let originals: ReturnType<typeof index> | undefined;
   graph.tabs = graph.tabs.map(tab => {
@@ -472,7 +495,7 @@ function withShownRegions(graph: AgentMuxSpatialGraph, local: AgentMuxSpatialGra
     if (!layout) return tab;
     const leaves = regionIds(layout.root);
     for (const regionId of leaves) {
-      if (owners.has(regionId)) continue;
+      if (owners.has(regionId) || retained.has(regionId)) continue;
       originals ??= index();
       const original = originals.find(side => side.regions.get(regionId)?.tabId === tab.tabId);
       if (!original) continue;
