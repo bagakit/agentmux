@@ -1,4 +1,4 @@
-import type { RetryOpening } from './hosted-prompt-opening.js'
+import { relayOpeningFailure, type RetryOpening } from './hosted-prompt-opening.js'
 import { createClientChannel, type EncryptedChannel, type Transport, type KeyPair } from '@agentmux/relay/e2ee'
 import { buildRelayWebSocketUrl } from '@agentmux/relay/endpoint'
 import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offer'
@@ -191,7 +191,8 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
         if (lease.sent || lease.responseSeen || disposed || signal.aborted) return onEnd(error)
         void retryOpening(error).then(again => {
           if (lease.released) return
-          if (!again || disposed || signal.aborted) return onEnd(error)
+          if (disposed || signal.aborted) return onEnd(error)
+          if (!again) return onEnd(relayOpeningFailure(request.method, retryOpening, error))
           carrier = createCarrier()
           attach()
         }).catch(cause => onEnd(failure(cause)))

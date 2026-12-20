@@ -34,7 +34,7 @@ import { NativeProcessObservation } from '@agentmux/client-ui/components/NativeP
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import type { ConversationMessageProps } from '@agentmux/client-ui/components/ConversationMessage'
 import { createSpeakerResolver, type DescribeSpeaker } from '@agentmux/client-ui/conversation-speaker'
-import { errorMessage } from './delivery'
+import { errorMessage, unsentPromptSummary } from './delivery'
 import type { PromptAttempt, ResponseAttempt } from './local-drafts'
 import { useMobileLocalDrafts } from './local-drafts-owner'
 import type { MobileConnection } from './use-hosted-conversation'
@@ -585,8 +585,10 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
     const log = original.logId ? diagnostics.get(original.logId) : undefined
     const diagnostic = { error: failure ?? log?.record.error ?? (original.message || undefined), logId: original.logId, log,
       inputReceipt: receipt, inputStopReceipt: stopReceipt, inputUnconfirmed: !receipt && checkOnly }
+    const confirmed = original.phase === 'confirmed'
+    const summary = confirmed ? '已送达 · 最新状态待核对'
+      : original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : unsentPromptSummary(log?.record.error.code)
     if (!controlledInput && original.phase !== 'sending' && dismissed.has(signature) && !actions.cancelRetry && !actions.cancelStop) {
-      const summary = original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : '尚未发送 · 草稿已保留'
       return <aside className="mobile-send-status mobile-send-status--collapsed" key={key} data-phase={original.phase}
         data-collapsed="true" data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== attemptKey || undefined}
         data-original-operation={original.operationId} aria-live="polite">
@@ -605,7 +607,6 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
           </div>}
           {controlledInput ? <>
             {original.phase === 'sending' && !original.inputReceipt ? <p role="status">正在保存这条消息…</p>
-              : original.phase === 'confirmed' && !original.inputReceipt ? <p role="status">之前的输入已送达，最新状态还没读到。这不代表任务已完成。</p>
               : <MobileDeliveryDetails key={original.operationId} actionKey={actions.selection} body={original.draft} {...diagnostic}
                 onRetry={actions.stopped || wakeThread ? undefined : retry}
                 originalActions={<>
@@ -627,15 +628,16 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
             <span>{original.phase === 'sending' ? '正在发送…' : original.movedToDraft ? '正文已移至草稿 · 原投递待核对'
               : key !== attemptKey
               ? original.phase === 'unknown' ? '之前的消息还没确认送达' : '之前的消息没有发送'
-              : original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : '尚未发送 · 草稿已保留'}</span>
+              : summary}</span>
             {original.phase !== 'sending' ? <div className="mobile-send-status__actions">
-              <button type="button" onClick={() => { clearDismissedForOperation(); void actions.retry() }}>{original.movedToDraft ? '核对原输入' : (original.moteMain || original.mainThread) ? originalMainQuestionNotStarted(original) ? '发送这条消息' : '核对主对话消息' : promptWasRefused(original) ? '重新发送' : key === attemptKey ? '重试发送' : '重试这条消息'}</button>
+              {!confirmed && <button type="button" onClick={() => { clearDismissedForOperation(); void actions.retry() }}>{original.movedToDraft ? '核对原输入' : (original.moteMain || original.mainThread) ? originalMainQuestionNotStarted(original) ? '发送这条消息' : '核对主对话消息' : promptWasRefused(original) ? '重新发送' : key === attemptKey ? '重试发送' : '重试这条消息'}</button>}
               <button type="button" onClick={() => { void reading.refresh() }}>刷新</button>
               <button type="button" className="mobile-send-status__dismiss" aria-label="关闭操作说明" title="关闭操作说明" onClick={() => updateDismissed(set => set.add(signature))}>收起</button>
             </div> : null}
           </div>
           {original.phase !== 'sending' ? <details className="mobile-send-status__diagnosis"><summary>发送详情</summary>
-            <p>{original.movedToDraft ? '原投递结果仍可核对，编辑器中的草稿可另行发送。'
+            <p>{confirmed ? '之前的输入已送达，最新状态还没读到。这不代表任务已完成。'
+              : original.movedToDraft ? '原投递结果仍可核对，编辑器中的草稿可另行发送。'
               : (original.moteMain || original.mainThread) ? '可以核对这次发送的原始结果。' : original.phase === 'unknown' ? 'Mac 尚未确认这次发送；正文已保留。核对后可重试同一次请求。' : '这条消息尚未发送；正文已保留，可核对原因后重试。'}</p>
             <NoticeDetails summary="消息正文"><pre>{original.draft}</pre>
               <ContentCopyButton text={original.draft} identity={original.operationId} label="复制正文" actionLabel="复制正文" />

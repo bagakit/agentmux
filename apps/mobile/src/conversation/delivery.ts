@@ -4,12 +4,10 @@ export function deliveryOutcome(error: unknown, operation: 'prompt' | 'interacti
   if (!error || typeof error !== 'object') return 'unknown'
   const { code, detail, controlFailure } = error as { code?: unknown; detail?: unknown; controlFailure?: { disposition?: unknown; confirmedInputBytes?: unknown } }
   if (detail === 'unknown') return 'unknown'
+  if (operation === 'prompt' && controlFailure !== undefined &&
+      (controlFailure?.disposition !== 'not_applied' || controlFailure.confirmedInputBytes !== 0)) return 'unknown'
   // defineAgentProvider rejects an unsupported immediate plan before any input.
-  // A transported unknown/partial-input fact takes precedence over that typed boundary.
-  if (operation === 'prompt' && code === 'AGENT_PROMPT_IMMEDIATE_UNSUPPORTED') {
-    return controlFailure === undefined || (controlFailure?.disposition === 'not_applied'
-      && controlFailure.confirmedInputBytes === 0) ? 'rejected' : 'unknown'
-  }
+  if (operation === 'prompt' && code === 'AGENT_PROMPT_IMMEDIATE_UNSUPPORTED') return 'rejected'
   // This specific Core boundary is read-only preparation before any input in this call.
   // Mobile dispatches a fresh operation once; it never uses this fact to replay an older unknown operation.
   if (operation === 'prompt' && code === 'AGENT_PROMPT_PREPARATION_FAILED'
@@ -27,6 +25,19 @@ export function deliveryOutcome(error: unknown, operation: 'prompt' | 'interacti
     ...beforeInput, 'INVALID_CONTROL_REQUEST',
     'CONTROL_UNAUTHORIZED', 'CONTROL_FORBIDDEN'
   ].includes(code) ? 'rejected' : 'unknown'
+}
+
+// Only a presentation hint for a known rejection. Diagnostics never authorize a write.
+export function unsentPromptSummary(code?: string): string {
+  switch (code) {
+    case 'AGENT_TURN_END_UNCONFIRMED': return '上轮未确认结束 · 草稿已保留'
+    case 'AGENT_PROMPT_PREPARATION_FAILED': return '发送准备失败 · 草稿已保留'
+    case 'AGENT_PROMPT_INPUT_UNCONFIRMED': return '对话未核实 · 草稿已保留'
+    case 'CONTROL_UNAVAILABLE': return '连接未就绪 · 草稿已保留'
+    case 'CONTROL_UNAUTHORIZED':
+    case 'CONTROL_FORBIDDEN': return '访问被拒绝 · 草稿已保留'
+    default: return '尚未发送 · 草稿已保留'
+  }
 }
 
 export function errorMessage(error: unknown): string {

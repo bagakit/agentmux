@@ -255,8 +255,9 @@ export function parseDraftRecord(value: unknown): DraftRecord {
     if (attempt.originalHostId !== undefined && !(attempt.originalHostId === null || id(attempt.originalHostId))) throw invalid()
     if (attempt.manualInput !== undefined) {
       if (attempt.request !== undefined || attempt.explicit !== true) throw invalid()
-      const input = record(attempt.manualInput, ['agentSessionId', 'expectedRun', 'runtimeId', ...waitFields])
-      const binding = validateAgentPromptInputBinding({ expectedRun: input.expectedRun, admissionIntent: { kind: 'manual-actor' } })
+      const input = record(attempt.manualInput, ['agentSessionId', 'expectedRun', 'runtimeId', ...waitFields,
+        ...Object.hasOwn(attempt.manualInput ?? {}, 'inputEpoch') ? ['inputEpoch'] : []])
+      const binding = validateAgentPromptInputBinding({ expectedRun: input.expectedRun, inputEpoch: input.inputEpoch, admissionIntent: { kind: 'manual-actor' } })
       if (!id(input.agentSessionId) || binding.expectedRun.runId !== attempt.runId || !(input.runtimeId === null || id(input.runtimeId))) throw invalid()
       if (attempt.moteMain !== undefined && parseMobileMoteMainInput(attempt.moteMain).reference.sessionId !== input.agentSessionId) throw invalid()
     }
@@ -280,7 +281,7 @@ export function parseDraftRecord(value: unknown): DraftRecord {
     }
     if (attempt.request !== undefined) {
       const r = record(attempt.request, ['condition', 'execution', 'explicit', 'runtimeId'])
-      const c = record(r.condition, ['expectedRun', 'afterSubmissionId'])
+      const c = record(r.condition, ['expectedRun', 'afterSubmissionId', ...Object.hasOwn(r.condition ?? {}, 'inputEpoch') ? ['inputEpoch'] : []])
       record(c.expectedRun, ['runId'])
       const condition = validateAgentPromptCondition(c)
       if (!id(condition.expectedRun.runId) || condition.expectedRun.runId !== attempt.runId ||

@@ -36,7 +36,7 @@ export type PromptAttempt = {
   message: string
   request?: { condition: AgentPromptCondition; execution: 'default' | 'immediate'; explicit: boolean; runtimeId: string | null }
   /** A new explicit producer, frozen before its first intake. Old exact requests stay exact. */
-  manualInput?: { agentSessionId: string; expectedRun: { runId: string }; runtimeId: string | null } & PromptWaitControl
+  manualInput?: { agentSessionId: string; runtimeId: string | null } & Pick<AgentPromptCondition, 'expectedRun' | 'inputEpoch'> & PromptWaitControl
   /** Live projection only. Cold readers inspect the original Core key instead of restoring authority. */
   inputReceipt?: AgentInputSubmissionReceipt
   /** Live original Core observation; never serialized as cold authority. */

@@ -1,4 +1,4 @@
-import type { RetryOpening } from './hosted-prompt-opening.js'
+import { relayOpeningFailure, type RetryOpening } from './hosted-prompt-opening.js'
 import { generateKeyPair } from '@agentmux/relay/e2ee'
 import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offer'
 import { randomClientRequestId } from './client-request-id.js'
@@ -434,7 +434,8 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
       const route = interrupted && runtimeId !== undefined && (reading !== undefined || alternates.length > 0)
-        ? await selectRoute(runtimeId, signal) : current
+        ? await selectRoute(runtimeId, signal).catch(error => { throw relayOpeningFailure(request.method, retry, error) })
+        : current
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
       const workface = qualifyCarrier === admitWorkface

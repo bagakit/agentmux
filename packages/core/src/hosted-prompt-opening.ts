@@ -17,6 +17,17 @@ export function interruptedOwnerRead(request: object): boolean {
   return interrupted.get(request)?.() === true
 }
 
+// Only the local route selector or an unopened lease can prove this for a
+// single call. An identical error after channel.send is an unknown outcome.
+export function relayOpeningFailure(method: string, retry: RetryOpening | undefined, error: Error | undefined): Error | undefined {
+  if (!retry || method !== 'runtime.invoke' || !(error instanceof AgentMuxError) || error.code !== 'CONTROL_UNAVAILABLE') return error
+  const failure = new AgentMuxError('The Relay could not connect before sending this prompt.',
+    'AGENT_PROMPT_PREPARATION_FAILED', JSON.stringify({ code: error.code, message: error.message }),
+    { disposition: 'not_applied', confirmedInputBytes: 0 })
+  Object.defineProperty(failure, 'cause', { value: error, configurable: true })
+  return failure
+}
+
 export function hostedPromptOpening(signal: AbortSignal, current: () => boolean): PromptOpening {
   const pauses = [100, 300, 900]
   let next = 0
