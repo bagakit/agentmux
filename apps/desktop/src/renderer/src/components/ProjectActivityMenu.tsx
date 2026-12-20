@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { AgentMuxSpaceLocation } from '@agentmux/core'
 import { groupIds } from '@agentmux/layout'
 import { agentRegionExecution, useAppStore } from '../store'
+import { uniqueSessionPresentation } from '../lib/session-presentation'
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { buildActivitySpaces, type AgentSession, type ActivityZone } from '../lib/project-activity-spaces'
 import { agentContextForSession, type FocusContext } from '../lib/focus-context'
@@ -24,14 +25,21 @@ const NO_ITEMS = [] as const
 type ActivityGroup = { key: string; label: string; title: string; sessions: AgentSession[]; zone: ActivityZone | null }
 type ReadingFocus = { source: Element | null; position?: string; group?: string; first?: boolean; back?: boolean; scrollTop: number }
 
+// Names and no-position focus only carry a presentation ID. Another Host
+// can share it even outside the directories currently shown by this menu.
+function ownsActivityId(state: ReturnType<typeof useAppStore.getState>, session: AgentSession) {
+  const owner = uniqueSessionPresentation(state.sessions, session.id)
+  return owner?.kind === 'agent' && owner.hostId === session.hostId &&
+    owner.control.hostId === session.control.hostId && owner.control.agentSessionId === session.control.agentSessionId
+}
+
 /** This is an explicit existing occurrence, never the first location of a Session. */
 function openActivityAgent(session: AgentSession, location?: AgentMuxSpaceLocation) {
   const state = useAppStore.getState()
   if (!location) {
-    const subjects = state.sessions.filter(candidate => candidate.id === session.id)
     const surfaces = Object.values(state.tabs).flatMap(tab => Object.values(tab.regions).flatMap(surface =>
       surface.kind === 'agent' && surface.sessionId === session.id ? [{ tabId: tab.id, regionId: surface.regionId, agentSessionId: session.id }] : []))
-    if (subjects.length !== 1 || subjects[0]?.hostId !== session.hostId || surfaces.some(surface => agentRegionExecution(surface)?.hostId !== session.hostId)) {
+    if (!ownsActivityId(state, session) || surfaces.some(surface => agentRegionExecution(surface)?.hostId !== session.hostId)) {
       state.reportError(new Error('The original Agent or its display identity is not uniquely confirmed. Its Session and readable activity are kept; choose a confirmed position when available.'), { kind: 'indeterminate' })
       return false
     }
@@ -50,13 +58,12 @@ function openActivityAgent(session: AgentSession, location?: AgentMuxSpaceLocati
   return true
 }
 
-function ActivityAgent({ session, context: base, identity, location, positionHint, onNavigate }: {
-  session: AgentSession; context: FocusContext; identity?: FocusContextIdentity | undefined
+function ActivityAgent({ session, name, context: base, identity, location, positionHint, onNavigate }: {
+  session: AgentSession; name: string | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined
   location?: AgentMuxSpaceLocation; positionHint?: string; onNavigate(): void
 }) {
   const document = useWorkbenchDocument()
   const timeline = useAppStore(state => state.timelines[session.id])
-  const name = useAppStore(state => state.agentNames[session.id])
   const [now, tick] = useState(Date.now)
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined
@@ -75,7 +82,7 @@ function ActivityAgent({ session, context: base, identity, location, positionHin
   const hoverStarted = useRef(false)
   const selected = useAppStore(state => location ? state.workbenchSpaceSelection?.tabId === location.tabId &&
     state.workbenchSpaceSelection?.regionId === location.regionId && state.workbenchSpaceSelection?.workspaceId === location.displayWorkspaceId &&
-    state.workbenchSpaceSelection?.groupId === location.groupId : state.agentFocus.execution.sessionId === session.id)
+    state.workbenchSpaceSelection?.groupId === location.groupId : state.agentFocus.execution.sessionId === session.id && ownsActivityId(state, session))
   function open() { if (openActivityAgent(session, location)) onNavigate() }
   const hover = useAgentInformationPreview(context, true, identity, undefined, open, { readingKey: 'ArrowRight', readingBranch: branch })
   return <Menu.Item asChild onSelect={event => { event.preventDefault(); open() }}>
@@ -150,19 +157,22 @@ export function ProjectActivityMenu({ sessions, onNavigate }: { sessions: AgentS
   const topics = useAppStore(state => scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))
   const tabs = useAppStore(state => workbenchNavigationTabs(state.tabs))
   const layouts = useAppStore(state => state.layouts)
-  const names = useAppStore(useShallow(state => Object.fromEntries(sessions.map(session => [session.id, state.agentNames[session.id]]))))
-  const contexts = useMemo(() => sessions.map(session => agentContextForSession(session, undefined, names[session.id],
+  const names = useAppStore(useShallow(state => sessions.map(session => {
+    const name = state.agentNames[session.id]
+    return name !== undefined && ownsActivityId(state, session) ? name : undefined
+  })))
+  const contexts = useMemo(() => sessions.map((session, index) => agentContextForSession(session, undefined, names[index],
     workspaceForSession(config, session, topics), null)), [sessions, names, config, topics])
-  const byId = new Map(contexts.map(context => [focusContextIdentityKey(context.hostId, context.id), context]))
+  const byId = new Map(contexts.map((context, index) => [focusContextIdentityKey(context.hostId, context.id), { context, name: names[index] }]))
   const spaces = useMemo(() => buildActivitySpaces(sessions, catalog, tabs, agentRegionExecution), [sessions, catalog, tabs])
   const identitySelector = useMemo(createFocusContextIdentitySelector, [])
   const identities = useMemo(() => identitySelector(catalog, tabs, contexts, config, layouts, agentRegionExecution), [identitySelector, catalog, tabs, contexts, config, layouts])
   const readingHint = config?.focus?.previewTrigger === 'keyboard' ? 'Select an Agent · → to read · Enter to open' : 'Hover an Agent to read · Click to open'
   const metricLabel = activityMetrics(sessions).map(metric => `${metric.count} ${metric.label}`).join(' · ')
   function row(session: AgentSession, location?: AgentMuxSpaceLocation, showRegion = false) {
-    const key = focusContextIdentityKey(session.hostId, session.id), context = byId.get(key)!
+    const key = focusContextIdentityKey(session.hostId, session.id), { context, name } = byId.get(key)!
     const original = location ? { ...context, originAddress: `${positionLabel(location)} · Region ${Object.keys(tabs[location.tabId]!.regions).indexOf(location.regionId) + 1}` } : context
-    return <ActivityAgent key={location?.regionId ?? key} session={session} context={original} identity={identities.get(key)}
+    return <ActivityAgent key={location?.regionId ?? key} session={session} name={name} context={original} identity={identities.get(key)}
       {...(location ? { location } : {})} {...(showRegion && location ? { positionHint: `Region ${Object.keys(tabs[location.tabId]!.regions).indexOf(location.regionId) + 1}` } : {})} onNavigate={onNavigate} />
   }
   function positionLabel(location: AgentMuxSpaceLocation) {
