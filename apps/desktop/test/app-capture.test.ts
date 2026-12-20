@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { EventEmitter } from 'node:events'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -60,10 +61,10 @@ async function fixture() {
   const worldContext = { document, Event, innerWidth: 1, innerHeight: 1 }
   const pixel = { resize: () => ({ toBitmap: () => Buffer.alloc(4) }) }
   const capture = vi.fn(async () => pixel)
-  const webContents = { id: 1, isDestroyed: () => false, capturePage: capture,
+  const webContents = { id: 1, isDestroyed: () => false, capturePage: capture, getZoomFactor: () => 1,
     executeJavaScriptInIsolatedWorld: async (world: number, scripts: { code: string }[]) => {
       expect(world).toBe(998)
-      return structuredClone(runInNewContext(scripts[0]!.code, worldContext))
+      return structuredClone(await runInNewContext(scripts[0]!.code, worldContext))
     } }
   const window = { webContents, contentView: { children: [] }, isDestroyed: () => false, getContentSize: () => [1, 1],
     isVisible: () => true, isMinimized: () => false, focus: vi.fn(), restore: vi.fn(), show: vi.fn() }
@@ -378,6 +379,30 @@ it('drops a late device check after a source timeout while the partial encoder i
 async function grantedFixture() {
   const desktop = await fixture()
   desktop.present('human-context')
+  const view = { rect: { left: 0, top: 0, right: 1, bottom: 1 }, modal: false, visible: true, ratio: 1 }
+  const content = () => ({
+    closest: (selector: string) => selector === '[data-desktop-surface]' ? { dataset: { desktopSurface: 'human-context' } } : null,
+    checkVisibility: () => true, getBoundingClientRect: () => ({ ...view.rect })
+  })
+  const nodes = [content()]
+  Object.assign(desktop.worldContext.document, {
+    querySelector: () => view.modal ? {} : null,
+    querySelectorAll: (selector: string) => {
+      expect(selector).toBe('[data-app-page-content]')
+      return nodes
+    }
+  })
+  Object.assign(desktop.worldContext, { crypto: { randomUUID }, visualViewport: { scale: 1 }, setTimeout, clearTimeout,
+    IntersectionObserver: class {
+      constructor(readonly report: (entries: unknown[]) => void, options: { trackVisibility: boolean }) {
+        expect(options.trackVisibility).toBe(true)
+      }
+      disconnect() {}
+      observe(node: ReturnType<typeof content>) {
+        this.report([{ isVisible: view.visible, intersectionRatio: view.ratio, boundingClientRect: node.getBoundingClientRect() }])
+      }
+    }
+  })
   const state = { runtimeId: 'runtime', runId: 'run', documentGeneration: target.documentGeneration, running: true, valid: true }
   const session = () => ({ agentSessionId: 'managed', hostId: 'local', run: { runId: state.runId } })
   const agent = { ...local, caller: { agentSessionId: 'managed', capability: 'fixture-only' } }
@@ -390,7 +415,7 @@ async function grantedFixture() {
     },
     statusAgent: async () => ({ session: session(), run: { kind: 'agent', agentSessionId: 'managed', runId: state.runId, state: state.running ? 'running' : 'exited' } })
   }
-  const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: client as never }],
+  const service = new AgentMuxRpcService({ approvePageGrant: async () => true, coreClients: () => [{ hostId: 'local', client: client as never }],
     windows: { call: async () => ({ recordedOperation: null, windows: [{ ...target, documentGeneration: state.documentGeneration,
       target: null, bounds: null, focused: false, presentation: 'visible' }] }) },
     captures: desktop.captures, execute: async () => { throw new Error('unexpected navigation') } })
@@ -399,7 +424,7 @@ async function grantedFixture() {
     (await service.call('app.permission.grant', { ...human, operationId, allow, ttlMs, agentSessionId: 'managed', runId: 'run' }, local)).grant
   const revoke = (grantId: string) => service.call('app.permission.revoke', { grantId }, local)
   const capturePage = (requested: AppCaptureTarget = human) => service.call('app.capture', { target: requested }, agent)
-  return { ...desktop, service, state, agent, approve, revoke, capturePage }
+  return { ...desktop, service, state, agent, approve, revoke, capturePage, view, content, nodes }
 }
 
 it('limits each delegated shot to its named surface, document, identity and shown notification', async () => {
@@ -432,6 +457,76 @@ it('limits each delegated shot to its named surface, document, identity and show
   publishCaptureSettings(root, { group: 'human-context' }, 'context-sources')
   await expect(capturePage()).rejects.toThrow()
   expect(native.notices).toHaveLength(3)
+})
+
+it('samples only the delegated page in DIPs, rounding each zoomed edge inward', async () => {
+  const { approve, capturePage, capture, window, view } = await grantedFixture()
+  await approve()
+  window.getContentSize = () => [20, 30]
+  window.webContents.getZoomFactor = () => 1.5
+  view.rect = { left: 2.2, top: 4.2, right: 3.8, bottom: 5.8 }
+  const crop = { x: 4, y: 7, width: 1, height: 1 }
+  const frame = await capturePage()
+  expect(capture).toHaveBeenCalledExactlyOnceWith(crop, { stayHidden: true, stayAwake: true })
+  expect(frame.bounds).toEqual(crop)
+  expect(frame.layers).toEqual([{ kind: 'renderer', webContentsId: 1, browserId: null, bounds: crop }])
+})
+
+it('refuses ambiguous, clipped or covered delegated content before announcing and preserves ordinary user capture', async () => {
+  const { approve, capturePage, capture, nodes, content, view, shot, root } = await grantedFixture()
+  await approve()
+  const blocked = async () => {
+    await expect(capturePage()).rejects.toMatchObject({ code: 'APP_CAPTURE_UNAVAILABLE' })
+    expect(native.notices).toHaveLength(0)
+    expect(capture).not.toHaveBeenCalled()
+  }
+  root.dataset.captureSettings = 'null'
+  await blocked()
+  delete root.dataset.captureSettings
+  nodes.pop()
+  await blocked()
+  nodes.push(content(), content())
+  await blocked()
+  nodes.pop()
+  view.rect.right = 0.9
+  await blocked()
+  view.rect.right = 1
+  view.ratio = 0.9
+  await blocked()
+  view.ratio = 1
+  view.modal = true
+  await blocked()
+  view.modal = false
+  view.visible = false
+  await blocked()
+  expect((await shot(human)).target).toEqual(human)
+  view.visible = true
+  expect((await capturePage()).target).toEqual(human)
+  expect(capture).toHaveBeenCalledTimes(2)
+})
+
+it('discards delegated overlays or geometry changes across notice and readback without disturbing later shots', async () => {
+  const { approve, capturePage, capture, pixel, nodes, content, view, window } = await grantedFixture()
+  await approve()
+  const changed = { code: 'APP_CAPTURE_FRAME_CHANGED' }
+  native.deliver = notice => { view.visible = false; notice.emit('show') }
+  await expect(capturePage()).rejects.toMatchObject(changed)
+  expect(capture).not.toHaveBeenCalled()
+  view.visible = true
+  native.deliver = notice => { notice.emit('show') }
+  for (const change of [
+    () => { view.visible = false },
+    () => { view.rect.right = 0.9 },
+    () => { window.webContents.getZoomFactor = () => 1.25 },
+    () => { nodes[0] = content() }
+  ]) {
+    capture.mockImplementationOnce(async () => { change(); return pixel })
+    await expect(capturePage()).rejects.toMatchObject(changed)
+    view.visible = true
+    view.rect.right = 1
+    window.webContents.getZoomFactor = () => 1
+  }
+  expect((await capturePage()).target).toEqual(human)
 })
 
 it('rechecks grants at revoke, replacement, expiry and changes of Runtime, Run, document or page', async () => {
@@ -510,15 +605,18 @@ async function scrollFixture() {
   const areas = [main, thread]
   const overlay = { present: false }
   Object.assign(f.worldContext, { innerWidth: 200, innerHeight: 100, getComputedStyle: () => ({ overflowY: 'auto' }) })
-  Object.assign(f.worldContext.document, {
+  const mount = () => Object.assign(f.content(), {
     querySelectorAll: (selector: string) => {
       expect(selector).toBe('[data-app-page-viewport]')
       return areas
-    },
+    }
+  })
+  f.nodes[0] = mount()
+  Object.assign(f.worldContext.document, {
     elementFromPoint: (x: number) => overlay.present ? {} : x < 100 ? main : thread
   })
   const request = { ...human, viewport: 'main', direction: 'down' } as const
-  return { ...f, request, main, thread, areas, overlay }
+  return { ...f, request, main, thread, areas, overlay, mount }
 }
 
 it('scrolls one page in the registered main or thread area under independent authority without navigating, reading pixels or returning text', async () => {
@@ -549,7 +647,7 @@ it('scrolls one page in the registered main or thread area under independent aut
 })
 
 it('leaves hidden, covered, ambiguous and re-painted reading areas unchanged for either authorized actor', async () => {
-  const { service, approve, request, agent, main, areas, overlay, root, present } = await scrollFixture()
+  const { service, approve, request, agent, main, areas, overlay, root, present, view } = await scrollFixture()
   await approve('scroll', ['scroll'])
   for (const authority of [agent, local]) {
     const scroll = () => service.call('app.scroll', request, authority)
@@ -559,6 +657,9 @@ it('leaves hidden, covered, ambiguous and re-painted reading areas unchanged for
     overlay.present = true
     await expect(scroll()).rejects.toMatchObject({ code: 'APP_SCROLL_UNAVAILABLE' })
     overlay.present = false
+    view.modal = true
+    await expect(scroll()).rejects.toMatchObject({ code: 'APP_SCROLL_UNAVAILABLE' })
+    view.modal = false
     areas.push(main)
     await expect(scroll()).rejects.toMatchObject({ code: 'APP_SCROLL_UNAVAILABLE' })
     areas.pop()
@@ -568,6 +669,22 @@ it('leaves hidden, covered, ambiguous and re-painted reading areas unchanged for
     await expect(scroll()).rejects.toMatchObject({ code: 'APP_SCROLL_UNAVAILABLE' })
     expect(main.scrollTop).toBe(0)
   }
+})
+
+it('does not scroll a replacement document with the same surface and paint epoch while dispatch is pending', async () => {
+  const { service, approve, request, agent, main, nodes, mount, window, worldContext, root } = await scrollFixture()
+  await approve('scroll', ['scroll'])
+  const execute = window.webContents.executeJavaScriptInIsolatedWorld
+  vi.spyOn(window.webContents, 'executeJavaScriptInIsolatedWorld').mockImplementationOnce(async (...args) => {
+    const receipt = await execute(...args)
+    worldContext.document.documentElement = Object.assign(new EventTarget(), { dataset: { ...root.dataset } }) as HTMLElement
+    nodes[0] = mount()
+    return receipt
+  })
+  await expect(service.call('app.scroll', request, agent)).rejects.toMatchObject({ code: 'APP_SCROLL_UNAVAILABLE' })
+  expect(main.scrollTop).toBe(0)
+  expect((await service.call('app.scroll', request, agent)).outcome).toBe('moved')
+  expect(main.scrollTop).toBe(100)
 })
 
 it('refuses to scroll when a grant is withdrawn while checking the currently presented page', async () => {
