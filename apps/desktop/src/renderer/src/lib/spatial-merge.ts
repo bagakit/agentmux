@@ -1,5 +1,6 @@
 import { AGENTMUX_DISPLAY_LABEL_RESOURCE, AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph';
-import { closeWorkbenchRegion, groupIds, removeTab, leafIdsMatchRecords, regionIds, type TabGroup, type WorkbenchViewLayout, type WorkspaceLayout } from '@agentmux/layout';
+import { deriveObjectId } from '@agentmux/core/object-id';
+import { createWorkbenchViewLayout, closeWorkbenchRegion, groupIds, removeTab, leafIdsMatchRecords, regionIds, type TabGroup, type WorkbenchViewLayout, type WorkspaceLayout } from '@agentmux/layout';
 
 /** Compare persisted facts without treating JSON property order as a content change. */
 export function sameSpatialValue(a: unknown, b: unknown): boolean {
@@ -74,7 +75,7 @@ function keepPlaced(merged: Layout, before: Layout | undefined, local: Layout, r
   retained: ReadonlyMap<string, string>): Layout {
   const was = placed(before), mine = placed(local), theirs = placed(remote), shown = placed(merged);
   const missing = new Set([...mine, ...theirs].filter(id => tabs.has(id) && !shown.has(id) &&
-    (!was.has(id) || mine.has(id) && theirs.has(id) || retained.get(id) === 'new-region' && theirs.has(id))));
+    (!was.has(id) || mine.has(id) && theirs.has(id))));
   // If the selected split tree dropped a newly bound Group, keep its occurrence
   // in this Workspace alone. A placement elsewhere cannot reopen a closed view.
   const surviving = new Set(merged.groups.map(group => group.id));
@@ -150,6 +151,68 @@ function tabsChangedDuringRemoval(base: AgentMuxSpatialGraph, local: AgentMuxSpa
     }
   }
   return retained;
+}
+
+// A split needs one surviving display, not a copy at each location the user closed.
+// Follow its original display Workspace (which can differ from the resource owner).
+function placeSurvivors(result: AgentMuxSpatialGraph, source: AgentMuxSpatialGraph, targets: Map<string, string[]>) {
+  if (!targets.size) return;
+  for (const [workspace, original] of Object.entries(source.layouts)) {
+    const layout = result.layouts[workspace];
+    if (!layout) continue;
+    const groups = new Map(layout.groups.map(group => [group.id, group]));
+    const additions = new Map<string, string[]>();
+    for (const group of original.groups) for (const id of group.tabOrder) {
+      const ids = targets.get(id);
+      if (!ids) continue;
+      targets.delete(id);
+      const home = groups.has(group.id) ? group.id : layout.activeGroupId;
+      if (!additions.has(home)) additions.set(home, []);
+      additions.get(home)!.push(...ids);
+    }
+    if (additions.size) result.layouts[workspace] = { ...layout, groups: layout.groups.map(group => {
+      const added = additions.get(group.id);
+      return added ? { ...group, tabOrder: [...group.tabOrder, ...added], activeTabId: group.activeTabId ?? added[0]! } : group;
+    }) };
+    if (!targets.size) return;
+  }
+}
+
+// If deletion won, do not revive the closed Tab or its old leaves. A genuinely
+// new split still owns its Region (including its draft). Promote just that leaf,
+// with a repeatable Tab identity across retries of the same save.
+function rescueNewSplits(result: AgentMuxSpatialGraph, base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph,
+  removed: ReadonlySet<string>, owners: Map<string, string>, rejected: Set<string>) {
+  const pending = result.regions.filter(region => removed.has(region.tabId));
+  if (!pending.length) return;
+  const known = new Set(base.regions.map(region => region.regionId));
+  const parents = new Map(local.tabs.map(tab => [tab.tabId, tab]));
+  const occupied = new Set(result.tabs.map(tab => tab.tabId));
+  const targets = new Map<string, string[]>();
+  for (const region of pending) {
+    const { tabId: sourceId, regionId } = region;
+    const source = parents.get(sourceId);
+    if (!source || known.has(regionId) || !source.regionIds.includes(regionId)) continue;
+    const tabId = deriveObjectId('workbench.recovered-split', JSON.stringify([sourceId, regionId]));
+    if (occupied.has(tabId)) throw new Error('The recovered split conflicts with an existing Tab. Pending work is retained.');
+    occupied.add(tabId);
+    rejected.add(sourceId);
+    if (!targets.has(sourceId)) targets.set(sourceId, []);
+    targets.get(sourceId)!.push(tabId);
+    owners.set(regionId, tabId);
+    result.tabs.push({ tabId, workspaceId: source.workspaceId, zoneId: source.zoneId, name: null, regionIds: [regionId] });
+    result.tabLayouts[tabId] = createWorkbenchViewLayout(regionId);
+    const metadata = local.resources['tab:' + sourceId];
+    const details = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
+    result.resources['tab:' + tabId] = { titleRegionId: regionId,
+      ...(details.space ? { space: details.space } : {}), ...(details.topicId ? { topicId: details.topicId } : {}) };
+  }
+  result.regions = result.regions.map(region => {
+    const owner = owners.get(region.regionId);
+    return owner && owner !== region.tabId ? { ...region, tabId: owner } : region;
+  });
+  placeSurvivors(result, local, targets);
+  if (targets.size) throw new Error('The new split has no remaining display Workspace. Pending work is retained.');
 }
 
 /** A promoted Region retains its identity. Compare the source splits without leaves now owned by another Tab. */
@@ -250,8 +313,17 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
     delete result.resources['tab:' + tab.tabId];
     return false;
   });
+  if (retainedTabs.size) {
+    const missing = new Map<string, string[]>();
+    for (const [id, reason] of retainedTabs) if (reason === 'new-region') missing.set(id, [id]);
+    if (missing.size) {
+      for (const layout of Object.values(result.layouts)) for (const id of placed(layout)) missing.delete(id);
+      placeSurvivors(result, remote, missing);
+    }
+  }
   if (removed.size) {
     const rejected = new Set<string>();
+    rescueNewSplits(result, base, local, removed, owners, rejected);
     for (const [workspace, layout] of Object.entries(result.layouts)) {
       for (const group of layout.groups) for (const id of group.tabOrder) {
         if (!removed.has(id)) continue;
