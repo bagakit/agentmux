@@ -1,5 +1,11 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { dirname } from 'node:path'
+import { webcrypto } from 'node:crypto'
+import { configOwnerFixture } from './helpers/config-owner-fixture'
+import { SpaceObjectAvatarOwner } from '../src/main/space-object-avatar'
+import { SpaceObjectImages } from '../src/main/space-object-images'
+import { controlledNativeImage } from './fixtures/mote-identity-image'
 import { act, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -20,8 +26,8 @@ const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', la
 const topic: ScratchTopicSnapshot = { id: 'view:notes', directoryPath: 'topic--view--notes', topicPath: 'topic--view--notes/topic.md', title: 'Planning notes', summary: 'Shared notes', collaborators: [] }
 const mote: ScratchTopicSnapshot = { ...topic, id: 'view:researcher', directoryPath: 'topic--view--researcher', title: 'Researcher',
   soul: { path: 'topic--view--researcher/SOUL.md', content: 'Research', version: 'one' } }
-const topicTarget = topicSpaceIconTarget(scratch, topic)
-const moteTarget = topicSpaceIconTarget(scratch, mote)
+const topicTarget = topicSpaceIconTarget(scratch, topic)!
+const moteTarget = topicSpaceIconTarget(scratch, mote)!
 const folderTarget = folderSpaceIconTarget({ hostId: 'local', repoPath: folderWorkspace.path, name: folderWorkspace.name })
 let root: Root
 let container: HTMLDivElement
@@ -32,10 +38,18 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   useAppStore.persist.clearStorage()
   useAppStore.setState(state, true)
-  vi.spyOn(api.config, 'get').mockResolvedValue(config)
+  vi.stubGlobal('crypto', webcrypto)
+  const { owner, store } = await configOwnerFixture(config)
+  const resolve = async () => ({ hostId: 'local', directoryPath: dirname(store.filePath) })
+  const avatars = new SpaceObjectAvatarOwner(owner, store, new SpaceObjectImages(resolve, controlledNativeImage), resolve)
+  vi.spyOn(api.objectAvatars, 'call').mockImplementation((method, value) =>
+    avatars.call(method, value, { actor: { kind: 'user', id: 'icon-editor' }, async assertCurrent() {} }))
+  vi.spyOn(api.ui, 'readObjectAvatarRequests').mockResolvedValue([])
+  vi.spyOn(api.config, 'get').mockImplementation(async () => owner.current)
+  vi.spyOn(api.config, 'save').mockImplementation((next, before) => owner.edit(before, next))
   vi.spyOn(api.providers, 'list').mockResolvedValue([])
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([topic, mote])
   vi.spyOn(api.scratch, 'readTopic').mockImplementation(async (_workspace, id) => [topic, mote].find(value => value.id === id) ?? null)
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'repository', icon: 'data:image/png;base64,automatic' })
@@ -74,7 +88,15 @@ function button(label: string) {
   return result!
 }
 async function click(label: string) {
-  await act(async () => button(label).click())
+  const control = button(label)
+  expect(control.disabled, label).toBe(false)
+  await act(async () => control.click())
+  if (control.classList.contains('space-icon-picker__save')) {
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(control.isConnected && control.disabled).toBe(false)
+    }, { timeout: 5000 })
+  }
   // Radix releases its focus scope on a task after the DOM unmount.
   await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
 }
@@ -91,7 +113,7 @@ async function menuFor(key: string, overview = false) {
   expect(document.querySelector('[role="dialog"]')).not.toBeNull()
 }
 function manual(key: string, overview = false) { return row(key, overview).querySelector<HTMLElement>('[data-space-icon-source="manual"]') }
-function storedIcons() { return JSON.parse(localStorage.getItem('agentmux-workbench-v1')!).state.spaceObjectIcons }
+function storedIcons() { return useAppStore.getState().config!.appearance.spaceObjectIcons }
 
 it.each(['F10', 'ContextMenu'] as const)('opens live object menus with %s and returns focus to the current object after Escape', async key => {
   await mount()
@@ -173,29 +195,28 @@ it('a restored manual Folder does not mount or probe the automatic consumer', as
   expect(row(folderTarget.key).querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,automatic')
 })
 
-it.each(['localStorage', 'platform'] as const)('keeps the actual picker draft open after %s failure and saves it on Retry', async failure => {
+it.each(['config write', 'config write and readback'] as const)('keeps the actual picker draft open after %s failure and saves it on Retry', async failure => {
   await mount()
-  await menuFor(topicTarget.key)
+  await menuFor(folderTarget.key)
   await click('Book icon')
-  if (failure === 'localStorage') vi.spyOn(window.localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('quota unavailable') })
-  else vi.mocked(api.ui.requestStorageFlush).mockRejectedValue(new Error('storage owner unconfirmed'))
-  await click('Save avatar')
+  vi.mocked(api.config.save).mockRejectedValueOnce(new Error('config write unavailable'))
+  if (failure === 'config write and readback') vi.mocked(api.config.get).mockRejectedValueOnce(new Error('readback unavailable'))
+  await click('Save icon')
   expect(document.querySelector('[role="dialog"]')).not.toBeNull()
   expect(document.querySelector('.space-icon-picker [role="alert"]')?.textContent).toContain('Your choice is kept')
   expect(button('Book icon').getAttribute('aria-pressed')).toBe('true')
-  expect(useAppStore.getState().workbenchSaveWarning).not.toBeNull()
-  if (failure === 'platform') vi.mocked(api.ui.requestStorageFlush).mockResolvedValue()
+  expect(storedIcons()?.[folderTarget.key]).toBeUndefined()
   await click('Retry saving')
   expect(document.querySelector('[role="dialog"]')).toBeNull()
-  expect(storedIcons()).toEqual({ [topicTarget.key]: 'book' })
+  expect(storedIcons()).toEqual({ [folderTarget.key]: 'book' })
   expect(useAppStore.getState().workbenchSaveWarning).toBeNull()
 })
 
 it('memo identities ignore unrelated Session/timeline and different-key manual changes without adding per-row store consumers', async () => {
   await useAppStore.getState().setSpaceObjectIcon(topicTarget.key, 'book')
   await useAppStore.getState().setSpaceObjectIcon(folderTarget.key, 'code')
-  const book = vi.spyOn(SPACE_ICON_CATALOG.book.Icon as unknown as { render: (...args: unknown[]) => ReactNode }, 'render')
-  const code = vi.spyOn(SPACE_ICON_CATALOG.code.Icon as unknown as { render: (...args: unknown[]) => ReactNode }, 'render')
+  const book = vi.spyOn(SPACE_ICON_CATALOG.book, 'Icon')
+  const code = vi.spyOn(SPACE_ICON_CATALOG.code, 'Icon')
   await mount()
   expect(book.mock.calls.length).toBeGreaterThan(0)
   expect(code.mock.calls.length).toBeGreaterThan(0)

@@ -5,6 +5,7 @@ import type { Root } from 'react-dom/client'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
+import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { composerConfig } from './helpers/composer-dom-fixture'
 import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
 import { topicCategory } from './fixtures/topics-navigation-quality'
@@ -382,12 +383,15 @@ it('edits a directory group icon without selecting a project or changing the sam
   const siblingPath = path + '/archive'
   const sibling = { ...topicCategory, categoryId: UNCLASSIFIED_TOPIC_CATEGORY_ID, title: 'Archive',
     directoryPath: siblingPath, spaceId: directoryIdentity('local', siblingPath) }
-  await act(async () => useAppStore.setState(({ config }) => ({
-    topicCategories: [topicCategory, sibling],
-    config: { ...config!, appearance: { ...config!.appearance, spaceObjectIcons: { [other]: 'brain' } } },
-    spaceObjectIcons: { [other]: 'brain' }
-  })))
-  const save = vi.spyOn(api.config, 'save').mockImplementation(async next => next)
+  const config = useAppStore.getState().config!
+  const { owner, disk } = await configOwnerFixture({
+    ...config, appearance: { ...config.appearance, spaceObjectIcons: { [other]: 'brain' } }
+  })
+  await act(async () => {
+    useAppStore.getState().setConfig(owner.current)
+    useAppStore.setState({ topicCategories: [topicCategory, sibling] })
+  })
+  vi.spyOn(api.config, 'save').mockImplementation((next, before) => owner.edit(before, next))
   const header = () => button('.project-rail-group__header')
   const change = async (selector: string) => {
     header().focus()
@@ -400,16 +404,19 @@ it('edits a directory group icon without selecting a project or changing the sam
     const choice = document.querySelector<HTMLButtonElement>(selector)
     expect(choice).not.toBeNull()
     await act(async () => choice!.click())
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Save icon"]')!.click())
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[aria-label="Save icon"]')!.click()
+      await vi.mocked(api.config.save).mock.results.at(-1)?.value
+    })
   }
   expect(header().textContent).toBe('categories')
   await change('[aria-label="Book icon"]')
-  expect(save.mock.calls[0]?.[0].appearance.spaceObjectIcons).toEqual({ [key]: 'book', [other]: 'brain' })
+  expect((await disk()).appearance.spaceObjectIcons).toEqual({ [key]: 'book', [other]: 'brain' })
   await act(async () => header().click())
   expect(header().getAttribute('aria-expanded')).toBe('false')
   expect(header().querySelector('[data-space-icon="book"]')).not.toBeNull()
   await change('.space-icon-picker__automatic')
-  expect(save.mock.calls[1]?.[0].appearance.spaceObjectIcons).toEqual({ [other]: 'brain' })
+  expect((await disk()).appearance.spaceObjectIcons).toEqual({ [other]: 'brain' })
   expect(header().querySelector('[aria-label="Automatic path group"]')).not.toBeNull()
   expect(header().getAttribute('aria-expanded')).toBe('false')
   expect(useAppStore.getState().activeWorkspaceId).toBe('alpha')

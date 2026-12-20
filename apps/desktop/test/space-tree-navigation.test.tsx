@@ -208,9 +208,15 @@ it('moves through rendered objects, first/last and disclosure parents without ac
     expect(row.querySelector<HTMLButtonElement>('[data-project-entry-space]')?.dataset.projectEntrySpace).toBe(workspaceProjectId(workspace))
   }
   expect(container.querySelectorAll('.space-topic-row')).toHaveLength(0)
+  const parentKey = JSON.stringify([scratch.hostId, scratch.path])
+  const parent = button(`[data-space-nav='${parentKey}']`)
+  await key(parent, 'ArrowRight')
+  expect(document.activeElement?.getAttribute('data-space-nav')).toBe(categories[0]!.spaceId)
+  await key(document.activeElement as HTMLElement, 'ArrowLeft')
+  expect(document.activeElement).toBe(parent)
   await key(topics, 'End')
   expect(document.activeElement).toBe(button('[data-space-nav="topic:view:b"]'))
-  for (const id of [categories[1]!.spaceId, categories[0]!.spaceId, workspaceProjectId(beta)]) {
+  for (const id of [categories[1]!.spaceId, categories[0]!.spaceId, parentKey, workspaceProjectId(beta)]) {
     await key(document.activeElement as HTMLElement, 'ArrowUp')
     expect(document.activeElement?.getAttribute('data-space-nav')).toBe(id)
   }

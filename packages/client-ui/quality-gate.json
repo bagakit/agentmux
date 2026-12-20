@@ -87,7 +87,8 @@
     "composer-desktop-follow-ups": "apps/desktop/test/composer-follow-up-selection.test.tsx",
     "context-reading-projection": "packages/client-ui/test/context-content.test.tsx",
     "context-readable-parts": "packages/client-ui/test/context-content-node.test.ts",
-    "conversation-table-reading": "packages/client-ui/test/markdown-horizontal-table.test.tsx"
+    "conversation-table-reading": "packages/client-ui/test/markdown-horizontal-table.test.tsx",
+    "project-rail-siblings": "packages/client-ui/test/project-rail-tree.test.ts"
   },
   "coverage": {
     "performance": [
@@ -136,7 +137,8 @@
       "automation-workbench",
       "nested-prompts",
       "context-reading-projection",
-      "context-readable-parts"
+      "context-readable-parts",
+      "project-rail-siblings"
     ],
     "fluency": [
       "focus-dense-map",
@@ -215,7 +217,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "d035d65f56ff0947e85689516b31639d1574b8bc15c52c2454fa29b55a808612",
+  "revision": "c8f0d9cc6d57800a952a4d580ff64830d8d017051585358c5f53c77eb1208c12",
   "benchmarks": {
     "composer-editing": {
       "config": "packages/client-ui/test/composer-editing.config.mts",

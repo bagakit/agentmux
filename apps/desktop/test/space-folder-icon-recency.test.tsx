@@ -60,7 +60,7 @@ beforeEach(() => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
   useAppStore.setState({ ...initial, config, sessions: [], loading: false, activeWorkspaceId: project.id, mainSurface: 'workbench' }, true)
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'repository', icon: ASSET })
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
   expect(CSS.length).toBeGreaterThan(0)
   expect(AVATAR_CSS.length).toBeGreaterThan(0)
@@ -274,7 +274,7 @@ it('the actual App Settings path cancels the Folder clock through ProjectRail an
     const settings = container.querySelector<HTMLButtonElement>('.window-status-bar [aria-label="Settings"]')!
     expect(settings).not.toBeNull()
     await act(async () => settings.click())
-    expect(container.querySelector('.settings-page')).not.toBeNull()
+    expect(container.querySelector<HTMLElement>('.settings-page')?.hidden).toBe(false)
     expect(container.querySelector<HTMLElement>('.app-shell__workspace')?.inert).toBe(true)
     expect(image()).toBe(img)
     expect(cleared).toHaveBeenCalledWith(scheduled[0]!.timer)
@@ -285,7 +285,7 @@ it('the actual App Settings path cancels the Folder clock through ProjectRail an
     const back = container.querySelector<HTMLButtonElement>(returnSelector)!
     expect(back).not.toBeNull()
     await act(async () => back.click())
-    expect(container.querySelector('.settings-page')).toBeNull()
+    expect(container.querySelector<HTMLElement>('.settings-page')?.hidden).toBe(true)
     expect(container.querySelector<HTMLElement>('.app-shell__workspace')?.inert).toBe(false)
     expect(image()).toBe(img); expectTone(tone)
     expect(paint.mock.calls.length).toBeGreaterThan(0)
@@ -332,11 +332,12 @@ it('keeps manual Folder, Topic and Mote neutral while restoring the actual autom
 })
 
 it('leaves the actual Focus lane and default ProjectIcon consumer in their original quiet presentation', async () => {
-  const lane = { id: 'lane', workspaceId: project.id, projectId: project.id, name: project.name, path: project.path,
-    labels: [project.name], topicId: null, recovery: null, projectWorkspaceId: project.id, summary: null, activeAgentIds: ['owned'], contextIds: ['owned'] }
-  await mount([agent('owned', NOW)], [project], <><WorkspaceSidebar /><FocusProjectLanes lanes={[lane]} selectedWorkspaceId={project.id} onSelect={() => {}} renderLane={(_, heading) => heading} /><ProjectIcon workspaceId={project.id} name="Timeline project" /></>)
+  const refs = [{ id: 'owned', hostId: project.hostId }]
+  const lane = { id: 'lane', hostId: project.hostId, lastActivityAt: NOW, workspaceId: project.id, projectId: project.id, name: project.name, path: project.path,
+    labels: [project.name], topicId: null, recovery: null, projectWorkspaceId: project.id, summary: null, activeAgentRefs: refs, contextRefs: refs }
+  await mount([agent('owned', NOW)], [project], <><WorkspaceSidebar /><FocusProjectLanes resourceMenus lanes={[lane]} selectedProjectKey="" onSelect={() => {}} renderLane={(_, heading) => heading} /><ProjectIcon workspaceId={project.id} name="Timeline project" /></>)
   expectTone('full')
-  const images = [...container.querySelectorAll<HTMLImageElement>('.focus-project-lanes img, :scope > .project-rail-row__icon img')]
+  const images = [...container.querySelectorAll<HTMLImageElement>('.focus-project-lanes .project-rail-row__icon img, :scope > .project-rail-row__icon img')]
   expect(images).toHaveLength(2)
   for (const img of images) {
     expect(img.getAttribute('data-folder-icon-recency')).toBeNull()

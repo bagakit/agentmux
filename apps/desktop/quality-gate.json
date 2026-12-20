@@ -1152,7 +1152,10 @@
     "app-native-notification": "apps/desktop/test/native-notification-delivery.test.ts",
     "app-original-presentation": "apps/desktop/test/desktop-presentation-primary.test.ts",
     "human-message-reactions": "apps/desktop/test/human-message-reactions.test.tsx",
-    "framework-resource-sharing": "apps/desktop/test/package-framework-sharing.test.mjs"
+    "framework-resource-sharing": "apps/desktop/test/package-framework-sharing.test.mjs",
+    "project-rail-overviews": "apps/desktop/test/space-projects.test.ts",
+    "project-rail-navigation": "apps/desktop/test/space-tree-navigation.test.tsx",
+    "space-icon-editor": "apps/desktop/test/space-object-appearance.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1816,7 +1819,10 @@
       "app-capture-presentation",
       "app-native-notification",
       "app-original-presentation",
-      "human-message-reactions"
+      "human-message-reactions",
+      "project-rail-overviews",
+      "project-rail-navigation",
+      "space-icon-editor"
     ],
     "disk": {
       "gap": "app-capture-notice 核对了通知失败、准备中取消及超时后只保留原操作回执，无图像或视频产物。focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。framework-resource-sharing 已核对 macOS 暂存资源的独占字节、差异写入和重复共享。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1888,5 +1894,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "c0d2e2ca00214ccb2b2fdbf47c336d20edff18096240ff4c14caf1e718c823f1"
+  "revision": "7792e62af0e37f6320914994f49d06d73b4db8db085f2e487073d5c81040ab09"
 }

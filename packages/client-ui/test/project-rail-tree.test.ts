@@ -55,3 +55,16 @@ it('lets an explicitly opened parent own the group in either registration order'
     expect(tree[0]!.nodes[0]!.children.map(group => group.label)).toEqual([null])
   }
 })
+
+it.each([32, 512])('bounds path reads for %i peers during grouping and filtering', size => {
+  let reads = 0
+  const rows = Array.from({ length: size }, (_, i) => ({
+    id: String(i), hostId: 'local', groupByPath: 'siblings' as const,
+    get repoPath() { reads++; return fixturePath('home/collections/item-') + i }
+  }))
+  const tree = projectRailTree(rows)
+  expect(tree[0]?.nodes).toHaveLength(size)
+  const filtered = filterProjectRail(tree, row => row.id === '0')
+  expect(filtered.map(group => [group.groupPath, group.nodes.length])).toEqual([[fixturePath('home/collections'), 1]])
+  expect(reads).toBeLessThanOrEqual(size * 6)
+})
