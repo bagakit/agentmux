@@ -578,7 +578,7 @@ export class ScratchTopics {
     const existing = await resolveScratchTopicDirectory(workspace.path, topicId)
     // A recovery may fill missing auxiliary files, never recreate a vanished
     // directory or topic.md from a template after preflight read the original.
-    if (originalPath && existing !== originalPath)
+    if (originalPath && (!existing || await scratchDirectoryAddress(workspace.path, topicId, existing) !== originalPath))
       throw new AgentMuxError(`The directory for Topic ${topicId} changed. Restore the original directory and retry with the same ID.`, 'TOPIC_CONTENT_UNAVAILABLE')
     const contextKind = mote ? 'mote' : existing ? (await this.read(workspace, topicId))?.kind : 'topic'
     const absolutePath = existing ?? join(root, mote ? moteDirectoryName(topicId) : directoryName)
