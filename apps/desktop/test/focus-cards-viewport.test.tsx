@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { agentInformationPreview } from '../src/renderer/src/lib/agent-information-preview'
 import { observeFocusCardCommits } from './helpers/focus-card-commits'
-import { act, useMemo, useRef, useState } from 'react'
+import { act, type ComponentProps, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { createFocusProjectionSelector, type FocusContext } from '../src/renderer/src/lib/focus-context'
+import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { createFocusCardViewport, FocusContextCards } from '../src/renderer/src/components/FocusContextCards'
 import type { FocusAgentReveal } from '../src/renderer/src/lib/focus-agent-navigation'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
@@ -65,7 +66,8 @@ afterEach(async () => {
   container.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
   useAppStore.setState(baseline, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
-function Scene({ order = contexts, identities = noIdentities, visible = true, layoutReady = true, other, otherVisible = true, outerScroll = false, replyLines = 2, reveal, onRevealed }: {
+function Scene({ selection, order = contexts, identities = noIdentities, visible = true, layoutReady = true, other, otherVisible = true, outerScroll = false, replyLines = 2, reveal, onRevealed }: {
+  selection?: Pick<ComponentProps<typeof FocusContextCards>, 'deriveSelection' | 'onToggleDerive'>
   identities?: typeof noIdentities; order?: readonly FocusContext[]; visible?: boolean; layoutReady?: boolean
   other?: readonly FocusContext[]; otherVisible?: boolean; outerScroll?: boolean; replyLines?: 1 | 2 | 3
   reveal?: FocusAgentReveal; onRevealed?: (id: string) => void
@@ -76,7 +78,7 @@ function Scene({ order = contexts, identities = noIdentities, visible = true, la
   // Keep the same surface owner that original cards consume for focus/menu.
   const presentation = useMemo(() => ({ active: visible, retainedRegionId: null }), [visible])
   return <WorkbenchPresentationContext.Provider value={presentation}><div ref={outer} className="test-outer-scroll"><div ref={inner} className="test-scroll focus-project-lanes__rows">
-    <FocusContextCards contexts={order} replyLines={replyLines} viewport={cardViewport} scrollRef={scrollRef} visible={visible} layoutReady={layoutReady}
+    <FocusContextCards {...selection} contexts={order} replyLines={replyLines} viewport={cardViewport} scrollRef={scrollRef} visible={visible} layoutReady={layoutReady}
       revealRequest={reveal} onRevealed={onRevealed} selectedId={null} goalLinks={noLinks} identities={identities} onSelect={select} />
     {other ? <FocusContextCards contexts={other} viewport={cardViewport} scrollRef={scrollRef} visible={visible && otherVisible}
       layoutReady={layoutReady} selectedId={null} goalLinks={noLinks} identities={identities} onSelect={select} /> : null}
@@ -108,6 +110,36 @@ async function menu(card: HTMLElement) {
   await settle()
   return document.querySelector<HTMLElement>('.focus-context-menu')!
 }
+
+it.for([18, 279])('leaves unchanged selection inputs alone and uses committed rows for clicks (%i slots)', async (size, { task }) => {
+  const rows = contexts.slice(0, size)
+  const onToggleDerive = vi.fn()
+  const selection = { deriveSelection: new Map<string, { hostId: string; contextId: string }>(), onToggleDerive }
+  await render({ order: rows, selection })
+  const inputs = () => [...container.querySelectorAll<HTMLInputElement>('.focus-derive-selection input')]
+  const original = inputs()
+  expect(original).toHaveLength(size)
+  const writes = vi.spyOn(HTMLInputElement.prototype, 'name', 'set')
+  const next = rows.map(row => ({ ...row, detail: 'Updated card details' }))
+  await render({ order: next, selection })
+  const tracked = new Set<unknown>(original)
+  const nameWrites = writes.mock.contexts.filter(input => tracked.has(input)).length
+  writes.mockRestore()
+  Object.assign(task.meta, { benchmark: { [`selection-${size}`]: { inputs: original.length, nameWrites } } })
+  expect(nameWrites).toBe(0)
+  const first = next[0]!
+  await act(async () => original[0]!.click())
+  expect(onToggleDerive.mock.calls[0]![0]).toBe(first)
+  const selected = new Map([[focusContextIdentityKey(first.hostId, first.id), { hostId: first.hostId, contextId: first.id }]])
+  const renamed = { ...next[2]!, name: 'Renamed' }
+  const reordered = [first, next[3]!, renamed, next[1]!, ...next.slice(4)]
+  await render({ order: reordered, selection: { deriveSelection: selected, onToggleDerive } })
+  expect(inputs()[0]).toBe(original[0])
+  expect(original[0]!.checked).toBe(true)
+  expect(original[2]!.getAttribute('aria-label')).toBe('Select Renamed')
+  await act(async () => { original[2]!.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })) })
+  expect(onToggleDerive).toHaveBeenLastCalledWith(renamed, reordered.slice(0, 3))
+})
 
 it('mounts only real initial viewport bodies before paint while preserving all 279 facts and selectable slots', async ({ task }) => {
   const lookups = vi.spyOn(noIdentities, 'get')

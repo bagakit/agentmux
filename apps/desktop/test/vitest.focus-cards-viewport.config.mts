@@ -15,6 +15,8 @@ export default defineConfig({
     const mutant = process.env.AGENTMUX_FOCUS_CARDS_MUTANT
     if (mutant && path.endsWith(mutant.startsWith('body-') ? '/FocusContextCardBody.tsx' : '/FocusContextCards.tsx')) {
       const inverses: Record<string, [string, string]> = {
+        'rewrite-inputs': ['[toggleSelection, context.name, checked]', '[toggleSelection, context, checked]'],
+        'stale-row': ['current.current = context }, [context]', 'current.current = context }, []'],
         'body-drop-held': ['!observing && held.current?.owner === owner', 'false'],
         'body-reuse-owner': ['!observing && held.current?.owner === owner', '!observing && held.current'],
         'body-offscreen-read': ['const observing = active && deferred', 'const observing = deferred'],

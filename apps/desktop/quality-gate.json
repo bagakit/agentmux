@@ -435,15 +435,23 @@
     },
     "focus-card-previews": {
       "config": "apps/desktop/test/vitest.focus-cards-viewport.config.mts",
-      "scenario": "Open Focus, visit every card, then change only the preview snapshot.",
-      "invariant": "Only visible cards subscribe to live previews. A preview change alone leaves grid membership untouched.",
-      "adversary": "Keep the viewport fixed while growing the visited set, then regroup and restore a split preview.",
+      "scenario": "Open Focus, visit every card, then refresh previews or card details.",
+      "invariant": "Only visible cards subscribe to live previews. Preserve grid membership and avoid rewriting unchanged selection inputs.",
+      "adversary": "Grow the visited set, restore a split preview and replace card details before a range selection.",
       "samples": {
         "initial": [
           "cards",
           "mounted",
           "previews",
           "lookups"
+        ],
+        "selection-18": [
+          "inputs",
+          "nameWrites"
+        ],
+        "selection-279": [
+          "inputs",
+          "nameWrites"
         ],
         "visited-24": [
           "visible",
@@ -1939,5 +1947,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "de5ba207c728abfe35089aa0958680eefa1d510281fd7f91f2b21bbc1b7f7778"
+  "revision": "907837ddc6eba81dad3066e845d17337cca68e676606ee043ae18ec048b1c2fc"
 }
