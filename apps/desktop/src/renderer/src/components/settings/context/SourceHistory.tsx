@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { ContextSource, ContextRange as Range } from '@agentmux/core'
+import { projectedText } from '../../human-context/MessageContent'
 import { MessageBody } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
 import { useContextRead } from './useContextRead'
@@ -10,8 +11,11 @@ function SavedMessage({ source, sequence }: { source: ContextSource; sequence: n
   if (error) return <div role="alert">{error} <Button onClick={reload}>Try again</Button></div>
   if (!page) return <p role="status">Opening saved message…</p>
   const { event } = page
+  const text = event.kind === 'text' && !event.deleted && !event.retained && page.parts?.length
+    ? projectedText(page.parts) : undefined
   return <>
-    <MessageBody event={event} />
+    <MessageBody event={text ? { ...event, text } : event} />
+    {text && text !== event.text && <details><summary>Original content</summary><p dir="auto">{event.text}</p></details>}
     <p>Message <code>{event.id}</code></p>
     {event.parentId && <p>Reply to <code>{event.parentId}</code></p>}
     {event.threadId && <p>Thread <code>{event.threadId}</code></p>}
