@@ -3,6 +3,8 @@ import { mintObjectId } from './object-id.js'
 import { JSONRPCServer, createJSONRPCErrorResponse,
   type JSONRPCRequest, type JSONRPCResponse, type JSONRPCID } from 'json-rpc-2.0'
 import { AgentMuxError } from './errors.js'
+import { AGENT_OBSERVATION_TOOL_ID } from './output-throughput.js'
+import { parseToolkitSnapshot, type ToolkitOutputSnapshot } from './toolkit.js'
 import type { ContextReplyCheck } from './context/amux.js'
 import { agentMuxControlTimeoutMs } from './control.js'
 import { rpcRecord } from './rpc-business-codec.js'
@@ -36,6 +38,15 @@ export type AgentMuxRpcConnection = {
   afterResponse: Array<() => void | Promise<void>>
 }
 
+/** Preserve the original v1 reader's exact key set without editing the shared
+ * observation. Validate before dropping fields, including on forwarded watches. */
+function originalThroughput(value: unknown): ToolkitOutputSnapshot {
+  const snapshot = parseToolkitSnapshot(value)
+  if (snapshot.kind !== 'throughput') throw new AgentMuxError('Expected a throughput observation.', 'CONTROL_PROTOCOL_ERROR')
+  const { observation } = snapshot
+  return { ...snapshot, observation: { ...observation, samples: observation.samples.map(({ at, outputTokens }) => ({ at, outputTokens })) } }
+}
+
 /** The maintained library owns dispatch and JSON-RPC errors; this edge enforces our business DTO. */
 export class AgentMuxRpcDispatcher {
   private readonly server = new JSONRPCServer<AgentMuxRpcConnection>({ errorListener: () => {} })
@@ -44,7 +55,10 @@ export class AgentMuxRpcDispatcher {
     for (const method of [...Object.keys(AGENTMUX_RPC_CONTROL_METHODS), ...Object.keys(AGENTMUX_RPC_NATIVE_METHODS)] as AgentMuxRpcMethod[]) {
       this.server.addMethodAdvanced(method, async (request, channel) => {
         try {
-          const { caller, runtimeFence, acceptSnapshotEncoding, acceptMessageRunIds, ...params } = rpcRecord(request.params ?? {})
+          const { caller, runtimeFence, acceptSnapshotEncoding, acceptMessageRunIds, acceptThroughputBuckets, ...params } = rpcRecord(request.params ?? {})
+          const throughput = (method === 'toolkit.inspect' || method === 'toolkit.watch') && params.toolId === AGENT_OBSERVATION_TOOL_ID
+          if (acceptThroughputBuckets !== undefined && (acceptThroughputBuckets !== true || !throughput))
+            throw new AgentMuxError('Bucket coverage requires a throughput reader.', 'INVALID_CONTROL_REQUEST')
           if (acceptSnapshotEncoding !== undefined && (acceptSnapshotEncoding !== 'gzip' || !terminalSnapshotStream(method, params)))
             throw new AgentMuxError('Snapshot encoding requires a terminal subscription.', 'INVALID_CONTROL_REQUEST')
           if (acceptMessageRunIds !== undefined && (acceptMessageRunIds !== true || method !== 'message.events'))
@@ -98,6 +112,13 @@ export class AgentMuxRpcDispatcher {
             }
             const progress = (event: AgentMuxRpcStreamEvent<AgentMuxRpcStreamMethod>): void | Promise<void> => {
               if (channel.signal.aborted || pendingFailure) return
+              if (throughput && !acceptThroughputBuckets && event.type === 'snapshot') {
+                try { event = { type: 'snapshot', data: originalThroughput(event.data) } }
+                catch (error) {
+                  pendingFailure = error instanceof AgentMuxError ? error : new AgentMuxError('Invalid throughput snapshot.', 'CONTROL_PROTOCOL_ERROR')
+                  clear(); if (opened) void drain().catch(() => channel.cancel(subscriptionId)); return
+                }
+              }
               // All replay and live events share one bounded reader queue. A
               // synchronous journal may publish while an earlier write awaits drain.
               if ((method === 'system.metrics.watch' || method === 'toolkit.watch' || method === 'settings.appearance.watch') &&
@@ -129,6 +150,9 @@ export class AgentMuxRpcDispatcher {
               await drain()
               if (!pendingFailure && !channel.signal.aborted) await sub.start?.()
             })
+          } else if (method === 'toolkit.inspect' && throughput && !acceptThroughputBuckets) {
+            const page = await this.service.call(method, params as AgentMuxRpcParams<typeof method>, context)
+            result = { snapshot: originalThroughput(page.snapshot) }
           } else if (method === 'message.events' && !acceptMessageRunIds) {
             // Strict older peers reject unfamiliar reference keys. Keep this projection
             // at the wire edge so the owner and current readers share one journal read.

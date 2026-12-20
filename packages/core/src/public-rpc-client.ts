@@ -45,6 +45,7 @@ import { parseRpcNativeResult, rpcSessionTargetMatches } from './rpc-native-code
 import { parseRpcAgentSession } from "./agent-session-codec.js";
 import { parseMetricsObservation } from './metrics.js'
 import { parseToolkitSnapshot } from './toolkit.js'
+import { AGENT_OBSERVATION_TOOL_ID } from './output-throughput.js'
 import { classifyReplayGap } from './ctxmux-replay-gap.js'
 import { decodeHostedValue, parseHostedRuntimeOwnerIdentity, parseHostedTransferChunk } from './hosted-value.js'
 import { AGENTMUX_HOSTED_RPC_METHODS, type AgentMuxHostedRpcTraffic, type AgentMuxRuntimeFence } from './hosted-client-contract.js'
@@ -414,15 +415,19 @@ class RpcClient implements AgentMuxRpcClient {
     if ((method === 'connection.credential.store' || method === 'connection.credential.identify' || method === 'connection.credential.enroll') && route.endpoint.transport === 'http') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')
     if (Object.hasOwn(body, 'acceptSnapshotEncoding')) throw new AgentMuxError('Terminal encoding is a transport option.', 'INVALID_CONTROL_REQUEST')
     if (Object.hasOwn(body, 'acceptMessageRunIds')) throw new AgentMuxError('Message Run references are a transport option.', 'INVALID_CONTROL_REQUEST')
+    if (Object.hasOwn(body, 'acceptThroughputBuckets')) throw new AgentMuxError('Throughput coverage is a transport option.', 'INVALID_CONTROL_REQUEST')
     if (Object.hasOwn(body, 'caller') || Object.hasOwn(body, 'runtimeFence')) throw new AgentMuxError('RPC caller is a connection credential, not business input.', 'INVALID_CONTROL_REQUEST')
     const gzip = !legacyReply && handlers && route.endpoint.transport === 'relay' &&
       !(options.forwarding ?? this.forwarding) && terminalSnapshotStream(method, body)
     const messageRuns = !legacyReply && method === 'message.events'
+    const throughput = !legacyReply && (method === 'toolkit.inspect' || method === 'toolkit.watch') && body.toolId === AGENT_OBSERVATION_TOOL_ID
+    if (throughput) rpcControlRequest(method, body)
     let refusedOffer = false
     const credentials = options.credentials ?? this.credentials, runtimeFence = options.runtimeFence ?? this.runtimeFence
     if (credentials) { rpcRecord(credentials, ['agentSessionId', 'capability']); rpcString(credentials.agentSessionId, 'Caller Session ID'); rpcString(credentials.capability, 'Caller capability') }
     // Decode events against the options sent at opening, even if the caller reuses its input.
     const sent = { ...body, ...(gzip ? { acceptSnapshotEncoding: 'gzip' } : {}), ...(messageRuns ? { acceptMessageRunIds: true } : {}),
+      ...(throughput ? { acceptThroughputBuckets: true } : {}),
       ...(credentials ? { caller: credentials } : {}), ...(runtimeFence ? { runtimeFence } : {}) }
     const request: JSONRPCRequest = { jsonrpc: '2.0', id: mintObjectId(), method, params: sent }
     const controller = new AbortController()
@@ -496,9 +501,9 @@ class RpcClient implements AgentMuxRpcClient {
           } else {
             // Legacy dispatchers reject unknown fields before admitting a
             // reader. Keep this negotiation out of the consumer's frame stream.
-            const refusal = (gzip || messageRuns) && response.error ? rpcResponseError(response) : null
+            const refusal = (gzip || messageRuns || throughput) && response.error ? rpcResponseError(response) : null
             refusedOffer = refusal?.code === 'INVALID_CONTROL_REQUEST' &&
-              (!!gzip || messageRuns && response.error?.code === -32602 && !refusal.controlFailure)
+              (!!gzip || (messageRuns || throughput) && response.error?.code === -32602 && !refusal.controlFailure)
             if (!refusedOffer) handlers?.onFrame?.(response)
             if (finished) return
             responseDelivered = true; rpc.receive(response) }
@@ -633,6 +638,8 @@ class RpcClient implements AgentMuxRpcClient {
     if (isAgentMuxRpcStream(method, body)) throw new AgentMuxError('This method returns a subscription; use subscribe().', 'INVALID_CONTROL_REQUEST')
     if (method === 'goal.decision') rpcControlRequest('goal.decision', body)
     if (method === 'app.focus' && rpcRecord(body.target).kind === 'recall') rpcControlRequest('app.focus', body)
+    // Pin the target through both the offer and any legacy read.
+    if (method === 'toolkit.inspect' && body.toolId === AGENT_OBSERVATION_TOOL_ID) params = { ...params }
     // An older owner treats a missing scope as a series write. Normalize before transport.
     const request = method === 'schedule.update' ? parseScheduleRpcParams('schedule.update', body) as AgentMuxRpcParams<M> : params
     const exchange = await this.exchange(method, request, undefined, options.signal, options)
@@ -645,6 +652,7 @@ class RpcClient implements AgentMuxRpcClient {
     finally { await exchange.reader.dispose(); this.readers.delete(exchange.reader) }
   }
   async subscribe<M extends AgentMuxRpcStreamMethod>(method: M, params: AgentMuxRpcStreamParams<M>, handlers: AgentMuxRpcSubscriptionOptions<M>): Promise<AgentMuxRpcSubscription> {
+    if (method === 'toolkit.watch' && rpcRecord(params).toolId === AGENT_OBSERVATION_TOOL_ID) params = { ...params }
     const exchange = await this.exchange(method, params, handlers as AgentMuxRpcSubscriptionOptions<AgentMuxRpcStreamMethod>, handlers.signal,
       { ...(handlers.runtimeFence === undefined ? {} : { runtimeFence: handlers.runtimeFence }), ...(handlers.forwarding ? { forwarding: handlers.forwarding } : {}), ...(handlers.credentials ? { credentials: handlers.credentials } : {}) })
     return { subscriptionId: exchange.subscriptionId!, dispose: async () => { await exchange.reader.dispose(); this.readers.delete(exchange.reader) } }

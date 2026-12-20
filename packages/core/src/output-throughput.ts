@@ -13,7 +13,14 @@ export type OutputEvent = {
   generationMs?: number
 }
 type InputCounts = { tokens: number; reports: number }
-type OutputBucket = { at: number; reports: number; outputTokens: number; input?: InputCounts }
+type OutputBucket = {
+  at: number
+  outputTokens: number
+  /** Absent across the entire window when the source did not report per-bucket coverage. */
+  reports?: number
+  input?: InputCounts
+}
+type MeasuredBucket = OutputBucket & { reports: number }
 export type MachineOutputSnapshot = {
   observedAt: number
   windowMs: number
@@ -39,9 +46,9 @@ const duration = (n: unknown): n is number => typeof n === 'number' && n > 0 && 
 export function outputThroughput(
   events: Iterable<OutputEvent>,
   observedAt: number, sources: number, providers: string[], partial: boolean
-): MachineOutputSnapshot {
+): Omit<MachineOutputSnapshot, 'samples'> & { samples: MeasuredBucket[] } {
   const start = observedAt - OUTPUT_WINDOW_MS
-  const samples: OutputBucket[] = Array.from({ length: OUTPUT_WINDOW_MS / OUTPUT_BUCKET_MS }, (_, i) =>
+  const samples: MeasuredBucket[] = Array.from({ length: OUTPUT_WINDOW_MS / OUTPUT_BUCKET_MS }, (_, i) =>
     ({ at: start + (i + 1) * OUTPUT_BUCKET_MS, reports: 0, outputTokens: 0 }))
   const active = new Set<string>()
   let outputTokens = 0, reports = 0
@@ -116,18 +123,25 @@ export function parseMachineOutput(value: unknown): MachineOutputSnapshot {
     if (!covered(decode.reports, reports) || !count(decode.intervals) || decode.intervals < decode.reports ||
         decode.intervals + decode.reports > outputTokens || !duration(decode.generationMs)) return bad()
   }
+  // v1 added per-bucket inputs before it added report counts. Each extension
+  // covers the whole window or none of it. Never distribute totals into missing buckets.
+  let hasReports: boolean | undefined
   let sum = 0, reportSum = 0, inputSum = 0, measured = 0
   for (const [i, point] of samples.entries()) {
     const row = rpcRecord(point, ['at', 'reports', 'outputTokens', 'input'], code)
+    hasReports ??= Object.hasOwn(row, 'reports')
     if (row.at !== observedAt - OUTPUT_WINDOW_MS + (i + 1) * OUTPUT_BUCKET_MS ||
-        !count(row.reports) || !count(row.outputTokens) || (!row.reports && row.outputTokens)) return bad()
+        !count(row.outputTokens) || Object.hasOwn(row, 'reports') !== hasReports) return bad()
     sum += row.outputTokens
-    reportSum += row.reports
-    if (row.input === undefined) continue
-    const input = readInput(row.input, row.reports)
-    inputSum += input.tokens
-    measured += input.reports
+    const limit = hasReports ? row.reports : reports
+    if (!count(limit) || (!limit && row.outputTokens)) return bad()
+    const input = Object.hasOwn(row, 'input') ? readInput(row.input, limit) : undefined
+    // Without counts, each nonempty bucket still needs at least one receipt.
+    reportSum += hasReports ? limit : Math.max(row.outputTokens ? 1 : 0, input?.reports ?? 0)
+    inputSum += input?.tokens ?? 0
+    measured += input?.reports ?? 0
   }
-  if (sum !== outputTokens || reportSum !== reports || inputSum !== inputs || measured !== inputReports) return bad()
+  if (sum !== outputTokens || (hasReports ? reportSum !== reports : reportSum > reports)) return bad()
+  if ((hasReports || measured) && (inputSum !== inputs || measured !== inputReports)) return bad()
   return data as MachineOutputSnapshot
 }
