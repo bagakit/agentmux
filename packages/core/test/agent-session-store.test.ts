@@ -689,26 +689,20 @@ describe('semantic session persistence boundary', () => {
       }
     })).toThrow('duplicate identifiers')
 
-    expect(() => normalizeStoredAgentSession({
-      ...storedSession(),
-      pendingInteraction: {
-        request: {
-          kind: 'question',
-          id: 'multi-question',
-          agentSessionId: 'semantic-1',
-          questions: [
-            { id: 'first', prompt: 'First?', options: [{ id: 'a', label: 'A' }] },
-            { id: 'second', prompt: 'Second?', options: [{ id: 'b', label: 'B' }] }
-          ],
-          evidence: {
-            source: 'native-hook',
-            observedAt: 200,
-            run: { runId: 'daemon-1' },
-            hookReceiptId: 'receipt-1'
-          }
-        }
-      }
-    })).toThrow('Question request is invalid')
+    const question = {
+      kind: 'question', id: 'multi-question', agentSessionId: 'semantic-1',
+      questions: [
+        { id: 'first', prompt: 'First?', options: [{ id: 'a', label: 'A' }] },
+        { id: 'second', prompt: 'Second?', options: [{ id: 'b', label: 'B' }] }
+      ],
+      evidence: { source: 'native-hook', observedAt: 200, run: { runId: 'daemon-1' }, hookReceiptId: 'receipt-1' }
+    }
+    const restoreQuestions = (questions: typeof question.questions) => normalizeStoredAgentSession({
+      ...storedSession(), pendingInteraction: { request: { ...question, questions } }
+    }).pendingInteraction?.request
+    expect(restoreQuestions(question.questions)).toMatchObject(question)
+    expect(() => restoreQuestions([])).toThrow('Question request is invalid')
+    expect(() => restoreQuestions([question.questions[0]!, question.questions[0]!])).toThrow('duplicate identifiers')
 
     expect(normalizeStoredAgentSession({
       ...normalized,
