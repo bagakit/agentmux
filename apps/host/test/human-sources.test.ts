@@ -299,7 +299,10 @@ it.each(['metadata', 'full'] as const)('reports committed %s versions, old pages
     const failed = await collect()
     expect(failed).toMatchObject({collectedAt:last.collectedAt,issue:expect.any(String)})
     expect(failed).not.toHaveProperty('page')
-    expect(all).not.toHaveBeenCalled()
+    // Up to two optional reply-index probes per nonempty page. No message rows.
+    expect(all.mock.calls.length).toBeLessThanOrEqual(4 * 2)
+    for (const statement of all.mock.contexts)
+      expect(statement).toHaveProperty('sourceSQL', expect.stringMatching(/^PRAGMA index_list\((?:personal_)?signals\)$/))
     expect(prepare.mock.calls.map(([sql])=>sql).join(' ')).not.toMatch(/count\s*\(/i)
   } finally { all.mockRestore(); prepare.mockRestore() }
   const history = await owner.call('context.history', { source }, person)
@@ -553,13 +556,18 @@ else if (command==='im' && method==='+chat-search') {
   vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE',undefined)
   writeFileSync(join(f.root,'feishu-user-token'),'test-user-secret',{mode:0o600})
   const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
-  const fetch = vi.fn(async (url: string | URL) => {
+  const fetch = vi.fn(async (url: string | URL, _options?: RequestInit) => {
     const { pathname } = new URL(url)
     if (pathname === '/static-resource/v1/example')
       return new Response(Buffer.from(image,'base64'), { headers:{'content-type':'image/png'} })
     const data = pathname.endsWith('/user_info') ? {open_id:id}
       : pathname.endsWith('/chats/oc_private') ? {avatar:'https://s1-imfile.feishucdn.com/static-resource/v1/example'}
       : pathname.endsWith('/users/batch') ? {items:[{open_id:id,name:'API author'}]}
+      : pathname.endsWith('/reactions/batch_query') ? {success_msg_reaction_details:[{
+        message_id:item.message_id,has_more:false,message_reaction_items:[
+          {emoji_type:'Fire',reaction_id:'reaction',operator:{operator_id:id,operator_type:'user'}}
+        ]
+      }]}
       : {items:[item],has_more:false}
     return Response.json({code:0,data})
   })
@@ -608,17 +616,26 @@ else if (command==='im' && method==='+chat-search') {
   await owner.call('context.source',{...policy,source:direct,displayName:'OpenAPI copy'},person)
   expect((await owner.call('context.collect',{source:direct,range},person)).page).toEqual({received:1,written:1})
   const rich = { recent: true, bodies: true, rich: true } as const
+  const withReactions = { ...rich, rich:'structured', reactions:true, order:'sent' } as const
   await vi.waitFor(async () => {
-    const page = await owner.call('context.history', { ...rich, source:direct }, person)
+    const page = await owner.call('context.history', { ...withReactions, source:direct }, person)
     expect(page.people).toMatchObject([{ senderId:id, name:'API author' }])
+    expect(page.reactions).toMatchObject([{messageId:item.message_id,reactions:[{key:'Fire',count:1,self:true}]}])
   })
-  // On this exact page the profile batch and the conversation avatar authenticate independently.
+  expect((await owner.call('context.history', { ...withReactions, source }, person)).reactions).toBeUndefined()
+  // Profile, conversation avatar and manual reaction reads authenticate independently.
   const requests = fetch.mock.calls.map(([url]) => new URL(url))
   expect(requests.slice(0,2).map(url => url.pathname)).toEqual(['/open-apis/authen/v1/user_info','/open-apis/im/v1/messages'])
   expect(requests.slice(2).map(url => url.pathname).sort()).toEqual([
-    '/open-apis/authen/v1/user_info','/open-apis/authen/v1/user_info','/open-apis/contact/v3/users/batch',
-    '/open-apis/im/v1/chats/oc_private','/static-resource/v1/example'
+    '/open-apis/authen/v1/user_info','/open-apis/authen/v1/user_info','/open-apis/authen/v1/user_info',
+    '/open-apis/contact/v3/users/batch','/open-apis/im/v1/chats/oc_private',
+    '/open-apis/im/v1/messages/reactions/batch_query','/static-resource/v1/example'
   ])
+  const batch = requests.findIndex(url => url.pathname.endsWith('/reactions/batch_query'))
+  expect(requests[batch]?.search).toBe('?user_id_type=open_id')
+  const options = fetch.mock.calls[batch]![1]
+  expect(options).toMatchObject({ method:'POST', headers:{ authorization:'Bearer test-user-secret' } })
+  expect(JSON.parse(String(options?.body))).toEqual({ queries:[{message_id:item.message_id}], page_size_per_message:10 })
   expect(requests.find(url => url.pathname.endsWith('/users/batch'))?.searchParams.getAll('user_ids')).toEqual([id])
   const reopened = f.open(true)
   expect((await cli('history',{...rich,source:direct})).people).toMatchObject([{ senderId:id, name:'API author' }])
@@ -630,7 +647,7 @@ else if (command==='im' && method==='+chat-search') {
   expect(previews.sources).not.toContainEqual(expect.objectContaining({source,avatarDataUrl:expect.anything()}))
   for (const saved of [source, direct])
     expect(previews.sources).toContainEqual(expect.objectContaining({ source:saved,selfSenderId:id,latest:expect.objectContaining({ senderId:id }) }))
-  expect(fetch).toHaveBeenCalledTimes(7)
+  expect(fetch).toHaveBeenCalledTimes(9)
   expect((await reopened.call('context.history',{source},person)).events[0]).toMatchObject({text:'Shared original'})
   const sources = [direct,source]
   const first = await cli('query',{sources,limit:1})
@@ -646,9 +663,9 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.background-source',proposed,agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   await expect(owner.call('context.background-source',{...proposed,expectedRevision:originalPolicy.revision},person))
     .rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
-  expect(fetch).toHaveBeenCalledTimes(7)
+  expect(fetch).toHaveBeenCalledTimes(9)
   expect(await cli('background-source',proposed)).toEqual({...independent,existing:true})
-  expect(fetch).toHaveBeenCalledTimes(8)
+  expect(fetch).toHaveBeenCalledTimes(10)
   expect((await owner.call('context.sources',{source},person)).sources).toEqual([archive])
   const target = {spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'homes',workspacePath:'/home'}}
   f.authorize.mockResolvedValue('mote')
@@ -671,7 +688,7 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.send',op,person)).rejects.toThrow()
   await owner.call('context.sync',{subscriptionId:'share'},person)
   expect((await owner.call('context.read',{subscriptionId:'share',sequence:1},person)).source).toEqual(source)
-  expect(fetch).toHaveBeenCalledTimes(8)
+  expect(fetch).toHaveBeenCalledTimes(10)
 },90000)
 
 it('creates only absent sources through the CLI and returns the original policy, progress and revision on a competing add', async () => {
@@ -791,9 +808,15 @@ it.each([0, 3000])('fills missing personal message details once on full reread w
       .run(key, JSON.stringify(event('other')), JSON.stringify(Array.from({ length: unrelated }, (_, i) => i)))
     const position = db.prepare('SELECT max(seq) AS last FROM personal_signals').get()
     const result = await collect('reread', [reread, { ...event('gone'), ...details }, { ...event('shared'), ...details }])
-    expect(result.page).toEqual({ received: 3, written: 1 })
+    // The private row gains its details. Only the display name is stored beside the shared original.
+    expect(result.page).toEqual({ received: 3, written: 2 })
     const again = await collect('repeat', [reread, { ...reread, senderName:'Renamed', resources:['unrelated'], mentions:['other'] }])
     expect(again.page).toEqual({ received: 2, written: 0 })
+    expect((await collect('repeat-shared', [{ ...event('shared'), ...details }])).page).toEqual({ received: 1, written: 0 })
+    expect(db.prepare('SELECT seq,hints FROM personal_signal_hints').all()
+      .map(row => [row.seq, JSON.parse(String(row.hints))])).toEqual([[3, { senderName:'Ada' }]])
+    expect(db.prepare('SELECT seq,data FROM signals').all()
+      .map(row => [row.seq, JSON.parse(String(row.data))])).toEqual([[3, event('shared')]])
     expect(db.prepare('SELECT max(seq) AS last FROM personal_signals').get()).toEqual(position)
     expect(db.prepare('SELECT * FROM changed_details').all()).toEqual([{ bytes: Buffer.byteLength(JSON.stringify(reread)) }])
     expect(db.prepare('SELECT count(*) AS n FROM past_signals').get()).toEqual({ n: 0 })
@@ -801,6 +824,8 @@ it.each([0, 3000])('fills missing personal message details once on full reread w
   await cleanup.pop()!()
   const reopened = f.open()
   const { events } = await reopened.call('context.history', { source, limit: 3 }, person)
+  expect((await reopened.call('context.item', { source, sequence:3 }, person)).event)
+    .toEqual({ ...event('shared'), senderName:'Ada' })
   expect(events).toEqual([
     { ...reread, sequence: 1, truncated: false },
     { ...event('gone'), text: '', deleted: true, sequence: 2, truncated: false },
