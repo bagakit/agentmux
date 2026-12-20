@@ -10,7 +10,7 @@ export function HumanContextSurface() {
   const [opened, setOpened] = useState(active)
   if (!opened && !active) return null
   if (!opened) setOpened(true)
-  return <section data-human-context-view className="human-context-surface" aria-label="Human Context" hidden={!active} inert={!active}>
+  return <section data-human-context-view data-app-page-content className="human-context-surface" aria-label="Human Context" hidden={!active} inert={!active}>
     <HumanInbox active={active} />
   </section>
 }

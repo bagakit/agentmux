@@ -1,21 +1,15 @@
 import { nativeImage, type BrowserWindow, type WebContentsView } from 'electron'
 import { AgentMuxError, APP_CAPTURE_LIMITS, isDesktopSurface, requiresAppPagePermission, parseAppScrollRequest, parseAppCaptureFrame, parseAppCaptureTarget,
   type AppScrollRequest, type AppScrollResult, type AppCaptureContext, type AppCaptureFrame, type AppCaptureRect, type AppCaptureTarget } from '@agentmux/core/control'
+import { measurePage, presentationCode, type Page } from './app-page-content.js'
 import { appScrollCode } from './app-page-scroll.js'
 import type { NotificationDelivery } from './agent-notifier.js'
 import type { WorkbenchWindows } from './workbench-windows.js'
 import type { BrowserViewManager } from './browser-view-manager.js'
 
 type Layer = { view: WebContentsView; bounds: AppCaptureRect; browserId: string | null; navigationId?: string }
-type Page = { surface: string; epoch: number; settings: boolean; ready: boolean }
 type Settings = { personal: boolean; epoch: number }
 type Announce = (notice: { title: string; body: string }) => Promise<NotificationDelivery>
-const presentationCode = `(() => {
-  document.documentElement.dispatchEvent(new Event('agentmux-capture-observe'));
-  const { capturePage, captureSettings, capturePagePending, captureSettingsPending } = document.documentElement.dataset;
-  if (capturePagePending !== undefined || captureSettingsPending !== undefined) return 'painting';
-  return [JSON.parse(capturePage ?? 'null'), JSON.parse(captureSettings ?? 'null')];
-})()`
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const intersects = (a: AppCaptureRect, b: AppCaptureRect) => a.x < b.x + b.width && a.y < b.y + b.height && a.x + a.width > b.x && a.y + a.height > b.y
 function unavailable(message: string): never { throw new AgentMuxError(message + ' Original workfaces, input and Agents remain available.', 'APP_CAPTURE_UNAVAILABLE') }
@@ -67,7 +61,8 @@ export class AppCaptureSource {
         window.isMinimized() || !window.isVisible()) {
       unavailable('The original window is hidden, minimized or unavailable; its current pixels are unconfirmed.')
     }
-    const receipt = await window.webContents.executeJavaScriptInIsolatedWorld(998, [{ code: presentationCode }]) as [Page | null, Settings | null] | 'painting'
+    const code = presentationCode(action === 'scroll' || !!context.authorizedPage)
+    const receipt = await window.webContents.executeJavaScriptInIsolatedWorld(998, [{ code }]) as [Page | null, Settings | null] | 'painting'
     if (receipt === 'painting') frameChanged('The page is still being presented.')
     if (!Array.isArray(receipt) || receipt.length !== 2) unavailable('The page receipt is unconfirmed.')
     const [page, settings] = receipt
@@ -115,7 +110,7 @@ export class AppCaptureSource {
         window.isMinimized() || !window.isVisible() || this.layers(window).length) {
       throw new AgentMuxError('The original main page is hidden or covered. Show it before scrolling.', 'APP_SCROLL_UNAVAILABLE')
     }
-    const outcome: unknown = await window.webContents.executeJavaScriptInIsolatedWorld(998, [{ code: appScrollCode(input, page.epoch) }])
+    const outcome: unknown = await window.webContents.executeJavaScriptInIsolatedWorld(998, [{ code: appScrollCode(input, page) }])
     if (outcome === null) throw new AgentMuxError('The page changed or the registered reading area is hidden, covered or ambiguous. No scroll was applied.', 'APP_SCROLL_UNAVAILABLE')
     if (outcome !== 'moved' && outcome !== 'boundary' || this.windows.windowForDocument(target) !== window) {
       throw new AgentMuxError('The original page movement is unconfirmed. Inspect the page before scrolling again.', 'APP_SCROLL_UNCONFIRMED')
@@ -137,6 +132,9 @@ export class AppCaptureSource {
     context.signal?.throwIfAborted()
     const original = await this.presentation(window, target, context)
     context.signal?.throwIfAborted()
+    const page = context.authorizedPage ? original[0] : null
+    const area = page ? await measurePage(window, page) : null
+    if (context.authorizedPage && !area) unavailable('The granted page is covered or its visible bounds are unknown. Uncover it and request a new screenshot.')
     if (target.region) await this.crop(window, target)
     context.signal?.throwIfAborted()
     const delivery = await this.announce(durationMs === undefined
@@ -158,25 +156,29 @@ export class AppCaptureSource {
       const before = await this.presentation(window, target, authority)
       if ((target.surface || durationMs === undefined) && !equal(before, original)) unavailable('The requested page changed before capture.')
       signal?.throwIfAborted()
-      return this.frame(window, target, signal, !!authority.authorizedPage, async () => {
+      if (page && !equal(area, await measurePage(window, page))) frameChanged('The granted page changed or became covered before capture.')
+      return this.frame(window, target, signal, area, async () => {
+        if (page && !equal(area, await measurePage(window, page))) frameChanged('The granted page changed or became covered during capture.')
         if (!equal(before, await this.presentation(window, target, authority))) frameChanged('The active page changed during capture.')
       })
     }
   }
 
-  private async frame(window: BrowserWindow, target: AppCaptureTarget, signal: AbortSignal | undefined, pageOnly: boolean, recheck: () => Promise<void>): Promise<AppCaptureFrame> {
+  private async frame(window: BrowserWindow, target: AppCaptureTarget, signal: AbortSignal | undefined,
+    area: Awaited<ReturnType<typeof measurePage>>, recheck: () => Promise<void>): Promise<AppCaptureFrame> {
     const startedAt = Date.now()
-    const contents = window.webContents, crop = await this.crop(window, target), size = window.getContentSize()
+    const contents = window.webContents, crop = area?.crop ?? await this.crop(window, target), size = window.getContentSize()
     const width = crop.width, height = crop.height
     if (width <= 0 || height <= 0 || width * height > APP_CAPTURE_LIMITS.maxPixels) unavailable('This window exceeds the capture pixel memory budget.')
     const layers = this.layers(window).filter(layer => intersects(layer.bounds, crop))
-    if (pageOnly && layers.length) frameChanged('An additional view covers the granted page.')
     const verify = () => {
       signal?.throwIfAborted()
       if (this.windows.windowForDocument(target) !== window || window.isDestroyed() || contents.isDestroyed() ||
         !window.isVisible() || window.isMinimized()) unavailable('The original capture document is no longer presented during observation.')
       if (!equal(size, window.getContentSize())) frameChanged('The original window resized during this frame.')
-      const current = this.layers(window).filter(layer => intersects(layer.bounds, crop))
+      const all = this.layers(window)
+      if (area && (contents.getZoomFactor() !== area.zoom || all.length)) frameChanged('The granted page zoom or native layers changed.')
+      const current = all.filter(layer => intersects(layer.bounds, crop))
       if (current.length !== layers.length || layers.some((layer, i) => layer.view !== current[i]?.view ||
         layer.navigationId !== current[i]?.navigationId || !equal(layer.bounds, current[i]?.bounds))) frameChanged('The native capture layers changed during observation.')
     }
@@ -208,7 +210,7 @@ export class AppCaptureSource {
       }
     }
     verify()
-    if (!equal(crop, await this.crop(window, target))) frameChanged('The exact Region moved during capture; no stale crop was returned.')
+    if (!area && !equal(crop, await this.crop(window, target))) frameChanged('The exact Region moved during capture; no stale crop was returned.')
     await recheck()
     verify()
     const captured = nativeImage.createFromBitmap(base, { width, height, scaleFactor: 1 })

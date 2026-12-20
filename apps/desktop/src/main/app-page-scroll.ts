@@ -1,22 +1,18 @@
 import type { AppScrollRequest } from '@agentmux/core/control'
+import { currentPageCode, type Page } from './app-page-content.js'
 
 /**
  * The isolated world observes the route again and performs one synchronous
- * local step. Only closed enums and the previously observed paint epoch are
+ * local step. Only closed enums and the previously observed page are
  * interpolated. No selector, script, offset or document text crosses RPC.
  */
-export function appScrollCode(input: AppScrollRequest, epoch: number): string {
-  const expected = { surface: input.surface, viewport: input.viewport, direction: input.direction, epoch }
+export function appScrollCode(input: AppScrollRequest, page: Page): string {
+  const expected = { viewport: input.viewport, direction: input.direction }
   return `(() => {
     const expected = ${JSON.stringify(expected)};
-    const root = document.documentElement;
-    root.dispatchEvent(new Event('agentmux-capture-observe'));
-    const { capturePage, captureSettings, capturePagePending, captureSettingsPending } = root.dataset;
-    if (capturePagePending !== undefined || captureSettingsPending !== undefined || captureSettings !== undefined) return null;
-    const page = JSON.parse(capturePage ?? 'null');
-    if (!page || page.epoch !== expected.epoch || page.surface !== expected.surface ||
-        page.settings !== false || page.ready !== true) return null;
-    const areas = [...document.querySelectorAll('[data-app-page-viewport]')].filter(element =>
+    const content = (${currentPageCode(page)})();
+    if (!content) return null;
+    const areas = [...content.querySelectorAll('[data-app-page-viewport]')].filter(element =>
       element.dataset.appPageViewport === expected.viewport &&
       !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
       element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
