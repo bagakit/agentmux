@@ -67,6 +67,7 @@
     "project-managed-resources": "apps/host/test/project-managed-resources.test.ts",
     "goal-delivery-inspection": "apps/host/test/continuous-progress-manual-check.test.ts",
     "project-icon-discovery": "apps/desktop/test/project-appearance.test.ts",
+    "projected-agent-open": "apps/desktop/test/projected-agent-open.test.ts",
     "projected-inbox-send": "apps/desktop/test/projected-inbox-send.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "project-directory-binding": "apps/host/test/folder-directory.test.ts",
@@ -146,6 +147,7 @@
       "managed-topic-creation",
       "project-managed-resources",
       "project-icon-discovery",
+      "projected-agent-open",
       "projected-inbox-send",
       "native-mesh-space-directory",
       "project-directory-binding",
@@ -168,5 +170,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "5b2a94726e616d43fb2c74ac2aed406320ef9964148c51ee987bb0115d061c63"
+  "revision": "f57a9482932840df4dbdc4163b11ef612a3e668c4a77083b4a721d1c600d2315"
 }

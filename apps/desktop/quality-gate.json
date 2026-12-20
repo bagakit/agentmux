@@ -743,6 +743,7 @@
     "project-rail-tree": "apps/desktop/test/workspace-projects.test.ts",
     "project-navigation-cost": "apps/desktop/test/project-navigation-cost.test.tsx",
     "space-device-path": "apps/desktop/test/space-device-path.test.tsx",
+    "projected-agent-open": "apps/desktop/test/projected-agent-open.test.ts",
     "projected-inbox-send": "apps/desktop/test/projected-inbox-send.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "native-mesh-space-workface": "apps/desktop/test/mesh-native-space-ui.test.tsx",
@@ -1270,6 +1271,7 @@
       "conversation-side-question-storage",
       "signing-settings-consumer",
       "original-runtime-access",
+      "projected-agent-open",
       "projected-inbox-send",
       "native-mesh-space-directory",
       "native-mesh-space-workface",
@@ -1972,5 +1974,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "3649ccd9cebffbd7a6360481b160ad38fc908f8699ca3243d96125923136e517"
+  "revision": "7d722c759c38e8ba6c58c9b2c51ae113f980255c34626f792ec39d5604d67ebf"
 }
