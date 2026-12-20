@@ -2,7 +2,9 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, sy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createHumanAccounts, createUserContextChannels } from '../src/index.js'
+import { AgentMuxError } from '@agentmux/core'
+import { humanChannelDefinitions } from '../src/human-catalog.js'
+import { contextCollectionIssue, createHumanAccounts, createUserContextChannels } from '../src/index.js'
 
 const lark = {
   adapterId: 'feishu', accountId: 'ou_primary', other: 'ou_secondary', channelId: 'oc_test',
@@ -234,4 +236,79 @@ it('lists only account metadata and refuses to follow an unreadable or redirecte
   symlinkSync(legacy, file)
   await expect(adapter.account(undefined, accountId)).rejects.toMatchObject(unavailable)
   expect(transport).toHaveBeenCalledOnce()
+})
+
+it('keeps the browser catalog in step with the actual channels without exposing a token manager', async () => {
+  const { larkDocument, larkApi, larkCli } = humanChannelDefinitions
+  const channels = createUserContextChannels(directory)
+  expect(Object.values(humanChannelDefinitions).map(({ id, capabilities }) => ({ adapterId: id, capabilities })))
+    .toEqual(channels.map(({ adapterId, capabilities }) => ({ adapterId, capabilities })))
+  expect(larkDocument.accountAdapterId).toBe(larkApi.id)
+  for (const adapterId of [larkCli.id, larkDocument.id, 'constructor', '__proto__']) {
+    await expect(accounts.list(adapterId)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    await expect(accounts.save({ adapterId, token: lark.token })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  }
+  expect(transport).not.toHaveBeenCalled()
+  expect(files()).toEqual([])
+  reply(lark.auth)
+  await accounts.save({ adapterId: larkDocument.accountAdapterId, token: lark.token })
+  await expect(channel(larkDocument.id).accounts!()).resolves.toEqual({
+    adapterId: larkDocument.id, accountIds: [lark.accountId], custom: false, hasDefault: false
+  })
+  expect(transport).toHaveBeenCalledTimes(1)
+})
+
+it.each([lark, slack])('keeps foreign tokens local and restores the selected $adapterId file after correction', async p => {
+  const other = p.adapterId === lark.adapterId ? slack : lark
+  const adapter = channel(p.adapterId)
+  const variableName = variable(p.adapterId)
+  const defaultName = p.adapterId + '-user-token'
+  const original = join(directory, defaultName)
+  const override = join(directory, 'private-override')
+  const verify = () => adapter.account(undefined, p.accountId)
+  const code = p.adapterId.toUpperCase() + '_CONTEXT_CREDENTIAL_UNAVAILABLE'
+  writeFileSync(original, other.token, { mode: 0o600 })
+  await expect(verify()).rejects.toMatchObject({ code, detail: defaultName, message: expect.not.stringContaining(other.token) })
+  expect(transport).not.toHaveBeenCalled()
+
+  writeFileSync(original, p.token)
+  reply(p.auth, p.auth)
+  await expect(verify()).resolves.toBe(p.accountId)
+  await accounts.save({ adapterId: p.adapterId, token: p.token })
+  transport.mockClear()
+  writeFileSync(override, other.token, { mode: 0o600 })
+  vi.stubEnv(variableName, override)
+  await expect(verify()).rejects.toMatchObject({ code, detail: variableName })
+  vi.stubEnv(variableName, undefined)
+  writeFileSync(tokenPath(), other.token)
+  await expect(verify()).rejects.toMatchObject({ code: 'HUMAN_ACCOUNT_TOKEN_UNAVAILABLE' })
+  if (p.adapterId === lark.adapterId) {
+    await expect(channel('feishu-docx').account(undefined, p.accountId)).rejects.toMatchObject({ code: 'HUMAN_ACCOUNT_TOKEN_UNAVAILABLE' })
+  }
+  expect(transport).not.toHaveBeenCalled()
+  const next = p.token + '-renewed'
+  reply(p.auth, p.auth)
+  await accounts.save({ adapterId: p.adapterId, accountId: p.accountId, token: next })
+  await expect(verify()).resolves.toBe(p.accountId)
+  expect(bearer()).toEqual(['Bearer ' + next, 'Bearer ' + next])
+})
+
+it('persists only registered diagnostic text across local, API and command failures', async () => {
+  const secret = 'private request or payload'
+  const issueFor = (code: string) => contextCollectionIssue(new AgentMuxError(secret, code, secret))
+  expect(issueFor('FEISHU_CLI_LOGIN_REQUIRED')).toBe('Sign in to Lark CLI with the original account on this Host, then retry.')
+  expect(issueFor('FEISHU-CLI_CONTEXT_PAGE_INVALID')).toBe('The platform page or cursor could not be verified. This page was not saved.')
+  expect(issueFor('CONTROL_PROTOCOL_ERROR')).toBe('Message content or format could not be verified. This page was not saved.')
+  for (const code of ['constructor', '__proto__', 'OTHER_CONTEXT_ACCOUNT_MISMATCH', secret]) expect(issueFor(code)).toBeUndefined()
+  expect(contextCollectionIssue({ code: 'FEISHU_CLI_LOGIN_REQUIRED', message: secret })).toBeUndefined()
+
+  for (const p of [lark, slack]) {
+    const adapter = channel(p.adapterId)
+    const read = () => adapter.account().catch(contextCollectionIssue)
+    await expect(read()).resolves.toBe('The original account credential is unavailable. Check its settings on this Host.')
+    writeFileSync(join(directory, p.adapterId + '-user-token'), p.token, { mode: 0o600 })
+    reply(p.adapterId === lark.adapterId ? { code: 99991677, msg: secret } : { ok: false, error: 'token_revoked', detail: secret })
+    await expect(read()).resolves.toBe('The platform rejected the credential. Renew the original user token, then retry.')
+  }
+  expect(transport).toHaveBeenCalledTimes(2)
 })
