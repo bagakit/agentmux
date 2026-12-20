@@ -24,6 +24,7 @@ function pendingContext<M extends DesktopContextMethod>() {
 const dom = composerDOM()
 const { Pane } = contextSourcesSettingsModule
 const navigate = vi.fn()
+const listSources = ['context.sources', { includeCapabilities: true }] as const
 const saveButton = () => dom.container.querySelector<HTMLButtonElement>('.source-setup__actions .primary-button')
 const source = { adapterId: 'slack', accountId: 'TABCDE:U12345', channelId: 'CROOM123' }
 const event = { kind: 'text' as const, id: 'original', senderId: 'U124', at: 123, text: 'Design notes' }
@@ -117,7 +118,7 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   expect(destination?.getAttribute('aria-current')).toBe('page')
   const navIcon = destination?.closest('[role="group"][aria-label="Human Context"]')?.querySelector('svg')
   expect(navIcon?.getAttribute('data-semantic-icon')).toBe('object.human-context')
-  expect(calls).toEqual([['context.sources', {}]])
+  expect(calls).toEqual([listSources])
   await click('Add source')
   expect(dom.container.textContent).not.toContain('Add a source from a personal account to get started.')
   await dom.click('[data-connector-instance="slack:file"]')
@@ -157,7 +158,7 @@ it('browses only the verified account on request, follows an empty page and save
   await change(dom.container.querySelector('.context-policy select')!, 'background')
   expect(calls).toHaveLength(8)
   await click('Save source')
-  expect(calls.slice(8)).toEqual([['context.source', { source, displayName: 'Design review', createOnly: true, enabled: true, continuous: true, retention: 'full' }], ['context.sources', {}]])
+  expect(calls.slice(8)).toEqual([['context.source', { source, displayName: 'Design review', createOnly: true, enabled: true, continuous: true, retention: 'full' }], listSources])
   expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Background')
 })
 
@@ -172,7 +173,7 @@ it('keeps the selected chat when returning to Sources without making another pla
   const before = calls.length
   await render(false)
   await render()
-  expect(calls.slice(before)).toEqual([['context.sources', {}]])
+  expect(calls.slice(before)).toEqual([listSources])
   expect(dom.container.querySelector('.source-selection__items')?.textContent).toContain(source.channelId)
   expect(dom.container.textContent).toContain('Design review')
   expect(dom.container.textContent).toContain('Browse conversations')
@@ -322,7 +323,7 @@ it.each(['collect','edit'])('keeps the current grant selection after a late %s r
 it('collects one page per click and recovers the exact unfinished window on a failed continuation', async () => {
   await render()
   await click('Collect now')
-  expect(calls).toEqual([['context.sources', {}], ['context.collect', { source, expectedRevision: 'initial' }]])
+  expect(calls).toEqual([listSources, ['context.collect', { source, expectedRevision: 'initial' }]])
   expect(dom.container.textContent).toContain('More available')
   expect(dom.container.textContent).toContain('Last successful check')
   expect(dom.container.querySelector('[data-collection-page]')).toBeNull()
@@ -380,6 +381,27 @@ it('keeps history queries bounded and opens only the requested saved item as tex
   expect(calls.at(-1)).toEqual(['context.history', { source, limit: 10 }])
 })
 
+it('retries the exact page without capability hints when the original Host rejects that field', async () => {
+  const client = vi.mocked(api.userContext.call)
+  const second = { ...source, channelId: 'CNEXT' }
+  client.mockResolvedValueOnce({ sources: items, next: source })
+    .mockRejectedValueOnce(Object.assign(new Error('Unsupported field'), { code: 'INVALID_CONTROL_REQUEST' }))
+    .mockResolvedValueOnce({ sources: [row({ source: second })], next: null })
+  await render()
+  await click('Next page')
+  expect(client.mock.calls).toEqual([listSources,
+    ['context.sources', { includeCapabilities: true, after: source }], ['context.sources', { after: source }]])
+  expect(dom.container.textContent).toContain(second.channelId)
+})
+
+it('keeps a source directory error visible without retrying an unrelated failure', async () => {
+  const client = vi.mocked(api.userContext.call)
+  client.mockRejectedValueOnce(Object.assign(new Error('Directory unavailable'), { code: 'CONTROL_UNAVAILABLE' }))
+  await render()
+  expect(client.mock.calls).toEqual([listSources])
+  expect(dom.container.textContent).toContain('Directory unavailable')
+})
+
 it('retires late pages and uses the exact source cursor without observing hidden settings', async () => {
   await render(false)
   expect(calls).toHaveLength(0)
@@ -393,9 +415,9 @@ it('retires late pages and uses the exact source cursor without observing hidden
   expect(dom.container.textContent).not.toContain('Old page')
   expect(dom.container.textContent).toContain('Next page')
   await click('Next page')
-  expect(calls.at(-1)).toEqual(['context.sources', { after: source }])
+  expect(calls.at(-1)).toEqual(['context.sources', { includeCapabilities: true, after: source }])
   await click('First page')
-  expect(calls.at(-1)).toEqual(['context.sources', {}])
+  expect(calls.at(-1)).toEqual(listSources)
 })
 
 it('renders 50 sources at a constant one list request and one preview page for the selected source', async () => {
@@ -403,7 +425,7 @@ it('renders 50 sources at a constant one list request and one preview page for t
   await render()
   expect(dom.container.querySelectorAll('[data-personal-source]')).toHaveLength(50)
   await click('History')
-  expect(calls).toEqual([['context.sources', {}], ['context.history', { source: items[0]!.source, limit: 10 }]])
+  expect(calls).toEqual([listSources, ['context.history', { source: items[0]!.source, limit: 10 }]])
 })
 
 it('recovers a backfill interrupted before the first receipt and keeps an external policy change on conflict', async () => {
@@ -1483,7 +1505,7 @@ it('reviews only the credential owner of a failed document source without replac
   expect(calls.some(([method]) => ['context.source', 'context.collect', 'context.subscribe'].includes(method))).toBe(false)
 })
 
-it('retains the exact failed document draft across a missing connector, then retries only the original source', async () => {
+it.each(['missing connector', 'missing document capability'])('retains the exact failed document draft across a %s, then retries only the original source', async reason => {
   items = []
   await render()
   await click('Add source')
@@ -1501,11 +1523,13 @@ it('retains the exact failed document draft across a missing connector, then ret
   const original = mock.getMockImplementation()!
   mock.mockImplementation(async (method, input) => method === 'context.connectors' ? { connectors: [
     { adapterId: groupsAccount.adapterId, identity: 'human', capabilities: ['account', 'discover'] },
-    { adapterId: 'unrelated-document', identity: 'human', capabilities: ['account', 'document'] }
+    { adapterId: 'unrelated-document', identity: 'human', capabilities: ['account', 'document'] },
+    ...(reason === 'missing connector' ? [] : [{ adapterId: 'feishu-docx', identity: 'human' as const, capabilities: ['account' as const] }])
   ] } : original(method, input))
   await click('Check account')
   expect(dom.container.textContent).toContain('Document checks are unavailable')
   expect(dom.container.textContent).toContain('oc_also_chat_shaped')
+  expect(dom.container.textContent).toContain('Latest edit only')
   expect(dom.container.textContent).not.toContain('Full message')
   expect(saveButton()?.disabled).toBe(true)
   expect((await api.ui.readSourceSetupDraft())?.draft.adding).toMatchObject({ ...groupsAccount, document: true, chats: [{ channelId: 'oc_also_chat_shaped' }] })
@@ -1635,7 +1659,7 @@ it('reveals backfill on opening and returns keyboard focus to its trigger on can
   await act(async () => button('Cancel').focus())
   await click('Cancel')
   expect(document.activeElement).toBe(trigger)
-  expect(calls).toEqual([['context.sources', {}]])
+  expect(calls).toEqual([listSources])
 })
 
 it('keeps the name and policy draft while inspecting history, then discards it on explicit cancel', async () => {
@@ -1750,7 +1774,7 @@ it('explains both routes without collecting, granting or switching away from the
     if (label === 'Collect') expect(guide.querySelector('[role=status]')?.textContent).toContain('7 days')
   }
   expect(selection.checked).toBe(true)
-  expect(calls).toEqual([['context.sources', {}]])
+  expect(calls).toEqual([listSources])
   expect(navigate).not.toHaveBeenCalled()
 })
 
@@ -1769,7 +1793,7 @@ it('disambiguates duplicate names before selection and gives the selected set a 
   expect(list.querySelector('.source-extra')!.hasAttribute('hidden')).toBe(false)
   await click('Clear selection')
   expect(primary()).toEqual(['Add source'])
-  expect(calls).toEqual([['context.sources', {}]])
+  expect(calls).toEqual([listSources])
 })
 
 async function hoverHint(trigger: HTMLElement) {
@@ -1815,7 +1839,7 @@ it('keeps mouse and keyboard help after the same row’s actions without opening
   expect(document.querySelector('[role=tooltip]')).toBeNull()
   expect(document.activeElement).toBe(trigger)
   expect(trigger.hasAttribute('aria-describedby')).toBe(false)
-  expect(calls).toEqual([['context.sources', {}]])
+  expect(calls).toEqual([listSources])
 })
 
 it('explains the regular chat window, retention and date backfill without fetching any messages', async () => {
@@ -1829,7 +1853,7 @@ it('explains the regular chat window, retention and date backfill without fetchi
   await click('More')
   const backfill = [...dom.container.querySelectorAll('button')].find(item => item.textContent === 'Backfill dates')!
   expect(await hoverHint(backfill)).toContain('Regular progress is unchanged')
-  expect(calls).toEqual([['context.sources', {}]])
+  expect(calls).toEqual([listSources])
 })
 
 it('keeps document and dated checks distinct from the initial chat window', async () => {
@@ -1838,7 +1862,7 @@ it('keeps document and dated checks distinct from the initial chat window', asyn
   const [doc, dated] = dom.container.querySelectorAll<HTMLButtonElement>('[data-personal-source] .source-collect')
   expect(await hoverHint(doc!)).toContain('most recent edit')
   expect(await hoverHint(dated!)).toContain('pending date range')
-  expect(calls).toEqual([['context.sources', {}]])
+  expect(calls).toEqual([listSources])
 })
 
 it('keeps the seven-day start specific to live chat grants', async () => {
@@ -1870,7 +1894,7 @@ it('distinguishes an unknown span, an empty archive and a single saved timestamp
   expect(savedSpanLabel(undefined)).toBe('Saved span unavailable')
   expect(savedSpanLabel(null)).toBe('No saved records')
   expect(savedSpanLabel(point)).toBe('One timestamp · ' + formatEndpoint(range.from))
-  expect(calls).toEqual([['context.sources', {}]])
+  expect(calls).toEqual([listSources])
 })
 
 it('shows the observed saved endpoints independently of the backfill window and last check', async () => {
@@ -1892,7 +1916,7 @@ it('shows the observed saved endpoints independently of the backfill window and 
   await click('Collect now')
   expect(saved().textContent).toContain('250ms')
   expect(saved().textContent).toContain(formatEndpoint(updated.latestAt))
-  expect(calls).toEqual([['context.sources', {}], ['context.collect', { source, expectedRevision: 'initial' }]])
+  expect(calls).toEqual([listSources, ['context.collect', { source, expectedRevision: 'initial' }]])
 })
 
 it.each([7, 30])('prefills exactly the last %i days on demand, then continues without resending the dates', async days => {
@@ -1904,7 +1928,7 @@ it.each([7, 30])('prefills exactly the last %i days on demand, then continues wi
   const expected = { from: end - days * 86400000, to: end }
   const inputs = dom.container.querySelectorAll<HTMLInputElement>('input[type=datetime-local]')
   expect([...inputs].map(input => Date.parse(input.value))).toEqual([expected.from, expected.to])
-  expect(calls).toEqual([['context.sources', {}]])
+  expect(calls).toEqual([listSources])
   next = row({ range: expected, revision: 'pending', more: true, coverage: 'partial' })
   await click('Collect date range')
   expect(calls.at(-1)).toEqual(['context.collect', { source, range: expected, expectedRevision: 'initial' }])
