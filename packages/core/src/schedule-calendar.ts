@@ -37,16 +37,22 @@ function* civilDates(rule: AgentScheduleCalendar & { kind: Exclude<AgentSchedule
 
 /** At most one latest overdue occurrence is handled; successful sends advance from current civil time. */
 export function nextCalendarOccurrence(input: AgentScheduleCalendar, after: number): number | null {
+  return calendarOccurrencesAfter(input, after).next().value ?? null
+}
+
+/** The scheduler takes the first instant. A projection walks the same civil dates
+ * without revalidating the timezone and restarting the rule at every instant. */
+function* calendarOccurrencesAfter(input: AgentScheduleCalendar, after: number) {
   const rule = parseAgentScheduleCalendar(input)
   if (rule.kind === 'once') {
     const due = occurrence(rule, DateTime.fromISO(rule.date!, { zone: 'UTC' }))
-    return due !== null && due > after ? due : null
+    if (due !== null && due > after) yield due
+    return
   }
   for (const date of civilDates({ ...rule, kind: rule.kind }, localDate(after, rule.timezone), 1)) {
     const due = occurrence(rule, date)
-    if (due !== null && due > after) return due
+    if (due !== null && due > after) yield due
   }
-  return null
 }
 
 export function latestCalendarOccurrence(input: AgentScheduleCalendar, due: number, now: number): number {
@@ -226,12 +232,12 @@ export function sliceScheduleOccurrences(items: readonly ScheduleOccurrence[], w
 }
 
 const compareOccurrences = (a: ScheduleOccurrence, b: ScheduleOccurrence) => a.at - b.at || a.scheduleId.localeCompare(b.scheduleId)
-const canForecast = (record: Readonly<ContinuousProgressLoop>) => record.status === 'active' && record.lastOutcome !== 'unknown' && !record.pendingCompletion
+export const canForecastSchedule = (record: Readonly<ContinuousProgressLoop>) => record.status === 'active' && record.lastOutcome !== 'unknown' && !record.pendingCompletion
 
 /** Dates already due or accepted are displayed separately from future estimates. */
 export function scheduleForecastCount(item: ScheduleOccurrence, record: Readonly<ContinuousProgressLoop>, now: number): number {
   return item.kind === 'projected' ? item.repeat?.count ?? 1
-    : item.kind === 'next-due' && item.at >= now && canForecast(record) ? 1 : 0
+    : item.kind === 'next-due' && item.at >= now && canForecastSchedule(record) ? 1 : 0
 }
 
 /** Read-only visible-window projection. Actual deadlines and accepted occurrences keep
@@ -253,8 +259,11 @@ export function projectScheduleOccurrences(records: readonly Readonly<Continuous
     for (const edit of edits) if (edit.at === null) add(record, edit.originalAt, 'skipped')
     // This is the plan's timestamp of the last Host-accepted input, not its actual
     // delivery wall clock, a completed Agent task or a replay of all past occurrences.
-    if (record.lastOccurrenceAt !== undefined) add(record, record.lastOccurrenceAt, 'last-accepted')
-    if (!canForecast(record)) continue
+    if (record.lastOccurrenceAt !== undefined) {
+      const at = record.lastOccurrenceAt, originalAt = scheduleOriginalAt(record, at)
+      add(record, at, 'last-accepted', undefined, originalAt === at ? undefined : originalAt)
+    }
+    if (!canForecastSchedule(record)) continue
     const after = Math.max(now, record.nextCheckAt + 1, window.from)
     const originalSlots = reservedTimes(edits)
     for (const edit of edits) if (edit.at !== null && edit.at >= after)
@@ -272,12 +281,11 @@ export function projectScheduleOccurrences(records: readonly Readonly<Continuous
       continue
     }
     if (!record.calendar || record.calendar.kind === 'once') continue
-    let cursor = Math.max(now, record.nextCheckAt, window.from - 1, (record.occurrenceOverrides?.anchorAt ?? -Infinity) - 1)
-    while (cursor < window.to) {
-      const next = nextCalendarOccurrence(record.calendar, cursor)
-      if (next === null || next >= window.to) break
+    const cursor = Math.max(now, record.nextCheckAt, window.from - 1, (record.occurrenceOverrides?.anchorAt ?? -Infinity) - 1)
+    if (cursor >= window.to) continue
+    for (const next of calendarOccurrencesAfter(record.calendar, cursor)) {
+      if (next >= window.to) break
       if (!originalSlots.has(next)) add(record, next, 'projected')
-      cursor = next
     }
   }
   return [...projected.values()].sort(compareOccurrences)

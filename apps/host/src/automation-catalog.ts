@@ -1,6 +1,6 @@
 import { automationRuleKey, isAutomationTime, matchesAutomationQuery, type BatchPlan, type BatchPreview, type Page, type Query, type Row, type RuleRef } from '@agentmux/automation'
 import { selectAutomationPage, type Boundary, type Candidate } from '@agentmux/automation/runtime'
-import { AgentMuxError, automationHomeRef, continuousProgressRequestDigest as digest, isAgentSchedule, mintObjectId,
+import { AgentMuxError, automationHomeRef, canForecastSchedule, continuousProgressRequestDigest as digest, isAgentSchedule, mintObjectId, projectScheduleOccurrences,
   type ContinuousProgressLoop, type ContinuousProgressScheduler, type AutomationHook, type AutomationHookRule } from '@agentmux/core'
 import type { HookSubscription } from './context/store.js'
 
@@ -176,12 +176,34 @@ export class AutomationCatalog {
     const start = natural ? previous?.after[1] : undefined
     function *source(): Generator<Candidate> {
       if (!query.kind || !['event', 'recording'].includes(query.kind)) {
-        coverage.push({ source: 'timing', state: timing ? 'complete' : 'unavailable' })
+        const status: Page['coverage'][number] = { source: 'timing', state: timing ? 'complete' : 'unavailable' }
+        coverage.push(status)
         if (timing && through !== undefined && query.scope.kind !== 'thread' && !start?.startsWith('1:')) {
           const scope = query.scope.kind === 'agent' ? { targetAgentId: query.scope.id } : {}
           for (const { record, ordinal } of timing.scheduleCandidates(scope, start ? Number(start.slice(2)) : -1, through)) {
             if (query.kind && reference(record).kind !== query.kind) continue
-            yield { position: '0:' + String(ordinal).padStart(16, '0'), row: timingRow(record, ordinal, asOf) }
+            const row = timingRow(record, ordinal, asOf)
+            const candidate: Candidate = { position: '0:' + String(ordinal).padStart(16, '0'), row }
+            if (query.window && row.ref.kind === 'schedule') candidate.project = window => {
+              const work = record.moteWork
+              const assignment = work && work.kind !== 'internal' ? { kind: work.kind } : undefined
+              try {
+                const occurrences = [...projectScheduleOccurrences([record], window, asOf)]
+                const publishedAt = record.lastMotePublication?.occurrenceAt
+                return { occurrences,
+                  ...(assignment && { assignment: publishedAt !== undefined && occurrences.some(item =>
+                    item.kind === 'last-accepted' && item.at === publishedAt) ? { ...assignment, publishedAt } : assignment }),
+                  forecastBlocked: !canForecastSchedule(record),
+                  ...(record.status === 'paused' && record.pause?.reason === 'input-unconfirmed' && { inputUnconfirmed: true as const }) }
+              } catch {
+                // A calendar can become unreadable after admission. Retain the
+                // rule itself and distinguish missing evidence from an empty window.
+                status.state = 'partial'
+                status.issue = 'schedule-occurrences-unconfirmed'
+                return { forecastBlocked: true, ...(assignment && { assignment }) }
+              }
+            }
+            yield candidate
           }
         }
       }

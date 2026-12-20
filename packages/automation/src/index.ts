@@ -33,6 +33,16 @@ export function automationRuleKey(value: RuleRef): string {
   }
 }
 
+// Accommodate a six-week month grid across UTC offset changes.
+const occurrenceWindow = z.strictObject({ from: timestamp, to: timestamp })
+  .refine(({ from, to }) => from < to && to - from <= 50 * 86_400_000)
+const occurrence = z.strictObject({
+  scheduleId: key, revision: z.int().nonnegative().exactOptional(),
+  at: timestamp, kind: z.enum(['next-due', 'projected', 'last-accepted', 'skipped']),
+  originalAt: timestamp.exactOptional(),
+  repeat: z.strictObject({ everyMs: z.int().positive(), count: z.int().positive() }).exactOptional(),
+})
+
 const query = z.strictObject({
   scope: z.union([
     z.strictObject({ kind: z.literal('authorized') }),
@@ -41,6 +51,7 @@ const query = z.strictObject({
   view: z.enum(['all', 'attention', 'upcoming', 'latest']),
   kind: z.enum(['schedule', 'progress', 'recording', 'event', 'legacy']).optional(),
   query: text.optional(),
+  window: occurrenceWindow.optional(),
   limit: z.int().min(1).max(AUTOMATION_PAGE_LIMIT).optional(),
   cursor: key.optional(),
 })
@@ -55,6 +66,10 @@ const row = z.strictObject({
   state: z.enum(['active', 'paused', 'stopped', 'unknown']),
   issue: z.enum(['preparation-unconfirmed', 'invalid-time']).optional(),
   nextEligibleAt: timestamp.optional(),
+  occurrences: z.array(occurrence).optional(),
+  forecastBlocked: z.boolean().optional(),
+  inputUnconfirmed: z.literal(true).optional(),
+  assignment: z.strictObject({ kind: z.enum(['direct', 'group']), publishedAt: timestamp.optional() }).optional(),
   last: z.strictObject({ at: timestamp, kind: key, reasonCode: key.optional(), occurrenceRef: key.optional() }).optional(),
   actions: z.array(key),
 }).refine(({ ref, target, homeRef, currentAgentSessionId, targetHostId }) => {
@@ -76,6 +91,34 @@ const page = z.strictObject({
 export type Query = z.infer<typeof query>
 export type Row = z.infer<typeof row>
 export type Page = z.infer<typeof page>
+
+function matchesWindow({ ref, occurrences, forecastBlocked, inputUnconfirmed, assignment, target, state, nextEligibleAt }: Row, window: Query['window']): boolean {
+  if (assignment && (!window || ref.kind !== 'schedule' || target.kind !== 'mote' ||
+      assignment.publishedAt !== undefined && !occurrences?.some(item =>
+        item.kind === 'last-accepted' && item.at === assignment.publishedAt))) return false
+  if (inputUnconfirmed && (state !== 'paused' || !forecastBlocked)) return false
+  if (occurrences === undefined && forecastBlocked === undefined) return true
+  if (!window || ref.kind !== 'schedule') return false
+  if (!occurrences) return forecastBlocked === true
+  if (forecastBlocked === undefined || state !== 'active' && !forecastBlocked) return false
+  const instants = new Set<number>()
+  let due = false, accepted = false
+  for (const { scheduleId, at, kind, repeat } of occurrences) {
+    if (scheduleId !== ref.scheduleId || at < window.from || at >= window.to || instants.has(at)) return false
+    instants.add(at)
+    if (kind === 'projected' && forecastBlocked) return false
+    if (repeat && (kind !== 'projected' || (repeat.count - 1) * repeat.everyMs >= window.to - at)) return false
+    if (kind === 'next-due') {
+      if (due || state === 'active' && at !== nextEligibleAt) return false
+      due = true
+    }
+    if (kind === 'last-accepted') {
+      if (accepted) return false
+      accepted = true
+    }
+  }
+  return true
+}
 
 export function isAutomationAttention(row: Row): boolean {
   return row.issue !== undefined || row.state === 'unknown' || !!row.last && ['failed', 'unknown', 'blocked'].includes(row.last.kind)
@@ -157,7 +200,7 @@ export function parseAutomationResult<M extends AutomationMethod>(method: M, val
   if (result && 'rows' in result && 'scope' in input) {
     if (result.rows.length > (input.limit ?? AUTOMATION_PAGE_LIMIT) ||
         new Set(result.rows.map(row => automationRuleKey(row.ref))).size !== result.rows.length ||
-        result.rows.some(row => !matchesAutomationQuery(input, row))) mismatch()
+        result.rows.some(row => !matchesAutomationQuery(input, row) || !matchesWindow(row, input.window))) mismatch()
   } else if (result && 'batchId' in result && 'batchId' in input) {
     if (input.batchId !== result.batchId) mismatch()
     if ('action' in input && 'planId' in result) {

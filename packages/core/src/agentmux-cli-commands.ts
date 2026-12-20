@@ -1190,7 +1190,7 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
   ...(Object.keys(AUTOMATION_METHODS) as AutomationMethod[]).map(method => {
     const [summary, details] = ({
       'automation.list': ['Read authorized arrangements and coverage on this Host.',
-        'JSON {scope:{kind:"authorized"},view:"all"}. Or scope {kind:"agent"|"mote"|"thread",id}. Other views: attention, upcoming, latest. Optional kind, query, limit (1–100), cursor. Reuse nextCursor with unchanged filters. Check coverage before treating an empty list as complete.'],
+        'JSON {scope:{kind:"authorized"},view:"all"}. Or scope {kind:"agent"|"mote"|"thread",id}. Other views: attention, upcoming, latest. Optional kind, query, limit (1–100), cursor. Add window:{from,to} in UTC Unix milliseconds [from,to), up to 50 days, for schedule occurrences on this page. Keep the same filters and window with nextCursor. Check coverage before treating an empty list as complete.'],
       'automation.batch.preview': ['Check a fixed selection without changing any rule.',
         'JSON {batchId,action:"pause"|"resume-schedule",items:[{itemId,ref,basis}]}. Copy ref and basis from automation list. Use 1–100 distinct items on one Host. Review effects and exclusions before confirming.'],
       'automation.batch.apply': ['Apply only the explicitly confirmed ready items of one preview.',
