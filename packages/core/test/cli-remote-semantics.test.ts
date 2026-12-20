@@ -16,7 +16,8 @@ async function originalOwner(ids = ['healthy']) {
   await h.store.applyTimelineMutation({ type: 'append', agentSessionId: ids[0]!, item: {
     id: 'original-input', agentSessionId: ids[0]!, kind: 'user_message', status: 'complete', source: 'user',
     createdAt: 1, updatedAt: 1, title: 'Original work', content: '原执行机器上的完整输入', authorHuman: true } })
-  const source = new AgentMuxControlServer({ socketPath: join(h.root, 'source.sock'), coreClients: h.coreClients })
+  const source = new AgentMuxControlServer({ socketPath: join(h.root, 'source.sock'), coreClients: h.coreClients,
+    forwardingPeer: { authoritySocketPath: join(h.root, 'controller.sock') } })
   await source.start(); cleanup.push(() => source.stop())
   const remote = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: source.path } }); cleanup.push(() => remote.dispose())
   // Actual original Core and public connection. This facade borrows that owner's
