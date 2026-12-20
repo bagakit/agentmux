@@ -149,6 +149,48 @@ it('keeps Store notifications bounded through the original tab strip', async ({ 
   expect(many).toEqual(one)
 })
 
+it('keeps unchanged hidden Session trees on a fresh workbench snapshot, including a concurrent Run removal', async ({ task }) => {
+  const peers = Array.from({ length: 8 }, (_, index) => composerSession(`peer-${index}`))
+  const sessions = [session, ...peers]
+  const tabs = sessions.map(row => createWorkbenchTab(`tab-${row.id}`, {
+    kind: 'agent', phase: 'attached', workspaceId: 'workspace', regionId: `region-${row.id}`, sessionId: row.id
+  }))
+  useAppStore.setState({ sessions, loading: false, activeWorkspaceId: 'workspace', mainSurface: 'survey',
+    tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])),
+    layouts: { workspace: createWorkspaceLayout('group', tabs.map(tab => tab.id)) } })
+  const render = (visible: boolean) => dom.render(<WorkspaceWorkbench workspaceId="workspace" visible={visible} />)
+  await render(false)
+  const owner = peers[0]!
+  const original = dom.container.querySelector(`[data-run="${owner.control.run.runId}"]`)
+  expect(original).not.toBeNull()
+  const before = rendererPerformance.snapshot().consumers
+  await act(async () => {
+    const run = session.control.run
+    useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId,
+      event: { type: 'run-removed', agentSessionId: session.id, run, evidence: { source: 'user', observedAt: Date.now(), run } } })
+    useAppStore.setState(state => ({ tabs: structuredClone(state.tabs), layouts: structuredClone(state.layouts) }))
+  })
+  const after = rendererPerformance.snapshot().consumers
+  const counts = { panels: after.sessionPane.hidden.commits - before.sessionPane.hidden.commits,
+    composers: after.composer.hidden.commits - before.composer.hidden.commits }
+  Object.assign(task.meta, { benchmark: { retained: peers.length, ...counts } })
+  expect(useAppStore.getState().tabs[tabs[0]!.id]).toBeUndefined()
+  expect(counts).toEqual({ panels: 0, composers: 0 })
+  expect(dom.container.querySelector(`[data-run="${owner.control.run.runId}"]`)).toBe(original)
+
+  // A genuine replacement at the same address must reach the retained tree.
+  const replacement = composerSession('replacement')
+  const tab = tabs[1]!, region = tab.regions[tab.titleRegionId]!
+  if (region.kind !== 'agent') throw new Error('Expected original Agent Region')
+  await act(async () => useAppStore.setState(state => ({
+    sessions: [...state.sessions, replacement],
+    tabs: { ...state.tabs, [tab.id]: { ...tab, regions: { [region.regionId]: { ...region, sessionId: replacement.id } } } }
+  })))
+  await render(true)
+  expect(dom.container.querySelector(`[data-run="${replacement.control.run.runId}"]`)).not.toBeNull()
+  expect(dom.container.querySelector(`[data-run="${owner.control.run.runId}"]`)).toBeNull()
+})
+
 it('re-reads the original Mote on reveal and follows later icon changes', async () => {
   seedMoteWorkface()
   function Owner({ visible }: { visible: boolean }) {
