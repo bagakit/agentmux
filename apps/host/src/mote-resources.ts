@@ -497,7 +497,7 @@ export class ScratchTopics {
     return { id: topicId, ...identity, ...topicCopy(await readRegularFile(join(resolved, 'topic.md'))) }
   }
 
-  async read(workspace: WorkspaceRecord, topicId: string): Promise<ScratchTopicSnapshot | null> {
+  async read(workspace: WorkspaceRecord, topicId: string, options?: { requireTopicFile: boolean }): Promise<ScratchTopicSnapshot | null> {
     requireScratchWorkspace(workspace)
     const directoryName = scratchTopicDirectoryName(topicId)
     const resolved = await resolveScratchTopicDirectory(workspace.path, topicId)
@@ -538,6 +538,8 @@ export class ScratchTopics {
     // resolveScratchTopicDirectory verified the full identity record of this short Mote directory.
     const moteDirectory = basename(resolved) === moteDirectoryName(topicId)
     const kind = topicId === PMO_TEAMS_TOPIC_ID ? 'mote' : soulFact?.kind
+    if (options?.requireTopicFile && content === undefined && kind !== 'mote')
+      throw new AgentMuxError(`Could not read topic.md for Topic ${topicId}. Restore access to the original file and retry with the same ID. Existing work is kept.`, 'TOPIC_CONTENT_UNAVAILABLE')
     return {
       id: topicId, directoryPath: directoryName, physicalDirectoryPath, ...identity,
       ...(confirmedDirectoryPaths ? { confirmedDirectoryPaths } : {}),

@@ -16,6 +16,7 @@ import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath,
   scratchTopicStorageRoots, SCRATCH_TOPIC_WIKI_PATH, SCRATCH_TOPIC_WIKI_STATE_PATH, type ScratchTopicSnapshot, type ScratchTopicList } from './mote-topic-model.js'
 import { isTopicMethod, parseTopicParams, parseTopicResult, parseTopicKnowledge, sameTopicKnowledgeResource } from '@agentmux/core/control'
 import { ensureScratchStorageRoot } from './mote-directories.js'
+import { knownTopicContentSpaceId } from './topic-categories.js'
 import type { ScratchTopics } from './mote-resources.js'
 import type { WorkspaceFiles } from './content-types.js'
 import type { FileReadOwner } from './file-read-owner.js'
@@ -254,8 +255,8 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     await syncDirectory(await regularDirectory(directory))
     await syncDirectory(scratchTopicStorageRoots(this.scope().path).topics)
   }
-  private async requireTopic(topicId: string): Promise<ScratchTopicSnapshot | null> {
-    const topic = await this.scratch.read(this.scope(), topicId)
+  private async requireTopic(topicId: string, intent?: 'create'): Promise<ScratchTopicSnapshot | null> {
+    const topic = await this.scratch.read(this.scope(), topicId, { requireTopicFile: intent === 'create' })
     if (topic && isMoteDirectoryEntry(topic)) throw new AgentMuxError('Choose an ordinary knowledge Topic. This target is a Mote; its original content and work remain available.', 'TOPIC_TARGET_IS_MOTE')
     return topic
   }
@@ -671,10 +672,13 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
           : await this.promotion!.inspect(p.topicId as string, p.operationId as string | undefined) }; break
       }
       case 'topic.create': {
-        let topic = await this.requireTopic(p.topicId as string)
+        let topic = await this.requireTopic(p.topicId as string, 'create')
         if (topic) {
           const original = await this.spatialPort().inspect(topic)
           if (original.contentKind === 'topic') {
+            // Inspection can retain a Home for display when the directory identity is unreadable.
+            if (!original.resourceConfirmed || knownTopicContentSpaceId(this.scope(), topic) !== original.contentIdentity)
+              throw new AgentMuxError(`The original directory for Topic ${topic.id} could not be confirmed. Restore its address and identity, then retry with the same ID. Existing files and workfaces are kept.`, 'TOPIC_IDENTITY_UNCONFIRMED')
             result = { topic: this.topicFact(topic, original), diskDurability: 'confirmed' }; break
           }
           if (topic.kind !== 'topic' || topic.readError)

@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path'
 import { mkdir, lstat } from 'node:fs/promises'
 import { AgentMuxError, durableWriteFile } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
-import { INBOX_CATEGORY_ID, INBOX_TITLE, planProjectTopicOwnership, projectCatalog, projectDescription, projectSpace, projectTopicClaims, registerProjectDescription, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
+import { INBOX_CATEGORY_ID, INBOX_TITLE, planProjectTopicOwnership, projectCatalog, projectDescription, projectSpace, projectTopicClaims, registerProjectDescription, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type ProjectTopicFact, type SpatialJson } from '@agentmux/core/spatial-graph'
 import type { TopicCategory, TopicMigrationPreview, TopicMigrationReceipt, TopicUnavailable } from '@agentmux/core/control'
 import type { WorkspaceRecord } from './content-types.js'
 import type { ScratchTopicSnapshot } from './mote-topic-model.js'
@@ -20,14 +20,15 @@ const resource = (value: unknown): SpatialJson => JSON.parse(JSON.stringify(valu
 const emptyGraph = (): AgentMuxSpatialGraph => ({ spaces: [], zones: [], bindings: [], tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {} })
 function error(message: string, code: string): never { throw new AgentMuxError(message, code) }
 
-/** A known directory Topic owns its product ID across the graph, even if archived or unbound. */
-function assertManagedTopicId(graph: AgentMuxSpatialGraph | undefined, topicId: string, originalZoneId?: string): void {
-  if (!graph?.zones.some(zone => zone.projectTopic?.topicId === topicId)) return
-  const matches = projectCatalog(graph).topics.filter(topic => topic.topicId === topicId)
+/** A registered Topic retains its product ID even when unbound or outside Host discovery. */
+function assertManagedTopicId(matches: ProjectTopicFact[], topicId: string, originalZoneId?: string): void {
   // A previous version could already have registered both. Keep the original managed Zone usable.
   if (matches.some(topic => topic.source === 'managed' && topic.zoneId === originalZoneId)) return
   if (matches.some(topic => topic.source === 'directory'))
     error('A directory Topic already holds this ID. Inspect the original Project or choose a fresh ID for a new Topic. Existing files and workfaces are kept.', 'SPACE_TARGET_CHANGED')
+  // Readable originals return before creation preflight. Core resolves older IDs stored only on a Topic Space.
+  if (matches.some(topic => topic.source === 'managed'))
+    error(`Topic ${topicId} is already registered. Restore its original directory and retry with the same ID. Existing bindings and workfaces are kept.`, 'TOPIC_CONTENT_UNAVAILABLE')
 }
 
 /** Classifying content cannot replace its original Core identity, even if SOUL is missing. */
@@ -57,31 +58,33 @@ function membershipReader(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecor
   const spaces = new Map(graph.spaces.map(space => [space.spaceId, space]))
   const { catalog, unclaimed } = projectTopicClaims(graph)
   const managed = new Map(catalog.topics.filter(topic => topic.source === 'managed').map(topic => [topic.zoneId, topic]))
+  const registrations = groupByKey(catalog.topics, topic => topic.topicId)
   const hosts = new Map([...categories, ...catalog.projects.filter(project => project.categoryId)].map(item => [item.spaceId, item.hostId]))
   const bindings = groupByKey(graph.bindings, binding => hosts.has(binding.spaceId) ? binding.zoneId : null)
   return (topic: ScratchTopicSnapshot, intent?: 'move') => {
     const zoneId = topicContentZoneId(workspace, topic), contentId = topicContentSpaceId(workspace, topic)
     assertKnowledgeTopicIdentity(graph.resources['zone:' + zoneId], spaces.get(contentId), contentId, workspace, topic)
     const previousCategorySpaceIds = (bindings.get(zoneId) ?? []).map(binding => binding.spaceId)
+    const original = { zoneId, previousCategorySpaceIds, matches: registrations.get(topic.id) ?? [] }
     const local = previousCategorySpaceIds.filter(id => hosts.get(id) === workspace.hostId)
     const explicit = hasExplicitOwner(graph, zoneId)
-    if (!explicit && !local.length) return { zoneId, previousCategorySpaceIds, ownerSpaceId: null }
+    if (!explicit && !local.length) return { ...original, ownerSpaceId: null }
     const current = managed.get(zoneId)
     if (explicit && unclaimed.has(zoneId) && current?.topicId === topic.id && current.hostId === workspace.hostId &&
-        (!local.length || intent === 'move')) return { zoneId, previousCategorySpaceIds, ownerSpaceId: null }
+        (!local.length || intent === 'move')) return { ...original, ownerSpaceId: null }
     if (current?.topicId !== topic.id || !current.ownerSpaceId || current.hostId !== workspace.hostId ||
         !explicit && (local.length !== 1 || current.ownerSpaceId !== local[0]))
       error('The original Topic owner is unconfirmed. Inspect its project bindings and retry with one confirmed owner. All bindings and workfaces are kept.', 'PROJECT_TOPIC_OWNER_UNKNOWN')
-    return { zoneId, previousCategorySpaceIds, ownerSpaceId: current.ownerSpaceId }
+    return { ...original, ownerSpaceId: current.ownerSpaceId }
   }
 }
 
 /** One explicit topology conversion. No file, layout, Region, execution or content identity is moved. */
 export function registerKnowledgeTopic(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord,
-  topic: ScratchTopicSnapshot, project: TopicProject, ownerSpaceId = membershipReader(graph, workspace, [])(topic).ownerSpaceId): void {
-  const contentId = topicContentSpaceId(workspace, topic), zoneId = topicContentZoneId(workspace, topic)
+  topic: ScratchTopicSnapshot, project: TopicProject, membership = membershipReader(graph, workspace, [])(topic)): void {
+  const contentId = topicContentSpaceId(workspace, topic), { zoneId, ownerSpaceId, matches } = membership
   // Files and spatial registration are separate transactions. Recheck the graph used for CAS.
-  assertManagedTopicId(graph, topic.id, zoneId)
+  assertManagedTopicId(matches, topic.id, zoneId)
   if (project.hostId !== workspace.hostId)
     error('Choose a project on the original Topic Host. Existing bindings are kept.', 'TOPIC_CATEGORY_UNAVAILABLE')
   if ('categoryId' in project) {
@@ -301,7 +304,7 @@ export class TopicSpatialOwner implements TopicSpatialPort {
   }
   async assertNewTopicId(topicId: string, spaceId?: string): Promise<void> {
     const graph = (await this.ports.state.read())?.graph ?? emptyGraph()
-    assertManagedTopicId(graph, topicId)
+    assertManagedTopicId(projectCatalog(graph).topics.filter(topic => topic.topicId === topicId), topicId)
     if (spaceId !== undefined) await this.confirmedProject(graph, this.ports.workspace(), spaceId)
   }
   async assertInboxCreation(category: TopicCategory): Promise<void> {
@@ -355,10 +358,10 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     const { project, categories } = requested === undefined
       ? { project: await this.ports.ensureDefaultCategory(), categories: [] }
       : await this.destination(graph, workspace, topic, requested)
-    const { ownerSpaceId } = membershipReader(graph, workspace, categories)(topic)
+    const membership = membershipReader(graph, workspace, categories)(topic)
     // A concurrent creation may already have confirmed a different project.
-    if (ownerSpaceId && ownerSpaceId !== project.spaceId) return this.inspect(topic)
-    registerKnowledgeTopic(graph, workspace, topic, project, ownerSpaceId)
+    if (membership.ownerSpaceId && membership.ownerSpaceId !== project.spaceId) return this.inspect(topic)
+    registerKnowledgeTopic(graph, workspace, topic, project, membership)
     if (JSON.stringify(graph) !== JSON.stringify(current?.graph)) await this.ports.state.commit({ expectedRevision: current?.revision ?? 0, graph })
     return this.inspect(topic)
   }
@@ -370,10 +373,10 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     if (topic.readError) error('Topic content is unavailable. Its original membership is retained.', 'TOPIC_CONTENT_UNAVAILABLE')
     const workspace = this.ports.workspace(), graph = structuredClone(state?.graph ?? emptyGraph())
     const { project, categories } = await this.destination(graph, workspace, topic, requested)
-    const { previousCategorySpaceIds, ownerSpaceId } = membershipReader(graph, workspace, categories)(topic, 'move')
-    registerKnowledgeTopic(graph, workspace, topic, project, ownerSpaceId)
+    const membership = membershipReader(graph, workspace, categories)(topic, 'move')
+    registerKnowledgeTopic(graph, workspace, topic, project, membership)
     const next = await this.ports.state.commit({ expectedRevision, graph })
-    return { ...this.inspection(next, [topic], workspace)(topic), previousCategorySpaceIds }
+    return { ...this.inspection(next, [topic], workspace)(topic), previousCategorySpaceIds: membership.previousCategorySpaceIds }
   }
   private defaultDescriptor(): TopicCategory {
     const workspace = this.ports.workspace(), directoryPath = join(scratchTopicStorageRoots(workspace.path).topics, 'category--' + INBOX_CATEGORY_ID)
@@ -510,14 +513,15 @@ export class TopicSpatialOwner implements TopicSpatialPort {
       const topic = topics.find(topic => topic.id === item.topicId)
       if (!topic || topic.readError || !isKnowledgeTopic(topic) || topicContentSpaceId(workspace, topic) !== item.sourceSpaceId)
         error('Topic discovery changed after preview. Original graph is retained; preview again.', 'TOPIC_MIGRATION_UNCONFIRMED')
-      const { ownerSpaceId, previousCategorySpaceIds } = membership(topic)
+      const original = membership(topic)
+      const { ownerSpaceId, previousCategorySpaceIds } = original
       // The user may already have assigned this legacy Home to a directory Project.
       const destination = ownerSpaceId && !previousCategorySpaceIds.includes(ownerSpaceId)
         ? await this.confirmedProject(graph, workspace, ownerSpaceId)
         : categories.find(category => category.spaceId === item.categorySpaceId) ?? fallback
       if (!destination || destination.spaceId !== item.categorySpaceId || 'readError' in destination && destination.readError)
         error('Project discovery changed after preview. Original graph is retained; preview again.', 'TOPIC_MIGRATION_UNCONFIRMED')
-      registerKnowledgeTopic(graph, workspace, topic, destination, ownerSpaceId)
+      registerKnowledgeTopic(graph, workspace, topic, destination, original)
     }
     retireTopicSpaces(graph, preview.topics)
     const backupPath = state ? await this.backup(state) : null
