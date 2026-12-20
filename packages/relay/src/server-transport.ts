@@ -17,7 +17,7 @@ export interface RelayTransportOptions {
   logger: RelayLogger;
   onState?: (state: "starting" | "connected" | "disconnected") => void;
   attachSocket: (ws: RelaySocketLike, metadata?: ExternalSocketMetadata) => Promise<void>;
-  relayEndpoint: string; // "host:port"
+  relayEndpoint: string; // URL host, including a non-default port when needed
   relayUseTls: boolean;
   serverId: string;
   daemonKeyPair: KeyPair;

@@ -57,10 +57,14 @@ export function buildRelayWebSocketUrl(params: {
   connectionId?: string;
   version?: "2" | 2;
 }): string {
-  const { host, port, isIpv6 } = parseHostPort(params.endpoint);
+  // A compact link inherits URL.host, which omits the scheme's default port.
+  const endpoint = params.endpoint.trim();
+  if (!endpoint || /[\s\\/?#@]|:$/u.test(endpoint)) {
+    throw new Error("Invalid Relay endpoint");
+  }
   const protocol = params.useTls ? "wss" : "ws";
-  const hostPart = isIpv6 ? `[${host}]` : host;
-  const url = new URL(`${protocol}://${hostPart}:${port}/ws`);
+  const url = new URL(`${protocol}://${endpoint}/ws`);
+  if (url.port === "0") throw new Error("Invalid Relay port");
   url.searchParams.set("serverId", params.serverId);
   url.searchParams.set("role", params.role);
   url.searchParams.set("v", "2");

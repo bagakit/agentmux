@@ -56,10 +56,10 @@ export function parseConnectionOffer(value: unknown): ConnectionOffer {
  *   byte 0      format and flags: 0x02 = this layout, | 0x01 for an explicit Relay, | 0x08 for a Mesh origin
  *   bytes 1-32  the Mac's X25519 public key
  *   byte 33     serverId length n, then n ASCII bytes of serverId
- *   if explicit: endpoint length m, then m UTF-8 bytes of host:port
+ *   if explicit: endpoint length m, then m UTF-8 bytes of the Relay host and optional port
  *   if scoped: 32 raw bytes of the original Mesh peer fingerprint
  *
- * Without the flag the Relay endpoint is the page's own host:port and its TLS follows the page scheme.
+ * Without the flag the Relay endpoint is the page's URL.host and its TLS follows the page scheme.
  */
 const FORMAT = 0x02, EXPLICIT_ENDPOINT = 0x01, SCOPED_ORIGIN = 0x08, KEY_BYTES = 32
 // One format byte, the key, two length bytes, the longest Host ID and endpoint, and the Mesh origin.
