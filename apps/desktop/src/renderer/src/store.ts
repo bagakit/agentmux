@@ -12008,9 +12008,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const graph = currentCoreSpatialGraph()
       if (entitySave.diskDurability === 'confirmed' && graph && projection.applied) {
         const retained = graph.tabs.find(tab => tab.tabId === target.tabId)
-        if (target.kind === 'region' ? retained?.regionIds.includes(target.regionId) : tabStillOpen(graph.layouts, target.tabId)) {
-          projection = { ...projection, applied: false, removedRegions: [], retainedRegions: record.plan.projection.surfaces.map(s => s.owner.regionId) }
-          entitySave = { ...entitySave, layoutApplied: false, reason: 'A new position was saved for the original Tab. Open that position to review or close it.' }
+        if (retained && (target.kind !== 'region' || retained.regionIds.includes(target.regionId))) {
+          const current = new Set(retained.regionIds)
+          const planned = record.plan.projection.surfaces.map(surface => surface.owner.regionId)
+          projection = { ...projection, applied: false, removedRegions: planned.filter(id => !current.has(id)), retainedRegions: planned.filter(id => current.has(id)) }
+          entitySave = { ...entitySave, layoutApplied: false, reason: tabStillOpen(graph.layouts, target.tabId)
+            ? 'A new position was saved for the original Tab. Open that position to review or close it.'
+            : 'The saved Tab changed during close. Review its current contents and retry.' }
         } else if (previousTab) set(current => {
           const newer = new Set(originalFiles.flatMap(({ key, document, generation }) => document !== current.documents[key] ||
             generation !== current.documentGenerations[key] || current.savingDocuments[key] ? [key] : []))
