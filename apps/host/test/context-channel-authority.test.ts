@@ -212,3 +212,91 @@ it('keeps old local rows after a document-only remount without asking it for cha
   expect(resource).not.toHaveBeenCalled()
   expect(conversationAvatar).not.toHaveBeenCalled()
 })
+
+async function remountDocument() {
+  const original = channel()
+  const channels: UserContextChannel[] = [original]
+  const f = fixture(false, undefined, undefined, channels)
+  await f.host.owner.call('context.source', settings, person)
+  original.collect.mockResolvedValueOnce({ cursor: 'chat', more: false, events: [{ ...note, threadId: 'private-topic' }] })
+  const { revision } = await f.host.owner.call('context.collect', { source }, person)
+  const empty = { cursor: 'done', more: false, events: [] }
+  const adapter = {
+    ...channel(['document', 'topic-history', 'range']),
+    openWindow: vi.fn<NonNullable<UserContextChannel['openWindow']>>(() => 'window'),
+    collectTopic: vi.fn<NonNullable<UserContextChannel['collectTopic']>>(async () => empty),
+    senderProfiles: vi.fn<NonNullable<UserContextChannel['senderProfiles']>>(async () => [])
+  }
+  adapter.collect.mockResolvedValue(empty)
+  channels[0] = adapter
+  f.reopen()
+  return { f, adapter, owner: f.host.owner, request: { source, expectedRevision: revision } }
+}
+
+it('does not expose an old topic to a document-only mount and accepts it again on a mixed channel', async () => {
+  const { f, owner, adapter, request } = await remountDocument()
+  const input = { ...request, topic: { anchor: 1 } }
+  await expect(owner.call('context.collect', input, person)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(adapter.collectTopic).not.toHaveBeenCalled()
+  const history = await owner.call('context.history', { source, topicId: 'private-topic', recent: true, order: 'sent' }, person)
+  expect(history.events).toMatchObject([{ text: note.text }])
+  adapter.capabilities = ['document', 'history', 'topic-history', 'range']
+  f.reopen()
+  await f.host.owner.call('context.collect', input, person)
+  expect(adapter.collectTopic.mock.calls[0]?.[1]).toEqual({ id: note.id, threadId: 'private-topic' })
+})
+
+it('does not open a chat date window for document observations, preserving mixed channel backfill', async () => {
+  const { f, owner, adapter, request } = await remountDocument()
+  const input = { ...request, range: { from: 1, to: 20 } }
+  await expect(owner.call('context.collect', input, person)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  expect(adapter.openWindow).not.toHaveBeenCalled()
+  expect(adapter.collect).not.toHaveBeenCalled()
+  adapter.capabilities = ['document', 'history', 'topic-history', 'range']
+  f.reopen()
+  await f.host.owner.call('context.collect', input, person)
+  expect(adapter.openWindow).toHaveBeenCalledWith(source, null, input.range)
+  expect(adapter.collect).toHaveBeenCalledOnce()
+})
+
+it('never advertises chat backfill or topic imports on a conflicting document mount', async () => {
+  const { owner } = await remountDocument()
+  const { connectors } = await owner.call('context.connectors', {}, person)
+  expect(connectors.find(row => row.identity === 'human')?.capabilities).toEqual(['document'])
+  const { sources } = await owner.call('context.sources', { source, includeCapabilities: true }, person)
+  expect(sources[0]?.capabilities).toEqual(['document'])
+  expect(sources[0]).not.toHaveProperty('canCollectTopic')
+})
+
+it('collects an empty document observation without sending archived chat authors to its directory', async () => {
+  const { owner, adapter } = await remountDocument()
+  await owner.call('context.collect', { source }, person)
+  expect(adapter.collect).toHaveBeenCalledOnce()
+  expect(adapter.senderProfiles).not.toHaveBeenCalled()
+  expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ text: note.text }])
+})
+
+it('keeps a pending document Hook from opening a chat date window to verify edits', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const adapter = {
+    ...channel([...documents, 'edits', 'range']),
+    automationEvents: ['document'] as const,
+    openWindow: vi.fn<NonNullable<UserContextChannel['openWindow']>>((_source, _cursor, range) => range ? 'dates' : 'live')
+  }
+  const f = fixture(true, undefined, undefined, [adapter])
+  await f.host.owner.call('context.subscribe', { ...grant, scope: { read: 'metadata' } }, person)
+  const rule = { event: 'document', thread: 'reuse', prompt: 'Review', debounceMs: 0, maxWaitMs: 30000, revision: 0 } as const
+  await f.host.automationHooks.call('automation.hook', { ...ref, target, rule, enabled: true }, person)
+  const dispatch = vi.fn()
+  const threads = { dispatch, isDispatching: () => false, inspectOccurrence: vi.fn(), reconcileOccurrence: vi.fn(), readHistory: vi.fn() }
+  f.host.runner.start({ threads, resource: async () => ({ path: '/homes' }) })
+  vi.setSystemTime(Date.now() + 1)
+  const event: ContextSignal = { ...note, at: Date.now(), kind: 'document', text: '', automationEvent: 'document' }
+  adapter.collect.mockResolvedValueOnce({ cursor: 'next', more: false, events: [event] })
+  await f.host.runner.poll()
+  await f.host.runner.poll()
+  expect(adapter.openWindow.mock.calls.map(args => args[2])).toEqual([undefined])
+  expect(adapter.collect).toHaveBeenCalledOnce()
+  expect(dispatch).not.toHaveBeenCalled()
+  expect((await f.history()).events).toMatchObject([{ execution: { event: 'document', status: 'unknown' } }])
+})
