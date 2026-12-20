@@ -105,6 +105,8 @@ export class ContextMux implements UserContextPort {
 
   private async personal(method: HumanSourceMethod, input: UserContextParamsMap[HumanSourceMethod], caller: UserContextCaller) {
     switch (method) {
+      case 'context.link': return this.store.link(input as UserContextParamsMap['context.link'])
+      case 'context.resolve-link': return this.store.resolveLink(input as UserContextParamsMap['context.resolve-link'])
       case 'context.search': return this.store.search(input as UserContextParamsMap['context.search'], this.project)
       case 'context.query': return this.store.query(input as UserContextParamsMap['context.query'], this.adapters.nativeAccount)
       case 'context.around': return this.store.around(input as UserContextParamsMap['context.around'])

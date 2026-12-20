@@ -1,10 +1,11 @@
 import { ContextChanges } from './changes.js'
+import { linkPersonal, resolvePersonalLink, unavailableLink } from './human/links.js'
 import { query, around, type NativeAccount } from './human/query.js'
 import { checkSearchHit, searchHistory, searchSchema } from './human/search.js'
 import { contextPreview, resolutionWitness, resolveContext } from './mote/resolve.js'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, lstatSync, statSync } from 'node:fs'
-import { beginContextSchema, identityPath, publishIdentity } from './storage-identity.js'
+import { beginContextSchema, contextIdentity, identityPath, publishIdentity, readIdentity } from './storage-identity.js'
 import { randomUUID } from 'node:crypto'
 import { AgentMuxError, type ContextActionReceipt, type ContextMessagePart, type ContextSignal, type ContextSource,
   type ContextSubscription, type UserContextChannel, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
@@ -451,6 +452,29 @@ export class ContextStore {
       }
     }
     return this.transaction(db => searchHistory(db,input,project), 'read')
+  }
+  link(input: UserContextParamsMap['context.link']) {
+    if (!this.exists) unavailableLink()
+    return this.transaction(db => {
+      const before = this.quotaBytes === undefined ? 0 : this.storageBytes(db)
+      const link = linkPersonal(db, input)
+      if (this.quotaBytes !== undefined && this.storageBytes(db) > Math.max(before, this.quotaBytes))
+        throw new AgentMuxError('Review the Context storage quota before creating this link.', 'CONTEXT_STORAGE_QUOTA_EXCEEDED')
+      return link
+    })
+  }
+  resolveLink(input: UserContextParamsMap['context.resolve-link']) {
+    this.signal.throwIfAborted()
+    if (this.database) return this.transaction(db => resolvePersonalLink(db, input), 'read')
+    // Following an external link must never initialize or migrate a closed archive.
+    if (!statSync(this.path, { throwIfNoEntry: false })?.isFile()) unavailableLink()
+    const reader = new DatabaseSync(this.path, { readOnly: true })
+    try {
+      reader.exec('BEGIN')
+      const identity = contextIdentity(reader)
+      if (identity.kind !== 'ready' || readIdentity(identityPath(this.path)) !== identity.incarnation) unavailableLink()
+      return resolvePersonalLink(reader, input)
+    } finally { reader.close() }
   }
   around(input:UserContextParamsMap['context.around']) {
     this.sources.info(input.ref.source)
