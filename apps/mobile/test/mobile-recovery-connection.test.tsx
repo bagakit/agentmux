@@ -1,8 +1,8 @@
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { connectHostedAgentMux, type AgentMuxHostedClient } from '../../../packages/core/src/hosted-client'
+import { connectHostedAgentMux } from '../../../packages/core/src/hosted-client'
 import { hostedTransfer } from '../../../packages/core/src/hosted-value'
-import type { AgentMuxHostedBootstrap, AgentMuxHostedRpcPort } from '../../../packages/core/src/hosted-client-contract'
+import type { AgentMuxHostedBootstrap, AgentMuxHostedClient, AgentMuxHostedRpcPort } from '../../../packages/core/src/hosted-client-contract'
 import { AgentMuxError } from '../../../packages/core/src/errors'
 import { MobileConnectionRoot } from '../src/connection/MobileConnectionRoot'
 import type { MobileConnection } from '../src/conversation/use-hosted-conversation'
@@ -40,7 +40,7 @@ function originalHostedConsumer() {
       for (const data of hostedTransfer({ kind: 'initial', value: bootstrap }, 'original-opening')) next.onEvent({ type: 'snapshot', data })
       return { dispose: async () => {} }
     }
-  } as AgentMuxHostedRpcPort
+  } as unknown as AgentMuxHostedRpcPort
   return { calls,
     async connect() { const client = await connectHostedAgentMux({ rpc }); clients.push(client); return client },
     deny() { denied = true; handlers!.onEnd?.(new AgentMuxError('Private original channel ended.', 'CONTROL_UNAVAILABLE')) },
@@ -76,6 +76,14 @@ describe('Mobile recovery usability connection', () => {
     expect(localStorage.getItem('agentmux.connection-offer.v2')).toBe(savedOffer)
   })
 
+  it('picks up an interruption before Mobile can subscribe to the original reader', async () => {
+    const f = originalHostedConsumer()
+    ports.connect.mockImplementation(async () => { const client = await f.connect(); f.deny(); return client })
+    await mount(<MobileConnectionRoot platform={createBrowserPlatform()} native={false} offer={offer} />)
+    await vi.waitFor(() => expect(ports.observation).toMatchObject({ state: 'connected', updatesUnconfirmed: true }))
+    expect(ports.connect).toHaveBeenCalledTimes(1)
+  })
+
   it('retains the same connection and draft when directory loss precedes the first workface save', async () => {
     const f = originalHostedConsumer(), saving = deferred<void>(), owner = getDeviceWorkface(), save = owner.confirmHost.bind(owner)
     ports.connect.mockImplementation(() => f.connect())
@@ -86,7 +94,7 @@ describe('Mobile recovery usability connection', () => {
     expect(clients[0]!.sessionObservation().state).toBe('unavailable')
     await act(async () => { saving.resolve(); await saving.promise })
     await vi.waitFor(() => expect(owner.snapshotIdentity().host?.hostId).toBe('original-host'))
-    expect(ports.observation).toMatchObject({ state: 'connected' })
+    expect(ports.observation).toMatchObject({ state: 'connected', updatesUnconfirmed: true })
     expect(owner.snapshot().record.conversation.drafts).toContainEqual(['original-session', 'Original unsent draft'])
   })
 

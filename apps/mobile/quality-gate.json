@@ -8,6 +8,7 @@
     "original-navigation": "apps/mobile/test/mobile-primary-navigation.test.tsx",
     "answer-scope": "apps/mobile/test/mobile-needs-you-answer.test.tsx",
     "native-permission-card": "apps/mobile/test/conversation-protocol-consumer.test.tsx",
+    "connection-update-status": "apps/mobile/test/mobile-recovery-connection.test.tsx",
     "connection-retry": "apps/mobile/test/mobile-reconnect-panel.test.tsx",
     "active-composer": "apps/mobile/test/composer-tool-groups.test.tsx",
     "posture-reading-context": "apps/mobile/test/mobile-send-capability.test.tsx",
@@ -63,5 +64,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "ae4da5440cbbe6eef1fe809c1d2628ddffde1087d6330aa7d80386249a8063a6"
+  "revision": "cdde5c08f6c577db2d2154b509d7e19fd21f71b3ac953880d0782696b7e4748c"
 }

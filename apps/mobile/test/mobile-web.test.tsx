@@ -37,7 +37,7 @@ function source() {
     throw new Error('Unconfigured exact source: ' + method)
   })
   const client = { forwardRpc: rpc, onEvent: (listener: (event: AgentMuxClientEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
-    dispose: vi.fn(), disconnect: vi.fn(), submitAgentPrompt: vi.fn() } as unknown as AgentMuxHostedClient
+    dispose: vi.fn(async () => {}), disconnect: vi.fn(), submitAgentPrompt: vi.fn() } as unknown as AgentMuxHostedClient
   return { client, rpc, emit(event: AgentMuxClientEvent) { for (const listener of listeners) listener(event) } }
 }
 function reporter(client = source()) { const owner = new MobileWebReporter(page); owner.bindClient(client.client); return { owner, ...client } }

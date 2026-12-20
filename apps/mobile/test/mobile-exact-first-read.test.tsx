@@ -198,6 +198,7 @@ it('the mobile cold entry keeps the authenticated client when saving the origina
 
 function relayRoutes(primary: ConnectionOffer['relay'], denied: Set<string>) {
   const attempts: string[] = [], sockets = new Map<string, WebSocket>(), Socket = WebSocket
+  const opened = new Set<WebSocket>()
   vi.stubGlobal('WebSocket', class extends Socket {
     constructor(address: string) {
       const url = new URL(address)
@@ -207,9 +208,10 @@ function relayRoutes(primary: ConnectionOffer['relay'], denied: Set<string>) {
       url.host = primary.endpoint
       super(url)
       sockets.set(carrier, this)
+      opened.add(this)
     }
   })
-  return { attempts, sockets }
+  return { attempts, sockets, interrupt() { for (const socket of opened) socket.close() } }
 }
 
 function serveTerminalCut(f: Awaited<ReturnType<typeof actualRelayOwner>>) {
@@ -411,11 +413,13 @@ it('the paired mobile healthy reader gets a fresh same-stream check after one lo
     })
     await act(async () => { window.dispatchEvent(new Event('online')) })
     await expect(recheck.mock.results[0]!.value).resolves.toBe('unconfirmed')
+    await wait(() => expect(document.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('unconfirmed'))
     const firstStandby = attempts.filter(address => address === alternate.endpoint).length
     expect(firstStandby).toBeGreaterThan(0)
     dropping = false
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
     await expect(recheck.mock.results[1]!.value).resolves.toBe('retained')
+    await wait(() => expect(document.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('connected'))
     expect(attempts.filter(address => address === alternate.endpoint)).toHaveLength(firstStandby)
     await late!()
     await act(async () => { window.dispatchEvent(new Event('online')) })
@@ -425,6 +429,29 @@ it('the paired mobile healthy reader gets a fresh same-stream check after one lo
     expect(new Set(proofs.map(request => request.frame.id)).size).toBe(3)
     expect(client.sessionObservation().state).toBe('ready')
     expect(ports.clients).toEqual([client])
+  } finally { await unmount() }
+})
+
+it('marks interrupted updates until the same mobile reader recovers over a new socket', async () => {
+  const f = await actualRelayOwner(), { keyPair, offer } = f.options
+  ports.pair = keyPair
+  const denied = new Set<string>(), routes = relayRoutes(offer.relay, denied)
+  const unmount = await mountConnection(offer)
+  const indicator = () => document.querySelector('.mobile-app')?.getAttribute('data-connection')
+  try {
+    await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
+    await wait(() => expect(indicator()).toBe('connected'))
+    const client = ports.clients[0]!, owner = getDeviceWorkface().recordIdentity()
+    denied.add(offer.relay.endpoint)
+    await act(async () => { routes.interrupt() })
+    await wait(() => expect(indicator()).toBe('unconfirmed'))
+    expect(client.sessionObservation().state).toBe('unavailable')
+    denied.clear()
+    await wait(() => expect(indicator()).toBe('connected'))
+    expect(client.sessionObservation().state).toBe('ready')
+    expect(ports.clients).toEqual([client])
+    expect(getDeviceWorkface().recordIdentity()).toBe(owner)
+    expect((await client.readAgentSession('caller'))?.run.runId).toBe('run-caller')
   } finally { await unmount() }
 })
 
@@ -523,11 +550,13 @@ it('actual main reads its original conversation and editable draft before the co
     // A pending local attempt must retain its original unknown outcome through
     // a directory failure. It is never replayed merely to improve observation.
     const before = owner.snapshot()
+    expect(document.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('connected')
     release.resolve()
     await wait(() => expect(client.sessionObservation().state).toBe('unavailable'))
-    await wait(() => expect(document.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('connected'))
+    await wait(() => expect(document.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('unconfirmed'))
     expect(document.querySelector('[contenteditable="true"]')).toBe(editor)
     expect(editor?.textContent).toBe('Original unsent draft')
+    expect(document.querySelector('.mobile-session-actions')?.getAttribute('data-conversation-status')).toBe('issue')
     expect(document.querySelector('[data-captured-reply-observation="exact-original-answer"] .conversation-reply-observation__body')?.textContent).toContain(record.content)
     expect(owner.recordIdentity()).toBe(recordId); expect(ports.pair).toBe(keyPair)
     expect(owner.snapshot().record.conversation).toEqual(before.record.conversation)

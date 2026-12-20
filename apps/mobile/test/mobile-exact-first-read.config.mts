@@ -32,6 +32,8 @@ const variants: Record<string, { file: string; before: string; after: string; te
   'keep-mobile-standby-after-proof': { file: 'packages/core/src/relay-hosted-routes.ts',
     before: "owner.availability === 'connected' && ownsReader()) active.abort()", after: "owner.availability === 'connected' && ownsReader()) void active",
     test: '^the paired mobile healthy original reader' },
+  'stale-mobile-connection': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx',
+    before: "noteUpdates(event.observation.state === 'unavailable')", after: 'noteUpdates(false)', test: '^marks interrupted updates' },
   'directory-closes-conversation': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: '        release = value.onEvent(event => {',
     after: "        release = value.onEvent(event => {\n          if (event.type === 'session-observation-state' && event.observation.state === 'unavailable') { observation = { state: 'disconnected', message: 'Directory failed' }; publish(); return }", test: '^actual main reads' },
   'focus-misses-empty-ready': { file: 'apps/mobile/src/navigation/MobileSpatialNavigation.tsx', before: "if (event.type === 'session-observation-state') {", after: "if (event.type === 'session-observation-state') return\n      if (false) {", test: '^the original Focus' },
