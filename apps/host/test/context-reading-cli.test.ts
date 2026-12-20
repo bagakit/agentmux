@@ -22,7 +22,7 @@ const ref = { subscriptionId: 'design-review' }
 const loader = new URL('../../../packages/core/test/fixtures/agent-takeover-source-loader.mjs', import.meta.url)
 type ReadMethod = 'context.sources' | 'context.item' | 'context.history' | 'context.events' | 'context.resolve' | 'context.search'
 
-async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts' | 'structuredParts'>) {
+async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts' | 'structuredParts' | 'inlineReactions'>) {
   const owner = await createMoteInputFixture()
   onTestFinished(owner.close)
   const { root, spatial, coreClients } = owner
@@ -48,7 +48,7 @@ async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts
   })
   const context = createHostContext({ path: join(root, 'context.sqlite'), configurationPath, main,
     agentAudience: async () => connections, channels: [{ adapterId: source.adapterId, account: async () => source.accountId,
-      capabilities: ['history', 'automation'], collect, send: unexpected, ...display }] })
+      capabilities: display?.inlineReactions ? ['history', 'automation', 'message-reactions'] : ['history', 'automation'], collect, send: unexpected, ...display }] })
   onTestFinished(() => context.close())
   const server = new AgentMuxControlServer({ socketPath: join(root, 'reading.sock'), coreClients,
     userContext: context.owner, automationHooks: context.automationHooks })
@@ -167,5 +167,27 @@ it('negotiates column groups on the personal CLI and keeps detailed reads flat o
   const previous = await user.call('context.history',{...read,rich:'detailed'})
   expect(previous.events.find(row => row.sequence === 1)?.parts).toEqual([{kind:'text',text:item.event.text}])
   expect(collect).toHaveBeenCalledOnce()
+  expect(unexpected).not.toHaveBeenCalled()
+})
+
+it('reads saved reactions over the local CLI without publishing them to a subscribed reader', async () => {
+  const { cli, user, agent, agentSessionId, collect, unexpected } = await heartbeatFixture({ inlineReactions: true })
+  const groups = [{ messageId: 'proposal', reactions: [{ key: 'wave', label: 'Wave', emoji: '👋', count: 2 }] }]
+  collect.mockImplementationOnce(async (_source, _cursor, current, _signal, options) => {
+    await current()
+    return { cursor: 'personal', more: false, events: [
+      { id: 'proposal', at: 1, kind: 'text', senderId: 'artist', text: '海报用蓝色底图' }
+    ], ...(options?.reactions && { reactions: groups }) }
+  })
+  await user.call('context.collect', { source })
+  const request = { source, recent: true, bodies: true, rich: 'structured' } as const
+  const personal = await cli('context.history', { ...request, reactions: true })
+  expect(personal.reactions).toEqual(groups)
+  expect(await user.call('context.history', request)).not.toHaveProperty('reactions')
+  await expect(agent.call('context.history', { ...request, reactions: true })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const shared = await cli('context.events', { ...ref, withContext: true }, agentSessionId)
+  expect(shared.events.some(event => event.id === 'proposal')).toBe(true)
+  expect(JSON.stringify(shared)).not.toContain('Wave')
+  expect(collect).toHaveBeenCalledTimes(2)
   expect(unexpected).not.toHaveBeenCalled()
 })
