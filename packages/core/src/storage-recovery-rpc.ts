@@ -1,4 +1,5 @@
 import { AgentMuxError } from './errors.js'
+import { archiveProbeLimit, optimizationOutcomes, type RecoveryOptimization } from './storage-optimization.js'
 import { rpcRecord } from './rpc-data.js'
 import { isAbsolute } from 'node:path'
 import { isObjectId } from './object-id.js'
@@ -9,7 +10,7 @@ import type { SigningRecoveryView, SigningReplacementRequest } from './agent-sig
 
 export const STORAGE_RECOVERY_METHODS = {
   'storage.backup.create': 'long', 'storage.backup.list': 'long',
-  'storage.backup.inspect': 'long', 'storage.recovery.status': 'short',
+  'storage.backup.inspect': 'long', 'storage.backup.optimize': 'long', 'storage.recovery.status': 'short',
   'storage.signing.inspect': 'long', 'storage.signing.replace': 'long',
   'storage.retention.inspect': 'long', 'storage.retention.preview': 'long', 'storage.retention.apply': 'long',
   'storage.source.capture': 'long', 'storage.source.release': 'long', 'storage.source.inspect': 'short',
@@ -18,6 +19,7 @@ export const STORAGE_RECOVERY_METHODS = {
 } as const
 export type StorageRecoveryMethod = keyof typeof STORAGE_RECOVERY_METHODS
 export type StorageRecoveryParamsMap = {
+  'storage.backup.optimize': { cursor?: string }
   'storage.backup.create': Record<string, never>
   'storage.backup.list': { requireIdle?: true }
   'storage.backup.inspect': { generationId: string }
@@ -38,6 +40,7 @@ export type StorageRecoveryParamsMap = {
   'storage.backup.import': { sourcePath: string; sha256: string }
 }
 export type StorageRecoveryResultMap = {
+  'storage.backup.optimize': RecoveryOptimization
   'storage.backup.create': { generation: RecoveryGeneration }
   'storage.backup.list': Awaited<ReturnType<AgentMuxStorageRecovery['inventory']>>
   'storage.backup.inspect': { generation: RecoveryGeneration }
@@ -59,7 +62,7 @@ export type StorageRecoveryResultMap = {
 }
 /** Borrow the original owner; no public path, source, manifest or signing material is accepted. */
 export type StorageRecoveryPort = Pick<AgentMuxStorageRecovery, 'capture' | 'inventory' | 'inspect' | 'status' | 'restorePreflight' | 'restoreApply' | 'restoreInspect' | 'importSessionBackup' |
-  'retentionInspect' | 'retentionPreview' | 'retentionApply'>
+  'optimizeNativeHistory' | 'retentionInspect' | 'retentionPreview' | 'retentionApply'>
 /** Private local source bridge only; these paths never enter public backup metadata. */
 export type StorageRecoveryLease = { captureId: string; leaseId: string }
 export type StorageRecoveryExport = StorageRecoveryLease & { revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[] }
@@ -90,6 +93,10 @@ function retentionHash(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): string 
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value)) throw new AgentMuxError('An exact recovery retention preview digest is required.', code)
   return value
 }
+function optimizationCursor(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): string {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value)) throw new AgentMuxError('An exact history optimization cursor is required.', code)
+  return value
+}
 const isSigningFingerprint = (value: unknown): value is string | null =>
   value === null || typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
 
@@ -103,6 +110,10 @@ export function parseStorageRecoveryParams<M extends StorageRecoveryMethod>(meth
       throw new AgentMuxError('Confirm the exact original Runtime and signing fingerprint before replacing its key.', 'INVALID_CONTROL_REQUEST')
     return { operationId: identifier(p.operationId, 'INVALID_CONTROL_REQUEST'), runtimeId: p.runtimeId,
       expectedFingerprint: p.expectedFingerprint } as StorageRecoveryParamsMap[M]
+  }
+  if (method === 'storage.backup.optimize') {
+    const p = rpcRecord(value, ['cursor'])
+    return (p.cursor === undefined ? {} : { cursor: optimizationCursor(p.cursor, 'INVALID_CONTROL_REQUEST') }) as StorageRecoveryParamsMap[M]
   }
   if (method === 'storage.backup.list') {
     const p = rpcRecord(value, ['requireIdle'])
@@ -228,6 +239,17 @@ function retentionPoint(point: Record<string, unknown>) {
   return { generationId: identifier(point.generationId), createdAt: count(point.createdAt) }
 }
 export function parseStorageRecoveryResult<M extends StorageRecoveryMethod>(method: M, value: unknown, params: StorageRecoveryParamsMap[M]): StorageRecoveryResultMap[M] {
+  if (method === 'storage.backup.optimize') {
+    const p = rpcRecord(value, ['outcome', 'probed', 'hashedBytes', 'archiveReadBytes', 'nextCursor'], 'CONTROL_PROTOCOL_ERROR')
+    const outcome = optimizationOutcomes.find(item => item === p.outcome)
+    const probed = count(p.probed), hashedBytes = count(p.hashedBytes), archiveReadBytes = count(p.archiveReadBytes)
+    const nextCursor = p.nextCursor === null ? null : optimizationCursor(p.nextCursor)
+    const cursor = (params as StorageRecoveryParamsMap['storage.backup.optimize']).cursor
+    if (!outcome || probed > archiveProbeLimit || (outcome === 'unsupported' && probed)) return invalid()
+    if (!probed && (hashedBytes || archiveReadBytes || nextCursor || (outcome !== 'unsupported' && outcome !== 'skipped'))) return invalid()
+    if (outcome === 'confirmed' ? !nextCursor : nextCursor === cursor) return invalid()
+    return { outcome, probed, hashedBytes, archiveReadBytes, nextCursor } as StorageRecoveryResultMap[M]
+  }
   if (method === 'storage.signing.inspect' || method === 'storage.signing.replace') {
     const p = rpcRecord(value, ['runtimeId', 'state', 'fingerprint', 'recoveryGenerationIds', 'operation'], 'CONTROL_PROTOCOL_ERROR')
     if (!['available', 'missing', 'recoverable', 'unconfirmed', 'replacing'].includes(String(p.state)) ||

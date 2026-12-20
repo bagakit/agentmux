@@ -1650,6 +1650,8 @@ export class AgentMuxRpcService {
       if (context.transport !== 'unix' || context.principal?.kind !== 'user' || !context.principal.id || context.caller !== undefined || context.routeDelegation !== undefined)
         throw new AgentMuxError('Storage recovery requires the original local Unix user without an Agent caller or delegated route.', 'CONTROL_PERMISSION_DENIED')
       const input = parseStorageRecoveryParams(method, params)
+      const decodeStorage = (result: unknown) =>
+        parseStorageRecoveryResult<StorageRecoveryMethod>(method, result, input) as AgentMuxRpcResult<M>
       context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context)
       context.signal?.throwIfAborted()
       if (method === 'storage.signing.inspect' || method === 'storage.signing.replace') {
@@ -1658,7 +1660,7 @@ export class AgentMuxRpcService {
         const result = method === 'storage.signing.inspect'
           ? await signing.inspect((input as StorageRecoveryParamsMap['storage.signing.inspect']).operationId)
           : await signing.replace(input as StorageRecoveryParamsMap['storage.signing.replace'])
-        return parseStorageRecoveryResult(method, result, input) as AgentMuxRpcResult<M>
+        return decodeStorage(result)
       }
       if (method === 'storage.source.capture' || method === 'storage.source.release' || method === 'storage.source.inspect' || method === 'storage.source.prepare' || method === 'storage.source.restore') {
         const exports = this.ports.storageRecoveryExports
@@ -1669,11 +1671,12 @@ export class AgentMuxRpcService {
           : method === 'storage.source.prepare' ? await exports.prepare(captureId, (input as StorageRecoveryParamsMap['storage.source.prepare']).members)
           : method === 'storage.source.restore' ? { outcome: await exports.restore((input as StorageRecoveryParamsMap['storage.source.restore']).member) }
           : await exports.release(input as StorageRecoveryParamsMap['storage.source.release'])
-        return parseStorageRecoveryResult(method, result, input) as AgentMuxRpcResult<M>
+        return decodeStorage(result)
       }
       const owner = this.ports.storageRecovery
       if (!owner) throw new AgentMuxError('The original storage recovery owner is unavailable. Existing Sessions and recovery sources remain retained.', 'CONTROL_UNAVAILABLE')
       const result = method === 'storage.backup.create' ? { generation: await owner.capture() }
+        : method === 'storage.backup.optimize' ? await owner.optimizeNativeHistory(input as StorageRecoveryParamsMap['storage.backup.optimize'], context.signal)
         : method === 'storage.backup.import' ? { generation: await owner.importSessionBackup(input as { sourcePath: string; sha256: string }) }
         : method === 'storage.backup.list' ? await owner.inventory(input as StorageRecoveryParamsMap['storage.backup.list'])
         : method === 'storage.backup.inspect' ? { generation: await owner.inspect((input as { generationId: string }).generationId) }
@@ -1684,7 +1687,7 @@ export class AgentMuxRpcService {
         : method === 'storage.restore.apply' ? { operation: await owner.restoreApply((input as { operationId: string }).operationId) }
         : method === 'storage.restore.inspect' ? { operation: await owner.restoreInspect((input as { operationId: string }).operationId) }
         : { status: owner.status() }
-      return parseStorageRecoveryResult(method, result, input) as AgentMuxRpcResult<M>
+      return decodeStorage(result)
     }
     if (Object.hasOwn(FOCUS_METHODS, method)) {
       const selected = method as FocusMethod, input = parseFocusParams(selected, params)

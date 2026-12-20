@@ -152,7 +152,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'space.project-topic': 'Create and manage Project Topics while preserving their original workfaces.',
   'space.sessions': 'Watch Session states in one Space.',
 
-  'storage.backup': 'Capture, import, list or verify backup generations.',
+  'storage.backup': 'Capture, import, list or verify backups and optimize retained native history.',
   'storage.recovery': 'Check recovery coverage without preparing a restore.',
   'storage.restore': 'Preflight and apply a restore, or check its receipt by operation ID.',
   'storage.retention': 'Preview which recovery points would be removed and confirm the plan.',

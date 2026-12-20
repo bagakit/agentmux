@@ -1106,14 +1106,24 @@ export class AgentMuxStorageRecovery {
         throw new AgentMuxError('Another replacement still needs confirmation.', 'RECOVERY_COMPACTION_UNCONFIRMED')
       probed++
       await this.confirmReplacement(member, cost)
-      return receipt('retry', cursor ?? plan[index]?.cursor ?? null)
+      if (this.unconfirmedObject)
+        throw new AgentMuxError('The replaced history changed during confirmation.', 'RECOVERY_COMPACTION_UNCONFIRMED')
+      return receipt('confirmed', cursor ?? plan[index]?.cursor ?? null)
     }
     while (index < plan.length && probed < archiveProbeLimit) {
       signal.throwIfAborted()
       const { sha256, work, fallback } = plan[index++]!
       const attempt = cursor === fallback ? { bytes: work.bytes } : { ...work }
       probed++
-      const result = await this.compactArchive(sha256, attempt, cost, signal)
+      let result: RecoveryOptimization['outcome']
+      try { result = await this.compactArchive(sha256, attempt, cost, signal) }
+      catch (error) {
+        // Space can run out at admission or during a fallback to compression.
+        // Failures after replacement have their own mandatory confirmation.
+        if (issueCode(error) !== 'RECOVERY_SPACE_UNAVAILABLE') throw error
+        signal.throwIfAborted()
+        return receipt('insufficient-space')
+      }
       if (result === 'prefix-miss' && fallback) return receipt(result, fallback)
       if (result !== 'skipped' || cost.hashedBytes || cost.archiveReadBytes) return receipt(result)
     }
@@ -1135,10 +1145,17 @@ export class AgentMuxStorageRecovery {
     let checked = this.objectChecks.get(sha256)
     if (!stage || !checked) {
       if (!work.longer && !work.original && bytes >= archiveSizeLimit) return 'skipped'
-      if (!await isPrivateRecoveryArchive(this.blobPath(sha256), bytes, !!work.longer)) return 'skipped'
-      await requireRecoverySpace(stage ?? this.directory, work.longer || work.original ? 0n : BigInt(bytes))
-      signal.throwIfAborted()
-      checked = await this.verifyObject({ sha256, bytes }, false, cost)
+      // Only classify missing or corrupt input before staging any replacement.
+      try {
+        if (!await isPrivateRecoveryArchive(this.blobPath(sha256), bytes, !!work.longer)) return 'skipped'
+        await requireRecoverySpace(stage ?? this.directory, work.longer || work.original ? 0n : BigInt(bytes))
+        signal.throwIfAborted()
+        checked = await this.verifyObject({ sha256, bytes }, false, cost)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!stage && (absent(error) || issueCode(error) === 'STORAGE_RECOVERY_INVALID')) return 'unavailable'
+        throw error
+      }
       signal.throwIfAborted()
     }
     if (work.longer && checked.prefixMiss === work.longer.sha256) delete work.longer
