@@ -8,14 +8,14 @@ import type { RelationPoint } from '../lib/relation-curve'
 import { TIMELINE_MARKER_RADIUS, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { indexAnchors } from '../lib/focus-timeline-anchors'
 import { projectTimelineMessages } from '../lib/focus-timeline-messages'
-import { timelineClipRouter, type TimelineObstacle, type TimelineCrossing } from '../lib/focus-timeline-route'
+import { timelineClipRouter, timelineSeams, type TimelineObstacle, type TimelineCrossing } from '../lib/focus-timeline-route'
 
 // Work timestamps and displayed message positions already belong to the
 // ruler. Reading these values avoids a layout query for each clip or avatar.
 function laneObstacles(lane: Element, range: TimeWindow, left: number, width: number) {
   const spans: TimelineObstacle[] = []
-  const add = (a: number, b: number, marker = false) => {
-    if (a < left + width && b > left) spans.push({ left: Math.max(left, a), right: Math.min(left + width, b), marker })
+  const add = (a: number, b: number) => {
+    if (a < left + width && b > left) spans.push({ left: Math.max(left, a), right: Math.min(left + width, b) })
   }
   const project = (at: number) => left + timePosition(Math.max(range.start, Math.min(range.end, at)), range) * width / 100
   for (const clip of lane.getElementsByClassName('recent-focus__working')) {
@@ -35,12 +35,17 @@ function laneObstacles(lane: Element, range: TimeWindow, left: number, width: nu
     const start = left + parseFloat(style.left) * width / 100
     add(start, start + parseFloat(style.width) * width / 100)
   }
+  return laneMarkers(lane, left, width, spans)
+}
+
+function laneMarkers(lane: Element, left: number, width: number, spans: TimelineObstacle[] = []) {
   for (const marker of lane.getElementsByClassName('recent-focus__message')) {
     const x = left + Number((marker as HTMLElement).dataset.displayFraction) * width
     const label = marker.querySelector<HTMLElement>('.recent-focus__marker-label')
     const extra = label ? parseFloat(label.style.maxWidth) + 4 : 0
-    add(x - TIMELINE_MARKER_SIZE / 2 - (label?.dataset.side === 'left' ? extra : 0),
-      x + TIMELINE_MARKER_SIZE / 2 + (label?.dataset.side === 'right' ? extra : 0), true)
+    const a = x - TIMELINE_MARKER_SIZE / 2 - (label?.dataset.side === 'left' ? extra : 0)
+    const b = x + TIMELINE_MARKER_SIZE / 2 + (label?.dataset.side === 'right' ? extra : 0)
+    if (a < left + width && b > left) spans.push({ left: Math.max(left, a), right: Math.min(left + width, b), marker: true })
   }
   return spans
 }
@@ -73,10 +78,20 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
   }
   const occupied = new Map<HTMLElement, TimelineCrossing>()
   const left = scale.left - layer.left
+  const below = new Map<number, HTMLElement>()
+  const reserve = timelineSeams(y => {
+    const row = below.get(y)
+    if (!row) return []
+    const crossing = occupied.get(row)
+    if (crossing) return crossing.obstacles.filter(box => box.marker)
+    watch.observe(row, { subtree: true, attributes: true, attributeFilter: ['data-display-fraction', 'data-side'] })
+    return laneMarkers(row, left, scale.width)
+  })
   // Consecutive messages of a pair traverse exactly the same occupied rows.
   let lastCrossing: { low: number; high: number; router: ReturnType<typeof timelineClipRouter> } | undefined
-  const between = (from: number, to: number) => {
-    const low = Math.min(from, to), high = Math.max(from, to)
+  const between = (from: Track, to: Track) => {
+    const upper = from.index < to.index ? from : to, lower = upper === from ? to : from
+    const low = upper.index, high = lower.index
     if (lastCrossing?.low === low && lastCrossing.high === high) return lastCrossing.router
     const spans: TimelineObstacle[] = [], crossings: TimelineCrossing[] = []
     for (let i = low + 1; i < high; i++) {
@@ -91,6 +106,7 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
         const y = box.top - layer.top
         boxes = { top: y, bottom: box.bottom - layer.top, obstacles: laneObstacles(lane, range, left, scale.width) }
         occupied.set(row, boxes)
+        below.set(y, row)
         lanes.set(lane, { x: left, y })
         if (content) lanes.set(content, { x: box.left - layer.left, y })
         watch.observe(lane, { subtree: true, childList: true, attributes: true,
@@ -99,13 +115,25 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
       crossings.push(boxes)
       spans.push(...boxes.obstacles)
     }
-    const router = timelineClipRouter(left, left + scale.width, spans, crossings)
+    below.set(lower.top, lower.node)
+    const router = timelineClipRouter(left, left + scale.width, spans, crossings,
+      { top: 2 * upper.center - upper.top, bottom: lower.top, reserve })
     lastCrossing = { low, high, router }
     return router
+  }
+  // Only read a row when a relationship falls inside this time window.
+  const measureRow = (row: Track) => {
+    if (boxes.has(row.node)) return
+    const box = measure(row.node)
+    row.top = box.top - layer.top
+    row.center = box.width && box.height ? row.top + box.height / 2 : NaN
   }
   // A clip cannot extend beyond its row. Querying an offscreen button
   // would force Chromium to lay out a content-visibility subtree.
   const inView = (from: Track, to: Track) => {
+    measureRow(from)
+    measureRow(to)
+    if (!Number.isFinite(from.center) || !Number.isFinite(to.center) || from.center === to.center) return false
     const min = offset + layer.top + Math.max(from.top, to.top) - viewport.bottom
     const max = offset + layer.top + Math.min(2 * from.center - from.top, 2 * to.center - to.top) - top
     if (min <= offset && offset <= max) return true
@@ -148,7 +176,7 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     if (targetLane) lanes.set(targetLane, { x: scale.left - layer.left, y: to.top })
     return { from: a, to: b, target, draw: (link: FocusCardConnection, nextGap?: number): Connection => ({
       ...link, timelineAt: at, timelineToAt: target.at, clips: { from: a, to: b, height: Math.max(first.height, last.height) },
-      ...between(from.index, to.index)(x - layer.left, start - layer.top, end - layer.top, link.kind === 'communication',
+      ...between(from, to)(x - layer.left, start - layer.top, end - layer.top, link.kind === 'communication',
         b.dataset.directMessageId && !down ? 2 * to.center - to.top - 1 : undefined, nextGap, toX - layer.left, hasReturnArrow(link))
     }) }
   }
@@ -167,7 +195,7 @@ const TimelineDrawing = memo(FocusConnectionDrawing)
 // The same curve can gain a confirmed receipt or exchange a bundled member.
 // Each set of immutable source messages lives for one edges effect.
 function sameProjection(path: Connection, next: Connection) {
-  if (path.occlusion !== next.occlusion || path.path !== next.path || path.timelineToAt !== next.timelineToAt || !sameEndpoints(path, next) ||
+  if (path.badge?.x !== next.badge?.x || path.occlusion !== next.occlusion || path.path !== next.path || path.timelineToAt !== next.timelineToAt || !sameEndpoints(path, next) ||
       path.clips?.from !== next.clips?.from || path.clips?.to !== next.clips?.to || path.clips?.height !== next.clips?.height) return false
   if (path.kind !== 'communication' || next.kind !== 'communication') return true
   const members = next.members
@@ -235,20 +263,21 @@ function TrackLinks({ edges, range, formatEventTime, onFrame, onRecipients }: Ti
     const measure = () => {
       frame = 0
       const origin = layer.getBoundingClientRect()
-      for (const row of rows.values()) if (row) {
-        const box = row.node.getBoundingClientRect()
-        row.top = box.top - origin.top
-        row.center = box.width && box.height ? row.top + box.height / 2 : NaN
-      }
+      const range = currentRange.current
       lanes.current.clear()
       crossings.disconnect()
-      const clips = clipPaths(currentRange.current, origin, port, ruler, lanes.current, order, crossings)
+      const clips = clipPaths(range, origin, port, ruler, lanes.current, order, crossings)
       const next = edges.flatMap(edge => {
+        if (edge.kind === 'path') return []
+        // The merged journal is in original send order. Reject the whole
+        // pair before touching layout, including when zooming past it.
+        if (edge.kind === 'communication' && edge.messages?.length) {
+          if (edge.messages[0]!.at > range.end || edge.messages.at(-1)!.at < range.start) return []
+        } else if (!edge.origin || edge.origin.at < range.start || edge.origin.at > range.end) return []
         const from = rows.get(edge.from), to = rows.get(edge.to)
-        if (!from || !to || !Number.isFinite(from.center) || !Number.isFinite(to.center) || from.center === to.center) return []
-        if (!clips.inView(from, to)) return []
+        if (!from || !to || !clips.inView(from, to)) return []
         if (edge.kind === 'communication' && edge.messages?.length && clips.width > 0) {
-          return projectTimelineMessages<Connection>(edge, currentRange.current, clips.width,
+          return projectTimelineMessages<Connection>(edge, range, clips.width,
             message => message.from === edge.from ? clips.project(message, from, to) : clips.project(message, to, from), selected.current)
         }
         const placement = clips.project(edge, from, to)

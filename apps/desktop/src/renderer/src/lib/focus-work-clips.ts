@@ -12,7 +12,7 @@ export type FocusClipCue = {
   recordId?: string
   at: number
   runId: string | undefined
-  source: 'Query' | 'Reply' | 'Keyframe'
+  source: 'Query' | 'Reply' | 'Keyframe' | 'Observation'
   text: string
   /** Whitespace-normalized grouping key when the excerpt retains block boundaries. */
   groupText?: string
@@ -65,21 +65,26 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
   for (const record of records) {
     const { original, author, contentParts, input, recordedAt: at } = record
     if (record.agentSessionId !== sessionId || at === undefined || !Number.isFinite(at) ||
-        record.role !== 'message' || original.kind === 'deferred' || input?.declaredTrigger) continue
-    const query = record.kind === 'user-message' && author?.kind === 'human'
-    const reply = record.kind === 'assistant-message' && !input && author?.kind === 'agent' && author.agentSessionId === sessionId
-    if (!query && !reply) continue
+        original.kind === 'deferred' || input?.declaredTrigger) continue
     const captured = original.kind === 'captured' ? original.item : undefined
+    if (captured && captured.agentSessionId !== sessionId) continue
+    const query = record.role === 'message' && record.kind === 'user-message' && author?.kind === 'human'
+    const assistant = record.kind === 'assistant-message' && !input
+    const reply = assistant && record.role === 'message' && author?.kind === 'agent' && author.agentSessionId === sessionId
+    // A collected snapshot can describe the interval, never a speaker or a message endpoint.
+    const observation = assistant && record.role === 'observation' && author?.kind === 'unknown' &&
+      captured?.kind === 'assistant_message' && (!captured.turnOutcome || captured.turnOutcome.status === 'completed')
+    if (!query && !reply && !observation) continue
     const native = original.kind === 'native' ? original.item : undefined
     const hints = captured && capturedClipHints(captured)
     if (captured?.contentEligibility === 'private' || captured?.contentEligibility === 'unconfirmed' ||
         hints?.displaySkipClip || captured?.a2aNotificationId || native?.conversation?.adoptedInput?.trigger ||
-        (reply && (captured && captured.status !== 'complete' || native?.messagePhase === 'progress'))) continue
+        (assistant && (captured && captured.status !== 'complete' || native?.messagePhase === 'progress'))) continue
     if (hasHiddenParts(record)) continue
     const key = captured?.inputRef ?? native?.conversation?.adoptedInput?.key ?? input?.inputRef
     if (key && key.agentSessionId !== sessionId) continue
-    const frames = framesFor?.(record)
-    const image = !!(frames?.length || input?.inputImages?.length || hints?.displayHasImage ||
+    const frames = observation ? undefined : framesFor?.(record)
+    const image = !observation && !!(frames?.length || input?.inputImages?.length || hints?.displayHasImage ||
       contentParts.some(part => part.kind === 'resource' && part.resourceType === 'image'))
     // Parse the complete reading envelope before clipping. Its declaration
     // is presentation only and never supplies missing author or Run evidence.
@@ -89,7 +94,7 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
     const excerpt = capturedTimelineExcerpt(focusClipText(body))?.trim()
     const normalized = excerpt?.replace(/\s+/gu, ' ')
     const text = excerpt?.includes('\n') && looksLikeMarkdown(excerpt) ? excerpt : normalized
-    if (text || image) cues.push({ recordId: record.id, at, runId: key?.expectedRun.runId ?? hints?.displayRunId, source: query ? 'Query' : 'Reply',
+    if (text || image) cues.push({ recordId: record.id, at, runId: key?.expectedRun.runId ?? hints?.displayRunId, source: query ? 'Query' : reply ? 'Reply' : 'Observation',
       text: text || 'Image attachment', ...(normalized && normalized !== text && { groupText: normalized }),
       ...(!text && { attachmentOnly: true }), image, ...(frames?.length ? { frames } : {}) })
   }
@@ -104,7 +109,10 @@ export function addFocusKeyframes(cues: readonly FocusClipCue[], frames: readonl
   return combined.sort((a, b) => a.at - b.at)
 }
 
-type CueSource = FocusClipCue['source']
+type CueSource = Exclude<FocusClipCue['source'], 'Observation'>
+export function isSpokenCue(cue: FocusClipCue): cue is FocusClipCue & { source: 'Query' | 'Reply' } {
+  return cue.source === 'Query' || cue.source === 'Reply'
+}
 type Shot = { frame: TimelineFrame; source: CueSource; at: number; text: string; order: number }
 export type FocusClip = FocusClipCue & {
   dialogue: readonly FocusClipCue[]
@@ -119,7 +127,7 @@ export type FocusClip = FocusClipCue & {
 // indexes only the original reader partition, never a different Host's cache.
 export function focusMessageCues(cues: readonly FocusClipCue[]) {
   const messages = new Map<string, FocusClipCue>()
-  for (const cue of cues) if (cue.recordId && cue.source !== 'Keyframe') messages.set(cue.recordId, cue)
+  for (const cue of cues) if (cue.recordId && isSpokenCue(cue)) messages.set(cue.recordId, cue)
   return messages
 }
 
@@ -134,8 +142,9 @@ export function focusClipStory(cues: readonly FocusClipCue[]): FocusClip | undef
   let order = 0
   const counts = { Query: 0, Reply: 0, Keyframe: 0 }
   const bySource: Record<CueSource, Shot[]> = { Query: [], Reply: [], Keyframe: [] }
-  let query: FocusClipCue | undefined, reply: FocusClipCue | undefined
+  let query: FocusClipCue | undefined, reply: FocusClipCue | undefined, observation: FocusClipCue | undefined
   for (const cue of cues) {
+    if (cue.source === 'Observation') { observation = cue; continue }
     counts[cue.source]++
     if (cue.source === 'Query') query ??= cue
     if (cue.source === 'Reply') reply = cue
@@ -147,10 +156,10 @@ export function focusClipStory(cues: readonly FocusClipCue[]): FocusClip | undef
   }
   // Reading order and the cover are independent. A screenshot-only reply
   // should not erase the question that explains this interval.
-  const caption = reply && !reply.attachmentOnly ? reply : query ?? reply ?? cues[0]!
+  const caption = reply && !reply.attachmentOnly ? reply : query ?? reply ?? observation ?? cues[0]!
   const source = filmPriority.find(kind => bySource[kind].length)
   // Retain the opening question and a bounded tail of already qualified excerpts.
-  const spoken = cues.filter(cue => cue.source !== 'Keyframe')
+  const spoken = cues.filter(isSpokenCue)
   const dialogue = spoken.length <= 12 ? spoken : [spoken[0]!, ...spoken.slice(-11)]
   const story = { ...caption, dialogue, ...(query && { query }), ...(reply && { reply }), counts }
   if (!source) return { ...story, shots: [] }

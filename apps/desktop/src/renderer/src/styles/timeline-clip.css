@@ -26,7 +26,7 @@
 
 /* Two lines fit inside a single 30px edit. Keep the area under an
    overlapping message to one line so the control stays readable. */
-.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='compact'], [data-plain='narrow']) {
+.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='compact'], [data-plain='narrow'], [data-plain='line']) {
   display: block;
   overflow: hidden;
   line-height: 11px;
@@ -38,7 +38,27 @@
   text-overflow: clip;
   text-align: center;
 }
-.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='compact'], [data-plain='narrow'])[data-caption-below] { max-height: 11px; }
+.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='compact']) svg {
+  display: block;
+  margin: 0 auto;
+}
+.recent-focus__working > .recent-focus__clip-body[data-plain='line'] {
+  max-height: 11px;
+  padding-inline: 0;
+  font-size: 9px;
+  word-break: break-all;
+}
+.recent-focus__clip-mark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  color: var(--text-2);
+}
+.recent-focus__clip-mark[data-caption-below] { top: auto; height: 11px; }
+.recent-focus__clip-mark svg { max-width: 100%; }
 .recent-focus__shared-caption {
   position: absolute;
   bottom: 8px;
@@ -91,8 +111,4 @@
   gap: 4px;
   color: var(--text-2);
   font: 450 var(--fs-micro)/12px var(--font-sans);
-}
-.recent-focus__activity:is([data-fit='short'], [data-fit='compact'], [data-fit='narrow']) {
-  inset-inline: 0;
-  justify-content: center;
 }

@@ -293,11 +293,12 @@ export function createFocusClipSelector(framesFor?: FocusFrameSource) {
   return (timeline: AgentTimelineSnapshot | undefined) => {
     if (sameTimelineStamp(stamp, timeline)) return previous
     stamp = focusTimelineStamp(timeline)
-    const next = timeline && timeline.items.some(item => item.kind === 'user_message' || item.kind === 'assistant_message')
-      ? focusClipCues(focusSummaryRecords(timeline), timeline.agentSessionId, framesFor) : EMPTY_CLIP_CUES
-    // This track can have confirmed inbox records before its full reader
-    // opens. Reuse the same bounded snapshot and revision as the captions.
-    const arrivals = timeline?.items.flatMap(item => {
+    // Process events cannot become captions. Keep their potentially large
+    // payloads out of conversation projection, even when a tool streams updates.
+    const messages = timeline?.items.filter(item => item.kind === 'user_message' || item.kind === 'assistant_message')
+    const next = timeline && messages?.length
+      ? focusClipCues(focusSummaryRecords({ ...timeline, items: messages }), timeline.agentSessionId, framesFor) : EMPTY_CLIP_CUES
+    const arrivals = timeline && messages?.flatMap(item => {
       const direct = item.inputRef?.kind === 'message' && capturedDirectMessage(item, timeline.agentSessionId)
       return direct ? [{ ...direct, recipientSessionId: timeline.agentSessionId, at: item.createdAt }] : []
     })

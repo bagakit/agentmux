@@ -1,5 +1,5 @@
 import type { FocusMessageLine } from './focus-message-context'
-import { focusExcerptLabel, type FocusClipCue, type FocusClip } from './focus-work-clips'
+import { focusExcerptLabel, isSpokenCue, type FocusClipCue, type FocusClip } from './focus-work-clips'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import type { AgentFocusHistoryIdentity } from './agent-focus'
 import type { FocusVisit } from './focus-time-window'
@@ -41,14 +41,14 @@ export function focusVisitFacts(segment: FocusVisit, time: FocusTimeFormatters):
 export function focusClipDetails(clip: FocusClip, time: FocusTimeFormatters) {
   const lines: NonNullable<FocusTimelineEventFacts['lines']> = []
   for (const cue of [clip.query, clip.reply]) {
-    if (!cue || cue.source === 'Keyframe') continue
+    if (!cue || !isSpokenCue(cue)) continue
     lines.push({ source: cue.source, text: cue.text, at: time.clock(cue.at), count: clip.counts[cue.source] })
   }
   return {
     ...(lines.length && { lines }),
     ...(clip.dialogue.length > lines.length && {
       recap: clip.text,
-      dialogue: clip.dialogue.flatMap(cue => cue.source === 'Keyframe' ? [] : [{ source: cue.source, text: cue.text, at: time.clock(cue.at) }]),
+      dialogue: clip.dialogue.flatMap(cue => !isSpokenCue(cue) ? [] : [{ source: cue.source, text: cue.text, at: time.clock(cue.at) }]),
       omitted: clip.counts.Query + clip.counts.Reply - clip.dialogue.length
     }),
     ...(clip.shots.length && { frames: clip.shots.map(({ frame, source, at, text }) =>
@@ -65,7 +65,8 @@ export function focusWorkingFacts(segment: Pick<FocusWorkInterval, 'startAt' | '
   const endings = { 'state-change': 'State changed', 'run-ended': 'Run ended', 'observation-gap': 'Observation gap', unknown: 'End not recorded', current: 'Currently working' }
   return {
     kind: 'work', name: active ? current.name : identity?.name ?? (current ? `${current.name} · Current Context` : 'Recorded Context'),
-    event: 'Working observation',
+    event: cue?.source === 'Observation' ? `Reply snapshot · Author unknown · ${time.clock(cue.at)}` : 'Working observation',
+    ...(cue?.source === 'Observation' && { recap: cue.text }),
     ...(cue && focusClipDetails(cue, time)),
     time: `${segment.startKnown ? 'Started' : 'Observed'} ${stamp(segment.startAt, time)} → ${active ? 'Now' : known(segment.endAt) ? stamp(segment.endAt, time) : 'End not recorded'}`,
     ...(bounded ? { duration: `${segment.startKnown ? '' : 'Observed for at least '}${formatDuration(through! - segment.startAt)}` } : {}),

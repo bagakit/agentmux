@@ -10,12 +10,53 @@ const shoulder = FOCUS_RELATION_ARROW_LENGTH + 2
 const radius = 5
 const reach = shoulder + radius
 
-function obstacleIndex(occupied: TimelineObstacle[]) {
+// The 10px between work faces fits three strokes. All track pairs in
+// one frame share these slots, including the ends of longer detours.
+// Keep just the horizontal extent of each slot, never scan prior paths.
+export function timelineSeams(markersAt: (y: number) => TimelineObstacle[]) {
+  const spans = new Map<number, TimelineObstacle>()
+  const markers = new Map<number, ReturnType<typeof obstacleIndex>>()
+  return (seam: number, a: number, b: number, prefer: number, min = -Infinity, max = Infinity, badge?: { x: number }) => {
+    const left = Math.min(a, b), right = Math.max(a, b)
+    // A button starts on the seam itself. Only runs over that button
+    // must use the two slots in the upper track's remaining 5px.
+    let index = markers.get(seam)
+    if (!index) markers.set(seam, index = obstacleIndex(markersAt(seam), 12))
+    const narrow = (index.blocked[index.firstObstacle(left)]?.left ?? Infinity) < right
+    // Reserve the half-width of the widest count plus one pixel. Merge
+    // neighbours before placing the badge so a dense group costs one lookup.
+    if (badge && narrow) {
+      const block = index.blocked[index.firstObstacle(badge.x)]
+      if (block && block.left < badge.x) {
+        if (block.left >= left + 11) badge.x = block.left
+        else if (block.right <= right - 11) badge.x = block.right
+      }
+    }
+    const slots = narrow ? (prefer > 0 ? [-1.5, -3.5] : [-3.5, -1.5])
+      : prefer < 0 ? [-2.5, 0, 2.5] : prefer > 0 ? [2.5, 0, -2.5] : [0, -2.5, 2.5]
+    let best = narrow ? seam - 1.5 : seam, overlap = Infinity
+    for (const offset of slots) {
+      const y = seam + offset
+      if (y < min || y > max) continue
+      const taken = spans.get(y)
+      const shared = taken ? Math.min(right, taken.right) - Math.max(left, taken.left) : 0
+      if (shared < overlap) { best = y; overlap = shared }
+      if (overlap <= 0) break
+    }
+    const prior = spans.get(best)
+    spans.set(best, prior ? { left: Math.min(left, prior.left), right: Math.max(right, prior.right) } : { left, right })
+    return best
+  }
+}
+
+type Seams = { top: number; bottom: number; reserve: ReturnType<typeof timelineSeams> }
+
+function obstacleIndex(occupied: TimelineObstacle[], padding = radius) {
   const blocked: TimelineObstacle[] = []
   for (const box of occupied.sort((a, b) => a.left - b.left)) {
     const last = blocked.at(-1)
-    if (last && box.left - radius <= last.right) last.right = Math.max(last.right, box.right + radius)
-    else blocked.push({ left: box.left - radius, right: box.right + radius })
+    if (last && box.left - padding <= last.right) last.right = Math.max(last.right, box.right + padding)
+    else blocked.push({ left: box.left - padding, right: box.right + padding })
   }
   const firstObstacle = (x: number) => {
     let low = 0, high = blocked.length
@@ -76,13 +117,20 @@ function passBehind(rows: ReturnType<typeof crossingIndex>, left: number, right:
 
 // Plan once per visible track pair. Only index individual rows when
 // neither nearby bend can clear all the intervening clips.
-export function timelineClipRouter(left: number, right: number, occupied: TimelineObstacle[], rows: readonly TimelineCrossing[]) {
+export function timelineClipRouter(left: number, right: number, occupied: TimelineObstacle[], rows: readonly TimelineCrossing[], seams: Seams) {
   const { blocked, firstObstacle } = obstacleIndex(occupied)
   const budget = Math.max(2 * reach, Math.min(6 * reach, (right - left) / 5))
+  const adjacent = !rows.length && Math.abs(seams.bottom - seams.top) < .5
   let crossing: ReturnType<typeof crossingIndex> | undefined
   const uses = new Map<number, number>()
   let previousRight = -Infinity
   return (x: number, from: number, to: number, message: boolean, targetSeam?: number, nextGap = Infinity, targetX = x, reverse = false) => {
+    // A long handoff in a single seam needs no obstacle search or stem.
+    // Rounded clip corners can make its two tips look a row farther apart.
+    if (adjacent && Math.abs(targetX - x) >= 2 * reach) {
+      previousRight = Math.max(previousRight, x)
+      return timelineClipRoute(x, from, to, message, targetSeam, targetX, reverse, seams)
+    }
     // A delayed receipt may legitimately span the ruler. Limit the
     // additional excursion beyond both event times, never their distance.
     const nearLeft = Math.max(left, Math.min(x, targetX) - budget)
@@ -126,15 +174,16 @@ export function timelineClipRouter(left: number, right: number, occupied: Timeli
     if (local) turn = choose(true)
     previousRight = Math.max(previousRight, x, turn.stem)
     uses.set(turn.base, turn.count + 1)
-    const route = timelineClipRoute(x, from, to, turn.stem, message, turn.inset, targetSeam, targetX, reverse)
+    const route = timelineClipRoute(x, from, to, message, targetSeam, targetX, reverse, seams, turn)
     return local ? passBehind(crossing ??= crossingIndex(rows), left, right, turn.stem, route) : route
   }
 }
 
 // Each tip stays at its own fact time. Approach the
 // receiving clip at an angle so the arrow points into it, not along its edge.
-function timelineClipRoute(x: number, from: number, to: number, stem: number,
-  message: boolean, offset: number, targetSeam: number | undefined, targetX: number, reverse: boolean) {
+function timelineClipRoute(x: number, from: number, to: number, message: boolean, targetSeam: number | undefined,
+  targetX: number, reverse: boolean, seams: Seams, bend?: { stem: number; inset: number }) {
+  const stem = bend?.stem ?? (x + targetX) / 2, offset = bend?.inset ?? 3.5
   const outgoing = { x, y: from }, incoming = { x: targetX, y: to }
   const dy = Math.sign(to - from), height = Math.abs(to - from)
   const side = Math.sign(stem - x)
@@ -146,18 +195,29 @@ function timelineClipRoute(x: number, from: number, to: number, stem: number,
   const head = { x: targetX + approach * Math.min(shoulder, run * shoulder / reach), y: targetSeam ?? to - inset }
   const segments: RelationSegment[] = []
   const shallow = Math.abs(head.y - from) < 2 * radius + Math.abs(inset)
-  const across = shallow && Math.abs(targetX - x) >= 2 * reach
-  if (across) {
+  const badge = { x: stem, y: (from + (targetSeam ?? to)) / 2 }
+  if (!bend) {
     const travel = Math.sign(targetX - x)
-    segments.push({ end: { x: x + travel * shoulder, y: from + inset } },
-      { end: { x: targetX - travel * shoulder, y: head.y } })
+    // Use the actual seam even at rounded corners. A straight run keeps
+    // opposite messages apart for its full length, including the centre.
+    const start = x + travel * shoulder, end = targetX - travel * shoulder
+    const y = seams.reserve(seams.top, start, end, 0, Math.min(from, to) + 2, Math.max(from, to) - 2, badge)
+    badge.y = y
+    segments.push({ end: { x: start, y } }, { end: { x: end, y } })
   } else if (shallow) {
     segments.push({ end: head, controls: [{ x: x + side * 17, y: from }, { x: x + side * 17, y: head.y - dy * 2 }] })
   } else {
     const corner = stem - side * radius
     const turn = Math.min(radius, Math.abs(stem - head.x))
     const exit = stem - approach * turn
-    const first = from + inset, last = head.y
+    // Preserve the nesting order of two bends around the same obstacle.
+    const near = offset < radius ? -dy : 0
+    const first = Math.abs(corner - join) < radius ? from + inset
+      : seams.reserve(dy > 0 ? seams.top : seams.bottom, join, corner, near)
+    if (targetSeam === undefined && Math.abs(exit - head.x) >= radius) {
+      head.y = seams.reserve(dy > 0 ? seams.bottom : seams.top, exit, head.x, -near)
+    }
+    const last = head.y
     const step = dy * radius
     segments.push({ end: { x: join, y: first } })
     if (corner !== join) segments.push({ end: { x: corner, y: first } })
@@ -171,7 +231,7 @@ function timelineClipRoute(x: number, from: number, to: number, stem: number,
   const left = Math.min(stem, x, targetX), right = Math.max(stem, x, targetX)
   const terminal = (start: boolean) => relationTerminal(outgoing, segments, shoulder, start)
   return {
-    badge: { x: across ? (x + targetX) / 2 : stem, y: (from + (targetSeam ?? to)) / 2 },
+    badge,
     outgoing, incoming, path: relationPathData(outgoing, segments),
     terminals: message ? terminal(false) + (reverse ? ' ' + terminal(true) : '') : '',
     length: height + Math.abs(stem - x) + Math.abs(stem - targetX),

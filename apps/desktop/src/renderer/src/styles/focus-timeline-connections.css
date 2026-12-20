@@ -12,10 +12,12 @@
   pointer-events: none;
 }
 .recent-focus__connection-source {
-  fill: currentColor;
-  stroke: var(--surface-1);
-  stroke-width: 1px;
+  fill: var(--surface-1);
+  stroke: currentColor;
+  stroke-width: 1.5px;
 }
+/* A bundled reply already has an arrow at its start. Keep its tip clear. */
+.recent-focus__connection-line[marker-start] ~ .recent-focus__connection-source { display: none; }
 .recent-focus__connection-line {
   fill: none;
   stroke: currentColor;

@@ -200,16 +200,23 @@ type ClipInsets = { left: number; right: number; captionBelow?: boolean } | unde
 
 // The marker pass already knows the free width. Avoid probing each button
 // or installing a CSS size container on every text-only interval.
-function captionFit(width: number, scaleWidth: number, insets: ClipInsets) {
+function captionFit(width: number, scaleWidth: number, insets: ClipInsets, cue?: FocusClip) {
   if (!scaleWidth) return 'normal'
+  const pixels = width * scaleWidth / 100
+  if (pixels < 8) return 'hidden'
   const reserved = insets && !insets.captionBelow ? insets.left + insets.right : 0
-  const space = width * scaleWidth / 100 - reserved
+  const space = pixels - reserved
+  // Below the 32px film cutoff (plus the seam), keep the image cue.
+  // A marker can fill the upper gap but never takes the last line.
+  if (cue?.frames?.length && space < 33) return 'mark'
+  if (insets && space < 18) return pixels >= 20 && !cue?.image ? 'line' : 'mark'
+  if (space < 11 || (cue?.image && space < 18)) return 'mark'
   // Reserve the seam. At 18–28px a short Latin word may still fit on one line.
-  return space < 11 ? 'hidden' : space < 18 ? 'narrow' : space < 28 ? 'compact' : space < 44 ? 'short' : space < 94 ? 'normal' : 'wide'
+  return space < 18 ? 'narrow' : space < 28 ? 'compact' : space < 44 ? 'short' : space < 94 ? 'normal' : 'wide'
 }
 
 function shortCaption(fit: ReturnType<typeof captionFit> | 'shared') {
-  return fit === 'narrow' || fit === 'compact' || fit === 'short'
+  return fit === 'narrow' || fit === 'compact' || fit === 'short' || fit === 'line'
 }
 
 // At a cut, spend the first visible characters on what differs from the
@@ -272,16 +279,26 @@ function FocusWorkLabel({ text, cue, insets, fit, formatted }: {
   fit: ReturnType<typeof captionFit>
   text: string | undefined; cue: FocusClip | undefined; insets: ClipInsets
 }) {
-  if (!text && !cue?.frames?.length) return <span aria-hidden="true" className="recent-focus__activity" data-fit={fit}>
-    {fit !== 'hidden' && <ThemeObjectHistoryIcon size={11} />}{(fit === 'normal' || fit === 'wide') && 'Activity'}
+  const { captionBelow = fit === 'line' || undefined, ...offsets } = insets ?? {}
+  const Mark = cue?.image ? ThemeFileImageIcon
+    : cue?.source === 'Query' ? ThemeConversationOutgoingIcon
+      : cue?.source === 'Reply' ? ThemeConversationIncomingIcon
+        : cue ? ThemeObjectConversationIcon : ThemeObjectHistoryIcon
+  // Keep the film mounted for pointer scrubbing even when its stills
+  // are hidden. The small mark never extends the original time box.
+  const smallMark = fit === 'mark' && cue && <span aria-hidden="true" className="recent-focus__clip-mark" data-caption-below={!!insets || undefined}>
+    <Mark size={10} />
   </span>
-  const { captionBelow, ...offsets } = insets ?? {}
   if (!cue?.frames?.length) {
+    if (fit === 'hidden' || fit === 'mark') return smallMark
+    if (!text) return !shortCaption(fit) && <span aria-hidden="true" className="recent-focus__activity">
+      <ThemeObjectHistoryIcon size={11} />Activity
+    </span>
     // Only balance short tokens. Long excerpts and image labels keep the
     // usual line breaking without measuring every clip during a zoom.
-    const compact = !captionBelow && shortCaption(fit)
-    const label = compact ? text?.match(/(?:^|\s)([A-Z][A-Z0-9]{1,3})(?=$|[\s.,:])/u)?.[1] ?? text : text
-    const token = compact && !cue?.image && label && label.length <= 8 && !/\s/u.test(label)
+    const compact = shortCaption(fit)
+    const label = compact ? text.match(/(?:^|\s)([A-Z][A-Z0-9]{1,3})(?=$|[\s.,:])/u)?.[1] ?? text : text
+    const token = compact && !captionBelow && !cue?.image && label && label.length <= 8 && !/\s/u.test(label)
     const stack = token && (fit === 'narrow' && /^[A-Z0-9]{3}$/.test(label) ||
       fit !== 'short' && /^\p{Script=Han}{3}$/u.test(label))
     const tight = token && fit === 'compact' && /^[A-Za-z0-9]{3,6}$/.test(label)
@@ -289,19 +306,19 @@ function FocusWorkLabel({ text, cue, insets, fit, formatted }: {
     return <span aria-hidden="true" className="recent-focus__clip-body" data-plain={fit}
       data-token={stack ? 'stack' : tight ? 'tight' : token ? 'balance' : undefined}
       data-caption-below={captionBelow} dir="auto" style={captionBelow ? undefined : offsets}>
-      {cue?.image ? <ThemeFileImageIcon size={11} /> : mark && (cue?.source === 'Query' ? <ThemeConversationOutgoingIcon size={10} />
-        : cue?.source === 'Reply' ? <ThemeConversationIncomingIcon size={10} /> : <ThemeObjectHistoryIcon size={10} />)}
+      {(cue?.image || mark) && <Mark size={cue?.image ? 11 : 10} />}
       {compact ? label : formatted ?? label}
     </span>
   }
-  const caption = text && <span aria-hidden="true" className="recent-focus__clip-body">
+  const caption = fit !== 'mark' && fit !== 'hidden' && text && <span aria-hidden="true" className="recent-focus__clip-body">
     <span dir="auto">{formatted ?? text}</span>
   </span>
   return <>
-    <span className="recent-focus__work-label" aria-hidden="true" style={offsets} data-film={!!cue?.frames?.length || undefined} data-caption-below={captionBelow}>
+    <span className="recent-focus__work-label" aria-hidden="true" style={offsets} data-film data-caption-below={captionBelow}>
       {!captionBelow && caption}
-      {cue?.frames?.length ? <TimelineFilmStrip frames={cue.frames} cover={cue.cover} /> : null}
+      <TimelineFilmStrip frames={cue.frames} cover={cue.cover} />
     </span>
+    {smallMark}
     {captionBelow && caption}
   </>
 }
@@ -322,7 +339,7 @@ function messageDetails(records: readonly ConversationRecord[], byId: ReadonlyMa
 }
 
 function clipDescription(cue: FocusClip | undefined, text = cue?.text) {
-  return cue ? `, ${cue.source} during this interval${cue.frames ? `, ${cue.frames.length} image${cue.frames.length > 1 ? 's, use left or right arrow to preview' : ''}` : cue.image ? ' with image' : ''}, ${text}` : ''
+  return cue ? `, ${cue.source === 'Observation' ? 'Reply snapshot (author unknown)' : cue.source} during this interval${cue.frames ? `, ${cue.frames.length} image${cue.frames.length > 1 ? 's, use left or right arrow to preview' : ''}` : cue.image ? ' with image' : ''}, ${text}` : ''
 }
 
 type InspectTimelineEvent = (trackKey: string, key: string, describe: () => FocusTimelineEventFacts, target: HTMLElement, immediate?: boolean) => void
@@ -570,8 +587,8 @@ function useTrackSource({ track, nativeMessages, mountedMessages, recordedMessag
   const canonicalSessionId = sessionControl?.agentSessionId ?? context?.control?.agentSessionId ?? context?.access?.identity.agentSessionId
   const selectPrompt = useMemo(() => createFirstPromptSelector(sessionId), [sessionId])
   const selectWork = useMemo(() => createFocusWorkSelector(sessionId), [sessionId])
-  const firstPrompt = useObservedAppStore('timeTrack', observing, scope, state => local && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId) ? selectPrompt(state) : null)
-  const localWorkItems = useObservedAppStore('timeTrack', observing, scope, state => localIdentity && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId)
+  const firstPrompt = useObservedAppStore('timeTrack', observing, scope, state => local && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId, trackHost) ? selectPrompt(state) : null)
+  const localWorkItems = useObservedAppStore('timeTrack', observing, scope, state => localIdentity && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId, trackHost)
     ? selectWork(state) : EMPTY_FOCUS_WORK_ITEMS)
   const timeline = context?.access?.timeline
   useSessionTimelineObservation(sessionId, sessionControl,
@@ -717,9 +734,9 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
   const selectCues = useMemo(() => createFocusClipSelector(framesFor), [sessionId, framesFor])
   const compact = useObservedAppStore('timeTrack', observing, scope, state =>
     includeInputs && !nativeMessages && context && localIdentity && canonicalSessionId
-      ? selectCues(focusTimelineForSession(state.timelines[sessionId], canonicalSessionId)) : undefined)
+      ? selectCues(focusTimelineForSession(state.timelines[sessionId], canonicalSessionId, trackHost)) : undefined)
   const localClips = useMemo(() => includeInputs && !nativeMessages
-    ? context?.access ? selectCues(focusTimelineForSession(timeline, canonicalSessionId)) : compact
+    ? context?.access ? selectCues(focusTimelineForSession(timeline, canonicalSessionId, context.access.executionHostId)) : compact
     : undefined, [includeInputs, nativeMessages, context?.access, selectCues, timeline, timeline?.revision, timeline?.items, timeline?.stream, canonicalSessionId, compact])
   const directInputs = useMemo(() => {
     if (!nativeMessages) return localClips?.inputs
@@ -747,7 +764,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
   // A replacement reader frame carrying the same visible excerpts keeps a
   // pending hover alive, just like a replacement group of the same markers.
   const clipVersion = useMemo(() => JSON.stringify([...matches.values()].map(clip =>
-    [clip.counts, clip.dialogue.map(cue => [cue.source, cue.text, cue.at]),
+    [clip.counts, clip.source === 'Observation' && [clip.at, clip.text], clip.dialogue.map(cue => [cue.source, cue.text, cue.at]),
       clip.shots.map(shot => [shot.frame.key, shot.at, shot.source, shot.text])])), [matches])
   const imageVersion = useMemo(() => messagesById?.size ? JSON.stringify(Array.from(messagesById,
     ([id, cue]) => [id, cue.text, cue.source, cue.frames?.map(frame => frame.key)])) : '', [messagesById])
@@ -859,7 +876,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
               ...(context.runId && { run: { runId: context.runId } }) }, track, event.currentTarget)
           }}
           onClick={() => onSelect(context.id, context)}>
-          <FocusWorkLabel fit={captionFit(work.width, scaleWidth, currentInsets)} insets={currentInsets} text={currentCaption} formatted={currentMarkdown?.formatted} cue={currentCue} />
+          <FocusWorkLabel fit={captionFit(work.width, scaleWidth, currentInsets, currentCue)} insets={currentInsets} text={currentCaption} formatted={currentMarkdown?.formatted} cue={currentCue} />
         </button> : null}
         {workIntervals.length > 0 && <div className="recent-focus__work-row" style={rowStyle}>
           {workIntervals.map(({ segment, identity, left, width, through }, index) => {
@@ -868,7 +885,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
             const cue = matches.get(segment)
             const insets = messageGroups.length || coverEdges ? labelInsets(left, width, cue) : undefined
             const shared = captions?.[captionIndex]
-            const fit = skipped || shared && index >= shared.first ? 'shared' : captionFit(width, scaleWidth, insets)
+            const fit = skipped || shared && index >= shared.first ? 'shared' : captionFit(width, scaleWidth, insets, cue)
             if (shared?.last === index) captionIndex++
             let neighbor: string | undefined
             if (shortCaption(fit) && cue && !cue.image) {
