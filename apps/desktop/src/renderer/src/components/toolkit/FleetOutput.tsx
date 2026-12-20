@@ -55,6 +55,8 @@ export function FleetOutput({ sample: current, metric }: { sample?: MachineOutpu
   const { input, cache, decode, reports, samples, partial } = sample
   const hit = cache?.inputTokens ? cache.readTokens * 100 / cache.inputTokens : null
   const inputPartial = partial || (input?.reports ?? 0) < reports
+  const inputSeries = samples.some(point => point.input !== undefined)
+  const reportSeries = samples[0]?.reports !== undefined
   const bucketRate = (tokens: number) => rate(tokens, OUTPUT_BUCKET_MS, partial)
   const outputs = samples.map(point => point.outputTokens)
   const latest = outputs.at(-1)!
@@ -70,22 +72,23 @@ export function FleetOutput({ sample: current, metric }: { sample?: MachineOutpu
       </dl>
     </div>
     <div className="fleet-output__legend">
-      <span>Output</span>{input && <span className="fleet-output__input">Input</span>}
-      <span className="fleet-output__reports">Reports</span>
-      <small>{input ? 'tok/s · separate scales' : 'tok/s'}</small>
+      <span>Output</span>{inputSeries && <span className="fleet-output__input">Input</span>}
+      <span className="fleet-output__reports">{reportSeries ? 'Reports' : 'Reports unavailable'}</span>
+      <small>{inputSeries ? 'tok/s · separate scales' : 'tok/s'}</small>
     </div>
-    <PerformanceTrend live={!pinned} color="var(--green)" unit="tok/s" label={input ? 'Output and input per second' : 'Output per second'}
+    <PerformanceTrend live={!pinned} color="var(--green)" unit="tok/s" label={inputSeries ? 'Output and input per second' : 'Output per second'}
       bins={{
         ticks: [...ticks, pinned ? 'Pinned' : 'Now'], peakIndex, durationMs: OUTPUT_BUCKET_MS,
-        reference: sample.outputTokens * 1000 / sample.windowMs, ...(input && { barColor: 'var(--blue)' }),
+        reference: sample.outputTokens * 1000 / sample.windowMs, ...(inputSeries && { barColor: 'var(--blue)' }),
         selected: inspection?.point ?? null,
         onSelect: point => setInspection(point ? { point, window: sample } : null)
       }}
       points={samples.map(point => ({
-        id: String(point.at), at: point.at, reports: point.reports, value: point.outputTokens / bucketSeconds,
+        id: String(point.at), at: point.at, value: point.outputTokens / bucketSeconds,
+        ...(point.reports !== undefined && { reports: point.reports }),
         ...(point.input && { bar: point.input.tokens / bucketSeconds }),
         detail: <><b>Output {bucketRate(point.outputTokens)}</b>{input && <> · <b>Input {point.input
-          ? rate(point.input.tokens, OUTPUT_BUCKET_MS, partial || point.input.reports < point.reports) : '—'}</b></>}</>
+          ? rate(point.input.tokens, OUTPUT_BUCKET_MS, partial || point.reports === undefined || point.input.reports < point.reports) : '—'}</b></>}</>
       }))} />
     <div className="fleet-output__summary">
       <span><b>{sample.outputTokens.toLocaleString()}</b> output tokens</span>

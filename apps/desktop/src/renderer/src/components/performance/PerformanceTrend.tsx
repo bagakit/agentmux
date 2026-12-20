@@ -46,7 +46,8 @@ export function PerformanceTrend({ points, color, label, unit, bins, linked, com
   const barColor = bins?.barColor
   const barBase = 69, barSize = 16
   const baseline = barColor ? barBase : 43
-  const reportMax = bins ? Math.max(0, ...points.map(point => point.reports ?? 0)) : 0
+  const reportMax = bins && points.some(point => point.reports !== undefined)
+    ? Math.max(0, ...points.map(point => point.reports ?? 0)) : undefined
   const height = bins ? baseline + 10 : 48
   // A load history is ordered by observation, not divided into equal time bins.
   let peakIndex = bins?.peakIndex ?? -1
@@ -156,7 +157,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, linked, com
         return <rect key={id} x={x(i) - step * .34} y={barBase - barHeight} width={step * .68} height={barHeight} rx=".9"
           fill={index === i ? barColor : undefined} opacity={index === i ? 1 : .78} />
       })}</g>}
-      {bins && <g className="performance-trend__reports" aria-hidden="true">
+      {reportMax !== undefined && <g className="performance-trend__reports" aria-hidden="true">
         {points.map(({ id, reports }, i) => <rect key={id} x={x(i) - step * .36} y={height - 5}
           width={step * .72} height="4" rx="1" fillOpacity={reports ? .28 + .72 * reports / reportMax : 0}
           stroke={index === i ? 'var(--text)' : reports ? 'none' : 'var(--line)'} vectorEffect="non-scaling-stroke" />)}
@@ -179,7 +180,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, linked, com
         {available(point.value) ? <circle cx={x(index)} cy={y(point.value)} r="2.5" /> : null}</g> : null}
     </svg>
     {bins && <div className="performance-trend-scales" aria-hidden="true">
-      <b style={{ top: (height - 3) / height * 100 + '%' }}>≤{scale.format(reportMax)}</b>
+      {reportMax !== undefined && <b style={{ top: (height - 3) / height * 100 + '%' }}>≤{scale.format(reportMax)}</b>}
       {levels.map(n =>
         <span key={n} style={{ top: y(n) / height * 100 + '%' }}>{scale.format(n)}</span>)}
       {barColor && (barMax ? [barMax, 0] : [0]).map(n =>
