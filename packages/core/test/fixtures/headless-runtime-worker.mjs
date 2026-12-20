@@ -35,7 +35,7 @@ const fixture = { ...original,
 }
 const owner = await startHeadlessAgentMux({
   ...(process.env.AGENTMUX_TEST_MEMORY_STORE === '1' ? { store: new AgentMuxMemoryAgentSessionStore() } : {}),
-  ...(process.env.AGENTMUX_TEST_DISABLE_AUTOMATIC_BACKUPS === '1' ? { automaticBackups: false } : {}),
+  ...(process.env.AGENTMUX_TEST_AUTOMATIC_BACKUPS === undefined ? {} : { automaticBackups: process.env.AGENTMUX_TEST_AUTOMATIC_BACKUPS === 'true' }),
   providers: [fixture],
   socketPath: join(process.env.AGENTMUX_RUNTIME_DIRECTORY, 'headless.sock')
 })

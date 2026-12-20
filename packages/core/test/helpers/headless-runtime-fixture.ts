@@ -67,7 +67,7 @@ export async function headlessFixture(options: {
     HOME: join(root, 'home'), CODEX_HOME: join(root, 'home', '.codex'),
     AGENTMUX_RUNTIME_DIRECTORY: runtimeDirectory, AGENTMUX_STATE_DIRECTORY: stateDirectory,
     ...(options.memoryStore ? { AGENTMUX_TEST_MEMORY_STORE: '1' } : {}),
-    ...(options.automaticBackups === false ? { AGENTMUX_TEST_DISABLE_AUTOMATIC_BACKUPS: '1' } : {}),
+    ...(options.automaticBackups === undefined ? {} : { AGENTMUX_TEST_AUTOMATIC_BACKUPS: String(options.automaticBackups) }),
     ...(loadOwnerSource ? { AGENTMUX_TEST_HEADLESS_SOURCE: '1', AGENTMUX_SOURCE_MUTATION_JSON: process.env.AGENTMUX_SOURCE_MUTATION_JSON,
       AGENTMUX_SOURCE_LOAD_LOG: process.env.AGENTMUX_SOURCE_LOAD_LOG } : {}),
     AGENTMUX_AGENT_SESSION_STORE: storePath, AGENTMUX_MESSAGE_QUEUE_PATH: join(stateDirectory, 'messages.ndjson') }

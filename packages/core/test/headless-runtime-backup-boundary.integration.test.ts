@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { lstat, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
+import { runStorageSourceCli } from './helpers/storage-recovery-source-cli.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { agentPromptCondition } from '../src/agent-prompt-condition.js'
 import type { AgentMuxClientEvent } from '../src/types.js'
@@ -10,21 +11,41 @@ import type { AgentMuxClientEvent } from '../src/types.js'
 const scopes: Array<Awaited<ReturnType<typeof headlessFixture>>> = []
 afterEach(async () => { for (const scope of scopes.splice(0)) await scope.cleanup() })
 describe('Headless backup boundary', () => {
-  it('schedules automatic backups on ordinary Headless startup', async () => {
-    const scope = await headlessFixture(); scopes.push(scope)
+  it('schedules automatic backups when explicitly enabled', async () => {
+    const scope = await headlessFixture({ automaticBackups: true }); scopes.push(scope)
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
     try {
       const { status } = await rpc.call('storage.recovery.status', {})
       expect(status.pending || status.state === 'capturing' || status.lastGeneration !== null,
-        'the ordinary Headless startup schedules automatic backups').toBe(true)
+        'explicit opt-in schedules automatic backups').toBe(true)
+    } finally { await rpc.dispose() }
+  }, 120_000)
+
+  it('keeps a manual CLI backup visible across ordinary restarts without scheduling another capture', async () => {
+    const scope = await headlessFixture(); scopes.push(scope)
+    const owner = scope.owner
+    const cli = await runStorageSourceCli(scope.root, scope.socketPath, ['storage', 'backup', 'create'])
+    expect(cli.code, cli.stderr).toBe(0)
+    const { generationId, manifestHash } = JSON.parse(cli.stdout).result.generation
+    const restarted = await scope.restart()
+    expect(restarted.owner.processId).not.toBe(owner.processId)
+    expect(restarted.owner.runtimeId).toBe(owner.runtimeId)
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
+    try {
+      const status = await until(async () => (await rpc.call('storage.recovery.status', {})).status,
+        value => value.lastGeneration !== null, 'retained manual backup summary')
+      expect(status).toMatchObject({ pending: false, lastGeneration: { generationId, manifestHash, verification: 'manifest-only' } })
+      const verified = (await rpc.call('storage.backup.inspect', { generationId })).generation
+      expect(verified).toMatchObject({ namespace: owner.runtimeId, manifestHash, verification: 'members',
+        coverage: expect.arrayContaining([expect.objectContaining({ sourceId: 'core.sessions', kind: 'session-database' })]) })
     } finally { await rpc.dispose() }
   }, 120_000)
 
   it.each([
-    { backup: 'disabled throughout', breakDestination: false },
-    { backup: 'destination unavailable at restart', breakDestination: true }
-  ])('keeps a healthy Agent Session/Run/PID through failed Provider probe and owner restart with backups $backup', async ({ breakDestination }) => {
-    const scope = await headlessFixture({ automaticBackups: false }); scopes.push(scope)
+    { backup: 'off by default', options: {}, breakDestination: false },
+    { backup: 'explicitly disabled and destination unavailable at restart', options: { automaticBackups: false }, breakDestination: true }
+  ])('keeps a healthy Agent Session/Run/PID through failed Provider probe and owner restart with backups $backup', async ({ options, breakDestination }) => {
+    const scope = await headlessFixture(options); scopes.push(scope)
     const client = await scope.client(), events: AgentMuxClientEvent[] = []
     client.onEvent(event => events.push(event))
     const command = resolve(import.meta.dirname, 'fixtures/fake-codex-cli.mjs')
