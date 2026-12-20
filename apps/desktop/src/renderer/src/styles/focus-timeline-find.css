@@ -1,0 +1,63 @@
+.recent-focus__record-search .focus-find-start {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  background: color-mix(in srgb, var(--blue) 10%, var(--surface-1));
+  color: var(--blue);
+}
+.recent-focus__record-search .focus-find-start:disabled { background: transparent; color: var(--text-2); cursor: default; }
+.focus-find-start:focus-visible, .focus-find:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.focus-find {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  height: 36px;
+  padding: 0 var(--sp-2) 0 48px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: 500 var(--fs-micro)/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.focus-find > :not(.focus-find__result) { flex: none; }
+.focus-find > svg { color: var(--amber-text); }
+.focus-find__count { min-width: 4ch; text-align: center; color: var(--text); }
+.focus-find__result { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); margin-inline: var(--sp-2); }
+.focus-find__result strong { max-width: 32%; font-weight: 580; }
+.focus-find__result :is(strong, span) { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.focus-find__result time { margin-left: auto; }
+@container recent-focus (width < 700px) {
+  .focus-find__result { display: grid; grid-template-columns: 1fr auto; gap: 0 var(--sp-1); line-height: 15px; }
+  .focus-find__result strong { max-width: none; }
+  .focus-find__result > span { grid-column: 1 / -1; grid-row: 2; }
+  .focus-find__result time { grid-column: 2; grid-row: 1; }
+}
+@container recent-focus (width < 480px) {
+  .focus-find__result time span { display: none; }
+  .focus-find__result { grid-template-columns: minmax(0, 1fr) auto; margin-inline: 2px; }
+}
+/* The guide follows the actual recorded time, even inside an offset group. */
+.focus-find__guide {
+  position: absolute;
+  inset: var(--focus-ruler-height) 16px 0 calc(var(--focus-name-width, 180px) + 8px);
+  pointer-events: none;
+  z-index: 2;
+}
+.focus-find__guide span { position: absolute; inset-block: 0; border-left: 1px dashed var(--amber-text); }
+.recent-focus__message[data-timeline-match] { outline: 1px dashed var(--amber-text); outline-offset: -1px; }
+.recent-focus__message[data-timeline-match="current"] {
+  outline: 2px solid var(--amber);
+  background-color: var(--amber-bg);
+  box-shadow: 0 0 0 1px var(--surface-1);
+}
+.recent-focus__message[data-timeline-match]:focus-visible { box-shadow: var(--focus-ring); }
+@media (forced-colors: active) {
+  .recent-focus__message[data-timeline-match] { outline-color: Highlight; }
+  .focus-find__guide span { border-color: Highlight; }
+}

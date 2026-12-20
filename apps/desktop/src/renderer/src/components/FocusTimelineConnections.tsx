@@ -1,3 +1,6 @@
+import { focusContextIdentityKey } from '../lib/focus-context-identity'
+import { FocusTimelineMatchContext } from './FocusTimelineFind'
+import { useMailEdges, useTrackMail } from './FocusTimelineMail'
 import { dequal } from 'dequal'
 import { memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -258,14 +261,25 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
     }
     return to ? indexAnchors(to).arrival(step.message)?.target : step.message.arrival
   })
-  const selected = useRef(trace.selectedKey)
+  const match = useContext(FocusTimelineMatchContext)
+  const recipient = match?.origin?.presentationReference
+  const mail = useTrackMail(recipient && focusContextIdentityKey(recipient.hostId, recipient.agentSessionId))
+  const matchKey = useMemo(() => {
+    if (!match?.current) return
+    const arrivals = mail.filter(item => item.direction === 'received' && item.record === match.current)
+    return arrivals.length === 1 ? arrivals[0]!.key : undefined
+  }, [match?.current, mail])
+  const selectedKey = trace.selectedKey ?? matchKey
+  const highlighted = matchKey && !trace.selectedKey
+    ? paths.find(path => path.kind === 'communication' && path.origin?.message?.key === matchKey) : undefined
+  const selected = useRef(selectedKey)
   const currentRange = useRef(range)
   const refresh = useRef<(() => void) | undefined>(undefined)
   useLayoutEffect(() => {
-    selected.current = trace.selectedKey
+    selected.current = selectedKey
     currentRange.current = range
     refresh.current?.()
-  }, [range, trace.selectedKey])
+  }, [range, selectedKey])
   useLayoutEffect(() => {
     const layer = svg.current, tracks = layer?.parentElement
     if (!tracks || !layer) return
@@ -386,13 +400,14 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
   }, [edges])
   return <>
     <TimelineDrawing timeline formatEventTime={formatEventTime} laneOrigins={lanes} svg={svg} paths={paths}
-      onTrace={trace.begin} pinned={trace.path} />
+      onTrace={trace.begin} pinned={trace.path} highlighted={highlighted} />
     {trace.panel}
   </>
 }
 
 export function FocusTimelineConnections(props: TimelineScope) {
   const scope = useContext(FocusRelations)
+  useMailEdges(scope?.mailEdges ?? scope?.edges)
   const setTracks = scope?.setTracks
   useLayoutEffect(() => {
     setTracks?.(true)

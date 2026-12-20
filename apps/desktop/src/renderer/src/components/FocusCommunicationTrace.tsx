@@ -10,6 +10,8 @@ import type { MessageTarget } from '../lib/focus-timeline-messages'
 import type { TimeWindow } from '../lib/timeline-scale'
 import type { Connection, FocusCardConnection } from './FocusConnectionDrawing'
 import { FocusRelations } from './FocusCardRelations'
+import { useClipMarkdown } from './FocusExcerpt'
+import { useTraceExcerpt } from './FocusTimelineMail'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
 const Previous = semanticIconComponent('navigation.previous')
@@ -19,7 +21,7 @@ const Read = semanticIconComponent('object.conversation')
 const Locate = semanticIconComponent('action.locate')
 const Arrow = semanticIconComponent('conversation.outgoing')
 const arrival = { input: 'Input', delivered: 'Delivered', submitted: 'Notification submitted', concurrent: 'Both working' }
-type Format = (at: number) => string
+type Format = (at: number, compact?: boolean) => string
 
 function Original({ step, time, target }: { step: FocusCommunicationStep; time: Format; target: MessageTarget | undefined }) {
   const [result, setResult] = useState<{ body?: string; error?: string } | null>(null)
@@ -39,7 +41,9 @@ function Original({ step, time, target }: { step: FocusCommunicationStep; time: 
     })
   }
   return <Dialog.Root open={!!result} onOpenChange={open}>
-    <Dialog.Trigger asChild><IconButton type="button" aria-label="Read original message" title="Read original message"><Read size={15} /></IconButton></Dialog.Trigger>
+    <Dialog.Trigger asChild><IconButton type="button" className="focus-trace__read" aria-label="Read original message">
+      <Read size={15} /><span>Read original</span>
+    </IconButton></Dialog.Trigger>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
       <Dialog.Content className="dialog-surface focus-trace-original" onKeyDown={event => event.stopPropagation()}>
@@ -121,6 +125,8 @@ const TraceBar = memo(function TraceBar({ selection, steps, index, time, kind, r
 }) {
   const dock = useRef<HTMLDivElement>(null)
   const step = steps[index]
+  const excerpt = useTraceExcerpt(step)
+  const markdown = useClipMarkdown(excerpt)
   useLayoutEffect(() => { dock.current?.focus({ preventScroll: true }) }, [selection])
   const end = () => {
     const anchor = svg.current?.querySelector<SVGGElement>('[aria-pressed=true]') ??
@@ -141,7 +147,8 @@ const TraceBar = memo(function TraceBar({ selection, steps, index, time, kind, r
   }
   const previous = step && steps.find(item => item.message.messageId === step.message.trace.replyTo &&
     item.message.trace.sequence < step.message.trace.sequence)
-  const detail = kind && receivedAt !== undefined ? { kind, at: receivedAt } : step?.message.arrival
+  const endpoint = kind && receivedAt !== undefined ? { kind, at: receivedAt } : undefined
+  const stamp = step && `Sent ${time(step.message.at)} · ${endpoint ? arrival[endpoint.kind] + ' ' + time(endpoint.at) : 'Endpoints not in view'}`
   return <div className="focus-trace" tabIndex={-1} role="group" aria-label="Trace thread" ref={dock}
     onKeyDown={event => {
       if (event.target instanceof HTMLSelectElement || event.defaultPrevented || event.nativeEvent.isComposing ||
@@ -155,7 +162,7 @@ const TraceBar = memo(function TraceBar({ selection, steps, index, time, kind, r
     }}>
     {step ? <>
       <IconButton type="button" aria-label="Previous message in thread" title="Previous message (←)" disabled={!index} onClick={() => move(-1)}><Previous size={14} /></IconButton>
-      <span className="focus-trace__position" title={step.coverage}>{index + 1} / {steps.length}</span>
+      <span className="focus-trace__position" title={step.coverage} aria-description={step.coverage}>{index + 1} / {steps.length}</span>
       <IconButton type="button" aria-label="Next message in thread" title="Next message (→)" disabled={index + 1 === steps.length} onClick={() => move(1)}><Next size={14} /></IconButton>
       {selection.choices.length > 1 && <select aria-label="Threads on this arrow" value={selection.thread}
         onChange={event => {
@@ -163,12 +170,20 @@ const TraceBar = memo(function TraceBar({ selection, steps, index, time, kind, r
           if (choice) select({ ...selection, ...choice })
         }}>{selection.choices.map((choice, i) => <option value={choice.thread} key={choice.thread}>Thread {i + 1}</option>)}</select>}
       <span className="focus-trace__step" aria-live="polite" aria-atomic="true">
-        <strong title={step.sender}>{step.sender}</strong><Arrow size={13} aria-label="to" /><strong title={step.recipient}>{step.recipient}</strong>
-        <span title={step.coverage}>{time(step.message.at)} · {kind ? arrival[kind] : 'Endpoints not in view'}</span>
+        <span className="focus-trace__route">
+          <strong title={step.sender}>{step.sender}</strong><Arrow size={13} aria-label="to" /><strong title={step.recipient}>{step.recipient}</strong>
+        </span>
+        {excerpt ? <span className="focus-trace__excerpt" dir="auto" title={markdown?.plain ?? excerpt}>{markdown?.formatted ?? excerpt}</span>
+          : <span className="focus-trace__fallback">No excerpt available</span>}
+        <span className="focus-trace__time" title={`${stamp} · ${step.coverage}`}>
+          <span>{stamp}</span>
+          <span>{endpoint ? <>{arrival[endpoint.kind]} <time dateTime={new Date(endpoint.at).toISOString()}>{time(endpoint.at, true)}</time></>
+            : <>Sent {time(step.message.at, true)}</>}</span>
+        </span>
       </span>
       {previous && previous !== steps[index - 1] && <button type="button" className="focus-trace__parent" onClick={() => show(previous)}>In reply to #{steps.indexOf(previous) + 1}</button>}
       {canFrame && <IconButton type="button" title="Zoom to message" aria-label="Zoom to message" onClick={() => show(step)}><Locate size={14} /></IconButton>}
-      <Original step={step} key={step.message.key} time={time} target={detail} />
+      <Original step={step} key={step.message.key} time={time} target={endpoint ?? step.message.arrival} />
     </> : <span role="status">Message outside the loaded thread</span>}
     <IconButton type="button" aria-label="Exit thread trace" title="Exit thread trace (Esc)" onClick={end}><Close size={14} /></IconButton>
   </div>

@@ -17,6 +17,7 @@ import { completedNativeReply } from '@agentmux/client-ui/conversation-files'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusHierarchyFacts, FocusProjectLane } from '../lib/focus-project-lanes'
 import { ConversationMessage } from '@agentmux/client-ui/components/ConversationMessage'
+import { ShowOnTimeline, type LocateRecords } from './FocusTimelineFind'
 import { FocusSpeakerAvatar } from './FocusSpeakerAvatar'
 import type { FocusDescribeSpeaker } from '../lib/conversation-sender-details'
 import { WindowOverlayPortal } from './WindowOverlayHost'
@@ -31,6 +32,7 @@ const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
 export type FocusMessageReader = {
+  onLocate?: { now: number; begin: LocateRecords }
   scope: string | undefined
   messages: readonly ConversationRecord[]; loading: boolean; coverage: string; error: string | null
   onMessage(message: ConversationRecord): void
@@ -402,6 +404,8 @@ function FocusRecordBrowser({ reader, overview, selectedId, describeSpeaker, tim
           onChange={event => setQuery(event.currentTarget.value)} />
         <button type="button" aria-pressed={peers} onClick={() => setPeers(!peers)}>Other agents</button>
         <span role="status">{results.length} / {messages.length}</span>
+        {reader.onLocate && (needle || peers) && results.length > 0 &&
+          <ShowOnTimeline results={results} selectedId={selectedId} now={reader.onLocate.now} onLocate={reader.onLocate.begin} />}
       </div>
       {messages.length && !results.length ? <p role="status">No matches in loaded records.</p> : null}
       <FocusRecordList messages={results} selectedId={selectedId} describeSpeaker={describeSpeaker} onMessage={reader.onMessage} time={time} />

@@ -25,6 +25,7 @@ export const FocusRelations = createContext<{
   edges: readonly FocusCardConnection[]
   cardEdges?: readonly FocusCardConnection[]
   originals?: readonly FocusCardConnection[]
+  mailEdges?: readonly FocusCardConnection[]
   pin?: (keys: ReadonlySet<string> | null) => void
   unplaced?: readonly FocusCommunicationStep[]
   notice: ReactNode
@@ -166,8 +167,9 @@ export function FocusRelationScope({ creation, timeline, creations, contexts, se
         unplaced.push(...group.unplaced)
       }
     }
-    const drawable = originals.filter(pair => visible.has(pair.from) && visible.has(pair.to))
-    return { edges: [...origins, ...mergeTimelineMessages(drawable)], originals, cardEdges, unplaced }
+    const mailEdges = mergeTimelineMessages(originals)
+    const drawable = mailEdges.filter(pair => visible.has(pair.from) && visible.has(pair.to))
+    return { edges: [...origins, ...drawable], mailEdges, originals, cardEdges, unplaced }
   }, [creations, windows, participants, confirmedRuntimes, originalCards, endpoints, selectedKey, tracks, origins, visible])
   const failures = reading.sources.filter(source => source.issues.events)
   const notice = failures.length ? <div className="focus-message-connection-notice" role="status" title={failures.map(s => s.issues.events).join('\n')}>

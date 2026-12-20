@@ -6,6 +6,7 @@ import type { AgentConversationRecord } from '@agentmux/core/conversation'
 import { capturedTimelineExcerpt } from '@agentmux/core/timeline'
 import { looksLikeMarkdown, markdownCaption } from '@agentmux/client-ui/agent-markdown'
 import { capturedClipHints } from './captured-timeline-presentation'
+import type { FocusTimelineMail } from './focus-timeline-mail'
 import type { FocusWorkInterval } from './focus-work-history'
 
 export type FocusClipCue = {
@@ -36,15 +37,18 @@ export function focusClipText(body: string) {
   return splitPastedImageReferences(body.slice(0, 16384)).flatMap(part => part.kind === 'text' ? [part.text] : []).join(' ').trim()
 }
 
-function hasHiddenParts({ contentParts, input, original }: AgentConversationRecord) {
+function hasHiddenParts({ contentParts, input, original, records }: AgentConversationRecord) {
   const hidden = (part: typeof contentParts[number]) => part.contentRole !== undefined ||
     part.contentEligibility === 'private' || part.contentEligibility === 'unconfirmed'
   return contentParts.some(hidden) || input?.contentParts.some(hidden) ||
-    (original.kind === 'native' && original.item.contentParts.some(hidden))
+    (original.kind === 'native' && original.item.contentParts.some(hidden)) ||
+    records?.some(({ original: source }) => source.kind === 'native'
+      ? source.item.contentParts.some(hidden)
+      : source.item.contentEligibility === 'private' || source.item.contentEligibility === 'unconfirmed')
 }
 
-// A recorded peer can speak in the conversation. It must never supply the
-// working interval's caption, which belongs to the agent on this track.
+// A peer can speak in the conversation. This excerpt alone never establishes
+// authorship of work or an outbound message on another track.
 export function focusPeerExcerpt(record: AgentConversationRecord) {
   const { original, input, author } = record
   if (record.role !== 'message' || author?.kind !== 'agent' || author.agentSessionId === record.agentSessionId ||
@@ -54,7 +58,9 @@ export function focusPeerExcerpt(record: AgentConversationRecord) {
     if (item.contentEligibility === 'private' || item.contentEligibility === 'unconfirmed' ||
         item.a2aNotificationId || capturedClipHints(item)?.displaySkipClip) return
   }
-  if (original.kind === 'native' && original.item.conversation?.adoptedInput?.trigger) return
+  if ((original.kind === 'native' && original.item.conversation?.adoptedInput?.trigger) ||
+      record.records?.some(({ original: source }) => source.kind === 'captured' &&
+        (source.item.a2aNotificationId || capturedClipHints(source.item)?.displaySkipClip))) return
   return capturedTimelineExcerpt(focusClipText(parseAgentMuxMessagePrefix(record.content)?.body ?? record.content))?.trim()
 }
 
@@ -179,10 +185,11 @@ type ClipSpan = Pick<FocusWorkInterval, 'startAt' | 'endAt' | 'end'> & { run: { 
 
 /** Sweep original, half-open work intervals once. An ambiguous overlap has
  * no owner unless the original input identifies a unique Run. */
-export function matchFocusClipCues<T extends ClipSpan>(spans: T[], cues: readonly FocusClipCue[], now: number) {
-  const result = new Map<T, FocusClip>()
-  const groups = new Map<T, FocusClipCue[]>()
-  if (!cues.length || !spans.length) return result
+function groupClipEvents<T extends ClipSpan, C extends Pick<FocusClipCue, 'at' | 'runId'>>(
+  spans: readonly T[], cues: readonly C[], now: number
+) {
+  const groups = new Map<T, C[]>()
+  if (!cues.length || !spans.length) return groups
   const ordered = spans.filter(span => span.end === 'current' || span.end === 'state-change' || span.end === 'run-ended')
     .sort((a, b) => a.startAt - b.startAt)
   const open = new Set<T>()
@@ -202,6 +209,35 @@ export function matchFocusClipCues<T extends ClipSpan>(spans: T[], cues: readonl
     if (group) group.push(cue)
     else groups.set(owner, [cue])
   }
-  for (const [span, group] of groups) result.set(span, focusClipStory(group)!)
+  return groups
+}
+
+export function matchFocusClipCues<T extends ClipSpan>(spans: readonly T[], cues: readonly FocusClipCue[], now: number) {
+  const result = new Map<T, FocusClip>()
+  for (const [span, group] of groupClipEvents(spans, cues, now)) result.set(span, focusClipStory(group)!)
+  return result
+}
+
+export type FocusClipMail = {
+  latest: FocusTimelineMail
+  count: number
+  entries: readonly FocusTimelineMail[]
+}
+
+// Mail is a separate reading aid, never a Query, Reply or new work event.
+// The original input dates a receipt, even when it followed a delayed send.
+export function matchFocusClipMail(spans: readonly FocusWorkInterval[], mail: readonly FocusTimelineMail[], now: number) {
+  const result = new Map<FocusWorkInterval, FocusClipMail>()
+  if (!mail.length || !spans.length) return result
+  const ordered = mail.filter(item => item.runId && Number.isFinite(item.at)).sort((a, b) => a.at - b.at)
+  for (const [span, group] of groupClipEvents(spans, ordered, now)) {
+    if (!span.startKnown || span.end === 'current') continue
+    const sent = group.filter(item => item.direction === 'sent')
+    const messages = sent.length ? sent : group
+    // Keep the same preview budget as dialogue, including the latest line
+    // named on the clip. Incoming text stays behind its own direction label.
+    const entries = messages.length <= 12 ? messages : [messages[0]!, ...messages.slice(-11)]
+    result.set(span, { latest: messages.at(-1)!, count: messages.length, entries })
+  }
   return result
 }

@@ -24,7 +24,7 @@ export function FocusTimelineEventPreview({ facts, anchor, onClose, onMouseEnter
   const hasFilm = !!facts.frames?.length
   const pointerGate = useContext(PointerRestGateContext)
   const grouped = facts.nearby?.[0]?.when === 'group'
-  const hasLines = !!facts.lines?.length || !!facts.nearby?.length
+  const hasLines = !!facts.lines?.length || !!facts.dialogue?.length || !!facts.nearby?.length
   const element = useRef<HTMLDivElement>(null), id = useId()
   useLayoutEffect(() => {
     const surface = element.current, header = anchor.closest('.recent-focus')?.querySelector<HTMLElement>('.recent-focus__header')
@@ -71,7 +71,7 @@ export function FocusTimelineEventPreview({ facts, anchor, onClose, onMouseEnter
       {facts.dialogue.map((line, index) => <Fragment key={index}>
         {index === 1 && !!facts.omitted && <small>{facts.omitted} more records between excerpts</small>}
         <div className="recent-focus__story-line" role="listitem" data-cue-source={line.source}>
-          <div><strong>{line.source}</strong><time>{line.at}</time></div>
+          <div><strong>{'peer' in line ? <>{line.source === 'Sent' ? 'Sent to' : 'Received from'} <bdi>{line.peer}</bdi></> : line.source}</strong><time>{line.at}</time></div>
           <p className="recent-focus__event-excerpt" dir="auto"><FocusExcerpt text={line.text} /></p>
         </div>
       </Fragment>)}

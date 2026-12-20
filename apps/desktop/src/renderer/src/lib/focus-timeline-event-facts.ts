@@ -1,5 +1,5 @@
 import type { FocusMessageLine } from './focus-message-context'
-import { focusExcerptLabel, isSpokenCue, type FocusClipCue, type FocusClip } from './focus-work-clips'
+import { focusExcerptLabel, isSpokenCue, type FocusClipCue, type FocusClip, type FocusClipMail } from './focus-work-clips'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import type { AgentFocusHistoryIdentity } from './agent-focus'
 import type { FocusVisit } from './focus-time-window'
@@ -14,7 +14,8 @@ export type FocusTimelineEventFacts = {
   time: string
   duration?: string
   lines?: { source: 'Query' | 'Reply'; text: string; at: string; count: number }[]
-  dialogue?: { source: 'Query' | 'Reply'; text: string; at: string }[]
+  dialogue?: ({ source: 'Query' | 'Reply'; text: string; at: string } |
+    { source: 'Sent' | 'Received'; peer: string; text: string; at: string })[]
   nearby?: readonly FocusMessageLine[]
   recap?: string
   omitted?: number
@@ -57,7 +58,7 @@ export function focusClipDetails(clip: FocusClip, time: FocusTimeFormatters) {
 }
 
 export function focusWorkingFacts(segment: Pick<FocusWorkInterval, 'startAt' | 'startKnown' | 'endAt' | 'end'>, time: FocusTimeFormatters, identity: AgentFocusHistoryIdentity | undefined,
-  current: { name: string; project?: string | undefined } | undefined, now: number, cue?: FocusClip): FocusTimelineEventFacts {
+  current: { name: string; project?: string | undefined } | undefined, now: number, cue?: FocusClip, mail?: FocusClipMail): FocusTimelineEventFacts {
   const active = segment.end === 'current' && current !== undefined
   const through = active ? now : segment.endAt
   const complete = segment.end === 'state-change' || segment.end === 'run-ended' || active
@@ -67,7 +68,13 @@ export function focusWorkingFacts(segment: Pick<FocusWorkInterval, 'startAt' | '
     kind: 'work', name: active ? current.name : identity?.name ?? (current ? `${current.name} · Current Context` : 'Recorded Context'),
     event: cue?.source === 'Observation' ? `Reply snapshot · Author unknown · ${time.clock(cue.at)}` : 'Working observation',
     ...(cue?.source === 'Observation' && { recap: cue.text }),
-    ...(cue && focusClipDetails(cue, time)),
+    ...(cue ? focusClipDetails(cue, time) : mail && {
+      dialogue: mail.entries.map(item => ({
+        source: item.direction === 'sent' ? 'Sent' as const : 'Received' as const,
+        peer: item.peer, text: item.excerpt, at: time.clock(item.at)
+      })),
+      omitted: mail.count - mail.entries.length
+    }),
     time: `${segment.startKnown ? 'Started' : 'Observed'} ${stamp(segment.startAt, time)} → ${active ? 'Now' : known(segment.endAt) ? stamp(segment.endAt, time) : 'End not recorded'}`,
     ...(bounded ? { duration: `${segment.startKnown ? '' : 'Observed for at least '}${formatDuration(through! - segment.startAt)}` } : {}),
     project: active && current.project ? `Current project · ${current.project}` : identity?.project ? `Observed Context project · ${identity.project.name}` : 'Project not recorded',

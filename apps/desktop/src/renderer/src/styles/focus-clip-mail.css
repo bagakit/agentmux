@@ -1,0 +1,32 @@
+/* The existing work button owns the whole interval. Keep its baseline
+   available below markers and reserve room for the outgoing excerpt. */
+.recent-focus__clip-mail {
+  position: absolute;
+  inset: auto 5px 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.recent-focus__clip-mail[data-below] { bottom: 0; line-height: 11px; }
+.recent-focus__clip-mail[data-compact] {
+  inset-inline: 0;
+  justify-content: center;
+  gap: 1px;
+  font-size: 9px;
+}
+.recent-focus__clip-mail svg { flex: none; max-width: 100%; }
+.recent-focus__clip-mail > span { overflow: hidden; text-overflow: ellipsis; }
+.recent-focus__clip-mail > span:first-of-type:not(:last-child) {
+  flex: none;
+  max-width: 45%;
+  font-weight: 600;
+}
+.recent-focus__clip-mail > span[dir] { color: var(--text); }
+.recent-focus__clip-mail .markdown-excerpt { white-space: inherit; }
+.recent-focus__story-line:is([data-cue-source='Sent'], [data-cue-source='Received']) strong {
+  overflow-wrap: anywhere;
+}

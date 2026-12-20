@@ -127,9 +127,10 @@ function CardConnectionHint({ edge, x, y, placement, formatEventTime }: Connecti
 
 /** The owner supplies geometry. Cards and tracks share direction, color, hit
  * testing, keyboard inspection and the same original, scoped evidence. */
-export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigins, formatEventTime, onTrace, pinned }: {
+export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigins, formatEventTime, onTrace, pinned, highlighted }: {
   onTrace?: (edge: Connection) => void
   pinned?: Connection | undefined
+  highlighted?: Connection | undefined
   svg: RefObject<SVGSVGElement | null>
   paths: readonly Connection[]
   timeline?: boolean
@@ -247,7 +248,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
   }, [paths, svg, timeline, laneOrigins, onTrace])
 
   const preview = pinned ? null : pointer ?? keyboard
-  const active = pinned ?? (preview && paths.find(edge => sameEndpoints(edge, preview.edge)))
+  const active = pinned ?? (preview && paths.find(edge => sameEndpoints(edge, preview.edge))) ?? highlighted
   // During zoom the curve changes every frame, but the highlighted
   // elements usually stay put. Only touch inline styles on a real change.
   const fromClip = active?.clips?.from, toClip = active?.clips?.to, kind = active?.kind
