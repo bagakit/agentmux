@@ -328,7 +328,9 @@ async function main(): Promise<number> {
     const original = 'unix:' + defaultAgentMuxControlSocketPath()
     // Managed local shells receive the original Core socket in their environment.
     // A named endpoint always stays exact, including an explicit Unix Core socket.
-    if (!selected || endpointSelector === undefined && selected === original) endpointSelector = original + '.desktop'
+    const implicitLocal = !selected || endpointSelector === undefined && selected === original
+    if (implicitLocal && (method === 'mesh.diagnose' || agentMuxRpcEnvironmentCredentials()))
+      endpointSelector = original + '.desktop'
   }
   const endpoint = await resolveAgentMuxRpcEndpoint(endpointSelector)
   if (method === 'system.endpoint' && !invocation.params.inspect) {
