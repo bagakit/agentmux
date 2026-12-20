@@ -63,6 +63,18 @@ function inventory(db: DatabaseSync, file: string) {
     incremental: pages.auto_vacuum === 2 }
 }
 
+// dbstat aggregates visit a whole B-tree before yielding their first row.
+// One page beyond the limit is sufficient to rule out a smaller allocation.
+function retainedPayload(db: DatabaseSync, limit: number): number {
+  if (!limit) return 0
+  let bytes = 0
+  for (const row of db.prepare("SELECT payload FROM dbstat WHERE name <> 'sqlite_schema'").iterate()) {
+    bytes += Number(row.payload)
+    if (bytes >= limit) break
+  }
+  return bytes
+}
+
 async function lock(resources: AsyncDisposableStack, path: string) {
   const lease = resources.use(await open(path, constants.O_RDWR | flags))
   if (!native.tryLock(lease.fd)) busy()
@@ -185,16 +197,15 @@ export async function compactSessionDatabase(directory: string, apply: boolean) 
       return { status: 'already-incremental', before }
     }
     if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete') busy()
+    // Extent accounting alone can take tens of seconds on a fragmented
+    // APFS volume. Check space before that work and again before writing.
+    await requireRecoverySpace(directory, source.size)
     const exclusive = darwinPrivateBytes(held)
     if (exclusive === undefined || exclusive > source.blocks * 512n) unavailable()
-    // Do not write a full candidate when the surviving rows alone exceed
-    // the allocation this file can release. Only scan when sharing matters.
+    const privateBytes = Number(exclusive)
     if (exclusive < source.size - BigInt(before.freePageBytes)) {
-      let payload = 0
-      for (const row of db.prepare("SELECT payload FROM dbstat WHERE aggregate = TRUE AND name <> 'sqlite_schema'").iterate()) {
-        payload += Number(row.payload)
-        if (payload >= Number(exclusive)) return { status: 'shared', before, privateBytes: Number(exclusive) }
-      }
+      const payloadLowerBoundBytes = retainedPayload(db, privateBytes)
+      if (payloadLowerBoundBytes >= privateBytes) return { status: 'shared', before, privateBytes, payloadLowerBoundBytes }
     }
     const initial = available(directory)
     await requireRecoverySpace(directory, source.size)
@@ -212,7 +223,7 @@ export async function compactSessionDatabase(directory: string, apply: boolean) 
     const after = inventory(candidate, pending)
     const stagedAvailableBytes = available(directory)
     if (finished.blocks * 512n >= exclusive || finished.size >= source.size)
-      return { status: 'no-gain', before, candidate: after, privateBytes: Number(exclusive) }
+      return { status: 'no-gain', before, candidate: after, privateBytes }
 
     db.exec('BEGIN')
     candidate.exec('BEGIN')
@@ -242,7 +253,7 @@ export async function compactSessionDatabase(directory: string, apply: boolean) 
     await syncDirectoryWriteParent(parent)
     fence.close()
     await held.close()
-    return { status: 'compacted', before, after, privateBytes: Number(exclusive),
+    return { status: 'compacted', before, after, privateBytes,
       allocationReductionBytes: Number(exclusive - finished.blocks * 512n),
       initialAvailableBytes: initial, stagedAvailableBytes, volumeAvailableDeltaBytes: available(directory) - initial }
   } catch (error) {
