@@ -16,7 +16,7 @@ export type InputPerformanceBlocker = { id: number; sessionId: string | null; ru
   work: InputPerformanceWork | null; stage: InputPerformanceStage }
 // Agent lookup precedes the lane. Shell lookup overlaps raw admission.
 // An unobserved interval has no value, including on a different owner.
-export const INPUT_LOCAL_PHASES = ['runtime-prepare', 'target-resolution', 'provider-send-check', 'provider-request'] as const
+export const INPUT_LOCAL_PHASES = ['runtime-prepare', 'target-resolution', 'provider-send-check', 'provider-request', 'input-journal', 'native-receipt'] as const
 type InputLocalPhase = typeof INPUT_LOCAL_PHASES[number]
 export type InputPerformancePhases = Record<InputPerformanceStage, number | null> & Partial<Record<InputLocalPhase, number>>
 export type InputPerformanceEntry = {
@@ -130,13 +130,14 @@ export function createInputPerformanceRecorder(now = () => performance.now(), wa
         localPhase(phase: InputLocalPhase, elapsed: number | undefined) {
           if (!settled && elapsed !== undefined && Number.isFinite(elapsed) && elapsed >= 0) entry.phases[phase] = elapsed
         },
-        async measure<T>(stage: Exclude<InputPerformanceStage, 'queued'>, action: () => Promise<T>): Promise<T> {
+        async measure<T>(stage: Exclude<InputPerformanceStage, 'queued'>, action: () => Promise<T>, detail?: InputLocalPhase): Promise<T> {
           const previous = entry.stage, previousStart = observed.stageStart, at = now()
           entry.stage = stage; observed.stageStart = at
           let ok = false
           try { const value = await action(); ok = true; return value } finally {
             const elapsed = Math.max(0, now() - at)
             entry.phases[stage] = (entry.phases[stage] ?? 0) + elapsed
+            if (detail) entry.phases[detail] = (entry.phases[detail] ?? 0) + elapsed
             const aggregate = stage === 'current-run' ? currentRun : stage === 'native-input' ? nativeInput : stage === 'operation' ? operation : null
             if (aggregate) add(aggregate, elapsed)
             // Failure retains its actual innermost stage; successful nesting restores the enclosing phase.

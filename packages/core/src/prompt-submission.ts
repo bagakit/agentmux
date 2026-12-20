@@ -45,8 +45,9 @@ import type {
   AgentTerminalInputChunkState
 } from './types.js'
 
-function observeInput<T>(diagnostic: InputPerformanceHandle | undefined, phase: Exclude<InputPerformanceStage, 'queued'>, read: () => Promise<T>): Promise<T> {
-  return diagnostic ? diagnostic.measure(phase, read) : read()
+function observeInput<T>(diagnostic: InputPerformanceHandle | undefined, phase: Exclude<InputPerformanceStage, 'queued'>,
+  read: () => Promise<T>, detail?: 'input-journal' | 'native-receipt'): Promise<T> {
+  return diagnostic ? diagnostic.measure(phase, read, detail) : read()
 }
 
 const TERMINAL_PROMPT_RENDER_TIMEOUT_MS = 10_000
@@ -254,7 +255,7 @@ type PromptSubmissionDeps = {
   assertUncontrolledInput?: (key: AgentPromptInputKey) => Promise<void>
   withUncontrolledInputClaim?: (key: AgentPromptInputKey, claim: () => Promise<AgentMuxStoredAgentSession>, notificationId?: string) => Promise<AgentMuxStoredAgentSession>
   /** A newly committed claim only; never invoked by receipt-only rejoin. */
-  onInputAccepted?: (key: AgentPromptInputKey, at: number) => Promise<void>
+  onInputAccepted?: (key: AgentPromptInputKey, at: number, dispatched: boolean) => Promise<void>
   assertAgentRun: (session: AgentMuxAgentSession, run: CtxmuxAdapterRun) => void
   updateExactAgentSession: (
     agentSessionId: string,
@@ -762,7 +763,8 @@ export class AgentPromptSubmissionCoordinator {
       const result = await withClaim(claim)
       if (createsClaim) {
         newClaim = { admission: structuredClone(result.promptCompletionAdmission!), terminal: structuredClone(result.terminalPromptSubmission) }
-        if (this.deps.onInputAccepted) await observeInput(diagnostic, 'input-receipt', () => this.deps.onInputAccepted!(inputKey, result.updatedAt))
+        if (this.deps.onInputAccepted) await observeInput(diagnostic, 'input-receipt',
+          () => this.deps.onInputAccepted!(inputKey, result.updatedAt, !!inputDispatch), 'input-journal')
       }
       return result
     }
@@ -1105,7 +1107,7 @@ export class AgentPromptSubmissionCoordinator {
         next.admission.native = { plan: frozenPlan, ...(result ?? { outcome: dispatchAttempted ? 'unknown' as const : 'not-applied' as const }) }
         if (result?.outcome === 'admitted') next.admission.acknowledged = true
         if (result?.outcome === 'not-applied' || !dispatchAttempted) next.admission.notApplied = true
-        await observeInput(diagnostic, 'input-receipt', () => this.deps.store.settlePromptAdmission(record, next))
+        await observeInput(diagnostic, 'input-receipt', () => this.deps.store.settlePromptAdmission(record, next), 'native-receipt')
         await refreshSession(session.agentSessionId, session.run)
         if (!dispatchAttempted) {
           if (verificationGap) control?.onNativeVerificationGap?.()

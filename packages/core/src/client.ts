@@ -1989,7 +1989,7 @@ export class AgentMuxClient {
           'The original controlled input requires its original journal gate and intent.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       },
       withUncontrolledInputClaim: (key, claim, notificationId) => this.messageQueue.withUncontrolledInputClaim(key, claim, async () => Boolean(await this.inspectAgentPromptSubmission(key)), notificationId),
-      onInputAccepted: (key, at) => this.recordAcceptedInput(key, at),
+      onInputAccepted: (key, at, dispatched) => this.recordAcceptedInput(key, at, dispatched),
       assertAgentRun: (session, run) => { this.assertAgentRun(session, run) },
       updateExactAgentSession: (agentSessionId, expectedRun, update, futureIntentId, author) =>
         this.updateExactAgentSession(agentSessionId, expectedRun, update, futureIntentId, author)
@@ -9479,9 +9479,9 @@ export class AgentMuxClient {
   }
 
   /** Journal visibility cannot revoke an already accepted input or turn its side effect into failure. */
-  private async recordAcceptedInput(key: AgentPromptInputKey, at: number): Promise<void> {
+  private async recordAcceptedInput(key: AgentPromptInputKey, at: number, dispatched = false): Promise<void> {
     try {
-      await this.messageQueue.recordInputSubmission(key, at)
+      await this.messageQueue.recordInputSubmission(key, at, dispatched)
       this.publisher.publish({ type: 'agent-input-recorded', agentSessionId: key.agentSessionId })
       this.moteInputs.changed(key.agentSessionId)
     } catch (error) {

@@ -1485,17 +1485,25 @@ export class DurableAgentMuxMessageQueue {
   }
 
   /** Called only for a newly accepted original claim. Reopening old claims never backfills rows. */
-  async recordInputSubmission(keyValue: AgentPromptInputKey, at: number): Promise<void> {
+  async recordInputSubmission(keyValue: AgentPromptInputKey, at: number, dispatched = false): Promise<void> {
     const key = validateAgentPromptInputKey(keyValue)
-    await this.withLock(async () => {
+    const recorded = async () => {
       const owner = this.inputOwnerKey(key)
-      if (!isDeepStrictEqual(owner, key)) return
+      if (!isDeepStrictEqual(owner, key)) return true
       const existing = this.db.prepare('SELECT original.json AS json FROM input_intents i JOIN records original ON original.sequence=i.intent_sequence WHERE input_id=?').get(agentInputJournalKey(key))
       if (existing) {
         const original = JSON.parse(String(existing.json)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-intent' | 'input-submission' }>
         if (!isDeepStrictEqual(original.kind === 'input-intent' ? original.intent.key : original.key, key)) throw new AgentMuxError('Another producer owns this original input identity.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-        return
+        return true
       }
+      return false
+    }
+    // The dispatch gate has already published its intent. Confirm the original
+    // key and both syncs under the same mutex without starting another writer.
+    // A hint alone never proves membership. Recheck misses in the writer.
+    if (dispatched && await this.readInputSnapshot(recorded, undefined, true)) return
+    await this.withLock(async () => {
+      if (await recorded()) return
       await this.appendRecord({ kind: 'input-submission', sequence: this.nextSequence, key, at })
     }, true)
   }
@@ -1751,8 +1759,8 @@ export class DurableAgentMuxMessageQueue {
     }
   }
 
-  private async readInputSnapshot<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T | null> {
-    try { return await this.withLock(read, false, { snapshot: true, ...(signal ? { signal } : {}) }) }
+  private async readInputSnapshot<T>(read: () => Promise<T>, signal?: AbortSignal, durableReceipt = false): Promise<T | null> {
+    try { return await this.withLock(read, durableReceipt, { snapshot: true, ...(signal ? { signal } : {}) }) }
     catch (error) {
       if (error instanceof AgentMuxError && (error.cause as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' &&
           await messageJournalAbsent(this.path)) return null
