@@ -166,12 +166,14 @@ it('keeps the original visible language and its media when a supplemental label 
   ]) {
     const old = capture({newBody:{elements:[extra]},body:{elements:[image]}})
     const translated = capture({i18n_elements:{zh_cn:[extra],en_us:[image]}})
-    for (const event of [old,translated]) {
+    const wrapped = capture({zh_cn:{elements:[extra]},elements:[image]})
+    for (const event of [old,translated,wrapped]) {
       expect(event.resources).toEqual(['img_original'])
       expect(feishuResourceType(event,'img_original')).toBe('image')
       expect(api.messageParts!(event,'structured')).toEqual([{kind:'image',resourceId:'img_original'}])
     }
     expect(visible(capture({i18n_elements:{zh_cn:[extra]}}))).toBeTruthy()
+    expect(visible(capture({zh_cn:{elements:[extra]}}))).toBeTruthy()
   }
 })
 
