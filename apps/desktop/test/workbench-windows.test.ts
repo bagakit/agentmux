@@ -829,3 +829,24 @@ it('[window-return-receipt] a document retired during native handoff cannot remo
   })
   expect((await f.store.load()).state.windows).toHaveLength(1)
 })
+
+it('covers edits during the arrangement flush and keeps native close protection on a failed final Renderer save', async () => {
+  const f = await fixture()
+  await opened(f)
+  const order: string[] = []
+  const flush = f.store.flush.bind(f.store)
+  vi.spyOn(f.store, 'flush').mockImplementation(async () => {
+    await flush()
+    order.push('arrangement saved')
+  })
+  await expect(f.owner.prepareQuit(async () => { order.push('renderer save'); throw new Error('new edit not saved') }))
+    .rejects.toThrow('new edit not saved')
+  expect(order).toEqual(['arrangement saved', 'renderer save'])
+  f.main.close()
+  expect(f.main.destroyed).toBe(false)
+  expect(f.children[0]!.destroyed).toBe(false)
+  await f.owner.prepareQuit(async () => { order.push('renderer retry') })
+  expect(order.slice(-2)).toEqual(['arrangement saved', 'renderer retry'])
+  f.main.close()
+  expect(f.main.destroyed).toBe(true)
+})

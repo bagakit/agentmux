@@ -254,3 +254,19 @@ it('storage inspection reports a stalled workface save and the installer names i
   expect(() => requireOutgoingWorkbenchStorage(stalled)).toThrow(/unsaved since .*last failure EIO/)
   expect(f.api.sessions.stop).not.toHaveBeenCalled()
 })
+
+it('Quit covers the draft entered after Main observed the earlier durable document', async () => {
+  const f = await fixture()
+  let observations = 0
+  vi.mocked(f.api.ui.requestStorageFlush).mockImplementation(async options => {
+    await f.user.read()
+    if (options?.includeFileViewReading && ++observations === 2) {
+      f.store.getState().setAgentComposerDraft('original-region', 'PRIVATE final input')
+    }
+  })
+  await f.prepareRendererUpdate('quit')
+  const reopened = new WorkbenchUserStateStore(f.user.path)
+  expect(JSON.parse((await reopened.read())!).state.agentComposerDrafts['original-region']).toBe('PRIVATE final input')
+  expect(observations).toBe(4)
+  expect(f.api.sessions.stop).not.toHaveBeenCalled()
+})

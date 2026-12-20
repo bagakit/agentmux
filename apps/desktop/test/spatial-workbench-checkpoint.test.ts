@@ -679,3 +679,108 @@ it.each(['workbench', 'local-storage', 'retry', 'direct'] as const)(
     expect(store.getState().agentComposerDrafts[sessionId]).toBe('Keep the original unsent text')
     expect(api.sessions.stop).not.toHaveBeenCalled()
   })
+
+it.each(['quit', 'reload'] as const)('does not release %s on an old Main receipt while a later layout write fails', async intent => {
+  await initialize()
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  const original = new Error('Last layout write failed')
+  const write = vi.mocked(api.spatial.commit)
+  const flush = vi.mocked(api.ui.requestStorageFlush)
+  let changed = false
+  flush.mockImplementation(async options => {
+    if (!options?.includeFileViewReading || changed) return
+    changed = true
+    write.mockRejectedValue(original)
+    addWorkface('last-edit')
+  })
+  await expect(prepareRendererUpdate(intent)).rejects.toThrow()
+  expect(changed).toBe(true)
+  expect(store.getState().tabs['last-edit']).toBeDefined()
+  expect(store.getState().agentComposerDrafts[sessionId]).toBe('Keep the original unsent text')
+  expect(api.sessions.stop).not.toHaveBeenCalled()
+  write.mockImplementation(input => owner.commit(input))
+  await prepareRendererUpdate(intent)
+  await expectDurableWorkface('last-edit')
+})
+
+it.each([false, true])('takes a bounded final checkpoint when edits overtake the first Quit receipt (observer detached=%s)', async detached => {
+  const dispose = await initialize()
+  if (detached) dispose()
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  let rounds = 0
+  vi.mocked(api.ui.requestStorageFlush).mockImplementation(async options => {
+    if (!options?.includeFileViewReading || rounds++ > 0) return
+    addWorkface('last-quit-tab')
+  })
+  await prepareRendererUpdate('quit')
+  expect(rounds).toBe(2)
+  const saved = await new AgentMuxSpatialStateStore(owner.path).read()
+  expect(saved!.graph.tabs.some(tab => tab.tabId === 'last-quit-tab')).toBe(true)
+  await expectDurableWorkface('last-quit-tab')
+})
+
+it('rejects a replaced owner instead of using the original owner’s Quit receipt', async () => {
+  await initialize()
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  let replaced = false
+  vi.mocked(api.ui.requestStorageFlush).mockImplementation(async options => {
+    if (!options?.includeFileViewReading || replaced) return
+    replaced = true
+    await initialize()
+  })
+  await expect(prepareRendererUpdate('quit')).rejects.toThrow(/owner changed/)
+  expect(api.sessions.stop).not.toHaveBeenCalled()
+  await prepareRendererUpdate('quit')
+})
+
+it('retains the window after a bounded number of overlapping Quit edits', async () => {
+  await initialize()
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  let edits = 0
+  vi.mocked(api.ui.requestStorageFlush).mockImplementation(async options => {
+    if (options?.includeFileViewReading && edits < 3) addWorkface('late-layout-' + ++edits)
+  })
+  await expect(prepareRendererUpdate('quit')).rejects.toThrow(/changed again/)
+  expect(edits).toBe(2)
+  expect(store.getState().tabs['late-layout-2']).toBeDefined()
+  vi.mocked(api.ui.requestStorageFlush).mockResolvedValue()
+  await prepareRendererUpdate('quit')
+  await expectDurableWorkface('late-layout-2')
+  expect(api.sessions.stop).not.toHaveBeenCalled()
+})
+
+it('Quit covers a newly dirty independent draft even after the first list of editors was captured', async () => {
+  await initialize()
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  const { sourceSetupDraftSession } = await import('../src/renderer/src/lib/source-setup-draft')
+  const write = vi.spyOn(api.ui, 'writeSourceSetupDraft').mockImplementation(async (_, next) => next?.revision ?? null)
+  vi.spyOn(api.ui, 'readSourceSetupDraft').mockResolvedValue(null)
+  const editor = sourceSetupDraftSession(api.ui)
+  const draft = { adding: null, selected: [] }
+  let entered = false
+  vi.mocked(api.ui.requestStorageFlush).mockImplementation(async options => {
+    if (!options?.includeFileViewReading || entered) return
+    entered = true
+    editor.edit(draft)
+  })
+  await prepareRendererUpdate('quit')
+  expect(write).toHaveBeenCalledExactlyOnceWith(null, expect.objectContaining({ draft }))
+  expect(editor.get().draft).toBe(draft)
+  expect(api.sessions.stop).not.toHaveBeenCalled()
+})
+
+it('a failed reading preference does not skip the layout checkpoint or Main storage owner', async () => {
+  const dispose = await initialize()
+  dispose()
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  const { registerTerminalReadingCheckpoint } = await import('../src/renderer/src/lib/terminal-view-observation')
+  const failure = new Error('Terminal reading not confirmed')
+  const release = registerTerminalReadingCheckpoint('original-tab-region', async () => { throw failure })
+  try {
+    addWorkface('during-reading-failure')
+    await expect(prepareRendererUpdate('quit')).rejects.toBe(failure)
+    await expectDurableWorkface('during-reading-failure')
+    expect(api.ui.requestStorageFlush).toHaveBeenCalledWith({ includeFileViewReading: true })
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  } finally { release() }
+})
