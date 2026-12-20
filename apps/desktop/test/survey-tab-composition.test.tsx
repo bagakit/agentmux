@@ -75,7 +75,8 @@ const captured = (kind: 'tab' | 'page' = 'tab') => captureSurveyCompositionSourc
   ? { kind, tabId: source().id } : { kind, regionId: 'composition-page', browserId: 'composition-page' })!
 const request = (kind: 'tab' | 'page' = 'tab') => ({ requestId: 'original-composition-request', sources: [captured(kind)], target: destination() })
 const click = async (element: HTMLElement) => { expect(element).toBeDefined(); await act(async () => element.click()) }
-const named = (label: string) => [...document.querySelectorAll<HTMLElement>('button,[role=menuitem]')].find(element => element.getAttribute('aria-label') === label || element.textContent === label)!
+const named = (label: string) => [...document.querySelectorAll<HTMLElement>('button,[role=menuitem]')].find(element => element.getAttribute('aria-label') === label || element.textContent === label ||
+  (element.querySelector(':scope > .survey-batch-scope') && element.firstElementChild?.textContent === label))!
 const moveDialog = () => [...document.querySelectorAll<HTMLElement>('[role=dialog]')].find(element => element.querySelector('[aria-label="Destination research"]'))
 async function menu(label: string) { const element = named(label); expect(element, document.body.textContent ?? '').toBeDefined(); await act(async () => element.focus()); await act(async () => element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true }))) }
 
@@ -3134,4 +3135,140 @@ it('[survey-recent] clicks and cross-type grips use one order without promoting 
   expect(recentRows()).toEqual(expected)
   await click(document.querySelector<HTMLElement>('[data-survey-page-region-id="composition-page"] [data-survey-content-key]')!)
   expect(recentRows()[0]).toBe('composition-page')
+})
+
+async function surveyProfilePair(mode: 'single' | 'mixed-group' | 'two-pages' = 'single') {
+  const mixedGroup = mode === 'mixed-group'
+  const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const directory = await api.browser.readProfiles()
+  const profile = { ...directory.profiles.find(item => item.isDefault)!, id: '22222222-2222-4222-8222-222222222222',
+    revision: 'preview:second', isDefault: false, label: 'Other environment' }
+  vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ ...directory, sequence: 100, revision: 100, profiles: [...directory.profiles, profile] })
+  const other = await api.browser.create('target-page', 'https://target.example.test/', target.id, profile.id)
+  const state = useAppStore.getState()
+  const second = addWorkbenchRegion(state.tabs['target-tab']!, 'target-region', 'right',
+    { ...other, kind: 'browser', regionId: other.id, browserId: other.id, workspaceId: target.id })
+  const sibling = mode !== 'single' && await api.browser.create('mixed-page', 'https://mixed.example.test/', resource.id, mixedGroup ? profile.id : undefined)
+  const first = sibling ? addWorkbenchRegion(source(), 'composition-page', 'down',
+    { ...sibling, kind: 'browser', regionId: sibling.id, browserId: sibling.id, workspaceId: resource.id }) : source()
+  const group = { groupId: 'sources', name: 'Sources', collapsed: true, zoneIds: [zones.source, zones.target, 'missing-research'] }
+  useAppStore.setState({ tabs: { ...state.tabs, [first.id]: first, [second.id]: second }, surveyZoneSelection: null,
+    surveyCollectedZones: mixedGroup ? { [zones.source]: true, [zones.target]: true, 'missing-research': true } : {},
+    surveyOrganization: { ungrouped: [], groups: mixedGroup ? [group] : [] },
+    surveyPageReferences: mixedGroup ? [] : [{ regionId: 'composition-page', browserId: 'composition-page' },
+      ...(sibling ? [{ regionId: sibling.id, browserId: sibling.id }] : []), { regionId: other.id, browserId: other.id }] })
+  await checkpointSpatialWorkbench()
+  await dom.render(<App />)
+  await act(async () => vi.dynamicImportSettled())
+  await vi.waitFor(() => expect(named('Survey environment')).toBeDefined())
+  return {
+    clipboard, profile, change: async (to: 'default' | 'other') => {
+      await chooseField(named('Survey environment'), to === 'default' ? 'default' : 'profile:' + profile.id)
+      expect(useAppStore.getState().surveyProfileView).toEqual(to === 'default' ? { kind: 'default' } : { kind: 'profile', profileId: profile.id })
+    }
+  }
+}
+
+async function navigateOriginalPage() {
+  const tab = source(), page = tab.regions['composition-page']!
+  if (page.kind !== 'browser') throw new Error('Original page required')
+  await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs, [tab.id]: { ...tab, regions: {
+    ...tab.regions, [page.regionId]: { ...page, navigationId: 'changed-in-background', url: 'https://later.example.test/' }
+  } } } })))
+}
+
+it('[survey-profile] switching via the picker isolates both directions and never copies a hidden selection', async () => {
+  const { clipboard, change } = await surveyProfilePair()
+  const rows = () => [...document.querySelectorAll<HTMLElement>('.survey-page-list [data-survey-page-region-id]')]
+  const choose = () => modifiedClick(rows()[0]!.querySelector<HTMLElement>('[data-survey-content-key]')!, { metaKey: true })
+  const count = () => document.querySelector('.survey-composition-toolbar [role="status"]')?.textContent
+  expect(rows().map(row => row.dataset.surveyPageRegionId)).toEqual(['composition-page'])
+  await choose()
+  expect(count()).toBe('1 selected')
+  await change('other')
+  expect(rows().map(row => row.dataset.surveyPageRegionId)).toEqual(['target-page'])
+  expect(named('Actions for selected content')).toBeUndefined()
+  await choose()
+  expect(count()).toBe('1 selected')
+  await menu('Actions for selected content')
+  expect(named('Bookmark and close…').textContent).toContain('1 page')
+  await click(named('Copy links'))
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith('https://target.example.test/')
+  await change('default')
+  expect(rows()[0]!.querySelector('input:checked')).not.toBeNull()
+  await menu('Actions for selected content')
+  await click(named('Copy links'))
+  expect(clipboard.mock.calls[1]).toEqual(['https://source.example.test/'])
+  await change('other')
+  await navigateOriginalPage()
+  await change('default')
+  expect(count()).toBe('0 selected')
+  expect(rows()[0]!.querySelector('input:checked')).toBeNull()
+  await menu('Actions for selected content')
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('1 item unavailable')
+  expect(named('Copy links')).toBeUndefined()
+  expect(clipboard).toHaveBeenCalledTimes(2)
+})
+
+it('[survey-profile] manual groups keep their scope across Profiles and describe pages, complete Tabs and unavailable research', async () => {
+  const { clipboard, change } = await surveyProfilePair('mixed-group')
+  const group = () => document.querySelector<HTMLElement>('[data-survey-list-group="sources"] .survey-list-group-toggle')!
+  expect(group().getAttribute('aria-expanded')).toBe('false')
+  await modifiedClick(group(), { ctrlKey: true })
+  await change('other')
+  expect(group().getAttribute('aria-pressed')).toBe('false')
+  expect(named('Actions for selected groups')).toBeUndefined()
+  await change('default')
+  expect(group().getAttribute('aria-pressed')).toBe('true')
+  await menu('Actions for selected groups')
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('1 research item unavailable')
+  for (const action of ['Copy links', 'Copy page summaries', 'Derive with Agent…', 'Bookmark and close…'])
+    expect(named(action).querySelector('small')?.textContent).toBe('2 pages')
+  expect(named('Close selected…').querySelector('small')?.textContent).toBe('1 Tab · 4 panels')
+  expect(named('Move selected to list group').querySelector('small')?.textContent).toBe('1 research item')
+  await click(named('Copy links'))
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith('https://source.example.test/\nhttps://mixed.example.test/')
+})
+
+it('[survey-profile] partial navigation keeps the other original page available, even in the same Tab', async () => {
+  const { clipboard, change } = await surveyProfilePair('two-pages')
+  for (const row of document.querySelectorAll<HTMLElement>('.survey-page-list [data-survey-content-key]'))
+    await modifiedClick(row, { metaKey: true })
+  expect(document.querySelector('.survey-composition-toolbar [role="status"]')?.textContent).toBe('2 selected')
+  await change('other')
+  await navigateOriginalPage()
+  await change('default')
+  expect(document.querySelector('.survey-composition-toolbar [role="status"]')?.textContent).toBe('1 selected')
+  await menu('Actions for selected content')
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('1 item unavailable')
+  expect(named('Close selected…').querySelector('small')?.textContent).toBe('1 page')
+  await click(named('Copy links'))
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith('https://mixed.example.test/')
+})
+
+it('[survey-profile] a late summary and an open close preview cannot follow a Profile switch', async () => {
+  const { clipboard, change, profile } = await surveyProfilePair('two-pages')
+  let resolve!: (text: string) => void
+  const summary = new Promise<string>(done => { resolve = done })
+  const read = vi.spyOn(api.browser, 'readPageSummary').mockReturnValueOnce(summary)
+  for (const row of document.querySelectorAll<HTMLElement>('.survey-page-list [data-survey-content-key]'))
+    await modifiedClick(row, { metaKey: true })
+  await menu('Actions for selected content')
+  expect(named('Copy page summaries').querySelector('small')?.textContent).toBe('2 pages')
+  await click(named('Copy page summaries'))
+  expect(read).toHaveBeenCalledTimes(1)
+  await change('other')
+  await act(async () => resolve('Original environment summary'))
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(clipboard).not.toHaveBeenCalled()
+  await change('default')
+  await menu('Actions for selected content')
+  await click(named('Close selected…'))
+  expect(document.querySelector('.survey-batch-dialog')?.textContent).toContain('https://source.example.test/')
+  await act(async () => { await useAppStore.getState().setSurveyProfileView({ kind: 'profile', profileId: profile.id }) })
+  expect(document.querySelector('.survey-batch-dialog')).toBeNull()
+  expect(named('Actions for selected content')).toBeUndefined()
+  await change('default')
+  expect(document.querySelector('.survey-page-list input:checked')).not.toBeNull()
+  expect(document.querySelector('.survey-batch-dialog')).toBeNull()
 })

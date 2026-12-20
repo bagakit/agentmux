@@ -605,7 +605,9 @@ it('[survey-batch] ungrouping two selected list groups preserves their independe
   await act(async () => first.dispatchEvent(new MouseEvent('click', { metaKey: true, bubbles: true })))
   await act(async () => second.dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true })))
   await openMenu(button('Actions for selected groups'))
-  await menuItem('Remove from group')
+  const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.firstElementChild?.textContent === 'Remove from group')!
+  expect(remove?.querySelector('small')?.textContent).toBe('2 research items')
+  await click(remove)
   await vi.waitFor(() => expect(organization().ungrouped).toEqual([fixture.zones[2], fixture.zones[0], fixture.zones[1]]))
   expect(organization().groups.map(group => group.zoneIds)).toEqual([[], []])
   expect(commit).toHaveBeenCalledOnce()
