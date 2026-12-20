@@ -122,7 +122,7 @@ if (phase === 'crash') {
     assert.equal(conflict.ok, false, 'recording operation must retain its original intent')
     assert.equal(conflict.error.code, 'APP_RECORDING_OPERATION_CONFLICT', 'recording operation must retain its original intent')
     await assert.rejects(context.server.callRpc('app.record.inspect', { operationId: input.operationId },
-      { principal: { kind: 'user', id: 'different-recording-actor' } }), { code: 'CONTROL_PERMISSION_DENIED' }, 'recording original actor must be enforced')
+      { principal: { kind: 'device', id: 'different-recording-actor' } }), { code: 'CONTROL_PERMISSION_DENIED' }, 'recording original actor must be enforced')
     const completed = await until(context, input.operationId, record => terminal(record.state))
     console.error('[recording-proof] encoded', process.pid, completed.state, completed.frameCount)
     assert.equal(completed.state, 'completed', JSON.stringify(completed)); assert.ok(completed.frameCount >= 3)
@@ -131,7 +131,7 @@ if (phase === 'crash') {
     const video = await readFile(file)
     assert.equal(hash(video), completed.sha256); assert.equal(read.result.frames.length, completed.frameCount)
     const originalBody = await context.recordings.call('app.record.read', { operationId: input.operationId },
-      { actor: { kind: 'user', id: `local-user:${process.getuid?.() ?? 'current'}` } })
+      { originalLocalUser: true, actor: { kind: 'user', id: `local-user:${process.getuid?.() ?? 'current'}` } })
     const changedBytes = Buffer.from(video); changedBytes[changedBytes.length - 1] = changedBytes[changedBytes.length - 1]! ^ 1
     assert.throws(() => parseAppCaptureResult('app.record.read', { ...originalBody,
       video: { format: 'webm', data: changedBytes.toString('base64') } }, { operationId: input.operationId }),

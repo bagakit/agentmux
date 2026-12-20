@@ -1,0 +1,345 @@
+import type { EventEmitter } from 'node:events'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { runInNewContext } from 'node:vm'
+import { afterEach, expect, it, vi } from 'vitest'
+import { parseAppCaptureTarget, type AppCaptureTarget } from '@agentmux/core/control'
+import { DeviceAuthority } from '../../../packages/core/src/device-authority.js'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
+import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
+import { createAgentNotifier } from '../src/main/agent-notifier.js'
+import { AppCaptureSource } from '../src/main/app-capture.js'
+import { createAppCapturePort } from '../src/main/app-capture-owner.js'
+import { AppRecordingOwner } from '../src/main/app-recording.js'
+import { publishCapturePage, publishCaptureSettings } from '../src/renderer/src/lib/capture-presentation.js'
+
+const native = vi.hoisted(() => ({
+  notices: [] as (EventEmitter & { options: unknown })[],
+  deliver: (notice: EventEmitter) => { notice.emit('show') },
+  append: vi.fn()
+}))
+vi.mock('electron', async () => {
+  const { EventEmitter } = await import('node:events')
+  return {
+    Notification: class extends EventEmitter {
+      static isSupported() { return true }
+      constructor(readonly options: unknown) { super(); native.notices.push(this) }
+      show() { native.deliver(this) }
+      close() { this.emit('close') }
+    },
+    nativeImage: { createFromBitmap: () => ({
+      getSize: () => ({ width: 1, height: 1 }),
+      toPNG: () => Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+    }) }
+  }
+})
+vi.mock('../src/main/app-recording-encoder.js', () => ({
+  AppRecordingEncoder: { start: async () => ({ width: 1, height: 1, append: native.append,
+    finish: async () => Buffer.from('1a45dfa3', 'hex'), dispose: () => {} }) }
+}))
+
+const target = { windowId: 'window', documentGeneration: 'generation' }
+const human = { ...target, surface: 'human-context' } as const
+const region = { kind: 'region', displayWorkspaceId: 'display', groupId: 'group', tabId: 'tab', regionId: 'region' } as const
+const local = { principal: { kind: 'user', id: `local-user:${process.getuid?.() ?? 'current'}` }, transport: 'unix' } as const
+const device = { principal: { kind: 'device', id: 'device' }, transport: 'unix' } as const
+const denied = { code: 'CONTROL_PERMISSION_DENIED' }
+const cleanups: (() => Promise<void>)[] = []
+
+async function fixture() {
+  const directory = await mkdtemp(join(tmpdir(), 'agentmux-capture-'))
+  const root = Object.assign(new EventTarget(), { dataset: {} }) as HTMLElement
+  const present = (surface: string, ready = true, settings = false) => publishCapturePage(root, { surface, ready, settings })
+  present('space')
+  const occurrence = { dataset: { workbenchRegionReference: 'primary:["display","group","tab","region"]' },
+    checkVisibility: () => true, closest: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1 }) }
+  const document = { documentElement: root, querySelectorAll: () => [occurrence] }
+  const pixel = { resize: () => ({ toBitmap: () => Buffer.alloc(4) }) }
+  const capture = vi.fn(async () => pixel)
+  const webContents = { id: 1, isDestroyed: () => false, capturePage: capture,
+    executeJavaScriptInIsolatedWorld: async (world: number, scripts: { code: string }[]) => {
+      expect(world).toBe(998)
+      return structuredClone(runInNewContext(scripts[0]!.code, { document, Event, innerWidth: 1, innerHeight: 1 }))
+    } }
+  const window = { webContents, contentView: { children: [] }, isDestroyed: () => false, getContentSize: () => [1, 1],
+    isVisible: () => true, isMinimized: () => false, focus: vi.fn(), restore: vi.fn(), show: vi.fn() }
+  const resolve = vi.fn(() => window as never)
+  const activate = vi.fn()
+  const notifier = createAgentNotifier({ window: window as never, onActivate: activate })
+  const source = new AppCaptureSource({ windowForDocument: resolve }, { captureWorkbenchViews: () => [] }, notifier.announce)
+  const recordings = new AppRecordingOwner({ directory, prepare: source.prepare.bind(source) })
+  const captures = createAppCapturePort(source, recordings)
+  const rpc = new AgentMuxRpcService({ captures })
+  cleanups.push(async () => { notifier.dispose(); await rpc.dispose(); await recordings.dispose(); await rm(directory, { recursive: true, force: true }) })
+  return { directory, root, present, capture, pixel, window, resolve, activate, rpc, captures, recordings,
+    shot: (target: AppCaptureTarget, context: Parameters<typeof rpc.call>[2] = local) => rpc.call('app.capture', { target }, context) }
+}
+
+afterEach(async () => {
+  vi.useRealTimers()
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  native.deliver = notice => { notice.emit('show') }
+  native.notices.length = 0
+  native.append.mockReset()
+})
+
+it('uses the committed surface and a confirmed silent banner, without focusing a window or activating a Session', async () => {
+  const { present, capture, window, shot, activate } = await fixture()
+  present('human-context')
+  native.deliver = () => {}
+  const pending = shot(human)
+  await vi.waitFor(() => expect(native.notices).toHaveLength(1))
+  expect(capture).not.toHaveBeenCalled()
+  const notice = native.notices[0]!
+  expect(notice.options).toMatchObject({ silent: true, title: expect.stringContaining('截图') })
+  notice.emit('show')
+  expect((await pending).target).toEqual(human)
+  notice.emit('click')
+  expect(notice.eventNames()).toEqual([])
+  expect(capture).toHaveBeenCalledExactlyOnceWith({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true, stayAwake: true })
+  for (const action of [window.restore, window.focus, window.show, activate]) expect(action).not.toHaveBeenCalled()
+})
+
+it('keeps ordinary authenticated observations and exact Region crops while rejecting scripts and ambiguous targets', async () => {
+  const { shot, captures } = await fixture()
+  for (const surface of ['space', 'focus', 'goals', 'survey', 'recall', 'human-context']) {
+    expect(parseAppCaptureTarget({ ...target, surface })).toEqual({ ...target, surface })
+  }
+  for (const extra of [{ surface: 'settings' }, { surface: 'space', region }, { originalLocalUser: true }, { script: 'focus()' }]) {
+    expect(() => parseAppCaptureTarget({ ...target, ...extra })).toThrow()
+  }
+  expect((await shot({ ...target, region }, device)).target.region).toEqual(region)
+  expect((await captures.call('app.capture', { target }, { actor: { kind: 'agent', id: 'agent' } })).target).toEqual(target)
+  expect(native.notices).toHaveLength(2)
+})
+
+it('rejects covered Regions before a banner or after sampling while keeping an independent window observable', async () => {
+  const { root, present, shot, resolve, capture, pixel, window } = await fixture()
+  root.addEventListener('agentmux-capture-observe', () => { present('space', false) }, { once: true })
+  await expect(shot({ ...target, region }, device)).rejects.toMatchObject({ code: 'APP_CAPTURE_UNAVAILABLE' })
+  expect(native.notices).toHaveLength(0)
+  expect(capture).not.toHaveBeenCalled()
+  present('space')
+  capture.mockImplementationOnce(async () => { present('space', false); return pixel })
+  await expect(shot({ ...target, region }, device)).rejects.toMatchObject({ code: 'APP_CAPTURE_UNAVAILABLE' })
+  delete root.dataset.capturePage
+  resolve.mockImplementation((...args: unknown[]) => (args.length ? window : {}) as never)
+  expect((await shot({ ...target, region }, device)).target.region).toEqual(region)
+})
+
+it('refuses unverified users before Unix forwarding, including legacy windows and recording IDs', async () => {
+  const forwardControl = vi.fn(async () => { throw new Error('Must not forward') })
+  const rpc = new AgentMuxRpcService({ forwardControl })
+  cleanups.push(() => rpc.dispose())
+  const http = { ...local, transport: 'http' } as const
+  await expect(rpc.call('app.capture', { target }, http)).rejects.toMatchObject(denied)
+  await expect(rpc.call('app.capture', { target: human }, device)).rejects.toMatchObject(denied)
+  await expect(rpc.call('app.record.start', { operationId: 'id', target, fps: 1, durationMs: 100 }, http)).rejects.toMatchObject(denied)
+  for (const method of ['app.record.read', 'app.record.inspect', 'app.record.stop'] as const) {
+    await expect(rpc.call(method, { operationId: 'id' }, http)).rejects.toMatchObject(denied)
+  }
+  expect(forwardControl).not.toHaveBeenCalled()
+})
+
+it('protects whole windows, Regions and the active private Settings module, including dynamic connectors', async () => {
+  const { root, present, shot, capture, captures } = await fixture()
+  present('human-context')
+  await expect(shot(target, device)).rejects.toMatchObject(denied)
+  await expect(captures.call('app.capture', { target: { ...target, region } }, { actor: { kind: 'agent', id: 'agent' } })).rejects.toMatchObject(denied)
+  present('space', false, true)
+  for (const [section, active] of [[{ group: 'human-context' }, 'context-sources'], [{ connectorIdentity: 'human' }, 'new-adapter'], [{ group: 'mote' }, 'context-subscriptions']] as const) {
+    publishCaptureSettings(root, section, active)
+    await expect(shot(target, device)).rejects.toMatchObject(denied)
+  }
+  expect(capture).not.toHaveBeenCalled()
+  expect(native.notices).toHaveLength(0)
+  publishCaptureSettings(root, { group: 'display' }, 'theme')
+  expect((await shot(target, device)).target).toEqual(target)
+})
+
+it('rejects absent, partial, covered or mismatched presentation receipts before any notification', async () => {
+  const { root, present, shot, capture } = await fixture()
+  for (const field of ['capturePagePending', 'captureSettingsPending']) {
+    root.dataset[field] = ''
+    await expect(shot(target, device)).rejects.toMatchObject({ code: 'APP_CAPTURE_FRAME_CHANGED' })
+    delete root.dataset[field]
+  }
+  await expect(shot(human)).rejects.toThrow()
+  present('human-context', false)
+  await expect(shot(human)).rejects.toThrow()
+  for (const value of [null, {}, { surface: 'unknown', settings: false, ready: true, epoch: 1 }, { surface: 'space', settings: false, ready: true }]) {
+    root.dataset.capturePage = JSON.stringify(value)
+    await expect(shot(target, device)).rejects.toThrow()
+  }
+  present('space', false, true)
+  root.dataset.captureSettings = '{"epoch":1}'
+  await expect(shot(target, device)).rejects.toThrow()
+  publishCaptureSettings(root, { group: 'display' }, 'theme')
+  present('space', true, true)
+  await expect(shot(target, device)).rejects.toThrow()
+  present('space', true, false)
+  await expect(shot(target, device)).rejects.toThrow()
+  expect(native.notices).toHaveLength(0)
+  expect(capture).not.toHaveBeenCalled()
+})
+
+it.each(['failed', 'throw', 'timeout'] as const)('retains no pixels on %s notification and releases late listeners', async mode => {
+  const { shot, capture } = await fixture()
+  vi.useFakeTimers()
+  native.deliver = notice => {
+    if (mode === 'throw') throw new Error('no access')
+    if (mode === 'failed') notice.emit('failed', {}, 'no access')
+  }
+  const failed = expect(shot(target)).rejects.toMatchObject({ code: 'APP_CAPTURE_NOTIFICATION_UNCONFIRMED' })
+  await vi.advanceTimersByTimeAsync(5001)
+  await failed
+  native.notices[0]!.emit('show')
+  expect(native.notices[0]!.eventNames()).toEqual([])
+  expect(capture).not.toHaveBeenCalled()
+})
+
+it('rechecks the original generation, the page epoch and authorization after notification and after pixel read', async () => {
+  const { capture, pixel, present, shot, resolve } = await fixture()
+  const awayAndBack = () => { present('human-context'); present('space') }
+  native.deliver = notice => { awayAndBack(); notice.emit('show') }
+  await expect(shot(target, device)).rejects.toThrow()
+  native.deliver = notice => { resolve.mockImplementationOnce(() => { throw new Error('stale window') }); notice.emit('show') }
+  await expect(shot(target)).rejects.toThrow('stale window')
+  let authorized = true
+  const context = { ...local, assertCurrent: () => { if (!authorized) throw new Error('revoked') } }
+  native.deliver = notice => { authorized = false; notice.emit('show') }
+  await expect(shot(target, context)).rejects.toThrow('revoked')
+  expect(capture).not.toHaveBeenCalled()
+  native.deliver = notice => { notice.emit('show') }
+  capture.mockImplementationOnce(async () => { awayAndBack(); return pixel })
+  await expect(shot(target, device)).rejects.toMatchObject({ code: 'APP_CAPTURE_FRAME_CHANGED' })
+  authorized = true
+  capture.mockImplementationOnce(async () => { authorized = false; return pixel })
+  await expect(shot(target, context)).rejects.toThrow('revoked')
+})
+
+it('announces each new recording once, retaining failed original receipts across retries without a video', async () => {
+  const { rpc, capture, directory } = await fixture()
+  const input = { target, operationId: 'denied', durationMs: 3000, fps: 5 }
+  native.deliver = notice => { notice.emit('failed', {}, 'blocked') }
+  await expect(rpc.call('app.record.start', input, local)).rejects.toMatchObject({ code: 'APP_CAPTURE_NOTIFICATION_UNCONFIRMED' })
+  expect((await rpc.call('app.record.start', input, local)).recording).toMatchObject({ state: 'failed', bytes: 0, frameCount: 0 })
+  await expect(rpc.call('app.record.start', { ...input, fps: 7 }, local)).rejects.toMatchObject({ code: 'APP_RECORDING_OPERATION_CONFLICT' })
+  await expect(rpc.call('app.record.start', { ...input, operationId: 'new' }, local)).rejects.toThrow()
+  expect(native.notices).toHaveLength(2)
+  expect((await readdir(directory)).every(file => file.endsWith('.json'))).toBe(true)
+  expect(capture).not.toHaveBeenCalled()
+})
+
+it('deduplicates simultaneous starts and stops a device recording before sampling a new private page', async () => {
+  const { rpc, capture, present } = await fixture()
+  const reader = new AbortController()
+  const original = { ...device, signal: reader.signal }
+  const input = { target, operationId: 'video', durationMs: 2500, fps: 5 }
+  const key = { operationId: input.operationId }
+  const pages = await Promise.all([rpc.call('app.record.start', input, original), rpc.call('app.record.start', input, original)])
+  reader.abort()
+  expect(pages[0].recording?.requestedAt).toBe(pages[1].recording?.requestedAt)
+  await vi.waitFor(async () => expect((await rpc.call('app.record.inspect', key, device)).recording?.frameCount).toBeGreaterThan(1))
+  await expect(rpc.call('app.record.read', key, local)).rejects.toMatchObject(denied)
+  const sampled = capture.mock.calls.length
+  present('human-context')
+  await vi.waitFor(async () => expect((await rpc.call('app.record.inspect', key, device)).recording).toMatchObject({ state: 'failed', bytes: 4 }))
+  expect(capture).toHaveBeenCalledTimes(sampled)
+  expect((await rpc.call('app.record.read', key, device)).frames).toHaveLength(sampled)
+  expect(native.notices).toHaveLength(1)
+  expect(native.notices[0]!.options).toMatchObject({ title: expect.stringContaining('录制') })
+})
+
+it.each(['timeout', 'stop'] as const)('keeps an unresponsive Renderer inspectable until %s, discarding a late admission', async mode => {
+  const { rpc, window, capture } = await fixture()
+  const input = { target, operationId: mode, durationMs: 2500, fps: 5 }
+  const key = { operationId: mode }
+  const renderer = Promise.withResolvers<void>()
+  const entered = Promise.withResolvers<void>()
+  const readPage = window.webContents.executeJavaScriptInIsolatedWorld
+  vi.spyOn(window.webContents, 'executeJavaScriptInIsolatedWorld').mockImplementationOnce(async (...args) => {
+    entered.resolve()
+    await renderer.promise
+    return readPage(...args)
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const start = expect(rpc.call('app.record.start', input, local)).rejects.toThrow()
+  await entered.promise
+  expect((await rpc.call('app.record.inspect', key, local)).recording).toMatchObject({ state: 'starting', frameCount: 0 })
+  await expect(rpc.call('app.record.stop', key, device)).rejects.toMatchObject(denied)
+  if (mode === 'stop') {
+    expect((await rpc.call('app.record.stop', key, local)).recording?.state).toBe('interrupted')
+  } else {
+    await vi.advanceTimersByTimeAsync(15_001)
+  }
+  await start
+  const result = await rpc.call('app.record.start', input, local)
+  expect(result.recording).toMatchObject({ state: mode === 'stop' ? 'interrupted' : 'failed', frameCount: 0 })
+  renderer.resolve()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(native.notices).toHaveLength(0)
+  expect(capture).not.toHaveBeenCalled()
+})
+
+it.each(['direct', 'forwarded'] as const)('continues after a %s device reader ends, stops before the next frame on revocation', async route => {
+  const { captures, capture, directory } = await fixture()
+  const authority = await DeviceAuthority.open(join(directory, 'devices.json'))
+  cleanups.push(() => authority.flush())
+  const publicKey = Buffer.alloc(32, 22).toString('base64'), original = await authority.authorizeKey(publicKey)
+  const principal = { kind: 'device' as const, id: authority.hostId + ':' + original.deviceId }
+  const hostPath = join(directory, 'h'), desktopPath = join(directory, 'd')
+  const desktop = new AgentMuxControlServer({ socketPath: desktopPath, forwardingPeer: { authoritySocketPath: hostPath }, captures })
+  const host = new AgentMuxControlServer({ socketPath: hostPath,
+    http: { host: '127.0.0.1', port: 0, authorize: () => ({ principal, assertCurrent: () => authority.assertCurrentKey(original, publicKey) }) },
+    ...(route === 'direct' ? { captures } : {}),
+    forwardControl: async (method, params, context) => {
+      const connection = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: desktopPath }, forwarding: context.forwarding! })
+      try { return await connection.call(method, params) } finally { await connection.dispose() }
+    } })
+  await desktop.start(); cleanups.push(() => desktop.stop())
+  await host.start(); cleanups.push(() => host.stop())
+  const endpoint = { transport: 'http' as const, url: `http://127.0.0.1:${host.httpAddress!.port}/`, token: 'test-device' }
+  const reader = await connectAgentMuxRpc({ endpoint })
+  try {
+    await reader.call('app.record.start', { target, operationId: route, durationMs: 5000, fps: 6 })
+  } finally { await reader.dispose() }
+  const atClose = capture.mock.calls.length
+  await vi.waitFor(() => expect(capture.mock.calls.length).toBeGreaterThan(atClose), { timeout: 2000 })
+  await authority.revoke(original.deviceId)
+  const sampled = capture.mock.calls.length
+  const receipt = (await readdir(directory)).find(file => /^[a-f0-9]{64}\.json$/u.test(file))!
+  await vi.waitFor(async () => {
+    const body = JSON.parse(await readFile(join(directory, receipt), 'utf8'))
+    expect(body.recording).toMatchObject({ state: 'failed', actor: principal })
+  }, { timeout: 2000 })
+  expect(capture).toHaveBeenCalledTimes(sampled)
+  const later = await connectAgentMuxRpc({ endpoint })
+  try { await expect(later.call('app.record.read', { operationId: route })).rejects.toThrow() }
+  finally { await later.dispose() }
+})
+
+it.each(['stop', 'dispose'] as const)('releases the device check on %s without letting late authority begin a new pixel read', async action => {
+  const { captures, capture, recordings } = await fixture()
+  const entered = Promise.withResolvers<void>(), continued = Promise.withResolvers<void>()
+  let admitted = false
+  const release = vi.fn()
+  const assertCurrent = Object.assign(async () => {
+    if (admitted) { entered.resolve(); await continued.promise }
+  }, { retainForRecording: () => { admitted = true; return release } })
+  const context = { actor: device.principal, assertCurrent }
+  const key = { operationId: action }
+  await captures.call('app.record.start', { ...key, target, durationMs: 5000, fps: 5 }, context)
+  await entered.promise
+  if (action === 'stop') {
+    const result = await captures.call('app.record.stop', key, { actor: device.principal })
+    expect(result.recording?.state).toBe('stopping')
+  } else await recordings.dispose()
+  continued.resolve()
+  await vi.waitFor(() => expect(release).toHaveBeenCalledOnce())
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(capture).not.toHaveBeenCalled()
+}, 6000)

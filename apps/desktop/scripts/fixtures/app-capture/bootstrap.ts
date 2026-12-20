@@ -11,6 +11,7 @@ import { BrowserViewManager } from '../../../src/main/browser-view-manager.js'
 import { BrowserProfileManager } from '../../../src/main/browser-profile-manager.js'
 import { BrowserProfileStore } from '../../../src/main/browser-profile-store.js'
 import { BrowserRefLedgerStore } from '@agentmux/browser/operations'
+import { createAgentNotifier } from '../../../src/main/agent-notifier.js'
 import { AppCaptureSource } from '../../../src/main/app-capture.js'
 import { AppRecordingOwner } from '../../../src/main/app-recording.js'
 import { createAppCapturePort } from '../../../src/main/app-capture-owner.js'
@@ -34,7 +35,8 @@ async function createCaptureProof() {
   await window.loadURL('data:text/html,' + encodeURIComponent(`<!doctype html><style>
     body{margin:0;background:rgb(22,28,40);color:white;font:24px system-ui} #region{position:absolute;left:40px;top:80px;width:720px;height:500px;background:rgb(210,40,80)}
     </style><div id="region">Original workface <input id="draft" value="unsent original draft"></div>
-    <script>document.getElementById('region').dataset.workbenchRegionReference=${JSON.stringify(reference)};</script>`))
+    <script>document.documentElement.dataset.capturePage=JSON.stringify({surface:'space',settings:false,ready:true,epoch:1});
+    document.getElementById('region').dataset.workbenchRegionReference=${JSON.stringify(reference)};</script>`))
   window.showInactive()
   const windows = new WorkbenchWindows(window, new WorkbenchWindowStore(join(root, 'windows.json')), () => [])
   await windows.rendererReady({ sender: window.webContents, senderFrame: window.webContents.mainFrame } as never)
@@ -55,8 +57,9 @@ async function createCaptureProof() {
   nativePage.setBackgroundThrottling(false)
   await nativePage.executeJavaScript(`new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Private native page did not paint')),2000);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timer);resolve(true)}))})`)
 
-  const source = new AppCaptureSource(windows, browsers)
-  const directory = join(root, 'recordings'), recordings = new AppRecordingOwner({ directory, capture: target => source.capture(target) })
+  const notifier = createAgentNotifier({ window, onActivate: () => { throw new Error('Capture must not navigate') } })
+  const source = new AppCaptureSource(windows, browsers, notifier.announce)
+  const directory = join(root, 'recordings'), recordings = new AppRecordingOwner({ directory, prepare: source.prepare.bind(source) })
   const captures = createAppCapturePort(source, recordings)
   const server = new AgentMuxControlServer({ windows, captures }, socket)
   await server.start()
@@ -82,7 +85,7 @@ async function createCaptureProof() {
   const target = { windowId: descriptor.windowId, documentGeneration: descriptor.documentGeneration }
   const report: Record<string, any> = { passed: false, sources: ['actual-cli', 'Core public RPC', 'WorkbenchWindows', 'AppCaptureSource', 'native Browser WebContentsView', 'real Chromium pixels'], checks: [] }
   return { root, window, windows, source, recordings, captures, server, target, region, browserId, browsers, directory, cli, report,
-    async close() { await recordings.dispose(); await server.stop(); await browsers.dispose(); await profiles.dispose(); await windows.dispose();
+    async close() { notifier.dispose(); await recordings.dispose(); await server.stop(); await browsers.dispose(); await profiles.dispose(); await windows.dispose();
       await new Promise<void>((done, reject) => http.close(error => error ? reject(error) : done())); if (!window.isDestroyed()) window.destroy() } }
 }
 export async function withCaptureProof(run: (context: CaptureProof) => Promise<void>) {

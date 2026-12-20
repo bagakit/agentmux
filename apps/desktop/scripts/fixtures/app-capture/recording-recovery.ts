@@ -7,15 +7,15 @@ import { join } from 'node:path'
 import { AgentMuxControlServer } from '../../../../../packages/core/src/public-rpc-server.js'
 import { AppRecordingOwner } from '../../../src/main/app-recording.js'
 import { createAppCapturePort } from '../../../src/main/app-capture-owner.js'
-import type { AppCaptureSource } from '../../../src/main/app-capture.js'
 
 const exec = promisify(execFile), root = process.env.AGENTMUX_CAPTURE_PROOF_ROOT!, originalRoot = process.env.AGENTMUX_RECORDING_ORIGINAL_ROOT!
 const hash = (data: Uint8Array | string) => createHash('sha256').update(data).digest('hex')
 const report: Record<string, any> = { passed: false, pid: process.pid, checks: [], sources: ['original saved recording', 'production AppRecordingOwner', 'real Core service', 'actual CLI', 'new OS process'] }
 const owners: AppRecordingOwner[] = []
 let captures = 0, sequence = 0
-const source = { capture: async () => { captures++; throw new Error('Recovery must not capture another workface') } } as AppCaptureSource
-const retained = new AppRecordingOwner({ directory: join(originalRoot, 'recordings'), capture: source.capture })
+const mustNotCapture = async (): Promise<never> => { captures++; throw new Error('Recovery must not capture another workface') }
+const source = { capture: mustNotCapture }
+const retained = new AppRecordingOwner({ directory: join(originalRoot, 'recordings'), prepare: mustNotCapture })
 owners.push(retained)
 const port = createAppCapturePort(source, retained), socket = join(root, 'capture.sock')
 const server = new AgentMuxControlServer({ captures: port }, socket)
@@ -37,7 +37,7 @@ try {
   const read = await cli('app.record.read', { operationId: 'moving-workface' }, join(root, 'recovered.webm'))
   assert.equal(read.ok, true, JSON.stringify(read)); assert.equal(read.result.recording.state, 'completed')
   report.completedOriginal = read.result.recording
-  const abandoned = new AppRecordingOwner({ directory: join(originalRoot, 'crash/recordings'), capture: source.capture })
+  const abandoned = new AppRecordingOwner({ directory: join(originalRoot, 'crash/recordings'), prepare: mustNotCapture })
   owners.push(abandoned); port.call = createAppCapturePort(source, abandoned).call
   const observed = await cli('app.record.inspect', { operationId: 'abandoned-original' })
   assert.equal(observed.ok, true, JSON.stringify(observed))

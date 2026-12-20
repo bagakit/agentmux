@@ -26,13 +26,16 @@ void withCaptureProof(async context => {
     assert.equal(firstPixels.ok, true, 'The real pixel source must be presented before a pending observation is tested: ' + JSON.stringify(firstPixels))
     let captures = 0
     const directory = join(context.root, 'pending-recordings')
-    const pending = new AppRecordingOwner({ directory, capture: async target => {
-      captures++
-      const frame = await context.source.capture(target)
-      // An actual healthy Chromium document can keep an observation Promise open.
-      // This is a consumer fault injection, not a fictitious dead Renderer.
-      await context.window.webContents.executeJavaScript('new Promise(resolve=>{globalThis.releasePendingRecording=resolve})')
-      return frame
+    const pending = new AppRecordingOwner({ directory, prepare: async (...args) => {
+      const readFrame = await context.source.prepare(...args)
+      return async signal => {
+        captures++
+        const frame = await readFrame(signal)
+        // An actual healthy Chromium document can keep an observation Promise open.
+        // This is a consumer fault injection, not a fictitious dead Renderer.
+        await context.window.webContents.executeJavaScript('new Promise(resolve=>{globalThis.releasePendingRecording=resolve})')
+        return frame
+      }
     } })
     owners.push(pending); context.captures.call = createAppCapturePort(context.source, pending).call
     const id = 'pending-original'
@@ -40,33 +43,36 @@ void withCaptureProof(async context => {
     await ready(context, 'releasePendingRecording')
     assert.equal(await context.window.webContents.executeJavaScript('6*7'), 42, 'The original Renderer remains healthy during a pending observation')
     const path = join(directory, `${hash(id)}.json`), before = await readFile(path)
-    const shadow = new AppRecordingOwner({ directory, capture: async () => { throw new Error('A second observer cannot restart the original producer') } })
+    const shadow = new AppRecordingOwner({ directory, prepare: async () => { throw new Error('A second observer cannot restart the original producer') } })
     owners.push(shadow)
-    const observed = await shadow.call('app.record.inspect', { operationId: id }, { actor })
+    const observed = await shadow.call('app.record.inspect', { operationId: id }, { actor, originalLocalUser: true })
     assert.equal(observed.recording?.state, 'starting', 'a live original producer cannot be declared interrupted')
     assert.deepEqual(await readFile(path), before, 'A second observer cannot rewrite a healthy original producer')
-    await assert.rejects(shadow.call('app.record.stop', { operationId: id }, { actor }), { code: 'APP_RECORDING_OWNER_UNCONFIRMED' })
+    await assert.rejects(shadow.call('app.record.stop', { operationId: id }, { actor, originalLocalUser: true }), { code: 'APP_RECORDING_OWNER_UNCONFIRMED' })
     const stopAt = performance.now(), stopped = await context.cli('app.record.stop', { operationId: id })
     assert.equal(stopped.ok, true, JSON.stringify(stopped)); assert.equal(stopped.result.recording.state, 'stopping')
     assert.ok(performance.now() - stopAt < 2000, 'Stop observation is bounded while the native source remains unconfirmed')
     assert.ok(stopped.result.recording.issues.some((message: string) => message.includes('unsettled') || message.includes('not settled')))
     const disposeAt = performance.now(); await pending.dispose()
     assert.ok(performance.now() - disposeAt < 2000, 'Dispose must not wait forever for a healthy page observation')
-    const disposed = await pending.call('app.record.inspect', { operationId: id }, { actor })
+    const disposed = await pending.call('app.record.inspect', { operationId: id }, { actor, originalLocalUser: true })
     assert.equal(disposed.recording?.state, 'interrupted', 'disposal ends only this recording observer and retains unknown native completion')
     assert.equal(disposed.recording?.finishedAt, null)
     await context.window.webContents.executeJavaScript('globalThis.releasePendingRecording();delete globalThis.releasePendingRecording')
     await delay(100)
-    const late = await pending.call('app.record.inspect', { operationId: id }, { actor })
+    const late = await pending.call('app.record.inspect', { operationId: id }, { actor, originalLocalUser: true })
     assert.equal(late.recording?.state, 'interrupted'); assert.equal(late.recording?.frameCount, 0, 'A late source result cannot append or replace a disposed original')
     assert.equal(captures, 1); assert.equal(await context.window.webContents.executeJavaScript('6*7'), 42)
     context.report.checks.push('real-pending-Renderer-stays-usable', 'original-live-producer-is-not-rewritten', 'bounded-stop-observation', 'bounded-dispose', 'late-result-keeps-original-state')
 
     let samples = 0
-    const deadline = new AppRecordingOwner({ directory: join(context.root, 'deadline-recordings'), capture: async target => {
-      const frame = await context.source.capture(target)
-      if (++samples === 2) await context.window.webContents.executeJavaScript('new Promise(resolve=>{globalThis.releaseDeadlineRecording=resolve})')
-      return frame
+    const deadline = new AppRecordingOwner({ directory: join(context.root, 'deadline-recordings'), prepare: async (...args) => {
+      const readFrame = await context.source.prepare(...args)
+      return async signal => {
+        const frame = await readFrame(signal)
+        if (++samples === 2) await context.window.webContents.executeJavaScript('new Promise(resolve=>{globalThis.releaseDeadlineRecording=resolve})')
+        return frame
+      }
     } })
     owners.push(deadline); context.captures.call = createAppCapturePort(context.source, deadline).call
     const deadlineId = 'deadline-original'
