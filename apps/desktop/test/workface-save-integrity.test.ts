@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { addTabOccurrence, createWorkspaceLayout, moveTab, moveTabToNewGroup } from '@agentmux/layout'
-import { parseAgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
-import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { parseAgentMuxSpatialGraph, spatialCatalog } from '@agentmux/core/spatial-graph'
+import { addWorkbenchRegion, createWorkbenchTab, removeWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph, desktopWorkbenchFromSpatial, DesktopSpatialPersistence, SAVE_STALL_AFTER_MS } from '../src/renderer/src/lib/desktop-spatial-state'
 import { promoteRegionToTab } from '../src/renderer/src/lib/promote-region-to-tab'
 import { reconcileSpatialGraphs } from '../src/renderer/src/lib/spatial-merge'
@@ -855,6 +855,131 @@ describe('a Launcher Agent position is recorded by Core at creation', () => {
     createOperationId: 'original-creation' } as never
   const result = (runId = 'created-run', workspacePath = config.workspaces[0]!.path) => ({ created: { kind: 'agent', agentSessionId: 'created-agent', hostId: 'local',
     workspacePath, creation: { createOperationId: 'original-creation', createdRun: { runId } } }, projectionFailures: [] }) as never
+
+  async function openSplit() {
+    const store = await owner()
+    const tab = addWorkbenchRegion(fileTab('launch-tab'), 'launch-tab-region', 'right', launcherTab().regions['launch-region']!)
+    const work = { tabs: { 'launch-tab': tab }, layouts: { project: createWorkspaceLayout('group', ['launch-tab']) } }
+    const project = (state: Pick<Parameters<typeof desktopSpatialGraph>[0], 'tabs' | 'layouts'>) =>
+      desktopSpatialGraph({ config, sessions: [], ...state, spaceZoneBindings: {}, spatialRequests: {} } as never, [])
+    await store.commitLayout({ expectedRevision: 0, graph: project(work) })
+    const closer = new DesktopSpatialPersistence({ read: () => store.readForLayout(), commit: input => store.commitLayout(input),
+      onChange: listener => store.subscribe(listener) }, () => {})
+    await closer.read()
+    return { store, closer, work, project }
+  }
+
+  it.each(['original', 'promoted'] as const)('keeps a newly attached Agent addressable after a stale close of its Launcher split (%s Tab)', async mode => {
+    const { store, closer, work, project } = await openSplit()
+    const target = { tabId: mode === 'original' ? 'launch-tab' : 'promoted', regionId: 'launch-region' }
+    if (mode === 'promoted') {
+      const promoted = promoteRegionToTab({ ...work, workspaceId: 'project', tabId: 'launch-tab', regionId: target.regionId, mint: { tabId: target.tabId } })
+      if (promoted.kind !== 'promoted') throw new Error('Expected the Launcher split to move')
+      await store.commitLayout({ expectedRevision: 1, graph: project(promoted) })
+    }
+    const input = { ...(launch as object), launcher: target } as never
+    expect(await attachLauncherAgentPosition(input, result(), null, config.workspaces, store)).toBeUndefined()
+    closer.removeEntity('launch-region')
+    closer.stage(derive(['launch-tab', 'another']))
+    await closer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).readForLayout())!.graph
+    expect(spatialCatalog(saved, { regionId: target.regionId }).locations).toMatchObject([{ ...target, displayWorkspaceId: 'project', groupId: 'group' }])
+    const restored = desktopWorkbenchFromSpatial(saved)
+    expect(restored.tabs[target.tabId]!.regions[target.regionId]).toMatchObject({ kind: 'agent', sessionId: 'created-agent', phase: 'attached' })
+    expect(restored.tabs['launch-tab']!.regions['launch-tab-region']).toMatchObject({ path: 'launch-tab.md' })
+    expect(restored.tabs.another!.regions['another-region']).toMatchObject({ path: 'another.md' })
+    expect(closer.conflicts).toContainEqual({ key: 'regions:launch-region' })
+  })
+
+  it.each([false, true])('keeps the new file and the attached Agent in their Tab when closing the old Launcher (also close original file: %s)', async closeOriginal => {
+    const { store, closer, work, project } = await openSplit()
+    expect(await attachLauncherAgentPosition(launch, result(), null, config.workspaces, store)).toBeUndefined()
+    const added = addWorkbenchRegion(fileTab('launch-tab'), 'launch-tab-region', 'down',
+      { kind: 'file', workspaceId: 'project', regionId: 'next-file', path: 'next.md' })
+    closer.removeEntity('launch-region')
+    if (closeOriginal) closer.removeEntity('launch-tab-region')
+    const local = closeOriginal ? removeWorkbenchRegion(added, 'launch-tab-region')! : added
+    closer.stage(project({ ...work, tabs: { 'launch-tab': local } }))
+    await closer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).readForLayout())!.graph
+    const tab = desktopWorkbenchFromSpatial(saved).tabs['launch-tab']!
+    expect(tab.regions['next-file']).toMatchObject({ path: 'next.md' })
+    expect(tab.regions['launch-region']).toMatchObject({ kind: 'agent', sessionId: 'created-agent' })
+    expect(tab.layout.activeRegionId).toBe('next-file')
+    const ids = [...(closeOriginal ? [] : ['launch-tab-region']), 'next-file', 'launch-region']
+    expect(spatialCatalog(saved).locations.map(location => location.regionId)).toEqual(ids)
+    expect(saved.regions.map(region => region.regionId).sort()).toEqual(ids.sort())
+    if (closeOriginal) expect(saved.resources).not.toHaveProperty('region:launch-tab-region')
+    else expect(tab.layout.root).toMatchObject({ type: 'split', first: local.layout.root })
+  })
+
+  it('keeps a new unresolved leaf while rejecting the stale Launcher close', async () => {
+    const { store, closer, work, project } = await openSplit()
+    const tab = addWorkbenchRegion(work.tabs['launch-tab'], 'launch-tab-region', 'down',
+      { kind: 'file', workspaceId: 'project', regionId: 'unresolved', path: 'later.md' })
+    const remote = project({ ...work, tabs: { 'launch-tab': tab } })
+    remote.regions = remote.regions.filter(region => region.regionId !== 'unresolved')
+    await store.commitLayout({ expectedRevision: 1, graph: remote })
+    expect(await attachLauncherAgentPosition(launch, result(), null, config.workspaces, store)).toBeUndefined()
+    closer.removeEntity('launch-region')
+    closer.stage(derive(['launch-tab']))
+    await closer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).readForLayout())!.graph
+    expect(saved.tabLayouts['launch-tab']!.root).toEqual(tab.layout.root)
+    expect(saved.regions.some(region => region.regionId === 'unresolved')).toBe(false)
+    expect(saved.resources['region:unresolved']).toMatchObject({ path: 'later.md' })
+  })
+
+  it('rejects the stale last-leaf close when the only other split was promoted', async () => {
+    const { store, closer, work, project } = await openSplit()
+    const moved = promoteRegionToTab({ ...work, workspaceId: 'project', tabId: 'launch-tab', regionId: 'launch-tab-region', mint: { tabId: 'moved' } })
+    if (moved.kind !== 'promoted') throw new Error('Expected the file to move')
+    await store.commitLayout({ expectedRevision: 1, graph: project(moved) })
+    closer.removeEntity('launch-region')
+    closer.stage(derive(['launch-tab']))
+    await closer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).readForLayout())!.graph
+    expect(spatialCatalog(saved).locations.map(({ tabId, regionId }) => [tabId, regionId])).toEqual([
+      ['launch-tab', 'launch-region'], ['moved', 'launch-tab-region']
+    ])
+    const restored = desktopWorkbenchFromSpatial(saved)
+    expect(restored.tabs['launch-tab']!.regions['launch-region']).toMatchObject({ kind: 'launcher' })
+    expect(restored.tabs.moved!.regions['launch-tab-region']).toMatchObject({ path: 'launch-tab.md' })
+    expect(closer.conflicts).toContainEqual({ key: 'tabLayout:launch-tab:tree' })
+  })
+
+  it('still closes the original file split when its neighboring Launcher becomes an Agent', async () => {
+    const { store, closer } = await openSplit()
+    expect(await attachLauncherAgentPosition(launch, result(), null, config.workspaces, store)).toBeUndefined()
+    closer.removeEntity('launch-tab-region')
+    closer.stage(launcherGraph())
+    await closer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).readForLayout())!.graph
+    expect(saved.regions.map(region => region.regionId)).toEqual(['launch-region'])
+    expect(spatialCatalog(saved).locations).toMatchObject([{ tabId: 'launch-tab', regionId: 'launch-region' }])
+    expect(desktopWorkbenchFromSpatial(saved).tabs['launch-tab']!.regions['launch-region']).toMatchObject({ kind: 'agent', sessionId: 'created-agent' })
+    expect(closer.conflicts).toEqual([])
+  })
+
+  it('protects a changed Launcher resource only until the closer has observed it', async () => {
+    const { store, closer, work, project } = await openSplit()
+    const graph = project(work)
+    graph.resources['region:launch-region'] = { workspaceId: 'project', executorId: 'new-executor' }
+    await store.commitLayout({ expectedRevision: 1, graph })
+    const close = async () => {
+      closer.removeEntity('launch-region')
+      closer.stage(derive(['launch-tab']))
+      await closer.flush()
+      return (await new AgentMuxSpatialStateStore(store.path).readForLayout())!.graph
+    }
+    const kept = await close()
+    expect(desktopWorkbenchFromSpatial(kept).tabs['launch-tab']!.regions['launch-region']).toMatchObject({ kind: 'launcher', executorId: 'new-executor' })
+    expect(closer.conflicts).toContainEqual({ key: 'regions:launch-region' })
+    const closed = await close()
+    expect(spatialCatalog(closed, { regionId: 'launch-region' }).locations).toEqual([])
+    expect(closed.resources).not.toHaveProperty('region:launch-region')
+    expect(closer.conflicts).toEqual([])
+  })
 
   it.each(['Tab', 'Region'])('keeps the actual Agent attached after another window closed its former Launcher %s', async kind => {
     const store = await owner()
