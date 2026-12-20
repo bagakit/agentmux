@@ -28,11 +28,11 @@ function sameReading(a: Reading | null, b: Reading) {
     : a[key] === b[key])
 }
 /** Keep the original mounted Reader, rather than copying its pages into a second cache. */
-function MobileConversationReader({ owner, active, changed }: { owner: ReaderOwner; active: boolean; changed(owner: ReaderOwner): void }) {
+function MobileConversationReader({ owner, active, preferFirstPage, changed }: { owner: ReaderOwner; active: boolean; preferFirstPage: boolean; changed(owner: ReaderOwner): void }) {
   const reading = useHostedConversation(owner.client, owner.id, active,
     (frame, operation) => owner.presentation.current?.canPresent(frame, {
       preserveAnchor: !owner.follow.current.following && operation !== 'older' && operation !== 'newer'
-    }) !== false)
+    }) !== false, preferFirstPage)
   useLayoutEffect(() => {
     if (sameReading(owner.reading, reading)) return
     owner.reading = reading
@@ -44,7 +44,7 @@ function MobileConversationReader({ owner, active, changed }: { owner: ReaderOwn
 /** Visited Mote members park their existing public Reader while hidden. Only the
  * selected reader observes; leaving the exact client/Mote releases every view. */
 export function useMobileConversationReading(client: MobileConversationClient | null, id: string | null,
-  target: MotePreferencesTarget | undefined, active: boolean, viewport: RefObject<HTMLDivElement | null>) {
+  target: MotePreferencesTarget | undefined, active: boolean, viewport: RefObject<HTMLDivElement | null>, preferFirstPage = false) {
   const scopeKey = target ? JSON.stringify([target.spaceId, target.zoneId, target.expectedResource.hostId,
     target.expectedResource.workspaceId, target.expectedResource.workspacePath]) : JSON.stringify(['agent', id])
   const [, redraw] = useReducer(value => value + 1, 0)
@@ -78,5 +78,5 @@ export function useMobileConversationReading(client: MobileConversationClient | 
     owner.restore = false
   }, [owner, active, reading.pageOwner, reading.page, reading.timeline, reading.olderWindow, viewport])
   return { reading, follow: owner.follow, presentation: owner.presentation, presentationIntent: owner.intent, readingKey: owner.key,
-    readers: scope.current.owners.map(value => <MobileConversationReader key={value.key} owner={value} active={value === owner && active} changed={changed} />) }
+    readers: scope.current.owners.map(value => <MobileConversationReader key={value.key} owner={value} active={value === owner && active} preferFirstPage={preferFirstPage} changed={changed} />) }
 }

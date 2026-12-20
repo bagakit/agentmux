@@ -101,6 +101,7 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   'openWorkspaceFile' | 'readPastedImage' | 'openHttpLink'> & {
   client: MobileConversationClient | null
   agentSessionId: string | null
+  preferFirstPage?: boolean
   draftScope?: string | undefined
   focusRequest?: MobileFocusRequest | null
   onShowCurrentRequest?(): void
@@ -145,7 +146,7 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   attachmentOwner?: AttachmentPageOwner | undefined
 }
 /** A first-party SDK reader and input client. Core owns ordering, authorship and admission. */
-export function MobileConversationSurface({ client, agentSessionId, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onMailboxBackChange, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, composerPresented = visible, sessionShortcuts, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, moteThreadNavigationRevision, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
+export function MobileConversationSurface({ client, agentSessionId, preferFirstPage = false, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onMailboxBackChange, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, composerPresented = visible, sessionShortcuts, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, moteThreadNavigationRevision, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
   openWorkspaceFile, readPastedImage, openHttpLink }: MobileConversationSurfaceProps) {
   const conversationIoPlatform = useMemo(() => ({ ...platform,
     readA2AMessage: async (reference: { hostId: string; agentSessionId: string }, messageId: string, notificationId?: string) => {
@@ -157,7 +158,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   }), [platform, client, agentSessionId])
   const feed = useRef<HTMLDivElement>(null)
   const { reading, readers, follow, presentation, presentationIntent, readingKey } = useMobileConversationReading(
-    client, agentSessionId, moteTarget, visible && connection.state === 'connected', feed)
+    client, agentSessionId, moteTarget, visible && connection.state === 'connected', feed, preferFirstPage)
   const physicalScroll = useRef<ScrollGeometry | null>(null)
   useLayoutEffect(() => { physicalScroll.current = null }, [readingKey, visible])
   const gesture = useMobileReadingGesture(reading, readingKey, visible && connection.state === 'connected' &&

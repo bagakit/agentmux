@@ -20,9 +20,12 @@ const empty = (id: string | null, owner: MobileConversationClient | null): Metad
 }
 const sameSource = (a: AgentSessionHistoryPage, b: AgentSessionHistoryPage) => a.agentSessionId === b.agentSessionId && a.sourceHostId === b.sourceHostId && a.source.providerId === b.source.providerId && a.source.nativeSessionId === b.source.nativeSessionId
 
+const METADATA_GRACE_MS = 350
+const ACTIVITY_GRACE_MS = 1_200
+
 /** Complete accepted public Reader frames; transport loss retains the original view and resource owner. */
 export function useHostedConversation(client: MobileConversationClient | null, id: string | null, active: boolean,
-  beforeCommit?: (frame: ReturnType<typeof projectConversationWindow>, operation: ConversationViewOperation) => boolean) {
+  beforeCommit?: (frame: ReturnType<typeof projectConversationWindow>, operation: ConversationViewOperation) => boolean, preferFirstPage = false) {
   const [metadata, setMetadata] = useState<Metadata>(() => empty(id, client))
   const selected = metadata.id === id && metadata.owner === client ? metadata : empty(id, client)
   const activityOwner = useMemo(() => ({}), [client, id, active])
@@ -37,6 +40,14 @@ export function useHostedConversation(client: MobileConversationClient | null, i
     pageOwner.current = { snapshot: view.snapshot, owner: { client, agentSessionId: id,
       ...(selected.session ? { hostId: selected.session.hostId, workspacePath: selected.session.workspacePath } : {}) } }
   }
+  // An exact Session read can arrive after its frame. Only the original
+  // client's matching execution host can supply that frame's missing context.
+  const retained = pageOwner.current
+  if (retained && retained.snapshot === view.snapshot && retained.owner.client === client &&
+      retained.owner.agentSessionId === id && !retained.owner.hostId && selected.session &&
+      selected.metadata.state === 'active' && view.snapshot?.sourceHostId === selected.session.hostId) {
+    retained.owner = { ...retained.owner, hostId: selected.session.hostId, workspacePath: selected.session.workspacePath }
+  }
   const hasQuestion = reading?.historyPage?.items.some(item => item.questionRequest !== undefined) === true
   const answers = useConversationView(client, id ? { hostId: 'local', agentSessionId: id } : undefined,
     active && view.historical && hasQuestion, { identity: 'question-answer-context' })
@@ -46,6 +57,7 @@ export function useHostedConversation(client: MobileConversationClient | null, i
   const metadataScope = useRef({ client, id, mounted: true })
   metadataScope.current.client = client; metadataScope.current.id = id
   const metadataEpoch = useRef(0)
+  const pendingMetadata = useRef<(() => Promise<void>) | null>(null)
   useEffect(() => { metadataScope.current.mounted = true; return () => { metadataScope.current.mounted = false } }, [])
   const readMetadata = useCallback(async () => {
     if (!client || !id) return null
@@ -63,29 +75,46 @@ export function useHostedConversation(client: MobileConversationClient | null, i
   }, [client, id])
   useEffect(() => {
     let live = true, epoch = 0, readingActivity = false, dirty = false, readingMetadata = false, metadataDirty = false
+    let initialTimer: ReturnType<typeof setTimeout> | undefined
+    let activityTimer: ReturnType<typeof setTimeout> | undefined
     let expiry: ReturnType<typeof setTimeout> | undefined
     let latestSession = selected.session
     setMetadata(value => value.id === id && value.owner === client ? value : empty(id, client))
     if (!client || !id || !active) return
     const patch = (next: Partial<Metadata>) => { if (live) setMetadata(value => ({ ...(value.id === id && value.owner === client ? value : empty(id, client)), ...next })) }
-    function clearActivity() { epoch++; if (expiry) clearTimeout(expiry); expiry = undefined; patch({ activity: null }) }
-    async function sessionMetadata(): Promise<void> {
+    function clearActivity(keepFirstCheck = false) {
+      epoch++
+      if (!keepFirstCheck) clearTimeout(activityTimer)
+      clearTimeout(expiry); expiry = undefined
+      patch({ activity: null })
+    }
+    async function sessionMetadata(opening = false): Promise<void> {
       if (!live) return
+      clearTimeout(initialTimer)
+      pendingMetadata.current = null
       // A newer event still invalidates an old reply, while its next read shares this owner.
       if (readingMetadata) { metadataDirty = true; metadataEpoch.current++; return }
       readingMetadata = true
       try {
         const result = await readMetadata()
         if (!live || !result) return
-        latestSession = result.metadata.state === 'unconfirmed' ? latestSession : result.session
-        if (latestSession && result.metadata.state === 'active') void readActivity()
-        else clearActivity()
+        // A failed read is not a Run change. A status reply in flight still
+        // has to verify its original Run before it can publish anything.
+        if (result.metadata.state === 'unconfirmed') { patch({ activity: null }); return }
+        latestSession = result.session
+        if (!latestSession || result.metadata.state !== 'active') clearActivity()
+        // The initial directory publishes this Session and starts its own Run
+        // check. Share that wakeup if it arrives soon, never wait on the directory.
+        else if (opening && client!.sessionObservation?.().state === 'unconfirmed') {
+          activityTimer = setTimeout(readActivity, ACTIVITY_GRACE_MS)
+        } else void readActivity()
       } finally {
         readingMetadata = false
         if (live && metadataDirty) { metadataDirty = false; void sessionMetadata() }
       }
     }
     async function readActivity(): Promise<void> {
+      clearTimeout(activityTimer)
       if (!live || document.hidden || !latestSession) return
       const generation = ++epoch
       if (readingActivity) { dirty = true; return }
@@ -119,7 +148,13 @@ export function useHostedConversation(client: MobileConversationClient | null, i
         clearActivity(); patch({ disconnected: event.state !== 'restored' })
         if (event.state === 'restored') { void sessionMetadata(); void view.resume(); if (hasQuestion) void answers.resume() }
       } else if (event.type === 'agent-session' && event.session.agentSessionId === id) {
-        clearActivity(); void sessionMetadata()
+        // A same-Run bootstrap may start a second metadata read that never
+        // replies. Keep the original activity deadline until a check starts.
+        const sameRun = event.session.hostId === latestSession?.hostId && event.session.run.runId === latestSession?.run.runId
+        // If the event invalidates an in-flight status, coalesce its successor
+        // even when the new metadata reply itself is unavailable.
+        if (sameRun && readingActivity) dirty = true
+        clearActivity(sameRun); void sessionMetadata()
       } else if ((event.type === 'agent-status' || event.type === 'process-state') && event.agentSessionId === id) {
         clearActivity(); void readActivity()
       } else if (event.type === 'agent-error' && (!event.agentSessionId || event.agentSessionId === id)) {
@@ -130,15 +165,27 @@ export function useHostedConversation(client: MobileConversationClient | null, i
     })
     const foreground = () => { if (document.hidden) clearActivity(); else void readActivity() }
     document.addEventListener('visibilitychange', foreground)
-    void sessionMetadata()
-    return () => { live = false; if (expiry) clearTimeout(expiry); document.removeEventListener('visibilitychange', foreground); unlisten?.() }
+    // Start the exact page on the already authenticated connection. Events and
+    // explicit reads stay live, and a slow or missing page never gates metadata.
+    if (!preferFirstPage || view.snapshot || view.error) void sessionMetadata()
+    else {
+      pendingMetadata.current = () => sessionMetadata(true)
+      initialTimer = setTimeout(pendingMetadata.current, METADATA_GRACE_MS)
+    }
+    return () => {
+      live = false; pendingMetadata.current = null; clearTimeout(initialTimer); clearTimeout(activityTimer); clearTimeout(expiry)
+      document.removeEventListener('visibilitychange', foreground); unlisten?.()
+    }
   }, [client, id, active, activityOwner, view.resume, answers.resume, hasQuestion, readMetadata])
+  useEffect(() => {
+    if (view.snapshot || view.error) pendingMetadata.current?.()
+  }, [view.snapshot, view.error])
   const readError = view.windowFullDirection ? view.sourceError : view.error
   // An expired history operation can only return within its accepted source.
   // Ordinary explicit refresh must still discover a newly confirmed source.
   const readCurrent = view.retry === null ? view.returnToLatest : view.refresh
   const refresh = useCallback(async (includeMetadata = true, afterActivation = false) => {
-    await Promise.all([readCurrent({ afterActivation }), ...(includeMetadata ? [readMetadata()] : [])])
+    await Promise.all([readCurrent({ afterActivation }), ...(includeMetadata ? [pendingMetadata.current?.() ?? readMetadata()] : [])])
   }, [readCurrent, readMetadata])
   const retryView = readError || view.observationError ? view.retry : null
   const retryAnswers = answers.error || answers.observationError ? answers.retry : null

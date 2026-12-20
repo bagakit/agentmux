@@ -128,6 +128,23 @@ type MobileAppProps = {
 export function MobileApp(props: MobileAppProps) {
   return <MobileNoticeProvider><MobileAppContent {...props} /></MobileNoticeProvider>
 }
+
+const BACKGROUND_READ_GRACE_MS = 750
+
+// Only the first visible conversation may borrow startup time from background
+// reads. Never restart an established appearance watch on later navigation.
+function useOpeningConversation(client: MobileAppProps['client'], connected: boolean, pending: boolean) {
+  const [released, setReleased] = useState<MobileAppProps['client']>(null)
+  useEffect(() => {
+    // The client can be published while its device binding is still being saved.
+    if (released === client || client && !connected) return
+    if (!client || !pending) { setReleased(client); return }
+    const timer = setTimeout(() => setReleased(client), BACKGROUND_READ_GRACE_MS)
+    return () => clearTimeout(timer)
+  }, [client, connected, pending, released])
+  return connected && client !== null && released !== client && pending
+}
+
 function MobileAppContent({ client, connection, platform: basePlatform, native = false, focusComposer = () => false, connectionPanel, gatewayEndpoint, relayEndpoint, webObservation, restoreWorkface = false }: MobileAppProps) {
   const attachmentOwner = useMobileWebAttachmentOwner()
   const composeAfterClose = useRef<{ client: MobileAppProps['client']; sessionId: string } | null>(null)
@@ -140,11 +157,6 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   navigationRecord.current ??= { recordId: getDeviceWorkface().recordIdentity() }
   const [hasConnected, setHasConnected] = useState(connection.state === 'connected' || initial.current.workface.selectedSessionId !== null || initial.current.presentation !== undefined)
   const workspaceVisible = connected || hasConnected
-  const hostAppearance = useHostAppearance(client, connection.state)
-  const platform = useMemo(() => ({ ...basePlatform, conversationDetailLevel: hostAppearance.conversationDetailLevel,
-    conversationShowSendReceipts: hostAppearance.conversationShowSendReceipts,
-    conversationConfirmedSendReceipt: hostAppearance.conversationConfirmedSendReceipt
-  }), [basePlatform, hostAppearance.conversationDetailLevel, hostAppearance.conversationShowSendReceipts, hostAppearance.conversationConfirmedSendReceipt])
   useEffect(() => { if (connection.state === 'connected') setHasConnected(true) }, [connection.state])
   const [workface, setWorkface] = useState<Workface>(() => restoreWorkface ? initial.current!.workface : { ...initial.current!.workface, panel: 'conversation' })
   const [canPersist, setCanPersist] = useState(initial.current.issue === null)
@@ -680,7 +692,15 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     }
   }, [workface, exposed, focusShown])
   const focusSelected = useMemo(() => selected ? { hostId: selected.hostId, agentSessionId: selected.agentSessionId } : null, [selected?.hostId, selected?.agentSessionId])
-  const attentionPaused = (directoryVisible || focusVisible || !exposed)
+  const openingConversation = useOpeningConversation(client, connected, connection.paired === true && current.conversation && exposed && !wideShell &&
+    conversationClient === client && workface.selectedSessionId !== null && workface.selectedSessionId === initial.current.workface.selectedSessionId &&
+    (!conversationStatus || conversationStatus.metadata.state === 'loading'))
+  const hostAppearance = useHostAppearance(openingConversation ? null : client, connection.state)
+  const platform = useMemo(() => ({ ...basePlatform, conversationDetailLevel: hostAppearance.conversationDetailLevel,
+    conversationShowSendReceipts: hostAppearance.conversationShowSendReceipts,
+    conversationConfirmedSendReceipt: hostAppearance.conversationConfirmedSendReceipt
+  }), [basePlatform, hostAppearance.conversationDetailLevel, hostAppearance.conversationShowSendReceipts, hostAppearance.conversationConfirmedSendReceipt])
+  const attentionPaused = directoryVisible || focusVisible || !exposed || openingConversation
   const attention = useMobileAttentionCatalog(client, connected && workspaceVisible, attentionPaused, focusShown)
   const needsYou = attention.items
   const needsYouElsewhere = mobileNeedsYouElsewhere(needsYou, current.session ? workface.selectedSessionId : null, selected?.hostId)
@@ -937,7 +957,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           </div>}
         <div hidden={welcomeVisible || historyVisible} className={`mobile-conversation-slot${workface.selectedSessionId ? ' is-active' : ''}`}>
 
-          {workface.selectedSessionId && <MobileConversationSurface client={conversationClient} peerNames={conversationClient === client ? attention.names : undefined} focusRequest={home === 'focus' ? focusRequest : null} onShowCurrentRequest={() => setFocusRequest(null)} onReturnFocus={() => openPrimaryWorkface('focus')} draftScope={memberSelection ? mobileMemberDraftScope(memberSelection, workface.selectedSessionId, objectIdentity?.context) : undefined} memberIssue={memberSelection ? member.issue : undefined} onRetryMember={member.issue ? member.retry : undefined} attachmentOwner={attachmentOwner} agentSessionId={workface.selectedSessionId} onStatusChange={reportConversationStatus} moteMemberName={moteMemberName} moteTarget={moteTarget} moteDialogue={moteDialogue} moteDirectAgent={moteConversation ? moteDirectAgent : home === 'focus' && moteDirectAgent ? true : undefined} moteName={moteTitle} moteAppearance={team?.appearance ?? objectIdentity?.mote?.appearance}
+          {workface.selectedSessionId && <MobileConversationSurface client={conversationClient} preferFirstPage={openingConversation} peerNames={conversationClient === client ? attention.names : undefined} focusRequest={home === 'focus' ? focusRequest : null} onShowCurrentRequest={() => setFocusRequest(null)} onReturnFocus={() => openPrimaryWorkface('focus')} draftScope={memberSelection ? mobileMemberDraftScope(memberSelection, workface.selectedSessionId, objectIdentity?.context) : undefined} memberIssue={memberSelection ? member.issue : undefined} onRetryMember={member.issue ? member.retry : undefined} attachmentOwner={attachmentOwner} agentSessionId={workface.selectedSessionId} onStatusChange={reportConversationStatus} moteMemberName={moteMemberName} moteTarget={moteTarget} moteDialogue={moteDialogue} moteDirectAgent={moteConversation ? moteDirectAgent : home === 'focus' && moteDirectAgent ? true : undefined} moteName={moteTitle} moteAppearance={team?.appearance ?? objectIdentity?.mote?.appearance}
             moteWorkMemberName={source => workMember(source)?.name ?? source.origin.recipientSessionId} onOpenMoteWork={openMoteWork} onReturnMoteMain={returnToMoteMain}
             moteThreadClient={client} moteThreadNavigationRevision={() => navigationRevision.current}
             onMoteThreadSetup={reference => {
