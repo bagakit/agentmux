@@ -22,7 +22,7 @@ import { MobileConversationSurface } from '../src/conversation/MobileConversatio
 import { deliveryOutcome } from '../src/conversation/delivery'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { DEVICE_WORKFACE_KEY, DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { button, click, editor, fixture, mount, mounted, paste, plainEnter, waitForElement } from './conversation-fixture'
+import { button, click, deferred, editor, fixture, mount, mounted, paste, plainEnter, waitForElement } from './conversation-fixture'
 import { activityStatus } from './activity-status-fixture'
 
 const connected = { state: 'connected' as const, message: '已连接原 Host' }
@@ -378,23 +378,269 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
       const reopened = new DeviceWorkfaceStore(() => localStorage)
       await vi.waitFor(() => expect(reopened.snapshot().record.postureIntents).toEqual([]))
     })
-    expect(await choose()).toContain('The original mode changed')
+    const recheck = await choose()
+    expect(recheck).toContain('仅核对原操作')
+    expect(recheck).not.toContain('The original mode changed')
     expect(f.inspectAgentPosture).toHaveBeenLastCalledWith({
       hostId: 'local', agentSessionId: current.agentSessionId, operationId: refusal!.operationId
     })
     expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
     expect(view.element.textContent).toContain('未应用')
-    await choose()
+    expect(await choose()).toContain('The original mode changed')
     expect(f.setAgentPosture).toHaveBeenCalledTimes(2)
     expect(f.setAgentPosture).toHaveBeenLastCalledWith(expect.objectContaining({ expectedControlDigest: freshDigest }))
     expect(f.submit).not.toHaveBeenCalled()
+  })
+
+  it('only reads the displayed posture request after another page clears its device record', async () => {
+    const f = fixture(), session = { ...f.sessions.get('session-original')!, providerId: 'grok' }
+    f.sessions.set(session.agentSessionId, session)
+    const apply = f.setAgentPosture.getMockImplementation()!, inspect = f.inspectAgentPosture.getMockImplementation()!
+    let receipt: PostureReceipt | undefined
+    f.setAgentPosture.mockImplementationOnce(async input => {
+      receipt = await apply(input)
+      throw new Error('Lost reply on original page')
+    })
+    f.inspectAgentPosture.mockImplementation(input => receipt && receipt.operationId === input.operationId
+      ? Promise.resolve({ kind: 'operation', agentSessionId: input.agentSessionId, operationId: receipt.operationId, operation: receipt })
+      : inspect(input))
+    const choose = async (view: Awaited<ReturnType<typeof originalSurface>>) => {
+      await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
+      await click(await waitForElement(document, '.mobile-posture-menu__item'))
+    }
+    const original = await originalSurface(f, session.agentSessionId)
+    await paste(original.element, 'Keep the original draft')
+    await choose(original)
+    const operationId = f.setAgentPosture.mock.calls[0]![0].operationId
+    const other = await originalSurface({ client: { ...f.client } }, session.agentSessionId)
+    await choose(other)
+    expect(readDeviceWorkface().postureIntents).toEqual([])
+    expect(f.setAgentPosture).toHaveBeenCalledOnce()
+    expect(original.element.textContent).toContain('Lost reply on original page')
+    await choose(original)
+    expect(f.setAgentPosture.mock.calls.map(([input]) => input.operationId)).toEqual([operationId])
+    expect(f.inspectAgentPosture.mock.calls.slice(1).map(([input]) => input)).toEqual(Array.from({ length: 2 }, () => ({
+      hostId: 'local', agentSessionId: session.agentSessionId, operationId
+    })))
+    expect(editor(original.element).textContent).toBe('Keep the original draft')
+    expect(f.submit).not.toHaveBeenCalled()
+    expect(f.signalAgent).not.toHaveBeenCalled()
+  })
+
+  it('keeps a named read-only posture check through another selection, navigation, a missing menu and a mismatched reply', async () => {
+    const f = fixture(), session = { ...f.sessions.get('session-original')!, providerId: 'grok' }
+    f.sessions.set(session.agentSessionId, session)
+    const declared = new AgentProviderRegistry().get('grok').catalog.postureControl!
+    const [first, next] = declared.modes
+    const apply = f.setAgentPosture.getMockImplementation()!
+    let accepted!: PostureReceipt
+    f.setAgentPosture.mockImplementationOnce(async input => {
+      accepted = await apply(input)
+      throw new Error('Reply lost')
+    })
+    const reads = vi.spyOn(getDeviceWorkface(), 'snapshotPostureIntents')
+    const view = await originalSurface(f, session.agentSessionId)
+    const trigger = () => view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!
+    await click(trigger())
+    await click(await waitForElement(document, '.mobile-posture-menu__item'))
+    const original = f.setAgentPosture.mock.calls[0]![0]
+    const name = `核对「${first!.label}」`
+    expect(button(view.element, name).disabled).toBe(false)
+    await click(trigger())
+    const menu = await waitForElement(document, '.mobile-posture-menu[role=menu]')
+    const options = menu.querySelectorAll('[role=menuitem]')
+    expect(options[0]!.textContent).toContain(`核对 · ${first!.label}`)
+    expect(options[1]!.textContent).not.toContain('核对')
+    await click(options[1]!)
+    expect(f.setAgentPosture.mock.calls.map(([input]) => input.modeId)).toEqual([first!.id, next!.id])
+    expect(view.element.textContent).toContain(original.operationId)
+    expect(readDeviceWorkface().postureIntents?.map(item => item.request)).toEqual([original])
+    await view.render(<MobileConversationSurface client={f.client} agentSessionId="other" connection={connected} platform={platform()} />)
+    expect(view.element.textContent).not.toContain(original.operationId)
+    const noCatalog = { ...f.client, catalog: () => [] }
+    await view.render(<MobileConversationSurface client={noCatalog} agentSessionId={session.agentSessionId} connection={connected} platform={platform()} />)
+    expect(trigger()).toBeNull()
+    expect(view.element.textContent).toContain(original.operationId)
+    const coldReads = reads.mock.calls.length
+    expect(coldReads).toBeGreaterThan(0)
+    await paste(view.element, '编辑仍可用')
+    expect(reads).toHaveBeenCalledTimes(coldReads)
+    const { operationId, target: { hostId, agentSessionId } } = original
+    const check = () => click(button(view.element, `核对「${first!.id}」`))
+    f.inspectAgentPosture.mockResolvedValueOnce({ kind: 'operation', operationId, agentSessionId,
+      operation: { ...accepted, target: { ...accepted.target, expectedRun: { runId: 'other-run' } } } })
+    await check()
+    expect(view.element.textContent).toContain('另一项操作')
+    expect(readDeviceWorkface().postureIntents?.map(item => item.request)).toEqual([original])
+    f.inspectAgentPosture.mockResolvedValueOnce({ kind: 'operation', operationId, agentSessionId, operation: accepted })
+    await check()
+    expect(f.inspectAgentPosture.mock.calls.slice(-2).map(([input]) => input)).toEqual([
+      { hostId, agentSessionId, operationId }, { hostId, agentSessionId, operationId }
+    ])
+    expect(view.element.textContent).not.toContain(operationId)
+    expect(readDeviceWorkface().postureIntents).toEqual([])
+    expect(editor(view.element).textContent).toBe('编辑仍可用')
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(2)
+    expect(f.submit).not.toHaveBeenCalled()
+    expect(f.signalAgent).not.toHaveBeenCalled()
+  })
+
+  async function postureRace() {
+    const f = fixture(), session = { ...f.sessions.get('session-original')!, providerId: 'grok' }
+    f.sessions.set(session.agentSessionId, session)
+    const control = new AgentProviderRegistry().get(session.providerId).catalog.postureControl!
+    const view = await originalSurface(f, session.agentSessionId)
+    async function menu(index: number) {
+      await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
+      await waitForElement(document, '.mobile-posture-menu[role=menu] [role=menuitem]')
+      return document.querySelectorAll('.mobile-posture-menu[role=menu] [role=menuitem]')[index]!
+    }
+    const choose = async (index: number) => click(await menu(index))
+    const check = (index: number) => button(view.element, `核对「${control.modes[index]!.label}」`)
+    const visit = (id: string) => view.render(<MobileConversationSurface client={f.client} agentSessionId={id} connection={connected} platform={platform()} />)
+    const apply = f.setAgentPosture.getMockImplementation()!, inspect = f.inspectAgentPosture.getMockImplementation()!
+    const holdCheck = async (index: number) => {
+      f.setAgentPosture.mockRejectedValueOnce(new Error('Lost first reply'))
+      await choose(index)
+      const request = f.setAgentPosture.mock.calls.at(-1)![0]
+      const receipt = await apply(request), release = deferred<void>()
+      f.inspectAgentPosture.mockImplementationOnce(async input => {
+        await release.promise
+        return { kind: 'operation', agentSessionId: input.agentSessionId, operationId: receipt.operationId, operation: receipt }
+      })
+      await click(check(index))
+      expect(f.inspectAgentPosture).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: session.agentSessionId, operationId: receipt.operationId })
+      return { receipt, finish: () => act(async () => release.resolve()) }
+    }
+    return { f, session, control, view, menu, choose, check, visit, apply, inspect, holdCheck }
+  }
+
+  it('never turns a held posture recheck into a fresh write on release after the original receipt settles', async () => {
+    const { f, menu, holdCheck } = await postureRace()
+    const { receipt, finish } = await holdCheck(1)
+    const held = await menu(1)
+    expect(held.textContent).toContain('核对')
+    await act(async () => { held.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })) })
+    await finish()
+    expect(readDeviceWorkface().postureIntents).toEqual([])
+    await act(async () => { held.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' })) })
+    await click(held)
+    expect(f.setAgentPosture.mock.calls.map(([input]) => input.operationId)).toEqual([receipt.operationId])
+    expect(f.signalAgent).not.toHaveBeenCalled()
+    expect(f.submit).not.toHaveBeenCalled()
+  })
+
+  it('keeps a reopened posture menu active when the earlier close returns focus late', async () => {
+    const { f, view, menu } = await postureRace()
+    const trigger = view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!
+    const first = await menu(0)
+    const returnFocus = vi.spyOn(trigger, 'focus')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await click(first)
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(returnFocus).not.toHaveBeenCalled()
+      await click(trigger)
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      await act(async () => { await vi.runOnlyPendingTimersAsync() })
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      expect(returnFocus).not.toHaveBeenCalled()
+      expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      returnFocus.mockRestore()
+    }
+    await click(document.querySelectorAll('.mobile-posture-menu [role=menuitem]')[1]!)
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not reuse a pressed posture button for another pending action', async () => {
+    const { f, choose, check, apply } = await postureRace()
+    const release = deferred<void>()
+    f.setAgentPosture.mockImplementationOnce(async input => {
+      await release.promise
+      return { ...await apply(input), outcome: 'unknown', acknowledgement: null }
+    })
+    await choose(0)
+    f.setAgentPosture.mockRejectedValueOnce(new Error('Lost second reply'))
+    await choose(1)
+    const held = check(1)
+    await act(async () => { held.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) })
+    await act(async () => release.resolve())
+    expect(readDeviceWorkface().postureIntents).toHaveLength(2)
+    await click(held)
+    expect(f.inspectAgentPosture.mock.calls.filter(([request]) => request.operationId)).toEqual([])
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['applied', 'unknown'] as const)('keeps the other posture refusal when a late check returns %s', async outcome => {
+    const { f, view, control, choose, apply, holdCheck } = await postureRace()
+    const { receipt, finish } = await holdCheck(0)
+    if (outcome === 'unknown') { receipt.outcome = 'unknown'; receipt.acknowledgement = null }
+    f.setAgentPosture.mockImplementationOnce(async input => ({ ...await apply(input), outcome: 'not-applied',
+      acknowledgement: null, issue: 'Rejected second choice' }))
+    await choose(1)
+    expect(view.element.textContent).toContain('Rejected second choice')
+    await finish()
+    expect(view.element.textContent).toContain('Rejected second choice')
+    expect(view.element.textContent).toContain(control.modes[1]!.label)
+    expect(view.element.textContent?.includes(receipt.operationId)).toBe(outcome === 'unknown')
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not publish a late posture refusal on a replacement Run of the same Session', async () => {
+    const { f, view, session, holdCheck } = await postureRace()
+    const { receipt, finish } = await holdCheck(0)
+    receipt.outcome = 'not-applied'
+    receipt.acknowledgement = null
+    receipt.issue = 'Only for the earlier Run'
+    expect(view.element.textContent).toContain(receipt.operationId)
+    await act(async () => { f.emit({ type: 'agent-session', session: { ...session, run: { runId: 'replacement' } } }) })
+    expect(view.element.textContent).not.toContain(receipt.operationId)
+    await finish()
+    expect(view.element.textContent).not.toContain(receipt.issue)
+    expect(readDeviceWorkface().postureIntents).toEqual([])
+    expect(f.setAgentPosture).toHaveBeenCalledOnce()
+  })
+
+  it.each(['unknown', 'not-applied'] as const)('merges a late %s posture result after leaving and returning to the same target', async outcome => {
+    const { f, session, view, choose, check, visit, inspect, apply } = await postureRace()
+    const release = deferred<void>()
+    if (outcome === 'unknown') f.inspectAgentPosture.mockImplementationOnce(async input => {
+      await release.promise
+      return inspect(input)
+    })
+    f.setAgentPosture.mockImplementationOnce(async input => {
+      await release.promise
+      return { ...await apply(input), outcome, acknowledgement: null, issue: 'Late original receipt' }
+    })
+    await choose(0)
+    expect(f.inspectAgentPosture).toHaveBeenCalledOnce()
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(outcome === 'unknown' ? 0 : 1)
+    await visit('other')
+    expect(view.element.textContent).not.toContain('Late original receipt')
+    await visit(session.agentSessionId)
+    await act(async () => release.resolve())
+    expect(f.setAgentPosture).toHaveBeenCalledOnce()
+    expect(view.element.textContent).toContain('Late original receipt')
+    if (outcome === 'unknown') {
+      await click(check(0))
+      expect(f.inspectAgentPosture).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: session.agentSessionId,
+        operationId: f.setAgentPosture.mock.calls[0]![0].operationId })
+      expect(f.setAgentPosture).toHaveBeenCalledOnce()
+    } else {
+      expect(view.element.textContent).toContain('未应用')
+      expect(view.element.querySelector('.mobile-posture-result')).toBeNull()
+      expect(readDeviceWorkface().postureIntents).toEqual([])
+    }
   })
 
   it('checks the same original posture receipt after reopening with a refreshed catalog and new connection', async () => {
     const f = fixture(), session = f.sessions.get('session-original')!
     f.sessions.set(session.agentSessionId, { ...session, providerId: 'grok' })
     const declared = new AgentProviderRegistry().get('grok').catalog.postureControl!
-    const refreshed = { ...declared, modes: declared.modes.map((mode, index) => index === 1 ? { ...mode, label: 'Updated other mode' } : mode) }
+    const refreshed = { ...declared, modes: declared.modes.map((mode, index) => index === 1 ? { ...mode, label: 'Updated other mode' } : { ...mode, label: 'New meaning' }) }
     const latestDigest = postureControlDigest(refreshed)
     expect(latestDigest).not.toBe(postureControlDigest(declared))
     const apply = f.setAgentPosture.getMockImplementation()!, inspect = f.inspectAgentPosture.getMockImplementation()!
@@ -408,10 +654,15 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
       : inspect(input))
     let view = await originalSurface(f, session.agentSessionId)
     await paste(view.element, '原草稿保持可用')
-    const choose = async (index = 0) => {
+    const choose = async (index = 0, stale = false) => {
       await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
       await waitForElement(document, '.mobile-posture-menu__item')
-      await click(document.querySelectorAll('.mobile-posture-menu__item')[index]!)
+      const item = document.querySelectorAll('.mobile-posture-menu__item')[index]!
+      if (stale) {
+        expect(item.querySelector('small')?.textContent).toBe('仅核对原操作')
+        expect(item.hasAttribute('data-tier')).toBe(false)
+      }
+      await click(item)
     }
     await choose()
     expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
@@ -422,14 +673,16 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     expect(notice?.hasAttribute('open')).toBe(false)
     const summary = notice?.querySelector('summary')?.textContent
     expect(summary).toContain(declared.modes[0]!.label)
-    expect(summary).toContain('再选此模式可核对')
+    expect(summary).toContain('切换待确认')
     expect(summary).not.toContain(operationId)
     expect(notice?.textContent).toContain(operationId)
     expect(notice?.textContent).toContain('Original Host reply was lost.')
     await view.render(null)
     const client = { ...f.client, catalog: () => f.client.catalog().map(provider => provider.id === 'grok' ? { ...provider, postureControl: refreshed } : provider) }
     view = await originalSurface({ ...f, client }, session.agentSessionId)
-    await choose()
+    expect(view.element.querySelector('.mobile-posture-result summary')?.textContent).toContain(declared.modes[0]!.id)
+    expect(view.element.textContent).not.toContain('New meaning')
+    await choose(0, true)
     expect(f.setAgentPosture.mock.calls.map(([input]) => input.operationId)).toEqual([operationId])
     expect(f.inspectAgentPosture).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: session.agentSessionId, operationId })
     expect(editor(view.element).textContent).toBe('原草稿保持可用')
@@ -483,7 +736,7 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     expect(retained?.[0]?.request).toEqual(original)
     const status = () => Array.from(view.element.querySelectorAll('.mobile-composer-feedback [role="status"]')).map(item => item.textContent).join(' ')
     await choose()
-    expect(status()).toContain('回执尚未确认')
+    expect(status()).toContain(`操作 ${original.operationId} 尚未确认`)
     expect(readDeviceWorkface().postureIntents).toEqual(retained)
     await view.render(null)
     view = await originalSurface({ ...f, client: { ...f.client } }, session.agentSessionId)
@@ -509,8 +762,8 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
       expect(status()).toContain(result)
       expect(status()).toContain(original.operationId)
       expect(status()).toContain('本机查询记录清理尚未确认')
-      expect(status()).toContain('恢复设备存储后，再次选择同一模式')
-      expect(status()).not.toContain('回执尚未确认')
+      expect(status()).toContain('恢复设备存储后，点「核对」重试清理')
+      expect(status()).not.toContain(`操作 ${original.operationId} 尚未确认`)
       expect(write).toHaveBeenCalled()
       expect(storage.getItem(DEVICE_WORKFACE_KEY)).toBe(oldHead)
       expect(getDeviceWorkface().snapshot().record.postureIntents).toEqual(retained)
