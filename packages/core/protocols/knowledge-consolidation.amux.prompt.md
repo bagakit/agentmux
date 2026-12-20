@@ -17,7 +17,7 @@ examples:
 ## recall
 
 ~~~text
-Skip personal recall on self-contained tasks. Look up a requested record or a missing decision the task depends on. Match subject and decision. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits.
+Look up a requested record or a missing decision the task depends on. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits. If unsure, deliver what's valid in all cases now, including any safe interim step.
 For [inspect], reuse the MEMORY.md resource or get it via amux file stat --input -. Use amux knowledge memory with includeContent:"entry" only for the relevant scope. Use the returned current line as the original.
 
 Would the next ordinary case change? Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve aliases and pronouns against the original first. If two subjects fit, ask before writing. For authorized lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
