@@ -79,16 +79,26 @@ export const prepareCodexNativeInput: NonNullable<AgentProvider['prepareNativeIn
       ...(target.idleOnly ? { operation: 'queue-idle' as const } : target.expectedTurnId === undefined ? { operation: 'start-or-steer' as const } : { operation: 'steer' as const, expectedTurnId: target.expectedTurnId }) }
     const assertCurrent = async (): Promise<void> => {
       signal.throwIfAborted()
-      await listener.assertCurrent()
-      await assertPresent()
+      // The original authenticated socket stays bound. Read its loaded-thread
+      // fact alongside the kernel listener proof. Neither alone permits a send.
+      await Promise.all([listener.assertCurrent(), assertPresent()])
+      signal.throwIfAborted()
     }
     return { plan, assertCurrent, dispose, images: true,
       async send(prompt, frozen, images) {
         signal.throwIfAborted()
         if (frozen.protocolId !== plan.protocolId || frozen.actorId !== plan.actorId || frozen.sourceId !== plan.sourceId ||
             frozen.threadId !== plan.threadId || frozen.operation !== plan.operation || frozen.expectedTurnId !== target.expectedTurnId || !frozen.clientCorrelation) throw unavailable()
-        await assertCurrent()
-        return await sendCodexNativeInput(call, unavailable, prompt, frozen, images)
+        const start = performance.now()
+        let checked: number | undefined
+        try {
+          await assertCurrent()
+          checked = performance.now()
+          return await sendCodexNativeInput(call, unavailable, prompt, frozen, images)
+        } finally {
+          const end = performance.now()
+          context.onDispatchTiming?.((checked ?? end) - start, checked === undefined ? undefined : end - checked)
+        }
       } }
   } catch (error) { dispose(); throw error }
 }

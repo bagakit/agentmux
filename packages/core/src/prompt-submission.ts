@@ -995,6 +995,10 @@ export class AgentPromptSubmissionCoordinator {
       const original = nativeOriginal!, processId = run.pid
       const command = run.program && (this.deps.providerCommand?.(session, run) ?? run.program)
       const context: import('./agent-provider.js').AgentProviderNativeInputPreparationContext = { processId,
+        onDispatchTiming(checkMs, requestMs) {
+          diagnostic?.localPhase('provider-send-check', checkMs)
+          diagnostic?.localPhase('provider-request', requestMs)
+        },
         ...(command ? { command } : {}),
         ...(original.nativeActor ? { nativeActor: original.nativeActor } : {}),
         ...(original.nativeHandle ? { nativeHandle: original.nativeHandle } : {}),

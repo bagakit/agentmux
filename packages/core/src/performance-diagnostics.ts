@@ -16,7 +16,7 @@ export type InputPerformanceBlocker = { id: number; sessionId: string | null; ru
   work: InputPerformanceWork | null; stage: InputPerformanceStage }
 // Agent lookup precedes the lane. Shell lookup overlaps raw admission.
 // An unobserved interval has no value, including on a different owner.
-export const INPUT_LOCAL_PHASES = ['runtime-prepare', 'target-resolution'] as const
+export const INPUT_LOCAL_PHASES = ['runtime-prepare', 'target-resolution', 'provider-send-check', 'provider-request'] as const
 type InputLocalPhase = typeof INPUT_LOCAL_PHASES[number]
 export type InputPerformancePhases = Record<InputPerformanceStage, number | null> & Partial<Record<InputLocalPhase, number>>
 export type InputPerformanceEntry = {
