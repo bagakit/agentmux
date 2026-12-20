@@ -4694,7 +4694,9 @@ type SavedSessionExecution = { kind: SessionSnapshot['kind']; hostId: string; ag
 function originalSavedSessionExecutions(tabs: PersistedWorkbench['tabs'], config: AppConfig | null): Map<string, SavedSessionExecution | null> {
   // These indexes live only for this observation. Read original Core occurrences
   // once, rather than rescan every saved Region for each Runtime fact.
-  const graph = coreSpatialPersistence?.current?.graph
+  // An observed revision can protect a missing document without authorizing
+  // automatic recovery of Sessions in an unconfirmed preference shell.
+  const graph = coreSpatialPersistence?.ready ? coreSpatialPersistence.current?.graph : undefined
   const regions = new Map((graph?.regions ?? []).map(region => [JSON.stringify([region.tabId, region.regionId]), region]))
   const hosts = new Set(config?.hosts.map(host => host.id))
   const pendingLaunches = useAppStore.getState().pendingAgentLaunches

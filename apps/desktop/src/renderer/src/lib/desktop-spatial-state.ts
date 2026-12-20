@@ -528,8 +528,10 @@ export class DesktopSpatialPersistence {
    * Core sends complete documents, so a single newest revision covers the whole interval. */
   private subscribe(): void {
     this.unsubscribe ??= this.port.onChange(state => {
-      if (this.apply && this.readConfirmed) this.observe(state);
-      else if (!this.openingChange || state.revision >= this.openingChange.revision) this.openingChange = state;
+      if (!this.apply) {
+        if (!this.openingChange || state.revision >= this.openingChange.revision) this.openingChange = state;
+      } else if (this.readConfirmed) this.observe(state);
+      else this.remember(state);
     });
   }
   async open(): Promise<AgentMuxSpatialState | null> {
@@ -547,13 +549,10 @@ export class DesktopSpatialPersistence {
     return this.confirmRead(await this.port.read());
   }
   private confirmRead(observed: AgentMuxSpatialState | null): AgentMuxSpatialState | null {
-    // A notification cannot authenticate the fallback shell's saved Session references.
-    // After a failed opening read, retain the newest revision until the retry confirms the document.
-    const buffered = this.apply && this.openingChange;
-    if (observed === null && (this.state !== null || buffered))
+    // Keep the last observation available for inspection, even when Retry cannot find the file.
+    if (observed === null && (this.state !== null || this.openingChange))
       throw new Error('The original Core spatial document was not returned. Its confirmed references are retained; re-read the original owner.');
     if (observed) this.remember(observed);
-    if (buffered) { this.remember(buffered); this.openingChange = null; }
     this.readConfirmed = true;
     return this.state;
   }
@@ -573,13 +572,13 @@ export class DesktopSpatialPersistence {
     const firstRead = !this.readConfirmed;
     const remote = this.confirmRead(await this.awaitReply(this.port.read()));
     if (remote) {
-      if (firstRead) this.onLateRead?.(remote);
       const uncertain = this.unconfirmed;
       const carried = uncertain && reconcileSpatialGraphs(uncertain.input, startup.graph, uncertain.graph);
       const merged = uncertain && carried
         ? withConflicts(reconcileSpatialGraphs(uncertain.baseline.graph, carried.graph, remote.graph, uncertain.graph), carried.conflicts)
         : reconcileSpatialGraphs(startup.baseline, startup.graph, remote.graph);
       this.startup = null;
+      if (firstRead) this.onLateRead?.(remote);
       this.retain(merged.conflicts);
       if (sameSpatialValue(merged.graph, remote.graph) && !uncertain) this.publish(remote, startup.graph);
       else {
@@ -605,9 +604,10 @@ export class DesktopSpatialPersistence {
     this.acknowledgeName = acknowledgeName;
     this.subscribe();
     const latest = this.openingChange;
-    if (latest && this.readConfirmed) {
-      this.openingChange = null;
-      this.observe(latest);
+    this.openingChange = null;
+    if (latest) {
+      if (this.readConfirmed) this.observe(latest);
+      else this.remember(latest);
     }
     return () => { this.unsubscribe?.(); this.unsubscribe = null; this.apply = null; this.acknowledgeName = undefined; };
   }
