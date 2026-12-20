@@ -56,7 +56,7 @@ import { agentInputJournalKey, agentInputDeliveryKey, validateAgentInputRetry, v
   type AgentInputJournalIntent, type AgentInputJournalEntry, type AgentInputSelector, type AgentInputWaitControl,
   type AgentInputWaitJournalRecord, type AgentInputWaitReason, type AgentInputWaitRef,
   type AgentInputWaitStopReceipt, type AgentInputDispatchLink, isHumanPromptAdmission } from './agent-input-wait.js'
-import { validateAgentPromptInputKey, type AgentPromptInputKey } from './agent-prompt-condition.js'
+import { validateAgentPromptInputKey, type AgentPromptInputKey, matchesPromptClaimKey, promptClaimIds, type AgentPromptClaimQuery } from './agent-prompt-condition.js'
 import { parseAgentInputMailboxRead, type AgentInputMailboxRead } from './agent-input-mailbox.js'
 import { parseAgentMuxMessagePrefix, renderAgentMuxMessageReferences } from './agent-message-render.js'
 import { AGENTMUX_A2A_REFERENCE_REMINDER } from './agent-messaging-entries.js'
@@ -1649,6 +1649,35 @@ export class DurableAgentMuxMessageQueue {
     return this.readInputSnapshot(async () => this.selectedInput(selector))
   }
 
+  /** Original input membership survives Run retirement. An Inbox reference alone owns no input. */
+  async hasInputClaim(query: AgentPromptClaimQuery, signal?: AbortSignal): Promise<boolean> {
+    const { agentSessionId } = query, ids = promptClaimIds(query)
+    return await this.readInputSnapshot(async () => {
+      // agentInputJournalKey stores [Session, Run, ID]. In binary order a closed
+      // JSON tuple sorts after all its extensions (']' > ','), even for escaped IDs.
+      const end = JSON.stringify([agentSessionId])
+      let after = end.slice(0, -1) + ','
+      const next = this.db.prepare('SELECT input_id FROM input_intents WHERE input_id>? AND input_id<? ORDER BY input_id LIMIT 1')
+      const claims = this.db.prepare(`SELECT i.input_id, coalesce(json_extract(r.json, '$.intent.key'),json_extract(r.json, '$.key')) AS key
+        FROM input_intents i LEFT JOIN records r ON r.sequence=i.intent_sequence
+        WHERE i.input_id IN (${ids.map(() => '?').join(',')})`)
+      for (let row = next.get(after, end); row; row = next.get(after, end)) {
+        const [, runId, originalId] = JSON.parse(String(row.input_id))
+        if (typeof runId !== 'string' || row.input_id !== JSON.stringify([agentSessionId, runId, originalId]))
+          throw new AgentMuxError('The original input location is invalid.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+        after = JSON.stringify([agentSessionId, runId])
+        const slots = ids.map(id => JSON.stringify([agentSessionId, runId, id]))
+        for (const claim of claims.all(...slots)) {
+          const key = validateAgentPromptInputKey(JSON.parse(String(claim.key)))
+          if (agentInputJournalKey(key) !== claim.input_id) throw new AgentMuxError(
+            'The original input does not match its stored location.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+          if (matchesPromptClaimKey(query, key)) return true
+        }
+      }
+      return false
+    }, signal) === true
+  }
+
   async promptSlotUnclaimed(key: Extract<AgentPromptInputKey, { kind: 'prompt' }>, signal?: AbortSignal): Promise<boolean> {
     return await this.readInputSnapshot(async () => !this.inputSlotOccupied(key), signal) === true
   }
@@ -2965,8 +2994,8 @@ export class DurableAgentMuxMessageQueue {
     })
   }
 
-  private dispatchReplies(dispatch: Dispatch): readonly DispatchMessage[] {
-    this.db.exec(messageReplyJournalSchema)
+  private dispatchReplies(dispatch: Dispatch, snapshot = false): readonly DispatchMessage[] {
+    if (!snapshot) this.db.exec(messageReplyJournalSchema)
     // Keep IDs JSON-encoded through SQLite so invalid embedded NULs cannot alias a seen message.
     const select = this.db.prepare(`SELECT json_extract(json, '$.envelope.messageId',
         '$.envelope.senderRuntimeId', '$.envelope.recipientRuntimeId') AS candidate
@@ -3033,6 +3062,18 @@ export class DurableAgentMuxMessageQueue {
         replyMessageId: event.replyMessageId, eventKind: event.kind, at: event.at, authority: event })
       return structuredClone(event)
     }, true)
+  }
+
+  /** Trusted original-owner check after the full participant read. Never open a
+   * Dispatch, initialize indexes or await identity diagnostics at this point. */
+  async readDispatchSnapshot(sourceMessageId: string, signal?: AbortSignal) {
+    const snapshot = await this.readInputSnapshot(async () => {
+      const { dispatch } = this.dispatchProjection(sourceMessageId)
+      const replies = this.dispatchReplies(dispatch, true)
+      return { source: this.dispatchMessage(sourceMessageId).original, replies: replies.map(reply => reply.original) }
+    }, signal)
+    if (!snapshot) throw new AgentMuxError('The original Dispatch journal is unavailable.', 'CONTROL_UNAVAILABLE')
+    return snapshot
   }
 
   /** No cursor or consumption mutation. Only the original participants may use Agent authority. */

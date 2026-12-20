@@ -417,10 +417,18 @@ export class AgentMuxHostedRuntimeService {
     }
     if ((invocation.method === 'notifyMessages' || invocation.method === 'inspectMessageNotification') && (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))) throw new AgentMuxError(
       'Notification operations require a trusted user/device.', 'CONTROL_PERMISSION_DENIED')
-    if (invocation.method === 'confirmGoalWorkerBinding') {
+    if (invocation.method === 'confirmGoalWorkerBinding' || invocation.method === 'readGoalDispatchEvidence' || invocation.method === 'hasAgentPromptClaim') {
       if (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))
         throw new AgentMuxError('Execution observation requires the original trusted Host or device.', 'CONTROL_PERMISSION_DENIED')
       if (invocation.args.length !== 1) throw new AgentMuxError('Check exactly one original binding.', 'INVALID_CONTROL_REQUEST')
+      if (invocation.method === 'hasAgentPromptClaim') {
+        const query = invocation.args[0]
+        if (query && typeof query === 'object' && 'includeWaiting' in query) {
+          const { includeWaiting, ...original } = query
+          if (includeWaiting !== true) throw new AgentMuxError('Original input history includes waiting inputs.', 'INVALID_CONTROL_REQUEST')
+          invocation.args[0] = original
+        }
+      }
       invocation.args[1] = context.signal ? { signal: context.signal } : {}
     }
     if (invocation.method === 'supersededScheduledInputWasUnclaimed' || invocation.method === 'promptRecoveryWasUnclaimed') {

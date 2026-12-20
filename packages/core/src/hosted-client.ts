@@ -12,6 +12,7 @@ import { parseAgentInputResourceRead, parseAgentInputResourceResult } from './ag
 import { parseReadingDiagnosticSourceRead, parseReadingDiagnosticSourceFind, type ReadingDiagnosticExactTarget, type ReadingDiagnosticFindParams } from './reading-diagnostic-query.js'
 import { parseStartupDiagnosticRead, type AgentStartupDiagnosticExactTarget, type AgentStartupDiagnosticRecentTarget } from './startup-diagnostic.js'
 import { parseAgentInputChangesPage } from './agent-input-changes.js'
+import { validateAgentPromptClaimQuery } from './agent-prompt-condition.js'
 import { parseAgentInputMailboxPage } from './agent-input-mailbox-codec.js'
 import { parseAgentContinuityControlInput, parseAgentContinuityControlResult } from './agent-session-recovery/control-contract.js'
 import { parseTerminalRecoveryInput, parseTerminalRecoveryResult } from './terminal-recovery.js'
@@ -286,8 +287,8 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         prompt = hostedPromptOpening(observationSignal(signal), () => epoch === controlEpoch)
       }
     }
-    const inputProof = method === 'supersededScheduledInputWasUnclaimed' || method === 'promptRecoveryWasUnclaimed'
-    const inputRead = method === 'readScheduledPromptHistory' || inputProof || method === 'confirmGoalWorkerBinding'
+    const inputProof = method === 'supersededScheduledInputWasUnclaimed' || method === 'promptRecoveryWasUnclaimed' || method === 'hasAgentPromptClaim'
+    const inputRead = method === 'readScheduledPromptHistory' || inputProof || method === 'confirmGoalWorkerBinding' || method === 'readGoalDispatchEvidence'
     const conversationRead = method === 'readAgentConversation' || method === 'readConversationChanges'
     const sourceSignal = inputRead || conversationRead || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
       : method === 'sessionHistorySources' || method === 'agentCreationAuthority' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot'
@@ -327,6 +328,8 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     }
     let wireArgs = args
     if (inputRead) { signal = sourceSignal; wireArgs = args.slice(0, 1) }
+    // Older owners reject unknown query fields. Never accept an admission-only miss for a waiting input.
+    if (method === 'hasAgentPromptClaim') wireArgs = [{ ...validateAgentPromptClaimQuery(args[0]), includeWaiting: true }]
     let hostEnvironmentSelector: AgentMuxHostEnvironmentSelector | undefined
     if (method === 'hostEnvironment') {
       if (args.length > 1) throw new AgentMuxError('Host environment reads accept zero arguments or one exact Agent Session selector.', 'INVALID_CONTROL_REQUEST')

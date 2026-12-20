@@ -29,7 +29,7 @@ import { parseGoalResponsibility, type GoalResponsibilityObservation } from './g
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import type { AgentMuxRpcResult } from './public-rpc.js'
 import { goalReportApplication, readGoalDelegationSource, readGoalReportApplication, sameGoalDelegationReport } from './goal-delegation-source.js'
-export { formatGoalDelegationReportMessage, goalDelegationApplication, goalReportApplication, readGoalDelegationSource, readGoalReportApplication, sameGoalDelegationReport, assertGoalSourceReport } from './goal-delegation-source.js'
+export { isGoalReportCandidate, formatGoalDelegationReportMessage, goalDelegationApplication, goalReportApplication, readGoalDelegationSource, readGoalReportApplication, sameGoalDelegationReport, assertGoalSourceReport } from './goal-delegation-source.js'
 export type { GoalDelegationSourceData } from './goal-delegation-source.js'
 
 type GoalPlanTarget = { goalId: string; expectedOwner?: Pick<import('./sharing.js').AmuxGoalAddress, 'runtimeId' | 'namespace'> }

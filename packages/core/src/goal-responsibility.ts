@@ -1,3 +1,4 @@
+import { observeRead } from './observation-read.js'
 import { parseGoalAgentReference } from './goal-agent-reference.js'
 import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
 import { isDemandEvidenceReference } from '@agentmux/demand/goals'
@@ -67,7 +68,7 @@ export function goalExecutionContinuity(agentSessionId: string, runId: string, s
 }
 export type GoalWorkerTarget = { hostId: string; agentSessionId: string; runId: string; runtimeId?: string }
 export type GoalWorkerBinding = { hostId: string; agentSessionId: string; runId: string; originalRunId: string; retiredAt?: number }
-export type GoalWorkerCheck = { refresh(): Promise<void>; dispose(): void }
+export type GoalWorkerCheck = { refresh(checkDispatch: (signal: AbortSignal) => Promise<void>, signal?: AbortSignal): Promise<void>; dispose(): void }
 
 /** The terminal Run receipt and the Session's current ownership are distinct.
  * Keep the exact control generation through signing and the writer queue. */
@@ -108,16 +109,19 @@ export async function checkEndedGoalWorker(
     const binding = { agentSessionId, hostId: worker.hostId, originalRunId: runId, runId: worker.run.runId,
       ...(worker.kind === 'retired-agent' && { retiredAt: worker.observedAt }) }
     assertCurrent()
-    return { dispose, refresh: async () => {
+    return { dispose, refresh: async (checkDispatch, signal) => {
       assertCurrent()
-      // Only one indexed, read-only transaction at the writer. A stalled Host
-      // cannot hold the store indefinitely. A late response has no authority.
+      // One deadline for both original owners. A late reply cannot authorize a write.
       const controller = new AbortController()
-      let timer: ReturnType<typeof setTimeout> | undefined
+      const read = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+      const timeout = 500, deadline = performance.now() + timeout
+      const timer = setTimeout(() => controller.abort(), timeout)
       try {
-        const confirmed = await Promise.race([client.confirmGoalWorkerBinding(binding, { signal: controller.signal }),
-          new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 500) })])
-        if (confirmed !== true) throw unknown
+        read.throwIfAborted()
+        const [confirmed] = await observeRead(Promise.all([
+          client.confirmGoalWorkerBinding(binding, { signal: read }), checkDispatch(read)
+        ]), read)
+        if (read.aborted || performance.now() >= deadline || confirmed !== true) throw unknown
         assertCurrent()
       } catch { throw unknown } finally { clearTimeout(timer); controller.abort() }
     } }

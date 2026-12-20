@@ -50,6 +50,15 @@ export type AgentPromptClaimQuery = { hostId: string; agentSessionId: string } &
   { submissionId: string; messageId?: string } | { submissionId?: string; messageId: string }
 )
 
+// Prompt and message producers share one physical slot per logical ID.
+export function promptClaimIds({ submissionId, messageId }: AgentPromptClaimQuery): string[] {
+  return [...new Set([submissionId, messageId].filter((id): id is string => id !== undefined))]
+}
+
+export function matchesPromptClaimKey(query: AgentPromptClaimQuery, key: AgentPromptInputKey): boolean {
+  return key.kind === 'prompt' ? key.submissionId === query.submissionId : key.messageId === query.messageId
+}
+
 export function validateAgentPromptClaimQuery(value: unknown): AgentPromptClaimQuery {
   const query = value as AgentPromptClaimQuery | undefined
   if (!query || !inputIdentity(query.hostId) || !inputIdentity(query.agentSessionId) || query.submissionId === undefined && query.messageId === undefined ||

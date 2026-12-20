@@ -87,3 +87,9 @@ export function readGoalReportApplication(message: Pick<DurableAgentMuxMessage, 
   if (data.goalId !== goalId || data.delegationOperationId !== operationId) throw new AgentMuxError('The signed report names another original Goal or delegation.', 'CONTROL_PROTOCOL_ERROR')
   return parseDemandDelegationReportInput(data.report)
 }
+
+// A candidate requires authentication by readReport before it can be collected.
+export function isGoalReportCandidate({ envelope }: DurableAgentMuxMessage): boolean {
+  if (envelope.application?.schema !== undefined) return envelope.application.schema === 'agentmux.goal-report.v1'
+  try { return JSON.parse(envelope.body)?.schema === 'agentmux.goal-report.v1' } catch { return false }
+}

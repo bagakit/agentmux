@@ -8,7 +8,7 @@ import { AgentMuxError } from '../errors.js'
 import { isInitialContinuityObservationReason, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult, type AgentMuxContinuityOperation, type AgentMuxContinuitySupervision } from './continuity-contract.js'
 import { agentContinuityAdmission, agentContinuityRetryBaseDelay, agentSessionHoldsNativeEvidence } from './continuity-policy.js'
 import type { AgentMuxLifecycleReservation } from '../agent-session-store.js'
-import type { AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
+import type { AgentMuxRunRef, AgentMuxStoredAgentSession, AgentRunReplacement } from '../types.js'
 import type { CtxmuxAdapterRun } from '../ctxmux-run-adapter.js'
 import type { AgentTerminalFrontend } from '../agent-terminal-frontend.js'
 import type { ContinuityAttemptAuthor, ContinuityInputAuthor } from './input.js'
@@ -31,6 +31,9 @@ type Dependencies = {
 const sameRun = (a: AgentMuxRunRef, b: AgentMuxRunRef) => a.runId === b.runId
 const terminal = (phase: AgentMuxContinuitySupervision['phase']) => ['settled', 'cancelled', 'paused'].includes(phase)
 const reobservableReasons = ['runtime-unverified', 'lifecycle-unverified', 'provider-unverified', 'exit-outcome-unverified', 'operation-unconfirmed', 'original-operation-unconfirmed']
+function canReobserve(supervision: AgentMuxContinuitySupervision): boolean {
+  return !terminal(supervision.phase) || supervision.phase === 'paused' && reobservableReasons.includes(supervision.reason)
+}
 const startupObservationSchedule = { concurrency: 2, dispatchIntervalMs: 250, quietIntervalMs: 5000, progressIntervalMs: 250 }
 // Bound only the disposable status wire. Slow or unavailable observations never settle a Run.
 const startupStatusTimeoutMs = 5000
@@ -84,6 +87,52 @@ export function completedRecoveryOnRun(operation: AgentMuxContinuityOperation, r
     sameRun(operation.previousRun, run)
 }
 
+function frontendOnly(root: AgentMuxContinuityOperation, run: AgentMuxRunRef): boolean {
+  return !root.newRun && sameRun(root.previousRun, run) &&
+    (root.kind === 'reattachable' || !!root.frontendReconnect && !root.initializationRecovery)
+}
+
+function backendRetry(supervision: AgentMuxContinuitySupervision): boolean {
+  return supervision.phase === 'retry-wait' && !supervision.cancellation &&
+    (supervision.reason === 'runtime-start-refused' || supervision.reason === 'confirmed-nonzero-exit')
+}
+
+/** A durable retry can own an ended backend before its next Start reservation.
+ * The latest receipt can point at a child or an independent observation. */
+export function supervisedRunReplacement(session: Pick<AgentMuxStoredAgentSession,
+  'continuityOperations' | 'agentSessionId' | 'run' | 'nativeHandle'>): AgentRunReplacement {
+  const operations = session.continuityOperations
+  let result: AgentRunReplacement = 'none'
+  for (const id in operations) {
+    const root = operations[id]!, supervision = root.supervision
+    if (!supervision || !canReobserve(supervision) || root.action || root.intentOperationId ||
+        root.agentSessionId !== session.agentSessionId || frontendOnly(root, session.run)) continue
+    const active = operations[supervision.activeAttemptOperationId]
+    if (!active || active.agentSessionId !== session.agentSessionId ||
+        active.operationId !== root.operationId && active.intentOperationId !== root.operationId) {
+      if (sameRun(root.newRun ?? root.previousRun, session.run)) result = 'unknown'
+      continue
+    }
+    if (!sameRun(active.newRun ?? active.previousRun, session.run)) continue
+    if (supervision.attemptCount === 0) {
+      if (active.nextActionAt !== undefined) result = 'unknown'
+      continue
+    }
+    if (!root.nativeTarget || !active.nativeTarget || !session.nativeHandle) {
+      result = 'unknown'
+      continue
+    }
+    if (!matchesProviderNativeSessionTarget(root.nativeTarget, session.nativeHandle) ||
+        !matchesProviderNativeSessionTarget(root.nativeTarget, active.nativeTarget) ||
+        !matchesProviderNativeSessionTarget(active.nativeTarget, session.nativeHandle)) continue
+    if (backendRetry(supervision) && supervision.nextAttemptAt !== undefined &&
+        supervision.attemptCount < supervision.attemptLimit) return 'pending'
+    // A failed read or a still-unsettled exit cannot exclude a later attempt.
+    result = 'unknown'
+  }
+  return result
+}
+
 export function recoveryAttemptId(sessionId: string, rootId: string, attemptCount: number): string {
   return 'recovery-' + createHash('sha256').update(JSON.stringify([sessionId, rootId, attemptCount])).digest('base64url')
 }
@@ -126,9 +175,7 @@ function startupPreparationDependency(session: AgentMuxStoredAgentSession): stri
 }
 
 function isStartupBackendRetry(root: AgentMuxContinuityOperation): boolean {
-  return root.supervision?.phase === 'retry-wait' && !root.supervision.cancellation &&
-    (root.supervision.reason === 'runtime-start-refused' || root.supervision.reason === 'confirmed-nonzero-exit') &&
-    isAutomaticStartupBackend(root)
+  return !!root.supervision && backendRetry(root.supervision) && isAutomaticStartupBackend(root)
 }
 
 type StartupRetryBindingChange = 'host-changed' | 'original-target-changed' | 'current-run-changed'
@@ -253,7 +300,7 @@ export class AgentSessionContinuitySupervisor {
       const originals = Object.values(session.continuityOperations ?? {}).filter(operation => {
         const supervision = operation.supervision, active = supervision && session.continuityOperations?.[supervision.activeAttemptOperationId]
         return !operation.action && !operation.intentOperationId && supervision &&
-          (!terminal(supervision.phase) || supervision.phase === 'paused' && reobservableReasons.includes(supervision.reason)) &&
+          canReobserve(supervision) &&
           active && (active.operationId === operation.operationId || active.intentOperationId === operation.operationId) &&
           sameRun(active.newRun ?? active.previousRun, session.run)
       })
@@ -729,8 +776,7 @@ export class AgentSessionContinuitySupervisor {
     const cancellation = supervision.cancellation
     if (cancellation && activeRun && sameRun(cancellation.run, activeRun) &&
       sameRun(cancellation.run, session.run) && matchesProviderNativeSessionTarget(root.nativeTarget, cancellation.nativeTarget) && matchesProviderNativeSessionTarget(cancellation.nativeTarget, session.nativeHandle)) return await settle('cancelled', 'explicit-cancellation')
-    const sameRunFrontend = !root.newRun && sameRun(root.previousRun, session.run) &&
-      (root.kind === 'reattachable' || root.frontendReconnect && !root.initializationRecovery)
+    const sameRunFrontend = frontendOnly(root, session.run)
     const pendingFrontendOnly = (sameRunFrontend || active.trigger === 'manual' && active.intentOperationId === rootId) &&
       active.frontendReconnect && active.kind === 'pending' && activeRun && sameRun(activeRun, session.run)
     const continueOriginalOperation = async () => {

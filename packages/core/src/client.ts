@@ -67,6 +67,7 @@ import { TerminalRecoveryOwner } from './terminal-recovery-owner.js'
 import { parseTerminalRecoveryInput, type AgentMuxTerminalRecoveryInput, type AgentMuxTerminalRecoveryResult } from './terminal-recovery.js'
 import type { AgentMuxCreationRuntime, AgentMuxTerminalCreationRetirement, AgentMuxTerminalCreationRetirementObservation } from './terminal-creation-retirement.js'
 import { AgentSessionRecoveryService } from './agent-session-recovery/service.js'
+import { supervisedRunReplacement } from './agent-session-recovery/supervisor.js'
 import { retryAgentCreationResources, type AgentCreationResourceContext } from './agent-creation-resource-retry.js'
 import { parseCreationContinueInput, type AgentMuxCreationContinueInput, type AgentMuxCreationContinueReceipt } from './agent-creation-continue.js'
 import type { AgentMuxAgentResumeInput, AgentMuxAgentReopenInput } from './agent-session-recovery/resume-contract.js'
@@ -205,6 +206,8 @@ import {
 import { advanceDelivery, type AgentThread } from './agent-message.js'
 import type { AgentMuxExecutorProbeResult } from './control.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
+import { isGoalReportCandidate } from './goal-delegation-source.js'
+import { observeRead } from './observation-read.js'
 import { observeMessageJournal } from './agent-message-observer.js'
 import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import { agentInputIdentity, type AgentInputIdentity } from './agent-input-identity.js'
@@ -6049,7 +6052,8 @@ export class AgentMuxClient {
       retirement.agentSessionId === id && retirement.hostId === host && retirement.run.runId === runId &&
       runId === originalRunId && retirement.observedAt === p.retiredAt
     return !retirement && !!session && session.agentSessionId === id && session.hostId === host &&
-      session.run.runId === runId && goalExecutionContinuity(id, originalRunId, this.projectSession(session)) !== 'unknown'
+      session.run.runId === runId && supervisedRunReplacement(session) === 'none' &&
+      goalExecutionContinuity(id, originalRunId, session) !== 'unknown'
   }
 
   private async observeRunReplacement(session: AgentMuxAgentSession): Promise<import('./types.js').AgentRunReplacement> {
@@ -6061,7 +6065,7 @@ export class AgentMuxClient {
       if (reservation) return reservation.kind === 'resume' || reservation.kind === 'reopen' ? 'pending' : 'unknown'
       if (current?.agentSessionId !== agentSessionId || current.hostId !== session.hostId || !sameRun(current.run, session.run) ||
           !isDeepStrictEqual(current.continuity, session.continuity) || this.registry.isDurabilityUnconfirmed(agentSessionId)) return 'unknown'
-      return 'none'
+      return supervisedRunReplacement(current)
     } catch { return 'unknown' }
   }
 
@@ -7326,6 +7330,14 @@ export class AgentMuxClient {
         if (caller) await this.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
       }, runtimeId)
     })
+  }
+
+  /** Original Host only. No participant diagnostics or dispatch mutation at the plan writer. */
+  async readGoalDispatchEvidence(sourceMessageId: string, { signal }: { signal?: AbortSignal } = {}):
+    Promise<{ source: DurableAgentMuxMessage; hasReportCandidate: boolean }> {
+    signal?.throwIfAborted()
+    const { source, replies } = await this.messageQueue.readDispatchSnapshot(sourceMessageId, signal)
+    return { source, hasReportCandidate: replies.some(isGoalReportCandidate) }
   }
 
   /** SDK callers are trusted Host readers; managed authority is checked again under the journal lock. */
@@ -9158,9 +9170,15 @@ export class AgentMuxClient {
   }
 
   /** Inspect original producer claims across all Runs without preparing or dispatching input. */
-  async hasAgentPromptClaim(value: AgentPromptClaimQuery): Promise<boolean> {
+  async hasAgentPromptClaim(value: AgentPromptClaimQuery, { signal }: { signal?: AbortSignal } = {}): Promise<boolean> {
+    signal?.throwIfAborted()
     const query = validateAgentPromptClaimQuery(value)
-    return this.withSessionRecordRead(query.agentSessionId, () => this.store.hasPromptClaim(query))
+    return observeRead(this.withSessionRecordRead(query.agentSessionId, async () => {
+      const claimed = await this.store.hasPromptClaim(query, signal)
+      if (typeof claimed !== 'boolean') throw new AgentMuxError('The original prompt history is unconfirmed.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+      // Controlled prompts and direct messages own their origin before their first admission.
+      return claimed || await this.messageQueue.hasInputClaim(query, signal)
+    }), signal)
   }
 
   /** Read the original Session owner's exact claim; this never prepares or dispatches input. */
