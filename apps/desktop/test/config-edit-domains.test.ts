@@ -43,6 +43,9 @@ const sparseDomains = [
   { path: 'notes', defaults: resolveNotesPreferences(undefined), first: { fontSize: 16 }, second: { contentWidth: 'wide' } },
   { path: 'markdown', defaults: resolveMarkdownPreferences(undefined), first: { readingWidth: 'wide' }, second: { readingTypeface: 'serif' } },
   { path: 'goals', defaults: resolveGoalsPreferences(undefined), first: { defaultView: 'board' }, second: { showFinished: true } },
+  { path: 'appearance.projectDirectories', defaults: {},
+    first: { [JSON.stringify(['local', fixturePath('work/.projects')])]: { label: 'Desk' } },
+    second: { [JSON.stringify(['remote', fixturePath('work/.projects')])]: { topLevel: true } } },
   { path: 'appearance.channelHeaderVisibility', defaults: {}, first: { 'channel-a': false }, second: { 'channel-b': false } }
 ]
 
@@ -63,7 +66,7 @@ describe('optional preference edits', () => {
 
   const completeDomains = [
     { path: 'profile', defaults: resolveUserProfile(), first: { displayName: 'Ada' }, second: { about: 'Build tools' } },
-    { path: 'focus', defaults: { recentActivityHours: 48, topicPresentation: 'cards' }, first: { topicPresentation: 'sections' }, second: { linkDestination: 'tab' } },
+    { path: 'focus', defaults: { recentActivityHours: 48, topicPresentation: 'sections' }, first: { topicPresentation: 'cards' }, second: { linkDestination: 'tab' } },
     { path: 'focus.map', defaults: DEFAULT_FOCUS_MAP_PREFERENCES, first: { boundary: 'polygon' }, second: { levels: focusMapPreset(4) } },
     { path: 'messageToolCompletion', defaults: DEFAULT_COMPOSER_INPUT_CONFIG, first: { command: null }, second: { keywords: false } },
     { path: 'goalsCommonActions', defaults: resolveGoalsCommonActions(undefined), first: { collapsed: true }, second: { items: [] } },
@@ -123,7 +126,8 @@ describe('optional preference edits', () => {
   })
 
   it('uses the durable ConfigOwner edit path for simultaneous first Notes drafts and rejects stale same-field intent', async () => {
-    const f = await configOwnerFixture({ notes: undefined })
+    const f = await configOwnerFixture()
+    expect(f.owner.current.notes).toBeUndefined()
     const before = f.owner.current
     await Promise.all([
       f.owner.edit(before, { ...before, notes: { fontSize: 16 } }),

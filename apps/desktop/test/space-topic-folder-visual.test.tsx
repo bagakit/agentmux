@@ -8,6 +8,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
+import { composerConfig } from './helpers/composer-dom-fixture'
 import { allStyles } from './helpers/styles'
 const initial = useAppStore.getState()
 let root: Root | undefined
@@ -24,7 +25,7 @@ it('makes nonempty Topic and Folder rows recognizable without changing their nav
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const topics = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', kind: 'folder' as const, path: _hygiene_fixturePath("topics") }
   const folder = { id: 'source-folder', name: 'Source folder', hostId: 'local', kind: 'folder' as const, path: _hygiene_fixturePath("source") }
-  useAppStore.setState({ config: { ...initial.config!, version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Local' }], executors: {}, workspaces: [topics, folder] }, sessions: [], layouts: {}, tabs: {}, activeWorkspaceId: folder.id, workspaceFileRevisions: {} })
+  useAppStore.setState({ config: { ...composerConfig, hosts: [{ id: 'local', kind: 'local', label: 'Local' }], executors: {}, workspaces: [topics, folder] }, sessions: [], layouts: {}, tabs: {}, activeWorkspaceId: folder.id, workspaceFileRevisions: {} })
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(['one','two'].map((id) => ({ id: `view:${id}`, directoryPath: `topic--view--${id}`, topicPath: `topic--view--${id}/topic.md`, title: `Topic ${id}`, summary: 'Shared knowledge', collaborators: [] })))
   const openTopic = vi.fn(async () => true), selectWorkspace = vi.fn(async () => {})
@@ -92,7 +93,7 @@ it('keeps category members and real descendants indented and groups only each Fo
   ].map((workspace) => ({ ...workspace, hostId: 'local', kind: 'folder' as const }))
   const alpha = workspaceProjectId(workspaces[0]!), core = workspaceProjectId(workspaces[1]!)
   const pins = { [alpha]: ['main', 'review'], [core]: ['trunk'] }
-  useAppStore.setState({ config: { ...initial.config!, version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Local' }],
+  useAppStore.setState({ config: { ...composerConfig, hosts: [{ id: 'local', kind: 'local', label: 'Local' }],
     executors: {}, workspaces: [scratch, ...workspaces] }, sessions: [], layouts: {}, tabs: {}, activeWorkspaceId: 'notes',
     collapsedProjectGroups: {}, pinnedItems: pins, workspaceFileRevisions: {} })
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })

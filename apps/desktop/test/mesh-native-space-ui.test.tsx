@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fixturePath } from '../../../test/fixture-values.mjs'
 import * as storeModule from '../src/renderer/src/store'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -26,7 +27,7 @@ const domain = 'bagakit-farm', zoneId = 'original-zone', workspaceId = 'original
 const hostId = meshSpaceSourceId({ ...endpoint, peerId, domain, serverId: route.serverId })
 const approvedHostId = meshSpaceSourceId({ ...endpoint, peerId, domain: 'other-domain', serverId: route.serverId })
 const target = { hostId: approvedHostId, reference, zoneId, workspaceId }
-const resource = { id: workspaceId, hostId: 'local', path: '/workspace/example/work', name: 'Original project' }
+const resource = { id: workspaceId, hostId: 'local', path: fixturePath('workspace/example/work'), name: 'Original project' }
 const snapshot = {
   reference, source: { runtimeId, ownerInstanceId: 'original-endpoint-owner' }, revision: 2,
   scope: { space: { spaceId: reference.spaceId, name: resource.name, kind: 'folder', hostId: 'local', directoryPath: resource.path, projectId: null },
@@ -59,7 +60,7 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
     } } as never
   })
   const mount = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input) => {
-    if (method === 'pathStyle') return { runtimeId, home: '/workspace/example' } as never
+    if (method === 'pathStyle') return { runtimeId, home: fixturePath('workspace/example') } as never
     if (method === 'meshFolders') {
       if (input.hostId !== approvedHostId) throw new Error('The original device did not authorize this reader.')
       return [{ target, resource }] as never
@@ -219,7 +220,9 @@ it('joins only pinned Host identities, keeps same-name destinations separate and
   expect(heading.textContent).not.toContain(domain)
   expect(heading.querySelector('.space-section-add')).toBeTruthy()
   expect(dom.container.querySelectorAll('[data-folder-host="unbound"] .mesh-space-device, [data-folder-host="other"] .mesh-space-device')).toHaveLength(0)
-  expect(dom.container.querySelectorAll('.device-qualifier')).toHaveLength(3)
+  const origins = [...dom.container.querySelectorAll('.space-section-heading .device-qualifier')]
+  expect(origins.map(node => node.getAttribute('title')).sort()).toEqual(['other', 'saved', 'unbound'])
+  expect(origins.every(node => node.textContent?.includes('SSH'))).toBe(true)
   expect(dom.container.querySelector('[data-device-runtime="mesh-only"]')?.textContent).toContain('New device')
   expect(dom.container.querySelector('[data-device-runtime="mesh-only"] [aria-label="Open Folder on New device"]')).toBeTruthy()
   await search('Published alias')
@@ -359,10 +362,12 @@ it('separates Host transport loss from path formatting and leaves healthy Hosts 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     await dom.render(<WorkspaceSidebar />)
-    expect(dom.container.textContent).toContain('Host disconnected')
+    expect(dom.container.textContent).toContain('Home path unconfirmed')
+    expect(dom.container.textContent).not.toContain('Host disconnected')
+    expect(dom.container.querySelector('.mesh-space-notice button')?.getAttribute('aria-busy')).toBe('true')
     down = false
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-    expect(dom.container.textContent).not.toContain('Host disconnected')
+    expect(dom.container.textContent).not.toContain('Home path unconfirmed')
     await dom.click('.mesh-trigger')
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
     expect(mount.mock.calls.filter(([method]) => method === 'pathStyle').map(([, input]) => input)).toEqual(
@@ -511,7 +516,7 @@ it('keeps Files on the selected original binding after a relay retry and a rejec
   expect(mount.mock.calls.map(([method]) => method)).toEqual(['meshFolders', 'meshFolders', 'meshSpaceIndex', 'pathStyle'])
   expect(dom.container.textContent).not.toContain('Read failed')
   await dom.click('[data-device-runtime] .project-rail-row')
-  await dom.click('[data-device-runtime] .project-rail-row[aria-description$="/workspace/example/work"]')
+  await dom.click(`[data-device-runtime] .project-rail-row[aria-description$="${resource.path}"]`)
   const state = useAppStore.getState()
   const workspace = originalSpaceWorkspace(state, state.activeWorkspaceId)!
   expect(workspace.hostId).toBe(hostId)
@@ -689,7 +694,7 @@ it('opens the project menu on the original device path and keyboard without oper
   const pointer = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
   await act(async () => original.querySelector('strong')!.dispatchEvent(pointer))
   expect(pointer.defaultPrevented).toBe(true)
-  expect(actions().map(item => item.textContent)).toEqual(['Change icon…', 'Group across devices...', 'Copy Path', 'Copy Branch Name', 'Remove from Project Rail'])
+  expect(actions().map(item => item.textContent)).toEqual(['Change icon…', 'Directory settings…', 'Group across devices...', 'Copy Path', 'Copy Branch Name', 'Remove from Project Rail'])
   await choose('Copy Path')
   expect(copy).toHaveBeenCalledWith(path)
   expect(document.activeElement).toBe(original)
@@ -703,7 +708,7 @@ it('opens the project menu on the original device path and keyboard without oper
   expect(original.dataset.spaceIconTarget).not.toBe(configured.dataset.spaceIconTarget)
   await act(async () => configured.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ContextMenu' })))
   expect(actions().map(item => item.textContent)).toEqual(expect.arrayContaining([
-    'Change icon…', 'Group across devices...', 'Copy Path', 'Open in Terminal', 'Remove from Project Rail'
+    'Change icon…', 'Directory settings…', 'Group across devices...', 'Copy Path', 'Open in Terminal', 'Remove from Project Rail'
   ]))
   await choose('Copy Path')
   expect(copy).toHaveBeenLastCalledWith('~/code')
@@ -797,7 +802,7 @@ it('uses the bound device tree for Mesh children without merging another device 
   observeSelectedMesh(() => true)
   const config = { ...composerConfig, hosts: [...composerConfig.hosts,
     { id: 'station', kind: 'ssh' as const, hostname: 'station.invalid', label: 'Station', runtimeId }],
-    workspaces: ['local', 'station'].map(id => ({ id, name: 'Parent', kind: 'folder' as const, path: '/workspace/example', hostId: id })) }
+    workspaces: ['local', 'station'].map(id => ({ id, name: 'Parent', kind: 'folder' as const, path: fixturePath('workspace/example'), hostId: id })) }
   useAppStore.setState({ config, mountedSpaceInputs: { [spaceMountKey(reference)]: { ...live, drafts: {} } } })
   await dom.render(<WorkspaceSidebar />)
   const rows = (id: string) => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-folder-host="' + id + '"] .project-rail-row')]
@@ -846,7 +851,7 @@ it.each([
   const directory = deferred<typeof snapshot>(), read = deferred<{ routeHostId: string; homeDirectory: string }>()
   const lookup = vi.spyOn(api.hosts, 'home').mockReturnValue(read.promise)
   const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
-    if (method === 'pathStyle') return { runtimeId, home: '/workspace/example' } as never
+    if (method === 'pathStyle') return { runtimeId, home: fixturePath('workspace/example') } as never
     if (method === 'meshFolders') return [live] as never
     if (method === 'snapshot') return await directory.promise as never
     throw Error(method)
@@ -904,7 +909,7 @@ it.each(['resolved', 'rejected'])('ignores a late %s directory read after local 
 
 it.each([false, true])('opens home and a chosen directory on the same confirmed device (relay=%s)', async relay => {
   observeSelectedMesh(() => true, relay)
-  const paths = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue({ runtimeId, home: '/workspace/example' } as never)
+  const paths = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue({ runtimeId, home: fixturePath('workspace/example') } as never)
   const resolve = vi.spyOn(api.sourceFiles, 'resolve').mockImplementation(async (_target, selection) => {
     if (selection.kind !== 'directory') throw Error('Expected directory')
     const path = selection.path
@@ -918,7 +923,7 @@ it.each([false, true])('opens home and a chosen directory on the same confirmed 
   expect(paths).not.toHaveBeenCalled()
   expect(dom.container.querySelector('.mesh-trigger')?.getAttribute('aria-label')).toContain(relay ? 'Via' : 'Direct')
   await dom.click('[aria-label="Open Office home"]')
-  expect(reveal).toHaveBeenCalledWith({ target: { ...target, hostId }, resource: { ...resource, path: '/workspace/example' } })
+  expect(reveal).toHaveBeenCalledWith({ target: { ...target, hostId }, resource: { ...resource, path: fixturePath('workspace/example') } })
   expect(paths.mock.calls[0]?.slice(0, 2)).toEqual(['pathStyle', { hostId, expectedRuntimeId: runtimeId }])
   await dom.click('[aria-label="Open Folder on Office"]')
   const input = document.querySelector<HTMLInputElement>('.host-folder-dialog input')!
@@ -927,7 +932,7 @@ it.each([false, true])('opens home and a chosen directory on the same confirmed 
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await act(async () => document.querySelector<HTMLButtonElement>('.host-folder-dialog [type="submit"]')!.click())
-  expect(resolve.mock.calls.map(([target, selection]) => [target, selection])).toEqual(['/workspace/example', resource.path].map(path =>
+  expect(resolve.mock.calls.map(([target, selection]) => [target, selection])).toEqual([fixturePath('workspace/example'), resource.path].map(path =>
     [{ hostId, expectedRuntimeId: runtimeId }, { kind: 'directory', path }]))
   expect(reveal).toHaveBeenLastCalledWith({ target: { ...target, hostId }, resource })
   expect(add).not.toHaveBeenCalled()
@@ -973,7 +978,7 @@ it('cancels a late Mesh home on navigation and refuses the wrong runtime on retr
   await dom.render(<WorkspaceSidebar />)
   await dom.click('[aria-label="Open Office home"]')
   await act(async () => useAppStore.setState({ activeWorkspaceId: 'another' }))
-  await act(async () => finish({ runtimeId, home: '/workspace/example' } as never))
+  await act(async () => finish({ runtimeId, home: fixturePath('workspace/example') } as never))
   expect(resolve).not.toHaveBeenCalled()
   await dom.click('[aria-label="Open Office home"]')
   expect(dom.container.querySelector('[aria-label="Retry opening Office home"]')).toBeTruthy()
@@ -987,7 +992,7 @@ it('uses the retained directory tree and the same context menu while browsing th
     resource: { ...resource, name: 'Library', id: 'child', path: resource.path + '/lib' } }
   vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
     if (method === 'meshFolders') return [child, root] as never
-    if (method === 'pathStyle') return { runtimeId, home: '/workspace/example' } as never
+    if (method === 'pathStyle') return { runtimeId, home: fixturePath('workspace/example') } as never
     throw Error('Unexpected write')
   })
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
@@ -1002,14 +1007,14 @@ it('uses the retained directory tree and the same context menu while browsing th
   expect(rows()[1]!.querySelector('small')?.textContent).toBe('~/work/lib')
   await act(async () => rows()[1]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
   const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-  expect(menu.map(item => item.textContent)).toEqual(['Change icon…', 'Group across devices...', 'Copy Path'])
+  expect(menu.map(item => item.textContent)).toEqual(['Change icon…', 'Directory settings…', 'Group across devices...', 'Copy Path'])
   await act(async () => menu.find(item => item.textContent === 'Copy Path')!.click())
   expect(copy).toHaveBeenCalledWith('~/work/lib')
 })
 
 it('checks an unknown home registration before offering a separate, explicit retry with the original witness', async () => {
   observeSelectedMesh(() => true, true)
-  const path = '/workspace/example'
+  const path = fixturePath('workspace/example')
   const directory = { hostId: 'local' as const, workspacePath: path, projectRootPath: path,
     witness: { realPath: path, device: '1', inode: '2' } }
   const packet = { runtimeId, directory }
@@ -1060,9 +1065,9 @@ const artwork = { kind: 'repository', icon: originalIcon }
 it.each([false, true])('Space icons distinguish confirmed homes and read only visible original projects (relay=%s)', async relay => {
   const show = iconViewport()
   observeSelectedMesh(() => true, relay)
-  const local = { ...composerConfig.workspaces[0]!, name: 'Worker', path: '/workspace/example' }
+  const local = { ...composerConfig.workspaces[0]!, name: 'Worker', path: fixturePath('workspace/example') }
   const home = { target: { ...live.target, reference: { runtimeId, spaceId: 'home' } },
-    resource: { ...resource, path: '/workspace/example', name: 'Worker' } }
+    resource: { ...resource, path: fixturePath('workspace/example'), name: 'Worker' } }
   const localProbe = vi.spyOn(api.workspaces, 'appearance')
   const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
     if (method === 'pathStyle') return { home: home.resource.path, runtimeId, copyPathsAsAbsolute: true } as never
@@ -1081,7 +1086,7 @@ it.each([false, true])('Space icons distinguish confirmed homes and read only vi
     expect(row.querySelector('[data-semantic-icon="object.home-directory-' + (index ? 'remote' : 'local') + '"]')).toBeTruthy()
     const hint = row.querySelector('.project-rail-row')!.getAttribute('aria-description')!
     expect(hint).toContain(index ? 'Remote home directory' : 'Local home directory')
-    expect(hint).toContain('/workspace/example')
+    expect(hint).toContain(fixturePath('workspace/example'))
   }
   expect(localProbe).not.toHaveBeenCalled()
   const probes = () => calls.mock.calls.filter(([method]) => method === 'folderAppearance')
@@ -1103,7 +1108,7 @@ it('Space icons share a retained original across Project groups and retry only o
   showGroup({ ...live, target: { ...live.target, reference: { spaceId: reference.spaceId, runtimeId } }, drafts: { original: 'keep' } })
   let result: 'ready' | 'unknown' | 'absent' = 'ready'
   const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
-    if (method === 'pathStyle') return { home: '/workspace/example', runtimeId } as never
+    if (method === 'pathStyle') return { home: fixturePath('workspace/example'), runtimeId } as never
     if (method !== 'folderAppearance') throw Error(method)
     if (result === 'unknown') throw Error('Artwork access denied')
     return { ...artwork, icon: result === 'ready' ? originalIcon : null } as never

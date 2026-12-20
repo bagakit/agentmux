@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest'
 import { projectRailTree } from '@agentmux/client-ui/project-rail-tree'
+import { directoryChoices, railDirectoryPreferences } from '../src/renderer/src/lib/rail-directories'
 import { spaceProjects, type ProjectOverviewEntry } from '../src/renderer/src/lib/space-projects'
 import { projectWorkspaces } from '../src/renderer/src/lib/workspace-projects'
 import { directoryIdentity } from '../src/shared/space-addresses'
@@ -59,3 +60,16 @@ it.each([{ hostId: 'another' }, { directoryPath: fixturePath('other/path') }])(
     expect(rows[0]?.name).toBe('Original')
   }
 )
+
+it('derives promoted folders from the original storage root and host, never a conventional basename', () => {
+  const root = fixturePath('storage')
+  const key = directoryIdentity('local', root + '/topics')
+  const remote = directoryIdentity('remote', root + '/topics')
+  const preferences = railDirectoryPreferences({ hostId: 'local', path: root + '/scratch' },
+    { [key]: { label: 'Desk' } }, { [key]: 'brain' })
+  expect(preferences.get(key)).toMatchObject({ label: 'Desk', automatic: true, keep: true })
+  expect(preferences.has(remote)).toBe(false)
+  expect(preferences.has(directoryIdentity('local', fixturePath('elsewhere/topics')))).toBe(false)
+  expect(directoryChoices({ hostId: 'remote', repoPath: 'C:\\work\\project\\' })).toEqual(['C:\\work\\project', 'C:\\work'])
+  expect(directoryChoices({ hostId: 'remote', repoPath: '/' })).toEqual(['/'])
+})

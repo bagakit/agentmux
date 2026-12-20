@@ -68,3 +68,42 @@ it.each([32, 512])('bounds path reads for %i peers during grouping and filtering
   expect(filtered.map(group => [group.groupPath, group.nodes.length])).toEqual([[fixturePath('home/collections'), 1]])
   expect(reads).toBeLessThanOrEqual(size * 6)
 })
+
+it('lifts the nearest chosen directory, keeps its sole member, and restores the original hierarchy', () => {
+  const home = project('home', fixturePath('home'))
+  const code = project('code', fixturePath('home/code/libs/client'))
+  const near = project('neighbor', fixturePath('home/code-old/lib'))
+  const remote = { ...code, hostId: 'remote', id: 'remote' }
+  const rows = [home, near, code, remote]
+  const key = JSON.stringify(['local', fixturePath('home/code')])
+  const hints = new Map([[key, { label: 'Development', topLevel: true }]])
+  const groups = projectRailTree(rows, hints)
+  expect(groups[0]).toMatchObject({ hostId: 'local', groupPath: fixturePath('home/code'), label: 'Development' })
+  expect(projectRailNodes(groups).map(n => [n.project.id, n.parentId])).toEqual([
+    ['code', null], ['home', null], ['neighbor', 'home'], ['remote', null]
+  ])
+  const parent = project('registered', fixturePath('home/code'))
+  const promoted = projectRailTree([...rows, parent], hints)
+  expect(promoted[0]!.nodes[0]!.project).toBe(parent)
+  expect(projectRailNodes(promoted).find(n => n.project === code)?.parentId).toBe(parent.id)
+  expect(projectRailNodes(projectRailTree(rows)).find(n => n.project === code)?.parentId).toBe(home.id)
+})
+
+it('keeps user-authored singletons and puts device roots before ordinary projects without changing path facts', () => {
+  const one = project('one', '/library/first')
+  const rows = [project('home', fixturePath('home')), one, project('two', '/library/second')]
+  const key = JSON.stringify(['local', '/library'])
+  const groups = projectRailTree(rows, new Map([[key, { automatic: true }]]))
+  expect(groups[0]!.label).toBe('library')
+  expect(projectRailTree([one], new Map([[key, { keep: true }]]))[0]!.label).toBe('library')
+  expect(projectRailTree([one], new Map([[key, { label: 'Books' }]]))[0]!.label).toBe('Books')
+  expect(projectRailTree([one])[0]!.label).toBeNull()
+})
+
+it('keeps an explicitly named ancestor within its registered parent when the last project is deeper', () => {
+  const home = project('home', fixturePath('home'))
+  const nested = project('nested', fixturePath('home/work/libs/project'))
+  const tree = projectRailTree([home, nested], new Map([[JSON.stringify(['local', fixturePath('home/work')]), { label: 'Code' }]]))
+  expect(tree[0]!.nodes[0]!.children[0]).toMatchObject({ label: 'Code', groupPath: fixturePath('home/work') })
+  expect(projectRailNodes(tree).map(node => node.parentId)).toEqual([null, 'home'])
+})

@@ -1,5 +1,7 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { installSpaceIconOwner } from './helpers/space-icon-owner'
+import { waitForConversation as waitForCommit } from './helpers/wait-for-conversation'
 import { act, useState } from 'react'
 import type { Root } from 'react-dom/client'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -40,15 +42,20 @@ function FolderScene() {
 async function settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) }) }
 async function click(label: string) {
   const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === label || node.getAttribute('aria-label') === label)
-  expect(button, label).toBeDefined(); await act(async () => button!.click()); await settle()
+  expect(button, label).toBeDefined()
+  await waitForCommit(() => expect(button!.disabled).toBe(false))
+  await act(async () => button!.click())
+  if (button!.classList.contains('space-icon-picker__save')) {
+    await waitForCommit(() => expect(button!.isConnected && button!.disabled).toBe(false), 5000)
+  }
+  await settle()
 }
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); window.localStorage.clear(); useAppStore.setState(initial, true)
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
-  vi.spyOn(api.config, 'get').mockResolvedValue(config)
-  vi.spyOn(api.providers, 'list').mockResolvedValue([])
+  await installSpaceIconOwner(config)
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
   dispose = await useAppStore.getState().initialize()
   await prepareRendererUpdate()
@@ -59,7 +66,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 
 it.each(['automatic', 'uploaded'] as const)('%s same-object retry restores the original mounted row after an unavailable image read', async kind => {
   const originalChoice = kind === 'uploaded' ? saved : undefined
-  if (originalChoice) useAppStore.setState({ spaceObjectIcons: { [target.key]: originalChoice } })
+  if (originalChoice) await useAppStore.getState().setSpaceObjectIcon(target.key, originalChoice)
   const read = kind === 'uploaded' ? vi.spyOn(api.spaceObjects, 'readAvatar') : vi.spyOn(api.spaceObjects, 'appearance')
   read.mockRejectedValueOnce(new Error('Original directory temporarily unavailable'))
   if (kind === 'uploaded') vi.mocked(api.spaceObjects.readAvatar).mockResolvedValue({ width: 256, height: 256, dataUrl: 'data:image/png;base64,RECOVERED' })
@@ -72,6 +79,7 @@ it.each(['automatic', 'uploaded'] as const)('%s same-object retry restores the o
   await click('Save avatar')
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(useAppStore.getState().spaceObjectIcons[target.key]).toStrictEqual(originalChoice)
+  if (originalChoice) expect(vi.mocked(api.objectAvatars.call).mock.calls.map(([method]) => method)).toEqual(['space.object.avatar.read'])
   expect(container.querySelector('[data-original-row] img')?.getAttribute('src')).toBe('data:image/png;base64,RECOVERED')
   expect(read).toHaveBeenCalledTimes(2)
 })

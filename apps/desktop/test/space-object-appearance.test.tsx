@@ -1,11 +1,7 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
-import { dirname } from 'node:path'
-import { webcrypto } from 'node:crypto'
-import { configOwnerFixture } from './helpers/config-owner-fixture'
-import { SpaceObjectAvatarOwner } from '../src/main/space-object-avatar'
-import { SpaceObjectImages } from '../src/main/space-object-images'
-import { controlledNativeImage } from './fixtures/mote-identity-image'
+import { installSpaceIconOwner } from './helpers/space-icon-owner'
+import { waitForConversation as waitForCommit } from './helpers/wait-for-conversation'
 import { act, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -38,16 +34,7 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   useAppStore.persist.clearStorage()
   useAppStore.setState(state, true)
-  vi.stubGlobal('crypto', webcrypto)
-  const { owner, store } = await configOwnerFixture(config)
-  const resolve = async () => ({ hostId: 'local', directoryPath: dirname(store.filePath) })
-  const avatars = new SpaceObjectAvatarOwner(owner, store, new SpaceObjectImages(resolve, controlledNativeImage), resolve)
-  vi.spyOn(api.objectAvatars, 'call').mockImplementation((method, value) =>
-    avatars.call(method, value, { actor: { kind: 'user', id: 'icon-editor' }, async assertCurrent() {} }))
-  vi.spyOn(api.ui, 'readObjectAvatarRequests').mockResolvedValue([])
-  vi.spyOn(api.config, 'get').mockImplementation(async () => owner.current)
-  vi.spyOn(api.config, 'save').mockImplementation((next, before) => owner.edit(before, next))
-  vi.spyOn(api.providers, 'list').mockResolvedValue([])
+  await installSpaceIconOwner(config)
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([topic, mote])
@@ -92,17 +79,14 @@ async function click(label: string) {
   expect(control.disabled, label).toBe(false)
   await act(async () => control.click())
   if (control.classList.contains('space-icon-picker__save')) {
-    await vi.waitFor(async () => {
-      await act(async () => {})
-      expect(control.isConnected && control.disabled).toBe(false)
-    }, { timeout: 5000 })
+    await waitForCommit(() => expect(control.isConnected && control.disabled).toBe(false), 5000)
   }
   // Radix releases its focus scope on a task after the DOM unmount.
   await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
 }
 async function menuFor(key: string, overview = false) {
   const target = row(key, overview)
-  target.focus()
+  await act(async () => target.focus())
   await act(async () => target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2, clientX: 12, clientY: 80 })))
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
   expect(items.length).toBeGreaterThan(0)
@@ -120,7 +104,7 @@ it.each(['F10', 'ContextMenu'] as const)('opens live object menus with %s and re
   const targets = [row(moteTarget.key), row(folderTarget.key), row(topicTarget.key, true)]
   expect(targets).toHaveLength(3)
   for (const target of targets) {
-    target.focus()
+    await act(async () => target.focus())
     await act(async () => target.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: key === 'F10', bubbles: true })))
     const menu = document.querySelector<HTMLElement>('[role="menu"]')
     expect(menu).not.toBeNull()

@@ -186,19 +186,21 @@ it('reports no matches only after a complete directory check and keeps the searc
 
 it('moves through rendered objects, first/last and disclosure parents without activating them', async () => {
   const topics = button('[data-space-nav="space:folders"]')
+  const parentKey = JSON.stringify([scratch.hostId, scratch.path])
+  const header = () => button(`[data-space-nav='${parentKey}']`)
   topics.focus()
   await key(topics, 'ArrowRight')
-  expect(document.activeElement).toBe(button(`[data-space-nav='${groupKey}']`))
-  await key(document.activeElement as HTMLElement, 'ArrowLeft')
-  expect(document.activeElement?.getAttribute('data-space-expanded')).toBe('false')
-  expect(document.activeElement?.querySelector('small')?.textContent).toBe('2')
-  await key(document.activeElement as HTMLElement, 'ArrowLeft')
+  expect(document.activeElement).toBe(header())
+  await key(header(), 'ArrowLeft')
+  expect(header().getAttribute('data-space-expanded')).toBe('false')
+  expect(header().querySelector('small')?.textContent).toBe('2')
+  await key(header(), 'ArrowLeft')
   expect(document.activeElement).toBe(topics)
   await key(topics, 'ArrowLeft')
   expect(container.querySelectorAll('[data-project-entry-space]')).toHaveLength(0)
   await key(topics, 'ArrowRight')
-  await key(button(`[data-space-nav='${groupKey}']`), 'ArrowRight')
-  expect(button(`[data-space-nav='${groupKey}']`).querySelector('small')).toBeNull()
+  await key(header(), 'ArrowRight')
+  expect(header().querySelector('small')).toBeNull()
   const projects = [...container.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')]
   const expected = [...categories.map(category => category.spaceId), ...[alpha, core, beta].map(workspaceProjectId)]
   expect(projects.map(row => row.dataset.projectEntrySpace).sort()).toEqual(expected.sort())
@@ -208,18 +210,17 @@ it('moves through rendered objects, first/last and disclosure parents without ac
     expect(row.querySelector<HTMLButtonElement>('[data-project-entry-space]')?.dataset.projectEntrySpace).toBe(workspaceProjectId(workspace))
   }
   expect(container.querySelectorAll('.space-topic-row')).toHaveLength(0)
-  const parentKey = JSON.stringify([scratch.hostId, scratch.path])
-  const parent = button(`[data-space-nav='${parentKey}']`)
+  const parent = header()
   await key(parent, 'ArrowRight')
   expect(document.activeElement?.getAttribute('data-space-nav')).toBe(categories[0]!.spaceId)
   await key(document.activeElement as HTMLElement, 'ArrowLeft')
   expect(document.activeElement).toBe(parent)
-  await key(topics, 'End')
-  expect(document.activeElement).toBe(button('[data-space-nav="topic:view:b"]'))
-  for (const id of [categories[1]!.spaceId, categories[0]!.spaceId, parentKey, workspaceProjectId(beta)]) {
-    await key(document.activeElement as HTMLElement, 'ArrowUp')
+  for (const id of [categories[0]!.spaceId, categories[1]!.spaceId, 'topic:view:b', groupKey]) {
+    await key(document.activeElement as HTMLElement, 'ArrowDown')
     expect(document.activeElement?.getAttribute('data-space-nav')).toBe(id)
   }
+  await key(topics, 'End')
+  expect(document.activeElement).toBe(button('[data-workspace-id="beta"]'))
   await key(document.activeElement as HTMLElement, 'ArrowUp')
   expect(document.activeElement?.textContent).toContain('dev')
   await key(document.activeElement as HTMLElement, 'ArrowLeft')

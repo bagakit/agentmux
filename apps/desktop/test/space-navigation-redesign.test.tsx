@@ -1,5 +1,6 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { waitForConversation as waitForCommit } from './helpers/wait-for-conversation'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -394,10 +395,10 @@ it('edits a directory group icon without selecting a project or changing the sam
   vi.spyOn(api.config, 'save').mockImplementation((next, before) => owner.edit(before, next))
   const header = () => button('.project-rail-group__header')
   const change = async (selector: string) => {
-    header().focus()
+    await act(async () => header().focus())
     await act(async () => header().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ContextMenu' })))
     const actions = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    expect(actions.map(node => node.textContent)).toEqual(['Change icon…'])
+    expect(actions.map(node => node.textContent)).toEqual(['Change icon…', 'Directory settings…', 'Copy Path'])
     await selectMenuItem(actions[0]!)
     // Radix releases the menu focus scope before handing off to the picker.
     await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))
@@ -420,4 +421,88 @@ it('edits a directory group icon without selecting a project or changing the sam
   expect(header().querySelector('[aria-label="Automatic path group"]')).not.toBeNull()
   expect(header().getAttribute('aria-expanded')).toBe('false')
   expect(useAppStore.getState().activeWorkspaceId).toBe('alpha')
+})
+
+const categoriesPath = _hygiene_fixturePath('private/categories')
+const archive = { ...topicCategory, categoryId: UNCLASSIFIED_TOPIC_CATEGORY_ID, title: 'Archive',
+  directoryPath: categoriesPath + '/archive', spaceId: directoryIdentity('local', categoriesPath + '/archive') }
+
+it('keeps the current project and distinct original agents visible through a collapsed directory', async () => {
+  const item = topic('view:a', 'Shared')
+  const path = `${scratch.path}/${item.directoryPath}`
+  const owned = agent('owned', path, 'waiting')
+  const others = [agent('remote', path, 'waiting', 'remote'), agent('nearby', path + '-other', 'error')]
+  await mount([item], [owned, ...others])
+  const bindings = membership([item])
+  for (const binding of Object.values(bindings)) binding.relations[archive.spaceId] = true
+  await act(async () => useAppStore.setState({ topicCategories: [topicCategory, archive], spaceZoneBindings: bindings }))
+  await openProject()
+  const header = button('.project-rail-group__header')
+  await act(async () => header.click())
+  expect(header.getAttribute('data-contains-current')).toBe('true')
+  expect(header.getAttribute('aria-label')).toContain('1 Agent needs you')
+  expect(header.getAttribute('aria-label')).not.toContain('error')
+  expect(header.closest('.project-rail-entry')?.querySelector('[data-category="needs-you"]')).toBeTruthy()
+  await act(async () => useAppStore.setState({ sessions: [agent(owned.id, path, 'working'), ...others] }))
+  expect(header.getAttribute('aria-label')).toContain('1 Agent is working')
+  expect(header.closest('.project-rail-entry')?.querySelector('[data-category="needs-you"]')).toBeNull()
+  expect(useAppStore.getState().workbenchSpaceSelection?.spaceId).toBe(topicCategory.spaceId)
+})
+
+it('persists a directory name and pin through failure, single membership, search and reset', async () => {
+  await mount([topic('view:a', 'Shared')])
+  const key = directoryIdentity('local', categoriesPath)
+  const other = directoryIdentity('remote', categoriesPath)
+  const config = useAppStore.getState().config!
+  const remote = { [other]: { label: 'Remote' } }
+  const { owner, disk } = await configOwnerFixture({ ...config,
+    appearance: { ...config.appearance, projectDirectories: remote } })
+  await act(async () => {
+    useAppStore.getState().setConfig(owner.current)
+    useAppStore.setState({ topicCategories: [topicCategory, archive] })
+  })
+  const original = useAppStore.getState()
+  vi.spyOn(api.config, 'get').mockImplementation(async () => owner.current)
+  const save = vi.spyOn(api.config, 'save').mockImplementation((next, before) => owner.edit(before, next))
+  save.mockRejectedValueOnce(new Error('Could not write preferences'))
+  const header = () => button('.project-rail-group__header')
+  async function edit() {
+    await choosePin(header(), 'Directory settings…')
+    await waitForCommit(() => expect(document.querySelector('.rail-directory-dialog')).toBeTruthy())
+  }
+  async function type(input: HTMLInputElement, value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const submit = () => act(async () => document.querySelector<HTMLButtonElement>('.rail-directory-dialog button[type=submit]')!.click())
+  await edit()
+  const field = document.querySelector<HTMLInputElement>('.rail-directory-dialog .confirmation-dialog__field input')!
+  await type(field, 'Knowledge')
+  await act(async () => document.querySelector<HTMLInputElement>('.rail-directory-pin input')!.click())
+  await submit()
+  expect(document.querySelector('.rail-directory-dialog [role=alert]')?.textContent).toContain('Could not write')
+  expect(field.value).toBe('Knowledge')
+  expect((await disk()).appearance.projectDirectories).toEqual(remote)
+  await submit()
+  await waitForCommit(() => expect(document.querySelector('.rail-directory-dialog')).toBeNull())
+  expect((await disk()).appearance.projectDirectories).toEqual({ ...remote, [key]: { label: 'Knowledge', topLevel: true } })
+  await act(async () => useAppStore.setState({ topicCategories: [topicCategory] }))
+  expect(header().textContent).toContain('Knowledge')
+  const search = container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
+  for (const query of ['Knowledge', categoriesPath, '']) {
+    await type(search, query)
+    expect(projectEntry().textContent).toContain(topicCategory.title)
+  }
+  await edit()
+  const reset = [...document.querySelectorAll<HTMLButtonElement>('.rail-directory-dialog button')].find(item => item.textContent === 'Reset')!
+  await act(async () => reset.click())
+  await submit()
+  await waitForCommit(() => expect(document.querySelector('.rail-directory-dialog')).toBeNull())
+  expect((await disk()).appearance.projectDirectories).toEqual(remote)
+  expect(container.querySelector('.project-rail-group__header')).toBeNull()
+  expect(useAppStore.getState().activeWorkspaceId).toBe(original.activeWorkspaceId)
+  expect(useAppStore.getState().tabs).toBe(original.tabs)
+  expect(useAppStore.getState().layouts).toBe(original.layouts)
 })
