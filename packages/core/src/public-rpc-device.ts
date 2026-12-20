@@ -37,11 +37,18 @@ export interface DeviceOperation { readonly id: string; readonly method: string;
  * label describe the local adapter only; they do not prove the phone can reach it. */
 export type AgentMuxRpcMobileLinkCandidate = { readonly address: string; readonly interface: string; readonly label?: string; readonly preferred: boolean }
 export type AgentMuxRpcMobileAccessState = { readonly state: 'starting' | 'connected' | 'disconnected' | 'unavailable'; readonly message: string; readonly origin?: string }
+export const MAX_AUTHORIZED_DEVICES = 100
+export type DeviceRevocationTarget = { hostId: string; createdAt: number; keyFingerprint: string | null }
+
+export function matchesDeviceTarget(target: DeviceRevocationTarget, hostId: string, device: TrustedDevice) {
+  return target.hostId === hostId && target.createdAt === device.createdAt && target.keyFingerprint === (device.keyFingerprint ?? null)
+}
+
 export type AgentMuxRpcDeviceParameterMap = {
   'device.ls': Record<string, never>
   'device.link': { address?: string; via?: 'local' | 'gateway' }
   'device.hello': { name: string }
-  'device.revoke': { deviceId: string }
+  'device.revoke': { deviceId: string; expected?: DeviceRevocationTarget }
 }
 export type AgentMuxRpcDeviceResultMap = {
   'device.ls': { hostId: string; devices: readonly TrustedDevice[]; mobileAccess: AgentMuxRpcMobileAccessState }
@@ -75,15 +82,25 @@ export function parseDeviceConnection(value: unknown): DeviceConnection {
   return c as unknown as DeviceConnection
 }
 export function parseAgentMuxRpcDeviceParams<M extends AgentMuxRpcDeviceMethod>(method: M, value: unknown): AgentMuxRpcDeviceParams<M> {
-  const keys = method === 'device.revoke' ? ['deviceId'] : method === 'device.hello' ? ['name'] : method === 'device.link' ? ['address', 'via'] : []
+  const keys = method === 'device.revoke' ? ['deviceId', 'expected'] : method === 'device.hello' ? ['name'] : method === 'device.link' ? ['address', 'via'] : []
   const p = rpcRecord(value, keys)
   if (method === 'device.link') {
     if (p.address !== undefined && (typeof p.address !== 'string' || !isIPv4(p.address))) throw new AgentMuxError('A link address must be one IPv4 address.', 'INVALID_CONTROL_REQUEST')
     if (p.via !== undefined && p.via !== 'local' && p.via !== 'gateway' || p.via === 'gateway' && p.address !== undefined) throw new AgentMuxError('Choose the local address or the original configured gateway.', 'INVALID_CONTROL_REQUEST')
     return p as AgentMuxRpcDeviceParams<M>
   }
+  if (method === 'device.revoke') {
+    identifier(p.deviceId, 'INVALID_CONTROL_REQUEST')
+    if (Object.hasOwn(p, 'expected')) {
+      const expected = rpcRecord(p.expected, ['hostId', 'createdAt', 'keyFingerprint'])
+      identifier(expected.hostId, 'INVALID_CONTROL_REQUEST')
+      if (!Number.isSafeInteger(expected.createdAt) || Number(expected.createdAt) < 0 ||
+          expected.keyFingerprint !== null && (typeof expected.keyFingerprint !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(expected.keyFingerprint)))
+        throw new AgentMuxError('Expected device registration is invalid.', 'INVALID_CONTROL_REQUEST')
+    }
+    return p as AgentMuxRpcDeviceParams<M>
+  }
   if (Object.keys(p).length !== keys.length) throw new AgentMuxError('Device method requires its exact parameters.', 'INVALID_CONTROL_REQUEST')
-  if (method === 'device.revoke') identifier(p.deviceId, 'INVALID_CONTROL_REQUEST')
   if (method === 'device.hello' && (typeof p.name !== 'string' || !p.name.trim() || p.name.length > 128)) throw new AgentMuxError('Device name is invalid.', 'INVALID_CONTROL_REQUEST')
   return p as AgentMuxRpcDeviceParams<M>
 }
@@ -147,11 +164,18 @@ export function parseAgentMuxRpcDeviceResult<M extends AgentMuxRpcDeviceMethod>(
     const access = rpcRecord(p.mobileAccess, ['state','message','origin'], code)
     if (!['starting','connected','disconnected','unavailable'].includes(access.state as string) || typeof access.message !== 'string' || access.message.length > 4096) fail()
     if (access.origin !== undefined && typeof access.origin !== 'string') fail()
-    if (!Array.isArray(p.devices) || p.devices.length > 100) fail()
-    for (const d of p.devices as unknown[]) device(d)
+    if (!Array.isArray(p.devices)) fail()
+    let active = 0
+    for (const record of p.devices as unknown[]) {
+      if (device(record).revokedAt === undefined && ++active > MAX_AUTHORIZED_DEVICES) fail()
+    }
   } else {
     const actual = device(p.device)
-    if (method === 'device.revoke' && (actual.deviceId !== (params as AgentMuxRpcDeviceParams<'device.revoke'>).deviceId || actual.revokedAt === undefined)) fail()
+    if (method === 'device.revoke') {
+      const { deviceId, expected } = params as AgentMuxRpcDeviceParams<'device.revoke'>
+      if (actual.deviceId !== deviceId || actual.revokedAt === undefined ||
+          expected && !matchesDeviceTarget(expected, p.hostId as string, actual)) fail()
+    }
   }
   return p as AgentMuxRpcDeviceResult<M>
 }

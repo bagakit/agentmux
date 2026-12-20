@@ -22,8 +22,10 @@ export function createDeviceAdministration(authority: () => Promise<DeviceAuthor
         ...(via === 'gateway' ? { via } : {}),
         candidates: candidates.map(candidate => ({ ...candidate })) }
     }
-    else if (method === 'device.revoke') result = { hostId: owner.hostId, device: await owner.revoke((params as { deviceId: string }).deviceId) }
-    else {
+    else if (method === 'device.revoke') {
+      const { deviceId, expected } = params as AgentMuxRpcDeviceParams<'device.revoke'>
+      result = { hostId: owner.hostId, device: await owner.revoke(deviceId, expected) }
+    } else {
       const principal = context.principal
       if (principal?.kind !== 'device' || !principal.id.startsWith(owner.hostId + ':')) throw new AgentMuxError('Device principal is not admitted by this Host.', 'CONTROL_PERMISSION_DENIED')
       result = { hostId: owner.hostId, device: await owner.hello(principal.id.slice(owner.hostId.length + 1), (params as { name: string }).name) }

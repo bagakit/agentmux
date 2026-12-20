@@ -5,11 +5,8 @@ import { mkdir, open, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
-import { DEVICE_OPERATION_WINDOW, parseDeviceConnection, type TrustedDevice, type DeviceConnection, type DeviceOperation } from './public-rpc-device.js'
+import { DEVICE_OPERATION_WINDOW, MAX_AUTHORIZED_DEVICES, matchesDeviceTarget, parseDeviceConnection, type DeviceRevocationTarget, type TrustedDevice, type DeviceConnection, type DeviceOperation } from './public-rpc-device.js'
 import type { AgentOperationDevice } from './types.js'
-
-/** Devices that may hold live authorization at once. Revoked records stay to refuse their keys and do not count. */
-const MAX_DEVICES = 100
 
 interface DeviceRecord extends TrustedDevice {
   readonly credentialHash: string
@@ -279,7 +276,7 @@ export class DeviceAuthority {
     await this.change(state => {
       const existing = state.devices.find(device => device.credentialHash === hash)
       if (existing) { if (existing.revokedAt !== undefined) throw denied(); admitted = publicDevice(this.observedDevice(existing)); return state }
-      if (state.devices.filter(device => device.revokedAt === undefined).length >= MAX_DEVICES) {
+      if (state.devices.filter(device => device.revokedAt === undefined).length >= MAX_AUTHORIZED_DEVICES) {
         throw new AgentMuxError('Device admission is full. Revoke a device you no longer use to admit a new one; existing Sessions remain available.', 'CONTROL_OWNER_BUSY')
       }
       let deviceId: string
@@ -381,14 +378,17 @@ export class DeviceAuthority {
     } }
   }
 
-  async revoke(deviceId: string): Promise<TrustedDevice> {
+  async revoke(deviceId: string, expected?: DeviceRevocationTarget): Promise<TrustedDevice> {
     let revoked: TrustedDevice | undefined
     await this.change(state => {
       const index = state.devices.findIndex(value => value.deviceId === deviceId)
       if (index < 0) throw denied()
-      const device = state.devices[index]!
-      revoked = publicDevice({ ...device, revokedAt: device.revokedAt ?? Math.max(this.now(), device.createdAt) })
-      return { ...state, devices: state.devices.map(value => value.deviceId === deviceId ? { ...value, ...revoked } : value) }
+      const device = this.observedDevice(state.devices[index]!)
+      if (expected && !matchesDeviceTarget(expected, state.hostId, publicDevice(device)))
+        throw new AgentMuxError('The original Host or device registration changed. Review this device again.', 'INVALID_CONTROL_REQUEST')
+      const revokedAt = device.revokedAt ?? Math.max(this.now(), device.createdAt)
+      revoked = publicDevice({ ...device, revokedAt })
+      return { ...state, devices: state.devices.map(value => value.deviceId === deviceId ? { ...device, revokedAt } : value) }
     })
     const readers = this.readers.get(deviceId)
     this.readers.delete(deviceId)

@@ -18,8 +18,13 @@
 .device-management__read-issue details { margin-top: var(--sp-2); }
 .device-management[data-device-view='settings'] summary { cursor: pointer; }
 .device-management[data-device-view='settings'] summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 3px; border-radius: var(--radius-sm); }
-.device-management[data-device-view='settings'] .device-management__record > summary { flex-wrap: wrap; row-gap: var(--sp-2); padding-block: var(--sp-4); }
-.device-management[data-device-view='settings'] .device-management__record > summary strong { overflow-wrap: anywhere; }
+.device-management__shared { margin: var(--sp-2) 0 var(--sp-4); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
+.device-management[data-device-view='settings'] .device-management__record > summary { display: grid; grid-template-columns: auto auto minmax(0, 1fr); }
+.device-management__summary { display: grid; gap: var(--sp-1); line-height: 1.5; overflow-wrap: anywhere; }
+.device-management__summary > span { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--sp-3); }
+.device-management__summary strong { color: var(--text); font-weight: 550; font-size: var(--fs-body); }
+.device-management__summary code, .device-management__target code { font-family: var(--font-mono); color: var(--text-2); }
+.device-management__target { display: block; margin-top: var(--sp-2); font-size: var(--fs-meta); font-weight: 400; color: var(--text-3); }
 
 /* The connection hero: identity on top, then the QR card beside the network choice and actions. */
 .phone-connect-hero { display: grid; gap: var(--sp-6); padding: var(--sp-7) var(--sp-7) var(--sp-6); border-radius: 18px; overflow: hidden;
@@ -50,5 +55,6 @@
 }
 @container mobile-settings (width < 420px) {
   .phone-connect-hero { padding: var(--sp-5); }
+  .device-management__record .device-management__identity > div { grid-template-columns: 1fr; gap: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .phone-connect-hero__reveal:active:not(:disabled) { transform: none; } }

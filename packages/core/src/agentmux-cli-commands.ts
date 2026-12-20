@@ -99,6 +99,7 @@ import { DIAGNOSTIC_EVIDENCE_DEFAULT_BUDGET } from '@agentmux/diagnostic-evidenc
 import { CLIENT_INCIDENT_KINDS } from './client-incident.js'
 import { CLIENT_NOTIFICATION_CATEGORIES, CLIENT_NOTIFICATIONS_MAX_PAGE, parseClientNotificationsTarget } from './client-notifications.js'
 import { parseMotePreferencesReadInput, parseMotePreferencesSaveParams } from './mote/preferences.js'
+import { parseAgentMuxRpcDeviceParams } from './public-rpc-device.js'
 import { readControlJsonInput, readControlTextInput } from './cli-json-input.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseSessionHistoryResourceParams } from './session-history-resource.js'
@@ -665,8 +666,10 @@ Review result.operation.state and each item before applying. An unknown result r
     }),
   command('device.hello', '--name NAME', 'Name this authenticated encrypted device.',
     { '--name': 'data' }, f => ({ name: value(f, '--name', true)! } satisfies AgentMuxRpcParams<'device.hello'>)),
-  command('device.revoke', '--device ID', 'Revoke the exact device from the local Host.',
-    { '--device': 'data' }, f => ({ deviceId: id(f, '--device') } satisfies AgentMuxRpcParams<'device.revoke'>)),
+  command('device.revoke', '--device ID [--expected FILE|-]', 'Revoke a device on its local Host. To match the reviewed registration, provide JSON with hostId, createdAt and keyFingerprint (null if absent).',
+    { '--device': 'data', '--expected': 'data' }, async f => parseAgentMuxRpcDeviceParams('device.revoke', {
+      deviceId: id(f, '--device'), ...(f.values.has('--expected') ? { expected: await readControlJsonInput(value(f, '--expected', true)!, 'Reviewed device') } : {})
+    })),
   command('notebook.storage.inspect', '[--operation-id ID]', 'Read the original Notes directory and exact migration/conversion result without resuming it.',
     { ...OP }, f => parseNotesStorageParams('notebook.storage.inspect', f.values.has('--operation-id') ? { operationId: id(f, '--operation-id') } : {})),
   command('notebook.storage.change', '--input FILE|-', 'Move or convert Notes through its original owner with the exact operation and expected directory.',
