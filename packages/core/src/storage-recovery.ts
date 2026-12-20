@@ -62,6 +62,7 @@ export type RecoveryManifest = {
 export type RecoveryGeneration = { generationId: string; namespace: string; createdAt: number; memberCount: number; gaps: RecoveryGap[]; manifestHash: string;
   verification?: 'members' | 'manifest-only'; coverage?: Array<{ sourceId: string; memberId: string; kind: RecoverySourceMember['kind'] }> }
 export type RecoveryStatus = { state: 'idle' | 'capturing' | 'unavailable'; lastGeneration: RecoveryGeneration | null; pending: boolean; issue: string | null }
+const importedCoverageGap = 'RECOVERY_IMPORTED_ORIGINAL_PARTIAL_COVERAGE'
 const defaultOrdinaryGenerations = 1
 // A v1 reader on rollback accepts only its own count for 'default' over RPC.
 // Keep its on-disk marker. Each version applies its own default on publication.
@@ -96,6 +97,7 @@ export type RecoveryRetentionResult = {
 }
 type RetentionObject = { sha256: string; bytes: number }
 type RetentionSelection = {
+  newestOrdinary: RecoveryGeneration | null
   removed: RecoveryRetentionPoint[]
   extraRetained: RetainedRecoveryPoint[]
   referenced: Set<string>
@@ -133,7 +135,9 @@ export class AgentMuxStorageRecovery {
   private manualOnly = false
   private startupMaintenance = true
   private capturing: Promise<RecoveryGeneration> | undefined
-  private latest: RecoveryGeneration | null = null
+  private lastGeneration: RecoveryGeneration | null = null
+  // An offline import is visible in status but cannot supply live sources to a later incremental capture.
+  private captureBaseline: RecoveryGeneration | null = null
   private failure: string | null = null
   private maintenanceIssue: string | null = null
   private stagingIssue: string | null = null
@@ -158,7 +162,11 @@ export class AgentMuxStorageRecovery {
       const { manifest, hash } = await this.readManifest(id, false, new Set())
       return { ...retentionPoint(manifest), point: coverageOrigin(manifest) ? null : this.summary(manifest, hash, 'status') }
     }).then(({ generations }) => {
-      this.latest ??= generations.find(entry => entry.point)?.point ?? null
+      const point = generations.find(entry => entry.point)?.point
+      if (!this.lastGeneration && point) {
+        this.lastGeneration = point
+        if (!point.gaps.some(gap => gap.code === importedCoverageGap)) this.captureBaseline = point
+      }
     }).catch(error => { this.failure = issueCode(error) })
     if (this.manualOnly) this.stopAutomatic()
     else this.automaticScheduler().watch()
@@ -182,12 +190,12 @@ export class AgentMuxStorageRecovery {
   }
 
   status(): RecoveryStatus {
-    const incomplete = this.latest?.gaps.some(gap => gap.code !== pendingCapture || !(this.capturing || this.scheduler?.pendingSource(gap.sourceId)))
+    const incomplete = this.lastGeneration?.gaps.some(gap => gap.code !== pendingCapture || !(this.capturing || this.scheduler?.pendingSource(gap.sourceId)))
     const issue = this.scheduler?.failedSubscriptions.values().next().value ?? this.failure ?? this.maintenanceIssue ?? this.stagingIssue ?? this.restoreCleanupIssue ??
       (this.unconfirmedObject ? 'RECOVERY_COMPACTION_UNCONFIRMED' : null) ??
       (incomplete ? 'RECOVERY_COVERAGE_INCOMPLETE' : null)
     return { state: this.capturing ? 'capturing' : issue ? 'unavailable' : 'idle',
-      lastGeneration: this.latest, pending: this.scheduler?.pending ?? false, issue }
+      lastGeneration: this.lastGeneration, pending: this.scheduler?.pending ?? false, issue }
   }
   async dispose(): Promise<void> {
     this.disposed = true
@@ -209,20 +217,19 @@ export class AgentMuxStorageRecovery {
       return await this.capture()
     }
     const scheduler = this.scheduler
-    const selected = scheduler?.begin(changedOnly && !!this.latest, automatic)
+    const selected = scheduler?.begin(changedOnly && !!this.captureBaseline, automatic)
     this.activeAllSources = !automatic && selected === undefined
     const costs = new Map<string, CaptureCost>()
     const operation = this.withOwnerLock('write', () => automaticCapture.run(automatic, () => this.captureGeneration(selected, automatic, costs)), undefined, automatic)
     this.capturing = operation
     try {
       const result = await operation
-      this.latest = result
       this.failure = null
       if (scheduler === this.scheduler) scheduler?.published(selected, result.gaps, costs)
       return result
     } catch (error) {
       this.failure = issueCode(error)
-      if (scheduler === this.scheduler) scheduler?.failed(selected, costs, !!this.latest)
+      if (scheduler === this.scheduler) scheduler?.failed(selected, costs, !!this.captureBaseline)
       throw error
     } finally {
       this.capturing = undefined
@@ -387,7 +394,7 @@ export class AgentMuxStorageRecovery {
   private async requireCaptureSpace({ selected, importSource }: { selected?: ReadonlySet<string> | undefined; importSource?: string }): Promise<void> {
     // A snapshot can exceed the available space even above the reserve.
     // Only a capacity check or SQLITE_FULL proves this. A watch can also report ENOSPC.
-    const retry = !importSource && this.latest?.gaps.some(({ sourceId, code }) =>
+    const retry = !importSource && this.captureBaseline?.gaps.some(({ sourceId, code }) =>
       code === 'RECOVERY_SPACE_UNAVAILABLE' && (!selected || selected.has(sourceId)))
     if (!retry) {
       try { await requireRecoverySpace(this.directory, 0n); return }
@@ -476,10 +483,10 @@ export class AgentMuxStorageRecovery {
     const objectDirectory = join(this.directory, 'objects')
     try {
       let previous: RecoveryManifest | undefined
-      if (this.latest) {
+      if (this.captureBaseline) {
         try {
-          const retained = await this.readManifest(this.latest.generationId, false, new Set())
-          if (retained.hash !== this.latest.manifestHash) invalid('The original recovery manifest changed after publication.')
+          const retained = await this.readManifest(this.captureBaseline.generationId, false, new Set())
+          if (retained.hash !== this.captureBaseline.manifestHash) invalid('The original recovery manifest changed after publication.')
           previous = retained.manifest
         }
         catch (error) { this.maintenanceIssue = issueCode(error) /* The current live owners can still produce a new cut. */ }
@@ -593,18 +600,18 @@ export class AgentMuxStorageRecovery {
       }
       // Do not advance time or prune history on a notification alone.
       // A cold inventory entry still needs its original durability receipt.
-      const same = automatic && previous && this.latest &&
+      const same = automatic && previous && this.captureBaseline &&
         previous.sources.length === manifest.sources.length && previous.sources.every((source, i) => source === manifest.sources[i]) &&
         isDeepStrictEqual(previous.gaps, manifest.gaps)
       let verified: RecoveryGeneration
-      if (same && this.latest) {
-        verified = this.latest
+      if (same && this.captureBaseline) {
+        verified = this.captureBaseline
         if (verified.verification !== 'members') {
           const path = this.manifestPath(verified.generationId)
           await syncPath(path)
           await confirmDirectoryAncestry(dirname(path))
           verified = await this.describe(verified.generationId, 'published', automaticCosts)
-          if (verified.manifestHash !== this.latest.manifestHash) invalid('The original recovery manifest changed during confirmation.')
+          if (verified.manifestHash !== this.captureBaseline.manifestHash) invalid('The original recovery manifest changed during confirmation.')
         }
       } else {
         // A carried-forward cut cannot attest later writes. Keep the last
@@ -636,7 +643,8 @@ export class AgentMuxStorageRecovery {
       if (firstObservation) this.startupMaintenance = false
       if (firstObservation || (!same && this.restoreCleanupIssue))
         await this.reclaimUnusedStorage(same ? 'check' : 'prune-on-publication', undefined, same ? archives : undefined)
-      this.latest = verified
+      this.captureBaseline = verified
+      if (!same || this.lastGeneration?.generationId === verified.generationId) this.lastGeneration = verified
       if (same) {
         // A repeated gap can hide new links from a partially published source.
         // Some may repair older manifests. Recheck all references before unlinking.
@@ -717,10 +725,12 @@ export class AgentMuxStorageRecovery {
         await this.verifyObject(hashed, true); await syncFile(blob)
         const manifest: RecoveryManifest = { schema: 'agentmux.recovery-generation.v1', generationId, namespace: this.namespace, createdAt: Date.now(),
           sources: [{ id: sessionSource, revision: incarnation, capturedAt: Date.now(), members: [{ id: 'database', target, kind: 'session-database', capturedAt: Date.now(), ...hashed }] }],
-          gaps: [{ sourceId: sessionSource, code: 'RECOVERY_IMPORTED_ORIGINAL_PARTIAL_COVERAGE' }] }
+          gaps: [{ sourceId: sessionSource, code: importedCoverageGap }] }
         await mkdir(dirname(this.manifestPath(generationId)), { recursive: true, mode: 0o700 }); await confirmDirectoryAncestry(this.directory)
         await durableWriteFile(this.manifestPath(generationId), JSON.stringify(manifest) + '\n', { mode: 0o600, requireDirectorySync: true })
-        const verified = await this.describe(generationId, 'inspect')
+        const stored = await this.readManifestFile(generationId, true)
+        this.lastGeneration = this.summary(stored.manifest, stored.hash, 'published')
+        const verified = this.summary(stored.manifest, stored.hash, 'inspect')
         await this.retentionPolicyAfterPublication(generationId).catch(error => { this.maintenanceIssue = issueCode(error) })
         return verified
       } finally { await this.releaseCaptureStage(output) }
@@ -940,7 +950,9 @@ export class AgentMuxStorageRecovery {
       ...(sourcesByGeneration.has(point.generationId) ? { sources: sourcesByGeneration.get(point.generationId)! } : {}),
       ...(!manifestHashes.has(point.generationId) ? { proposed: true as const } : {}) }))
     await this.confirmManifestRevisions(entries)
-    return { removed: entries.filter(value => !retained.has(value.generationId)).map(retentionPoint), extraRetained,
+    const newest = fullCuts[0]
+    return { newestOrdinary: newest ? this.summary(newest.manifest, newest.hash, 'status') : null,
+      removed: entries.filter(value => !retained.has(value.generationId)).map(retentionPoint), extraRetained,
       referenced, publications, evidence: { manifests, restoreReferences, publications: publications.map(manifest => ({
         generationId: manifest.generationId, manifestHash: recoveryDigest(JSON.stringify(manifest) + '\n') })) } }
   }
@@ -963,7 +975,12 @@ export class AgentMuxStorageRecovery {
       if ((existing ?? await read()).hash !== expectedHash) invalid('The retained Provider coverage changed before publication.')
       await syncFile(path)
     }
-    for (const point of selection.removed) await unlink(this.manifestPath(point.generationId))
+    for (const point of selection.removed) {
+      await unlink(this.manifestPath(point.generationId))
+      if (this.captureBaseline?.generationId === point.generationId) this.captureBaseline = null
+      if (this.lastGeneration?.generationId === point.generationId) this.lastGeneration = selection.newestOrdinary
+    }
+    this.lastGeneration ??= selection.newestOrdinary
     await this.pruneUnreferencedObjects(candidates, selection.evidence.manifests.length ? manifestDirectory : this.directory)
     if (selection.removed.length && !candidates.length) await syncPath(manifestDirectory)
     return candidates
