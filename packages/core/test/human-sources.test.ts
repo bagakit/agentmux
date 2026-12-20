@@ -63,6 +63,14 @@ const outputs = {
 } satisfies HumanSourceResultMap
 const methods = Object.keys(inputs) as (keyof typeof inputs)[]
 
+it('accepts an adapter display discriminator only on unclassified full originals', () => {
+  const original = { ...event, kind:'other', nativeType:'saved_note' }
+  expect(parseContextSignal(original)).toEqual(original)
+  for (const extra of [{kind:'text'}, {text:'',deleted:true}, {text:'',retained:'metadata'},
+    {nativeType:' '}, {nativeType:'note/read'}, {nativeType:'x'.repeat(65)}, {nativeType:[]}
+  ]) expect(() => parseContextSignal({ ...original,...extra })).toThrow()
+})
+
 it('negotiates structured bodies and confines columns and disclosures to their containing range', () => {
   const request = params('context.item', { ...inputs['context.item'], rich:'structured' })
   const page = (canReadRichHistory: unknown) => ({ sources: [{ ...status, canReadRichHistory }], next:null })
