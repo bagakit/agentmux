@@ -1135,6 +1135,8 @@
     "focus-work-restart": "apps/desktop/test/focus-work-history-restart.test.tsx",
     "message-projection-cost": "apps/desktop/test/message-projection-cost.test.tsx",
     "automation-mote-routing": "apps/desktop/test/automation-workspace-mote.test.tsx",
+    "automation-member-day": "apps/desktop/test/automation-workspace-members.test.tsx",
+    "automation-saved-filters": "apps/desktop/test/automation-workspace-saved-filters.test.tsx",
     "automation-team-calendar": "apps/desktop/test/automation-workspace-calendar.test.tsx",
     "automation-directory": "apps/desktop/test/automation-workspace-ui.test.tsx",
     "automation-identities": "apps/desktop/test/automation-workspace-agents.test.tsx",
@@ -1435,6 +1437,8 @@
       "focus-timeline-measurement",
       "message-projection-cost",
       "automation-team-calendar",
+      "automation-member-day",
+      "automation-saved-filters",
       "automation-directory",
       "automation-identities",
       "automation-bridge",
@@ -1829,6 +1833,8 @@
       "agent-close-receipts",
       "message-projection-cost",
       "automation-team-calendar",
+      "automation-member-day",
+      "automation-saved-filters",
       "automation-directory",
       "automation-entry",
       "mailbox-collaboration",
@@ -1941,6 +1947,8 @@
       "browser-memory-scope",
       "message-projection-cost",
       "automation-team-calendar",
+      "automation-member-day",
+      "automation-saved-filters",
       "automation-directory",
       "automation-bridge",
       "nested-prompts",
@@ -1949,5 +1957,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "b770e5aa99bd476fa3f5fb63595ba04e8af2022e7897b470e4fb74b1dea6f589"
+  "revision": "418ffc2fea927aca21876c0d1c05e1ccbe820829edcdaedf17dad736f863d9e9"
 }
