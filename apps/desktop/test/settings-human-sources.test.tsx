@@ -1791,13 +1791,55 @@ it('explains both routes without collecting, granting or switching away from the
   expect(navigate).not.toHaveBeenCalled()
 })
 
+it('leads with the saved name and exposes exact coordinates in place without fetching a preview', async () => {
+  const chat = { ...source, channelId: 'design-room-a-long-identifier', accountId: 'private-account-1234' }
+  items = [row({ source: chat, displayName: 'Design review' })]
+  await render()
+  const title = dom.container.querySelector('.source-row-title')!
+  expect(title.querySelector('h3')?.textContent).toBe('Design review')
+  expect(title.querySelector('.hi-avatar')?.textContent).toBe('DR')
+  const identity = title.querySelector('details')!
+  expect(identity.open).toBe(false)
+  const summary = identity.querySelector('summary')!
+  expect(summary.textContent).toContain('Slack OpenAPI')
+  expect(summary.textContent).not.toContain(chat.accountId)
+  expect(summary.textContent).not.toContain(chat.channelId)
+  await act(async () => summary.click())
+  expect(identity.open).toBe(true)
+  expect([...identity.querySelectorAll('code')].map(code => code.textContent)).toEqual([chat.channelId, chat.accountId])
+  expect(calls).toEqual([listSources])
+})
+
+it('identifies unnamed sources by type and both ends of the ID, expanding ambiguous labels before selection', async () => {
+  const document = { ...source, adapterId: 'files', channelId: 'project-notes-1234567' }
+  const files = { ...row({ source: document }), capabilities: ['document'] as const }
+  const ids = ['room-sprint-a-1111111', 'room-sprint-b-1111111']
+  items = [files, row(), ...ids.map((channelId, i) => row({ source: { ...source, accountId: 'owner-' + i, channelId } }))]
+  await render()
+  const titles = dom.container.querySelectorAll('.source-row-title')
+  expect(titles[0]?.querySelector('h3')?.textContent).toBe('Document proje…1234567')
+  expect(titles[0]?.querySelector('code')?.textContent).toBe(document.channelId)
+  expect(titles[1]?.querySelector('h3')?.textContent).toBe('Conversation ' + source.channelId)
+  ids.forEach((id, i) => {
+    const identity = titles[i + 2]?.closest('[data-personal-source]')?.querySelector('.source-coordinates')!
+    expect(identity.closest('details, [hidden]')).toBeNull()
+    expect(identity.textContent).toContain(id)
+    expect(identity.textContent).toContain('owner-' + i)
+  })
+  expect(calls).toEqual([listSources])
+})
+
 it('disambiguates duplicate names before selection and gives the selected set a single primary action', async () => {
   const ids = ['CA0123456789012345', 'CB0123456789012345']
   items = ids.map(channelId => row({ source: { ...source, channelId }, displayName: 'Ops' }))
   await render()
   const list = dom.container.querySelector('.personal-sources')!
-  const titles = list.querySelectorAll('.conversation-identity summary')
-  ids.forEach((id, index) => expect(titles[index]?.textContent).toContain(id))
+  const titles = list.querySelectorAll('.source-coordinates')
+  ids.forEach((id, index) => {
+    expect(titles[index]!.closest('details, [hidden]')).toBeNull()
+    expect(titles[index]!.textContent).toContain(id)
+    expect(titles[index]!.textContent).toContain(source.accountId)
+  })
   const primary = () => [...list.querySelectorAll('button.primary-button')].map(node => node.textContent)
   expect(primary()).toEqual(['Add source'])
   await act(async () => list.querySelector<HTMLInputElement>('[role=checkbox]')!.click())
@@ -1910,10 +1952,33 @@ it('distinguishes an unknown span, an empty archive and a single saved timestamp
   expect(calls).toEqual([listSources])
 })
 
+it('keeps source details and other rows usable when a saved endpoint is outside the calendar range', async () => {
+  items = [
+    row({ savedSpan: { earliestAt: range.from, latestAt: Number.MAX_SAFE_INTEGER } }),
+    row({ source: { ...source, channelId: 'COTHER' }, displayName: 'Other room', savedSpan: null })
+  ]
+  await render()
+  const [affected, other] = dom.container.querySelectorAll('[data-personal-source]')
+  const summary = affected!.querySelector('summary')!
+  const coverage = affected!.querySelector('.saved-coverage summary')!
+  expect(coverage.textContent).toBe('Saved span unavailable')
+  await act(async () => coverage.click())
+  expect(affected!.querySelector('.source-saved-span time')?.textContent).toBe(formatEndpoint(range.from))
+  await act(async () => summary.click())
+  expect(affected!.querySelector('.source-coordinates')?.textContent).toContain(source.channelId)
+  expect(other!.querySelector('h3')?.textContent).toBe('Other room')
+  await act(async () => other!.querySelector<HTMLInputElement>('[role=checkbox]')!.click())
+  expect(other!.querySelector<HTMLInputElement>('[role=checkbox]')?.checked).toBe(true)
+  expect(calls).toEqual([listSources])
+})
+
 it('shows the observed saved endpoints independently of the backfill window and last check', async () => {
   const span = { earliestAt: range.from - 2 * 86400000, latestAt: range.to }
   items = [row({ range, collectedAt: range.to + 90000, savedSpan: span })]
   await render()
+  const dates = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+  const summary = () => dom.container.querySelector('.saved-coverage summary')?.textContent
+  expect(summary()).toBe('Saved ' + dates.formatRange(span.earliestAt, span.latestAt))
   const saved = () => dom.container.querySelector('[aria-label="Saved records"]')!
   expect(saved().textContent).toContain('Saved span · 2d 1h')
   expect(saved().textContent).toContain('Gaps possible')
@@ -1927,6 +1992,7 @@ it('shows the observed saved endpoints independently of the backfill window and 
   const updated = { earliestAt: range.from, latestAt: range.from + 250 }
   next = row({ savedSpan: updated, revision: 'new', collectedAt: range.to })
   await click('Collect now')
+  expect(summary()).toBe('Saved ' + dates.format(updated.earliestAt))
   expect(saved().textContent).toContain('250ms')
   expect(saved().textContent).toContain(formatEndpoint(updated.latestAt))
   expect(calls).toEqual([listSources, ['context.collect', { source, expectedRevision: 'initial' }]])
