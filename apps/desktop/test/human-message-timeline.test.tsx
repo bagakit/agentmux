@@ -999,7 +999,7 @@ it.each(['detailed','structured'] as const)('reads one %s parent across pages fo
   expect(history).toHaveBeenCalledTimes(1)
   await dom.click('.hi-quote')
   expect(referenceReads()).toEqual([{ source, recent: true, order: 'sent', bodies: true, rich, referencesOf: 9,
-    ...(rich === 'structured' && { reactions: true }) }])
+    ...(rich === 'structured' && { reactions: true, presentation: true }) }])
   expect(thread()?.querySelector('[aria-label="View profile · Casey"]')).not.toBeNull()
   expect(thread()?.querySelector('[data-message-id="picture"]')?.textContent).toContain('Original draft')
   expect(thread()?.querySelector('.hi-resource')?.textContent).toContain('draft.png')
@@ -1014,7 +1014,7 @@ it.each(['detailed','structured'] as const)('reads one %s parent across pages fo
   expect(thread()?.querySelector('img')?.getAttribute('src')).toBe('blob:sketch')
   await dom.click('.hi-log .hi-earlier')
   expect(history.mock.calls.at(-1)?.[0]).toEqual({ source, recent: true, order: 'sent', bodies: true,
-    rich, ...(rich === 'structured' && { reactions: true }), limit: 20, after: 8, beforeAt: 8000 })
+    rich, ...(rich === 'structured' && { reactions: true, presentation: true }), limit: 20, after: 8, beforeAt: 8000 })
   expect(history).toHaveBeenCalledTimes(3)
   expect(messages()).toEqual(['message gap', 'message nearby', 'message reply'])
   await dom.click('[aria-label="Back to messages"]')

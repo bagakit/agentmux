@@ -22,7 +22,7 @@ const ref = { subscriptionId: 'design-review' }
 const loader = new URL('../../../packages/core/test/fixtures/agent-takeover-source-loader.mjs', import.meta.url)
 type ReadMethod = 'context.sources' | 'context.item' | 'context.history' | 'context.events' | 'context.resolve' | 'context.search'
 
-async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts' | 'structuredParts' | 'inlineReactions'>) {
+async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts' | 'structuredParts' | 'inlineReactions' | 'messagePresentation'>) {
   const owner = await createMoteInputFixture()
   onTestFinished(owner.close)
   const { root, spatial, coreClients } = owner
@@ -143,6 +143,7 @@ it('reads the delivered private Main heartbeat through the original Session CLI 
 it('negotiates column groups on the personal CLI and keeps detailed reads flat on the same archive', async () => {
   const { cli, user, collect, unexpected } = await heartbeatFixture({
     structuredParts:true,
+    messagePresentation: event => event.id === 'proposal' ? {kind:'card',headerSize:0,tone:'teal'} : undefined,
     messageParts(event, format) {
       if (event.id !== 'proposal') return
       return format === 'structured' ? [
@@ -162,7 +163,11 @@ it('negotiates column groups on the personal CLI and keeps detailed reads flat o
   expect(item.parts).toMatchObject([{kind:'columns',sizes:[1,1],weights:[2,1]},
     {style:{role:'title',level:2}}, {style:{role:'tag',tone:'teal'}}])
   const read = {source,recent:true,bodies:true,order:'sent',referencesOf:2} as const
-  const history = await cli('context.history',{...read,rich})
+  expect(item).not.toHaveProperty('presentation')
+  const card = await cli('context.item',{source,sequence:1,rich,presentation:true})
+  expect(card.presentation).toEqual({kind:'card',headerSize:0,tone:'teal'})
+  const history = await cli('context.history',{...read,rich,presentation:true})
+  expect(history.events.find(row => row.sequence === 1)?.presentation).toEqual(card.presentation)
   expect(history.events.find(row => row.sequence === 1)?.parts).toEqual(item.parts)
   const previous = await user.call('context.history',{...read,rich:'detailed'})
   expect(previous.events.find(row => row.sequence === 1)?.parts).toEqual([{kind:'text',text:item.event.text}])

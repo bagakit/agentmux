@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { parseUserContextParams, parseUserContextResult } from '../src/context/amux.js'
+import type { ContextMessagePart } from '../src/context/message-content.js'
 import { parseContextSignal } from '../src/context/human.js'
 import { parseContextMessageDetail, parseContextMessagePresentation } from '../src/context/message-presentation.js'
 
@@ -36,12 +37,13 @@ it('opts into private, inert layouts on structured full reads only', () => {
 })
 
 it('binds card ranges and action roles to checked parts and excludes executable or misleading fields', () => {
-  for (const change of [{ headerSize:3 }, { headerSize:-1 }, { tone:'url(x)' }, { actions:[] },
+  expect(() => parseContextMessagePresentation({ kind:'card', headerSize:3 }, parts)).toThrow()
+  for (const change of [ { headerSize:-1 }, { tone:'url(x)' }, { actions:[] },
     { actions:[{ index:0, appearance:'danger' }] }, { actions:[{ index:1, appearance:'foo' }] },
     { actions:[{ index:1, appearance:'danger', callback:'send' }] }, { actions:[...card.actions, ...card.actions] }])
     expect(() => parseContextMessagePresentation({ ...card, ...change }, parts)).toThrow()
   for (const first of [{ kind:'columns', sizes:[1,1] }, { kind:'text', format:'code', text:'x' },
-    { kind:'text', disclosure:{ size:1, expanded:true }, text:'x' }] as const)
+    { kind:'text', disclosure:{ size:1, expanded:true }, text:'x' }] satisfies ContextMessagePart[])
     expect(() => parseContextMessagePresentation(card, [first, parts[1]])).toThrow()
   for (const format of ['markdown','code'] as const)
     expect(() => parseContextMessagePresentation(card, [parts[0], { ...parts[1], format }])).toThrow()
