@@ -8,6 +8,8 @@ const root = resolve(import.meta.dirname, '../../..')
 const { source: identitySource } = await bundleIdentityRuntime()
 const mutation = process.env.AGENTMUX_HOOK_ENVIRONMENT_MUTATION
 const mutants: Record<string, [string, string, string]> = {
+  'drop-hook-cleanup-warning': ['packages/core/src/client.ts',
+    'if (runtime.cleanupIssue) this.publisher.publish(', 'if (false && runtime.cleanupIssue) this.publisher.publish('],
   'forget-retired-hook-keys': ['packages/core/src/agent-session-registry.ts',
     'for (const rows of [this.sessions, this.retiredAgentSessions])', 'for (const rows of [this.sessions])'],
   'accept-live-hook-retirement': ['packages/core/src/client.ts',

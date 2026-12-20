@@ -198,6 +198,22 @@ describe('public Agent lifecycle carries launch-scoped Hook environment to Runti
     await expect(lstat(nodePath)).resolves.toBeDefined()
   })
 
+  it('delivers a confirmed Hook after a staging cleanup warning even when a listener throws', async () => {
+    const f = await launchFixture([])
+    const events: AgentMuxClientEvent[] = []
+    f.client.onEvent(event => { if (event.type === 'agent-error') throw new Error('Unrelated listener failed') })
+    f.client.onEvent(event => events.push(event))
+    const prepare = managedRuntime.prepareManagedHookRuntime
+    const cleanupIssue = 'Unused private Hook staging directory could not be removed.'
+    vi.spyOn(managedRuntime, 'prepareManagedHookRuntime').mockImplementationOnce(async (...args) =>
+      ({ ...await prepare(...args), cleanupIssue }))
+    await f.create()
+    expect(events).toContainEqual(expect.objectContaining({ type: 'agent-error', agentSessionId: 'fresh',
+      code: 'HOOK_RUNTIME_RECLAIM_UNCONFIRMED', message: cleanupIssue }))
+    expect(f.starts[0]!.env.AGENTMUX_HOOK_LAUNCH_SCOPED).toBe('1')
+    await expect(lstat(f.starts[0]!.env.AGENTMUX_HOOK_NODE!)).resolves.toBeDefined()
+  })
+
   it('keeps a native Run available after runtime preparation fails, and retries preparation for the next Run', async () => {
     const f = await rpcOwnerFixture([]); cleanup.push(f.close)
     const client = f.client, inner = client as any

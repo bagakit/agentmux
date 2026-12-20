@@ -149,9 +149,10 @@ import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 const [state, source, operationId] = process.argv.slice(2)
+if (process.env.PRIVATE_RESTRICTIVE_MASK) process.umask(0o077)
 const use = operationId && { runtimeId: 'private', operationId }
 let preparations = 0
-if (use) {
+if (use && process.argv[5] !== 'independent') {
   const { readdir, mkdtemp } = files
   const parent = join(state, 'hook-runtime', 'interpreters')
   files.readdir = async (path, options) => {
@@ -302,6 +303,113 @@ describe('managed Hook runtime preserves its executable lifetime', () => {
     } finally { await held.close() }
   })
 
+  it('confirms cold worker and interpreter parents before borrowing a published path and retries failed syncs', async () => {
+    const f = await fixture()
+    const holder = await prepareManagedHookRuntime(f.state, { ...f.source }, { runtimeId: 'private', operationId: 'holder' })
+    const workers = dirname(holder.runnerPath), interpreters = dirname(dirname(holder.nodePath))
+    const references = join(dirname(holder.nodePath), 'references'), before = await readdir(references)
+    const borrow = () => prepareManagedHookRuntime(f.state, f.source, { runtimeId: 'private', operationId: 'borrower' })
+    const confirmations: string[] = []
+    const failure = Object.assign(new Error('Cold parent sync failed'), { code: 'ENOSPC' })
+    const open = files.open
+    const fault = vi.spyOn(files, 'open').mockImplementation(async (path, flags, mode) => {
+      const file = await open(path, flags, mode)
+      if (path === workers || path === interpreters) {
+        const sync = file.sync.bind(file)
+        vi.spyOn(file, 'sync').mockImplementationOnce(async () => {
+          const first = !confirmations.includes(path)
+          confirmations.push(path)
+          if (first) throw failure
+          await sync()
+        })
+      }
+      return file
+    })
+    try {
+      for (const parent of [workers, interpreters]) {
+        await expect(borrow()).rejects.toBe(failure)
+        expect(confirmations.at(-1)).toBe(parent)
+        expect(await readdir(references)).toEqual(before)
+      }
+      const next = await borrow()
+      expect(next.nodePath).toBe(holder.nodePath)
+      expect((await borrow()).discardUndispatched).toBeUndefined()
+      expect(confirmations).toEqual([workers, workers, interpreters, interpreters])
+      await next.discardUndispatched!()
+      expect(await readdir(references)).toEqual(before)
+    } finally { fault.mockRestore() }
+    await verifyOriginalReceipt(f, holder)
+  })
+
+  it('keeps a borrowed admission and its rollback when its private duplicate cannot be cleaned', async () => {
+    const f = await fixture()
+    const peer = await prepareManagedHookRuntime(f.state, { ...f.source }, { runtimeId: 'private', operationId: 'peer' })
+    const directory = dirname(peer.nodePath), references = join(directory, 'references'), before = await readdir(references)
+    // The first discovery sees no generation. The pre-rename recheck sees the concurrent winner.
+    const discovery = vi.spyOn(files, 'readdir').mockResolvedValueOnce([])
+    const cleanup = vi.spyOn(files, 'rm').mockRejectedValueOnce(Object.assign(new Error('private cleanup failed'), { code: 'EIO' }))
+    let adopted: Runtime
+    try {
+      const publication = prepareManagedHookRuntime(f.state, f.source, { runtimeId: 'private', operationId: 'borrower' })
+      await expect(publication).resolves.toMatchObject({ nodePath: peer.nodePath, cleanupIssue: expect.stringContaining('private cleanup failed') })
+      adopted = await publication
+      expect(discovery.mock.calls[0]![0]).toBe(dirname(directory))
+      const unused = String(cleanup.mock.calls[0]![0])
+      expect(dirname(unused)).toBe(dirname(directory))
+      expect(basename(unused)).toMatch(/^\.prepare-/)
+      await expect(lstat(unused)).resolves.toBeDefined()
+    } finally { discovery.mockRestore(); cleanup.mockRestore() }
+    expect(await readdir(references)).toHaveLength(2)
+    await verifyOriginalReceipt(f, adopted)
+    await adopted.discardUndispatched!()
+    expect(await readdir(references)).toEqual(before)
+    await verifyOriginalReceipt(f, peer)
+  })
+
+  it.each(['cold', 'joining', 'warm', 'replay'])('rolls back only a new undispatched reference after %s sync failure', async phase => {
+    const f = await fixture(), parent = join(f.state, 'hook-runtime', 'interpreters')
+    const first = { runtimeId: 'private', operationId: 'first' }
+    const peer = { ...first, operationId: 'peer' }
+    const original = phase === 'replay' ? first : peer
+    let retained = phase === 'warm' || phase === 'replay'
+      ? await prepareManagedHookRuntime(f.state, f.source, original) : undefined
+    const helper = phase === 'joining' && await publisherHelper(f)
+    const target = retained ? join(dirname(retained.nodePath), 'references') : parent
+    const failed = Object.assign(new Error('Private sync failure'), { code: 'ENOSPC' })
+    const open = files.open
+    let injected = false
+    const fault = vi.spyOn(files, 'open').mockImplementation(async (path, flags, mode) => {
+      const file = await open(path, flags, mode)
+      if (path === target && !injected) vi.spyOn(file, 'sync').mockImplementationOnce(async () => {
+        injected = true
+        if (helper) {
+          // A second Core can already see the renamed directory before its publisher syncs the parent.
+          const { stdout } = await execFileAsync(process.execPath,
+            [helper, f.state, JSON.stringify(f.source), peer.operationId, 'independent'],
+            { cwd: f.root, env: privateEnvironment(f), timeout: 25_000 })
+          retained = (JSON.parse(stdout) as { runtime: Runtime }).runtime
+        }
+        throw failed
+      })
+      return file
+    })
+    try {
+      await expect(prepareManagedHookRuntime(f.state, f.source, first)).rejects.toBe(failed)
+      expect(injected).toBe(true)
+    } finally { fault.mockRestore() }
+    if (retained) {
+      const marker = createHash('sha256').update(JSON.stringify([original.runtimeId, original.operationId])).digest('hex')
+      expect(await readdir(join(dirname(retained.nodePath), 'references'))).toEqual([marker])
+      await verifyOriginalReceipt(f, retained)
+    } else expect(await readdir(parent)).toEqual([])
+    const retry = await prepareManagedHookRuntime(f.state, f.source, first)
+    expect(typeof retry.discardUndispatched).toBe(phase === 'replay' ? 'undefined' : 'function')
+    if (retained) expect(retry.nodePath).toBe(retained.nodePath)
+    await reclaimManagedHookInterpreters(f.state, [{ ...first, nodePath: retry.nodePath }])
+    if (retained && phase !== 'replay') await reclaimManagedHookInterpreters(f.state, [{ ...peer, nodePath: retained.nodePath }])
+    expect(await readdir(parent)).toEqual([])
+  })
+
   it('reclaims a shared interpreter only after the last exact Run reference ends', async () => {
     const f = await fixture()
     const first = { runtimeId: 'private-a', operationId: 'start' }
@@ -393,9 +501,14 @@ describe('managed Hook runtime preserves its executable lifetime', () => {
     const f = await fixture()
     await chmod(f.source.executablePath, 0o751)
     await chmod(f.source.workerPath, 0o640)
-    const runtime = await prepareManagedHookRuntime(f.state, f.source)
+    const helper = await publisherHelper(f)
+    const { stdout } = await execFileAsync(process.execPath, [helper, f.state, JSON.stringify(f.source)], {
+      cwd: f.root, env: { ...privateEnvironment(f), PRIVATE_RESTRICTIVE_MASK: '1' }, timeout: 20_000
+    })
+    const runtime = JSON.parse(stdout) as Runtime
     expect((await lstat(runtime.nodePath)).mode & 0o777).toBe(0o751)
     expect((await lstat(runtime.runnerPath)).mode & 0o777).toBe(0o640)
+    expect(await prepareManagedHookRuntime(f.state, f.source)).toEqual(runtime)
     const worker = await readFile(runtime.runnerPath)
     await chmod(f.source.workerPath, 0o600)
     const restricted = await prepareManagedHookRuntime(f.state, { ...f.source })
@@ -412,10 +525,15 @@ describe('managed Hook runtime preserves its executable lifetime', () => {
   it.skipIf(process.platform !== 'darwin')('retains the actual Electron Framework closure and its relative symlinks after private application removal', async () => {
     const f = await fixture(), source = await electronSource(f)
     const sourceFramework = resolve(dirname(source.executablePath), '../Frameworks/Electron Framework.framework')
+    // An App staged under 077 can be launched by a Host running under 022.
+    // Keep two different modes in the same closure so neither umask can hide the failure.
+    await files.lchmod(join(sourceFramework, 'Versions/Current'), 0o700)
+    await files.lchmod(join(sourceFramework, 'Electron Framework'), 0o755)
     const originalCurrentLink = await readlink(join(sourceFramework, 'Versions/Current'))
     const originalExecutableLink = await readlink(join(sourceFramework, 'Electron Framework'))
     const originalFrameworkMode = (await lstat(await realpath(join(sourceFramework, 'Electron Framework')))).mode & 0o777
-    const publication = prepareManagedHookRuntime(f.state, source)
+    const use = { runtimeId: 'private', operationId: 'original' }
+    const publication = prepareManagedHookRuntime(f.state, source, use)
     await expect(publication).resolves.toMatchObject({ nodePath: expect.stringContaining('/Contents/MacOS/') })
     const runtime = await publication
     expectPrivateRuntime(f, runtime)
@@ -424,13 +542,63 @@ describe('managed Hook runtime preserves its executable lifetime', () => {
     const originalFrameworks = await readdir(dirname(sourceFramework))
     expect(originalFrameworks.some(name => name.endsWith(' Helper.app'))).toBe(true)
     expect((await readdir(retainedFrameworks)).every(name => name.endsWith('.framework'))).toBe(true)
+    expect((await lstat(resolve(retainedFrameworks, '../..'))).mode & 0o777).toBe(0o700)
+    expect((await lstat(join(retainedFramework, 'Versions/Current'))).mode & 0o777).toBe(0o700)
+    expect((await lstat(join(retainedFramework, 'Electron Framework'))).mode & 0o777).toBe(0o755)
     await expect(readlink(join(retainedFramework, 'Versions/Current'))).resolves.toBe(originalCurrentLink)
     await expect(readlink(join(retainedFramework, 'Electron Framework'))).resolves.toBe(originalExecutableLink)
     expect((await lstat(await realpath(join(retainedFramework, 'Electron Framework')))).mode & 0o777).toBe(originalFrameworkMode)
     await rm(f.sourceDirectory, { recursive: true })
     await expect(lstat(source.executablePath)).rejects.toMatchObject({ code: 'ENOENT' })
     await verifyOriginalReceipt(f, runtime)
+    await reclaimManagedHookInterpreters(f.state, [{ ...use, nodePath: runtime.nodePath }])
+    await expect(lstat(runtime.nodePath)).rejects.toMatchObject({ code: 'ENOENT' })
   }, 120_000)
+
+  it('admits warm Runs without scanning unrelated generations and rediscovers a retired path', async () => {
+    const f = await fixture(), parent = join(f.state, 'hook-runtime', 'interpreters')
+    const publish = (state: string, operationId: string) => prepareManagedHookRuntime(state, f.source, { runtimeId: 'private', operationId })
+    const first = await publish(f.state, 'first')
+    const otherState = join(f.root, 'other')
+    const other = await publish(otherState, 'other')
+    expect(other.nodePath).not.toBe(first.nodePath)
+    for (const count of [0, 219]) {
+      for (let index = 0; index < count; index++) await mkdir(join(parent, `managed-${index.toString(16).padStart(64, '0')}-${'a'.repeat(36)}`))
+      const reads = vi.spyOn(files, 'readdir'), writes = vi.spyOn(files, 'writeFile')
+      const checks = vi.spyOn(files, 'readFile'), opens = vi.spyOn(files, 'open')
+      try {
+        const next = await publish(f.state, 'warm-' + count)
+        expect((await publish(otherState, 'other')).nodePath).toBe(other.nodePath)
+        const replay = await publish(f.state, 'warm-' + count)
+        expect(next.nodePath).toBe(first.nodePath)
+        expect(replay.nodePath).toBe(first.nodePath)
+        expect(replay.discardUndispatched).toBeUndefined()
+        expect(reads).not.toHaveBeenCalled()
+        expect(writes).not.toHaveBeenCalled()
+        expect(checks.mock.calls.map(([path]) => path)).toEqual([first.runnerPath, other.runnerPath, first.runnerPath])
+        expect(opens.mock.calls.map(([path]) => basename(String(path)))).toEqual(['references', 'references', 'references'])
+        await next.discardUndispatched!()
+      } finally { reads.mockRestore(); writes.mockRestore(); checks.mockRestore(); opens.mockRestore() }
+    }
+    await first.discardUndispatched!()
+    await expect(lstat(first.nodePath)).rejects.toMatchObject({ code: 'ENOENT' })
+    // The same identity can already have a new live generation in another Core.
+    const replacement = await prepareManagedHookRuntime(f.state, { ...f.source }, { runtimeId: 'private', operationId: 'peer' })
+    const recovered = await publish(f.state, 'recover')
+    expect(recovered.nodePath).not.toBe(first.nodePath)
+    expect(recovered.nodePath).toBe(replacement.nodePath)
+    await replacement.discardUndispatched!()
+    await verifyOriginalReceipt(f, recovered)
+    await verifyOriginalReceipt(f, other)
+    await rm(recovered.nodePath)
+    const repaired = await publish(f.state, 'repair')
+    expect(repaired.nodePath).not.toBe(recovered.nodePath)
+    await verifyOriginalReceipt(f, repaired)
+    await repaired.discardUndispatched!()
+    await recovered.discardUndispatched!()
+    await other.discardUndispatched!()
+    expect(await readdir(parent)).toHaveLength(219)
+  })
 
   it.each([1, 8, 32])('shares cold and warm publication work across %i independent Runs', async count => {
     const f = await fixture()
@@ -442,7 +610,7 @@ describe('managed Hook runtime preserves its executable lifetime', () => {
       const uses = Array.from({ length: count }, (_, index) => ({ runtimeId: 'private', operationId: `${phase}-${index}` }))
       const runtimes = await Promise.all(uses.map(use => prepareManagedHookRuntime(f.state, f.source, use)))
       const first = runtimes[0]!
-      const workerWrites = writes.mock.calls.filter(([path]) => String(path).startsWith(dirname(first.runnerPath) + sep))
+      const workerWrites = writes.mock.calls.filter(([, data]) => Buffer.isBuffer(data))
       const bytes = workerWrites.reduce((sum, [, data]) => sum + (Buffer.isBuffer(data) ? data.length : 0), 0)
       const workerChecks = reads.mock.calls.filter(([path]) => path === first.runnerPath).length
       const discoveries = scans.mock.calls.filter(([path]) => path === interpreters).length
@@ -522,14 +690,52 @@ describe('managed Hook runtime preserves its executable lifetime', () => {
     } finally { insert.mockRestore() }
   })
 
+  it('publishes a worker without post-rename cleanup and leaves a competing file untouched', async () => {
+    const f = await fixture(), workers = join(f.state, 'hook-runtime', 'workers')
+    const publish = () => prepareManagedHookRuntime(f.state, f.source, { runtimeId: 'private', operationId: 'first' })
+    const open = files.open
+    let competing = ''
+    const collision = vi.spyOn(files, 'open').mockImplementationOnce(async (path, flags, mode) => {
+      competing = String(path)
+      await writeFile(competing, 'peer', { flag: 'wx' })
+      return open(path, flags, mode)
+    })
+    try { await expect(publish()).rejects.toMatchObject({ code: 'EEXIST' }) }
+    finally { collision.mockRestore() }
+    expect(dirname(competing)).toBe(workers)
+    const cleanup = vi.spyOn(files, 'rm').mockRejectedValue(new Error('cleanup failed'))
+    try {
+      const publication = publish()
+      await expect(publication).resolves.toHaveProperty('runnerPath')
+      const runtime = await publication
+      expect(cleanup).not.toHaveBeenCalled()
+      expect(await readFile(competing, 'utf8')).toBe('peer')
+      expect((await readdir(workers)).sort()).toEqual([basename(competing), basename(runtime.runnerPath)].sort())
+      await verifyOriginalReceipt(f, runtime)
+    } finally { cleanup.mockRestore() }
+  })
+
   it('keeps worker checks local to each root and retries after a rejected publication', async () => {
     const f = await fixture()
     const use = { runtimeId: 'private', operationId: 'first' }
     const otherState = join(f.root, 'another-state')
-    const [first, other] = await Promise.all([
+    // A prior publisher under umask 077 wrote this exact worker at mode 0600
+    // under the address for mode 0644. Its path may still belong to a frozen Run.
+    const worker = await readFile(f.source.workerPath)
+    const legacyName = createHash('sha256').update('644\0').update(worker).digest('hex') + '.mjs'
+    const legacy = join(f.state, 'hook-runtime', 'workers', legacyName)
+    await mkdir(dirname(legacy), { recursive: true })
+    await writeFile(legacy, worker, { mode: 0o600 })
+    const publication = Promise.all([
       prepareManagedHookRuntime(f.state, f.source, use),
       prepareManagedHookRuntime(otherState, f.source, use)
     ])
+    await expect(publication).resolves.toHaveLength(2)
+    const [first, other] = await publication
+    expect(first.runnerPath).not.toBe(legacy)
+    expect((await lstat(first.runnerPath)).mode & 0o777).toBe(0o644)
+    expect((await lstat(legacy)).mode & 0o777).toBe(0o600)
+    expect(await readFile(legacy)).toEqual(worker)
     expect(other.runnerPath.startsWith(otherState + sep)).toBe(true)
     expectPrivateRuntime(f, first)
     await chmod(first.runnerPath, 0o600)

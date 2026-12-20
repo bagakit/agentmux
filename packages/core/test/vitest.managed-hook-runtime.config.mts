@@ -4,6 +4,61 @@ import { createHash } from 'node:crypto'
 import { defineConfig } from 'vitest/config'
 
 export const managedHookRuntimeMutants = {
+  'cleanup-after-worker-publication': {
+    from: 'if (staged) remember(description.workers, destination, staged)',
+    to: 'if (staged) remember(description.workers, destination, staged); await rm(temporary, { force: true })',
+    test: 'publishes a worker without post-rename cleanup'
+  },
+  'reuse-masked-worker-address': {
+    from: "'worker-v2\\0' + workerMode.toString(8)",
+    to: 'workerMode.toString(8)',
+    test: 'keeps worker checks local to each root'
+  },
+  'skip-worker-parent-sync': {
+    from: 'await syncDirectory(parent)\n      remember(description.workers',
+    to: 'remember(description.workers',
+    test: 'confirms cold worker and interpreter parents'
+  },
+  'skip-interpreter-parent-sync': {
+    from: 'await syncDirectory(dirname(directory))\n      remember(interpreter.validated',
+    to: 'remember(interpreter.validated',
+    test: 'confirms cold worker and interpreter parents'
+  },
+  'drop-borrowed-admission': {
+    from: 'current.cleanupIssue = `The Hook is ready.',
+    to: 'throw error; current.cleanupIssue = `The Hook is ready.',
+    test: 'keeps a borrowed admission'
+  },
+  'forget-alternating-root': {
+    from: 'if (locations.size > 8)',
+    to: 'if (locations.size > 1)',
+    test: 'admits warm Runs without scanning unrelated generations'
+  },
+  'mask-interpreter-links': {
+    from: "['-cRp', root.from, join(temporary, root.to)]",
+    to: "['-cR', root.from, join(temporary, root.to)]",
+    test: 'retains the actual Electron Framework'
+  },
+  'mask-hook-worker': {
+    from: 'await file.chmod(description.workerMode)',
+    to: 'void description.workerMode',
+    test: 'preserves executable and worker permission modes'
+  },
+  'leak-unsynced-publication': {
+    from: 'await confirmAdmission(parent, publication)',
+    to: 'await syncDirectory(parent)',
+    test: 'rolls back only a new undispatched reference after joining sync failure'
+  },
+  'leak-unsynced-admission': {
+    from: 'await confirmAdmission(references, directory === destination ? publication : undefined)',
+    to: 'await syncDirectory(references)',
+    test: 'rolls back only a new undispatched reference after warm sync failure'
+  },
+  'rediscover-warm-generation': {
+    from: 'if (last && managedInterpreterName.test(basename(last.path)))',
+    to: 'if (false && last && managedInterpreterName.test(basename(last.path)))',
+    test: 'admits warm Runs without scanning unrelated generations'
+  },
   'sweep-unrelated-generations': {
     from: 'if (uses.length && !retired.size && !reconcile) return',
     to: 'if (false) return',
@@ -46,7 +101,7 @@ export const managedHookRuntimeMutants = {
   },
   'rescan-per-run': {
     from: 'const admitted = await admitExistingInterpreter(current.directory, interpreter, use)',
-    to: 'const admitted = null',
+    to: 'interpreter.validated.clear(); const admitted = null',
     test: 'shares cold and warm publication work across 8 independent Runs'
   },
   'borrow-run-admission': {
