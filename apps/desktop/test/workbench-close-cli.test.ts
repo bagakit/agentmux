@@ -549,6 +549,38 @@ it.runIf(business).each(['reserved', 'writing'])('releases both old file watcher
   expect(release).toHaveBeenCalledTimes(2)
 })
 
+it.runIf(business)('retains the approved draft and reports an unresolved promoted Region at its new Tab', async () => {
+  const f = await fixture(), operationId = 'close-promoted-file'
+  const { promoteRegionToTab } = await import('../src/renderer/src/lib/promote-region-to-tab.js')
+  const { desktopSpatialGraph } = await import('../src/renderer/src/lib/desktop-spatial-state.js')
+  const target = { kind: 'region', displayWorkspaceId: 'W', groupId: 'G', tabId: 'target-tab', regionId: 'file-region' }
+  const prepared = f.prepared(await f.cli('prepare', { operationId, target, keepAgentSessions: true }))
+  expect(prepared.plan.projection.drafts).toMatchObject([{ document: { path: 'draft.txt' }, regionIds: [target.regionId] }])
+  const before = f.store.getState()
+  const moved = promoteRegionToTab({ ...before, workspaceId: 'W', tabId: target.tabId, regionId: target.regionId, mint: { tabId: 'moved' } })
+  if (moved.kind !== 'promoted') throw Error('Expected the file to move')
+  const graph = desktopSpatialGraph({ ...before, ...moved }, [], (await f.spatial.readForLayout())!.graph)
+  graph.regions = graph.regions.filter(region => region.regionId !== target.regionId)
+  const commits = vi.mocked(f.api.spatial.commit), write = commits.getMockImplementation()!
+  commits.mockImplementationOnce(async input => {
+    if (!input.allowEntityRemoval || input.graph.regions.some(r => r.regionId === target.regionId)) throw Error('Expected the original file close')
+    await f.spatial.commitLayout({ expectedRevision: input.expectedRevision, graph, allowEntityRemoval: true })
+    return write(input)
+  })
+  const reply = await f.apply(prepared)
+  const saved = (await f.spatial.readForLayout())!.graph
+  expect(saved.layouts.W!.groups[0]!.tabOrder).toContain('moved')
+  expect(saved.tabs.find(tab => tab.tabId === 'moved')?.regionIds).toEqual([target.regionId])
+  expect(saved.regions.some(region => region.regionId === target.regionId)).toBe(false)
+  expect.soft((await f.rpc.call('space.close.inspect', { operationId })).operation).toMatchObject({
+    outcome: 'partial', clientProjection: { applied: false, removedRegions: [], retainedRegions: [target.regionId] } })
+  for (const owner of [f.store.getState(), JSON.parse((await f.user.read())!).state]) {
+    expect.soft(owner.documents[f.key]).toMatchObject({ path: 'draft.txt', content: 'Original unsaved content', revision: 'original-file-revision' })
+    expect.soft(owner.dirtyDocuments[f.key]).toBe(true)
+  }
+  expect(reply.code).toBe(1)
+})
+
 it.runIf(business)('a lost Region close reply leaves the draft intact and storage retry reads the committed split without replay', async () => {
   const f = await fixture(), operationId = 'lost-file-region-reply'
   const { observe, start: startObservation, unobserve, release } = await fileObservationFixture(f)
