@@ -115,17 +115,17 @@ export function restrictExistingSummaries(db: DatabaseSync, key: string, events:
 
 // Same native version, same original payload. A fuller projection can supply
 // missing attributes, never replace existing evidence or classify a live event.
-const personalDetails = ['senderName','threadId','parentId','mentions','mentionLabels','nativeType'] as const
+const personalDetails = ['senderName','threadId','parentId','mentions','nativeType'] as const
 const sharedDetails = ['mentions'] as const
 type ResourceKeys = UserContextChannel['resourceKeys']
-function refreshedResources(saved: ContextSignal, item: ContextSignal, resourceKeys: ResourceKeys) {
+function refreshedResources(saved: ContextSignal, item: ContextSignal, resourceKeys: ResourceKeys,
+  mentionLabels: ContextSignal['mentionLabels']) {
   if (!item.resources && !saved.resources) return
   const previous = new Set(saved.resources)
   const confirmed = new Set(item.resources)
   if ([...previous].every(key => confirmed.has(key))) return confirmed.size > previous.size ? [...confirmed] : undefined
   if (!resourceKeys) return
   try {
-    const mentionLabels = saved.mentionLabels ?? item.mentionLabels
     const keys = resourceKeys({ kind:saved.kind, text:saved.text, ...(mentionLabels && {mentionLabels}) })
     if (keys && isDeepStrictEqual(new Set(keys),confirmed)) return [...confirmed]
   } catch {}
@@ -137,11 +137,12 @@ function completeDetails(saved: ContextSignal, item: ContextSignal, personal: bo
   if (saved.id !== item.id || saved.at !== item.at || saved.senderId !== item.senderId ||
       saved.kind !== item.kind || saved.text !== item.text) return
   const fields = personal ? personalDetails : sharedDetails
-  const missing = fields.filter(field => saved[field] === undefined && item[field] !== undefined &&
-    (field !== 'mentionLabels' || !saved.mentions || isDeepStrictEqual(saved.mentions,item.mentions)))
-  const resources = personal && refreshedResources(saved,item,resourceKeys)
-  if (!missing.length && !resources) return
-  const combined = { ...saved, ...Object.fromEntries(missing.map(field => [field,item[field]])), ...(resources && { resources }) }
+  const missing = fields.filter(field => saved[field] === undefined && item[field] !== undefined)
+  const mentionLabels = personal ? richerLabels(saved,item) : undefined
+  const resources = personal && refreshedResources(saved,item,resourceKeys,mentionLabels ?? saved.mentionLabels)
+  if (!missing.length && !resources && !mentionLabels) return
+  const combined = { ...saved, ...Object.fromEntries(missing.map(field => [field,item[field]])),
+    ...(mentionLabels && {mentionLabels}), ...(resources && { resources }) }
   if (resources && !resources.length) delete combined.resources
   // Two individually valid projections can exceed the public record budget together.
   try { return parseContextSignal(combined) } catch { return }
@@ -152,13 +153,24 @@ function completeDetails(saved: ContextSignal, item: ContextSignal, personal: bo
 type Hints = Pick<ContextSignal, 'senderName' | 'nativeType' | 'mentionLabels' | 'mentions'>
 const hintReaders = new WeakMap<DatabaseSync, StatementSync>()
 
+// Only a fresh, complete set can add a second spelling for a native
+// mention. Never join independently observed lists or change a saved name.
+function richerLabels(base: Hints, extra: Hints) {
+  const labels = extra.mentionLabels
+  if (!labels || !extra.mentions || labels.length <= (base.mentionLabels?.length ?? 0)) return
+  if (base.mentions && !isDeepStrictEqual(base.mentions,extra.mentions)) return
+  if (!base.mentionLabels) return labels
+  const names = new Map(labels.map(({key,name}) => [key,name]))
+  if (base.mentionLabels.every(({key,name}) => names.get(key) === name)) return labels
+}
+
 function displayHints(base: ContextSignal, extra: Hints): Hints {
   const hints: Hints = {}
   if (!base.senderName && extra.senderName) hints.senderName = extra.senderName
   if (!base.nativeType && extra.nativeType) hints.nativeType = extra.nativeType
-  if (!base.mentionLabels && extra.mentionLabels && extra.mentions &&
-      (!base.mentions || isDeepStrictEqual(base.mentions,extra.mentions))) {
-    hints.mentionLabels = extra.mentionLabels
+  const labels = richerLabels(base,extra)
+  if (labels && extra.mentions) {
+    hints.mentionLabels = labels
     hints.mentions = extra.mentions
   }
   return hints
