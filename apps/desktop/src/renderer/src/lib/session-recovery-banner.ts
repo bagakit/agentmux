@@ -105,7 +105,7 @@ export function sessionExitPresentation(session: Pick<SessionSnapshot, 'kind' | 
         ?? 'Resume the original conversation or close this Agent; its saved history is kept.')
       : 'The Runtime restarted and ended this Run. Restart the terminal to continue.'
   }
-  if (session.processState !== 'exited') return null
+  if (session.runUnobserved || session.processState !== 'exited') return null
   const reason = session.status.exitReason
   const detail = reason === 'user-stopped' ? 'You stopped this session.'
     : reason === 'crashed' ? 'The process exited on its own.'

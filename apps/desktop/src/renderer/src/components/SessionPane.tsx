@@ -1413,6 +1413,10 @@ export function SessionPane({
         ? humanizeDetail(session.interruptionReason, session.status.detail, exited, session.status.exitReason)
         : 'The saved Session is retained. Its process state is not yet confirmed.'))
   } : null
+  // Retained output has the same Run observation as the recovery stage and History.
+  const unobservedOutput = readingRetainedOutput && session.runUnobserved && !continuityNotice ? restorePresentation : null
+  const bannerDisconnected = disconnected || Boolean(frontendNotice || unobservedOutput)
+  const bannerFailed = !frontendNotice && !unobservedOutput && session.status.state === 'error'
   const hasAgentComposer = projectionPolicy.allowsRecovery && surfaceKind === 'agent' && session.kind === 'agent'
   const quoteBack: ConversationQuoteBack | undefined = hasAgentComposer && session.forkedFrom ? {
     available: selection => forkAnswerDraftOwner(useAppStore.getState().sessions, session, selection) !== null,
@@ -1618,13 +1622,13 @@ export function SessionPane({
             onRecover={projectionPolicy.allowsRecovery ? inspect => void recover('manual', inspect) : undefined} /> : null}
           {(disconnected || missing || exited || recoverableFrontendNotice) && (!needsSessionSurface || readingRetainedOutput) &&
             !(session.kind === 'terminal' && session.terminalRecovery?.kind === 'pending' && !disconnected) ? (
-            <div className={sessionRecoveryClassName(sessionRecoveryState({ disconnected: disconnected || Boolean(frontendNotice), exited: exited || runEndedByRuntimeRestart(session), failed: !frontendNotice && session.status.state === 'error' }))} role="status" aria-live="polite">
+            <div className={sessionRecoveryClassName(sessionRecoveryState({ disconnected: bannerDisconnected, exited: exited || runEndedByRuntimeRestart(session), failed: bannerFailed }))} role="status" aria-live="polite">
               <span className="terminal-recovery__icon">
-                {refreshing || recovering ? <ThemeStatusLoadingIcon animation="spin" size={16} /> : !frontendNotice && session.status.state === 'error' ? <ThemeStatusWarningIcon size={16} /> : disconnected || missing || frontendNotice ? <ThemeStatusHostUnavailableIcon size={16} /> : <ThemeActionStopIcon size={16} />}
+                {refreshing || recovering ? <ThemeStatusLoadingIcon animation="spin" size={16} /> : bannerFailed ? <ThemeStatusWarningIcon size={16} /> : bannerDisconnected || missing ? <ThemeStatusHostUnavailableIcon size={16} /> : <ThemeActionStopIcon size={16} />}
               </span>
               <div>
-                <strong>{recoveryTitle}</strong>
-                <span>{recoveryDetail}</span>
+                <strong>{unobservedOutput?.title ?? recoveryTitle}</strong>
+                <span>{unobservedOutput?.detail ?? recoveryDetail}</span>
                 {identityNotice}{originalReadNotice}
               </div>
               <div className={`terminal-recovery__actions${frontendSurface && frontendNotice.kind === 'detached' && frontendNotice.phase === 'failed' ? ' session-frontend-exit__actions' : ''}`}>
