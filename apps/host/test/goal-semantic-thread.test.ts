@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
 import { sessionSemanticResumeSourceRuns, type AgentMuxAgentSession } from '@agentmux/core'
+import { DemandStore } from '@agentmux/demand'
 import type { DemandDelegationIntent } from '@agentmux/demand/delegations'
 import { nativeInputCorrelationKey } from '../../../packages/core/src/native-input-correlation.js'
 import { messagePacketDigest } from '../../../packages/core/src/agent-message-federation.js'
@@ -32,28 +33,36 @@ async function pin(source: Owner, target: Owner) {
     targetRuntimeId: b.runtimeId, targetKeyFingerprint: b.fingerprint }, { kind: 'user', id: 'test-person' })
 }
 /** Real Core semantic lifecycle; only process/PTY and native Hook I/O are private deterministic ports. */
-async function resume(h: Owner, id = 'same-session') {
+async function resume(h: Owner, id = 'same-session', loseStartAck = false, expectedRetiredAt?: number) {
   const client = h.client(), inner = client as any
-  const old = await h.original.store.readMetadata(id)
+  const retirement = expectedRetiredAt === undefined ? undefined : await h.original.store.readRetiredAgentSession(id)
+  const old = retirement ? { run: retirement.run, nativeHandle: retirement.history?.nativeHandle } : await h.original.store.readMetadata(id)
   if (!old?.nativeHandle) throw Error('The original private native context is required')
   const currentRun = 'resumed-' + old.run.runId
   const originalStatus = inner.kernel.status
+  let started = false
   const run = (runId: string) => ({ ...h.original.run(runId), pid: 1234,
     state: runId === old.run.runId ? { type: 'exited' as const, code: 0, signal: null } : { type: 'running' as const } })
-  inner.kernel.status = vi.fn(async (runId: string) => runId === old.run.runId || runId === currentRun ? run(runId) : originalStatus(runId))
+  inner.kernel.status = vi.fn(async (runId: string) => {
+    if (runId === currentRun && !started) throw new Error('The successor has not started')
+    return runId === old.run.runId || runId === currentRun ? run(runId) : originalStatus(runId)
+  })
   inner.kernel.start = vi.fn(async (launch: { env: Record<string, string> }) => {
     expect(launch.env.AGENTMUX_AGENT_CAPABILITY).toBeTruthy()
     currentCapabilities.get(h)!.set(id, launch.env.AGENTMUX_AGENT_CAPABILITY!)
+    started = true
+    if (loseStartAck) throw new Error('Lost the original Start acknowledgement')
     return run(currentRun)
   }); inner.kernel.startPrepared = inner.kernel.start
   inner.kernel.creationRuntimeIdentity = () => ({ runtimeId: 'private-runtime-' + h.identity.runtimeId, instanceId: 'private-instance', buildIdentity: 'private-build', protocolVersion: 1 })
-  inner.kernel.list = async () => [run(currentRun)]
+  inner.kernel.list = async () => started ? [run(currentRun)] : []
   inner.hookServer.isRunning = () => true
   inner.hookServer.createBinding = (_sessionId: string, _providerId: string, bindingId: string) => ({ bindingId, endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
   inner.ensureManagedHooks = async () => {}; inner.ensureTerminalHandshakeOrDegrade = async (session: AgentMuxAgentSession) => session
   const builtin = client.providers.get('claude'), { discoverNativeSession: _discover, observeSessionStatus: _observe, ...provider } = builtin
   client.providers.replace(provider)
   vi.spyOn(inner, 'probePreparedAgent').mockResolvedValue({ providerId: 'claude', executable: 'claude', installed: true, capabilities: builtin.catalog.capabilities })
+  if (expectedRetiredAt !== undefined) return client.reopenAgent({ agentSessionId: id, operationId: 'continue-worker', expectedRetiredAt })
   const result = await client.resumeAgent({ agentSessionId: id, operationId: 'resume-' + currentRun, prompt: 'Continue the original private test context.' })
   expect(result.continuity).toMatchObject({ kind: 'resumed', previousRun: old.run, newRun: result.run, nativeTarget: old.nativeHandle })
   expect(result.run.runId).toBe(currentRun)
@@ -64,17 +73,26 @@ async function goal(h: Owner, worker = 'same-session', workerHostId = 'worker-ho
   const goalId = (await h.call('same-session', ['goal', 'create', '--title', 'Continue the original work', '--session', 'same-session',
     '--assignees', JSON.stringify([...new Set(['same-session', worker])]), '--supervisor', 'same-session', '--risk', 'low', '--confirm', 'user', '--operation-id', 'create-semantic-goal'])).goal.id
   const aligned = await h.call(null, ['goal', 'update', '--goal', goalId, '--alignment', JSON.stringify({ summary: 'Original scope', criteria: [{ id: 'criterion', text: 'Deliver original evidence' }], openQuestions: [] })])
+  return { goalId, ...delegation(worker, workerHostId, aligned.goal.alignment.revision) }
+}
+
+function delegation(worker: string, workerHostId: string, alignmentRevision: number) {
   const intent = { operationId: 'delegation', sourceMessageId: 'source', hostId: 'local', workerHostId, ownerAgentSessionId: 'same-session', workerAgentSessionId: worker,
-    ownerRunId: 'run-same-session', workerRunId: 'run-' + worker, threadId: 'thread', text: 'Deliver original evidence', alignmentRevision: aligned.goal.alignment.revision, criterionIds: ['criterion'] }
+    ownerRunId: 'run-same-session', workerRunId: 'run-' + worker, threadId: 'thread', text: 'Deliver original evidence', alignmentRevision, criterionIds: ['criterion'] }
   const report = { operationId: 'report', replyMessageId: 'reply', authorAgentSessionId: worker, grounding: { alignmentRevision: intent.alignmentRevision, summary: 'Evidence delivered', checks: [{ criterionId: 'criterion', outcome: 'met', evidence: ['checks/result.log'], note: '' }] } }
-  return { goalId, intent, report }
+  return { intent, report }
 }
 
 async function delegatedTicket(name: string) {
   const host = await semanticOwner(name, ['same-session', 'worker'])
-  const { goalId, intent, report } = await goal(host, 'worker', 'local')
   const supervisor = { credentials: host.original.credentials }
-  await host.call(null, ['goal', 'confirm', '--goal', goalId, '--revision', '1'])
+  const goalId = (await host.rpc.call('goal.create', { title: 'Continue the original work', status: 'in_progress',
+    assigneeSessionIds: ['same-session', 'worker'], supervisorSessionId: 'same-session', risk: 'low', confirmation: 'user',
+    operationId: 'create-semantic-goal' }, supervisor)).goal.id
+  await host.rpc.call('goal.update', { goalId, patch: { alignment: {
+    summary: 'Original scope', criteria: [{ id: 'criterion', text: 'Deliver original evidence' }], openQuestions: [] } } })
+  const { intent, report } = delegation('worker', 'local', 1)
+  await host.rpc.call('goal.confirm', { goalId, expectedRevision: 1, operationId: 'confirm' })
   const published = await host.rpc.call('goal.plan.revise', { goalId, revision: {
     operationId: 'publish', expectedRevision: 0, alignmentRevision: 1,
     nodes: [{ id: 'original', title: 'Original task', outcome: 'Deliver original evidence', dependsOn: [],
@@ -98,6 +116,69 @@ async function delegatedTicket(name: string) {
   } })
   return { host, goalId, intent, report, supervisor, recheck, bind }
 }
+
+it.each(['reserved', 'start-ack', 'signing', 'writer', 'timeout'] as const)('retains the exact retired Ticket during explicit reopen (%s)', async stage => {
+  const { host, goalId, intent, supervisor, recheck } = await delegatedTicket('retired-' + stage)
+  const client = host.client(), store = host.original.store
+  const { kernel, registry } = client as unknown as { kernel: typeof host.original.inner.kernel
+    registry: import('../../../packages/core/src/agent-session-registry.js').AgentMuxAgentSessionRegistry }
+  kernel.status = async (runId: string) => runId === intent.workerRunId
+    ? { ...host.original.run(runId), state: { type: 'exited', code: 0, signal: null } } : host.original.run(runId)
+  const previous = (await store.readMetadata('worker'))!
+  await store.compareAndSwapMetadata(previous, { ...previous, launchOptions: { mode: 'standard' }, creation: {
+    createOperationId: 'create-worker', createdRun: previous.run, initialPrompt: 'not-requested' } })
+  await registry.load('local')
+  const stop = await registry.reserveExisting('stop', 'worker', previous.run, 'stop-worker', {
+    daemonInstance: 'private-instance', operationKey: 'stop-worker', runId: previous.run.runId })
+  await registry.commitLifecycle(stop, null)
+  const retired = registry.retiredAgentSession('worker', previous.run)!
+  expect(await client.inspectAgentCreation('worker')).toMatchObject({ kind: 'retired-agent', run: previous.run })
+  expect(await host.reader.inspectAgentCreation('worker')).toMatchObject({ kind: 'retired-agent', originalLaunchOptions: { mode: 'standard' } })
+  const reserve = () => registry.reserveReopen('worker', retired.observedAt, 'reserved-worker', 'continue-worker')
+  let held: Awaited<ReturnType<typeof reserve>> | undefined
+  if (stage === 'writer') {
+    // Acquire silently after signing and writer acquisition, before accepting the mutation.
+    const writer = DemandStore.prototype as unknown as { readConfirmedSnapshot(): Promise<unknown> }
+    const read = writer.readConfirmedSnapshot, prepare = client.prepareGoalTicketSigner.bind(client)
+    vi.spyOn(client, 'prepareGoalTicketSigner').mockImplementationOnce(async owner => {
+      const signer = await prepare(owner)
+      vi.spyOn(writer, 'readConfirmedSnapshot').mockImplementationOnce(async function (this: typeof writer) {
+        const snapshot = await read.call(this)
+        held = await reserve()
+        return snapshot
+      })
+      return signer
+    })
+  } else if (stage === 'timeout') {
+    vi.spyOn(client, 'confirmGoalWorkerBinding').mockImplementationOnce(() => new Promise(() => {}))
+  } else if (stage === 'signing') {
+    const prepare = client.prepareGoalTicketSigner.bind(client)
+    vi.spyOn(client, 'prepareGoalTicketSigner').mockImplementationOnce(async owner => {
+      held = await reserve()
+      return prepare(owner)
+    })
+  } else if (stage === 'reserved') held = await reserve()
+  else {
+    await expect(resume(host, 'worker', true, retired.observedAt)).rejects.toMatchObject({ code: 'AGENT_REOPEN_UNCONFIRMED' })
+    expect((await client.runtimeSubject({ kind: 'terminal-run', runId: 'resumed-' + intent.workerRunId })).run.state).toBe('running')
+  }
+  await expect(host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  if (stage !== 'timeout') expect(await store.readLifecycleReservation('worker')).toMatchObject({ kind: 'reopen' })
+  expect((await host.rpc.call('goal.plan', { goalId }, supervisor)).planState).toMatchObject({
+    revision: 1, nodes: [{ state: 'working', attempt: { delegationOperationId: intent.operationId } }] })
+  if (held || stage === 'timeout') {
+    if (held) await registry.releaseLifecycle(held)
+    const saved = await host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)
+    expect(saved.planState).toMatchObject({ revision: 2, nodes: [{ state: 'ready', attempt: null }] })
+    const late = await reserve()
+    expect((await host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)).plan).toEqual(saved.plan)
+    await registry.releaseLifecycle(late)
+  } else {
+    expect((await host.rpc.call('goal.plan.revise', recheck('takeover'))).plan!.revision).toBe(2)
+    expect(await store.readLifecycleReservation('worker')).toMatchObject({ kind: 'reopen' })
+  }
+  expect(host.native.stop).not.toHaveBeenCalled()
+})
 
 async function workerActivity(host: Owner) {
   const previous = (await host.original.store.readMetadata('worker'))!, observedAt = Date.now()
@@ -198,6 +279,109 @@ it('does not reopen when another semantic resume wins during the successor Run c
     resumedRunId: successor!.run.runId, phase: 'executing' })
   expect(retained.plan!.revision).toBe(1)
   expect(host.native.input).toHaveBeenCalledOnce()
+})
+
+it.each(['committed', 'start-ack', 'committing'] as const)('keeps the original Ticket if the worker resumes during Ticket signer preparation (%s)', async stage => {
+  const { host, goalId, intent, supervisor, recheck } = await delegatedTicket('resume-during-signing')
+  const client = host.client(), { kernel } = client as unknown as typeof host.original.inner
+  kernel.status = async (runId: string) => runId === intent.workerRunId
+    ? { ...host.original.run(runId), state: { type: 'exited', code: 0, signal: null } } : host.original.run(runId)
+  const prepare = client.prepareGoalTicketSigner.bind(client)
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  let pending: Promise<AgentMuxAgentSession> | undefined
+  const signer = vi.spyOn(client, 'prepareGoalTicketSigner').mockImplementationOnce(async owner => {
+    if (stage === 'committing') {
+      let enter!: () => void
+      const entered = new Promise<void>(resolve => { enter = resolve })
+      const store = host.original.store, commit = store.commitLifecycle.bind(store)
+      vi.spyOn(store, 'commitLifecycle').mockImplementationOnce(async (...args) => {
+        enter()
+        await held
+        return commit(...args)
+      })
+      pending = resume(host, 'worker')
+      await Promise.race([entered, pending])
+      expect(await store.readLifecycleReservation('worker')).toMatchObject({ kind: 'resume', expectedRun: { runId: intent.workerRunId } })
+    } else if (stage === 'start-ack') {
+      await expect(resume(host, 'worker', true)).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
+      expect((await client.statusAgent('worker')).runReplacement).toBe('pending')
+    } else {
+      const resumed = await resume(host, 'worker')
+      expect((await host.original.store.readMetadata('worker'))?.run).toEqual(resumed.run)
+    }
+    return prepare(owner)
+  })
+  try {
+    await expect(host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  } finally { release(); await pending }
+  expect(signer).toHaveBeenCalledOnce()
+  expect((await client.runtimeSubject({ kind: 'terminal-run', runId: 'resumed-' + intent.workerRunId })).run.state).toBe('running')
+  const saved = await host.rpc.call('goal.plan', { goalId }, supervisor)
+  expect(saved.planState).toMatchObject({ revision: 1, nodes: [{ state: 'working', attempt: { delegationOperationId: intent.operationId } }] })
+  expect(host.native.stop).not.toHaveBeenCalled()
+})
+
+it.each(['start-ack', 'commit'] as const)('keeps the original Ticket when direct resume loses its %s', async failure => {
+  const { host, goalId, intent, supervisor, recheck } = await delegatedTicket('resume-' + failure)
+  const store = host.original.store
+  if (failure === 'start-ack') {
+    await expect(resume(host, 'worker', true)).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
+  } else {
+    const commit = vi.spyOn(store, 'commitLifecycle').mockRejectedValueOnce(new Error('The original commit was not applied'))
+    const started = await resume(host, 'worker')
+    expect(started.continuity).toMatchObject({ reason: 'operation-unconfirmed', newRun: started.run })
+    commit.mockRestore()
+  }
+  const original = { runId: intent.workerRunId }
+  expect(await store.readLifecycleReservation('worker')).toMatchObject({ kind: 'resume', expectedRun: original,
+    preparedSession: { continuity: { previousRun: original, kind: 'starting' } } })
+  expect((await store.readMetadata('worker'))?.run).toEqual(original)
+  const client = host.client()
+  expect((await client.runtimeSubject({ kind: 'terminal-run', runId: 'resumed-' + original.runId })).run.state).toBe('running')
+  if (failure === 'start-ack') {
+    const inspected = await host.call(null, ['agent', 'inspect', '--session', 'worker'])
+    expect.soft(inspected.status).toMatchObject({ run: { ...original, state: 'exited' }, runReplacement: 'pending' })
+  }
+  const observed = await host.call('same-session', ['goal', 'delegations', '--goal', goalId])
+  expect.soft(observed.responsibility.executions[0]).toMatchObject({ execution: original, phase: 'unknown' })
+  const revised = await host.cli('same-session', ['goal', 'plan', 'revise', '--input', '-'], recheck('execution-ended'))
+  expect.soft(revised.code).toBe(1)
+  expect.soft(revised.stderr).toContain('CONTROL_UNAVAILABLE')
+  const saved = await host.rpc.call('goal.plan', { goalId }, supervisor)
+  expect(saved.planState).toMatchObject({ revision: 1, nodes: [{ state: 'working', attempt: { delegationOperationId: intent.operationId } }] })
+  expect((await store.readLifecycleReservation('worker'))?.kind).toBe('resume')
+  expect(host.native.input).toHaveBeenCalledOnce()
+  expect(host.native.stop).not.toHaveBeenCalled()
+})
+
+it('allows a confirmed exit after startup policy paused without a resume attempt', async () => {
+  const { host, goalId, intent, supervisor, recheck } = await delegatedTicket('policy-paused')
+  const client = host.client(), { kernel } = client as unknown as typeof host.original.inner
+  kernel.status = async (runId: string) => runId === intent.workerRunId
+    ? { ...host.original.run(runId), state: { type: 'exited', code: 0, signal: null } } : host.original.run(runId)
+  const expectedRun = { runId: intent.workerRunId }
+  const paused = await client.ensureAgentContinuity({ agentSessionId: 'worker', expectedRun, operationId: 'worker-startup',
+    trigger: 'startup', policy: { resumeAfterExit: false } })
+  expect(paused).toMatchObject({ kind: 'pending', reason: 'resume-disabled', evidence: { kind: 'run-ended' },
+    continuity: { previousRun: expectedRun, supervision: { phase: 'paused', attemptCount: 0 } } })
+  expect(await host.original.store.readLifecycleReservation('worker')).toBeNull()
+  const read = host.original.store.readRunBinding.bind(host.original.store)
+  const unavailable = vi.spyOn(host.original.store, 'readRunBinding').mockImplementation(async id => {
+    if (id === 'worker') throw new Error('The reservation is unreadable')
+    return read(id)
+  })
+  await expect(host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(unavailable).toHaveBeenCalledWith('worker')
+  unavailable.mockRestore()
+  const observed = await host.rpc.call('goal.delegations', { goalId }, supervisor)
+  expect(observed.responsibility!.executions[0]).toMatchObject({ phase: 'ended', alert: 'ended' })
+  const revised = await host.call('same-session', ['goal', 'plan', 'revise', '--input', '-'], recheck('execution-ended'))
+  expect(revised.planState).toMatchObject({ revision: 2, nodes: [{ state: 'ready', attempt: null }] })
+  expect(revised.delegations).toHaveLength(1)
+  expect((await host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)).plan).toEqual(revised.plan)
+  expect(host.native.input).toHaveBeenCalledOnce()
+  expect(host.native.stop).not.toHaveBeenCalled()
 })
 
 it.each([false, true])('reopens a genuinely ended original Run once and retains the exact historical receipt (resumed=%s)', async continued => {
@@ -425,4 +609,154 @@ it('retains a signed reply addressed to history without notifying an unrelated n
   expect(await a.client().intakeFederatedMessage({ envelope: outbox.envelope, execution: 'default', sourceChannel: outbox.sourceChannel, provenance: outbox.provenance })).toEqual(intake)
   expect(events.filter(event => event.type === 'agent-error' && event.code === 'A2A_NOTIFICATION_UNCONFIRMED')).toHaveLength(1)
   expect(a.native.stop).not.toHaveBeenCalled()
+})
+
+async function remoteHostedTicket() {
+  // The plan lives here, but both participants use the remote journal. Its immediate delivery
+  // is the actual input receipt. A local outbox with a signed peer Inbox receipt remains queued.
+  const host = await semanticOwner('plan-owner', ['local-agent'])
+  const remote = await semanticOwner('executor', ['supervisor', 'worker'])
+  const hostId = 'worker-host', supervisor = { credentials: remote.original.credentials }
+  const reconnect = () => host.routes([{ hostId, client: remote.reader }])
+  reconnect()
+  const { goal: created } = await host.rpc.call('goal.create', { title: 'Check the original remote execution', status: 'in_progress',
+    assigneeSessionIds: ['supervisor', 'worker'], supervisorSessionId: 'supervisor', risk: 'low', confirmation: 'user',
+    operationId: 'create-original' })
+  const goalId = created.id
+  await host.rpc.call('goal.update', { goalId, patch: { alignment: {
+    summary: 'Original scope', criteria: [{ id: 'criterion', text: 'Deliver original evidence' }], openQuestions: []
+  } } })
+  await host.rpc.call('goal.confirm', { goalId, expectedRevision: 1, operationId: 'confirm' })
+  const published = await host.rpc.call('goal.plan.revise', { goalId, revision: {
+    operationId: 'publish', expectedRevision: 0, alignmentRevision: 1,
+    nodes: [{ id: 'original', title: 'Original task', outcome: 'Deliver original evidence', dependsOn: [],
+      criterionIds: ['criterion'], check: 'cat checks/result.log', executor: { hostId, agentSessionId: 'worker' } }]
+  } }, supervisor)
+  const nodeId = published.plan!.nodes[0]!.id
+  const intent = { operationId: 'delegation', sourceMessageId: 'original-source', hostId, ownerAgentSessionId: 'supervisor',
+    workerAgentSessionId: 'worker', ownerRunId: 'run-supervisor', workerRunId: 'run-worker', threadId: 'original-thread',
+    text: 'Deliver original evidence', alignmentRevision: 1, criterionIds: ['criterion'], planNodeId: nodeId }
+  await remote.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: intent.workerAgentSessionId },
+    operationId: intent.operationId, messageId: intent.sourceMessageId, threadId: intent.threadId, text: intent.text,
+    execution: 'immediate', expectedRun: { runId: intent.workerRunId } }, supervisor)
+  await vi.waitFor(async () => {
+    const source = await remote.rpc.call('message.read', { hostId: 'local', messageId: intent.sourceMessageId }, supervisor)
+    expect(source.message?.delivery.state).toBe('delivered')
+  }, { timeout: 5000 })
+  await host.rpc.call('goal.delegation.bind', { goalId, intent }, supervisor)
+  const { kernel } = remote.client() as unknown as typeof remote.original.inner
+  kernel.status = async (runId: string) => runId === intent.workerRunId
+    ? { ...remote.original.run(runId), state: { type: 'exited', code: 0, signal: null } } : remote.original.run(runId)
+  const observed = await host.rpc.call('goal.delegations', { goalId }, supervisor)
+  expect(observed.observations![0]).toMatchObject({ workerRun: { runId: intent.workerRunId, state: 'exited' },
+    communication: { source: { delivery: { state: 'delivered' } } } })
+  expect(observed.responsibility!.executions[0]).toMatchObject({ phase: 'ended', execution: { hostId, runId: intent.workerRunId } })
+  const request = { goalId, revision: {
+    operationId: 'reopen', expectedRevision: 1, alignmentRevision: 1, explanation: { reason: 'Check original execution', evidence: ['checks/run.log'] },
+    recheck: { nodeId, kind: 'execution-ended' as const, delegationOperationId: intent.operationId, workerRunId: intent.workerRunId }
+  } }
+  return { host, remote, hostId, intent, goalId, request, reconnect, observed }
+}
+
+it.each(['removed', 'replaced', 'disconnected', 'silent reservation'] as const)('retains the remote Hosted worker attempt during signer preparation (%s)', async fault => {
+  const { host, remote, hostId, intent, goalId, request, reconnect, observed } = await remoteHostedTicket()
+  const reservation = { kind: 'resume' as const, agentSessionId: intent.workerAgentSessionId, expectedRun: { runId: intent.workerRunId },
+    reservationId: 'original-reservation', operationId: 'original-resume', ownerId: 'remote-owner', ownerPid: process.pid, expiresAt: Date.now() + 60_000 }
+  const client = host.client(), prepare = client.prepareGoalTicketSigner.bind(client)
+  const signer = vi.spyOn(client, 'prepareGoalTicketSigner').mockImplementationOnce(async owner => {
+    if (fault === 'removed') host.routes([])
+    else if (fault === 'replaced') {
+      const { connectHostedAgentMux } = await import('@agentmux/core')
+      const replacement = await connectHostedAgentMux({ rpc: remote.rpc, expectedRuntimeId: remote.identity.runtimeId })
+      cleanup.push(() => replacement.dispose())
+      expect(replacement.runtimeOwnerIdentity()).toEqual(remote.reader.runtimeOwnerIdentity())
+      host.routes([{ hostId, client: replacement }])
+    } else if (fault === 'disconnected') {
+      remote.reader.disconnect()
+      expect(remote.reader.sessionObservation().state).toBe('unconfirmed')
+      await remote.reader.connect()
+      expect(remote.reader.sessionObservation().state).toBe('ready')
+    } else {
+      // A durable reservation precedes its event. No Hosted event has supplied this change.
+      await remote.original.store.reserveLifecycle(reservation)
+    }
+    return prepare(owner)
+  })
+  // A local person retains authority even when the remote Supervisor becomes unreachable.
+  await expect(host.rpc.call('goal.plan.revise', request)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(signer).toHaveBeenCalledOnce()
+  const saved = await host.rpc.call('goal.plan', { goalId })
+  expect(saved.planState).toMatchObject({ revision: 1, nodes: [{ state: 'working', attempts: 1, attempt: { delegationOperationId: intent.operationId } }] })
+  expect(saved.plan).toEqual(observed.plan)
+  expect(saved.delegations).toEqual(observed.delegations)
+  if (fault === 'silent reservation') {
+    expect(await remote.original.store.readLifecycleReservation(intent.workerAgentSessionId)).toMatchObject(reservation)
+    await remote.original.store.releaseLifecycle(reservation)
+  }
+  reconnect()
+  const retried = await host.rpc.call('goal.plan.revise', request)
+  expect(retried.planState).toMatchObject({ revision: 2, nodes: [{ state: 'ready', attempts: 1, attempt: null }] })
+  expect(retried.plan!.history.at(-1)!.recheck).toMatchObject({ target: request.revision.recheck, ended: 'exited' })
+  expect(retried.delegations).toEqual(saved.delegations)
+  expect((await host.rpc.call('goal.plan.revise', request)).plan).toEqual(retried.plan)
+  expect(host.native.input).not.toHaveBeenCalled()
+  expect(remote.native.input).toHaveBeenCalledOnce()
+  expect(remote.native.stop).not.toHaveBeenCalled()
+})
+
+it('reopens an ended remote Hosted worker by exact reads after an independent owner probe times out', async () => {
+  const { host, remote, intent, request } = await remoteHostedTicket()
+  const identity = vi.spyOn(remote.rpc, 'call').mockRejectedValueOnce(new Error('Owner discovery timed out'))
+  try {
+    await expect(remote.reader.connectRuntime()).rejects.toThrow('Owner discovery timed out')
+    expect(identity.mock.calls[0]?.[0]).toBe('runtime.owner.identity')
+  } finally { identity.mockRestore() }
+  expect(remote.reader.runtimeOwnerIdentity()).toMatchObject({ runtimeId: remote.identity.runtimeId,
+    ownerInstanceId: remote.identity.ownerInstanceId, availability: 'unverified' })
+  const status = await remote.reader.statusAgent(intent.workerAgentSessionId)
+  expect(status).toMatchObject({ run: { runId: intent.workerRunId, state: 'exited' }, runReplacement: 'none' })
+  const revised = await host.rpc.call('goal.plan.revise', request)
+  expect(revised.planState).toMatchObject({ revision: 2, nodes: [{ state: 'ready', attempts: 1, attempt: null }] })
+  expect(revised.plan!.history.at(-1)!.recheck).toMatchObject({ target: request.revision.recheck, ended: 'exited' })
+  expect(remote.native.input).toHaveBeenCalledOnce()
+  expect(remote.native.stop).not.toHaveBeenCalled()
+})
+
+it('cancels a stalled remote Hosted worker check and retries the same operation', async () => {
+  const { host, remote, request, goalId } = await remoteHostedTicket()
+  // The original owner may still finish an admitted read. The waiting
+  // consumer must release its own exact RPC reader before that reply.
+  const rpc = vi.spyOn(remote.rpc, 'call')
+  const readers = (remote.rpc as unknown as { readers: Set<unknown> }).readers
+  const initial = new Set(readers)
+  let release!: (verified: boolean) => void
+  const held = new Promise<boolean>(resolve => { release = resolve })
+  const check = vi.spyOn(remote.client(), 'confirmGoalWorkerBinding').mockImplementationOnce(() => held)
+  try {
+    await expect(host.rpc.call('goal.plan.revise', request)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    expect(check).toHaveBeenCalledOnce()
+    const invocation = rpc.mock.calls.find(([method, params]) => method === 'runtime.invoke' &&
+      'invocation' in params && (params.invocation as { method: string }).method === 'confirmGoalWorkerBinding')
+    expect(invocation?.[2]?.signal?.aborted).toBe(true)
+    expect(readers).toEqual(initial)
+    expect((await host.rpc.call('goal.plan', { goalId })).plan!.revision).toBe(1)
+  } finally { release(true) }
+  expect((await host.rpc.call('goal.plan.revise', request)).plan!.revision).toBe(2)
+  expect(check).toHaveBeenCalledTimes(2)
+  expect(remote.native.input).toHaveBeenCalledOnce()
+})
+
+it('reads a concurrent original receipt after the remote Hosted worker disconnects', async () => {
+  const { host, remote, request } = await remoteHostedTicket()
+  const client = host.client(), prepare = client.prepareGoalTicketSigner.bind(client)
+  let committed: unknown
+  vi.spyOn(client, 'prepareGoalTicketSigner').mockImplementationOnce(async owner => {
+    committed = (await host.rpc.call('goal.plan.revise', request)).plan
+    host.routes([])
+    return prepare(owner)
+  })
+  const saved = await host.rpc.call('goal.plan.revise', request)
+  expect(saved.plan!.revision).toBe(2)
+  expect(saved.plan).toEqual(committed)
+  expect(remote.native.input).toHaveBeenCalledOnce()
 })

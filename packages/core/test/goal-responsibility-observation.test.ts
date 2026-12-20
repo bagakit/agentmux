@@ -4,6 +4,8 @@ import { observeAgent, type AgentObservation } from '../src/agent-status-freshne
 import type { AgentMuxAgentRuntimeStatus } from '../src/client-contract.js'
 import { observeGoalExecution, parseGoalResponsibility } from '../src/goal-responsibility.js'
 import { parseGoalDelegationResult } from '../src/goal-delegation.js'
+import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
+import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { activityCertaintyClient } from './fixtures/activity-certainty-client.js'
 
 const now = 1_800_000_000_000
@@ -73,6 +75,65 @@ function resumedWorker() {
     run: { ...run, state: 'running', agentSessionId: 'worker' }, observation: observed } as AgentMuxAgentRuntimeStatus
 }
 const interrupted = { execution: references[0]!, inputConfirmed: true, originalRun: { runId, state: 'interrupted' as const } }
+
+it('reads only the ended worker reservation and keeps missing or failed evidence distinct from a free binding', async () => {
+  const worker = await activityCertaintyClient('worker')
+  try {
+    const reservation = vi.spyOn(worker.store, 'readRunBinding')
+    const inventory = vi.spyOn(worker.store, 'loadMetadata')
+    const current = await worker.client.statusAgent('worker')
+    const inspect = (status: AgentMuxAgentRuntimeStatus) => parseRpcNativeResult('agent.inspect', {
+      status, session: status.session, routeHostId: 'local', unavailable: [],
+      displayName: { override: null, source: null, nameRevision: null, availability: 'unavailable' }
+    }, { target: { kind: 'agent-session', agentSessionId: 'worker' } })
+    expect(current.runReplacement).toBeUndefined()
+    expect(reservation).not.toHaveBeenCalled()
+    expect(() => inspect({ ...current, runReplacement: 'none' })).toThrow()
+    const execution = { ...references[0]!, runId: current.run.runId }
+    const phase = (status: AgentMuxAgentRuntimeStatus) => observeGoalExecution(goal,
+      { execution, inputConfirmed: true, status, originalRun: { runId: execution.runId, state: 'exited' } }, now).phase
+    worker.run.state = { type: 'exited', code: 0, signal: null }
+    reservation.mockRejectedValueOnce(new Error('Unavailable lifecycle observation'))
+    const unknown = await worker.client.statusAgent('worker')
+    expect(unknown).toMatchObject({ run: { state: 'exited' }, runReplacement: 'unknown' })
+    expect(phase(unknown)).toBe('unknown')
+    const ended = await worker.client.statusAgent('worker')
+    expect(inspect(ended)).toMatchObject({ status: { runReplacement: 'none' } })
+    expect(phase(ended)).toBe('ended')
+    const { runReplacement: _missing, ...legacy } = ended
+    expect(phase(legacy)).toBe('unknown')
+    expect(reservation.mock.calls).toEqual([['worker'], ['worker']])
+    const original = (await worker.store.readMetadata('worker'))!
+    reservation.mockImplementationOnce(async () => {
+      await worker.store.compareAndSwapMetadata(original, { ...original, retiredRuns: [original.run],
+        run: { runId: 'next-run' }, updatedAt: original.updatedAt + 1 })
+      return { session: await worker.store.readMetadata('worker'), reservation: null, retirement: null }
+    })
+    expect(phase(await worker.client.statusAgent('worker'))).toBe('unknown')
+    expect((await worker.store.readMetadata('worker'))?.run.runId).toBe('next-run')
+    expect(inventory).not.toHaveBeenCalled()
+  } finally { await worker.close() }
+})
+
+it('distinguishes unattempted startup policy from a deferred, attempted or unconfirmed recovery', () => {
+  const status = resumedWorker()
+  const pause: AgentMuxContinuityOperation = {
+    operationId: 'startup', agentSessionId: 'worker', trigger: 'startup', previousRun: status.session.run,
+    policy: normalizeAgentContinuityPolicy(), kind: 'pending', reason: 'idle-window-expired', rechecks: 0, observedAt: now, admittedAt: now,
+    evidence: { kind: 'run-ended', state: 'exited', observedAt: now },
+    supervision: { phase: 'paused', activeAttemptOperationId: 'startup', reason: 'idle-window-expired', attemptCount: 0, attemptLimit: 1, observedAt: now }
+  }
+  const phase = (operation: AgentMuxContinuityOperation) => observeGoalExecution(goal, { ...interrupted, status: {
+    ...status, session: { ...status.session, continuity: operation, continuityOperations: { resume: status.session.continuity!, startup: operation } },
+    run: { ...status.run, state: 'exited' }, observation: { ...status.observation, process: 'exited', semantic: 'unknown' }, runReplacement: 'none'
+  } }, now).phase
+  expect(phase(pause)).toBe('ended')
+  expect(phase({ ...pause, supervision: { ...pause.supervision!, attemptCount: 1 } })).toBe('unknown')
+  expect(phase({ ...pause, kind: 'starting' })).toBe('unknown')
+  expect(phase({ ...pause, reason: 'operation-unconfirmed' })).toBe('unknown')
+  expect(phase({ ...pause, nextActionAt: now + 1000 })).toBe('unknown')
+  expect(phase({ ...pause, agentSessionId: 'other' })).toBe('unknown')
+})
 
 it('keeps the original binding and validates resumed child activity against the actual successor Run', () => {
   const status = resumedWorker()
