@@ -1,6 +1,7 @@
 import { AgentMuxError, isDocumentOnlyChannel, parseContextSignal, type ContextRange, type ContextSubscription, type UserContextChannel,
   type UserContextCaller, type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
 import { contextCollectionIssue } from '@agentmux/connectors'
+import { supportsRange, supportsTopic } from '../connectors/human.js'
 import type { ContextStore } from '../store.js'
 import { sourceConflict, sourceKey, type Collection } from './sources.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
@@ -47,7 +48,7 @@ export class HumanContext {
   private async collectTopic(source: Collection['source'], topic: NonNullable<UserContextParamsMap['context.collect']['topic']>,
     expectedRevision: string, caller: UserContextCaller) {
     const channel = this.options.channel(source.adapterId)
-    if (!channel.collectTopic || !channel.capabilities?.includes('topic-history'))
+    if (!supportsTopic(channel))
       throw new AgentMuxError('This connector does not support importing topic replies.', 'CONTROL_UNAVAILABLE')
     const request = { source, anchor: topic.anchor, expectedRevision }
     const position = this.store.beginTopic(request)
@@ -99,7 +100,7 @@ export class HumanContext {
       throw new AgentMuxError('Only a failed continuation on a windowed channel may be reopened. Inspect the original source.', 'INVALID_CONTROL_REQUEST')
     // A failed regular check can be left at its exact cursor. Never replace
     // a continuation or an existing backfill, even if its last read failed.
-    if (range && (!channel.openWindow || !channel.capabilities?.includes('range') || more || state.range)) sourceConflict()
+    if (range && (!supportsRange(channel) || more || state.range)) sourceConflict()
     const start = channel.openWindow && (cursor === null || restart || range)
       ? channel.openWindow(source,range ? null : cursor,range) : cursor
     if ((cursor === null || range) && start !== null) {
@@ -143,7 +144,7 @@ export class HumanContext {
     const saved = this.store.append(access,prior,page,channel.resourceKeys)
     // Scheduled pages may reuse local signatures but have no directory authority.
     // Only an ordinary manual empty page may supplement the recent archive.
-    if (saved && (page.events.length || explicit && !range))
+    if (saved && !isDocumentOnlyChannel(channel.capabilities) && (page.events.length || explicit && !range))
       void this.store.people.refresh(saved, page.events, explicit ? channel : undefined, signal)
     return saved
   }

@@ -5,6 +5,7 @@ import type { AutomationHookRule } from '@agentmux/core'
 import { AutomationRuntime } from '@agentmux/automation/runtime'
 import { conversationContentionTarget, ManualInputYield, type MoteAutomationWork } from './automation-conversation.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
+import { supportsRange } from './context/connectors/human.js'
 import { verifiedPage } from './context/human/index.js'
 import { sourceKey } from './context/human/sources.js'
 import { scopeKey } from './automation-hook-journal.js'
@@ -287,7 +288,7 @@ export class HookRunner {
     const adapter = this.owner.automationChannel(sub.source.adapterId)
     const capabilities = adapter.capabilities
     if (!capabilities?.some(c=>c==='edits' || c==='deletions')) return true
-    if (!adapter.openWindow || !capabilities.includes('range')) return versionUnavailable()
+    if (!supportsRange(adapter)) return versionUnavailable()
     // A frozen batch owns these cursors. Never keep response bodies, promises
     // or credentials. A failure, eviction or restart simply rechecks from zero.
     const state: VersionCheck = this.versions.get(batch.id) ?? { after:0, groups:[], turns:1, protectedTurns:2 }

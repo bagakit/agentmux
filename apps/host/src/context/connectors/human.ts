@@ -27,6 +27,18 @@ export function supportsSend(channel: UserContextChannel): channel is UserContex
     !isDocumentOnlyChannel(channel.capabilities)
 }
 
+// A document observer can open a cursor for its latest observation. That
+// does not authorize sending an old chat anchor or opening a dated backfill.
+export function supportsTopic(channel: UserContextChannel): channel is UserContextChannel & Required<Pick<UserContextChannel, 'collectTopic'>> {
+  return typeof channel.collectTopic === 'function' && !!channel.capabilities?.includes('topic-history') &&
+    !isDocumentOnlyChannel(channel.capabilities)
+}
+
+export function supportsRange(channel: UserContextChannel): channel is UserContextChannel & Required<Pick<UserContextChannel, 'openWindow'>> {
+  return typeof channel.openWindow === 'function' && !!channel.capabilities?.includes('range') &&
+    !isDocumentOnlyChannel(channel.capabilities)
+}
+
 function supportsAutomation(channel: UserContextChannel) {
   return !!channel.capabilities?.includes('automation') && !channel.capabilities.includes('on-demand') &&
     (!isDocumentOnlyChannel(channel.capabilities) || !!channel.automationEvents?.includes('document'))
@@ -37,8 +49,8 @@ function capabilities(channel: UserContextChannel): ContextCapability[] {
   for (const capability of result) {
     if (isDiscovery(capability) && !supportsDiscovery(channel, capability)) result.delete(capability)
   }
-  if (!channel.openWindow) result.delete('range')
-  if (!channel.collectTopic) result.delete('topic-history')
+  if (!supportsRange(channel)) result.delete('range')
+  if (!supportsTopic(channel)) result.delete('topic-history')
   if (!supportsAutomation(channel)) result.delete('automation')
   if (supportsSend(channel)) result.add('send')
   else result.delete('send')
@@ -78,7 +90,7 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
     },
     canCollectTopic(adapterId: string) {
       const channel = resolve(adapterId)
-      return !!channel?.collectTopic && channel.capabilities?.includes('topic-history')
+      return !!channel && supportsTopic(channel)
     },
     messageParts(adapterId: string, event: ContextSignal, rich: ContextHistoryFormat | false = false) {
       if (event.deleted || event.retained || event.kind === 'document') return
