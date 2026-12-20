@@ -188,6 +188,77 @@ for (const kind of ['image', 'file'] as const) {
     expect(store.recoverableGaps(boundary, 0)).toEqual([])
   })
 
+  it.each(['confirmed', 'unknown', 'leading', 'middle', 'mismatch', 'wrong-source'] as const)(`${kind} verifies a second attachment after a caption edit (%s)`, state => {
+    const { store, open, qualify, retained, upload } = fixture(kind)
+    const media = [Buffer.from('first'), Buffer.from('second')]
+    const observe = (caption: string, complete: boolean) => {
+      const attachments = media.map(bytes => ({ kind: 'resource' as const, resourceType: kind,
+        reference: bytes.toString(), contentEligibility: 'public' as const }))
+      const position = state === 'leading' ? 0 : state === 'middle' ? 1 : 2
+      const text = { kind: 'text' as const, text: caption, contentEligibility: 'public' as const }
+      const page = publicationPage(boundary, { ...native, cursor: caption }, [{
+        id: 'mixed', kind: 'assistant-message', messagePhase: 'final',
+        contentParts: [...attachments.slice(0, position), text, ...attachments.slice(position)],
+      }])
+      const unit = page.units[0]!
+      for (const [index, bytes] of media.entries()) {
+        const key = publicationPartKey({ record: unit.records[0]!.reference!, selector: unit.event.content[index < position ? index : index + 1]!.selector })
+        page.resolvedText.set(key, complete || index === 0 ? resource(kind, bytes) : { kind: `${kind}-unavailable` })
+      }
+      store.commitPage(boundary, store.checkpoint(boundary, 'local'), page.page, allow, page)
+      return page
+    }
+    const page = observe('caption', false)
+    const prefix = state === 'leading' ? ['speech', kind] : state === 'middle' ? [kind, 'speech'] : [kind]
+    for (const expected of prefix) {
+      const first = store.next(boundary)!
+      expect(first.payload.kind).toBe(expected)
+      expect(qualify(store, first)).toBe('qualified')
+      if (expected === kind) {
+        store.claimResourceUpload(first.operationId, allow)
+        store.settleResourceUpload(first.operationId, 1, upload)
+      }
+      expect(store.claimNext(boundary, first.operationId, allow, adapter)?.operationId).toBe(first.operationId)
+      store.settle(first.operationId, 1, { state: 'confirmed', mapping: { messageId: first.operationId } })
+    }
+    const gap = store.recoverableGaps(boundary, 0)[0]!.gap
+    const parts = new Map(page.resolvedText).set(publicationPartKey(gap.part!), resource(kind, media[1]!))
+    expect(store.recoverPart(boundary, gap, page.units[0]!, parts, allow, 4096)).toBe(true)
+    const second = store.next(boundary)!
+    expect(second.payload.kind).toBe(kind)
+    expect(qualify(store, second)).toBe('qualified')
+    store.claimResourceUpload(second.operationId, allow)
+    store.settleResourceUpload(second.operationId, 1, state === 'unknown' ? { state } : upload)
+    observe('new caption', true)
+    store.database.close()
+    const owner = open()
+    const request = { operationId: second.operationId, source: { kind: 'content-upload' as const, attempt: 1 } }
+    const next = state === 'unknown' ? owner.retry(request, allow).operation : owner.next(boundary)!
+    expect(next.operationId).toBe(second.operationId)
+    if (state === 'mismatch' || state === 'wrong-source') {
+      const changed = owner.database.prepare(`UPDATE connector_publication_operation
+        SET operation_json=json_set(operation_json,?,'wrong')
+        WHERE source_revision=? AND fragment_ordinal=2 AND state='superseded'`)
+        .run(state === 'mismatch' ? '$.payload.text' : '$.sourceProofs[0].revision', second.sourceRevision)
+      expect(changed.changes).toBe(1)
+      expect(qualify(owner, next)).toBe('cancelled')
+      return
+    }
+    expect(qualify(owner, next), 'the later caption cannot cancel the original media').toBe('qualified')
+    expect(owner.recoverableGaps(boundary, 0)).toEqual([])
+    expect(retained(owner).copies).toBe(2)
+    if (state === 'unknown') {
+      expect(owner.retry(request, allow).accepted).toBe(false)
+      owner.claimResourceUpload(next.operationId, allow)
+      owner.settleResourceUpload(next.operationId, 2, upload)
+    }
+    expect(owner.claimNext(boundary, next.operationId, allow, adapter)?.operationId).toBe(second.operationId)
+    owner.settle(next.operationId, 1, { state: 'confirmed', mapping: { messageId: next.operationId } })
+    const caption = owner.next(boundary)!
+    expect(caption.payload).toMatchObject({ kind: 'speech', text: 'new caption' })
+    expect(qualify(owner, caption)).toBe('qualified')
+  })
+
   it(`${kind} authorization withdrawal retains the unknown attempt without granting a retry`, () => {
     const { store, commit, bytes } = fixture(kind)
     commit(store, bytes)
