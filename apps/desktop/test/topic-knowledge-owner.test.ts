@@ -272,10 +272,14 @@ describe('Topic knowledge content owner uses original files and Core membership'
     } finally { await f.client.dispose() }
   })
 
-  it('reserves an old Topic Space without a Home descriptor until its original file returns', async () => {
+  it.each(['direct', 'alias'])('reserves an old Topic Space without a Home descriptor until its original file returns (%s)', async route => {
     const f = await projectFixture(), topicId = mintObjectId()
     const create = () => f.client.call('topic.create', { topicId, spaceId: 'local', title: 'Replacement' })
     try {
+      if (route === 'alias') {
+        await symlink(f.root, join(f.root, 'alias'))
+        f.workspace.path = join(f.root, 'alias', 'scratch')
+      }
       const original = await f.scratch.ensure(f.workspace, topicId, 'Original')
       const spaceId = topicContentSpaceId(f.workspace, original), zoneId = topicContentZoneId(f.workspace, original)
       const directoryPath = scratchTopicPhysicalPath(f.workspace, original), saved = join(f.root, 'parked')
