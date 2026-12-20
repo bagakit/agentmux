@@ -17,6 +17,10 @@ const topic = moteTopics[0]!, documentRevision = 'sha256:' + 'a'.repeat(64), rol
 const main = { hostId: 'local', sessionId: defaultAgent.id, displayWorkspaceId: scratchWorkspace.id, groupId: 'mote-group', tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId }
 const defaults = { executorId: 'fixture', conversation: main, presence: { enabled: true, intervalMs: 1800000 } }
 const button = (label: string, root: ParentNode = document) => { const found = [...root.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label || node.getAttribute('aria-label') === label); expect(found, label).toBeDefined(); return found! }
+function quickReading(value: Awaited<ReturnType<typeof api.motePreferences.read>>) {
+  if (value.kind !== 'quick') throw new Error('Expected original Mote care preferences')
+  return value
+}
 const originalInput = () => ({ kind: 'prompt' as const, agentSessionId: defaultAgent.id, expectedRun: { ...defaultAgent.control.run }, submissionId: 'original-tick' })
 const safeInput = () => ({ reference: structuredClone(schedule.lastInputRef!), status: 'confirmed' as const, delivery: 'terminal-confirmed' as const, nativeResult: { state: 'unsupported' as const } })
 beforeEach(async () => {
@@ -31,7 +35,7 @@ beforeEach(async () => {
   vi.spyOn(api.files, 'readDirectory').mockResolvedValue([])
   vi.spyOn(api.motePreferences, 'read').mockImplementation(async params => ({ target: params.target, kind: 'quick', status: 'ready', main: true, issue: null, defaults,
     source: { resource: { ...params.target.expectedResource, zoneId: params.target.zoneId, zonePath: topic.directoryPath, path: topic.directoryPath.slice(scratchWorkspace.path.length + 1) + '/MOTE.md' }, result: { status: 'read', document: { path: topic.directoryPath.slice(scratchWorkspace.path.length + 1) + '/MOTE.md', content: 'Original user notes', revision: documentRevision } } },
-    choices: params.includeChoices === false ? null : { executors: [{ id: 'fixture', name: 'Fixture', providerId: 'fixture' }], conversations: [], destinations: [] }, maintenance: { status: 'active', schedule, issue: null,
+    choices: params.kind === 'quick' && params.includeChoices === false ? null : { executors: [{ id: 'fixture', name: 'Fixture', providerId: 'fixture' }], conversations: [], destinations: [] }, maintenance: { status: 'active', schedule, issue: null,
       guidance: { availableRevision: 'new-guide', currentDefinition: { intentId: 'original-definition', operationId: 'original-definition-operation' }, adoptedRevision: null, adoptions: [] } } }))
   vi.spyOn(api.schedule, 'inspect').mockImplementation(async () => ({ schedule: structuredClone(schedule), input: safeInput(), executionScope: 'connected-host' }))
   vi.spyOn(api.moteDialogue, 'read').mockImplementation(async query => {
@@ -77,9 +81,9 @@ async function floatingDeliveryLamp() {
 }
 
 function inspection() {
-  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]
-  const dialog = dialogs.find(node => node.querySelector('h2')?.textContent === '自动巡查')
-  expect(dialog, `Open dialog titles: ${dialogs.map(node => node.querySelector('h2')?.textContent).join(', ')}`).toBeDefined()
+  // The floating Mote is itself a dialog and can contain the inspection portal.
+  const dialog = document.querySelector('[aria-label="巡查详情"]')?.closest<HTMLElement>('[role="dialog"]')
+  expect(dialog?.querySelector('h2')?.textContent).toBe('自动巡查')
   return dialog!
 }
 
@@ -360,7 +364,7 @@ it('adopting guidance refreshes the original shared card and open dialog without
   const read = vi.mocked(api.motePreferences.read).getMockImplementation()!
   let adopted = false
   vi.mocked(api.motePreferences.read).mockImplementation(async input => {
-    const value = structuredClone(await read(input))
+    const value = structuredClone(quickReading(await read(input)))
     if (adopted) value.maintenance!.guidance = { ...value.maintenance!.guidance!, currentDefinition: { intentId: 'updated-definition', operationId: 'updated-definition-operation' }, adoptedRevision: 'new-guide' }
     return value
   })
@@ -388,7 +392,7 @@ it('a shared lightweight schedule observation reloads guidance when its original
   const read = vi.mocked(api.motePreferences.read).getMockImplementation()!
   let adopted = false
   vi.mocked(api.motePreferences.read).mockImplementation(async input => {
-    const value = structuredClone(await read(input))
+    const value = structuredClone(quickReading(await read(input)))
     if (adopted) value.maintenance!.guidance = { ...value.maintenance!.guidance!, currentDefinition: { intentId: 'updated-definition', operationId: 'updated-definition-operation' }, adoptedRevision: 'new-guide' }
     return value
   })
@@ -406,7 +410,7 @@ it('a shared lightweight schedule observation reloads a later settlement of the 
     guidanceAdoptions: [{ operationId: 'external-adoption', requestDigest: 'b'.repeat(64), actor: { kind: 'user', id: 'fixture-user' }, expectedRevision: 3,
       oldDefinition: { intentId: 'original-definition', operationId: 'original-definition-operation' }, newDefinition: definition, guidance: 'Updated original guidance', preparedAt: 4000, publishedAt: 4100, state: 'unconfirmed', issue: 'Core activation is unconfirmed.' }] }
   vi.mocked(api.motePreferences.read).mockImplementation(async input => {
-    const value = structuredClone(await read(input))
+    const value = structuredClone(quickReading(await read(input)))
     value.maintenance!.guidance = { ...value.maintenance!.guidance!, currentDefinition: definition,
       adoptedRevision: schedule.guidanceAdoptions![0]!.state === 'adopted' ? 'new-guide' : null, adoptions: structuredClone(schedule.guidanceAdoptions!) }
     return value
@@ -421,7 +425,7 @@ it('a shared lightweight schedule observation reloads a later settlement of the 
 it('closing while the original resume checkpoint is held sends no resume and reopening only inspects it', async () => {
   schedule.status = 'paused'; schedule.pause = { reason: 'manual', episodeId: 'manual-pause', pausedAt: 2000 }
   const read = vi.mocked(api.motePreferences.read).getMockImplementation()!
-  vi.mocked(api.motePreferences.read).mockImplementation(async input => { const result = await read(input); return { ...result, maintenance: { ...result.maintenance!, status: 'paused' } } })
+  vi.mocked(api.motePreferences.read).mockImplementation(async input => { const result = quickReading(await read(input)); return { ...result, maintenance: { ...result.maintenance!, status: 'paused' } } })
   const card = await profile(); await moteClick(button('Automatic care', card))
   let release!: () => void
   vi.spyOn(api.ui, 'requestStorageFlush').mockImplementation(() => new Promise<void>(resolve => { release = resolve }))
@@ -505,7 +509,7 @@ it('the actual Care dialog offers the work cycle outside closed details without 
 it.each(['current', 'missing'] as const)('the current work cycle shows its original %s guidance receipt without a false old-version claim', async state => {
   const read = vi.mocked(api.motePreferences.read).getMockImplementation()!
   vi.mocked(api.motePreferences.read).mockImplementation(async input => {
-    const value = await read(input), maintenance = { ...value.maintenance! }
+    const value = quickReading(await read(input)), maintenance = { ...value.maintenance! }
     if (state === 'current') maintenance.guidance = { ...maintenance.guidance!, adoptedRevision: maintenance.guidance!.availableRevision }
     else delete maintenance.guidance
     return { ...value, maintenance }
@@ -521,7 +525,7 @@ it.each(['current', 'missing'] as const)('the current work cycle shows its origi
 it('an unavailable original read does not turn a retained guidance receipt into current confirmation', async () => {
   const read = vi.mocked(api.motePreferences.read).getMockImplementation()!
   vi.mocked(api.motePreferences.read).mockImplementation(async input => {
-    const value = await read(input)
+    const value = quickReading(await read(input))
     return { ...value, maintenance: { ...value.maintenance!, guidance: { ...value.maintenance!.guidance!, adoptedRevision: value.maintenance!.guidance!.availableRevision } } }
   })
   const card = await profile()

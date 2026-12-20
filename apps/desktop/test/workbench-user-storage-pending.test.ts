@@ -113,8 +113,12 @@ it('ready fragment edits stay pending after weak ACK and recover only through th
     expect(f.document.pending()).toBe(true)
     expect((await f.saved()).desktopFragments.profileEnvironmentDrafts).toBeNull()
   } finally { allowRealACK = true; await f.document.checkpoint('profileEnvironmentDrafts') }
-  expect(f.document.pending()).toBe(false)
+  // The member ACK precedes the batch's finally. Check durable recovery first,
+  // then require the writer to be idle without another flush or an extra retry.
+  expect(f.port.writeWorkbenchState).toHaveBeenCalledTimes(2)
   expect((await f.saved()).desktopFragments.profileEnvironmentDrafts).toBe('Current authored input')
+  expect(f.document.pending()).toBe(false)
+  expect(f.port.writeWorkbenchState).toHaveBeenCalledTimes(2)
 })
 
 it('an old fragment ACK cannot confirm a newer edit that is still awaiting its own native writer', async () => {
@@ -173,7 +177,7 @@ async function desktop(fragments: Record<string, unknown> = {}) {
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], recoveryCandidates: [] })
   vi.spyOn(api.sessions, 'stop').mockResolvedValue(undefined); vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.readForLayout()); vi.spyOn(api.spatial, 'commit').mockImplementation(value => spatial.commit(value))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => spatial.subscribe(listener)); vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => spatial.retainDisplayLabels(values))
