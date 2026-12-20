@@ -121,6 +121,7 @@ Core 经 [`SessionHistoryObservationPool`](../../packages/core/src/session-histo
 captured 历史由 Session Store 持有，当前或近期窗口只是查询，不是保留上限。Session 的 SQLite 数据库保存 captured 流身份、版本头与最新记录／顺序指针，原生历史不复制进来（[captured-history.ts](../../packages/core/src/captured-history.ts)）：
 
 - 一个 Session 只有一条 captured 流。新建的版本索引按 Session、记录 ID 和序号定位，精确版本索引还包含 revision。两者都从原行核对 epoch。排序树按 Session 清理时，节点号直接使用 SQLite 索引已有的 rowid。旧库沿用原索引，打开或写入时不重建整库。
+- [排序树](../../packages/core/src/captured-order-tree.ts)为每个已覆盖的历史切点保留原根。顺序追加时，旋转可能重新组成早先的子树。左右子节点已落盘时，可按后序写入顺序用右子节点的下一个编号试查一次。只有 Session、epoch、排序键、记录 ID、记录时间、左右子节点和高度全部相同才复用。未命中照常写新节点，已发布的根和节点保持不变。
 - 近期 Timeline 先沿原 Session、epoch 和记录种类的索引选择有界记录头，组成输入、活动状态和其他活动三组窗口。只对入选头读取最新版本正文，返回记录按首次提交顺序排列。
 - 新增版本只保存一份正文。[captured-body.ts](../../packages/core/src/captured-body.ts) 按版本独立编码非输入类工具记录及符合条件的普通助手回复和系统正文。带输入关联、权限、通知或未知结构的消息保留 JSON。为避免旧读者重建顺序时对时间戳舍入，16 位的毫秒时间戳在新写入和存量整理时均保留 JSON。通常从 2 KiB 正文开始尝试压缩。如果库内已有压缩帧表，且工具记录在同一事务中替换并退休前一版正文，则按该行正文加上单独存储的记录 ID、Session ID 和 revision 的字节数判断是否达到 2 KiB。正文超过 128 KiB，或 Zstd 负载节省不超过 512 字节（未计 4 字节校验值）时，仍保留 JSON。采用 Zstd 的记录将绑定 revision 的校验值和压缩帧存入原列，原文长度及排序时间随版本写入窄表 `captured_tool_frames`。计量与选页按原文字节，读取正文只解码选中版本。帧损坏时保留该版本的缺口，不用最新版本代替。
 - 启用压缩写入前，同库所有读写端及恢复、回切候选均须支持这种帧。启动和查询不改变已有正文，原生历史不转码。用 `packages/core:captured-storage-cost` [分阶段验证](../../packages/core/test/captured-storage-cost.test.ts)追加、重放、替换、完整页读取和备份还原，计量口径见[持久化合同](../design/behavior/persistence.md)。
