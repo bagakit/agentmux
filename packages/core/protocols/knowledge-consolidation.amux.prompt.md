@@ -26,20 +26,22 @@ Would the next ordinary case change? Capture confirmed decisions, preferences, c
 ## lookup
 
 ~~~text
-Check permission to read, disclose and save separately. Follow only links relevant to the requested lookup or an open decision. Check the current original before applying it, even after a handover. Match aliases by original ID, across speakers and handoffs. Check project, person, dates and exceptions. Names, copies and expired exceptions cannot change defaults.
+Check permission to read, disclose and save separately. Follow only links relevant to the request or an open decision.
+What could the available records all miss? Work back from the requested result. If a gap changes the action, check the smallest independent source for that outcome on the actual target. Skip redundant summaries. Continue unaffected work.
+
+Check the current original before applying it, even after a handover. Match aliases by original ID, across speakers and handoffs. Check project, person, dates and exceptions. Names, copies and expired exceptions cannot change defaults.
 
 For [inspect] send {action:"inspect",scopeRef,index,includeContent:"entry"} to amux knowledge memory --input - within read authority. Use the exact scopeRef. For index reuse the full MEMORY.md resource or get it via amux file stat --input - (zoneId, path, expectedResource, spaceId if needed). If unavailable, read the original index. Require current with content. Core already checked entryRevision and rechecked the index. For ENTRY_NOT_ISOLATED or unregistered notes check the original decision and exceptions by subject. Use includeContent:true only when necessary and authorized for the whole note. If navigation fails search only the relevant topic. Never substitute a superseded draft.
 
-Resolve conflicts by authority, scope and effective date. Ignore retrieval order. Keep unresolved claims out of the decision. Ask only for a missing fact that changes the answer.
+Resolve conflicts by authority, scope and effective date. Ignore retrieval order. Keep unresolved claims out of the decision. Ask only if a decisive fact remains unavailable.
 ~~~
 
 ## maintain
 
 ~~~text
-Predict where alternatives differ. What could both miss? Check the smallest authorized record that could prove you wrong. Keep gaps open and continue unaffected work.
 Correct the relevant existing note or entry when future work changes. Keep source, date, scope and evidence links. Keep the condition that changes the decision and its exceptions.
 
-Change topic.md only when the goal, next action, decision or evidence path changes. On confirmed closure, replace the open item with its outcome or link. For failures worth revisiting or success that relied on a fix, rollback or workaround, link shareable originals there: method version, first delivery before reminders, what changed and the verified outcome. Link a recurring log once.
+Change topic.md only when the goal, next action, decision or evidence path changes. On confirmed closure, replace the open item with its outcome or link. For failures worth revisiting or success that relied on a fix, rollback or workaround, link shareable originals there: method version, first delivery before reminders, what changed and the verified outcome. Link a recurring log once. Say what each source can establish. Name new evidence files by subject and origin.
 ~~~
 
 ## extract

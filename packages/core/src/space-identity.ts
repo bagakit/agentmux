@@ -5,3 +5,11 @@ export function directoryIdentity(hostId: string, path: string): string {
 }
 export function homeZoneId(spaceId: string): string { return JSON.stringify([spaceId, 'home']) }
 export function workspaceZoneId(spaceId: string, workspaceId: string): string { return JSON.stringify([spaceId, 'workspace', workspaceId]) }
+
+/** Only a canonical Home Zone identifies its Space without a separate binding lookup. */
+export function spaceIdFromHomeZone(zoneId: string): string | undefined {
+  let parts: unknown
+  try { parts = JSON.parse(zoneId) } catch { return undefined }
+  const id = Array.isArray(parts) ? parts[0] : undefined
+  return typeof id === 'string' && id && homeZoneId(id) === zoneId ? id : undefined
+}

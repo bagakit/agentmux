@@ -1,6 +1,7 @@
 import type { Root, RootContent } from 'mdast'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
+import { spaceIdFromHomeZone } from './space-identity.js'
 import { AgentMuxError } from './errors.js'
 import { observeKnowledgeFile, reconcile, withinMemoryScope, isolatedMemoryEntry, parseKnowledgeCorrection, publishKnowledgeFile, sameKnowledgeZone,
   type KnowledgeEdit, type KnowledgeObservation, type MemoryNeighbor } from './knowledge-correction.js'
@@ -54,8 +55,13 @@ function kindOf(v: unknown): Kind {
   if (v !== 'replace' && v !== 'withdraw' && v !== 'reinstate') return fail('Declare a lasting replacement, withdrawal or explicit reinstatement.')
   return v
 }
-function targetKey(index: FileReadResource, path: string, spaceId?: string) {
-  return hash([spaceId, index.hostId, index.workspaceId, index.workspacePath, index.zoneId, index.zonePath, index.logicalDirectory, index.path, path])
+// Files has already verified the original using the requested route. Home Zone IDs
+// include their Space. Keep the former explicit-Space digest readable on that Home.
+function targetKeys({ index, spaceId }: Address, path: string) {
+  const key = (route?: string) => hash([route, index.hostId, index.workspaceId, index.workspacePath,
+    index.zoneId, index.zonePath, index.logicalDirectory, index.path, path])
+  const home = spaceIdFromHomeZone(index.zoneId)
+  return home && (!spaceId || spaceId === home) ? [key(), key(home)] : [key(spaceId)]
 }
 function original(index: FileReadResource, path: string) {
   return { ...index, path: index.path.slice(0, -'MEMORY.md'.length) + path }
@@ -224,8 +230,9 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     const rows = index.content.split(/\r?\n/u)
     const entries = markers(rows)
     const previous = entries.get(q.scopeRef)
+    const targets = previous ? targetKeys(q, previous.path) : []
     if (previous) {
-      if (previous.target !== targetKey(q.index, previous.path, q.spaceId)) return { ...result, code: 'CHANGED_ORIGINAL' }
+      if (!targets.includes(previous.target)) return { ...result, code: 'CHANGED_ORIGINAL' }
       Object.assign(result, { kind: previous.kind, path: previous.path, ticket: previous.ticket })
       if (previous.kind === 'withdraw') result.recall = 'withdrawn'
     }
@@ -259,7 +266,7 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
         }
         if (siblings.size || hits !== Number(selected !== null)) return conflict('AMBIGUOUS_NAVIGATION')
       }
-      const source = hash(q.sourceRef), target = targetKey(q.index, q.path, q.spaceId)
+      const source = hash(q.sourceRef), target = targets[0] ?? targetKeys(q, q.path)[0]!
       if (previous && previous.source === source) return conflict('REUSED_DECISION')
       const withdrawn = previous?.kind === 'withdraw' || (previous?.kind === 'reinstate' && !previous.revision)
       if ((withdrawn && q.kind === 'replace') || (!withdrawn && q.kind === 'reinstate')) return conflict('REINSTATEMENT_REQUIRED')
@@ -306,7 +313,7 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     const siblings: Marker[] = []
     for (const { scopeRef } of q.preserve ?? []) {
       const sibling = entries.get(scopeRef)
-      if (!sibling || sibling === previous || sibling.path !== previous.path || sibling.target !== previous.target ||
+      if (!sibling || sibling === previous || sibling.path !== previous.path || !targets.includes(sibling.target) ||
         !sibling.revision || sibling.revision !== entry.expectedRevision || sibling.kind === 'withdraw' ||
         siblings.includes(sibling)) return conflict('UNCONFIRMED_NEIGHBOR')
       siblings.push(sibling)
