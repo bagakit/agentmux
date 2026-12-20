@@ -446,12 +446,17 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
 
   it('keeps the confirmed final leaf if both writers detach different halves of a split', () => {
     const { project, work, promote } = promotion()
-    const { graph, conflicts } = reconcileSpatialGraphs(project(work), promote('mine', 'a-region'), promote('theirs'))
+    const mine = promote('mine', 'a-region')
+    const file = mine.regions.find(region => region.regionId === 'a-region')!
+    file.file = { ...file.file!, path: 'renamed.md' }
+    mine.resources['region:a-region'] = { workspaceId: 'project', path: 'renamed.md' }
+    const { graph, conflicts } = reconcileSpatialGraphs(project(work), mine, promote('theirs'))
     expect(conflicts).toContainEqual({ key: 'regions:a-region' })
     expect(graph.tabs.map(tab => tab.tabId)).toEqual(['a', 'theirs'])
     expect(graph.layouts.project!.groups[0]!.tabOrder).toEqual(['a', 'theirs'])
     const restored = desktopWorkbenchFromSpatial(parseAgentMuxSpatialGraph(graph))
-    expect(restored.tabs.a!.regions['a-region']).toMatchObject({ path: 'a.md' })
+    expect(spatialCatalog(graph, { regionId: 'a-region' }).regions).toMatchObject([{ tabId: 'a', file: { path: 'renamed.md' } }])
+    expect(restored.tabs.a!.regions['a-region']).toMatchObject({ path: 'renamed.md' })
     expect(restored.tabs.theirs!.regions.notes).toMatchObject({ path: 'notes.md' })
   })
 
@@ -479,6 +484,30 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     expect(graph.resources['tab:mine']).toBeUndefined()
     expect(graph.tabLayouts.mine).toBeUndefined()
     expect(desktopWorkbenchFromSpatial(parseAgentMuxSpatialGraph(graph)).tabs.theirs!.regions.notes).toMatchObject({ path: 'notes.md' })
+  })
+
+  it.each(['move first', 'rename first', 'competing move'] as const)('restores the moved file once and keeps its new neighbor (%s)', order => {
+    const { work, project, promote } = promotion()
+    const moved = promoteRegionToTab({ ...work, workspaceId: 'project', tabId: 'a', regionId: 'notes', mint: { tabId: 'next' } })
+    if (moved.kind !== 'promoted') throw new Error('Expected the file to move')
+    moved.tabs.next = addWorkbenchRegion(moved.tabs.next!, 'notes', 'down',
+      { kind: 'file', workspaceId: 'project', regionId: 'extra', path: 'extra.md' })
+    const renamed = structuredClone(work)
+    renamed.tabs.a.regions.notes = { kind: 'file', workspaceId: 'project', regionId: 'notes', path: 'renamed.md' }
+    const competing = order === 'competing move'
+    const other = competing ? promote('theirs') : project(renamed)
+    const [local, remote] = order === 'move first' ? [other, project(moved)] as const : [project(moved), other] as const
+    const { graph, conflicts } = reconcileSpatialGraphs(project(work), local, remote)
+    const restored = desktopWorkbenchFromSpatial(parseAgentMuxSpatialGraph(graph))
+    const { locations, regions } = spatialCatalog(graph, { regionId: 'notes' })
+    const tabId = competing ? 'theirs' : 'next', path = competing ? 'notes.md' : 'renamed.md'
+    if (competing) expect(conflicts).toContainEqual({ key: 'regions:notes' })
+    else expect(conflicts).toEqual([])
+    expect(locations).toMatchObject([{ tabId }])
+    expect(regions).toMatchObject([{ tabId, file: { path } }])
+    expect(restored.tabs[tabId]?.regions.notes).toMatchObject({ kind: 'file', path })
+    expect(spatialCatalog(graph, { regionId: 'extra' }).locations).toMatchObject([{ tabId: 'next' }])
+    expect(restored.tabs.next?.regions.extra).toMatchObject({ kind: 'file', path: 'extra.md' })
   })
 
   it('retains an added split while its neighbor becomes a separate Tab, with each Region exactly once', () => {
@@ -1013,15 +1042,17 @@ describe('a Launcher Agent position is recorded by Core at creation', () => {
     expect(desktopWorkbenchFromSpatial(restored.graph).tabs[tabId]?.regions[regionId]).toMatchObject({ kind: 'file', path: 'later.md' })
   })
 
-  it.each(['Tab', 'Region'] as const)('keeps a promoted file without its Region record during a stale %s close', async target => {
+  it.each([
+    ['Tab', 'missing'], ['Region', 'missing'], ['Tab', 'at source'], ['Region', 'at source']
+  ] as const)('keeps a promoted file during a stale %s close (Region record %s)', async (target, record) => {
     const { store, closer, work, project } = await openSplit()
     const tabId = 'launch-tab', regionId = 'launch-tab-region'
     const moved = promoteRegionToTab({ ...work, workspaceId: 'project', tabId, regionId, mint: { tabId: 'moved' } })
     if (moved.kind !== 'promoted') throw new Error('Expected the file to move')
     const remote = project(moved)
-    const missing = remote.regions.find(region => region.regionId === regionId)!
-    remote.regions = remote.regions.filter(region => region !== missing)
-    await store.commitLayout({ expectedRevision: 1, graph: remote, allowEntityRemoval: true })
+    const promoted = remote.regions.find(region => region.regionId === regionId)!
+    remote.regions = record === 'missing' ? remote.regions.filter(region => region !== promoted) : project(work).regions
+    await store.commitLayout({ expectedRevision: 1, graph: remote, allowEntityRemoval: record === 'missing' })
 
     const next: Pick<typeof moved, 'tabs' | 'layouts'> = target === 'Tab'
       ? { tabs: {}, layouts: { project: createWorkspaceLayout('group') } }
@@ -1031,9 +1062,10 @@ describe('a Launcher Agent position is recorded by Core at creation', () => {
     const reader = new AgentMuxSpatialStateStore(store.path)
     const { graph, revision } = (await reader.readForLayout())!
     expect(spatialCatalog(graph, { regionId }).locations).toMatchObject([{ tabId: 'moved', regionId, displayWorkspaceId: 'project', groupId: 'group' }])
-    expect(graph.regions.some(region => region.regionId === regionId)).toBe(false)
+    expect(graph.regions.find(region => region.regionId === regionId)).toEqual(remote.regions.find(region => region.regionId === regionId))
     expect(graph.resources['region:' + regionId]).toMatchObject({ path: 'launch-tab.md' })
-    const repaired = await reader.commitLayout({ expectedRevision: revision, graph: { ...graph, regions: [...graph.regions, missing] } })
+    const regions = [...graph.regions.filter(region => region.regionId !== regionId), promoted]
+    const repaired = await reader.commitLayout({ expectedRevision: revision, graph: { ...graph, regions } })
     expect(desktopWorkbenchFromSpatial(repaired.graph).tabs.moved?.regions[regionId]).toMatchObject({ kind: 'file', path: 'launch-tab.md' })
   })
 
