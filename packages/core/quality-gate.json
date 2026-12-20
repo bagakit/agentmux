@@ -487,6 +487,7 @@
     "native-turn-summary": "packages/core/test/native-turn-summary.test.ts",
     "codex-usage-source": "packages/core/test/codex-usage-source.test.ts",
     "retained-session-pages": "packages/core/test/retired-session-history.test.ts",
+    "original-session-location": "packages/core/test/original-session-source.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
     "hosted-source-observation": "packages/core/test/search-source-observation.test.ts",
     "automation-inventory": "packages/core/test/automation-inventory.test.ts",
@@ -647,6 +648,7 @@
       "native-turn-summary",
       "codex-usage-source",
       "retained-session-pages",
+      "original-session-location",
       "focus-source-discovery",
       "hosted-source-observation",
       "automation-inventory",
@@ -790,6 +792,7 @@
       "retained-folder-registration",
       "existing-takeover-delivery",
       "retained-session-pages",
+      "original-session-location",
       "focus-source-discovery",
       "creation-path-restart",
       "original-takeover-endpoints",
@@ -847,5 +850,5 @@
       "context-reactions"
     ]
   },
-  "revision": "5127ba97ce31e6be411441037e204344c18afd25f0a4e159458ea78161c0869d"
+  "revision": "aca91e21431f4adb55c38e37b1150e8a17607bc3cd7b357c7be051356da4a225"
 }

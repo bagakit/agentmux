@@ -967,6 +967,7 @@
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
     "focus-source-lifecycle": "apps/desktop/test/focus-history-lifecycle.test.tsx",
     "focus-source-catalog": "apps/desktop/test/focus-history-catalog.test.tsx",
+    "original-session-filter": "apps/desktop/test/launcher-native-resume.test.tsx",
     "focus-history-storage": "apps/desktop/test/focus-history-storage.test.ts",
     "focus-document-consumer": "apps/desktop/test/workbench-user-state-consumer.test.ts",
     "focus-session-retention": "apps/desktop/test/focus-session-cache-retention.test.tsx",
@@ -1345,6 +1346,7 @@
       "focus-source-discovery",
       "focus-source-lifecycle",
       "focus-source-catalog",
+      "original-session-filter",
       "focus-history-storage",
       "focus-document-consumer",
       "focus-projection-cost",
@@ -1674,6 +1676,7 @@
       "settings-connector-identity",
       "focus-source-lifecycle",
       "focus-source-catalog",
+      "original-session-filter",
       "focus-live-order",
       "focus-reading-withdrawal",
       "focus-source-device",
@@ -1885,5 +1888,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "90d22ac1f97e3a900abe7d455e60d2830f55ba6fc3dfa3a7e5f746ce41294a84"
+  "revision": "e5bc43e89c52dc52970cbd82127477113f9d2a9c30c513bc9034781f19753ad8"
 }
