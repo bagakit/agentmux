@@ -53,10 +53,15 @@ export function hasTime(row: Row): row is Row & { nextEligibleAt: number } {
     row.nextEligibleAt !== undefined
   )
 }
+/** The calendar projection may carry an unresolved input before any recorded tick. */
+export function needsReview(row: Row) {
+  return !!row.inputUnconfirmed || isAutomationAttention(row)
+}
+
 export function views(rows: readonly Row[], now: number) {
   return {
     all: rows,
-    attention: rows.filter(isAutomationAttention),
+    attention: rows.filter(needsReview),
     upcoming: rows
       .filter(hasTime)
       .filter((row) => row.nextEligibleAt >= now)
@@ -92,12 +97,12 @@ export function presentation(locale = 'en', timeZone?: string) {
     ['submitted', t('Submitted', '已提交')],
     ['skipped', t('Skipped', '已跳过')],
     ['failed', t('Failed', '失败')],
-    ['unknown', t('Unconfirmed', '投递未确认')],
+    ['unknown', t('Unconfirmed', '结果未确认')],
     ['recorded', t('Recorded', '已记录')],
     ['blocked', t('Blocked', '受阻')],
   ])
-  const day = timeZone ? format({ year: 'numeric', month: 'numeric', day: 'numeric' }) : undefined
-  const dayKey = (at: number) => day ? day.format(at) : new Date(at).toDateString()
+  const day = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone })
+  const dayKey = (at: number) => day.format(at)
   function stamp(at: number, now: number) {
     return (
       (dayKey(at) === dayKey(now) ? '' : date.format(at) + ' ') + clock.format(at)
@@ -111,6 +116,7 @@ export function presentation(locale = 'en', timeZone?: string) {
     calendar,
     timeZone: clock.resolvedOptions().timeZone,
     stamp,
+    dayKey,
     relative(at: number, now: number) {
       const minutes = Math.floor(at / 60_000) - Math.floor(now / 60_000)
       if (minutes < 1) return t('This minute', '本分钟')
@@ -125,10 +131,14 @@ export function presentation(locale = 'en', timeZone?: string) {
       return hasTime(row) ? stamp(row.nextEligibleAt, now) : t('Not known', '时间未确认')
     },
     issue(row: Row) {
-      if (row.issue === 'preparation-unconfirmed') return t('Preparation unconfirmed', '准备结果未确认')
-      if (row.issue === 'invalid-time') return t('Check timing', '请核对时间')
+      const schedule = row.issue === 'preparation-unconfirmed' ? t('Preparation unconfirmed', '准备结果未确认')
+        : row.issue === 'invalid-time' ? t('Check timing', '请核对时间') : undefined
+      if (!row.inputUnconfirmed) return schedule
+      const input = row.assignment ? t('Publication unconfirmed', '发布结果未确认') : t('Input unconfirmed', '接纳结果未确认')
+      return schedule ? schedule + ' · ' + input : input
     },
     decision(row: Row) {
+      if (row.assignment && row.last?.kind === 'submitted') return t('Assignment submitted', '指派已提交')
       return row.last ? (decisions.get(row.last.kind) ?? row.last.kind) : t('No record', '暂无记录')
     },
     tabs: {

@@ -254,3 +254,14 @@
 .aw-results[data-calendar=true] .aw-active-filter { align-self:start; margin-inline:var(--aw-inset) }
 .aw-calendar-more { display:flex; overflow:auto; flex:none; gap:6px; padding:4px var(--aw-inset) }
 .aw-calendar-more .agent-button { flex:none }
+.aw-check-heading { display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:4px 14px; padding-block:15px 10px }
+.aw-check-heading h3 { font-size:var(--aw-body); font-weight:600 }
+.aw-check-heading span,.aw-receipt { display:block; color:var(--aw-muted); font-size:var(--aw-small) }
+.aw-receipt { margin-block:4px }
+.aw-detail-back + section { padding-block-end:12px }
+.aw-detail section:has(>dl:first-child) > dl { margin:0 }
+.aw-filters select { min-width:0; max-width:100% }
+@container agenda (max-width:600px) {
+  .aw-tabs { flex-wrap:wrap; gap:0 12px }
+  .aw-bar { gap:2px }
+}

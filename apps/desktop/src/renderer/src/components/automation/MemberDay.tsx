@@ -85,10 +85,11 @@ type Props = {
   zone: string
   now: number
   hostName(row: Row): string
+  isSelected?: ((row: Row, slot: TeamItem['slot']) => boolean) | undefined
   onChoose(row: Row, slot: TeamItem['slot']): void
 }
 
-export function MemberDay({ items, zone, now, hostName, onChoose }: Props) {
+export function MemberDay({ items, zone, now, hostName, isSelected, onChoose }: Props) {
   if (!items.length) return null
   const { groups, duplicates } = members(items)
   const { ticks, position, divisions } = timeAxis(items, zone)
@@ -124,7 +125,7 @@ export function MemberDay({ items, zone, now, hostName, onChoose }: Props) {
               status !== 'Planned' && status !== 'Next due' && status,
             ].filter(Boolean).join(' · ')
             const label = [time, row.title, note, identity].filter(Boolean).join(' · ')
-            return <button type="button" key={item.key} style={position(slot.at)} aria-label={label} title={label}
+            return <button type="button" key={item.key} style={position(slot.at)} aria-label={label} title={label} aria-pressed={isSelected?.(row, slot)}
               onClick={() => onChoose(row, slot)}>
               <time>{time}</time><span>{row.title}</span>{note && <small>{note}</small>}
             </button>

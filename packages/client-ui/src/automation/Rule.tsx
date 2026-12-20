@@ -1,8 +1,7 @@
 import { memo, type ReactNode } from 'react'
 import type { Row } from '@agentmux/automation'
-import { isAutomationAttention } from '@agentmux/automation'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
-import { kindOf, symbols, type Display } from './display.js'
+import { kindOf, needsReview, symbols, type Display } from './display.js'
 import { ScheduleListItem } from '../components/ScheduleListItem.js'
 import { Button } from '../components/Button.js'
 
@@ -31,7 +30,7 @@ export const RuleButton = memo(function RuleButton({
 }: Summary & { reference: string | undefined; selected: boolean; onChoose(row: Row): void }) {
   const { t, stamp, next, decision, types } = display
   const issue = display.issue(row)
-  const attention = isAutomationAttention(row)
+  const attention = needsReview(row)
   const when = next(row, now)
   const last = row.last ? stamp(row.last.at, now) : ''
   const tone = attention ? 'warn' : row.last?.kind === 'delivered' ? 'good' : 'neutral'
@@ -89,13 +88,16 @@ export function RuleDetail({
   onBack,
   onManage,
   children,
+  occurrence,
 }: Summary & {
   onBack(): void
   onManage(): void
   children: ReactNode
+  occurrence?: boolean
 }) {
   const { t, stamp, next, decision, states, types } = display
   const kind = types[kindOf(row)]
+  const issue = display.issue(row)
   return (
     <aside className="aw-detail" aria-label={row.title}>
       <div className="aw-detail-back">
@@ -112,7 +114,11 @@ export function RuleDetail({
         </small>
         <h2>{row.title}</h2>
         <p>{row.target.label}</p>
-        {row.issue && <p data-tone="warn">{display.issue(row)}</p>}
+        {issue && <p data-tone="warn">{issue}</p>}
+      </section>
+      {occurrence && children}
+      <section>
+        {occurrence && <h3>{t('Rule details', '所属规则')}</h3>}
         <dl>
           <dt>{t('Trigger', '触发条件')}</dt>
           <dd>{row.ruleLabel}</dd>
@@ -124,17 +130,18 @@ export function RuleDetail({
       </section>
       <section>
         <h3>{t('Last check', '最近一次')}</h3>
-        <p data-tone={isAutomationAttention(row) ? 'warn' : 'neutral'}>
+        <p data-tone={needsReview(row) ? 'warn' : 'neutral'}>
           {decision(row)}
           {row.last && ' · ' + stamp(row.last.at, now)}
         </p>
         {row.last?.reasonCode && <small>{row.last.reasonCode}</small>}
+        {row.last?.occurrenceRef && <small className="aw-receipt">{t('Reference', '记录标识')} · {row.last.occurrenceRef}</small>}
         <Button onClick={onManage}>
           {t('Manage at source', '在原目标管理')}
           <Icon name="navigation.next" />
         </Button>
       </section>
-      {children}
+      {!occurrence && children}
     </aside>
   )
 }

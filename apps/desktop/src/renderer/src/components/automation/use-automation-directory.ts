@@ -99,6 +99,7 @@ export function useAutomationDirectory(range?: CalendarWindow) {
       let cursor = previous?.nextCursor
       const rows = new Map(previous && pageIndexes.get(previous))
       const coverage = new Map(previous?.coverage.map(entry => [entry.source, entry]))
+      let ownerRuntimeId: string | undefined
       let page: Page
       let window = previous ? windows.get(previous) : requested.current
       const read = (query: Query) => route ? api.automation.workspace(hostId, 'automation.list', query, route)
@@ -117,6 +118,7 @@ export function useAutomationDirectory(range?: CalendarWindow) {
           route.runtimeId ??= result.ownerRuntimeId
           verified.current.set(hostId, route.runtimeId)
         }
+        ownerRuntimeId = result.ownerRuntimeId ?? route?.runtimeId
         page = result
         // A complete tail cannot certify an earlier page with missing evidence.
         for (const entry of page.coverage) {
@@ -132,7 +134,7 @@ export function useAutomationDirectory(range?: CalendarWindow) {
       const combined = { ...page, coverage: [...coverage.values()], rows: [...rows.values()] }
       if (window) windows.set(combined, window)
       pageIndexes.set(combined, rows)
-      patch({ page: combined, loading: false })
+      patch({ page: combined, ownerRuntimeId, loading: false })
     } catch (error) {
       const denied = rejectedOwner(error)
       if (denied && requests.current.get(hostId) === token) {

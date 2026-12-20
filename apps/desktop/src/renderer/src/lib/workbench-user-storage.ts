@@ -135,7 +135,7 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
       const loaded = document?.desktopFragments
       document = loaded && object(loaded) && ready.size && (original.desktopFragments === undefined || object(original.desktopFragments))
         ? { ...original, desktopFragments: { ...original.desktopFragments,
-            ...Object.fromEntries([...ready].map(name => [name, loaded[name]])) } }
+            ...Object.fromEntries([...ready].filter(name => Object.hasOwn(loaded, name)).map(name => [name, loaded[name]])) } }
         : original
       confirmedQueues = object(original.state.agentSteerQueues) ? original.state.agentSteerQueues : missingQueues
     })().finally(() => { hydration = undefined })

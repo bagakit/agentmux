@@ -13,6 +13,7 @@ export function SavedFilters({ value, available, onApply }: AutomationSavedFilte
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [list, setList] = useState<FilterList>()
+  const [full, setFull] = useState(false)
   const [name, setName] = useState('')
   const [removing, setRemoving] = useState('')
   const [busy, setBusy] = useState<'reading' | 'writing'>()
@@ -34,8 +35,10 @@ export function SavedFilters({ value, available, onApply }: AutomationSavedFilte
   async function save(items: SavedFilter[]) {
     if (!list || busy) return
     setBusy('writing')
+    setFull(false)
     try {
       const next = await writeFilters(list, items)
+      if (next === 'full') { setFull(true); return }
       if (!next) { setIssue('changed'); return }
       if (items.length > list.items.length) setName('')
       setList(next)
@@ -83,7 +86,7 @@ export function SavedFilters({ value, available, onApply }: AutomationSavedFilte
         <button type="button" disabled={!!busy} onClick={() => void (Array.isArray(issue) ? save(issue) : load())}>
           {issue === 'changed' ? 'Reload' : 'Retry'}
         </button>
-      </div> : <small role="status">{busy ? (busy === 'writing' ? 'Saving…' : 'Loading…') : reason || 'On this device · Dates are not saved'}</small>}
+      </div> : <small role="status">{busy ? (busy === 'writing' ? 'Saving…' : 'Loading…') : full ? 'Saved filters are full. Shorten the search or delete a filter.' : reason || 'On this device · Dates are not saved'}</small>}
       {!!list?.items.length && <ul>
         {list.items.map(item => {
           const ready = available(item.filters)

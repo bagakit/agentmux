@@ -58,13 +58,13 @@ export function teamCalendar(rows: readonly Row[], dates: readonly DateTime[], h
   layers: Layers, now: number) {
   const schedules: Row[] = [], missing = new Set<string>()
   const checks: Row[] = []
-  let events = 0, heartbeats = 0
+  let events = 0, heartbeats = 0, hidden = 0
   for (const row of rows) {
     if (row.ref.kind === 'event') {
       events++
     } else if (row.ref.kind === 'schedule') {
       if (row.origin === 'heartbeat') heartbeats++
-      if (!visible(row, layers)) continue
+      if (!visible(row, layers)) { hidden++; continue }
       if (!row.occurrences) missing.add(row.ref.hostId)
       else schedules.push(row)
     } else if ((row.ref.kind === 'progress' || row.ref.kind === 'legacy') && row.state === 'active' &&
@@ -73,7 +73,7 @@ export function teamCalendar(rows: readonly Row[], dates: readonly DateTime[], h
   checks.sort((a, b) => a.nextEligibleAt! - b.nextEligibleAt!)
   const days = distribute(dates.map(date => ({ key: date.toISODate()!, ...calendarDayWindow(date) })), schedules, now)
   const hourly = hours.size ? distribute(Array.from(hours, ([key, range]) => ({ key, ...range })), schedules, now) : new Map<string, CalendarBucket>()
-  return { days, hourly, missing, checks, events, heartbeats }
+  return { days, hourly, missing, checks, events, heartbeats, hidden }
 }
 
 export function occurrenceStatus({ row, slot }: Pick<TeamItem, 'row' | 'slot'>, now: number) {

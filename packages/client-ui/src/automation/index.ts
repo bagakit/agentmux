@@ -1,12 +1,15 @@
 import type { ReactNode } from 'react'
 import type { BatchPreview, Page, Row } from '@agentmux/automation'
 
+export { automationTargetRole } from './filters.js'
 export { AutomationWorkbench } from './Workbench.js'
 
 export interface AutomationHostView {
   hostId: string
   /** Opaque local generation, replaced when the original connection changes. */
   connectionKey?: string | undefined
+  /** Verified owner for reapplying a saved predicate, never a routing token. */
+  ownerRuntimeId?: string | undefined
   label: string
   page?: Page | undefined
   calendarUnavailable?: boolean
@@ -41,7 +44,27 @@ export interface AutomationBatchController {
 
 /** The client owns calendar layout. Selection and operations keep the original directory reference. */
 export type AutomationOccurrence = NonNullable<Row['occurrences']>[number]
+/** A saved view is a predicate over the live, authorized directory, never an action target. */
+export type AutomationFilters = {
+  query: string
+  kind: string
+  hostId: string
+  target: string
+  owner?: string | undefined
+  role: '' | 'receiver' | 'assigned'
+}
+
+export interface AutomationSavedFiltersProps {
+  value: AutomationFilters
+  onApply(filters: AutomationFilters): void
+  available(filters: AutomationFilters): boolean
+}
+
 export interface AutomationCalendarProps {
+  /** An explicit type query takes precedence over the default visibility of heartbeat checks. */
+  typeFilter?: string
+  isSelected?(row: Row, slot?: AutomationOccurrence): boolean
+  onViewChecks?(): void
   rows: readonly Row[]
   missingCalendars: readonly string[]
   now: number
@@ -65,6 +88,7 @@ export interface AutomationWorkbenchProps {
   /** Content of a single delivery target. The list owns selection, counts and keyboard navigation. */
   renderTarget?: ((row: Row) => ReactNode) | undefined
   calendarTimeZone?: string
+  renderSavedFilters?: ((props: AutomationSavedFiltersProps) => ReactNode) | undefined
   renderCalendar?: ((props: AutomationCalendarProps) => ReactNode) | undefined
   renderDetail?: ((row: Row, occurrence?: AutomationOccurrence) => ReactNode) | undefined
   batch?: AutomationBatchController | undefined

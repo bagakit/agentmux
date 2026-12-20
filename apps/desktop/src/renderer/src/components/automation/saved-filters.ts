@@ -51,8 +51,11 @@ export async function readFilters(): Promise<FilterList> {
   return { raw, items: items ?? parse(raw) }
 }
 
-export async function writeFilters(previous: FilterList, items: SavedFilter[]): Promise<FilterList | null> {
+export async function writeFilters(previous: FilterList, items: SavedFilter[]): Promise<FilterList | 'full' | null> {
   const raw = JSON.stringify({ version: 1, items })
+  // This fragment also travels with unrelated Desktop checkpoints. Limit its encoded
+  // contribution once per explicit save. Deletion remains possible for a larger old list.
+  if (items.length > previous.items.length && new TextEncoder().encode(JSON.stringify(raw)).length > 64 * 1024) return 'full'
   const current = desktopUserFragments.read(member)
   // A retry can already be present in the Desktop writer after an unknown ACK.
   // Never replace intervening edits from a different Automation window.

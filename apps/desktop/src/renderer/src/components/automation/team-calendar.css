@@ -12,7 +12,7 @@
   border: 1px solid var(--line-soft); min-height: 29px; padding: 4px 8px; color: var(--text);
 }
 .team-calendar__nav .surface-mode-switch { margin: 0; width: auto; display: flex; background: var(--surface-2); }
-.aw-board .team-calendar__nav .surface-mode-switch button { min-height: 26px; border: 0; padding: 2px 12px; color: var(--aw-muted); }
+.aw-board .team-calendar__nav .surface-mode-switch button { min-height: 26px; white-space: nowrap; flex: 0 0 auto; border: 0; padding: 2px 12px; color: var(--aw-muted); }
 .aw-board .team-calendar__nav .surface-mode-switch .selected { background: var(--surface-0); color: var(--text); font-weight: 610; box-shadow: var(--elev-1); }
 .team-calendar__legend, .team-calendar__checks, .team-calendar__notice {
   color: var(--aw-muted); font-size: var(--aw-small); gap: 6px 14px;
@@ -110,3 +110,11 @@
   .team-calendar__grid[data-view=month] .team-calendar__date > span { margin-inline-end: 0; }
   .team-calendar__date small { color: var(--green-text); }
 }
+.team-calendar__legend b { color:var(--text-2); font-weight:550 }
+.team-calendar__same { white-space:normal; color:var(--blue-text,var(--blue)); overflow-wrap:anywhere }
+.team-calendar__selected strong { font-size:var(--fs-body); color:var(--green-text) }
+.aw-board .team-calendar__checks button.team-calendar__open-checks:not(.icon-button) { padding-inline-start:0; font-weight:570 }
+.aw-board .team-calendar :is(.member-day__lane,.team-calendar__agenda,.team-calendar__previews,.team-calendar__checks) button[aria-pressed=true] {
+  background: var(--aw-tint); box-shadow: inset 0 0 0 1px var(--green); color: var(--text);
+}
+.aw-board .team-calendar :is(.member-day__lane,.team-calendar__agenda,.team-calendar__previews) button:focus-visible { outline-offset: -2px; }

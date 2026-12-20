@@ -14,6 +14,7 @@ import { ContinuousProgressControl } from '../ContinuousProgressControl'
 import { useLocalMoteHomes } from '../settings/context/LocalMotePane'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
 import { AgentTarget, agentLabels, agentReference, useAutomationAgents } from './automation-agents'
+import { SavedFilters } from './SavedFilters'
 import { CreateArrangement } from './CreateArrangement'
 import { TeamCalendar, TeamRuleFacts, useTeamCalendar } from './TeamCalendar'
 import { automationOrigin, automationSession, calendarPageMatches, useAutomationDirectory } from './use-automation-directory'
@@ -103,6 +104,8 @@ function Original({ row, homes, onOpenHooks, onExit }: {
   </>
 }
 
+const renderSavedFilters = (props: React.ComponentProps<typeof SavedFilters>) => <SavedFilters {...props} />
+
 export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   onClose(): void; onBack: (() => void) | undefined; onOpenHooks(field: string): void
 }) {
@@ -138,6 +141,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
     {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
     <AutomationWorkbench hosts={views} renderTarget={renderTarget} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
+      renderSavedFilters={renderSavedFilters}
       calendarTimeZone={calendar.zone} renderCalendar={props => <TeamCalendar {...props} calendar={calendar} />}
       renderDetail={(row, slot) => <TeamRuleFacts row={row} slot={slot} zone={calendar.zone} />}
       onClose={onClose} onBack={onBack} onRefresh={refresh} onMore={more} />
