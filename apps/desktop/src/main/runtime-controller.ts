@@ -1,7 +1,7 @@
 import { openProjectTerminal } from './project-terminal.js'
 import { openProjectTerminalSurface } from './project-terminal-surface.js'
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
-import { selectRuntimeRead } from '@agentmux/core/observation-read'
+import { runtimeReadInterrupted, selectRuntimeRead } from '@agentmux/core/observation-read'
 import { type SavedDeviceRoute, MeshSpaceConnections, openNativeMeshSpaceConnection, readMeshSpaceSource } from './mesh-space-connections.js'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
@@ -202,20 +202,6 @@ function hostTransportSnapshot(client: AgentMuxClient): HostTransportSnapshot | 
 
 function isSshHostedClient(client: AgentMuxClient): client is AgentMuxSshHostedClient {
   return 'setRemoteCommand' in client && typeof client.setRemoteCommand === 'function'
-}
-
-// An owner reply (including a refusal) is final for this request. A lost
-// carrier is not. Across IPC the error may retain only its structured code.
-function originalReadInterrupted(error: unknown) {
-  if (!error || typeof error !== 'object' || !('code' in error)) return false
-  switch (error.code) {
-    case 'CONTROL_UNAVAILABLE': case 'CONTROL_TIMEOUT': case 'CONTROL_CONNECTION_FAILED':
-    case 'RUNTIME_UNAVAILABLE': case 'RUNTIME_OWNER_UNCONFIRMED':
-    case 'ECONNRESET': case 'ETIMEDOUT': case 'ECONNREFUSED': case 'EHOSTUNREACH':
-    case 'ENETDOWN': case 'ENETUNREACH': case 'EAI_AGAIN': case 'EPIPE':
-      return true
-    default: return false
-  }
 }
 
 function endpointWarning(hostId: string, step: string, error: unknown): RuntimeEndpointWarning {
@@ -3351,7 +3337,7 @@ export class RuntimeController {
       if (this.hosts.get(hostId) !== host) throw new AgentMuxError('The original Host changed during discovery.', 'RUNTIME_OWNER_MISMATCH')
       const binding = original ?? this.spaceMountHost(hostId)
       return this.meshSpace.readSaved({ ...link, runtimeId }, attempt, binding, alternate)
-    }, signal, error => originalReadInterrupted(error) ||
+    }, signal, error => runtimeReadInterrupted(error) ||
       // Existing mounts can also encounter an untyped transport close.
       Boolean(original && error instanceof Error && !('code' in error)))
   }
@@ -3519,6 +3505,49 @@ export class RuntimeController {
     const { rpc, context } = await this.mountedSpaceControl({ hostId, expectedRuntimeId }, signal)
     return { rpc, fence: context.runtimeFence }
   }
+
+  /** Only the trusted Desktop conversation bridge may borrow this device.
+   * Select on identity before opening any view. The selected loan, including
+   * its device principal and instance fence, lasts through the final return. */
+  async connectConfiguredConversation(hostId: string, signal: AbortSignal) {
+    const host = this.hosts.get(hostId)
+    if (!this.savedDeviceRoutes || host?.config?.kind !== 'ssh' || !host.config.runtimeId) return
+    const expectedRuntimeId = host.config.runtimeId
+    const owner = runtimeOwner(host.client)
+    if (owner?.runtimeId === expectedRuntimeId && owner.availability === 'connected' &&
+      host.client.remoteTransportObservation?.()?.state === 'connected') return
+    return this.selectHostRead(hostId, expectedRuntimeId, signal, async attempt => {
+      const { owner } = await callOriginalDesktopHost(host.client, 'runtime.owner.identity', { expectedRuntimeId }, attempt ? { signal: attempt } : {})
+      if (owner.runtimeId !== expectedRuntimeId || this.hosts.get(hostId) !== host)
+        throw new AgentMuxError('The original conversation Host changed.', 'RUNTIME_OWNER_MISMATCH')
+      return undefined
+    }, async (carrier, attempt) => {
+      const release = carrier.retainReader()
+      const closed = new AbortController()
+      const dispose = () => {
+        if (closed.signal.aborted) return
+        closed.abort()
+        attempt.removeEventListener('abort', dispose)
+        host.historyObservationDisposers.delete(dispose)
+        release()
+      }
+      try {
+        const fence = await carrier.acquireReadingFence(attempt)
+        attempt.throwIfAborted()
+        carrier.assertCurrent()
+        attempt.addEventListener('abort', dispose, { once: true })
+        host.historyObservationDisposers.add(dispose)
+        const assertCurrent = () => {
+          carrier.assertCurrent()
+          if (carrier.readingFence() !== fence) throw new AgentMuxError('The original conversation reader changed.', 'RUNTIME_OWNER_MISMATCH')
+        }
+        return { rpc: carrier.rpc, fence, assertCurrent, closed: closed.signal, dispose,
+          releaseView: (input: AgentMuxRpcParams<'agent.conversation.release'>) =>
+            carrier.viewReleasePort(fence)('agent.conversation.release', input) }
+      } catch (cause) { dispose(); throw cause }
+    })
+  }
+
   /** Durable original conversation reads need a Core, independent of Region placement or Run. */
   async connectOriginalConversation(source: import('../shared/conversation-read.js').ConversationReadSource, signal?: AbortSignal): Promise<Pick<AgentMuxRpcClient, 'call' | 'subscribe'>> {
     const { rpc, context } = await this.mountedSpaceControl(source, signal)

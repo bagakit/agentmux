@@ -43,6 +43,13 @@ function documentReads(sender: Sender): DocumentReads {
   return group
 }
 
+/** A view can outlive its opening call. Keep it within the same document. */
+export function retainDocumentRead(sender: Sender, close: () => void) {
+  const group = documentReads(sender)
+  group.readers.add(close)
+  return () => { if (group.readers.delete(close) && !group.readers.size) group.detach() }
+}
+
 /** Only live read lifetimes. Records and queries stay in the original Core history owner. */
 export class SessionHistoryReadOwners {
   private readonly reads = new Map<string, () => void>()

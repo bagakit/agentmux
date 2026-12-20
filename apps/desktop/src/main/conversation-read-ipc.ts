@@ -1,20 +1,25 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import { AgentMuxError, type AgentMuxRpcClient } from '@agentmux/core'
+import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationViewReleaseInput } from '@agentmux/core/conversation'
 import type { ConversationTimelineReadInput, ConversationChangesInput, ConversationWatchInput, ConversationViewReleaseInput, ConversationWatchOpening } from '@agentmux/core/conversation'
 import { CONVERSATION_READ_EVENT, type ConversationReadSource } from '../shared/conversation-read'
 import { sessionInputOperationResult } from '../shared/session-input-result'
 import { SessionHistoryReadOwners } from './session-history-read'
+import { configuredConversationReaders } from './configured-conversation.js'
+import type { RuntimeController } from './runtime-controller.js'
 
 type Reader = Pick<AgentMuxRpcClient, 'call' | 'subscribe'> & { dispose?(): Promise<void> }
 type Ports = {
   handle<T extends unknown[], R>(channel: string, listener: (event: IpcMainInvokeEvent, ...values: T) => R | Promise<R>): void
   connect(): Promise<Reader>
+  connectConfigured?: RuntimeController['connectConfiguredConversation']
   connectSource?(source: ConversationReadSource, signal?: AbortSignal): Promise<Reader>
 }
 
 /** Sender trust and resource lifetime only; every read uses the original public service. */
 export function registerConversationReadIpc(ports: Ports) {
   const reads = new SessionHistoryReadOwners()
+  const configured = configuredConversationReaders(ports.connectConfigured)
   function connect(source: unknown, input: { hostId: string }, signal?: AbortSignal) {
     if (source === undefined) return ports.connect()
     if (!source || typeof source !== 'object' || Array.isArray(source) || Object.keys(source).length !== 2 ||
@@ -26,19 +31,27 @@ export function registerConversationReadIpc(ports: Ports) {
     return ports.connectSource({ hostId: source.hostId, expectedRuntimeId: source.expectedRuntimeId }, signal)
   }
   const invoke = async <M extends 'agent.conversation.inspect' | 'agent.conversation.changes' | 'agent.conversation.release'>(
-    method: M, input: import('@agentmux/core').AgentMuxRpcParams<M>, source: unknown, signal?: AbortSignal) => {
+    sender: IpcMainInvokeEvent['sender'], method: M, input: import('@agentmux/core').AgentMuxRpcParams<M>, source: unknown, signal?: AbortSignal) => {
+    const loan = source === undefined ? await configured.borrow(sender, input, signal) : undefined
+    if (loan) {
+      try { return method === 'agent.conversation.release'
+        ? await loan.reader.release(parseConversationViewReleaseInput(input))
+        : await loan.reader.read(method === 'agent.conversation.inspect'
+          ? parseConversationTimelineReadInput(input) : parseConversationChangesInput(input), signal) }
+      finally { loan.done() }
+    }
     const client = await connect(source, input, signal)
     try { return await client.call(method, input, signal ? { signal } : {}) }
     finally { await client.dispose?.() }
   }
   ports.handle('conversation:inspect', (event, token: string, input: ConversationTimelineReadInput, source: unknown) => {
-    return sessionInputOperationResult(() => reads.read(event.sender, token, signal => invoke('agent.conversation.inspect', input, source, signal)))
+    return sessionInputOperationResult(() => reads.read(event.sender, token, signal => invoke(event.sender, 'agent.conversation.inspect', input, source, signal)))
   })
   ports.handle('conversation:changes', (event, token: string, input: ConversationChangesInput, source: unknown) => {
-    return sessionInputOperationResult(() => reads.read(event.sender, token, signal => invoke('agent.conversation.changes', input, source, signal)))
+    return sessionInputOperationResult(() => reads.read(event.sender, token, signal => invoke(event.sender, 'agent.conversation.changes', input, source, signal)))
   })
-  ports.handle('conversation:release', (_event, input: ConversationViewReleaseInput, source: unknown) => {
-    return sessionInputOperationResult(() => invoke('agent.conversation.release', input, source))
+  ports.handle('conversation:release', (event, input: ConversationViewReleaseInput, source: unknown) => {
+    return sessionInputOperationResult(() => invoke(event.sender, 'agent.conversation.release', input, source))
   })
   ports.handle('conversation:cancel', (event, token: string) => { reads.cancel(event.sender.id, token)
   })
@@ -46,13 +59,14 @@ export function registerConversationReadIpc(ports: Ports) {
     return sessionInputOperationResult(() => new Promise<ConversationWatchOpening>((resolve, reject) => {
       let opened = false
       void reads.read(event.sender, token, async signal => {
-        const client = await connect(source, input, signal)
+        const loan = source === undefined ? await configured.borrow(event.sender, input, signal) : undefined
+        const client = loan ? undefined : await connect(source, input, signal)
         try {
           signal.throwIfAborted()
           await new Promise<void>((ended, failed) => {
             const abort = () => failed(signal.reason)
             signal.addEventListener('abort', abort, { once: true })
-            void client.subscribe('agent.conversation.watch', input, { signal,
+            const handlers: import('@agentmux/core').AgentMuxRpcSubscriptionOptions<'agent.conversation.watch'> = { signal,
               onInitial: value => { if (!signal.aborted) { opened = true; resolve(value) } },
               onEvent: value => {
                 if (!signal.aborted && !event.sender.isDestroyed() && value.type === 'snapshot') event.sender.send(CONVERSATION_READ_EVENT, { token, observation: value.data })
@@ -64,11 +78,13 @@ export function registerConversationReadIpc(ports: Ports) {
                 ended()
                 if (!event.sender.isDestroyed()) event.sender.send(CONVERSATION_READ_EVENT, { token, ended: true, ...(error ? { message: error.message } : {}) })
               }
-            }).catch(error => { signal.removeEventListener('abort', abort); failed(error) })
+            }
+            const subscription = loan ? loan.reader.watch(input, handlers) : client!.subscribe('agent.conversation.watch', input, handlers)
+            void subscription.catch(error => { signal.removeEventListener('abort', abort); failed(error) })
           })
-        } finally { await client.dispose?.() }
+        } finally { loan?.done(); await client?.dispose?.() }
       }).catch(reject)
     }))
   })
-  return { dispose: () => reads.dispose() }
+  return { dispose: () => { reads.dispose(); configured.dispose() } }
 }

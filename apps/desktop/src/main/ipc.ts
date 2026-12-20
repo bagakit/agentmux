@@ -1184,6 +1184,7 @@ export async function registerIpc(args: {
   const disposeCapsuleDocument = capsuleDocuments.register(ipcMain)
   const conversationReads = registerConversationReadIpc({ handle: handleWithEvent,
     connect: () => connectAgentMuxRpc({ endpoint: { transport: 'unix', path: control.path } }),
+    connectConfigured: (hostId, signal) => args.runtime.connectConfiguredConversation(hostId, signal),
     connectSource: (source, signal) => args.runtime.connectOriginalConversation(source, signal) })
   handle('config:configureChannelHeader', (input: import('@agentmux/core').ChannelHeaderConfigure) => sessionInputOperationResult(() => configureChannelHeader(configOwner, input)))
   handle('config:configureGoalsCommonActions', (input: import('@agentmux/core').CommonActionsConfigure) => sessionInputOperationResult(() => configureGoalsCommonActions(configOwner, input)))

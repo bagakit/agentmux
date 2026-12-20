@@ -1,15 +1,14 @@
 import { isDeepStrictEqual } from 'node:util'
+import { networkReadInterrupted } from './observation-read.js'
 import type { DeliveryFailure } from './delivery-attempt.js'
 import type { AgentInputWaitReason } from './agent-input-wait.js'
 
 const fast = [500, 1_000, 2_000, 4_000, 8_000]
-const unavailable = new Set(['CTXMUX_UNAVAILABLE', 'ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED',
-  'EHOSTUNREACH', 'ENETDOWN', 'ENETUNREACH', 'EAI_AGAIN', 'EPIPE'])
 
 /** Only for read-only observations. A network error says nothing about a write. */
 export function isTransportUnavailable(error: unknown): boolean {
   return !!error && typeof error === 'object' && 'code' in error &&
-    typeof error.code === 'string' && unavailable.has(error.code)
+    (error.code === 'CTXMUX_UNAVAILABLE' || networkReadInterrupted(error.code))
 }
 
 function observation({ logId: _id, stack: _stack, cause, ...facts }: DeliveryFailure): unknown {

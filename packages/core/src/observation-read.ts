@@ -1,5 +1,27 @@
 import { AgentMuxError } from './errors.js'
 
+/** Shared read-side transport facts, independent of the request's authority. */
+export function networkReadInterrupted(code: unknown): boolean {
+  switch (code) {
+    case 'ECONNRESET': case 'ETIMEDOUT': case 'ECONNREFUSED': case 'EHOSTUNREACH':
+    case 'ENETDOWN': case 'ENETUNREACH': case 'EAI_AGAIN': case 'EPIPE':
+      return true
+    default: return false
+  }
+}
+
+/** A transport failure permits another independent observation. It cannot
+ * authorize an input retry. An owner reply, including a refusal, is final. */
+export function runtimeReadInterrupted(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) return false
+  switch (error.code) {
+    case 'CONTROL_UNAVAILABLE': case 'CONTROL_TIMEOUT': case 'CONTROL_CONNECTION_FAILED':
+    case 'RUNTIME_UNAVAILABLE': case 'RUNTIME_OWNER_UNCONFIRMED': case 'ENOTFOUND':
+      return true
+    default: return networkReadInterrupted(error.code)
+  }
+}
+
 /** End this readonly consumer promptly. The original signal-aware reader owns
  * its resource cleanup; shared openings and admitted operations remain owned. */
 export async function observeRead<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
