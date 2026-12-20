@@ -6544,8 +6544,7 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence, observing: 
     const current=useAppStore.getState()
     // Organization facts do not require available Host resource configuration.
     if(!current.config) { useAppStore.setState({projectGroups:graph.projectGroups ?? []}); return }
-    const unavailable=new Set<string>()
-    const persisted=desktopWorkbenchFromSpatial(graph,id=>unavailable.add(id))
+    const { persisted, unavailable } = spatial.projectWorkbench(graph, baseline)
     if(unavailable.size) current.reportWorkbenchSaveFailure(new Error('Host resources are unavailable for '+unavailable.size+' saved tab(s). Original identities and current content are retained. Restore their Host connection.'))
     const restored=restorePersistedWorkbench({config:current.config,sessions:current.sessions,persisted,createTabGroupId:newTabGroupId,retiredSessionIds:new Set(),preserveEntityIds:new Set(graph.tabs.map(tab=>tab.tabId))})
     const old=projectPersistedWorkbench({tabs:current.tabs,layouts:current.layouts})

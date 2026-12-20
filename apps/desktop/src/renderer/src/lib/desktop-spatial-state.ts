@@ -210,6 +210,23 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
   }
   return previous && topics.length ? preserveDirectoryTopics(graph, previous, originalSources.spaces) : graph;
 }
+/** An unavailable Tab stays on screen at its last visible version. Its
+ * unchanged fields cannot become edits to a newer, incomplete Core Tab. */
+function visibleProjectionBaseline(graph: AgentMuxSpatialGraph, visible: AgentMuxSpatialGraph, missing: ReadonlySet<string>): AgentMuxSpatialGraph | null {
+  const prior = new Map(visible.tabs.filter(tab => missing.has(tab.tabId)).map(tab => [tab.tabId, tab]));
+  if (!prior.size) return null;
+  const tabLayouts = { ...graph.tabLayouts }, resources = { ...graph.resources };
+  for (const [id, tab] of prior) {
+    const layout = visible.tabLayouts[id];
+    if (layout) tabLayouts[id] = layout;
+    for (const key of [tabKey(id), ...tab.regionIds.map(regionKey)]) {
+      const value = visible.resources[key];
+      if (value !== undefined) resources[key] = value;
+    }
+  }
+  return { ...graph, tabLayouts, resources, tabs: graph.tabs.map(tab => prior.get(tab.tabId) ?? tab),
+    regions: graph.regions.filter(region => !prior.has(region.tabId)).concat(visible.regions.filter(region => prior.has(region.tabId))) };
+}
 function zoneContentIndex(graph: AgentMuxSpatialGraph) {
   const spaces = new Map(graph.spaces.map((space, order) => [space.spaceId, { space, order }]));
   const memberships = new Map<string, AgentMuxSpatialGraph['bindings']>();
@@ -368,6 +385,7 @@ export class DesktopSpatialPersistence {
   private state: AgentMuxSpatialState | null = null;
   // Exact resource readers can observe ahead without consuming the UI's apply frontier.
   private applied: AgentMuxSpatialState | null = null;
+  private incompleteBaseline: AgentMuxSpatialGraph | null = null;
   private readConfirmed = false;
   /** One original document, before any work done offline has been merged into it. */
   onLateRead?: (original: AgentMuxSpatialState) => void;
@@ -503,13 +521,17 @@ export class DesktopSpatialPersistence {
         return graph;
       }
     }
-    const graph = desktopSpatialGraph(state, Object.values(state.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? []),
-      this.state?.graph ?? null, this.removed);
+    const graph = this.captureGraph(state, this.state?.graph ?? null, this.removed);
     if (base && !this.pending && sameSpatialValue(graph, base)) {
       this.projected.set(base, { inputs, layouts: ordinarySpatialLayouts(state) });
       return base;
     }
     return graph;
+  }
+  private captureGraph(state: Parameters<DesktopSpatialPersistence['capture']>[0], previous: AgentMuxSpatialGraph | null, removed: ReadonlySet<string>) {
+    const graph = desktopSpatialGraph(state, Object.values(state.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? []),
+      previous, removed);
+    return this.incompleteBaseline && previous ? reconcileSpatialGraphs(this.incompleteBaseline, graph, previous).graph : graph;
   }
   /** Exact keys whose local intent conflicts with another writer's committed value. */
   get conflicts(): SpatialConflict[] { return [...this.retained.values()]; }
@@ -633,6 +655,13 @@ export class DesktopSpatialPersistence {
     // projection cannot trigger a write against the preceding revision.
     if (state.nameCommit) this.acknowledgeName?.(state);
   }
+  projectWorkbench(graph: AgentMuxSpatialGraph, baseline: AgentMuxSpatialGraph | null) {
+    const unavailable = new Set<string>();
+    const persisted = desktopWorkbenchFromSpatial(graph, id => unavailable.add(id));
+    const visible = this.incompleteBaseline ?? baseline;
+    this.incompleteBaseline = visible && unavailable.size ? visibleProjectionBaseline(graph, visible, unavailable) : null;
+    return { persisted, unavailable };
+  }
   private publish(state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null, projection?: AgentMuxSpatialGraph): void {
     this.applied = state;
     this.apply?.(state, baseline, projection);
@@ -726,8 +755,7 @@ export class DesktopSpatialPersistence {
     const candidate = propose();
     if (!candidate) return;
     const { state, removed } = candidate;
-    const graph = desktopSpatialGraph(state, Object.values(state.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? []),
-      baseline.graph, removed);
+    const graph = this.captureGraph(state, baseline.graph, removed);
     // Hold subscription updates at the usual pending boundary. stage() continues
     // to compare real user edits with the visible graph, never with the candidate.
     const visible = { graph: baseline.graph, baseline };
