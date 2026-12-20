@@ -398,6 +398,9 @@ export class DesktopSpatialPersistence {
     review?: { baseline: AgentMuxSpatialGraph; attempted: AgentMuxSpatialGraph; intent: AgentMuxSpatialGraph; keys: Set<string> };
   } | null = null;
   private saving: Promise<void> | null = null;
+  // A lost close reply needs a read, never a replay. A later close owns its own check.
+  private unreadClose: symbol | null = null;
+  get needsCloseRead(): boolean { return this.unreadClose !== null; }
   private unconfirmed: { baseline: AgentMuxSpatialState; input: AgentMuxSpatialGraph; graph: AgentMuxSpatialGraph } | null = null;
   // Keys another writer changed to a different value. The committed graph keeps that value; the local
   // intent stays named here until the user's view or the other writer agrees again.
@@ -563,13 +566,16 @@ export class DesktopSpatialPersistence {
   }
   async open(): Promise<AgentMuxSpatialState | null> {
     try { this.subscribe(); } catch (error) { this.warn(error); }
-    // A missing first reply must not hold configuration or the local workbench. Only the
-    // winner may confirm a read; bootstrap will re-read before it can seed or merge.
+    return this.confirmRead(await this.readWithinDeadline());
+  }
+  private async readWithinDeadline(): Promise<AgentMuxSpatialState | null> {
+    // Bound the observation only. A late response cannot seed the workbench or
+    // settle a missing close receipt. Both paths can re-read the original owner.
     let timer: unknown;
     const overdue = new Promise<never>((_, reject) => {
       timer = this.clock.setTimeout(() => reject(new Error('Reading the original Core workface timed out. Local work is retained. Retry saving to restore it.')), SAVE_STALL_AFTER_MS);
     });
-    try { return this.confirmRead(await Promise.race([this.port.read(), overdue])); }
+    try { return await Promise.race([this.port.read(), overdue]); }
     finally { this.clock.clearTimeout(timer); }
   }
   async read(): Promise<AgentMuxSpatialState | null> {
@@ -641,9 +647,11 @@ export class DesktopSpatialPersistence {
   /** Explicit refresh and subscription observations use the same revision and pending-edit owner. */
   async refresh(): Promise<void> {
     await this.flush();
-    const state = await this.port.read();
+    const close = this.unreadClose;
+    const state = await (close ? this.readWithinDeadline() : this.port.read());
     if (!state) throw new Error('The original Core spatial document is unconfirmed. Its workface and pending edits are retained; refresh the original owner.');
     this.observe(state);
+    if (this.unreadClose === close) this.unreadClose = null;
   }
   private observe(state: AgentMuxSpatialState): void {
     if (this.remember(state) === state && (!this.applied || state.revision > this.applied.revision) &&
@@ -732,7 +740,10 @@ export class DesktopSpatialPersistence {
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'SPATIAL_STATE_CONFLICT')) {
           // A close is not a reusable edit. Only an explicit revision conflict permits another attempt.
-          if (!retryIntent) throw error;
+          if (!retryIntent) {
+            this.unreadClose = Symbol();
+            throw error;
+          }
           this.reviewConflicts(merged.conflicts, baseline.graph, uncertain?.input);
           this.unconfirmed = { baseline: remote, input: retryIntent, graph: merged.graph };
         }

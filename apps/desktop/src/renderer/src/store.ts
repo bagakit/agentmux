@@ -9396,12 +9396,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async retryWorkbenchSave() {
     try { await handoffOriginalGoalDiscussions() } catch { /* The original handoff owner keeps its exact notice and saved source. */ }
     const failureRevision = workbenchSaveFailureRevision
-    const owner = get().workbenchSaveWarningOwner === 'workbench' ? coreSpatialPersistence : null
+    const owner = coreSpatialPersistence
     try {
       await saveRendererState('retry')
-      // An unanswered close may already be on disk. Re-read the original
-      // document after the independent checkpoints, without resending the close.
-      if (owner && owner === coreSpatialPersistence && failureRevision === workbenchSaveFailureRevision) await owner.refresh()
+      // Reconcile only a missed close receipt. Never wait for a newer edit
+      // that started after this retry's own checkpoint.
+      if (owner?.needsCloseRead && owner === coreSpatialPersistence && !owner.pendingChanges &&
+          failureRevision === workbenchSaveFailureRevision) await owner.refresh()
     } catch (error) {
       if (failureRevision === workbenchSaveFailureRevision) get().reportWorkbenchSaveFailure(error)
     }
