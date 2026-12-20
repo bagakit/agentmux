@@ -756,6 +756,9 @@ it('keeps the spatial projection stable for status clocks and unreferenced Sessi
   const unrelated = composerSession('unreferenced-agent')
   useAppStore.setState({ sessions: [session, unrelated] })
   await renderApp(); await enterSurvey(); await choose(); await selectRegion(pageB.regionId)
+  // A cold browser module first mounts the opening state for this exact Region.
+  await act(async () => { await vi.dynamicImportSettled() })
+  expect(useAppStore.getState().surveyZoneSelection?.active?.regionId).toBe(pageB.regionId)
   const first = observation.survey.at(-1)!, original = slot().querySelector('.retained-workbench-view')!, field = address()
   await fill(field, 'Retain stable directory input'); field.setSelectionRange(3, 12)
   const statusOnly = { ...session, updatedAt: _tailFixtureEpoch(0, 0, 5), latestOutputBytes: 120, status: { ...session.status, observedAt: _tailFixtureEpoch(0, 0, 5) } }
@@ -1772,7 +1775,8 @@ it('keeps a bottom browser action outside the scroll list and collapsed original
 })
 
 it('creates an Agent launcher in the clicked unselected item through the real Store owner', async () => {
-  await renderApp(); await enterSurvey(); await choose(); await dom.click('[aria-label="New webpage"]')
+  await realNameOwner()
+  await renderApp(); await enterSurvey(); await choose(); await createSurveyResearch()
   const clicked = useAppStore.getState().surveyZoneSelection!.zoneId
   await choose()
   expect(useAppStore.getState().surveyZoneSelection?.zoneId).not.toBe(clicked)
