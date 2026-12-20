@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -137,6 +138,8 @@ describe('original Store Note intent',()=>{
     const write=vi.spyOn(api.files,'write').mockImplementation(async()=>{await wait;return{status:'conflict',observedRevision:'other'}})
     const open=vi.fn(async()=>true);useAppStore.setState({openFile:open})
     const creating=useAppStore.getState().createNote('g',launcher,'captured draft')
+    // Wait for the actual first write, past the independent Launcher read.
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1))
     useAppStore.setState({config:{...config,workspaces:config.workspaces.map(workspace=>workspace.id==='r'?{...workspace,path:_hygiene_fixturePath("different")}:workspace)}})
     resolve();const result=await creating
     expect(write).toHaveBeenCalledTimes(1);expect(open).not.toHaveBeenCalled()
@@ -169,7 +172,11 @@ describe('original Store Note intent',()=>{
     releaseLater();const laterOpened=await later
     expect(receipt).toMatchObject({status:'written',revealed:false,draft:'keep original'})
     expect(read.mock.calls.map(call=>call[1])).toEqual(['later.txt'])
-    expect(laterOpened).toBe(true);expect(findGroup(useAppStore.getState().layouts.r!,'g')?.activeTabId).toBe(fileTabId('r','later.txt'))
+    expect(laterOpened).toBe(true)
+    const visible = useAppStore.getState(), tabId = fileTabId('r', 'later.txt'), regionId = initialWorkbenchRegionId(tabId)
+    expect(findGroup(visible.layouts.r!, 'g')?.tabOrder).toContain(tabId)
+    expect(visible.workbenchSpaceSelection).toMatchObject({ workspaceId: 'r', groupId: 'g', tabId, regionId })
+    expect(visible.tabs[tabId]!.regions[regionId]).toMatchObject({ kind: 'file', path: 'later.txt' })
     expect(write).toHaveBeenCalledTimes(1)
   })
   it('keeps a written Note after reveal failure and retries only that display',async()=>{
