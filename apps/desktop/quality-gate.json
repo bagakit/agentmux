@@ -748,6 +748,8 @@
     "terminal-refresh-continuity": "apps/desktop/test/terminal-reconnect-reading.test.tsx",
     "automatic-update-route": "apps/desktop/test/local-update-command.test.mjs",
     "cold-runtime-preservation": "apps/desktop/test/package-install-cold-conversion.test.ts",
+    "install-binding-diagnostics": "apps/desktop/test/package-binding-diagnostics.test.ts",
+    "binding-report": "apps/desktop/test/report-package-bindings.test.ts",
     "runtime-handoff-inventory": "apps/desktop/test/package-runtime-upgrade-owner.test.ts",
     "workbench-observation-budget": "apps/desktop/test/package-ui-observation-rpc.test.ts",
     "original-source-reopen": "apps/desktop/test/original-source-occurrence-recovery.test.ts",
@@ -1262,6 +1264,8 @@
       "automatic-update-route",
       "cold-runtime-preservation",
       "runtime-handoff-inventory",
+      "install-binding-diagnostics",
+      "binding-report",
       "workbench-observation-budget",
       "original-source-reopen",
       "toolkit-reconnect",
@@ -1935,5 +1939,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "6f23a075afd7c1fd6ef97374183c2b265f7b8c3490785cb3c1684ddce53e1302"
+  "revision": "e026762090dbc8b00faaf10522e73dd9d6846bf0a4bb48e03db5e794e352bd13"
 }
