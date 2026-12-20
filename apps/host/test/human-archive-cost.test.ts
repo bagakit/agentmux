@@ -101,3 +101,21 @@ it('keeps a valid original when the completed projection exceeds the record budg
   expect(saved.seq).toBe(1)
   expect(JSON.parse(String(saved.data))).toEqual({...partial,resources:fitting.resources})
 })
+
+it.each([0,3000])('stores only private display fields on a shared replay with %i unrelated rows', unrelated => {
+  const { db,save } = archive(unrelated,'full')
+  const body = { ...original,text:'a'.repeat(60_000)+' token',mentions:['contact'] }
+  const detail = {mentionLabels:[{key:'token',name:'Private'}],senderName:'Author'}
+  const full = { ...body,...detail }
+  save(shared,body)
+  db.exec('DELETE FROM writes')
+  const count = () => Number(db.prepare('SELECT total_changes() AS n').get()!.n)
+  const before = count()
+  expect(save(personal,full)).toEqual({written:1,decoded:[bytes(body)],writes:[]})
+  const record = db.prepare('SELECT seq,hints FROM personal_signal_hints').get()!
+  expect(record.seq).toBe(unrelated+1)
+  expect(JSON.parse(String(record.hints))).toEqual({...detail,mentions:body.mentions})
+  expect(save(personal,full)).toEqual({written:0,decoded:[bytes(body),Buffer.byteLength(String(record.hints))],writes:[]})
+  expect(count()-before).toBe(1)
+  expect(db.prepare('SELECT count(*) AS n FROM past_signals').get()?.n).toBe(0)
+})

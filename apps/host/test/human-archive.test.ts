@@ -278,3 +278,126 @@ it('binds a topic import to a specific version and independent receipt, excludin
     expect(()=>parseHumanSourceResult('context.collect',{...result,...change},request)).toThrow()
   expect(()=>parseHumanSourceResult('context.collect',result,{source})).toThrow()
 })
+
+const label = { key: 'token', name: 'Private contact' }
+const plain = { ...row('entry', 40), text: 'hello token' }
+const labeled: ContextSignal = { ...plain, mentions: ['contact'], mentionLabels: [label], senderName: 'Private author' }
+
+it.each([true,false])('keeps a same-version personal projection through a shared observation (shared first %s)', async sharedFirst => {
+  const collect = vi.fn<UserContextChannel['collect']>()
+  const sample = fixture(false,chat.accountId,undefined,[{
+    adapterId:chat.adapterId, account:async()=>chat.accountId, collect, structuredParts:true,
+    messageParts(event) {
+      const name = event.mentionLabels?.[0]?.name
+      if (name) return [{kind:'text',text:'@'+name,style:{role:'mention'}}]
+    }
+  }])
+  await sample.host.owner.call('context.source',{source:chat,enabled:true,retention:'full'},person)
+  await sample.grant()
+  async function personal() {
+    collect.mockResolvedValueOnce({cursor:'local',events:[labeled],more:false})
+    return sample.host.owner.call('context.collect',{source:chat},person)
+  }
+  async function shared() {
+    collect.mockResolvedValueOnce({cursor:'live',events:[plain],more:false})
+    await sample.sync()
+  }
+  const old = { ...row('older',30),text:'hello' }
+  collect.mockResolvedValueOnce({cursor:'initial',events:[old],more:false})
+  await sample.sync()
+  if (sharedFirst) {
+    await shared()
+    const input = {sources:[chat],text:'hello',limit:1}
+    const page = await sample.host.owner.call('context.search',input,person)
+    expect(page.next).toBeTruthy()
+    expect((await personal()).page?.written).toBe(1)
+    await expect(sample.host.owner.call('context.search',{...input,cursor:page.next!},person))
+      .rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
+    const original = page.items[0]!
+    await expect(sample.host.owner.call('context.item',{...original.ref,expectedVersion:original.version},person))
+      .rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
+  } else {
+    expect((await personal()).page?.written).toBe(1)
+    await shared()
+  }
+  sample.reopen()
+  const mux = sample.host.owner
+  const request = {source:chat,rich:'structured'} as const
+  const sequence = sharedFirst ? 2 : 3
+  const parts = [{kind:'text',text:'@Private contact',style:{role:'mention'}}]
+  const history = await mux.call('context.history',{ ...read,...request },person)
+  expect(history.events[0]).toMatchObject({ sequence,parts,senderName:labeled.senderName })
+  expect(history.events[0]).not.toHaveProperty('mentionLabels')
+  expect(history.people).toContainEqual(expect.objectContaining({senderId:'writer',name:labeled.senderName}))
+  const directory = await mux.call('context.sources',{...request,previews:true},person)
+  expect(directory.sources[0]?.latest).toMatchObject({sequence,text:'@Private contact'})
+  const found = await mux.call('context.search',{sources:[chat],text:'Private contact'},person)
+  expect(found.items).toMatchObject([{ ref:{sequence},field:'body' }])
+  const item = await mux.call('context.item',{...request,sequence,expectedVersion:found.items[0]!.version},person)
+  expect(item.parts).toEqual(parts)
+  expect(item.event).not.toHaveProperty('mentionLabels')
+  expect((await personal()).page?.written).toBe(0)
+  for (const result of [
+    await mux.call('context.read',{...ref,sequence},person),
+    await mux.call('context.events',ref,person)
+  ]) expect(JSON.stringify(result)).not.toMatch(/Private|mentionLabels/u)
+})
+
+it('does not borrow author names, native types or mention labels from stale or conflicting originals', () => {
+  const db = archive()
+  try {
+    const shared = {source,subscriptionId:'live'}
+    const current = () => historyPage(db,'here',undefined,5,undefined,read).events[0]!
+    const original = { ...plain,kind:'other' as const,updatedAt:50 }
+    const richer = { ...labeled,...original,nativeType:'rich-note' }
+    appendSignals(db,'here',shared,[original])
+    for (const change of [{text:'different'},{at:41},{senderId:'other'},{updatedAt:49},{kind:'post' as const}])
+      expect(appendSignals(db,'here',owner,[{...richer,...change}])).toBe(0)
+    expect(appendSignals(db,'here',{...owner,retention:'metadata'},[richer])).toBe(0)
+    expect(current()).not.toHaveProperty('mentionLabels')
+    expect(appendSignals(db,'here',owner,[richer])).toBe(1)
+    expect(current()).toMatchObject({sequence:1,mentionLabels:[label],senderName:labeled.senderName,nativeType:'rich-note'})
+    expect(appendSignals(db,'here',owner,[{...richer,senderName:'other',mentionLabels:[{...label,name:'other'}]}])).toBe(0)
+    expect(current()).toMatchObject({mentionLabels:[label]})
+    const sharedPreview = historyPage(db,'here',0,5,{read:'full',range:{from:1,to:100}})
+    expect(JSON.stringify(sharedPreview)).not.toMatch(/Private|rich-note/u)
+    appendSignals(db,'here',shared,[{...original,updatedAt:51}])
+    expect(current()).toMatchObject({sequence:2,text:plain.text})
+    expect(JSON.stringify(current())).not.toMatch(/Private|rich-note/u)
+    expect(appendSignals(db,'here',owner,[richer])).toBe(0)
+    expect(appendSignals(db,'here',owner,[{...richer,updatedAt:51}])).toBe(1)
+    appendSignals(db,'here',shared,[{...original,text:'',deleted:true,updatedAt:52}])
+    expect(current().deleted).toBe(true)
+    expect(JSON.stringify(current())).not.toMatch(/Private|rich-note/u)
+    expect(db.prepare('SELECT count(*) AS n FROM personal_signal_hints').get()?.n).toBe(0)
+  } finally { db.close() }
+})
+
+it('keeps short mention text projectable after the personal history body budget is exhausted', async () => {
+  const collect = vi.fn<UserContextChannel['collect']>()
+  const sample = fixture(false, chat.accountId, undefined, [{
+    adapterId:chat.adapterId, account:async()=>chat.accountId, collect, structuredParts:true,
+    messageParts(event) { if (event.mentionLabels) return [{kind:'text',text:'@Private contact'}] }
+  }])
+  const mux = sample.host.owner
+  await mux.call('context.source',{source:chat,enabled:true,retention:'full'},person)
+  const large = Array.from({length:9},(_,i)=>({...row(String(i),50+i),text:'a'.repeat(60_000)}))
+  collect.mockResolvedValueOnce({cursor:'one',events:[labeled,...large],more:false})
+  await mux.call('context.collect',{source:chat},person)
+  const page = await mux.call('context.history',{...read,source:chat,rich:'structured'},person)
+  expect(page.events[8]).toMatchObject({truncated:true})
+  expect(page.events[9]).toMatchObject({id:plain.id,truncated:false,parts:[{kind:'text',text:'@Private contact'}]})
+  expect(page.events[9]).not.toHaveProperty('mentionLabels')
+})
+
+it.each([owner,{source,subscriptionId:'live'}])('never labels a contradictory native mention list', writer => {
+  const db = archive()
+  try {
+    appendSignals(db,'here',writer,[{...plain,mentions:['different']}])
+    const { senderName: _, ...hint } = labeled
+    expect(appendSignals(db,'here',owner,[hint])).toBe(0)
+    const page = historyPage(db,'here',undefined,5,undefined,read)
+    expect(page.events[0]).toMatchObject({mentions:['different']})
+    expect(page.events[0]).not.toHaveProperty('mentionLabels')
+  } finally { db.close() }
+})
