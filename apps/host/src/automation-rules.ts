@@ -23,6 +23,7 @@ export function decodeRule(body: string): Rule {
 }
 type Row = { id:string; subscription:string; event:Rule['event']; body:string; start:number; managed:number }
 type Batch = { id:number; at:number; schedule:string; submission:string; subscription:string; revision:number; event:Rule['event']; status:AutomationHookExecution['status']; size:number; inputEpoch?:string|null }
+type DueBatch = Batch & { nextAttemptAt: number }
 const denied = (): never => { throw new AgentMuxError('Check the original live grant, delegation and adapter.', 'CONTROL_PERMISSION_DENIED') }
 const conflict = (): never => { throw new AgentMuxError('Read the current event rules before editing this revision.', 'INVALID_CONTROL_REQUEST') }
 
@@ -60,7 +61,8 @@ export const ruleSchema = `
   CREATE INDEX IF NOT EXISTS hook_members ON hook_hits(batch,seq);
   ${hookFactSchema}`
 
-const pendingBatches = `SELECT r.id,r.at,r.schedule,r.submission,r.subscription,b.revision,b.event,b.status,b.size,i.inputEpoch
+const pendingBatches = `SELECT r.id,r.at,r.schedule,r.submission,r.subscription,b.revision,b.event,b.status,b.size,i.inputEpoch,
+  abs(b.due) AS nextAttemptAt
   FROM hook_batches b JOIN context_ready r USING(id) LEFT JOIN hook_inputs i USING(id)`
 
 export class AutomationRules {
@@ -232,7 +234,25 @@ export class AutomationRules {
   // Keep unsubmitted preparations in one indexed range. -1 is the initial
   // preparation, -time is a delayed check. Zero stays receipt-only.
   preparing(now:number) {
-    return this.db.prepare(`${pendingBatches} WHERE b.status='unknown' AND b.due BETWEEN ? AND -1 LIMIT 8`).all(-now) as Batch[]
+    // Scan hook_due backwards so a freshly deferred batch cannot hide an older retry.
+    const rows = this.db.prepare(`${pendingBatches} WHERE b.status='unknown' AND b.due BETWEEN ? AND -1 ORDER BY b.due DESC LIMIT 8`).all(-now) as DueBatch[]
+    if (rows.length === 8) {
+      // The reverse scan also takes the newest IDs first at a tied deadline.
+      // Replace only the boundary group with an indexed forward scan.
+      const at = rows[7]!.nextAttemptAt
+      rows.length = rows.findIndex(row => row.nextAttemptAt === at)
+      rows.push(...this.db.prepare(`${pendingBatches} WHERE b.status='unknown' AND b.due=? ORDER BY b.id LIMIT ?`)
+        .all(-at,8-rows.length) as DueBatch[])
+    }
+    return rows
+  }
+
+  // Only inspect the retained cursor IDs. Paused and revoked batches
+  // leave the due queue, so polling alone cannot reclaim their progress.
+  retiredPreparation(ids:number[]) {
+    const row = this.db.prepare(`SELECT slot.value AS id FROM json_each(?) slot WHERE NOT EXISTS
+      (SELECT 1 FROM hook_batches WHERE id=slot.value AND status='unknown' AND due<0) LIMIT 1`).get(JSON.stringify(ids))
+    return row && Number(row.id)
   }
 
   // Scan only unresolved submissions, in bounded index order. The cursor is
@@ -376,7 +396,7 @@ export class AutomationRules {
 
   // A second window lets unrelated destinations pass four deferred heads.
   ready(now:number) {
-    return this.db.prepare(`${pendingBatches} WHERE b.status='pending' AND b.due<=? ORDER BY b.due,b.id LIMIT 8`).all(now) as Batch[]
+    return this.db.prepare(`${pendingBatches} WHERE b.status='pending' AND b.due<=? ORDER BY b.due,b.id LIMIT 8`).all(now) as DueBatch[]
   }
 
   // Recheck only the originally admitted versions. Return bounded metadata,

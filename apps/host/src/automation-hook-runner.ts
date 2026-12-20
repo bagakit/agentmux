@@ -24,6 +24,8 @@ type Check = ReturnType<AutomationRules['due']>[number]
 type Batch = ReturnType<AutomationRules['ready']>[number]
 type Original = ReturnType<AutomationRules['originals']>[number]
 type VersionCheck = {
+  turns: number
+  protectedTurns: number
   after: number
   groups: Original[][]
   window?: {
@@ -144,31 +146,22 @@ export class HookRunner {
     if (!this.destination || this.stop.signal.aborted || !this.store.exists) return
     const rules = this.store.hooks.rules
     if (!rules) return
-    const tasks:Promise<void>[] = []
-    const run = (batch:Batch) => {
-      tasks.push(this.deliver(rules,batch,this.destination!))
-    }
-    for (const batch of rules.preparing(Date.now())) {
-      if (this.delivering.has(batch.id) || this.delivering.size >= 4) continue
-      try {
-        const ref = this.destination.threads.inspectOccurrence(batch.schedule,batch.at)
-        if (ref?.accepted) rules.finish(batch.id,'accepted',ref)
-        else run(batch)
-      } catch { rules.settlePreparation(batch.id,false) }
-    }
-    if (!rules.active()) { await Promise.all(tasks);return }
+    const now = Date.now()
+    const batches = rules.preparing(now)
+    if (!rules.active() && !batches.length) return
     this.wake()
+    const tasks:Promise<void>[] = []
     const {threads} = this.destination
-    if (threads.resumeWaiting && Date.now()>=this.inspectAt) {
+    if (threads.resumeWaiting && now>=this.inspectAt) {
       const rows = rules.submitted(this.inspectAfter)
       this.inspectAfter = rows.length===4 ? rows[3]!.id : 0
-      this.inspectAt = Date.now() + (this.inspectAfter ? 1000 : liveIntervalMs)
+      this.inspectAt = now + (this.inspectAfter ? 1000 : liveIntervalMs)
       for (const batch of rows) {
         if (!batch.agentSessionId || this.delivering.has(batch.id)) continue
         // Leave dispatch capacity for new work, even with a large backlog.
         if (this.delivering.size>=3) {
           this.inspectAfter = batch.id-1
-          this.inspectAt = Date.now()+1000
+          this.inspectAt = now+1000
           break
         }
         this.delivering.add(batch.id)
@@ -176,14 +169,27 @@ export class HookRunner {
           .finally(()=>this.delivering.delete(batch.id)))
       }
     }
-    for (const check of rules.due(Date.now())) {
+    for (const check of rules.due(now)) {
       if (this.checking.has(check.subscription) || this.checking.size >= 4) continue
       this.checking.add(check.subscription)
       tasks.push(this.collect(rules,check).finally(() => this.checking.delete(check.subscription)))
     }
-    for (const batch of rules.ready(Date.now())) {
-      if (this.delivering.has(batch.id) || this.delivering.size >= 4) continue
-      run(batch)
+    // Share the four slots by due time across both bounded windows. Repeated
+    // original checks and fresh events can each keep arriving every turn.
+    batches.push(...rules.ready(now))
+    batches.sort((a,b) => a.nextAttemptAt - b.nextAttemptAt || a.id - b.id)
+    for (const batch of batches) {
+      if (this.delivering.size >= 4) break
+      if (this.delivering.has(batch.id)) continue
+      const progress = this.versions.get(batch.id)
+      if (progress) progress.turns++
+      if (batch.status === 'unknown') {
+        try {
+          const ref = threads.inspectOccurrence(batch.schedule,batch.at)
+          if (ref?.accepted) { rules.finish(batch.id,'accepted',ref); continue }
+        } catch { rules.settlePreparation(batch.id,false); continue }
+      }
+      tasks.push(this.deliver(rules,batch,this.destination))
     }
     await Promise.all(tasks)
   }
@@ -284,8 +290,7 @@ export class HookRunner {
     if (!adapter.openWindow || !capabilities.includes('range')) return versionUnavailable()
     // A frozen batch owns these cursors. Never keep response bodies, promises
     // or credentials. A failure, eviction or restart simply rechecks from zero.
-    const state: VersionCheck = this.versions.get(batch.id) ?? { after:0, groups:[] }
-    this.versions.delete(batch.id)
+    const state: VersionCheck = this.versions.get(batch.id) ?? { after:0, groups:[], turns:1, protectedTurns:2 }
     const signal = AbortSignal.any([this.stop.signal,AbortSignal.timeout(30000)])
     const yieldAt = Date.now()+15000
     const current = async()=>{ await check(); signal.throwIfAborted() }
@@ -305,7 +310,21 @@ export class HookRunner {
         }
       }
       if (pages>=versionPagesPerTurn || pages>0 && Date.now()>=yieldAt) {
-        if (this.versions.size>=versionProgressLimit) this.versions.delete(this.versions.keys().next().value!)
+        // Short checks finish without a slot. Keep existing cursors reserved
+        // across awaits so the next group cannot evict an entire window.
+        if (!this.versions.has(batch.id) && this.versions.size >= versionProgressLimit) {
+          const idle = [...this.versions].filter(([id]) => !this.delivering.has(id))
+          const retired = rules.retiredPreparation(idle.map(([id]) => id))
+          if (retired !== undefined) this.versions.delete(retired)
+          else {
+            // Rotate endless checks only under pressure. A growing allowance
+            // lets finite checks of any length eventually keep their cursor.
+            const slot = idle.find(([,saved]) => saved.turns >= saved.protectedTurns)
+            if (!slot) return versionUnavailable()
+            state.protectedTurns = slot[1].protectedTurns * 2
+            this.versions.delete(slot[0])
+          }
+        }
         this.versions.set(batch.id,state)
         return false
       }
@@ -378,6 +397,7 @@ export class HookRunner {
             rules.settlePreparation(id,false,'Checking the remaining original messages.',Date.now()+1000)
             return
           }
+          this.versions.delete(id)
           checkingVersions = false
           if (batch.status==='pending' || !threads.inspectOccurrence(scheduleId,occurrenceAt)) rules.prune(batch)
           const sequence = rules.verify(batch)
@@ -403,6 +423,7 @@ export class HookRunner {
         else await prepare(threads.dispatch)
       },this.stop.signal)
     } catch (error) {
+      this.versions.delete(id)
       if (this.stop.signal.aborted) return
       let ref
       try { ref = threads.inspectOccurrence(scheduleId,occurrenceAt) }
