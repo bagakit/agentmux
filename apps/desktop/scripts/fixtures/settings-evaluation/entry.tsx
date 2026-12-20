@@ -118,9 +118,15 @@ async function prepareRecycledProfiles() {
   }] })
 }
 
-function prepareRecoveryRetention(longId = false) {
+function prepareRecoveryRetention({ longId = false, useDefault = false } = {}) {
   const owner = { runtimeId: 'fixture-runtime', ownerInstanceId: 'fixture-instance' }
-  const policy = { ordinaryGenerations: 2, defaultOrdinaryGenerations: 1, configuration: 'confirmed' as const }
+  const policy = useDefault
+    ? { ordinaryGenerations: 1, defaultOrdinaryGenerations: 1, configuration: 'default' as const }
+    : { ordinaryGenerations: 2, defaultOrdinaryGenerations: 1, configuration: 'confirmed' as const }
+  api.workbenchRecovery.inspect = async () => ({
+    document: { availability: 'present', state: 'admitted', canRestore: false, issue: null, checkedAt: 365 * 86_400_000 },
+    inventory: { state: 'available', owner, candidates: [], complete: true }
+  })
   api.storageRetention.inspect = async () => ({ owner, policy })
   api.storageRetention.preview = async (_owner, { ordinaryGenerations }) => ({ ordinaryGenerations, policy,
     planHash: '1'.repeat(64), reclaimableBytes: 1_367_670_784, reclaimableObjectCount: 5,

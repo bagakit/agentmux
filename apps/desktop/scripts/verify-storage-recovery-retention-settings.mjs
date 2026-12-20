@@ -11,8 +11,8 @@ const evidence = mkdtempSync(join(base, 'run-'))
 const cases = []
 const frontend = 'apps/desktop/test/vitest.storage-recovery-retention-settings.config.mts'
 const protocol = 'packages/core/test/vitest.storage-recovery-rpc.config.mts'
-const sourceFiles = ['apps/desktop/src/renderer/src/components/settings/modules/general.tsx',
-  'apps/desktop/src/renderer/src/components/settings/GeneralSettingsPane.tsx',
+const sourceFiles = ['apps/desktop/src/renderer/src/components/settings/modules/diagnostics-recovery.tsx',
+  'apps/desktop/src/renderer/src/components/settings/WorkbenchRecoverySettingsPane.tsx',
   'apps/desktop/src/renderer/src/components/settings/RecoveryRetentionSettings.tsx', 'apps/desktop/src/main/runtime-controller.ts',
   'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/preload/index.ts']
 const sourceDigests = Object.fromEntries(sourceFiles.map(path => [path, createHash('sha256').update(readFileSync(join(root, path))).digest('hex')]))

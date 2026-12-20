@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { candidateAlias } from './candidate-package-resolve.mjs'
 import { dimensions } from './fixtures/settings-evaluation/analysis.mjs'
 
 export function parseOptions(args) {
@@ -33,7 +34,7 @@ export function parseOptions(args) {
       if (new Set(options.sizes.map(size => size.join('x'))).size !== options.sizes.length) throw new Error('Viewport sizes must be unique.')
     } else options.output = resolve(value)
   }
-  if (options.recoveryRetention && !options.sections) options.sections = ['general']
+  if (options.recoveryRetention && !options.sections) options.sections = ['diagnostics-recovery']
   return options
 }
 
@@ -70,7 +71,10 @@ async function capture(options) {
   try {
     await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' },
       define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
-      resolve: { alias: { ...radixOverlayAliases, ...noteParsingAliases, '@desktop': join(desktop, 'src') }, dedupe: ['react', 'react-dom'] },
+      resolve: { alias: [
+        ...Object.entries({ ...radixOverlayAliases, ...noteParsingAliases, '@desktop': join(desktop, 'src') }).map(([find, replacement]) => ({ find, replacement })),
+        candidateAlias(root, { browser: true, source: true })
+      ], dedupe: ['react', 'react-dom'] },
       plugins: [react()], build: { outDir: join(out, 'compiled'), emptyOutDir: true, minify: false, sourcemap: false, target: 'esnext' } })
     candidate.compiledSha256 = await compiledDigest(join(out, 'compiled'))
     const code = await new Promise((done, fail) => {

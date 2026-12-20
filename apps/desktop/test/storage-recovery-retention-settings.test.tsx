@@ -12,9 +12,9 @@ import type { RecoveryRetentionPlan, RecoveryRetentionPolicy } from '@agentmux/c
 const dom = composerDOM()
 const fence = { runtimeId: 'original-runtime', ownerInstanceId: 'original-instance' }
 const basis: RecoveryRetentionPolicy = { ordinaryGenerations: 5, defaultOrdinaryGenerations: 2, configuration: 'existing' }
-const oldPoint = { generationId: 'remove-original-point', createdAt: 1_800_000_000_000 }
+const oldPoint = { generationId: 'remove-original-point', createdAt: 365 * 86_400_000 }
 const protectedPoint: RecoveryRetentionPlan['extraRetainedGenerations'][number] = {
-  generationId: 'keep-protected-point', createdAt: 1_800_000_000_001, reasons: ['restore-operation', 'source-coverage', 'member-coverage'],
+  generationId: 'keep-protected-point', createdAt: oldPoint.createdAt + 1, reasons: ['restore-operation', 'source-coverage', 'member-coverage'],
   sources: [{ sourceId: 'core.sessions', latestComplete: true, memberCount: 0 }, { sourceId: 'provider.native', latestComplete: false, memberCount: 3 }]
 }
 const planHash = 'a'.repeat(64)
@@ -72,7 +72,7 @@ it('opens the real settings result and confirms only the exact reviewed recovery
     expect(f.methods()).not.toContain('storage.retention.inspect')
     await edit(dom.container.querySelector('[aria-label="Search settings"]')!, 'Recovery point retention')
     await dom.click('[data-settings-search-result="diagnostics-recovery:recovery-point-retention"]')
-    expect(field().textContent).toContain('Currently keeping 5 · Default 2')
+    expect(field().textContent).toContain('Current limit 5 · Default 2')
     expect(input().value).toBe('5')
     await edit(input(), '1.5')
     expect(action('Review change').disabled).toBe(true)
@@ -97,10 +97,32 @@ it('opens the real settings result and confirms only the exact reviewed recovery
     expect(f.forward.mock.calls.find(([method]) => method === 'storage.retention.apply')?.slice(1)).toEqual([
       { ordinaryGenerations: 2, planHash }, { transport: 'unix' }, fence
     ])
-    expect(field().textContent).toContain('Saved window 2 · Default 2')
+    expect(field().textContent).toContain('Saved limit 2 · Default 2')
     expect(field().textContent).toContain('Removed 1 recovery point. Reclaimed 16 MB')
     expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
     expect(f.client.submitAgentPrompt).not.toHaveBeenCalled()
+  } finally { await f.dispose() }
+})
+
+it('shows the default limit without promising a backup when the workbench has no recovery points', async () => {
+  const f = await host()
+  try {
+    f.publish({ ordinaryGenerations: 1, defaultOrdinaryGenerations: 1, configuration: 'default' })
+    vi.spyOn(api.workbenchRecovery, 'inspect').mockResolvedValue({
+      document: { availability: 'present', state: 'admitted', canRestore: false, issue: null, checkedAt: protectedPoint.createdAt + 1 },
+      inventory: { state: 'available', owner: fence, candidates: [], complete: true }
+    })
+    await dom.render(<SettingsPanel onClose={() => {}} navigationRequest={{ section: 'diagnostics-recovery', field: 'recovery-point-retention' }} />)
+    expect(dom.container.textContent).toContain('No retained recovery point covers this workbench.')
+    expect(input().value).toBe('1')
+    expect(field().textContent).toContain('Default limit 1')
+    expect(field().textContent).toContain('Changing this limit doesn’t create a backup.')
+    expect(field().textContent).toContain('amux storage backup create')
+    await edit(input(), '3')
+    expect(field().textContent).toContain('Default limit 1')
+    await click(action('Save retention'))
+    expect(field().textContent).toContain('Saved limit 3 · Default 1')
+    expect(f.methods().filter(method => method.startsWith('storage.'))).toEqual(['storage.retention.inspect', 'storage.retention.preview', 'storage.retention.apply'])
   } finally { await f.dispose() }
 })
 
@@ -112,7 +134,7 @@ it('saves an impact-free increase through the owner without a removal prompt', a
     await click(action('Save retention'))
     expect(dialog()).toBeNull()
     expect(f.methods().filter(method => method.startsWith('storage.retention'))).toEqual(['storage.retention.inspect', 'storage.retention.preview', 'storage.retention.apply'])
-    expect(field().textContent).toContain('Saved window 8 · Default 2')
+    expect(field().textContent).toContain('Saved limit 8 · Default 2')
   } finally { await f.dispose() }
 })
 
@@ -150,7 +172,7 @@ it('lets the user leave a pending confirmation while the original application co
     expect(dialog()).toBeNull()
     expect(action('Saving…').disabled).toBe(true)
     await act(async () => finish())
-    expect(field().textContent).toContain('Saved window 2 · Default 2')
+    expect(field().textContent).toContain('Saved limit 2 · Default 2')
     expect(f.methods().filter(method => method === 'storage.retention.apply')).toHaveLength(1)
   } finally { await f.dispose() }
 })

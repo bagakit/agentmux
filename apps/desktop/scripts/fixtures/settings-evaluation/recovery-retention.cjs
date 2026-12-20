@@ -22,11 +22,21 @@ async function captureRecoveryRetention({ win, evaluate, out, variants }) {
     writeFileSync(join(out, name), image.resize({ width: variant.width, height: variant.height }).toPNG())
     frames.push({ name, stage, ...variant })
   }
-  await evaluate('settingsEvaluation.prepareRecoveryRetention()')
-  for (const variant of variants) {
+  async function openRetention(variant, options = {}) {
     win.setContentSize(variant.width, variant.height)
-    await evaluate(`settingsEvaluation.appearance(${JSON.stringify(variant.mode)}); settingsEvaluation.show('appearance'); settingsEvaluation.show('general')`)
-    await until(`${field}?.querySelector('input')?.value === '2'`, 'The actual General settings field loads its fixture policy.')
+    await evaluate(`settingsEvaluation.prepareRecoveryRetention(${JSON.stringify(options)}); settingsEvaluation.appearance(${JSON.stringify(variant.mode)});
+      settingsEvaluation.show('appearance'); settingsEvaluation.show('diagnostics-recovery')`)
+    await until(`${field}?.closest('details')?.querySelector('summary') != null`, 'The Diagnostics & recovery disclosure is mounted.')
+    await evaluate(`${field}.closest('details').querySelector('summary').click()`)
+    await until(`${field}?.querySelector('input')?.value === '${options.useDefault ? 1 : 2}'`, 'The opened field loads its fixture policy.')
+    await evaluate(`${field}.scrollIntoView({block:'center'})`)
+  }
+  const fresh = { mode: 'light', width: 480, height: 680 }
+  await openRetention(fresh, { useDefault: true })
+  await wait(300)
+  await capture(fresh, 'default')
+  for (const variant of variants) {
+    await openRetention(variant)
     {
       await evaluate(`${field}.scrollIntoView({block:'center'}); ${field}.querySelector('[aria-expanded=false]').click()`)
       await until(`${field}.textContent.includes('Used by a restore operation')`, 'The same-window read shows the original reasons.')
@@ -58,10 +68,8 @@ async function captureRecoveryRetention({ win, evaluate, out, variants }) {
     await capture(variant, 'applying')
   }
   const reduced = { mode: 'dark', width: 480, height: 520 }
-  win.setContentSize(reduced.width, reduced.height)
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-  await evaluate('settingsEvaluation.prepareRecoveryRetention(true); settingsEvaluation.appearance("dark"); settingsEvaluation.show("appearance"); settingsEvaluation.show("general")')
-  await until(`${field}?.querySelector('input')?.value === '2'`, 'The short dialog fixture loads.')
+  await openRetention(reduced, { longId: true })
   await evaluate(`${field}.querySelector('input').focus(); ${field}.querySelector('input').select()`)
   await win.webContents.insertText('1')
   await until(`${field}.querySelector('button').textContent === 'Review change'`, 'The short dialog trigger is ready.')
@@ -69,7 +77,7 @@ async function captureRecoveryRetention({ win, evaluate, out, variants }) {
   await until(`${dialog}?.textContent.includes('15f1a9b587c1c2e3')`, 'The actual short retention confirmation loads.')
   await wait(180)
   await capture(reduced, 'reduced-motion')
-  return { boundary: 'Real General Settings Renderer, shared confirmation and CSS. Fixture retention observations and held apply, isolated Electron profile. No production Host, stored backups or healthy Run accessed.', frames }
+  return { boundary: 'Real Diagnostics & recovery Renderer, shared confirmation and CSS. Fixture readable workbench with no covering points, retention observations and held apply, isolated Electron profile. No production Host, stored backups or healthy Run accessed.', frames }
 }
 
 module.exports = { captureRecoveryRetention }
