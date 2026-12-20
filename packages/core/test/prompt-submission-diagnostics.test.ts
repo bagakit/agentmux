@@ -740,16 +740,26 @@ it.each(['single-phase', 'two-phase'] as const)('consumes done atomically for ma
   await fixture.coordinator.submitInputPlan(fixture.registry.get(stored.agentSessionId), run(bytes * 2), 'auto-new', 'next', plan, agentPromptCondition(fixture.registry.get(stored.agentSessionId)), '["run-1",2]', undefined, false, undefined, bytes * 2)
   expect(fixture.kernel.input).toHaveBeenCalledTimes(writes * 3)
 })
-it('reuses the original single-phase operation and byte range after an unknown outcome', async () => {
+it.each(['unknown', 'acknowledged'] as const)('preserves the single-phase operation and byte range after %s', async outcome => {
   const stored = session(); stored.semanticStatus = { state: 'done', source: 'native-hook', observedAt: 1 }
-  const fixture = await coordinatorFixture(stored)
+  const fixture = await coordinatorFixture(stored), runtime = chunkRuntime()
+  runtime.bind(fixture)
+  if (outcome === 'unknown') runtime.fail(1, 'unknown')
   const plan = { kind: 'single-phase' as const, data: 'next\r' }
-  await fixture.coordinator.submitInputPlan(stored, fixture.currentRun, 'auto', 'next', plan, agentPromptCondition(stored), '["run-1",1]', undefined, false, undefined, 0)
+  const submit = (byte: number) => {
+    const current = fixture.registry.get(stored.agentSessionId)
+    return fixture.coordinator.submitInputPlan(current, runtime.current(), 'auto', 'next', plan, agentPromptCondition(current),
+      '["run-1",1]', undefined, false, undefined, byte)
+  }
+  if (outcome === 'unknown') await expect(submit(0)).rejects.toMatchObject({ controlFailure: { disposition: 'unknown' } })
+  else await submit(0)
   const first = fixture.kernel.input.mock.calls[0]!
+  expect(first).toEqual(['run-1', expect.objectContaining({ expectedByte: 0 })])
   await fixture.registry.update(stored.agentSessionId, stored.run, (current) => ({ ...current,
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: 2 }, updatedAt: Date.now() }))
-  await fixture.coordinator.submitInputPlan(fixture.registry.get(stored.agentSessionId), run(5), 'auto', 'next', plan, agentPromptCondition(fixture.registry.get(stored.agentSessionId)), '["run-1",1]', undefined, false, undefined, 5)
-  expect(fixture.kernel.input.mock.calls).toEqual([first, first])
+  await submit(5)
+  expect(fixture.kernel.input.mock.calls).toEqual(outcome === 'unknown' ? [first, first] : [first])
+  expect([...runtime.applied.values()]).toEqual([{ startByte: 0, endByte: 5, data: Buffer.from(plan.data) }])
   expect(fixture.registry.get(stored.agentSessionId).promptCompletionAdmission).toMatchObject({ startByte: 0, endByte: 5 })
 })
 
@@ -765,8 +775,10 @@ function chunkRuntime() {
         const data = Buffer.from(op.data), prior = applied.get(op.operationId)
         writes.push({ operationId: op.operationId, expectedByte: op.expectedByte, data })
         const stored = fixture.registry.get('agent-1'), submission = stored.terminalPromptSubmission
+        const single = stored.promptCompletionAdmission!
         const claims = submission ? [submission.payload, submission.submit].flatMap(phase => phase.chunks ?? [phase])
-          : stored.promptCompletionAdmission!.chunks!
+          : single.chunks ?? [{ operationId: single.operationId, acknowledged: single.acknowledged === true,
+            inputByteRange: { startByte: single.startByte, endByte: single.endByte } }]
         expect(claims.find(claim => claim.operationId === op.operationId)).toMatchObject({
           inputByteRange: { startByte: op.expectedByte, endByte: op.expectedByte + data.length }, acknowledged: false })
         const frame: ClientFrame = { type: 'request', request: { type: 'recoverable_input', operation: {
