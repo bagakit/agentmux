@@ -10,8 +10,10 @@ import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, j
 import { discoveryCursor, discoverySize } from './discovery.js'
 import { openHistoryWindow } from './history.js'
 import { accountChanged, larkCli, loginRequired, unconfirmed } from './lark-cli.js'
+import { humanChannelDefinitions } from '../human-catalog.js'
+import { issue } from './collection-issue.js'
 
-const adapterId = 'feishu-cli'
+const { id: adapterId, capabilities } = humanChannelDefinitions.larkCli
 const profileName = /^[^\s\p{Cc}/\\]{1,64}$/u
 const identityPath = '/authen/v1/user_info'
 const sourceInvalid = () => new AgentMuxError(
@@ -161,7 +163,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
       const user = await verify(selection(source.accountId), signal)
       return user.resource(event, key, current)
     },
-    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'on-demand'],
+    capabilities,
     selfSenderId(accountId) { return parseAccount(accountId)?.openId },
     nativeAccount(accountId) {
       const account = parseAccount(accountId)
@@ -172,7 +174,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     backgroundSource({ adapterId: origin, accountId, channelId }) {
       const account = parseAccount(accountId)
       if (origin === adapterId && account?.brand === 'feishu' && /^oc_[\w-]+$/u.test(channelId))
-        return { adapterId: 'feishu', accountId: account.openId, channelId }
+        return { adapterId: humanChannelDefinitions.larkApi.id, accountId: account.openId, channelId }
       return undefined
     },
     async accounts(signal) {
@@ -222,5 +224,16 @@ export function createFeishuCliContextChannel(): UserContextChannel {
       const user = await verify(selection(source.accountId), signal)
       return page.decode(await user.read(messages, page.params, assertCurrent)).result
     }
+  }
+}
+
+export const feishuCli = {
+  create: createFeishuCliContextChannel,
+  issues: {
+    FEISHU_CLI_UNAVAILABLE: 'Lark CLI is unavailable. Check its installation and PATH on this Host.',
+    FEISHU_CLI_LOGIN_REQUIRED: 'Sign in to Lark CLI with the original account on this Host, then retry.',
+    FEISHU_CLI_ACCOUNT_MISMATCH: issue.account,
+    FEISHU_CLI_READ_UNCONFIRMED: 'Lark CLI did not confirm the read. Check the CLI and connection, then retry.',
+    'FEISHU-CLI_CONTEXT_PAGE_INVALID': issue.page
   }
 }

@@ -1,11 +1,24 @@
 import { createHash } from 'node:crypto'
 import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { messageTs, object, slackId, SlackRateLimit, userId } from '../adapters/slack/protocol.js'
-import { ContextAccessError, readPage, userToken } from './access.js'
+import { ContextAccessError, readPage, userToken, type TokenAccount } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
 import { discoveryCursor, discoveryPage, discoverySize } from './discovery.js'
 import { checkSlackResource, downloadSlackFile, slackFileLabel, slackMessageParts } from './slack-content.js'
 import { historyWindow, openHistoryWindow, openLiveWindow } from './history.js'
+import { humanChannelDefinitions } from '../human-catalog.js'
+import { issue } from './collection-issue.js'
+
+const { id: adapterId, capabilities } = humanChannelDefinitions.slack
+const slackAccount = {
+  id: adapterId,
+  accountPattern: /^T[A-Z0-9]+:[UW][A-Z0-9]+$/u,
+  acceptsToken: token => /^xoxp-[\w-]+$/u.test(token),
+  createVerifier() {
+    const { verify } = createSlackAccess()
+    return async (token, signal) => (await verify(token, signal)).accountId
+  }
+} satisfies TokenAccount
 
 // Unlisted apps can be limited to 15 results. Read a single native page, including short pages.
 const pageSize = 15
@@ -30,7 +43,7 @@ function timestamp(ms: number, tail: '000' | '999') {
 }
 
 function checkSource(source: ContextSource) {
-  if (source.adapterId !== 'slack' || !accountIdFor('slack', source.accountId) || !/^[CGD][A-Z0-9]+$/u.test(source.channelId))
+  if (source.adapterId !== adapterId || !accountIdFor(slackAccount, source.accountId) || !/^[CGD][A-Z0-9]+$/u.test(source.channelId))
     throw new AgentMuxError('Choose an exact Slack team:user account and conversation ID.', 'SLACK_CONTEXT_SOURCE_INVALID')
 }
 
@@ -124,7 +137,7 @@ function conversationMode(channel: Record<string, unknown>, id: string) {
   if ((channel.is_im === false || channel.is_im === undefined) && group.includes(true)) return 'group'
 }
 
-export function createSlackAccess() {
+function createSlackAccess() {
   const blocked = new Map<string, SlackRateLimit>()
   function available(scope: string) {
     const limit = blocked.get(scope)
@@ -187,7 +200,7 @@ export function createSlackAccess() {
     const team = slackId(auth.team_id, /^T[A-Z0-9]+$/u)
     const self = userId(auth.user_id)
     const accountId = team + ':' + self
-    if (!accountIdFor('slack', accountId)) throw new AgentMuxError('Slack did not confirm a user identity.', 'SLACK_CONTEXT_ACCOUNT_UNCONFIRMED')
+    if (!accountIdFor(slackAccount, accountId)) throw new AgentMuxError('Slack did not confirm a user identity.', 'SLACK_CONTEXT_ACCOUNT_UNCONFIRMED')
     return { team, self, accountId }
   }
   return { available, read, verify }
@@ -198,9 +211,9 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
   const { available, read, verify } = createSlackAccess()
   async function authenticate(expected?: string, signal?: AbortSignal) {
     signal?.throwIfAborted()
-    if (expected !== undefined && !accountIdFor('slack', expected))
+    if (expected !== undefined && !accountIdFor(slackAccount, expected))
       throw new AgentMuxError('Choose an exact Slack team:user account.', 'SLACK_CONTEXT_SOURCE_INVALID')
-    const token = await userToken('slack', directory, expected)
+    const token = await userToken(slackAccount, directory, expected)
     const identity = await verify(token, signal)
     if (expected !== undefined && expected !== identity.accountId)
       throw new AgentMuxError('Restore the original Slack workspace and user account.', 'SLACK_CONTEXT_ACCOUNT_MISMATCH')
@@ -208,7 +221,7 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
   }
 
   return {
-    adapterId: 'slack',
+    adapterId,
     messageParts: slackMessageParts,
     async resource(source, event, id, current, signal) {
       checkSource(source)
@@ -221,12 +234,12 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       return downloadSlackFile(object(data.file),team,id,token,current,signal)
     },
     // The sender is local to this exact team:user source. Keep the full account key for archive identity.
-    selfSenderId(accountId) { return accountIdFor('slack', accountId) ? accountId.split(':')[1] : undefined },
-    capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'],
-    accounts() { return listAccounts(directory, 'slack') },
+    selfSenderId(accountId) { return accountIdFor(slackAccount, accountId) ? accountId.split(':')[1] : undefined },
+    capabilities,
+    accounts() { return listAccounts(directory, slackAccount) },
     async account(signal, expected?: string) { return (await authenticate(expected, signal)).accountId },
     async discover(accountId, after, assertCurrent, signal) {
-      if (!accountIdFor('slack', accountId))
+      if (!accountIdFor(slackAccount, accountId))
         throw new AgentMuxError('Choose an exact Slack team:user account.', 'SLACK_CONTEXT_SOURCE_INVALID')
       const scope = 'users.conversations:' + accountId.split(':')[0]
       available(scope)
@@ -283,5 +296,19 @@ export function createSlackContextChannel(directory?: string): UserContextChanne
       })
       return result
     }
+  }
+}
+
+export const slack = {
+  create: createSlackContextChannel,
+  credentials: slackAccount,
+  issues: {
+    SLACK_CONTEXT_ACCOUNT_MISMATCH: issue.account,
+    SLACK_CONTEXT_PERMISSION_DENIED: issue.permission,
+    SLACK_CONTEXT_CREDENTIAL_EXPIRED: issue.rejected,
+    SLACK_CONTEXT_CREDENTIAL_REJECTED: issue.rejected,
+    SLACK_CONTEXT_CREDENTIAL_REVOKED: issue.rejected,
+    SLACK_CONTEXT_CREDENTIAL_UNAVAILABLE: issue.unavailable,
+    SLACK_CONTEXT_PAGE_INVALID: issue.page
   }
 }

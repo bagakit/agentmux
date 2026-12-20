@@ -1,8 +1,9 @@
 import { AgentMuxError, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { accountIdFor, listAccounts } from './account-store.js'
-import { request, userIdentity } from './feishu.js'
+import { feishuAccount, request, userIdentity } from './feishu.js'
+import { humanChannelDefinitions } from '../human-catalog.js'
 
-const adapterId = 'feishu-docx'
+const { id: adapterId, capabilities } = humanChannelDefinitions.larkDocument
 const path = '/drive/v1/metas/batch_query?user_id_type=open_id'
 function invalid(): never {
   throw new AgentMuxError('Check the document token, original account and Drive metadata permission. The last observation is retained.', 'FEISHU_DOCUMENT_UNCONFIRMED')
@@ -26,8 +27,8 @@ function resume(source: ContextSource, cursor: string | null) {
 
 export function createFeishuDocumentChannel(directory?: string): UserContextChannel {
   return {
-    adapterId, capabilities: ['account', 'document', 'automation'], automationEvents: ['document'],
-    async accounts() { return { ...await listAccounts(directory, 'feishu'), adapterId } },
+    adapterId, capabilities, automationEvents: ['document'],
+    async accounts() { return { ...await listAccounts(directory, feishuAccount), adapterId } },
     async account(signal, expected) { return (await userIdentity(directory, signal, expected)).accountId },
     openWindow(source, cursor, range) {
       if (range) invalid()
@@ -45,7 +46,7 @@ export function createFeishuDocumentChannel(directory?: string): UserContextChan
       if (failed !== undefined && (!Array.isArray(failed) || failed.length) || !Array.isArray(metas) || metas.length !== 1) invalid()
       const meta = metas[0]
       if (meta?.doc_type !== 'docx' || meta.doc_token !== source.channelId ||
-          !accountIdFor('feishu', meta.latest_modify_user) ||
+          !accountIdFor(feishuAccount, meta.latest_modify_user) ||
           typeof meta.latest_modify_time !== 'string' || !/^[1-9]\d{0,10}$/u.test(meta.latest_modify_time)) invalid()
       const at = Number(meta.latest_modify_time) * 1000
       if (at > Date.now()) invalid()

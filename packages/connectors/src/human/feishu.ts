@@ -2,12 +2,23 @@ import { feishuMessageParts, feishuResourceKeys, feishuResourceType } from './fe
 import { readMessageResource } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
 import { createHash } from 'node:crypto'
-import { ContextAccessError, readPage, userToken } from './access.js'
+import { ContextAccessError, readPage, userToken, type TokenAccount } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
 import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, invalid, messagePage, messagePageBytes, messages, record, topicPage } from './feishu-history.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
 import { AgentMuxError, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuTextBody } from '../adapters/feishu/protocol.js'
+import { humanChannelDefinitions } from '../human-catalog.js'
+import { issue } from './collection-issue.js'
+
+const { id: adapterId, capabilities } = humanChannelDefinitions.larkApi
+export const feishuAccount = {
+  id: adapterId,
+  accountPattern: /^ou_[\w-]+$/u,
+  // The native token is opaque. Do not send recognizable credentials for another service.
+  acceptsToken: token => !/^(?:xox[a-z]|xapp|xwfp)[.-]/iu.test(token),
+  createVerifier: () => verifyFeishuToken
+} satisfies TokenAccount
 
 const origin = 'https://open.feishu.cn/open-apis'
 export async function request(path: string, token: string, signal?: AbortSignal, post?: { kind: 'send' | 'search' | 'metadata'; body: string }): Promise<Record<string, unknown>> {
@@ -40,9 +51,9 @@ export async function request(path: string, token: string, signal?: AbortSignal,
   }
 }
 
-const isOpenId = (id: unknown): id is string => accountIdFor('feishu', id)
+const isOpenId = (id: unknown): id is string => accountIdFor(feishuAccount, id)
 
-export async function verifyFeishuToken(token: string, signal?: AbortSignal) {
+async function verifyFeishuToken(token: string, signal?: AbortSignal) {
   const identity = await request('/authen/v1/user_info', token, signal)
   if (!isOpenId(identity.open_id) || identity.open_id.includes(token))
     throw new AgentMuxError('Feishu did not confirm the user open ID. Check the original user credential.', 'FEISHU_CONTEXT_ACCOUNT_UNCONFIRMED')
@@ -53,7 +64,7 @@ export async function userIdentity(directory?: string, signal?: AbortSignal, exp
   signal?.throwIfAborted()
   if (expected !== undefined && !isOpenId(expected))
     throw new AgentMuxError('Select a Feishu user open ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
-  const token = await userToken('feishu', directory, expected)
+  const token = await userToken(feishuAccount, directory, expected)
   const accountId = await verifyFeishuToken(token, signal)
   if (expected !== undefined && accountId !== expected)
     throw new AgentMuxError('Restore the original Feishu user account.', 'FEISHU_CONTEXT_ACCOUNT_MISMATCH')
@@ -61,7 +72,7 @@ export async function userIdentity(directory?: string, signal?: AbortSignal, exp
 }
 
 async function authenticate(source: ContextSource, directory?: string, signal?: AbortSignal) {
-  if (source.adapterId !== 'feishu' || !isOpenId(source.accountId) || !/^oc_[\w-]+$/u.test(source.channelId))
+  if (source.adapterId !== adapterId || !isOpenId(source.accountId) || !/^oc_[\w-]+$/u.test(source.channelId))
     throw new AgentMuxError('Select a Feishu user open ID and a chat ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
   return (await userIdentity(directory, signal, source.accountId)).token
 }
@@ -94,7 +105,7 @@ function matchesText(body: unknown, expected: string) {
 /** Host-only user channel. Never consult a Bot binding, application token or the CLI's active profile. */
 export function createFeishuContextChannel(directory?: string): UserContextChannel {
   return {
-    adapterId: 'feishu',
+    adapterId,
     messageParts: feishuMessageParts,
     structuredParts: true,
     resourceKeys: feishuResourceKeys,
@@ -109,12 +120,12 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
       })
       return readMessageResource(response)
     },
-    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'send', 'automation'],
+    capabilities,
     selfSenderId(accountId) { return isOpenId(accountId) ? accountId : undefined },
     nativeAccount(accountId) {
       return isOpenId(accountId) ? { namespace: 'feishu', accountId } : undefined
     },
-    accounts() { return listAccounts(directory, 'feishu') },
+    accounts() { return listAccounts(directory, feishuAccount) },
     async account(signal, expected?: string) {
       return (await userIdentity(directory, signal, expected)).accountId
     },
@@ -217,5 +228,21 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
         throw new AgentMuxError('Feishu receipt does not confirm the user, chat and message. Inspect the original operation.', 'FEISHU_CONTEXT_SEND_UNCONFIRMED')
       return { messageId: data.message_id }
     }
+  }
+}
+
+export const feishu = {
+  create: createFeishuContextChannel,
+  credentials: feishuAccount,
+  issues: {
+    FEISHU_CONTEXT_ACCOUNT_MISMATCH: issue.account,
+    FEISHU_CONTEXT_PERMISSION_DENIED: issue.permission,
+    FEISHU_CONTEXT_CREDENTIAL_EXPIRED: issue.rejected,
+    FEISHU_CONTEXT_CREDENTIAL_REJECTED: issue.rejected,
+    FEISHU_CONTEXT_CREDENTIAL_UNAVAILABLE: issue.unavailable,
+    FEISHU_CONTEXT_PAGE_INVALID: issue.page,
+    FEISHU_CONTENT_INVALID: issue.content,
+    FEISHU_EVENT_INVALID: issue.content,
+    FEISHU_IDENTITY_INVALID: 'A message reference or identity could not be verified. This page was not saved.'
   }
 }
