@@ -326,7 +326,9 @@ Focus 在指数缩放时按行更新片段位置。对具备共同坐标系、�
 
 固定高度的轨道内容、身份栏、时间区域和移动片段组分别使用 `content-visibility: auto`。每个面板共享一个 `IntersectionObserver`，在视口上下各预留两行。其余行继续计算工作边界、概览和可访问名称，推迟片段的位置样式与文字、胶片排印。聚焦原生按钮也会恢复绘制。没有观察器时直接完整呈现。浏览器是否采纳提示不影响时刻、焦点顺序、命中和数据更新。Goal 按原始记录复用时间范围、事件顺序与概览，在可用宽度变化时重排标记。
 
-**时间轴的内容投影。** [Focus 片段规则](../../apps/desktop/src/renderer/src/lib/focus-work-clips.ts) 分开处理原消息、工作区间和封面。`focusClipCues` 从已读记录提取有归属的短摘录和惰性图片引用，`focusMessageCues` 按原记录 ID 保留逐条入口。`matchFocusClipCues` 只接纳区间与 Run 可唯一匹配的材料。`focusClipStory` 分别选择摘要、封面和按时刻排列的预览帧。纯图消息不会遮掉说明任务的提问。图像只与各自来源绑定，不根据同段出现推断问答关系。
+[连线路径](../../apps/desktop/src/renderer/src/lib/focus-timeline-route.ts) 按帧共享行缝的占用范围，每层只记录已用横坐标的包围区间。消息按发送时间排序，整组落在时间窗外时在测量端点前跳过。相邻轨道长线直接连接两端，跨行绕障仍按实际遮挡裁切。
+
+**时间轴的内容投影。** [Focus 片段规则](../../apps/desktop/src/renderer/src/lib/focus-work-clips.ts) 分开处理原消息、工作区间和封面。未打开独立阅读窗的轨道只将当前来源的用户和助手消息交给 Core 做会话投影，工具输出不进入片段摘要计算。紧凑投影保留原问题的 Run、自动触发排除标记和回复的结局。阅读窗打开后以其记录为准，空窗也不混用其他来源。`focusClipCues` 从已读记录提取有归属的短摘录和惰性图片引用，`focusMessageCues` 按原记录 ID 保留逐条入口。未署名的回复快照仅作为候选文字，不申请图片、不进入对话计数或追踪。`matchFocusClipCues` 只接纳区间与 Run 可唯一匹配的材料。`focusClipStory` 分别选择摘要、封面和按时刻排列的预览帧。纯图消息不会遮掉说明任务的提问。图像只与各自来源绑定，不根据同段出现推断问答关系。
 
 [片段摘录](../../apps/desktop/src/renderer/src/components/FocusExcerpt.tsx) 只解析有 Markdown 特征的有界消息。静态排印和短标题共用解析结果，标尺宽度变化无需重新解析相同的可见摘录。原文和媒体资格由记录来源决定。
 
