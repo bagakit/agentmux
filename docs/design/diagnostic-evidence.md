@@ -150,6 +150,10 @@ authenticated report 证明原上报者与接收时间，不能创作 Core 输�
 
 手机网页的有限观察覆盖原 `space.ls` 成功但 Space 存在 `issue` 字段的 partial，以及原 typed connection-state 的 boundary／state。原调用失败若报送，只接受有限 typed 失败码，不读取任意错误正文。partial 只保存字段存在、数量和有限完整 opaque Space 引用，不保存或分析 issue 文本；完整原因仍沿原 Space CLI 读取。连接观察不升级为 Session 终局或手机输入资格，Native 与手机消费连接分别保其原边界。
 
+**用户选择分享的截图**与自动观察分开。手机仅在[主动确认分享](behavior/mobile-client.md#网页诊断与更新)后经原认证 RPC 发起 `app.mobile.snapshot.share`，按原设备主体和原操作标识调用 `app.mobile.snapshot.revoke`。Host 用独立随机读取码标识每次准入。持码的原 Mac 本地受管 Agent 以独立请求 `app mobile snapshot read --input -` 提供准确的 `{hostId,readId}`，按 `found` 读取未受信任的 JPEG，`not-retained` 表示当前未保留。没有列举入口。图片和读取码不进 incident，公共读取入口不向手机、批量读取或其他 Host 开放。读取输出须私下处理，用后移除临时副本。
+
+单图上限 512 KiB，每设备最多同时 4 张，每 Host 最多 16 张。Host 仅在当前进程内存中暂存，接收后至多十分钟，撤回、到期或进程退出释放。重复提交原内容不延长授权。撤回或到期后有界保留无图片的原操作记录十分钟，用于拒绝迟到的重放。另一次准入使用新的读取码。设备与进程的记录上限分别为 32 和 128，超限拒绝新分享，原分享仍可撤回。
+
 Agent 沿 `system diagnostics inspect` 的 `client.incident` recent 索引发现原 producer。可用准确 device principal、document 和可选 build、namespace 过滤，再按原 logId 和 authority 精查。查询不授予设备管理权限。
 
 - **未指定档案**　Host 的 Mobile 入口固定读取自己已知的 Mobile 来源。找到的范围仍是 partial，明确未观察 Main 历史。不能随 Desktop 上下线换源或拼接 cursor。
