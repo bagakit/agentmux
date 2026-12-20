@@ -3427,6 +3427,10 @@ function sessionRuns(...values: Array<AgentMuxStoredAgentSession | null>): Agent
   return values.flatMap(value => value ? [value.run, ...value.retiredRuns] : [])
 }
 
+// Owned by one receipt transaction only. The parser may project defaults that
+// are absent on disk, so preserve the raw row separately from its read result.
+type PromptReceiptRow = { stored?: AgentPromptSubmissionRecord }
+
 type SessionWriteRow = {
   original: AgentMuxStoredAgentSession | null
   current: AgentMuxStoredAgentSession | null
@@ -4127,7 +4131,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     }, available)
   }
 
-  private promptAdmission(db: DatabaseSync, agentSessionId: string, run: AgentMuxRunRef, submissionId: string): AgentPromptSubmissionRecord | null {
+  private promptAdmission(db: DatabaseSync, agentSessionId: string, run: AgentMuxRunRef, submissionId: string,
+    receipt?: PromptReceiptRow): AgentPromptSubmissionRecord | null {
     this.assertRecordReadable(db, agentSessionId)
 
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='prompt_admissions'").get()) {
@@ -4135,9 +4140,11 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         .all(agentSessionId, run.runId, JSON.stringify(['submission', submissionId]), JSON.stringify(['original-slot', submissionId]))
       if (rows.length > 1) throw new AgentMuxError('The original input location is ambiguous.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       if (rows[0]) {
-        const original = parsePromptSubmissionRecord(JSON.parse(String(rows[0].json)))
+        const stored = JSON.parse(String(rows[0].json))
+        const original = parsePromptSubmissionRecord(stored)
         if (original.agentSessionId !== agentSessionId || original.run.runId !== run.runId || promptRecordId(original) !== rows[0].record_id) throw new AgentMuxError(
           'The original input object does not match its stored location.', 'INVALID_AGENT_SESSION_STORE')
+        if (receipt) receipt.stored = stored
         return original
       }
     }
@@ -4232,7 +4239,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     await this.enqueue(async () => {
       const id = expected.admission?.submissionId ?? expected.terminalPromptSubmission?.submissionId ?? expected.admission?.operationId
       if (!id) throw new AgentMuxError('The original input has no retained settlement identity.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-      const original = this.promptAdmission(this.db, expected.agentSessionId, expected.run, id)
+      const receipt: PromptReceiptRow = {}
+      const original = this.promptAdmission(this.db, expected.agentSessionId, expected.run, id, receipt)
       if (!samePromptReceiptClaim(original, expected)) throw new AgentMuxError('The original Native receipt changed.', 'STALE_AGENT_SESSION')
       assertPromptRecordWrite(original, next, true); assertPromptSettlement(original, next)
       const row = isDeepStrictEqual(original.admission, next.admission) ? undefined : this.sessionWriteRow(this.db, expected.agentSessionId)
@@ -4240,9 +4248,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       const projected = promptAdmissionRecord(latest)
       if (next.admission && ['native', 'launch'].includes(next.admission.transport ?? 'pty') && row && latest && projected && projected.run.runId === expected.run.runId && promptRecordId(projected) === promptRecordId(expected)) {
         this.saveSession(this.db, { ...latest, promptCompletionAdmission: structuredClone(next.admission!),
-          updatedAt: Math.max(latest.updatedAt, Date.now()) }, false, { row, receipt: true })
+          updatedAt: Math.max(latest.updatedAt, Date.now()) }, false, { row, receipt })
       }
-      this.savePromptAdmission(this.db, next, true)
+      this.savePromptAdmission(this.db, next, true, receipt)
       this.dirty = true
     }, signal, expected.agentSessionId, undefined, false)
   }
@@ -5642,12 +5650,17 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       .run(id, change.intentId, ordinal, JSON.stringify(intent))
     db.prepare('UPDATE sessions SET future_present=1 WHERE id=?').run(id)
   }
-  private savePromptAdmission(db: DatabaseSync, value: AgentPromptSubmissionRecord, receipt = false): void {
+  private savePromptAdmission(db: DatabaseSync, value: AgentPromptSubmissionRecord, receipt = false, row?: PromptReceiptRow): void {
     this.assertRecordReadable(db, value.agentSessionId)
-
-    const row = db.prepare('SELECT json FROM prompt_admissions WHERE session_id=? AND run_id=? AND record_id=?')
-      .get(value.agentSessionId, value.run.runId, promptRecordId(value))
-    const original = row ? JSON.parse(String(row.json)) as AgentPromptSubmissionRecord : undefined
+    const recordId = promptRecordId(value)
+    const exact = row?.stored && row.stored.agentSessionId === value.agentSessionId &&
+      row.stored.run.runId === value.run.runId && promptRecordId(row.stored) === recordId ? row : undefined
+    let original = exact?.stored
+    if (!original) {
+      const selected = db.prepare('SELECT json FROM prompt_admissions WHERE session_id=? AND run_id=? AND record_id=?')
+        .get(value.agentSessionId, value.run.runId, recordId)
+      if (selected) original = JSON.parse(String(selected.json)) as AgentPromptSubmissionRecord
+    }
     retainPromptEvidence(original, value)
     if (isDeepStrictEqual(original, value)) return
     if (original) assertPromptRecordChange(original, value, receipt)
@@ -5656,15 +5669,18 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const { nativeResult, ...stored } = value
     const bytes = JSON.stringify(nativeResult === undefined ? stored : { ...stored, nativeResult })
     db.prepare('INSERT INTO prompt_admissions VALUES (?, ?, ?, ?) ON CONFLICT(session_id,run_id,record_id) DO UPDATE SET json=excluded.json')
-      .run(value.agentSessionId, value.run.runId, promptRecordId(value), bytes)
+      .run(value.agentSessionId, value.run.runId, recordId, bytes)
+    // The Session projection and final receipt share this same writer. Compare
+    // against the exact JSON just persisted, including omitted optional fields.
+    if (exact) exact.stored = JSON.parse(bytes)
     const messageId = originalPromptMessageId(value)
     if (messageId !== undefined && !original) {
       db.exec(promptMessageLocationSchema)
-      db.prepare('INSERT INTO prompt_message_locations VALUES (?, ?, ?, ?)').run(value.agentSessionId, messageId, value.run.runId, promptRecordId(value))
+      db.prepare('INSERT INTO prompt_message_locations VALUES (?, ?, ?, ?)').run(value.agentSessionId, messageId, value.run.runId, recordId)
     }
   }
-  private preservePromptAdmission(db: DatabaseSync, previous: AgentMuxStoredAgentSession | null): void {
-    for (const original of promptAdmissionRecords(previous)) this.savePromptAdmission(db, original)
+  private preservePromptAdmission(db: DatabaseSync, previous: AgentMuxStoredAgentSession | null, row?: PromptReceiptRow): void {
+    for (const original of promptAdmissionRecords(previous)) this.savePromptAdmission(db, original, false, row)
   }
   private deleteSession(db: DatabaseSync, id: string, original = this.sessionWriteRow(db, id).original): void {
     this.startupHistory.forget(id)
@@ -5675,8 +5691,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     db.prepare('DELETE FROM native_bindings WHERE session_id=?').run(id)
   }
   private saveSession(db: DatabaseSync, session: AgentMuxStoredAgentSession, replaceFuture: boolean,
-    { row = this.sessionWriteRow(db, session.agentSessionId), receipt = false, captureNewInput = true }:
-    { row?: SessionWriteRow; receipt?: boolean; captureNewInput?: boolean } = {}): AgentMuxStoredAgentSession {
+    { row = this.sessionWriteRow(db, session.agentSessionId), receipt, captureNewInput = true }:
+    { row?: SessionWriteRow; receipt?: PromptReceiptRow; captureNewInput?: boolean } = {}): AgentMuxStoredAgentSession {
     const id = session.agentSessionId
     const { current, original: previous } = row
     const createsInput=!receipt&&captureNewInput&&newPromptClaim(current??undefined,session)
@@ -5721,8 +5737,10 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     }
     const present = replaceFuture || session.futurePromptIntents !== undefined ? Number(session.futurePromptIntents !== undefined)
       : row.futurePresent
-    this.preservePromptAdmission(db, previous)
-    for (const original of promptAdmissionRecords(session, captureNewInput && newPromptClaim(previous, session))) this.savePromptAdmission(db, original, receipt)
+    this.preservePromptAdmission(db, previous, receipt)
+    for (const original of promptAdmissionRecords(session, captureNewInput && newPromptClaim(previous, session))) {
+      this.savePromptAdmission(db, original, !!receipt, receipt)
+    }
     db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET json=excluded.json,future_present=excluded.future_present,creation_operation=excluded.creation_operation')
       .run(id, JSON.stringify(metadata), present, session.creation?.createOperationId ?? null)
     if (staleRuns.size) {
