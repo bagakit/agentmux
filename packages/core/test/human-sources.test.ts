@@ -66,6 +66,7 @@ const methods = Object.keys(inputs) as (keyof typeof inputs)[]
 it('accepts an adapter display discriminator only on unclassified full originals', () => {
   const original = { ...event, kind:'other', nativeType:'saved_note' }
   expect(parseContextSignal(original)).toEqual(original)
+  expect(() => result('context.item',{ ...outputs['context.item'], event:original },inputs['context.item'])).toThrow()
   for (const extra of [{kind:'text'}, {text:'',deleted:true}, {text:'',retained:'metadata'},
     {nativeType:' '}, {nativeType:'note/read'}, {nativeType:'x'.repeat(65)}, {nativeType:[]}
   ]) expect(() => parseContextSignal({ ...original,...extra })).toThrow()
