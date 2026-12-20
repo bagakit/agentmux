@@ -134,6 +134,13 @@ Workspace identity. Discover the actual Project again with app snapshot.
 Paths are preserved including trailing spaces; no shell expansion or trimming occurs.
 The owner interprets the optional name and reports changed=false for an unchanged registration.
 
+Use `amux settings workspaces migrate --input <file|->` on the original local Desktop.
+Preview with {"step":"preview","source":{"id":"old","runtimeId":"original"},"target":{"id":"new","runtimeId":"current"}}.
+Inspect all returned items. Send the same pair with step "apply" and the exact returned planId
+to recheck and back up the original workface before registering verified existing directories.
+The receipt includes backupPath and per-directory outcomes. Preview again after uncertainty.
+No files, sessions, credentials or device grants are transferred.
+
 Browser-link forget accepts a literal scheme or --input carrying exactly {"scheme": string}.
 Use amux settings browser-links forget --input <file|-> for the JSON carrier.
 An empty scheme and option-looking scheme are literal values; use JSON for a stored key

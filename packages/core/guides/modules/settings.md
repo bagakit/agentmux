@@ -155,6 +155,14 @@ to equal that reviewed connection; a same-ID replacement rejects only this regis
 preserves the original input. Without the optional snapshot, registration retains the ordinary
 current committed-Host semantics.
 
+For a replaced SSH instance, use `settings workspaces migrate --input <file|->` on the
+local Desktop owner. The RPC method `settings.workspaces.migrate` takes {input} with
+source and target {id,runtimeId} and step "preview". Review the named directories before
+step "apply" with the returned planId. Apply rechecks the pair and directory identities,
+saves a private backup even if nothing can be added, and reports backupPath and item outcomes.
+Only directories present on the new instance are registered. A new preview can reconcile
+an interrupted registration. Original views, drafts and sessions remain on their original owner.
+
 ## Node management
 
 For full-policy preparation, an authenticated managed Agent on the original user operator

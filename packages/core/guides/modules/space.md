@@ -156,6 +156,11 @@ a path string or a Node-published root is not an execution or sharing grant.
 
 <!-- amux:generated command:space.folder.inspect -->
 
+A standalone headless Core serves its own durable Folder registrations to admitted
+Mesh devices without a Desktop. Discover the registered workspace and Zone on that
+Runtime, then use file.stat, file.list and file.read with the original expected resource.
+A replaced directory requires a new inspection. File edits require a writable Files owner.
+
 An explicit register may use the full {runtimeId,directory,workspaceId?} request, retaining
 the exact returned directory and witness. Only the transport-approved original user/device
 may admit a new root. The Source rechecks the physical directory at admission, reuses
