@@ -17,6 +17,7 @@
     "focus-early-titles": "apps/mobile/test/mobile-focus-availability.test.tsx",
     "mobile-question-navigation": "apps/mobile/test/mobile-focus-request.test.tsx",
     "mote-thread-recovery": "apps/mobile/test/mobile-mote-default-entry.test.tsx",
+    "original-activity": "apps/mobile/test/conversation-activity-observation.test.tsx",
     "original-reading-window": "apps/mobile/test/mobile-mote-reading-protection.test.tsx",
     "reading-return-geometry": "apps/mobile/scripts/fixtures/mobile-product-redesign/conversation-status.cjs",
     "reading-return-hit": "apps/mobile/scripts/fixtures/mobile-product-redesign/auxiliary-density.cjs",
@@ -43,6 +44,7 @@
   },
   "coverage": {
     "performance": [
+      "original-activity",
       "hidden-directory-cost",
       "focus-early-titles",
       "terminal-reader",
@@ -65,5 +67,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "8ea90d63c915de0f8a541b64b9463b717f746dd40e06e2549a4b2d511f921907"
+  "revision": "b952949622970d89aa9de4a2c290169d5bc4069d89182cee9352e98265600b5c"
 }

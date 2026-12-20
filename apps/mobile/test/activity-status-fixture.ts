@@ -12,6 +12,6 @@ export function activityStatus(session: AgentMuxAgentSession, process: AgentMuxR
       workspacePath: session.workspacePath, pid: null, state: process, cols: null, rows: null, observedAt, latestOutputBytes: 0, acceptedInputBytes: null, nativeService: null },
     capabilities,
     observation: observeAgent({ process, status: currentAgentSemanticStatus(session.semanticStatus) ?? { state: 'running', source: 'run-process', observedAt },
-      retainedStatus: session.semanticStatus, timelineCapability: capabilities.timeline, awaitingRequest: session.pendingInteraction !== undefined, terminalCapabilityUnverified: session.terminalCapability !== undefined }, observedAt)
+      retainedStatus: session.semanticStatus, ...(session.nativeSubagents ? { subagentSessions: session.nativeSubagents } : {}), timelineCapability: capabilities.timeline, awaitingRequest: session.pendingInteraction !== undefined, terminalCapabilityUnverified: session.terminalCapability !== undefined }, observedAt)
   }
 }

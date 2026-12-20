@@ -5,7 +5,7 @@ import { MobileConversationSurface } from '../src/conversation/MobileConversatio
 import { useHostedConversation } from '../src/conversation/use-hosted-conversation'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { fixture, mount, mounted, paste, editor, button } from './conversation-fixture'
+import { fixture, mount, mounted, paste, editor, button, click } from './conversation-fixture'
 import { activityStatus } from './activity-status-fixture'
 
 beforeEach(async () => {
@@ -117,16 +117,66 @@ it('refreshes the selected Session for its exact removed Run without an optional
   expect(editor(view.element)).toBe(input); expect(input.textContent).toBe('Keep the selected Run draft')
   expect(f.submit).not.toHaveBeenCalled()
 })
+it('does not infer current work from an aggregate history timestamp', async () => {
+  const f = prepared(), at = Date.now()
+  const historical = { state: 'done', source: 'native-hook', observedAt: at - 2000, aggregateActivityAt: at } as const
+  f.original.semanticStatus = historical
+  const view = await mount(<MobileConversationSurface {...props(f)} />)
+  expect(f.status).toHaveBeenCalledWith(f.original.agentSessionId)
+  expect(view.element.querySelector('.mobile-active-state')).toBeNull()
+})
+
 it('uses Core aggregate activity and its exact evidence time without rewriting the retained completion', async () => {
   const f = prepared(), at = Date.now()
-  f.original.semanticStatus = { state: 'done', source: 'native-hook', observedAt: at - 2000, aggregateActivityAt: at }
+  f.original.semanticStatus = { state: 'done', source: 'native-hook', observedAt: at - 2000 }
+  f.original.nativeHandle = { kind: 'provider', providerId: f.original.providerId, sessionId: 'original-native' }
+  f.original.nativeSubagents = { run: f.original.run, providerId: f.original.providerId, nativeSessionId: 'original-native',
+    unconfirmed: false, sessions: [{ nativeAgentId: 'child', hookReceiptId: 'child-start', phase: 'running', state: 'working', observedAt: at }] }
   const p = props(f), view = await mount(<MobileConversationSurface {...p} />)
   const state = view.element.querySelector('.mobile-active-state')!
   expect(state.textContent).toBe('正在执行')
   expect(state.getAttribute('title')).toBe(`最后观察：${new Date(at).toLocaleString()}`)
   await view.render(<MobileConversationSurface {...p} connection={{ state: 'disconnected', message: 'Original connection unavailable' }} />)
+  expect(view.element.querySelector('.mobile-active-state')).toBe(state)
+  expect(state.getAttribute('data-activity-current')).toBe('false')
   expect(state.textContent).toBe('最近观察：执行中')
   expect(state.getAttribute('title')).toBe(`最后观察：${new Date(at).toLocaleString()}`)
   expect(f.original.semanticStatus.state).toBe('done')
   expect(f.submit).not.toHaveBeenCalled()
+})
+
+it.each(['confirmed', 'unconfirmed', 'status-failed', 'status-pending'] as const)('rechecks a missed restore when returning to a parked reader (%s)', async mode => {
+  const f = prepared(), p = props(f)
+  const native = { instanceId: 'original-daemon', ownership: 'owned', hostId: 'local', buildIdentity: 'fixture', protocolVersion: 1, processId: 123 } as const
+  let confirmed = true
+  f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'original-runtime', ownerInstanceId: 'original-owner', protocolVersion: 2,
+    processId: 123, availability: 'connected', ctxmux: confirmed ? native : null })
+  const connection = (state: 'lost' | 'restored') => act(async () => f.emit({ type: 'connection-state', state,
+    observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' }, evidence: { source: 'agentmux', observedAt: Date.now() } }))
+  const view = await mount(<MobileConversationSurface {...p} />)
+  const current = () => view.element.querySelector('.mobile-active-state')?.getAttribute('data-activity-current')
+  expect(current()).toBe('true')
+  await paste(view.element, 'Draft across parked recovery')
+  confirmed = false
+  await connection('lost')
+  expect(current()).toBe('false')
+  await view.render(<MobileConversationSurface {...p} visible={false} />)
+  confirmed = mode !== 'unconfirmed'
+  if (mode === 'status-failed') f.status.mockRejectedValue(new Error('Activity unavailable'))
+  if (mode === 'status-pending') f.status.mockImplementation(() => new Promise(() => {}))
+  if (confirmed) await connection('restored')
+  f.status.mockClear()
+  await view.render(<MobileConversationSurface {...p} />)
+  expect(f.status).toHaveBeenCalledWith(f.original.agentSessionId)
+  expect(current()).toBe(String(mode === 'confirmed'))
+  expect(editor(view.element).textContent).toContain('Draft across parked recovery')
+  expect(f.submit).not.toHaveBeenCalled()
+  await click(button(view.element, 'Send'))
+  if (confirmed) {
+    expect(f.submit).toHaveBeenCalledOnce()
+    expect(f.submit.mock.calls[0]![0]).toMatchObject({ agentSessionId: f.original.agentSessionId, expectedRun: f.original.run })
+  } else {
+    expect(f.submit).not.toHaveBeenCalled()
+    expect(editor(view.element).textContent).toContain('Draft across parked recovery')
+  }
 })
