@@ -987,7 +987,7 @@ it.each(['chat', 'thread'])('retains a full %s body when a topic page returns th
   expect(methods).toEqual(Array(4).fill('context.history'))
 })
 
-it('reads one detailed parent across pages for an opened reply without a thread handle and keeps it out of chat', async () => {
+it.each(['detailed','structured'] as const)('reads one %s parent across pages for an opened reply without a thread handle and keeps it out of chat', async rich => {
   const reply = row('reply', 9, { parentId: picture.id })
   history.mockImplementation(async request => {
     if (request.referencesOf) return { source, events: [reply, picture], next: null,
@@ -995,10 +995,10 @@ it('reads one detailed parent across pages for an opened reply without a thread 
     if (request.after) return { source, events: [row('gap', 5)], next: 5 }
     return { source, events: [reply, row('nearby', 8)], next: 8 }
   })
-  await dom.render(<MessageTimeline item={detailed} collected={false} />)
+  await dom.render(<MessageTimeline item={{...detailed,canReadRichHistory:rich}} collected={false} />)
   expect(history).toHaveBeenCalledTimes(1)
   await dom.click('.hi-quote')
-  expect(referenceReads()).toEqual([{ source, recent: true, order: 'sent', bodies: true, rich: 'detailed', referencesOf: 9 }])
+  expect(referenceReads()).toEqual([{ source, recent: true, order: 'sent', bodies: true, rich, referencesOf: 9 }])
   expect(thread()?.querySelector('[aria-label="View profile · Casey"]')).not.toBeNull()
   expect(thread()?.querySelector('[data-message-id="picture"]')?.textContent).toContain('Original draft')
   expect(thread()?.querySelector('.hi-resource')?.textContent).toContain('draft.png')
@@ -1013,7 +1013,7 @@ it('reads one detailed parent across pages for an opened reply without a thread 
   expect(thread()?.querySelector('img')?.getAttribute('src')).toBe('blob:sketch')
   await dom.click('.hi-log .hi-earlier')
   expect(history.mock.calls.at(-1)?.[0]).toEqual({ source, recent: true, order: 'sent', bodies: true,
-    rich: 'detailed', limit: 20, after: 8, beforeAt: 8000 })
+    rich, limit: 20, after: 8, beforeAt: 8000 })
   expect(history).toHaveBeenCalledTimes(3)
   expect(messages()).toEqual(['message gap', 'message nearby', 'message reply'])
   await dom.click('[aria-label="Back to messages"]')

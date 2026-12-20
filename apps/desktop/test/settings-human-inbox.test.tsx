@@ -460,7 +460,7 @@ it('keeps previews in send order after backfill and crosses equal timestamps wit
   history.mockResolvedValueOnce({ source: first, events: [latest, old], next: old.sequence })
     .mockResolvedValueOnce({ source: first, events: [{ ...old, sequence: 999, id: 'peer', text: 'Same instant' }], next: null })
   await dom.render(<HumanInbox />)
-  expect(api.userContext.call).toHaveBeenCalledWith('context.sources', { previews: true, order: 'sent', rich:'detailed' })
+  expect(api.userContext.call).toHaveBeenCalledWith('context.sources', { previews: true, order: 'sent', rich:'structured' })
   expect(rail()[0]?.title).toContain(first.accountId)
   await act(async () => rail()[0]!.click())
   await click('Earlier messages')
@@ -479,6 +479,7 @@ it('negotiates rich and sent fields on the first directory read and does not swi
     .mockRejectedValueOnce(unsupported)
   await dom.render(<HumanInbox />)
   expect(directory.mock.calls.map(([query]) => query)).toEqual([
+    { previews: true, order: 'sent', rich: 'structured' },
     { previews: true, order: 'sent', rich: 'detailed' },
     { previews: true, order: 'sent', rich: 'styled' },
     { previews: true, order: 'sent', rich: true },
@@ -618,7 +619,7 @@ it('refreshes a selected conversation beyond the first directory page and discar
   directory.mockImplementation(async ({ source }) => source ? { sources: [updated], next: null } : page)
   history.mockResolvedValueOnce({ source: second, events: [incoming], next: null })
   await dom.click('[aria-label="Refresh conversations"]')
-  expect(directory).toHaveBeenLastCalledWith({ source: second, previews: true, order: 'sent', rich:'detailed' })
+  expect(directory).toHaveBeenLastCalledWith({ source: second, previews: true, order: 'sent', rich:'structured' })
   expect(rail()).toHaveLength(2)
   expect(rail()[0]?.getAttribute('aria-current')).toBe('true')
   expect(rail()[0]?.textContent).toContain(incoming.text)
@@ -787,9 +788,10 @@ it.each(['clear','stop','hide'])('stops after an in-flight local directory page 
 })
 
 it.each([
-  {rich:'detailed', attempts:['detailed']},
-  {rich:'styled', attempts:['detailed','styled']},
-  {rich:true, attempts:['detailed','styled',true]}
+  {rich:'structured', attempts:['structured']},
+  {rich:'detailed', attempts:['structured','detailed']},
+  {rich:'styled', attempts:['structured','detailed','styled']},
+  {rich:true, attempts:['structured','detailed','styled',true]}
 ] as const)('reuses the negotiated $rich format on subsequent pages, history and expanded messages', async ({rich,attempts}) => {
   const item = { ...base, source: first, canReadRichHistory: rich }
   for (const format of attempts.slice(0,-1)) directory.mockRejectedValueOnce(Object.assign(Error('Unsupported ' + format), { code:'INVALID_CONTROL_REQUEST' }))
@@ -807,11 +809,11 @@ it.each([
   expect(log()).toContain('Original body')
 })
 
-it('reads a styled source without assuming reference support from the initial detailed request', async () => {
+it('reads a styled source without assuming reference support from the initial structured request', async () => {
   sources = [{ ...base, source:first, canReadRichHistory:'styled' }]
   history.mockResolvedValueOnce({ source:first, events:[{...latest,parentId:'outside'}], next:null })
   await dom.render(<HumanInbox />)
-  expect(directory).toHaveBeenCalledExactlyOnceWith({ previews:true, order:'sent', rich:'detailed' })
+  expect(directory).toHaveBeenCalledExactlyOnceWith({ previews:true, order:'sent', rich:'structured' })
   await act(async () => rail()[0]!.click())
   await dom.click('.hi-quote')
   expect(history).toHaveBeenCalledExactlyOnceWith({ source:first, recent:true, bodies:true, order:'sent', limit:20, rich:'styled' })
@@ -820,11 +822,11 @@ it('reads a styled source without assuming reference support from the initial de
 
 it('preserves the accepted directory format and loaded conversations on an invalid continuation', async () => {
   const rejected = Object.assign(Error('Invalid cursor'), { code:'INVALID_CONTROL_REQUEST' })
-  directory.mockRejectedValueOnce(rejected).mockResolvedValueOnce({ sources:[{ ...base, source:first, canReadRichHistory:'styled' }], next:first })
+  directory.mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected).mockResolvedValueOnce({ sources:[{ ...base, source:first, canReadRichHistory:'styled' }], next:first })
     .mockRejectedValueOnce(rejected)
   await dom.render(<HumanInbox />)
   await click('Load more conversations')
-  expect(directory.mock.calls.map(([query]) => query.rich)).toEqual(['detailed','styled','styled'])
+  expect(directory.mock.calls.map(([query]) => query.rich)).toEqual(['structured','detailed','styled','styled'])
   expect(directory).toHaveBeenLastCalledWith({ after:first, previews:true, order:'sent', rich:'styled' })
   expect(rail()).toHaveLength(1)
   expect(dom.container.textContent).toContain('Invalid cursor')
