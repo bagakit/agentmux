@@ -5,7 +5,6 @@ import type { TerminalThemeId, WorkspaceRecord } from '../../../shared/contracts
 import { DESKTOP_ACTIONS } from '../../../shared/desktop-actions'
 import { useAppStore } from '../store'
 import { EMPTY_LAUNCHER_DRAFT, useLauncherState, type LauncherSection, type LauncherSectionMode } from '../lib/launcher-state'
-import type { NoteCreationReceipt } from '../lib/note-creation'
 import { InlineComposer } from '@agentmux/client-ui/components/InlineComposer'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserAddressInput, type BrowserAddressInputHandle } from './BrowserAddressInput'
@@ -136,14 +135,6 @@ export function LauncherSecondarySurfaces({ workspace, locationName, workspacePa
     if (materializeLauncher && !target) return
     return createBrowser(tabGroupId, target, submittedAddress.trim() || 'about:blank')
   }) }
-  function consumeNote(receipt: NoteCreationReceipt | undefined, transferred?: typeof draft) {
-    if (receipt?.status !== 'written' || !receipt.revealed) return
-    const current = useLauncherState.getState().drafts[launcherId]
-    if (!current || current.note !== receipt.draft) return
-    // The Group keeps the copy made at transfer. A Region keeps the exact
-    // submitted intent until the next edit, even across a restart.
-    if (current === transferred || current.noteDraftIntent === receipt.intentId) setDraft('note', '')
-  }
   function openNote(content?: string) {
     void onRun('note', async () => {
       const target = materializeLauncher ? materializeLauncher() : launcherRef
@@ -153,14 +144,14 @@ export function LauncherSecondarySurfaces({ workspace, locationName, workspacePa
       if (noteProjection && references?.length !== 1) throw new Error('The exact Note display Group is unconfirmed. Its original draft is retained.')
       const transferred = materializeLauncher ? useLauncherState.getState().drafts[launcherId] : undefined
       const receipt = await createNote(noteProjection ? references![0]!.groupId : tabGroupId, target, content, noteProjection)
-      if (content !== undefined) consumeNote(receipt, transferred)
+      // A newly materialized Region owns the receipt. Its source Group still
+      // owns the transferred copy only until the next edit.
+      if (transferred && content !== undefined && receipt.status === 'written' && receipt.revealed &&
+        receipt.draft === content && transferred.note === content && useLauncherState.getState().drafts[launcherId] === transferred) setDraft('note', '')
     })
   }
   function recoverNote(retry: boolean) {
-    void onRun('note', async () => {
-      const receipt = await (retry ? retryCreatedNote(launcherId, projection) : revealCreatedNote(launcherId, projection))
-      consumeNote(receipt)
-    })
+    void onRun('note', () => retry ? retryCreatedNote(launcherId, projection) : revealCreatedNote(launcherId, projection))
   }
   const labels = { terminal: 'Terminal', browser: 'Browser', note: 'Note' }
   const icons = { terminal: ThemeObjectTerminalIcon, browser: ThemeObjectBrowserIcon, note: ThemeObjectNoteIcon }

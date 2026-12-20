@@ -203,6 +203,15 @@ function retainUnreadInputs(original: LauncherState['drafts'], edited: LauncherS
       retained ??= { ...replayed }
       retained[recoveredLauncherInputId(key, ...field)] = { ...EMPTY_LAUNCHER_DRAFT, prompt,
         ...(field[0] === 'prompt' && before?.focusTask && { focusTask: before.focusTask }) }
+      return retained
+    }
+    // A hold from a previous open can occupy the slot during replay. The
+    // displaced local send has no delivery authority. Keep its body apart from
+    // both the previous hold and any text typed after this send.
+    const local = edited[key]
+    if (local?.heldPrompt && after.heldPrompt && local.heldPrompt.operationId !== after.heldPrompt.operationId) {
+      const drafts = retain(local.heldPrompt.prompt, 'heldPrompt')
+      drafts[key] = { ...after, prompt: local.prompt ?? '', focusTask: local.focusTask }
     }
     if (before.prompt && (before.prompt !== after.prompt || !dequal(before.focusTask, after.focusTask))) retain(before.prompt, 'prompt')
     for (const field of ['browser', 'note'] as const) {
@@ -510,14 +519,22 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
   },
   setNoteCreation(launcherId, receipt, submitted) {
     try { set(state => {
-      const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT
-      const claim = submitted === draft && draft.note === receipt.draft && receipt.status === 'pending'
-      const drafts = { ...state.drafts, [launcherId]: { ...draft, noteCreation: receipt,
-        ...(claim && { noteDraftIntent: receipt.intentId }) } }
+      function applyReceipt(draft: LauncherDraft) {
+        const next = { ...draft, noteCreation: receipt }
+        if (submitted === draft && draft.note === receipt.draft && receipt.status === 'pending') next.noteDraftIntent = receipt.intentId
+        // Settle each copy with its own current claim in the same write as
+        // the receipt. Editing either copy releases only that claim.
+        if (receipt.status === 'written' && receipt.revealed && draft.noteDraftIntent === receipt.intentId && draft.note === receipt.draft) {
+          next.note = ''
+          delete next.noteDraftIntent
+        }
+        return next
+      }
+      const drafts = { ...state.drafts, [launcherId]: applyReceipt(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT) }
       // A Group's in-flight Note keeps its captured target after its Launcher obtains a Region.
       // Every retained view of this exact intent observes its late receipt and same-Note retry.
       for (const [id, draft] of Object.entries(state.drafts)) {
-        if (id !== launcherId && draft.noteCreation?.intentId === receipt.intentId) drafts[id] = { ...draft, noteCreation: receipt }
+        if (id !== launcherId && draft.noteCreation?.intentId === receipt.intentId) drafts[id] = applyReceipt(draft)
       }
       return { drafts }
     }); return true }
