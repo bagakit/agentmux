@@ -345,8 +345,8 @@
     "session-metadata-cas": {
       "config": "packages/core/test/vitest.session-prompt-cost.config.mts",
       "scenario": "Measure dispatch and mailbox confirmation, then claim and settle a native input alongside unrelated Session writes.",
-      "invariant": "Every in-place commit waits for both file and directory syncs in a single overlapping round before releasing its lease.",
-      "adversary": "Queue additional writes, fail either handle or leave one spare descriptor. Confirm the same receipt on reopen.",
+      "invariant": "Read the original receipt row once per settlement. Wait for file and directory syncs in one round under the in-place writer lease.",
+      "adversary": "Grow the prompt body, queue additional writes, fail either handle or leave one spare descriptor. Confirm the same receipt on reopen.",
       "samples": {
         "journal": [
           "dispatchMs",
@@ -354,6 +354,16 @@
           "fileSyncs",
           "directorySyncs",
           "overlaps"
+        ],
+        "body-16": [
+          "receiptMs",
+          "rows",
+          "readBytes"
+        ],
+        "body-262144": [
+          "receiptMs",
+          "rows",
+          "readBytes"
         ],
         "queued-0": [
           "claimMs",
@@ -887,5 +897,5 @@
       "context-reactions"
     ]
   },
-  "revision": "9185fb9022879c0896837421685a31bba0d3bd69d49c8c152dbb38050be86101"
+  "revision": "2d61ba2e2a59de07c0f80c11e7b945ea1a84b7751eeb3db0db737f10a204c348"
 }

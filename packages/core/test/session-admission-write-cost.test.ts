@@ -78,14 +78,14 @@ async function fixture() {
       BEGIN INSERT INTO admission_write_audit VALUES ('metadata','update'); END;
   `))
   const registry = new AgentMuxAgentSessionRegistry(store); await registry.load('local')
-  const admit = async (submissionId: string) => {
+  const admit = async (submissionId: string, prompt = 'Body ' + submissionId) => {
     const plan: AgentNativePromptInputPlan = { kind: 'native-rpc', operation: 'start-or-steer', protocolId: 'original-protocol',
       sourceId: 'original-source', actorId: 'original-actor', threadId: 'original-thread' }
     await registry.update(initial.agentSessionId, initial.run, current => ({ ...current, updatedAt: current.updatedAt + 1,
       promptCompletionAdmission: { transport: 'native', submissionId, operationId: submissionId,
         acknowledged: false, notApplied: false, native: { plan, outcome: 'claimed' },
-        intent: { run: initial.run, ownerInstanceId: 'original-runtime', prompt: 'Body ' + submissionId, plan,
-          execution: 'immediate', message: { userContent: 'Body ' + submissionId, authorHuman: true } } } }))
+        intent: { run: initial.run, ownerInstanceId: 'original-runtime', prompt, plan,
+          execution: 'immediate', message: { userContent: prompt, authorHuman: true } } } }))
     const saved = await store.readPromptAdmission(initial.agentSessionId, initial.run, submissionId)
     expect(saved?.admission?.submissionId).toBe(submissionId)
     return saved!
@@ -217,6 +217,47 @@ it.each(['file', 'directory'])('holds the writer lease after a %s sync failure u
   expect(io).toMatchObject({ file: 2, directory: 2, opened: 0 })
 })
 
+function observeRowReads(source: RegExp) {
+  // Count rows actually returned by SQLite. VFS reads alone can hide repeated
+  // materialization of the same page inside one transaction.
+  const reads: number[] = []
+  const record = (row?: Record<string, SQLOutputValue>) => {
+    if (typeof row?.json === 'string') reads.push(Buffer.byteLength(row.json))
+  }
+  const prepare = DatabaseSync.prototype.prepare
+  const statements = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+    const statement = prepare.call(this, sql)
+    if (source.test(sql)) {
+      const get = statement.get.bind(statement), all = statement.all.bind(statement)
+      statement.get = (...args) => { const row = get(...args as SQLInputValue[]); record(row); return row }
+      statement.all = (...args) => { const rows = all(...args as SQLInputValue[]); rows.forEach(record); return rows }
+    }
+    return statement
+  })
+  return { reads, statements }
+}
+
+it.for([16, 262144])('reads a %i-byte prompt only once while settling its current and original records', async (bytes, { task }) => {
+  const f = await fixture(), claim = await f.admit('A', 'a'.repeat(bytes))
+  const next = structuredClone(claim)
+  next.admission!.native = { ...next.admission!.native!, outcome: 'admitted', turnId: 'turn-A' }
+  next.admission!.acknowledged = true
+  const storedBytes = database(f.path, db => db.prepare('SELECT length(CAST(json AS BLOB)) AS bytes FROM prompt_admissions').get()!.bytes)
+  resetWrites(f.path)
+  const { reads, statements } = observeRowReads(/\bFROM\s+prompt_admissions\b/i)
+  const started = performance.now()
+  await f.store.settlePromptAdmission(claim, next)
+  const receiptMs = performance.now() - started
+  statements.mockRestore()
+  expect(reads).toEqual([storedBytes])
+  expect(writes(f.path)).toEqual([{ kind: 'admission', event: 'update' }, { kind: 'metadata', event: 'update' }])
+  const reopened = f.reopen()
+  expect(await reopened.readPromptAdmission('original', f.initial.run, 'A')).toEqual(next)
+  expect((await reopened.readMetadata('original'))?.promptCompletionAdmission).toEqual(next.admission)
+  await expect(reopened.settlePromptAdmission(claim, next)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  Object.assign(task.meta, { benchmark: { ['body-' + bytes]: { receiptMs, rows: reads.length, readBytes: reads[0] } } })
+})
+
 it.each([[1, 1], [256, 1], [256, 32]])('one Registry state change reads its original row once (%i prior turns, %i other Sessions)', async (turns, others) => {
   const f = await fixture(), { agentSessionId: id, run, providerId } = f.initial
   const nativeHandle = { kind: 'provider' as const, providerId, sessionId: 'original-native' }
@@ -235,22 +276,7 @@ it.each([[1, 1], [256, 1], [256, 32]])('one Registry state change reads its orig
       INSERT INTO state_cost VALUES (NEW.id, length(CAST(OLD.json AS BLOB)), length(CAST(NEW.json AS BLOB)));
     END;
   `))
-  // Count rows actually returned by SQLite. VFS reads alone can hide repeated
-  // materialization of the same page inside one transaction.
-  const reads: number[] = []
-  const record = (row?: Record<string, SQLOutputValue>) => {
-    if (typeof row?.json === 'string') reads.push(Buffer.byteLength(row.json))
-  }
-  const prepare = DatabaseSync.prototype.prepare
-  const statements = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
-    const statement = prepare.call(this, sql)
-    if (/\bFROM\s+sessions\b/i.test(sql)) {
-      const get = statement.get.bind(statement), all = statement.all.bind(statement)
-      statement.get = (...args) => { const row = get(...args as SQLInputValue[]); record(row); return row }
-      statement.all = (...args) => { const rows = all(...args as SQLInputValue[]); rows.forEach(record); return rows }
-    }
-    return statement
-  })
+  const { reads, statements } = observeRowReads(/\bFROM\s+sessions\b/i)
   const commands = vi.spyOn(DatabaseSync.prototype, 'exec')
   const saved = await f.registry.update(id, run, current => ({ ...current, updatedAt: 300,
     semanticStatus: { state: 'working', source: 'native-transcript', observedAt: 300, nativeTurnId: 'next' } }))
