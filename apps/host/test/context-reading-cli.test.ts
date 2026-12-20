@@ -20,9 +20,9 @@ import { createHostMotePresence } from '../src/mote-presence.js'
 const source = { adapterId: 'example', accountId: 'person', channelId: 'design' }
 const ref = { subscriptionId: 'design-review' }
 const loader = new URL('../../../packages/core/test/fixtures/agent-takeover-source-loader.mjs', import.meta.url)
-type ReadMethod = 'context.events' | 'context.resolve' | 'context.search'
+type ReadMethod = 'context.sources' | 'context.item' | 'context.history' | 'context.events' | 'context.resolve' | 'context.search'
 
-async function heartbeatFixture() {
+async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts' | 'structuredParts'>) {
   const owner = await createMoteInputFixture()
   onTestFinished(owner.close)
   const { root, spatial, coreClients } = owner
@@ -48,7 +48,7 @@ async function heartbeatFixture() {
   })
   const context = createHostContext({ path: join(root, 'context.sqlite'), configurationPath, main,
     agentAudience: async () => connections, channels: [{ adapterId: source.adapterId, account: async () => source.accountId,
-      capabilities: ['history', 'automation'], collect, send: unexpected }] })
+      capabilities: ['history', 'automation'], collect, send: unexpected, ...display }] })
   onTestFinished(() => context.close())
   const server = new AgentMuxControlServer({ socketPath: join(root, 'reading.sock'), coreClients,
     userContext: context.owner, automationHooks: context.automationHooks })
@@ -136,6 +136,34 @@ it('reads the delivered private Main heartbeat through the original Session CLI 
   expect(await user.call('context.events', ref)).toMatchObject({
     subscription: { reviewed: 0, pending: true }, events: [{ sequence: 1 }, { sequence: 2 }, { sequence: 3 }]
   })
+  expect(collect).toHaveBeenCalledOnce()
+  expect(unexpected).not.toHaveBeenCalled()
+})
+
+it('negotiates column groups on the personal CLI and keeps detailed reads flat on the same archive', async () => {
+  const { cli, user, collect, unexpected } = await heartbeatFixture({
+    structuredParts:true,
+    messageParts(event, format) {
+      if (event.id !== 'proposal') return
+      return format === 'structured' ? [
+        {kind:'columns',sizes:[1,1],weights:[2,1]},
+        {kind:'text',text:'海报',style:{role:'title',level:2}},
+        {kind:'text',text:'用蓝色底图',style:{role:'tag',tone:'teal'}}
+      ] : [{kind:'text',text:event.text}]
+    }
+  })
+  const page = await cli('context.sources',{source,rich:'structured'})
+  const rich = page.sources[0]!.canReadRichHistory!
+  expect(rich).toBe('structured')
+  const item = await cli('context.item',{source,sequence:1,rich})
+  expect(item.event.text).toBe('海报用蓝色底图')
+  expect(item.parts).toMatchObject([{kind:'columns',sizes:[1,1],weights:[2,1]},
+    {style:{role:'title',level:2}}, {style:{role:'tag',tone:'teal'}}])
+  const read = {source,recent:true,bodies:true,order:'sent',referencesOf:2} as const
+  const history = await cli('context.history',{...read,rich})
+  expect(history.events.find(row => row.sequence === 1)?.parts).toEqual(item.parts)
+  const previous = await user.call('context.history',{...read,rich:'detailed'})
+  expect(previous.events.find(row => row.sequence === 1)?.parts).toEqual([{kind:'text',text:item.event.text}])
   expect(collect).toHaveBeenCalledOnce()
   expect(unexpected).not.toHaveBeenCalled()
 })
