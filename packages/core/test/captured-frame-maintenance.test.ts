@@ -12,6 +12,7 @@ import { commitCapturedMutation, readCapturedProcessHistory } from '../src/captu
 import { rebuildCapturedOrder, selectCapturedOrder } from '../src/captured-history-order.js'
 import { decodeCapturedFrame } from '../src/captured-body.js'
 import { conversationRevision } from '../src/conversation-stream.js'
+import type { AgentTimelineItem } from '../src/types.js'
 import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
 import { messageJournalIo } from './helpers/message-journal-io.js'
 
@@ -96,6 +97,81 @@ it('keeps the protected prefix, input and prior cuts readable through exact, ord
   const head = db.prepare('SELECT raw_bytes,created_at FROM captured_tool_frames WHERE sequence=?').get(sequence)
   expect(head).toEqual({ raw_bytes: Buffer.byteLength(json[1]!), created_at: tools[1]!.createdAt })
   expect(appended.stream.epoch).toBe(original.epoch)
+  expect(db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
+  expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+})
+
+it('packs old ordinary replies and context without changing a frozen page, a user input or an unrecognized message', async ({ task, onTestFinished }) => {
+  const probe = await messageJournalIo()
+  onTestFinished(() => probe.close())
+  const { prepared, trigger, path, store, db, body, id, user, tools, json } = await fixture(onTestFinished, 1)
+  const pageBytes = Number(db.prepare('PRAGMA page_size').get()!.page_size)
+  const reply: AgentTimelineItem = { agentSessionId: id, id: '答'.repeat(66), createdAt: 13, updatedAt: 13,
+    kind: 'assistant_message', source: 'native-hook', title: 'Reply', status: 'complete', content: '' }
+  reply.content = 'x'.repeat(pageBytes - Buffer.byteLength(JSON.stringify(reply)) - 200)
+  const context: AgentTimelineItem = { ...reply, id: 'context', kind: 'system_message', source: 'agentmux',
+    content: '  Original context 中🙂\n'.repeat(512) }
+  const input = { ...user, content: context.content! }
+  const future = { ...context, id: 'future' }
+  const originals = [input, future, reply, context]
+  const raw = originals.map(item => JSON.stringify(item === future ? { ...item, futureField: true } : item) + '  \n')
+  db.exec('BEGIN')
+  const saved = originals.map((item, i) => {
+    const { position } = commitCapturedMutation(db, { type: 'append', agentSessionId: id, item }, true)
+    db.prepare('UPDATE captured_record_versions SET item_json=? WHERE sequence=?').run(raw[i]!, position.sequence)
+    return position
+  })
+  db.exec('COMMIT')
+  rebuildCapturedOrder(db, id)
+  const through = saved.at(-1)!.sequence
+  const cut = { throughSequence: through, order: { through, before: [] } }
+  const page = await store.readCapturedHistory(id, cut)
+  const usage = { status: 'measured', records: through, logicalBytes: Buffer.byteLength(json[0]! + raw.join('')) }
+  expect(await store.readCapturedUsage(id, { limit: through })).toMatchObject(usage)
+  const sizes = () => db.prepare(`SELECT count(*) AS pages, sum(pagetype='overflow') AS overflow
+    FROM dbstat WHERE name IN ('captured_record_versions','captured_tool_frames')`).get()!
+  let now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  onTestFinished(() => { clock.mockRestore() })
+  await trigger('prepare messages')
+  await prepared()
+  await trigger('finish first batch')
+  const advance = (key: string) => store.applyTimelineMutation({
+    type: 'append', agentSessionId: id, item: { ...tools[0]!, id: key, toolOutput: 'x'.repeat(pageBytes) }
+  })
+  now += 1000
+  probe.target(path)
+  await advance('next batch')
+  probe.reset()
+  await prepared()
+  const read = probe.stats()
+  const before = sizes()
+  probe.reset()
+  const commit = await advance('publish messages')
+  const write = probe.stats()
+  const after = sizes()
+  const reader = new AgentMuxFileAgentSessionStore(path)
+  expect(await reader.readCapturedHistory(id, cut)).toEqual(page)
+  expect(await reader.readCapturedUsage(id, { limit: through })).toMatchObject(usage)
+  expect(body(2)).toEqual(raw[0])
+  expect(body(3)).toEqual(raw[1])
+  let encodedBytes = 0
+  for (const i of [2, 3]) {
+    const { id: recordId, sequence, revision: recordRevision } = saved[i]!
+    const frame = body(sequence)
+    expect(frame).toBeInstanceOf(Uint8Array)
+    expect(decodeCapturedFrame(frame as Uint8Array, recordRevision)).toEqual(Buffer.from(raw[i]!))
+    const exact = await reader.readCapturedHistory(id, { epoch: page.stream.epoch, recordId, recordRevision })
+    expect(exact.records[0]!.item).toEqual(originals[i])
+    encodedBytes += (frame as Uint8Array).byteLength
+  }
+  const rawBytes = Buffer.byteLength(raw[2]! + raw[3]!)
+  Object.assign(task.meta, { pageBytes, rawBytes, encodedBytes, before, after, read, write })
+  expect(read).toMatchObject({ writeBytes: 0, failures: 0 })
+  expect(write.failures).toBe(0)
+  expect(encodedBytes).toBeLessThan(rawBytes / 2)
+  expect(after.pages).toBeLessThan(Number(before.pages))
+  expect(await advance('publish messages')).toMatchObject({ changed: false, position: commit.position })
   expect(db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
 })

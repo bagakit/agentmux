@@ -212,6 +212,49 @@ it('bounds sequential order growth and reopens every root after reverse journal 
   expect(read.readBytes).toBeLessThan(48 * 1024 * 1024)
 })
 
+it('shares historical order nodes as journaled inputs and tool calls alternate', async ({ task, onTestFinished }) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-order-journal-')))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'sessions.sqlite'), store = new AgentMuxFileAgentSessionStore(path)
+  const session = capturedStorageSession(root), id = session.agentSessionId
+  await store.compareAndSwap(null, session)
+  const items: AgentTimelineItem[] = []
+  for (const item of capturedStorageRecords(32)) {
+    if (item.kind === 'user_message') {
+      items.push({ ...item, inputOrigin: { queueId: 'original', incarnation: 'journal', sequence: items.length / 2 + 1 },
+        inputRef: { kind: 'prompt', agentSessionId: id, expectedRun: session.run, submissionId: item.id },
+        inputSubmission: { status: 'waiting', observation: 'owned' } })
+    } else if (item.kind === 'tool_call') items.push(item)
+  }
+  const append = (item: AgentTimelineItem) => store.applyTimelineMutation({ type: 'append', agentSessionId: id, item })
+  const probe = await messageJournalIo()
+  onTestFinished(() => probe.close())
+  probe.target(path)
+  probe.reset()
+  for (const item of items) expect((await append(item)).changed).toBe(true)
+  const write = probe.stats()
+  const growth = orderStorage(path)
+  probe.reset()
+  const replay = await append(items.at(-1)!)
+  expect(replay.changed).toBe(false)
+  expect(probe.stats()).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
+  const reader = new AgentMuxFileAgentSessionStore(path)
+  probe.reset()
+  for (let through = 1; through <= items.length; through++) {
+    const page = await reader.readCapturedHistory(id, { epoch: replay.stream.epoch, throughSequence: through,
+      order: { through, before: [] }, limit: items.length })
+    expect(page.stream.sequence).toBe(through)
+    expect(page.more).toBe(false)
+    expect(page.records.map(record => record.item)).toEqual(items.slice(0, through).reverse())
+  }
+  const read = probe.stats()
+  Object.assign(task.meta, { growth, write, read })
+  expect(write.failures + read.failures).toBe(0)
+  expect(write.writeBytes).toBeGreaterThan(0)
+  expect(read.readBytes).toBeGreaterThan(0)
+  expect(growth.nodes).toBeLessThanOrEqual(items.length * 4.5)
+})
+
 it('measures committed tool results and reads the complete original page through a fresh FileStore', async ({ task }) => {
   const benchmark: Record<string, Record<string, number>> = {}
   const probe = await messageJournalIo()
