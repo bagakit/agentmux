@@ -92,6 +92,42 @@ it.each(['session-resume-needed', 'native-session-starting'] as const)('offers r
   expect(f.submit).toHaveBeenCalledOnce()
 })
 
+it('keeps the exact terminal receipt in the empty editor until a new edit or a different visit', async () => {
+  const f = fixture(), view = await mount(<MobileConversationSurface {...props(f)} />)
+  const hint = () => editor(view.element).getAttribute('data-placeholder')
+  await paste(view.element, body); await click(button(view.element, 'Send'))
+  await settled(() => expect(attempt().phase).toBe('confirmed'))
+  expect(hint()).toBe('上条已写入终端')
+  expect(editor(view.element).textContent).toBe('')
+  await paste(view.element, '下一条')
+  expect(hint()).toBe('发消息')
+  await click(button(view.element, 'Send'))
+  await settled(() => expect(f.submit).toHaveBeenCalledTimes(2))
+  expect(hint()).toBe('上条已写入终端')
+  await view.render(<MobileConversationSurface {...props(f)} visible={false} />)
+  await view.render(<MobileConversationSurface {...props(f)} />)
+  expect(hint()).toBe('发消息')
+  expect(f.submit).toHaveBeenCalledTimes(2)
+})
+
+it('expires only the current receipt hint when a historical page never shows the sent input', async () => {
+  const f = fixture(), view = await mount(<MobileConversationSurface {...props(f)} />)
+  const hint = () => editor(view.element).getAttribute('data-placeholder')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await paste(view.element, body); await click(button(view.element, 'Send'))
+    expect(hint()).toBe('上条已写入终端')
+    await act(async () => vi.advanceTimersByTimeAsync(3500))
+    await paste(view.element, '第二条'); await click(button(view.element, 'Send'))
+    await act(async () => vi.advanceTimersByTimeAsync(1600))
+    expect(hint()).toBe('上条已写入终端')
+    await act(async () => vi.advanceTimersByTimeAsync(3500))
+    expect(hint()).toBe('发消息')
+    expect(attempt().phase).toBe('confirmed')
+    expect(f.submit).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
+})
+
 it('sends a new manual input without catalog or predecessor gates and keeps first-save waiting distinct from terminal confirmation', async () => {
   const f = fixture()
   const catalog = f.client.catalog

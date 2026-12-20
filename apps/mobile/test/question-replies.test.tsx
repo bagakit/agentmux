@@ -1,7 +1,7 @@
 import { readDeviceWorkface } from './read-device-workface'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentMuxAgentSession, AgentSessionHistoryPage } from '@agentmux/core'
+import type { AgentMuxAgentSession, AgentMuxRpcResult, AgentSessionHistoryPage } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { projectConversationTimeline, type AgentConversationReadPage } from '@agentmux/core/conversation'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
@@ -74,10 +74,85 @@ function questionFixture(historyPage = page) {
     runtimeIdentity: () => ({ hostId: 'host-original', instanceId: 'original-runtime' }), runtimeOwnerIdentity: () => ({ runtimeId: 'original-runtime' }) })
   return { ...f, rpc, write, reply, questionTarget, replyKey }
 }
+type Declaration = AgentMuxRpcResult<'agent.provider.ls'>
+function missingDirectory(historyPage = page) {
+  const f = questionFixture(historyPage)
+  const fence = { runtimeId: held.runtimeId, ownerInstanceId: 'original-instance' }
+  const declaration: Declaration = { runtimeId: fence.runtimeId, routeHostId: 'local', observedAt: 1,
+    catalog: f.client.catalog().filter(entry => entry.id === target.source.providerId) }
+  const lookup = vi.fn(async (..._args: unknown[]): Promise<Declaration> => declaration)
+  Object.assign(f.client, { runtimeOwnerIdentity: () => fence, sessionObservation: () => ({ state: 'unconfirmed', hasSnapshot: false }),
+    catalog: () => { throw Object.assign(new Error('Directory unavailable'), { code: 'HOSTED_SESSION_OBSERVATION_UNCONFIRMED' }) },
+    forwardRpc: (method: string, ...args: unknown[]) => method.startsWith('agent.provider.') ? lookup(method, ...args) : f.rpc(method) })
+  const surface = () => <MobileConversationSurface client={f.client} agentSessionId={sid}
+    connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />
+  return { ...f, lookup, declaration, fence, surface }
+}
 async function type(element: HTMLElement, value: string) { const field = element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!; expect(field.disabled).toBe(false); await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })) }) }
 async function refresh(element: HTMLElement) { if (!element.querySelector('[aria-label="刷新对话"]')) await click(button(element, 'Show the message tool row')); await click(button(element, '刷新对话')) }
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 afterEach(async () => { for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() } vi.restoreAllMocks() })
+it('reads one exact Provider declaration for a visible question without the Hosted directory, then sends only the answer', async () => {
+  const f = missingDirectory(), view = await mount(f.surface())
+  await vi.waitFor(() => expect(view.element.querySelector('[data-question-action="send"]')).not.toBeNull())
+  expect(view.element.textContent).not.toContain('异步问题能力观察未确认')
+  await click(button(view.element, 'Keep original')); await type(view.element, 'Exact answer')
+  await act(async () => f.emit({ type: 'agent-session', session: structuredClone(f.sessions.get(sid)!) }))
+  expect(f.reply).not.toHaveBeenCalled()
+  await click(button(view.element, '发送答案'))
+  expect(f.lookup).toHaveBeenCalledExactlyOnceWith('agent.provider.ls', { hostId: 'local', providerId: target.source.providerId },
+    expect.objectContaining({ signal: expect.anything() }), f.fence)
+  expect(f.reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...target, agentSessionId: sid,
+    answers: [{ questionId: 'first', answer: 'Keep original' }, { questionId: 'second', answer: 'Exact answer' }] }))
+  expect(f.write).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled()
+})
+it.each(['no question', 'declared unsupported', 'member'] as const)('does not request Provider declarations for %s', async reason => {
+  const f = missingDirectory(reason === 'no question' ? history() : page)
+  if (reason === 'declared unsupported') {
+    delete f.declaration.catalog[0]!.capabilities.asyncQuestionReply
+    f.client.catalog = () => f.declaration.catalog
+  }
+  if (reason === 'member') Object.assign(f.client, { memberRuntimeId: held.runtimeId, questionOnlyInteractions: true })
+  const view = await mount(f.surface())
+  if (reason !== 'no question') await click(button(view.element, 'Keep original'))
+  else expect(view.element.textContent).toContain('原生回答')
+  expect(view.element.querySelector('[data-question-action="send"]')).toBeNull()
+  expect(f.lookup).not.toHaveBeenCalled()
+})
+it.each(['host', 'runtime', 'provider'] as const)('rejects a foreign %s declaration until explicit recheck without losing the answer', async mismatch => {
+  const f = missingDirectory(), foreign = structuredClone(f.declaration)
+  if (mismatch === 'host') foreign.routeHostId = 'another-host'
+  if (mismatch === 'runtime') foreign.runtimeId = 'another-runtime'
+  if (mismatch === 'provider') foreign.catalog[0]!.id = 'another-provider'
+  f.lookup.mockResolvedValueOnce(foreign)
+  const view = await mount(f.surface())
+  await vi.waitFor(() => expect(f.lookup).toHaveBeenCalledOnce())
+  await type(view.element, 'Still a draft')
+  expect(view.element.querySelector('[data-question-action="send"]')).toBeNull()
+  expect(f.lookup).toHaveBeenCalledOnce()
+  await click(button(view.element, '重新核对问题能力'))
+  await vi.waitFor(() => expect(view.element.querySelector('[data-question-action="send"]')).not.toBeNull())
+  expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value).toBe('Still a draft')
+  expect(f.lookup).toHaveBeenCalledTimes(2)
+  expect(f.reply).not.toHaveBeenCalled()
+})
+it('ignores a late Provider declaration from a replaced owner with the same Runtime and Session', async () => {
+  const f = missingDirectory(), old = deferred<Declaration>(), current = deferred<Declaration>()
+  f.lookup.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+  const view = await mount(f.surface())
+  await vi.waitFor(() => expect(f.lookup).toHaveBeenCalledOnce())
+  const next = { ...f.fence, ownerInstanceId: 'other-instance' }
+  Object.assign(f.client, { runtimeOwnerIdentity: () => next })
+  await view.render(f.surface())
+  await vi.waitFor(() => expect(f.lookup).toHaveBeenCalledTimes(2))
+  expect(f.lookup.mock.calls[0]![2]).toMatchObject({ signal: { aborted: true } })
+  expect(f.lookup.mock.calls[1]![3]).toEqual(next)
+  await act(async () => old.resolve(f.declaration))
+  expect(view.element.querySelector('[data-question-action="send"]')).toBeNull()
+  await act(async () => current.resolve(f.declaration))
+  expect(view.element.querySelector('[data-question-action="send"]')).not.toBeNull()
+  expect(f.lookup).toHaveBeenCalledTimes(2)
+})
 it('keeps the draft typed on the first frame while the exact Session read is pending', async () => {
   const f = questionFixture(), read = deferred<AgentMuxAgentSession>(), session = f.sessions.get(sid)!
   vi.spyOn(f.client, 'agentSession').mockImplementation(() => { throw Error('Directory reader lost') })
