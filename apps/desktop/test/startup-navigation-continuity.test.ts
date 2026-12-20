@@ -134,6 +134,8 @@ it('a delayed startup candidate does not reveal or attach a temporarily unattach
   expect(useAppStore.getState().tabs).toEqual(tabs)
   expect(useAppStore.getState().layouts).toEqual(layouts)
   expect(recover).not.toHaveBeenCalled()
+  // Join the Region change's writer before its temporary Core directory is removed.
+  await useAppStore.getState().refreshSpatialState()
 })
 
 it('background recovery keeps the exact original control and later Focus choice while retaining its attached view', async () => {

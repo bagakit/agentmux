@@ -64,6 +64,22 @@ it('baseline: exact saved executions and complete snapshots auto-resume both rec
  await initialize()
  expect(vi.mocked(api.sessions.recover).mock.calls.map(([control])=>control.kind==='agent'?control.agentSessionId:null)).toEqual(ids)
 })
+it('recovers the original Agents once when only the later Core spatial read can supply their identities', async () => {
+ useAppStore.setState({ restoredWorkbench: null })
+ vi.mocked(api.spatial.read).mockRejectedValueOnce(new Error('Spatial owner unavailable'))
+ const write = vi.spyOn(api.sessions, 'write')
+ await initialize()
+ expect(api.sessions.recover).not.toHaveBeenCalled()
+ expect(api.spatial.commit).not.toHaveBeenCalled()
+ await useAppStore.getState().retryWorkbenchSave()
+ expect(Object.keys(useAppStore.getState().tabs)).toEqual(ids.map(id => 'tab-' + id))
+ await vi.waitFor(() => expect(api.sessions.recover).toHaveBeenCalledTimes(ids.length))
+ expect(vi.mocked(api.sessions.recover).mock.calls.map(([control, , , options]) => [control, options]))
+   .toEqual(ids.map(id => [session(id).control, { trigger: 'startup' }]))
+ await useAppStore.getState().refreshSpatialState()
+ expect(api.sessions.recover).toHaveBeenCalledTimes(ids.length)
+ expect(write).not.toHaveBeenCalled()
+})
 it('a retained-History metadata reader cannot hold already confirmed startup recovery',async()=>{
  const before=useAppStore.getState(), original=before.restoredWorkbench!
  const id='unobserved-original', tab=createWorkbenchTab('tab-'+id,{regionId:'region-'+id,kind:'agent',phase:'attached',workspaceId:'workspace',sessionId:id})
@@ -89,6 +105,8 @@ it('one unresolved Session recovery cannot hold another eligible original Sessio
 it('an unrelated missing Timeline cannot silently cancel all original startup recovery',async()=>{
  const unrelated=session('unrelated')
  snapshot={...snapshot,sessions:[...snapshot.sessions,unrelated]}
+ // Only a demanded history is read. Open that exact consumer before the startup snapshot.
+ releases.push(useAppStore.getState().observeTimeline(unrelated.id, unrelated.control))
  await initialize()
  expect(vi.mocked(api.sessions.recover).mock.calls.map(([control])=>control.kind==='agent'?control.agentSessionId:null)).toEqual(ids)
  expect(useAppStore.getState().sessions.find((item):item is Extract<SessionSnapshot,{kind:'agent'}>=>item.kind==='agent'&&item.id==='unrelated')?.timelineObservation).toEqual({

@@ -27,6 +27,7 @@ const original = useAppStore.getState(), directories: string[] = [], disposers: 
 function workbench(name: string) { const tab = createWorkbenchTab('file', { regionId: 'file-region', kind: 'file', workspaceId: 'resource', path: 'research.md' }, name); return { config, sessions: [], tabs: { file: tab }, layouts: { resource: createWorkspaceLayout('group', ['file']) }, spaceZoneBindings: {}, spatialRequests: {} }; }
 let pendingSpatialWrite = false;
 afterEach(async () => {
+  if (vi.isFakeTimers()) vi.useRealTimers();
   try {
     // A name receipt can queue layout writes. Join that writer after the assertions,
     // while the original subscription and filesystem owner are still connected.
@@ -323,6 +324,83 @@ describe('actual Desktop Store spatial cutover', () => {
     });
     expect((await store.read())!.graph.tabs[0]!.name).toBe('Saved edit');
     expect((await store.read())!.graph.tabLayouts.file!.root).toEqual(work.tabs.file.layout.root);
+  });
+  it.each(['missing', 'late'] as const)('keeps the saved shell and accepts later edits when the first Core read is %s', async outcome => {
+    const store = await fixture(), work = splitWorkbench(), graph = desktopSpatialGraph(work, []);
+    graph.tabLayouts.file = setWorkbenchRegionSplitRatio(graph.tabLayouts.file!, '', 0.8);
+    await store.commit({ expectedRevision: 0, graph });
+    const first = deferred<Awaited<ReturnType<typeof api.spatial.read>>>();
+    const read = vi.mocked(api.spatial.read).mockReturnValueOnce(first.promise);
+    useAppStore.setState({ ...work, restoredWorkbench: { tabs: work.tabs, layouts: work.layouts } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const startup = useAppStore.getState().initialize();
+    try {
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(SAVE_STALL_AFTER_MS);
+      expect(api.config.get).toHaveBeenCalled();
+    } catch (error) {
+      first.resolve(null);
+      disposers.push(await startup);
+      throw error;
+    }
+    disposers.push(await startup);
+    expect(useAppStore.getState().loading).toBe(false);
+    expect(useAppStore.getState().workbenchSaveWarning).toContain('has not been read');
+    const live = useAppStore.getState().tabs.file!.regions['file-region'];
+    expect(live).toMatchObject({ path: 'research.md' });
+    useAppStore.getState().openLauncher({ workspaceId: 'resource', tabGroupId: 'group', reveal: false });
+    const launcher = Object.keys(useAppStore.getState().tabs).find(id => id !== 'file')!;
+    expect(api.spatial.commit).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+    if (outcome === 'missing') {
+      await vi.advanceTimersByTimeAsync(SAVE_STALL_AFTER_MS);
+      expect(read).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(useAppStore.getState().workbenchSaveWarning).toBeNull(), { timeout: 4_000 });
+    } else await useAppStore.getState().retryWorkbenchSave();
+    expect(read).toHaveBeenCalledTimes(2);
+    if (outcome === 'late') { first.resolve(null); await first.promise; }
+    expect(useAppStore.getState().tabs.file!.regions['file-region']).toBe(live);
+    expect(useAppStore.getState().tabs.file!.layout.root).toHaveProperty('ratio', 0.8);
+    expect(useAppStore.getState().workbenchSaveWarning).toBeNull();
+    const writes = vi.mocked(api.spatial.commit).mock.calls.map(([input]) => input);
+    expect(writes[0]!.expectedRevision).toBe(1);
+    for (const write of writes) {
+      expect(write.expectedRevision).toBeGreaterThan(0);
+      expect(write.graph.tabLayouts.file!.root).toHaveProperty('ratio', 0.8);
+    }
+    expect((await store.read())!.graph.layouts.resource!.groups[0]!.tabOrder).toEqual(['file', launcher]);
+  });
+  it.each([1, 256])('projects the latest Core split once despite %i stale notices while loading configuration', async count => {
+    const store = await fixture(), work = splitWorkbench(), graph = desktopSpatialGraph(work, []);
+    const first = await store.commit({ expectedRevision: 0, graph });
+    let notify: Parameters<typeof api.spatial.onChange>[0] | undefined;
+    vi.mocked(api.spatial.onChange).mockImplementation(listener => {
+      notify = listener;
+      return store.subscribe(listener);
+    });
+    // The independent name handoff must not have to publish one more revision to fill a subscription gap.
+    vi.mocked(api.spatial.retainLabels).mockRejectedValueOnce(new Error('Name metadata unavailable'));
+    vi.mocked(api.config.get).mockImplementationOnce(async () => {
+      for (const [index, ratio] of [0.62, 0.71].entries()) {
+        graph.tabLayouts.file = setWorkbenchRegionSplitRatio(graph.tabLayouts.file!, '', ratio);
+        await store.commit({ expectedRevision: index + 1, graph });
+      }
+      for (let i = 0; i < count; i++) notify?.(first);
+      return config;
+    });
+    useAppStore.setState({ ...work, restoredWorkbench: { tabs: work.tabs, layouts: work.layouts } });
+    const changes: number[] = [];
+    disposers.push(useAppStore.subscribe((state, previous) => {
+      const root = state.tabs.file?.layout.root;
+      if (root?.type === 'split' && root !== previous.tabs.file?.layout.root && root.ratio !== 0.5) changes.push(root.ratio);
+    }));
+    disposers.push(await useAppStore.getState().initialize());
+    expect(useAppStore.getState().tabs.file!.layout.root).toHaveProperty('ratio', 0.71);
+    expect(changes).toEqual([0.71]);
+    expect(api.spatial.read).toHaveBeenCalledTimes(1);
+    expect(api.spatial.onChange).toHaveBeenCalledTimes(1);
+    expect(api.spatial.commit).not.toHaveBeenCalled();
+    expect((await store.read())!.graph.tabLayouts.file).toEqual(useAppStore.getState().tabs.file!.layout);
   });
   it('retries a failed cold read through the actual Store, preserves edits and consumes remote facts without replacing live content', async () => {
     const store = await fixture(), graph = desktopSpatialGraph(workbench('Core title'), []);

@@ -115,7 +115,8 @@ function retained(recoveryTargets: readonly string[] = ids) {
   expect(input.value).toBe('Original input under observation')
   expect([input.selectionStart, input.selectionEnd, document.activeElement === input]).toEqual([3, 12, true])
   expect(recover.mock.calls.map(([control, workspacePath, operationId, options]) => [control, workspacePath, operationId, options])).toEqual(
-    recoveryTargets.map(id => [composerSession(id).control, composerSession(id).workspacePath, expect.any(String), { trigger: 'startup' }]))
+    recoveryTargets.map((id, index) => [composerSession(id).control, composerSession(id).workspacePath, expect.any(String),
+      { trigger: index === recoveryTargets.indexOf(id) ? 'startup' : 'reconnect' }]))
   expect(stop).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled()
 }
 function storm(start = 100) { for (let index = 0; index < 257; index++) listener(status(ids[1]!, start + index)) }

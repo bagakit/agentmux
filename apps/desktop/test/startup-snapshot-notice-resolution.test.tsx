@@ -50,8 +50,8 @@ function observeOriginalStartupRecovery(outcome: 'reattachable' | 'pending' = 'r
     expect(recover).toHaveBeenCalledTimes(originals.length * cuts)
     for (const original of originals) {
       const requests = recover.mock.calls.filter(([control]) => control.kind === 'agent' && control.agentSessionId === original.id)
-      expect(requests).toEqual(Array.from({ length: cuts }, () => [
-        original.control, original.workspacePath, expect.any(String), { trigger: 'startup' }
+      expect(requests).toEqual(Array.from({ length: cuts }, (_, index) => [
+        original.control, original.workspacePath, expect.any(String), { trigger: index === 0 ? 'startup' : 'reconnect' }
       ]))
     }
   }
@@ -476,6 +476,22 @@ it('startup observation preserves exact pending identities through original cont
   assertRecovery()
   f.retained()
 })
+it('uses startup only on the first exact observation, even if it arrives on a later Host reconnect', async () => {
+  const assertRecovery = observeOriginalStartupRecovery('pending')
+  const write = vi.spyOn(api.sessions, 'write')
+  const startup = await fixture()
+  await startup.settle(empty())
+  assertRecovery(0)
+  startup.snapshot.mockResolvedValue(complete())
+  for (const cuts of [1, 2, 3]) {
+    await act(async () => {
+      startup.restore()
+      await vi.waitFor(() => assertRecovery(cuts))
+    })
+    startup.retained()
+  }
+  expect(write).not.toHaveBeenCalled()
+})
 it('refreshes an unobserved saved Run from a newer exact catalog and ignores an older cut', async () => {
   const startup = await fixture()
   const original = candidates()[0]!
@@ -497,7 +513,7 @@ it('refreshes an unobserved saved Run from a newer exact catalog and ignores an 
     startup.retained()
   }
   retained()
-  expect(recover).toHaveBeenCalledWith(control, original.workspacePath, expect.any(String), { trigger: 'startup' })
+  expect(recover).toHaveBeenCalledWith(control, original.workspacePath, expect.any(String), { trigger: 'reconnect' })
   const prior = startup.snapshot.mock.calls.length
   startup.snapshot.mockResolvedValue(first)
   await act(async () => { startup.restore(); await vi.waitFor(() => expect(startup.snapshot.mock.calls.length).toBeGreaterThan(prior)) })
