@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 
 const leaf = 'packages/providers/src/grok/session-status.ts', client = 'packages/core/src/client.ts'
 export const grokStatusMutations = {
+  'unscoped-byte-position': [leaf, [['sourcePosition: { sourceId: evidence.sourceId, offset: evidence.nativeOrdinal - 1 }', 'sequence: evidence.nativeOrdinal']]],
+  'promote-retained-rotation': [client, [['changedStream && !exactReplay && (observation.initialSnapshot || ended && (!liveAppend || previousEnd))', 'false']]],
   'disconnect-failure-notice': ['packages/core/src/providers/grok.ts', [["if (event.eventName !== 'stop_failure' || !event.mainSubject) return event", 'if (true) return event']]],
   'reject-current-resumed-turn': [client, [['if (!currentTurnEnded) { unattributedInitialSnapshot = true; return saved }', 'if (true) { unattributedInitialSnapshot = true; return saved }']]],
   'accept-foreign-resumed-turn': [client, [['mainHook?.nativeTurnId === observation.nativeTurnId && observation.nativeObservedAt !== undefined', 'observation.nativeObservedAt !== undefined']]],
@@ -26,6 +28,7 @@ export const grokStatusMutations = {
   'old-end-overwrites-new-hook': [client, [["if (this.hookTurnPhases.get(session.run.runId) === 'in-turn' && savedHook?.nativeTurnId && savedHook.nativeTurnId !== observation.nativeTurnId &&\n                (observation.nativeObservedAt === undefined || observation.nativeObservedAt <= savedHook.observedAt)) return saved", 'if (false) return saved']]]
 }
 export const grokStatusMutationCases = {
+  'unscoped-byte-position': '^Grok status rotation', 'promote-retained-rotation': '^Grok status rotation',
   'cold-empty-keeps-old-idle': '^cold ', 'grant-idle-before-cut-validation': '^a whole native cut',
   'descriptor-source-race': '^a same-size source', 'missing-provider-wiring': '^native final',
   'missing-original-environment': '^native final', 'foreign-native-record': '^a foreign native row',

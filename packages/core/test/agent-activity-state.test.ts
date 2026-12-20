@@ -296,6 +296,34 @@ it.each(['same', 'other', 'missing', 'earlier', 'invalid'] as const)('requires t
   }
 })
 
+it.each(['working', 'done'] as const)('binds a legacy %s position only on an exact record replay', async state => {
+  const fixture = await activityFixture()
+  const at = Date.now() - 1_000
+  const original = { state, nativeTurnId: 'original', recordId: 'original-record', nativeObservedAt: at,
+    ...(state === 'done' ? { endReason: 'completed' as const } : {}) }
+  await fixture.observe({ ...original, sequence: 101 })
+  const accepted = await fixture.stored()
+  const sourcePosition = { sourceId: 'stream', offset: 100 }
+  await fixture.reconnect()
+  await fixture.observe({ ...original, initialSnapshot: true, recordId: 'other-record', sourcePosition })
+  if (state === 'done') expect((await fixture.client.statusAgent(agentSessionId)).observation.semantic).toBe('unknown')
+  expect((await fixture.stored()).nativeStatusPosition?.sourcePosition).toBeUndefined()
+  expect((await fixture.directory()).retainedTaskCompletedAt).toBe(state === 'done' ? at : undefined)
+
+  await fixture.reconnect()
+  await fixture.observe({ ...original, initialSnapshot: true, sourcePosition })
+  const { session, observation } = await fixture.client.statusAgent(agentSessionId)
+  expect(observation.semantic).toBe(state === 'done' ? 'idle' : 'active')
+  expect(session.semanticStatus).toEqual(accepted.semanticStatus)
+  expect(session.retainedTaskActivityAt).toBe(at)
+  expect(session.retainedTaskCompletedAt).toBe(state === 'done' ? at : undefined)
+  expect((await fixture.stored()).nativeStatusPosition).toEqual({ nativeTurnId: 'original', sourcePosition })
+
+  await fixture.observe({ state: 'done', nativeTurnId: 'next', recordId: 'next-end', nativeObservedAt: at + 1,
+    sequence: 1, sourcePosition: { sourceId: 'stream', offset: 120 } })
+  expect(fixture.read()).toMatchObject({ semanticStatus: { state: 'done', nativeTurnId: 'next' }, retainedTaskCompletedAt: at + 1 })
+})
+
 it('checks the original byte order independently of native ordinals', async () => {
   const fixture = await activityFixture()
   const at = Date.now() - 1_000

@@ -20,7 +20,8 @@
     "native-turn-model": "packages/core/test/native-completion-authority.test.ts",
     "managed-input-protocol": "packages/core/test/codex-current-carrier-native.test.ts",
     "launch-context": "packages/core/test/codex-launch-contract.test.ts",
-    "machine-output": "packages/core/test/machine-output.test.ts"
+    "machine-output": "packages/core/test/machine-output.test.ts",
+    "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts"
   },
   "coverage": {
     "performance": [
@@ -35,7 +36,8 @@
       "original-message-candidates",
       "managed-input-protocol",
       "launch-context",
-      "machine-output"
+      "machine-output",
+      "native-stream-reconnect"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -47,5 +49,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e85d204b8b71f9f9111000d0cdba1d26a084c40a5fa7a6f05d1ff9230e69837e"
+  "revision": "e3a88efff6313e2bbbe54cff869a28fe93228479202ed5b8da41985bd0b96fce"
 }

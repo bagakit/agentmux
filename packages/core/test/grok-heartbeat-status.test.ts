@@ -19,6 +19,7 @@ import { readGrokPromptExecutionEvidence, observeGrokSessionStatus } from '../sr
 import { grokDone, grokUpdate, grokUser } from './fixtures/grok-updates.js'
 import { agentPromptCondition } from '../src/agent-prompt-condition.js'
 import { createGoalRuntime } from '../../../apps/host/src/goal-runtime.js'
+import { ContinuousProgressLoopStore } from '../../../apps/host/src/continuous-progress-loop-store.js'
 import { ContinuousProgressLoopManager } from '../../../apps/host/src/continuous-progress-loop-manager.js'
 import { deliverContinuousProgress } from '../../../apps/host/src/continuous-progress-delivery.js'
 import type { AgentMuxRpcMethod, AgentMuxRpcParams } from '../src/public-rpc.js'
@@ -81,9 +82,8 @@ it('reattaches a witnessed terminal of the resumed Run and delivers the still-du
   await truncate(f.path, bytes.byteLength - 1)
 
   const clock = Date.now()
-  let records: any[] = []
   const runtime = createGoalRuntime({ clients: f.coreClients, checkIn: async () => ({ known: false, reason: 'not used' }) })
-  const manager = new ContinuousProgressLoopManager({ load: async () => records, save: async (next: any[]) => { records = structuredClone(next) } } as any,
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'schedules.json')),
     (...args) => deliverContinuousProgress(runtime, ...args), () => clock,
     (loop, tick, now, signal) => runtime.observeContinuousProgress(loop, tick, now, signal), runtime)
   closes.push(() => manager.stop())
@@ -179,9 +179,9 @@ it('native final reaches public Client and real CLI, original input activity, an
   expect(JSON.parse(cli.stdout).result.status.observation.semantic).toBe('idle')
   expect(probe.requests.map(r => r.method)).toEqual(['agent.inspect'])
 
-  let clock = Date.now(), records: any[] = []
+  let clock = Date.now()
   const runtime = createGoalRuntime({ clients: f.coreClients, checkIn: async () => ({ known: false, reason: 'not used' }) })
-  const manager = new ContinuousProgressLoopManager({ load: async () => records, save: async (next: any[]) => { records = structuredClone(next) } } as any,
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'schedules.json')),
     (...args) => deliverContinuousProgress(runtime, ...args), () => clock,
     (loop, tick, now, signal) => runtime.observeContinuousProgress(loop, tick, now, signal), runtime)
   closes.push(() => manager.stop())
@@ -227,7 +227,18 @@ it.each(['partial', 'rotation', 'unknown-end'] as const)('a confirmed own idle b
   await vi.waitFor(async () => expect((await f.inspect()).status?.observation.semantic).not.toBe('idle'))
   expect((await f.saved())!.nativeTurnEnds).toEqual(originalEnd)
   if (kind === 'partial') await appendFile(f.path, next.slice(-3) + jsonl([done('next-turn')]))
-  else await writeFile(f.path, jsonl([start('next-turn'), done('next-turn')]))
+  else if (kind === 'rotation') {
+    // Wait for the replacement reader to see the start. A cold replacement containing
+    // an unrelated end cannot be used as proof of a fresh completion.
+    const initial = await readGrokPromptExecutionEvidence(f.context)
+    expect(initial?.state).toBe('working')
+    await f.client.refreshAgentSession(SID, f.session.run)
+    await vi.waitFor(() => expect(f.inner.nativeStatusWatches.get(SID)?.recordId).toBe(initial!.id))
+    await appendFile(f.path, jsonl([done('next-turn')]))
+  } else {
+    // Correct the malformed suffix without deleting the last verified turn.
+    await writeFile(f.path, jsonl([start(), done(), start('next-turn'), done('next-turn')]))
+  }
   await f.client.refreshAgentSession(SID, f.session.run)
   await vi.waitFor(async () => expect((await f.inspect()).status?.session.semanticStatus).toMatchObject({ state: 'done', nativeTurnId: 'next-turn' }))
   expect(f.client.agentSession(SID).run).toEqual(f.session.run)
@@ -248,10 +259,14 @@ it('retained read and incremental observer agree on source, complete records and
   const f = await fixture([start()]), seen: AgentProviderSessionStatus[] = [], issues: string[] = []
   const watch = await observeGrokSessionStatus({ ...f.context, onStatus: value => seen.push(value), onUnavailable: value => issues.push(value) })
   closes.push(async () => watch.dispose())
-  await appendFile(f.path, jsonl([done(), start('next-turn'), done(), done('next-turn')]))
+  const prefix = jsonl([done(), start('next-turn'), done()])
+  await appendFile(f.path, prefix + jsonl([done('next-turn')]))
   await vi.waitFor(() => expect(seen.at(-1)).toMatchObject({ state: 'done', nativeTurnId: 'next-turn' }))
   const evidence = await readGrokPromptExecutionEvidence(f.context)
-  expect(evidence).toMatchObject({ state: 'ended', nativeTurnId: 'next-turn', nativeOrdinal: seen.at(-1)!.sequence })
+  const offset = Buffer.byteLength(jsonl([start()]) + prefix)
+  expect(evidence).toMatchObject({ state: 'ended', nativeTurnId: 'next-turn', nativeOrdinal: offset + 1 })
+  expect(seen.at(-1)!.sourcePosition).toEqual({ sourceId: evidence!.sourceId, offset })
+  expect(seen.every(item => item.sequence === undefined)).toBe(true)
   expect(seen.map(item => [item.state, item.nativeTurnId])).toEqual([['working', TURN], ['done', 'next-turn']])
   expect(issues).toEqual([])
   watch.dispose(); const count = seen.length
@@ -259,21 +274,78 @@ it('retained read and incremental observer agree on source, complete records and
   await new Promise(resolve => setTimeout(resolve, 25)); expect(seen).toHaveLength(count)
 })
 
+async function restartReader(f: Awaited<ReturnType<typeof fixture>>) {
+  const restored = new AgentMuxClient({ store: f.store, sessionExecutorConfiguration: async () => { throw Error('Do not borrow changed settings after restart') } })
+  closes.push(() => restored.dispose())
+  const inner = restored as any
+  const provider = restored.providers.get('grok'), observe = provider.observeSessionStatus!
+  let reported: AgentProviderSessionStatus | undefined
+  vi.spyOn(provider, 'observeSessionStatus').mockImplementation(context => observe({ ...context, onStatus: value => { context.onStatus(value); reported = value } }))
+  await inner.registry.load('local'); inner.connected = true
+  inner.kernel.isConnected = () => true; inner.kernel.status = f.inner.kernel.status
+  inner.kernel.identity = f.inner.kernel.identity; inner.kernel.observeOutput = f.inner.kernel.observeOutput
+  inner.kernel.start = vi.fn(() => { throw Error('Observer restart must not start Native') })
+  const settled = async (nativeTurnId: string, state: AgentProviderSessionStatus['state']) => {
+    await vi.waitFor(() => expect(reported).toMatchObject({ nativeTurnId, state }))
+    await inner.nativeStatusWatches.get(SID).pending
+  }
+  return { restored, inner, settled }
+}
+
+it.each(['smaller', 'larger', 'legacy sequence', 'short turn'] as const)('Grok status rotation preserves the original Run across a %s replacement', async shape => {
+  const long = 'x'.repeat(32768)
+  const f = await fixture([grokUser(NATIVE, shape === 'smaller' ? long : 'original', TURN),
+    grokUpdate(NATIVE, { sessionUpdate: 'tool_call_update' }, TURN)])
+  await vi.waitFor(async () => expect((await f.inspect()).status?.session.semanticStatus).toMatchObject({
+    source: 'native-transcript', state: 'working', nativeTurnId: TURN }))
+  const original = (await readGrokPromptExecutionEvidence(f.context))!
+  await f.client.dispose()
+  const before = (await f.saved())!
+  expect(before.nativePromptPredecessor).toBeUndefined()
+  if (shape === 'legacy sequence') {
+    await f.store.compareAndSwap(before, { ...before, nativeStatusPosition: { nativeTurnId: TURN, sequence: original.nativeOrdinal! } })
+    expect((await f.saved())!.nativeStatusPosition).toEqual({ nativeTurnId: TURN, sequence: original.nativeOrdinal })
+  }
+  const replacement = join(f.dir, 'replacement')
+  await writeFile(replacement, jsonl([grokUser(NATIVE, shape === 'smaller' ? 'short' : long, 'snapshot'), done('snapshot')]))
+  await rename(replacement, f.path)
+  const snapshot = (await readGrokPromptExecutionEvidence(f.context))!
+  expect(snapshot.sourceId).not.toBe(original.sourceId)
+  if (shape === 'smaller') expect(snapshot.nativeOrdinal).toBeLessThan(original.nativeOrdinal!)
+  else expect(snapshot.nativeOrdinal).toBeGreaterThan(original.nativeOrdinal!)
+
+  const { restored, inner, settled } = await restartReader(f)
+  await restored.statusAgent(SID)
+  await settled('snapshot', 'done')
+  const pending = await restored.statusAgent(SID)
+  expect(pending.observation.semantic).toBe('unknown')
+  expect(pending.session.retainedTaskCompletedAt).toBeUndefined()
+  expect((await f.saved())!.semanticStatus).toEqual(before.semanticStatus)
+
+  const work = { ...start('live'), timestamp: 1 }, end = { ...done('live'), timestamp: 4 }
+  if (shape === 'short turn') await appendFile(f.path, jsonl([work, end]))
+  else {
+    await appendFile(f.path, jsonl([work]))
+    await settled('live', 'working')
+    const working = (await restored.statusAgent(SID)).session
+    expect(working.semanticStatus).toMatchObject({ state: 'working', nativeTurnId: 'live' })
+    expect(working.retainedTaskCompletedAt).toBeUndefined()
+    await appendFile(f.path, jsonl([end]))
+  }
+  await settled('live', 'done')
+  const result = await restored.statusAgent(SID)
+  expect(result.observation.semantic).toBe('idle')
+  expect(result.session).toMatchObject({ agentSessionId: SID, run: before.run, nativeHandle: before.nativeHandle,
+    semanticStatus: { state: 'done', nativeTurnId: 'live' }, retainedTaskCompletedAt: 4000 })
+  expect(inner.kernel.start).not.toHaveBeenCalled()
+})
+
 it('original private environment and Run survive a Core reader restart; late old-Run records cannot settle its successor', async () => {
   const f = await fixture()
   await vi.waitFor(async () => expect((await f.inspect()).status?.observation.semantic).toBe('idle'))
   const before = (await f.saved())!, clock = before.semanticStatus!.observedAt
   await f.client.dispose()
-  const restored = new AgentMuxClient({ store: f.store, sessionExecutorConfiguration: async () => { throw Error('Do not borrow changed settings after restart') } })
-  closes.push(() => restored.dispose())
-  const inner = restored as any
-  const provider = restored.providers.get('grok'), observe = provider.observeSessionStatus!
-  let reported: string | undefined
-  vi.spyOn(provider, 'observeSessionStatus').mockImplementation(context => observe({ ...context, onStatus: value => { context.onStatus(value); reported = value.nativeTurnId } }))
-  await inner.registry.load('local'); inner.connected = true
-  inner.kernel.isConnected = () => true; inner.kernel.status = f.inner.kernel.status
-  inner.kernel.identity = f.inner.kernel.identity; inner.kernel.observeOutput = f.inner.kernel.observeOutput
-  inner.kernel.start = vi.fn(() => { throw Error('Observer restart must not start Native') })
+  const { restored, inner, settled } = await restartReader(f)
   await vi.waitFor(async () => expect((await restored.statusAgent(SID)).observation.semantic).toBe('idle'))
   expect(restored.agentSession(SID).run).toEqual(before.run)
   expect(restored.agentSession(SID).nativeHandle).toEqual(before.nativeHandle)
@@ -283,8 +355,7 @@ it('original private environment and Run survive a Core reader restart; late old
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: 123 }, updatedAt: 123 })
   await inner.registry.load('local')
   await appendFile(f.path, jsonl([start('late-old-run'), done('late-old-run')]))
-  await vi.waitFor(() => expect(reported).toBe('late-old-run'))
-  await inner.nativeStatusWatches.get(SID).pending
+  await settled('late-old-run', 'done')
   expect((await f.saved())!.run.runId).toBe('successor-run')
   expect((await f.saved())!.semanticStatus).toMatchObject({ state: 'working', source: 'native-hook', observedAt: 123 })
   expect(inner.kernel.start).not.toHaveBeenCalled()
@@ -360,9 +431,11 @@ it('a newer original Hook turn reaches authenticated ingress and fences the olde
   expect(response.status, await response.text()).toBe(204)
   await vi.waitFor(async () => expect((await f.saved())!.hookReceipt).toMatchObject({ id: 'new-turn-hook', nativeTurnId: 'later-human-turn' }))
   expect((f.client as any).hookTurnPhases.get(f.session.run.runId)).toBe('in-turn')
-  const watch = (f.client as any).nativeStatusWatches.get(SID), originalSequence = watch.sequence
+  const watch = (f.client as any).nativeStatusWatches.get(SID), originalRecord = watch.recordId
   await appendFile(f.path, jsonl([done()]))
-  await vi.waitFor(() => expect(watch.sequence).toBeGreaterThan(originalSequence))
+  const late = (await readGrokPromptExecutionEvidence(f.context))!
+  expect(late.id).not.toBe(originalRecord)
+  await vi.waitFor(() => expect(watch.recordId).toBe(late.id))
   await watch.pending
   expect((await f.saved())!.nativeTurnEnds?.turns[TURN]).toBeDefined()
   expect((await f.inspect()).status?.session.semanticStatus).toMatchObject({ state: 'working', source: 'native-hook', nativeTurnId: 'later-human-turn' })
@@ -408,9 +481,9 @@ it.each(['read', 'observe'] as const)('a same-size source replaced inside the or
 it('a whole native cut is validated before the real Core and Host can consume a completed-then-partial idle', async () => {
   const f = await fixture([start()])
   await f.inspect(); await vi.waitFor(() => expect((f.client as any).nativeStatusWatches.get(SID)?.observer).toBeDefined())
-  let clock = Date.now(), records: any[] = []
+  let clock = Date.now()
   const runtime = createGoalRuntime({ clients: f.coreClients, checkIn: async () => ({ known: false, reason: 'not used' }) })
-  const manager = new ContinuousProgressLoopManager({ load: async () => records, save: async (next: any[]) => { records = structuredClone(next) } } as any,
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'schedules.json')),
     (...args) => deliverContinuousProgress(runtime, ...args), () => clock,
     (loop, tick, now, signal) => runtime.observeContinuousProgress(loop, tick, now, signal), runtime)
   closes.push(() => manager.stop())
@@ -503,9 +576,9 @@ it.each(['empty', 'metadata-only'] as const)('cold %s native source cannot retai
 it.each(['working', 'source-gap'] as const)('a new %s observation immediately withdraws own idle while its native status write is held, including public and Host consumers', async shape => {
   const f = await fixture()
   await vi.waitFor(async () => expect((await f.inspect()).status?.observation.semantic).toBe('idle'))
-  let clock = Date.now(), records: any[] = []
+  let clock = Date.now()
   const runtime = createGoalRuntime({ clients: f.coreClients, checkIn: async () => ({ known: false, reason: 'not used' }) })
-  const manager = new ContinuousProgressLoopManager({ load: async () => records, save: async (next: any[]) => { records = structuredClone(next) } } as any,
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'schedules.json')),
     (...args) => deliverContinuousProgress(runtime, ...args), () => clock,
     (loop, tick, now, signal) => runtime.observeContinuousProgress(loop, tick, now, signal), runtime)
   closes.push(() => manager.stop())

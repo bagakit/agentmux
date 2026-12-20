@@ -517,7 +517,8 @@
     "context-search-contract": "packages/core/test/context-search.test.ts",
     "context-resolution-contract": "packages/core/test/context-resolve.test.ts",
     "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
-    "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts"
+    "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
+    "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts"
   },
   "coverage": {
     "performance": [
@@ -628,7 +629,8 @@
       "machine-output",
       "output-throughput",
       "usage-lookback",
-      "executor-rotation"
+      "executor-rotation",
+      "native-stream-reconnect"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -788,5 +790,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "34568386df71668f0a62594e35af5a6447c91d6257fde4aa0bb2ec63dfdfed2a"
+  "revision": "bed21f33b95ed412896fc8d7d7a302f127339c4e7fa365cdb9ba32bd4cdc910e"
 }
