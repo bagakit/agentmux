@@ -233,7 +233,7 @@ describe('actual FileExplorer visible window', () => {
     expect(input.value).toBe('my-draft.txt')
     expect(host.querySelectorAll('[data-tree-path]').length).toBeLessThan(40)
     await key(input, 'Enter')
-    expect(rename).toHaveBeenCalledExactlyOnceWith(path, 'my-draft.txt', workspace.id)
+    expect(rename).toHaveBeenCalledExactlyOnceWith(path, 'my-draft.txt', workspace.id, undefined)
     expect(host.querySelector(`[aria-label="Rename ${path}"]`)).toBe(input)
     expect(input.value).toBe('my-draft.txt')
     expect(host.textContent).toContain('Original rename failed')
@@ -262,7 +262,7 @@ describe('actual FileExplorer visible window', () => {
     expect(host.querySelector('[aria-label="New file name"]')).toBe(input)
     expect(input.value).toBe('created.txt')
     await key(input, 'Enter')
-    expect(create).toHaveBeenCalledExactlyOnceWith({ path: 'last-folder/created.txt', kind: 'file' }, workspace.id)
+    expect(create).toHaveBeenCalledExactlyOnceWith({ path: 'last-folder/created.txt', kind: 'file' }, workspace.id, undefined)
     expect(readDirectory.mock.calls.some(([, path]) => path === 'last-folder')).toBe(true)
   })
 

@@ -5,9 +5,7 @@ export function installFileTreeGeometry(height = 240) {
   const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!.get!
   const originalRect = HTMLElement.prototype.getBoundingClientRect
   const originalWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!.get!
-  const rowHeight = (element: HTMLElement): number => element.classList.contains('tree-create-row')
-    ? element.querySelector('.inline-rename-field__error') ? 45 : 25
-    : element.querySelector('.inline-rename-field__error') ? 44 : 24
+  const rowHeight = (element: HTMLElement): number => element.querySelector('.inline-rename-field__error') ? 44 : 24
   const prefixHeight = (element: HTMLElement) => 24 + (element.querySelector('.tree-create-row') ? rowHeight(element.querySelector<HTMLElement>('.tree-create-row')!) : 0)
   const heightOf = (element: HTMLElement): number => {
     if (element.classList.contains('file-tree')) return height

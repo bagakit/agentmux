@@ -188,9 +188,31 @@ async function capture() {
   await fs.writeFile(path.join(evidence,'expected-durable.json'),JSON.stringify(report.expected,null,2))
 }
 const filePreviewKey = path => config.workspaces[0].id+'\0'+path
+async function checkInlineFolderName() {
+  await click(select('.file-explorer [title="New folder"]'))
+  await wait(`document.activeElement.matches('[aria-label="New folder name"]')`)
+  const geometry = await evaluate(`(() => {
+    const field = document.activeElement
+    const label = document.querySelector('.tree-row__label')
+    const row = field.closest('.tree-create-row').getBoundingClientRect()
+    const box = field.getBoundingClientRect(), style = getComputedStyle(field)
+    const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+    return { font: style.fontSize, placeholder: getComputedStyle(field, '::placeholder').fontSize,
+      label: getComputedStyle(label).fontSize, height: row.height, sibling: label.closest('.tree-row').getBoundingClientRect().height,
+      focusFits: box.top - ring >= row.top && box.bottom + ring <= row.bottom }
+  })()`)
+  assert.equal(geometry.font, geometry.label, 'New folder inherits sibling typography')
+  assert.equal(geometry.placeholder, geometry.label)
+  assert.equal(geometry.height, geometry.sibling)
+  assert.ok(geometry.focusFits, 'The focus indicator fits within a single row')
+  for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await wait('!document.querySelector(".tree-create-row")')
+}
+
 async function activation() {
   await wait(`Boolean(${select('[data-tree-path="code.ts"] .tree-row__label')})`)
   assert.equal((await evaluate('filePreviewProbe.facts()')).mainSurface, 'agents')
+  await checkInlineFolderName()
   await click(select('[data-tree-path="code.ts"] .tree-row__label'))
   await wait(`${active('.monaco-editor')}?.contains(document.activeElement)`)
   assert.equal((await evaluate('filePreviewProbe.facts()')).mainSurface, 'workbench')
