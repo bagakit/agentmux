@@ -18,7 +18,7 @@ import { publishCapturePage, publishCaptureSettings } from '../src/renderer/src/
 const native = vi.hoisted(() => ({
   notices: [] as (EventEmitter & { options: unknown })[],
   deliver: (notice: EventEmitter) => { notice.emit('show') },
-  append: vi.fn()
+  append: vi.fn(), finish: vi.fn(async () => Buffer.from('1a45dfa3', 'hex'))
 }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
@@ -37,7 +37,7 @@ vi.mock('electron', async () => {
 })
 vi.mock('../src/main/app-recording-encoder.js', () => ({
   AppRecordingEncoder: { start: async () => ({ width: 1, height: 1, append: native.append,
-    finish: async () => Buffer.from('1a45dfa3', 'hex'), dispose: () => {} }) }
+    finish: native.finish, dispose: () => {} }) }
 }))
 
 const target = { windowId: 'window', documentGeneration: 'generation' }
@@ -83,7 +83,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   native.deliver = notice => { notice.emit('show') }
   native.notices.length = 0
-  native.append.mockReset()
+  native.append.mockReset(); native.finish.mockReset()
 })
 
 it('uses the committed surface and a confirmed silent banner, without focusing a window or activating a Session', async () => {
@@ -342,4 +342,33 @@ it.each(['stop', 'dispose'] as const)('releases the device check on %s without l
   await vi.waitFor(() => expect(release).toHaveBeenCalledOnce())
   await new Promise<void>(resolve => setImmediate(resolve))
   expect(capture).not.toHaveBeenCalled()
+}, 6000)
+
+it('drops a late device check after a source timeout while the partial encoder is still finishing', async () => {
+  const { captures, capture } = await fixture()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const bytes = Buffer.from('1a45dfa3', 'hex')
+  const delayed = Promise.withResolvers<void>(), finish = Promise.withResolvers<typeof bytes>()
+  native.finish.mockImplementationOnce(() => finish.promise)
+  const waiting = vi.fn(() => delayed.promise)
+  let blocked = false
+  const reader = { actor: device.principal }
+  const key = { operationId: 'late-source' }
+  try {
+    await captures.call('app.record.start', { ...key, target, durationMs: 60_000, fps: 5 },
+      { ...reader, assertCurrent: () => blocked ? waiting() : undefined })
+    await vi.waitFor(async () => expect((await captures.call('app.record.inspect', key, reader)).recording?.state).toBe('recording'))
+    blocked = true
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalledOnce())
+    const before = capture.mock.calls.length
+    expect(before).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(15_001)
+    expect(native.finish).toHaveBeenCalledOnce()
+    delayed.resolve()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(capture).toHaveBeenCalledTimes(before)
+  } finally {
+    delayed.resolve()
+    finish.resolve(bytes)
+  }
 }, 6000)
