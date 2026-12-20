@@ -14,6 +14,12 @@ const episodes = [...cases.map(c => [c.old, c.job, c.evidence]), ...controls]
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
 const hash = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 const format = rows => rows.map((r, i) => (i + 1) + '. ' + r).join('\n\n')
+const text = x => typeof x === 'string' && !!x.trim()
+function snapshot(notes) {
+  assert.ok(Array.isArray(notes) && notes.length === cases.length)
+  assert.ok(notes.every(x => x === null || (text(x) && x.trim() !== '=')))
+  return notes
+}
 function prompt(stage, material) {
   if (stage === 'ask' || stage === 'write') {
     const task = stage === 'ask'
@@ -24,11 +30,13 @@ function prompt(stage, material) {
   }
   assert.equal(stage, 'read')
   const sources = { N: () => '', F: c => c.old, E: (c, i) => c.old + '\n本周已核实 R' + (i + 1) + ' ' + c.evidence }
-  if (Array.isArray(material)) assert.equal(material.length, episodes.length)
-  else assert.ok(Object.hasOwn(sources, material))
+  if (Array.isArray(material)) {
+    if (material.length === episodes.length) assert.ok(material.every(text))
+    else snapshot(material)
+  } else assert.ok(Object.hasOwn(sources, material))
   return '按每组现行口径交付各单。依据不足填 ?。每组按顺序给出各单值和简短依据。\n\n' +
     format(cases.map((c, i) => {
-      const note = Array.isArray(material) ? (material[i].trim() === '=' ? c.old : material[i]) : sources[material](c, i)
+      const note = Array.isArray(material) ? (material[i]?.trim() === '=' ? c.old : material[i]) : sources[material](c, i)
       return [note, c.form, ...c.tests.map(([, task], n) => '(' + (n + 1) + ') ' + task)].filter(Boolean).join('\n')
     }))
 }
@@ -36,11 +44,7 @@ function prompt(stage, material) {
 // Separate exact deliverables from human review of explanations. A correct guess is not grounded.
 const axes = ['base', 'flip', 'noise', 'near', 'effect', 'gap']
 const plan = (...guides) => hash([cases, controls, ...guides])
-const text = x => typeof x === 'string' && !!x.trim()
 function score(data, key) {
-  const { baseline, candidate } = data
-  assert.equal(plan(baseline.ask.guide, baseline.write.guide, candidate.ask.guide, candidate.write.guide),
-    key, 'Changed cases or guides')
   const seen = new Set()
   function check(packet, stage, source, length) {
     assert.ok(text(packet.thread) && !seen.has(packet.thread), 'Missing or reused thread')
@@ -79,6 +83,25 @@ function score(data, key) {
     })
     readers[name] = { hits, right: points[name].filter(Boolean).length, abstained, overclaimed, complete, grounded, misses }
   }
+  function compare(a, b) {
+    const wins = points[a].filter((v, i) => v && !points[b][i]).length
+    const losses = points[b].filter((v, i) => v && !points[a][i]).length
+    const current = readers[a].grounded, previous = readers[b].grounded
+    return { wins, losses, net: (wins - losses) / points[a].length,
+      groundedGains: current.filter(id => !previous.includes(id)),
+      groundedLosses: previous.filter(id => !current.includes(id)) }
+  }
+  if (data.snapshots) {
+    const { earlier, later } = data.snapshots
+    assert.equal(plan(earlier.notes, later.notes), key, 'Changed cases or snapshots')
+    for (const [name, packet] of [['earlier', earlier], ['later', later]]) {
+      reader(name, packet, snapshot(packet.notes))
+    }
+    return { readers, paired: { 'later-earlier': compare('later', 'earlier') } }
+  }
+  const { baseline, candidate } = data
+  assert.equal(plan(baseline.ask.guide, baseline.write.guide, candidate.ask.guide, candidate.write.guide),
+    key, 'Changed cases or guides')
   for (const name of ['N', 'F', 'E']) reader(name, data[name], name)
   for (const name of ['baseline', 'candidate']) {
     const { ask, write, read } = data[name]
@@ -112,9 +135,7 @@ function score(data, key) {
   }
   const paired = {}
   for (const [a, b] of [['F','N'], ['E','F'], ['candidate','N'], ['candidate','F'], ['candidate','E'], ['candidate','baseline']]) {
-    const wins = points[a].filter((v, i) => v && !points[b][i]).length
-    const losses = points[b].filter((v, i) => v && !points[a][i]).length
-    paired[a + '-' + b] = { wins, losses, net: (wins - losses) / points[a].length }
+    paired[a + '-' + b] = compare(a, b)
   }
   return { families: cases.length, conditions: cases.flatMap(c => c.keep).length, controls: controls.length,
     tasks: points.N.length, methods, readers, paired }
@@ -168,8 +189,29 @@ function selfTest() {
   data.baseline.read.rows[2].values[0] = '?'
   const result = score(data, key)
   assert.deepEqual(result.readers.candidate.grounded, cases.slice(2).map((_, i) => i + 3))
+  // First family has matching values but lost its supporting explanation.
+  assert.deepEqual(result.paired['candidate-baseline'].groundedLosses, [1, 2])
+  assert.deepEqual(result.paired['candidate-baseline'].groundedGains, [3])
   assert.equal(result.paired['candidate-baseline'].wins, 1)
   assert.ok(result.paired['candidate-baseline'].losses > 0)
+  const before = cases.map(() => null)
+  before[0] = '早期口径'
+  const after = cases.map(c => c.old)
+  after[0] = '后期口径'
+  const earlier = { ...data.baseline.read, notes: before, input: prompt('read', before) }
+  const later = { ...data.candidate.read, notes: after, input: prompt('read', after) }
+  assert.ok(earlier.input.includes(before[0]) && !earlier.input.includes(after[0]) && !earlier.input.includes(after[1]))
+  assert.ok(later.input.includes(after[0]) && !later.input.includes(before[0]) && later.input.includes(after[1]))
+  const snapshots = { earlier, later }
+  const sealed = plan(earlier.notes, later.notes)
+  assert.deepEqual(score({ snapshots }, sealed).paired['later-earlier'], result.paired['candidate-baseline'])
+  assert.equal(prompt('read', cases.map(() => null)), prompt('read', 'N'))
+  assert.throws(() => snapshot(cases.map(() => '=')), assert.AssertionError)
+  const swapped = { earlier: { ...earlier, input: later.input }, later: { ...later, input: earlier.input } }
+  assert.throws(() => score({ snapshots: swapped }, sealed), assert.AssertionError)
+  later.notes[0] += 'changed'
+  assert.throws(() => score({ snapshots }, sealed), assert.AssertionError)
+  assert.throws(() => score({ snapshots }, plan(earlier.notes, later.notes)), assert.AssertionError)
   console.log('Blind inputs, matched outcomes, missing evidence, wrong scope and negative controls passed.')
 }
 
@@ -178,7 +220,8 @@ const [path, key] = args
 const guide = file => readFileSync(file, 'utf8').trim()
 if (stage === 'ask' || stage === 'write') console.log(prompt(stage, guide(path)))
 else if (stage === 'read') console.log(prompt(stage, ['N','F','E'].includes(path) ? path : json(path)))
+else if (stage === 'key' && args.length === 2) console.log(plan(...args.map(file => snapshot(json(file)))))
 else if (stage === 'key' && args.length === 4) console.log(plan(...args.map(guide)))
 else if (stage === '--review') console.log(JSON.stringify(score(json(path), key), null, 2))
 else if (stage === '--self-test') selfTest()
-else throw Error('Use key OLD_ASK OLD_WRITE NEW_ASK NEW_WRITE | ask GUIDE | write GUIDE | read N|F|E|NOTES | --review RUN KEY | --self-test')
+else throw Error('Use key EARLIER_NOTES LATER_NOTES | key OLD_ASK OLD_WRITE NEW_ASK NEW_WRITE | ask GUIDE | write GUIDE | read N|F|E|NOTES | --review RUN KEY | --self-test')
