@@ -1465,6 +1465,60 @@ it('keeps document tokens separate from chat IDs, saves only edit details and of
   expect(calls.some(([name])=> name === 'context.subscribe' || name === 'context.collect')).toBe(false)
 })
 
+it('reviews only the credential owner of a failed document source without replacing its identity', async () => {
+  const original = { adapterId: 'feishu-docx', accountId: groupsAccount.accountId, channelId: 'DocOriginal' }
+  items = [row({ source: original, issue: 'Check credentials' })]
+  const configure = vi.spyOn(api.userContext, 'configureAccount').mockRejectedValue(new Error('Wrong owner'))
+  await render()
+  await click('Review account')
+  expect(dom.container.querySelector('[data-account-editor]')?.getAttribute('data-account-editor')).toBe(groupsAccount.adapterId)
+  dom.container.querySelector<HTMLInputElement>('input[type=password]')!.value = 'replacement-fixture'
+  await click('Verify and connect')
+  expect(configure).toHaveBeenCalledWith({ adapterId: groupsAccount.adapterId, expectedAccountId: original.accountId, token: 'replacement-fixture' })
+  expect(dom.container.textContent).toContain('Wrong owner')
+  await click('Check token file')
+  expect(calls.filter(([method]) => method === 'context.account')).toEqual([['context.account', groupsAccount]])
+  await click('Share with Mote…')
+  expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSource: { source: original, retention: 'metadata' } })
+  expect(calls.some(([method]) => ['context.source', 'context.collect', 'context.subscribe'].includes(method))).toBe(false)
+})
+
+it('retains the exact failed document draft across a missing connector, then retries only the original source', async () => {
+  items = []
+  await render()
+  await click('Add source')
+  await dom.click('[data-connector-instance="feishu:file"]')
+  await click('Check account')
+  await click('Documents')
+  await change(dom.container.querySelector('[aria-label="Document token"]')!, 'oc_also_chat_shaped')
+  vi.mocked(api.userContext.call).mockRejectedValueOnce(new Error('Save unavailable'))
+  await click('Save source')
+  await checkpointSourceSetupDrafts()
+  await dom.render(null)
+  await render()
+  await click('Resume adding sources')
+  const mock = vi.mocked(api.userContext.call)
+  const original = mock.getMockImplementation()!
+  mock.mockImplementation(async (method, input) => method === 'context.connectors' ? { connectors: [
+    { adapterId: groupsAccount.adapterId, identity: 'human', capabilities: ['account', 'discover'] },
+    { adapterId: 'unrelated-document', identity: 'human', capabilities: ['account', 'document'] }
+  ] } : original(method, input))
+  await click('Check account')
+  expect(dom.container.textContent).toContain('Document checks are unavailable')
+  expect(dom.container.textContent).toContain('oc_also_chat_shaped')
+  expect(dom.container.textContent).not.toContain('Full message')
+  expect(saveButton()?.disabled).toBe(true)
+  expect((await api.ui.readSourceSetupDraft())?.draft.adding).toMatchObject({ ...groupsAccount, document: true, chats: [{ channelId: 'oc_also_chat_shaped' }] })
+  mock.mockImplementation(original)
+  await click('Retry connectors')
+  expect(saveButton()?.disabled).toBe(false)
+  await click('Save source')
+  expect(calls.filter(([name]) => name === 'context.source')).toEqual([['context.source', {
+    source: { adapterId: 'feishu-docx', accountId: groupsAccount.accountId, channelId: 'oc_also_chat_shaped' },
+    enabled: true, continuous: false, createOnly: true, retention: 'metadata'
+  }]])
+})
+
 it('creates a separate verified source only after reviewing the exact saved revision, retaining the original on failure', async () => {
   const origin = {adapterId:'feishu-cli',accountId:'feishu:work:cli_app:ou_self',channelId:'oc_team'}
   const target = {...groupsAccount,channelId:origin.channelId}
@@ -1687,7 +1741,7 @@ it('explains both routes without collecting, granting or switching away from the
   await act(async () => selection.click())
   for (const [label, detail] of [
     ['Save', 'Full message'], ['Collect', 'Backfill dates'], ['Read history', 'saved'],
-    ['Grant access', 'OpenAPI'], ['Receive', 'Access & Permissions'], ['Create Hook', 'Automation']
+    ['Grant access', 'on-demand'], ['Receive', 'Access & Permissions'], ['Create Hook', 'Automation']
   ] as const) {
     const step = guide.querySelector<HTMLButtonElement>('[aria-label="About ' + label + '"]')!
     await act(async () => step.click())

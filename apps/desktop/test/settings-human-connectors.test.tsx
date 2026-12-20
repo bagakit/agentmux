@@ -276,7 +276,12 @@ it('distinguishes both Lark transports by label and badge, without routing CLI c
   await dom.click('[data-connector-type="human-lark-cli"]')
   expect(secret()).toBeNull()
   expect(dom.container.querySelector('.human-token-setup')).toBeNull()
-  expect(dom.container.textContent).toContain('lark-cli auth check --profile NAME --scope "contact:user:search"')
+  const checks = [...dom.container.querySelectorAll('.human-scope-check')].map(node => node.textContent)
+  expect(checks).toEqual([
+    'lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"',
+    'lark-cli auth check --profile NAME --scope "contact:user:search"'
+  ])
+  expect(dom.container.textContent).toContain('auth login')
   await click('Check account')
   expect(verify).not.toHaveBeenCalled()
   const field = dom.container.querySelector<HTMLSelectElement>('[data-account-editor] select')!
