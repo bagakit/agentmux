@@ -121,6 +121,7 @@ A durable frontier carries its frozen `scope.sources` as well as the successful 
 
 Captured history is owned by the Session store; its current/recent window is a query, never a retention limit. How the store keeps version headers, retires superseded bodies and hands over legacy JSONL is described in the [mechanism map](../architecture/conversation.md#captured-记录的存储与版本退休). Readers observe the following contract:
 
+- Physical relocation or recompression preserves the original Session, captured epoch, sequence, record ID and revision. With the same retained bodies and source coverage, the ordered contributions and gaps at the original cut remain unchanged. A storage location, compression frame or index rebuild does not establish a new cut or prove that an unavailable body was recovered.
 - A read that selects a retired version body returns an explicit source-local version-unavailable gap, never latest content, an empty complete source or another record's version. Pages still advance through the original headers, including headers whose bodies are missing.
 - Missing captured bodies do not remove independently accepted native question/answer facts or their original input authority. Existing bounded reading views may keep bytes they already accepted; that creates no durable body pin.
 - Updates keep the record's first position, while the durable change sequence counts committed versions. Epoch and committed sequence survive restart; an actual source replacement is reported rather than silently recut.
