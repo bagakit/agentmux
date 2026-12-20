@@ -475,6 +475,83 @@ describe('display layouts merge per Group', () => {
 })
 
 describe('a merge never hides a Tab or produces a graph Core rejects', () => {
+  const split = (ids: string[]) => moveTabToNewGroup(createWorkspaceLayout('group', ids), 'c', 'group', 'group', 'right', 'side')
+  function original() {
+    const b = addWorkbenchRegion(fileTab('b'), 'b-region', 'right', {
+      regionId: 'agent', kind: 'agent', phase: 'attached', workspaceId: 'project', sessionId: 'original-session'
+    })!
+    const graph = desktopSpatialGraph({ config, sessions: [], tabs: { a: fileTab('a'), b, c: fileTab('c') },
+      layouts: { project: split(['a', 'b', 'c']) }, spaceZoneBindings: {}, spatialRequests: {} } as never, [])
+    const agent = graph.regions.find(region => region.regionId === 'agent')!
+    agent.runId = 'original-run'
+    agent.execution = { hostId: 'host', cwd: config.workspaces[0]!.path, runtimeId: 'original-runtime' }
+    return graph
+  }
+
+  it.each(['added', 'moved', 'other workspace', 'initially unplaced'])('keeps the committed %s placement of the same Tab through a stale close and cold read', async kind => {
+    const base = original()
+    if (kind === 'initially unplaced') base.layouts.project = split(['a', 'c'])
+    const store = await owner()
+    await store.commit({ expectedRevision: 0, graph: base })
+    const warnings: unknown[] = [], persistence = client(store, warnings)
+    await persistence.read()
+    const elsewhere = kind === 'other workspace'
+    await writeElsewhere(store, graph => {
+      if (elsewhere) graph.layouts.another = createWorkspaceLayout('group', ['b'])
+      else graph.layouts.project = kind === 'moved'
+        ? moveTab(graph.layouts.project!, 'b', 'group', 'side', 0)
+        : addTabOccurrence(graph.layouts.project!, 'side', 'b')!
+    })
+    const remote = (await store.read())!.graph
+    persistence.removeEntity('b')
+    persistence.stage(derive(['a', 'c', 'd'], {}, split(['a', 'c', 'd'])))
+    await persistence.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).read())!.graph
+    const workbench = desktopWorkbenchFromSpatial(saved)
+    expect(saved.layouts.project!.groups.find(group => group.id === 'group')!.tabOrder).toEqual(['a', 'd'])
+    const target = elsewhere ? saved.layouts.another : saved.layouts.project
+    expect(target!.groups.find(group => group.id === (elsewhere ? 'group' : 'side'))!.tabOrder).toContain('b')
+    expect(saved.tabs.find(tab => tab.tabId === 'b')).toEqual(remote.tabs.find(tab => tab.tabId === 'b'))
+    expect(saved.regions.filter(region => region.tabId === 'b')).toEqual(remote.regions.filter(region => region.tabId === 'b'))
+    expect(saved.tabLayouts.b).toEqual(remote.tabLayouts.b)
+    for (const key of ['tab:b', 'region:b-region', 'region:agent']) expect(saved.resources[key]).toEqual(remote.resources[key])
+    expect(workbench.tabs.b!.regions).toMatchObject({ 'b-region': { path: 'b.md' }, agent: { sessionId: 'original-session' } })
+    expect(persistence.conflicts).toContainEqual({ key: 'tabs:b:new-placement' })
+    expect(warnings).toContainEqual(expect.objectContaining({ code: 'SPATIAL_ENTITY_CONFLICT' }))
+  })
+
+  it('does not commit dangling references when another writer already closed the Tab before this window adds a placement', async () => {
+    const base = original(), local = structuredClone(base)
+    const store = await owner()
+    await store.commit({ expectedRevision: 0, graph: base })
+    const warnings: unknown[] = [], persistence = client(store, warnings)
+    await persistence.read()
+    await store.commit({ expectedRevision: 1, graph: derive(['a', 'c'], {}, split(['a', 'c'])), allowEntityRemoval: true })
+    local.layouts.project = addTabOccurrence(local.layouts.project!, 'side', 'b')!
+    local.layouts.another = createWorkspaceLayout('group', ['b', 'a'])
+    local.resources.separate = { draft: 'local' }
+    persistence.stage(local)
+    await persistence.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).read())!.graph
+    expect(saved.tabs.map(tab => tab.tabId)).toEqual(['a', 'c'])
+    expect(saved.layouts.project!.groups.map(group => group.tabOrder)).toEqual([['a'], ['c']])
+    expect(saved.layouts.another!.groups[0]).toMatchObject({ tabOrder: ['a'], activeTabId: 'a', recentTabIds: [] })
+    expect(saved.resources.separate).toEqual({ draft: 'local' })
+    expect(persistence.conflicts).toContainEqual({ key: 'tabs:b:new-placement' })
+    expect(warnings).toContainEqual(expect.objectContaining({ code: 'SPATIAL_ENTITY_CONFLICT' }))
+  })
+
+  it('preserves a split Region the confirmed new placement still uses, even when the original Group stays', () => {
+    const base = original(), remote = structuredClone(base)
+    remote.layouts.project = addTabOccurrence(remote.layouts.project!, 'side', 'b')!
+    const merged = reconcileSpatialGraphs(base, derive(['a', 'b', 'c'], {}, split(['a', 'b', 'c'])), remote)
+    expect(merged.graph.tabLayouts.b).toEqual(remote.tabLayouts.b)
+    expect(merged.graph.regions.find(region => region.regionId === 'agent')).toMatchObject({
+      runId: 'original-run', agentSessionId: 'original-session', execution: { runtimeId: 'original-runtime' }
+    })
+    expect(merged.conflicts).toContainEqual({ key: 'tabs:b:new-placement' })
+  })
+
   it('keeps a Tab this window moved into a new Group when another writer changed the split tree', () => {
     const base = derive(['a', 'b'])
     const local = structuredClone(base)
