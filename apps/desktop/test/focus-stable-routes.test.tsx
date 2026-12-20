@@ -322,3 +322,54 @@ it.each(['list', 'cards'] as const)('omits local badges in %s while keeping remo
   expect(badge()?.textContent).toContain(remote.id)
   expect(heading('one').querySelector('[data-host-id]')).toBeNull()
 })
+
+it.each([
+  ['list', 'after'], ['cards', 'before'], ['list', 'same project']
+] as const)('restores %s project order when newer pre-existing activity arrives after the first visible snapshot (live update: %s)', async (focusTaskLayout, live) => {
+  const { before } = await scene()
+  await dom.render(null)
+  const base = Date.now() - 60_000
+  const sessions = before.sessions.map((session, index) => {
+    const status = { state: 'done' as const, source: 'native-hook' as const, observedAt: base }
+    return { ...session, status, semanticStatus: { ...status, stateEnteredAt: base + [10, 20, 5][index]! } }
+  })
+  const order = () => rows().map(row => row.dataset.projectId)
+  const directory = (retainedTaskActivityAt: number) => ({
+    [key('one')]: { hostId: 'local', agentSessionId: 'one', providerId: 'codex', executorId: 'codex',
+      workspacePath: sessions[0]!.workspacePath, label: 'One', state: 'active' as const, retainedTaskActivityAt }
+  })
+  const restored = { focusTaskLayout, sessions, sessionNameMetadata: directory(base + 30) }
+  useAppStore.setState(restored)
+  await dom.render(<GlobalFocusSurface />)
+  expect(order()).toEqual(['one', 'two', 'three'])
+  await dom.render(null)
+  useAppStore.setState({ ...restored, sessionNameMetadata: {} })
+  await dom.render(<GlobalFocusSurface />)
+  expect(order()).toEqual(['two', 'one', 'three'])
+  const firstProject = rows()[1]
+  const advance = async (id: string) => {
+    const current = Date.now()
+    await act(async () => useAppStore.setState({ sessions: sessions.map(session => session.id !== id ? session :
+      { ...session, semanticStatus: { ...session.semanticStatus, stateEnteredAt: current } }) }))
+  }
+  // The same opening facts must win whether a neighbour goes live before or after the directory responds.
+  if (live === 'before') await advance('two')
+  if (live === 'same project') {
+    await advance('one')
+    expect(order()).toEqual(['two', 'one', 'three'])
+  }
+  await act(async () => useAppStore.setState({ sessionNameMetadata: restored.sessionNameMetadata }))
+  expect(order()).toEqual(['one', 'two', 'three'])
+  expect(rows()[0]).toBe(firstProject)
+  if (live !== 'before') {
+    expect(button('Focus actions').hasAttribute('aria-description')).toBe(false)
+    if (live === 'same project') return
+    await advance('two')
+  }
+  await act(async () => useAppStore.setState({ sessionNameMetadata: directory(base + 35) }))
+  expect(order()).toEqual(['one', 'two', 'three'])
+  expect(button('Focus actions').getAttribute('aria-description')).toContain('Updated project order')
+  await focusScanAction(dom.container, 'Update project order')
+  expect(order()).toEqual(['two', 'one', 'three'])
+  expect(rows()[1]).toBe(firstProject)
+})

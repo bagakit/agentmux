@@ -28,7 +28,7 @@ import { deriveFocusProjectLanes, focusProjectKey, type FocusProjectLane } from 
 import { deriveFocusCollectionLanes, filterFocusScanLanes, focusScanOrderKey, focusScanPreferenceKey, type FocusScanLane } from '../src/renderer/src/lib/focus-collection-lanes'
 import { focusGroupTaskReference } from '../src/renderer/src/lib/focus-group-reference'
 import { focusVisitTimes } from '../src/renderer/src/lib/focus-attention'
-import { useFocusProjectOrder } from '../src/renderer/src/lib/use-focus-project-order'
+import { useFocusOrderChoice, useFocusProjectOrder } from '../src/renderer/src/lib/use-focus-project-order'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { formatSessionAddress } from '../src/renderer/src/lib/agent-address'
 import type { WorkbenchProjectionSelection } from '../src/renderer/src/lib/workbench-projection'
@@ -485,7 +485,7 @@ async function arrange() {
 }
 
 function OriginalFocusRoute({ lanes, visible }: { lanes: readonly FocusScanLane[]; visible: boolean }) {
-  const rows = useRef<HTMLOListElement>(null), { ordered } = useFocusProjectOrder({ lanes, visible, layout: rows, pointer: useRef({}) })
+  const rows = useRef<HTMLOListElement>(null), { ordered } = useFocusProjectOrder({ choice: useFocusOrderChoice().choice, lanes, visible, layout: rows, pointer: useRef({}) })
   return <ol ref={rows}>{ordered.map(lane => <li key={lane.id} data-original-route-key={focusScanOrderKey(lane)}>{lane.name}</li>)}</ol>
 }
 const renderedRouteKeys = () => [...new Set([...host.querySelectorAll<HTMLElement>('[data-original-route-key]')].map(element => element.dataset.originalRouteKey))]
@@ -495,7 +495,10 @@ it.each(['new', 'unknown'])('inserts new evidence using live clocks while holdin
   const project = (id: string, lastActivityAt: number | null) => ({ ...original, id, name: id, locationUnconfirmed: true, lastActivityAt })
   const show = async (lanes: FocusScanLane[]) => act(async () => root.render(<OriginalFocusRoute lanes={lanes} visible />))
   const baseline = [project('first', 10), project('last', 5)]
-  await show(initial === 'new' ? baseline : [...baseline, project('incoming', null)])
+  // Open between the initial task events (5, 10) and the live advances (20..90).
+  const opening = vi.spyOn(Date, 'now').mockReturnValue(19)
+  try { await show(initial === 'new' ? baseline : [...baseline, project('incoming', null)]) }
+  finally { opening.mockRestore() }
   for (let index = 0; index < 24; index++) {
     const existing = [project('first', 30 + index), project('last', 5 + index % 2)]
     await show([...existing, project('incoming', 20)])
@@ -503,6 +506,26 @@ it.each(['new', 'unknown'])('inserts new evidence using live clocks while holdin
   }
   await show([project('last', 90), project('incoming', 20), project('first', 53)])
   expect(renderedRouteKeys()).toEqual(['first', 'incoming', 'last'])
+  // A task first seen after opening has no position in the earlier history.
+  const first = { ...project('first', 53), openingActivityAt: 15 }
+  await show([first, project('incoming', 20), project('last', 90)])
+  expect(renderedRouteKeys()).toEqual(['first', 'incoming', 'last'])
+  await show([first, project('incoming', 20), { ...project('last', 90), openingActivityAt: 18 }])
+  expect(renderedRouteKeys()).toEqual(['last', 'incoming', 'first'])
+})
+
+it('places a restored directory member with its checkout after the occupied row is released', async () => {
+  const { firstProject, sessions } = await independentContainerScene(true, ['checkout', 'second-project'])
+  const original = card('checkout')
+  const held = laneFor('checkout')
+  expect(containerOrder()).toEqual(['second-project', firstProject.id])
+  await act(async () => held.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+  await act(async () => useAppStore.setState({ sessions: sessions.filter(row => ['project', 'checkout', 'second-project'].includes(row.id)) }))
+  expect(containerOrder()).toEqual(['second-project', firstProject.id])
+  expect(card('checkout')).toBe(original)
+  await act(async () => held.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })))
+  await vi.waitFor(() => expect(containerOrder()).toEqual([firstProject.id, 'second-project']))
+  expect(card('checkout')).toBe(original)
 })
 
 it.each([false, true])('keeps a confirmed folder rank when its first directory Agent joins its Topic (rootless %s)', async rootless => {

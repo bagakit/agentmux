@@ -10,7 +10,7 @@ import type { FocusContext } from '../src/renderer/src/lib/focus-context'
 import { EMPTY_FOCUS_FILTERS } from '../src/renderer/src/lib/focus-filters'
 import { deriveFocusProjectLanes, focusLanesByContext, focusProjectKey, type FocusProjectLane } from '../src/renderer/src/lib/focus-project-lanes'
 import { useFocusCollectionLanes } from '../src/renderer/src/lib/use-focus-collection-lanes'
-import { useFocusProjectOrder } from '../src/renderer/src/lib/use-focus-project-order'
+import { useFocusOrderChoice, useFocusProjectOrder } from '../src/renderer/src/lib/use-focus-project-order'
 import { useFocusTaskFilter } from '../src/renderer/src/lib/use-focus-task-filter'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { useAppStore } from '../src/renderer/src/store'
@@ -180,7 +180,7 @@ function TopicBoard({ data }: { data: ReturnType<typeof topicBoard> }) {
     filters: { ...EMPTY_FOCUS_FILTERS, projects: [{ id: focusProjectKey(hostId, 'second'), name: 'second' }] },
     origins: new Map(), contextKeys: undefined, retained: [], hosts: undefined, interactions: undefined, duration: undefined,
     visible: true, inspecting: true, now: Date.now() })
-  const { ordered } = useFocusProjectOrder({ lanes: groups, layout: root, pointer, visible: true })
+  const { ordered } = useFocusProjectOrder({ choice: useFocusOrderChoice().choice, lanes: groups, layout: root, pointer, visible: true })
   const count = filterOptions.projects.find(option => option.id === focusProjectKey(hostId, 'second'))?.count
   return <div ref={root} data-count={count} data-matched={matched.map(context => context.id).sort().join()}>
     {ordered.map(group => <div key={group.id} data-focus-order-key={focusScanOrderKey(group)} data-project={group.name}

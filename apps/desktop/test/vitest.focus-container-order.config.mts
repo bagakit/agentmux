@@ -6,6 +6,10 @@ import base from './vitest.focus-zone-organization.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const selected = process.env.AGENTMUX_FOCUS_CONTAINER_ORDER_MUTANT
 const mutations = {
+  'freeze-partial-snapshot': ['openingActivityAt > old.openingActivityAt', 'false'],
+  'mix-restored-and-live': ['Math.max(old?.openingActivityAt ?? 0, group.openingActivityAt)', 'current'],
+  'mask-directory-time': ['Math.max(old?.openingActivityAt ?? 0, group.openingActivityAt)', 'old?.openingActivityAt ?? 0'],
+  'backdate-live-arrival': ['opening && current >= prior.openedAt', 'opening && old?.lastActivityAt && current >= prior.openedAt'],
   'shared-topic-rank': ['groupTime(members, visible, deliveries, interactions)', 'groupTime(frame.lanes, visible, deliveries, interactions)'],
   'forget-filtered': ['const visible = filter ? filter(members) : members', 'const visible = filter ? filter(members) : members\n    if (!visible.length) continue'],
   'lose-held-slot': ['index - pinned.length)', 'index - (prior.visible.length - desired.length))'],
