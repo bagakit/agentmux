@@ -33,10 +33,10 @@ alone proves nothing. Leave conflicts, unclear scope and missing originals open.
 
 For a history candidate give the exact source references, closure evidence, expected savings and a recovery check. Never publish a move.
 
-Even without a user correction, compare the first delivery before reminders and
-its verified outcome with the method's prediction. Silence settles nothing.
-A counterexample can justify a method proposal, never a user decision or ticket.
-Distinguish missed reads or saves, stale links, bad overwrites and execution errors.
+Compare the first delivery before reminders and its verified outcome, even after
+a successful retry. Silence settles nothing. Distinguish a missed read, save or
+execution step from a faulty method. A counterexample can justify
+a method proposal, never a user decision or ticket.
 If no decision or lookup changes, finish without a draft. Use amux knowledge correct
 only in check mode. Never change live notes for a trial.
 Where possible replay a nearby exception and a later correction under both methods.
