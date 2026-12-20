@@ -530,9 +530,10 @@ it('[handoff-continuity] records an unbound Run absent before the signal and rea
   await expect(installer.confirmUiRuntime(plan)).rejects.toThrow('byte cursors moved backwards')
 }, 30_000)
 
-it('[handoff-continuity] carries the original workbench through real installer cutover without losing the Native observation gap', async () => {
+it.each(['missing prior Run', 'unconfirmed Region'] as const)('[handoff-continuity] preserves the original observation gap through installer cutover (%s)', async gap => {
+  const unconfirmed = gap === 'unconfirmed Region'
   const f = await fixture(), departed = { ...f.run, id: 'departed-run', pid: 12346 }
-  const setStatus = await f.exerciseExactNativeReader([departed, f.run])
+  const setStatus = await f.exerciseExactNativeReader(unconfirmed ? [f.run] : [departed, f.run])
   setStatus({ [departed.id]: departed, [f.run.id]: f.run })
   const stage = join(f.root, '.AgentMux.install-12345.app'), review = join(f.root, 'runtime-review.md')
   await writeFile(review, 'Private same-Runtime fixture review')
@@ -559,6 +560,12 @@ it('[handoff-continuity] carries the original workbench through real installer c
   workbench: { ...observation.workbench, persistence: { userStatePending: false, userStateContentDigest: digest,
     spatial: { revision: 1, aligned: true } }, survey: { pageReferences: [], collectedZoneIds: [],
     organization: { ungrouped: [], groups: [] }, selection: { zoneId: 'zone-a', selection: [], active: null } } } })
+  if (unconfirmed) {
+    const region = previous.workbench.tabs[0]!.regions[0]!
+    if (region.kind !== 'agent') throw Error('Expected an original Agent')
+    region.control = null
+    region.processState = null
+  }
   const current = { ...previous, main: { ...previous.main, pid: 202, package: newPackage } }
   hooks.gui = { pid: previous.main.pid, observation: previous }
   const onSignal = f.signal.getMockImplementation()!
@@ -576,10 +583,17 @@ it('[handoff-continuity] carries the original workbench through real installer c
       hooks.gui = { pid: current.main.pid, observation: current }
       return [current.main.pid]
     } })
-  expect(result.ui).toMatchObject({ status: 'committed', observation: current })
+  if (unconfirmed) {
+    expect(result.ui).toMatchObject({ status: 'unknown', observation: current,
+      unconfirmedBindings: { originalSpaceProjections: [], otherRegions: [{ regionId: 'agent', sessionId: 'original-session' }] },
+      reason: expect.stringContaining('pnpm package:mac:bindings') })
+  } else {
+    expect(result.ui).toMatchObject({ status: 'committed', observation: current })
+    expect(result.ui).not.toHaveProperty('unconfirmedBindings')
+  }
   expect(result.native).toMatchObject({ status: 'committed', handoff: { daemonPid: process.pid,
     runtimeId: f.runtime.runtimeId, daemonInstanceId: f.runtime.daemonInstanceId, originalRuns: 1,
-    unconfirmedBeforeHandoff: [{ runId: departed.id, reason: 'run_not_found' }] } })
+    unconfirmedBeforeHandoff: unconfirmed ? [] : [{ runId: departed.id, reason: 'run_not_found' }] } })
 }, 30_000)
 
 it.each(['bound', 'missing workbench', 'different Runtime', 'running without control', 'unobserved Agent', 'wrong Agent', 'raw Terminal without control', 'untyped error'] as const)(
