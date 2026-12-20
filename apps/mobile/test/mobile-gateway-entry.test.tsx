@@ -40,8 +40,32 @@ async function pasteLink(input: HTMLInputElement, text: string) {
 async function open() {
   const view = await mount(<MobileConnectionRoot platform={{ ...createBrowserPlatform(), copyText }} native={false} />)
   const input = await waitForElement<HTMLInputElement>(view.element, '.mobile-gateway input')
-  return { ...view, paste: (text: string) => pasteLink(input, text), submit: async () => act(async () => input.form!.requestSubmit()) }
+  return { ...view, input, paste: (text: string) => pasteLink(input, text), submit: async () => act(async () => input.form!.requestSubmit()) }
 }
+it('explains where to find the link only while the manual entry has no target', async () => {
+  const view = await open()
+  const description = () => document.getElementById(view.input.getAttribute('aria-describedby') ?? '')?.textContent
+  expect(description()).toContain('二维码')
+  expect(description()).toMatch(/Mac.*Mesh.*#/)
+  expect(button(view.element, '连接 Mac').disabled).toBe(true)
+  await view.paste('https://relay.example.test/')
+  expect(view.element.querySelector('.mobile-gateway [role=alert]')?.textContent).toContain('#')
+  expect(view.element.textContent).not.toContain('二维码')
+  await view.paste('')
+  expect(description()).toContain('二维码')
+  await view.paste(url)
+  expect(view.element.textContent).not.toContain('二维码')
+  expect(button(view.element, '连接 Mac').disabled).toBe(false)
+  expect(ports.connect).not.toHaveBeenCalled()
+})
+it('does not ask to rescan when a link was received for a different Mac', async () => {
+  await getDeviceWorkface().confirmHost({ origin: location.origin, hostId: 'another-host' })
+  const view = await mount(<MobileConnectionRoot offer={offer} platform={createBrowserPlatform()} native={false} />)
+  await waitForElement(view.element, '.mobile-gateway input')
+  expect(view.element.textContent).toContain('链接属于另一台 Mac')
+  expect(view.element.textContent).not.toContain('二维码')
+  expect(ports.connect).not.toHaveBeenCalled()
+})
 it('transfers the exact scoped Mesh offer from another origin to Hosted only after explicit submit and persists after admission', async () => {
   const f = fixture()
   const view = await open()
@@ -69,6 +93,8 @@ it('declined entry keeps the old address and can copy only this device’s publi
   expect(JSON.parse(localStorage.getItem(saved)!)).toEqual(old)
   const actions = view.element.querySelector('.mobile-connect-panel')!
   expect(actions.querySelector('button')?.textContent).toBe('复制访问公钥')
+  expect(actions.textContent).not.toContain('二维码')
+  expect(actions.textContent).toContain('这台手机的公钥')
   expect(actions.querySelector('details')?.open).toBe(false)
   expect(actions.querySelector('details input')).not.toBeNull()
   await click(button(view.element, '复制访问公钥'))
