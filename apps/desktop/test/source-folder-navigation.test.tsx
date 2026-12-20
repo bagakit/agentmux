@@ -21,6 +21,8 @@ import { sourceFolderFixture } from '../../../packages/core/test/helpers/space-f
 import { readSpaceSnapshot } from '../../../packages/core/src/space-authority-stream'
 import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
 
+// The context menu is an action on the same folder, not another navigation target.
+const sourceProjectButton = '[aria-label="Source Folder projects"] button[data-space-nav]'
 const dom=composerDOM(), cleanup:Array<()=>unknown|Promise<unknown>>=[]
 afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close()})
 async function source(regions = ['original-region']) {
@@ -58,7 +60,7 @@ it('a new Source Folder reaches the ordinary Sidebar without config injection, a
   expect(dom.container.textContent).not.toContain('Open a folder or create a project to get started.')
   expect(useAppStore.getState().mountedSpaceInputs).toBe(originalInput)
   expect(useAppStore.getState().config).toBe(config)
-  await dom.click('[aria-label="Source Folder projects"] button')
+  await dom.click(sourceProjectButton)
   useAppStore.getState().observeSpaceMount(f.target,{snapshot:f.snapshot,reading:false})
   const current=useAppStore.getState()
   expect(Object.hasOwn(current,'selectedSpaceMount')).toBe(false)
@@ -77,9 +79,9 @@ it('an existing explicit mount stays in the original Folder partition once and p
   const neighbour={kind:'future-version',bytes:'unaltered'}, pending={kind:'agent-open',operationId:'unresolved-original-OP',opaque:{keep:true}}
   useAppStore.setState({mountedSpaceInputs:{[f.key]:member,neighbour,'pending-operation':pending}})
   await dom.render(<Navigation/>)
-  expect(dom.container.querySelectorAll('[aria-label="Source Folder projects"] button')).toHaveLength(1)
+  expect(dom.container.querySelectorAll(sourceProjectButton)).toHaveLength(1)
   expect(dom.container.querySelectorAll('[data-mounted-space-nav]')).toHaveLength(0)
-  await dom.click('[aria-label="Source Folder projects"] button')
+  await dom.click(sourceProjectButton)
   useAppStore.getState().observeSpaceMount(f.target,{snapshot:f.snapshot,reading:false})
   const current=useAppStore.getState(), result=current.mountedSpaceInputs as Record<string,unknown>
   const {kind: _kind, view: _view, ...retainedMember}=member
@@ -90,10 +92,10 @@ it('an existing explicit mount stays in the original Folder partition once and p
   expect(Object.hasOwn(current,'selectedSpaceMount')).toBe(false)
   expect(current.workbenchSpaceSelection).toMatchObject({...exactSelection(f),groupId:current.layouts[originalSourceWorkspaceId(f.target)]!.activeGroupId})
   expect(dom.container.querySelector('[aria-label="Mounted Spaces"]')).toBeNull()
-  expect(dom.container.querySelectorAll('[aria-label="Source Folder projects"] button')).toHaveLength(1)
+  expect(dom.container.querySelectorAll(sourceProjectButton)).toHaveLength(1)
   await act(async()=>useAppStore.setState({mountedSpaceInputs:{[f.key]:{target:f.target,drafts:{original:'Retained'}}}}))
   expect(dom.container.querySelectorAll('[data-mounted-space-nav]')).toHaveLength(0)
-  expect(dom.container.querySelectorAll('[aria-label="Source Folder projects"] button')).toHaveLength(1)
+  expect(dom.container.querySelectorAll(sourceProjectButton)).toHaveLength(1)
 })
 
 
@@ -103,7 +105,7 @@ it('a configured resource reuses its original project row and that row opens the
   useAppStore.setState({config,spaceZoneBindings:desktopBindingsFromSpatial(f.graph,config)})
   const disk=await readFile(f.configurationPath,'utf8')
   await dom.render(<WorkspaceSidebar/>)
-  expect(dom.container.querySelectorAll('[aria-label="Source Folder projects"] button')).toHaveLength(0)
+  expect(dom.container.querySelectorAll(sourceProjectButton)).toHaveLength(0)
   expect(dom.container.querySelectorAll('[data-mounted-space-nav]')).toHaveLength(0)
   const row=dom.container.querySelector<HTMLButtonElement>(`[data-workspace-id="${f.saved.workspaceId}"]`)!
   expect(row.textContent).toContain('Configured original')
@@ -126,7 +128,7 @@ it('a configured resource reuses its original project row and that row opens the
 it('a Folder with several original Regions selects its Zone without guessing the first Region',async()=>{
   const f=await source(['first-region','second-region'])
   await dom.render(<WorkspaceSidebar/>)
-  await dom.click('[aria-label="Source Folder projects"] button')
+  await dom.click(sourceProjectButton)
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({spaceId:f.saved.reference.spaceId,zoneId:f.saved.zoneId,workspaceId:originalSourceWorkspaceId(f.target),tabId:null,groupId:null,regionId:null})
   expect(Object.hasOwn(useAppStore.getState(),'selectedSpaceMount')).toBe(false)
 })
