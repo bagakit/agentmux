@@ -39,6 +39,11 @@ try {
   } }
   const mutationId = process.argv.find(value => value.startsWith('--mutation='))?.slice('--mutation='.length)
   const variants = {
+    'expired-permission-controls': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx',
+      before: 'permissionAnswer={permissionAnswer(responseAttempt)}', after: 'permissionAnswer={null}' },
+    'short-message-stacked': { file: 'apps/mobile/src/conversation/chrome.css',
+      before: 'display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--sp-4);',
+      after: 'display: grid;' },
     'ignore-stop-receipt': { file: 'apps/mobile/src/conversation/use-mobile-prompt-controller.ts', before: 'const selectedStatus = originalWaitStatus(original)', after: 'const selectedStatus = selected?.status' },
     'retarget-wait-touch': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', before: 'if (event.detail && pressed &&', after: 'if (false && event.detail && pressed &&' },
     'overlap-copy-action': { file: 'packages/client-ui/src/styles/message-delivery-failure.css', before: "> [role='status'][data-copy-state='idle']", after: "[data-copy-state='idle']" },

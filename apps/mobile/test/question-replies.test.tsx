@@ -492,6 +492,12 @@ it('MobileApp retains the original question and answers when a different operati
   expect(attempt()).toMatchObject({ phase: 'unknown', input: { ...target, operationId: original.operationId, answers: original.answers } })
   expect(view.element.querySelector('[data-question-state]')?.getAttribute('data-question-state')).toBe('unknown')
   expect(view.element.textContent).toContain('原始问题正文')
+  const detail = view.element.querySelector<HTMLDetailsElement>('details:has(.agent-question__original)')!
+  expect(detail.open).toBe(false)
+  expect(view.element.querySelector('.agent-interaction--async .agent-interaction__error')).toBeNull()
+  expect(detail.textContent).toContain('The original question reply receipt does not match this operation.')
+  expect(detail.textContent).toContain('Exact original answer')
+  expect(view.element.querySelector('.agent-question__footer')?.textContent).toContain('上次答案')
   await type(view.element, 'Independent later draft')
   await click(button(view.element, '继续原发送'))
   expect(f.reply.mock.calls).toEqual([[original], [original]])

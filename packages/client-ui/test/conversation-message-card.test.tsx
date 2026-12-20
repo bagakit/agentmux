@@ -77,6 +77,7 @@ it('stacks ordinary human and channel bubbles on request, keeping compact and ag
   // Copy is still one reachable control; the sender stays in the accessible tree.
   expect(turn.querySelectorAll('[title="Copy message"]')).toHaveLength(1)
   expect(turn.querySelector('.log-turn__who')?.textContent).toBe('You')
+  expect(turn.hasAttribute('data-self-label')).toBe(true)
   await stacked({ speaker: { role: 'external', id: 'external' } })
   const channel = host.querySelector('.log-turn')!
   expect(channel.getAttribute('data-message-layout')).toBe('stacked')
@@ -93,6 +94,7 @@ it('groups a recorded person into one profile target and keeps an unattributed i
   await render({ speaker })
   const trigger = host.querySelector<HTMLButtonElement>('button.conversation-person')!
   expect(trigger?.getAttribute('aria-label')).toBe('查看林岚的资料')
+  expect(trigger.closest('[data-self-label]')).toBeNull()
   expect(trigger.querySelector('.conversation-person__face')).not.toBeNull()
   expect(trigger.querySelector('.log-turn__who')?.textContent).toBe('林岚')
   expect(host.querySelectorAll('.log-turn__node')).toHaveLength(0)
@@ -105,7 +107,7 @@ it('groups a recorded person into one profile target and keeps an unattributed i
   await render({ speaker: { role: 'unknown', id: 'unknown' } })
   expect(host.querySelector('[aria-label="发言人"]')).toBeNull()
   expect(host.querySelector('button.conversation-person')).toBeNull()
-  expect(host.querySelector('.conversation-person .log-turn__who')?.textContent).toBe('You')
+  expect(host.querySelector('[data-self-label] .conversation-person .log-turn__who')?.textContent).toBe('You')
 })
 
 it('opens an original Agent identity from its name and keeps its address copy independent', async () => {

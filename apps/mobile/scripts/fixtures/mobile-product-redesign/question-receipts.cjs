@@ -19,12 +19,25 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await button('允许本次读取', request)
   await until(status('答复已保存'))
   assert.ok(await read(complete(false)))
+  async function checkPermissionAnswer() {
+    const metrics = await read(`(() => {
+      const card = document.querySelector(${selector}), answer = card.querySelector('.mobile-permission-answer')
+      return { height: card.getBoundingClientRect().height, answer: answer?.innerText,
+        controls: [...card.querySelectorAll('button')].filter(n => n.getClientRects().length).map(n => n.innerText) }
+    })()`)
+    assert.ok(metrics.height <= 120, 'Saved permission leaves room for the original question')
+    assert.match(metrics.answer, /允许本次读取.*仅本次/s)
+    assert.deepEqual(metrics.controls, ['查询答复结果'])
+    result.operations.push({ action: 'inspect-permission-density', ...metrics })
+  }
+  await checkPermissionAnswer()
   await capture('saved-dark-narrow')
   await read('mobileProductScene.setPermissionReceiptStage("unknown");mobileProductScene.setAppearance("light")')
   await resize(390, 844)
   await button('查询答复结果', request)
   await until(status('还没确认答复是否送达'))
   assert.ok(await read(complete(false)))
+  await checkPermissionAnswer()
   await capture('unknown-light')
   await read('mobileProductScene.setPermissionReceiptStage("completed")')
   await button('查询答复结果', request)
@@ -54,7 +67,18 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await until('document.querySelector("[data-question-state=unknown] .agent-question__original")')
   const retainedSubject = '[data-original-request="request-original"] .mobile-send-status__subject > strong'
   await until(`document.querySelector(${JSON.stringify(retainedSubject)})?.textContent==="请确认本次资料读取"`)
+  const originalToggle = '.agent-interaction--async > details.agent-question__write > summary'
+  await until('!document.querySelector(".agent-interaction--async > .agent-interaction__error")')
   await capture('native-question-unknown')
+  await tap(originalToggle, 'Inspect original answer and diagnostic')
+  await until('document.querySelector(".agent-question__original")?.getClientRects().length')
+  assert.ok(await read('document.querySelector(".agent-question__original").innerText.includes("The original question reply receipt does not match this operation.")'))
+  await resize(320, 700)
+  await until('document.querySelector(".agent-question__diagnostic")?.getClientRects().length')
+  await read('document.querySelector(".agent-question__diagnostic").scrollIntoView({block:"center"})')
+  await capture('native-question-details-narrow')
+  await tap(originalToggle, 'Return to current answer')
+  await resize(390, 844)
   await button('继续原发送', '.agent-interaction--async')
   await until('document.querySelector("[data-question-state=submitted]")')
   await capture('native-question-submitted')

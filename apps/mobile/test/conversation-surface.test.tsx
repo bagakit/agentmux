@@ -366,12 +366,10 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     await act(async () => f.emit({ type: 'agent-session', session: value }))
     expect(view.element.textContent).toContain('还没确认答复是否送达')
     expect(view.element.querySelector('[data-request-id="request-original"]')).not.toBeNull()
-    expect([...view.element.querySelectorAll<HTMLButtonElement>('[data-request-id="request-original"] button:not(.mobile-notice__dismiss)')]
-      .map(item => ({ label: item.textContent, disabled: item.disabled }))).toEqual([
-        { label: '查询答复结果', disabled: false }, { label: '取消', disabled: true },
-        { label: '原选项 仅本次', disabled: true }, { label: '拒绝原请求 仅本次', disabled: true }
-      ])
-    await click(button(view.element, '原选项'))
+    const card = view.element.querySelector('[data-request-id="request-original"]')!
+    expect(card.querySelector('.mobile-permission-answer')?.textContent).toContain('原选项 仅本次')
+    expect([...card.querySelectorAll('button')].map(item => [item.textContent, item.disabled]))
+      .toEqual([['查询答复结果', false]])
     expect(f.respond).toHaveBeenCalledOnce()
   })
 
@@ -447,11 +445,11 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     const restored = await mount(<MobileConversationSurface {...options} />)
     expect(restored.element.querySelector('[data-request-id="request-original"]')).not.toBeNull()
     expect(restored.element.textContent).toContain('重启前的答复还没确认送达')
-    expect([...restored.element.querySelectorAll<HTMLButtonElement>('[data-request-id="request-original"] button:not(.mobile-notice__dismiss)')]
-      .map(item => ({ label: item.textContent, disabled: item.disabled }))).toEqual([
-        { label: '查询答复结果', disabled: false }, { label: '取消', disabled: true }, { label: '原答复 仅本次', disabled: true }
-      ])
-    await click(button(restored.element, '原答复'))
+    const card = restored.element.querySelector('[data-request-id="request-original"]')!
+    expect(card.querySelector('.mobile-permission-answer')?.textContent).toContain('原答复 仅本次')
+    expect([...card.querySelectorAll('button')].map(item => [item.textContent, item.disabled]))
+      .toEqual([['查询答复结果', false]])
+    await click(card.querySelector<HTMLElement>('.mobile-permission-answer')!)
     expect(f.respond).toHaveBeenCalledOnce()
     await refreshOriginal(restored.element)
     expect(f.respond).toHaveBeenCalledOnce()

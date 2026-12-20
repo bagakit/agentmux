@@ -227,6 +227,19 @@ it('permission responses persist the original Card operation and source before d
   expect(f.respond).toHaveBeenCalledOnce()
   expect(createLocalDrafts().responses.values().next().value).toMatchObject({ phase: 'unknown', original: { input: { moteSource: source } } })
   expect(view.element.textContent).toContain('还没确认答复是否送达')
+  expect(view.element.textContent).not.toContain('可选择同一选项重试')
+  expect(view.element.querySelector('.mobile-permission-answer')?.textContent).toContain('Original option 仅本次')
+  const { response, operationId } = f.respond.mock.calls[0]![0]
+  const request = value.pendingInteraction.request
+  if (request.kind !== 'permission' || response.kind !== 'permission') throw Error('Expected a permission')
+  const observed = { ...value, pendingInteraction: { request: { ...request, permissionHook: {
+    receiptId: 'original-permission', response: { delivery: 'unknown' as const, value: response, operationId, responseDigest: 'observed' }
+  } } } }
+  await act(async () => f.emit({ type: 'agent-session', session: observed }))
+  const details = view.element.querySelector('.agent-interaction__native-details')!
+  await click(details.querySelector('summary')!)
+  expect(details.querySelector('.mobile-permission-answer')?.textContent).toContain('Original option 仅本次')
+  expect(f.respond).toHaveBeenCalledOnce()
 })
 
 it.each([source, undefined])('a cold refused permission retry keeps its entire original operation and source %j', async originalSource => {
