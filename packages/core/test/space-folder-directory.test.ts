@@ -11,13 +11,15 @@ import { folderSpaceFacts } from '../src/space-folder.js'
 import { folderDirectoryResourceKey, folderWorkspaceBindings } from '../src/space-folder-resources.js'
 import { mintObjectId } from '../src/object-id.js'
 import { directoryIdentity, homeZoneId } from '../src/space-identity.js'
-import { mergeProjectSpace, type AgentMuxSpatialGraph } from '../src/spatial-graph.js'
+import { mergeProjectSpace, registerProjectDescription, type AgentMuxSpatialGraph } from '../src/spatial-graph.js'
+import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { createHostWorkspaceResources } from '../../../apps/host/src/workspace-resources.js'
 import { createHostFolderDirectoryOwner } from '../../../apps/host/src/folder-directory-owner.js'
 import { createHostFolderSpaceResource } from '../../../apps/host/src/folder-space-resource.js'
 import { createHostSnapshotObservation } from '../../../apps/host/src/snapshot-observation.js'
 import { createHostContent } from '../../../apps/host/src/content-owner.js'
+import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '../../../apps/host/src/mote-topic-model.js'
 
 import { sourceFolderFixture } from './helpers/space-folder-directory-fixture.js'
 const close: Array<() => unknown | Promise<unknown>> = []
@@ -182,6 +184,58 @@ it.skipIf(!process.env.SPACE_FOLDER_CLI)('the real CLI inspects, explicitly regi
   await writeFile(inspectPath,JSON.stringify({runtimeId:f.source.runtimeId,path:f.directory,expectedResource:observed.resource}))
   const current=await invoke(['space','folder','inspect','--input='+inspectPath])
   expect(current.registrations).toHaveLength(1);expect(current.registrations[0].reference).toEqual(saved.reference)
+})
+
+it.each(['configured', 'directory'])('keeps a shared Home eligible for its first claim across same-address registration · %s', async mode => {
+  const f = await fixture(), { runtimeId } = f.source, topicId = mintObjectId()
+  const scratch = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: join(f.root, 'scratch'), name: 'Topics' }
+  const path = join(scratch.path, scratchTopicDirectoryName(topicId))
+  const configured = { id: 'reference', hostId: scratch.hostId, path, name: 'Files' }
+  const workspaces = mode === 'configured' ? [scratch, configured] : [scratch]
+  await writeFile(f.configurationPath, JSON.stringify({ workspaces }))
+  await mkdir(join(path, '.agents'), { recursive: true })
+  const body = '# Original\n\nKeep this paragraph.\n'
+  await writeFile(join(path, 'topic.md'), body)
+  const { space } = folderSpaceFacts(configured), { spaceId, hostId } = space
+  const zoneId = homeZoneId(spaceId), workspaceId = scratch.id
+  // Old layouts may retain a non-project Folder and a binding, or just the Home.
+  const bound = mode === 'configured'
+  const graph: AgentMuxSpatialGraph = {
+    spaces: bound ? [{ ...space, projectId: null }] : [],
+    zones: [{ zoneId, hostId, workspaceId, directoryPath: path, branch: null, kind: 'home' }],
+    resources: { ['zone:' + zoneId]: { spaceId, workspaceId, topicId, contentKind: 'topic' } },
+    bindings: bound ? [{ spaceId, zoneId }] : [], tabs: [], regions: [], layouts: {}, tabLayouts: {}
+  }
+  const display = directoryIdentity(hostId, f.directory)
+  registerProjectDescription(graph, { spaceId: display, hostId, directoryPath: f.directory, title: 'Library', categoryId: mintObjectId(), revision: null })
+  await f.spatial.commit({ expectedRevision: 0, graph })
+  await f.rpc.call('space.bind', { binding: { kind: 'zone-space', zoneId, spaceId: display } })
+  const cold = () => new AgentMuxSpatialStateStore(f.spatial.path).read()
+  const before = (await cold())!
+  const bytes = () => Promise.all([f.spatial.path, f.spatial.path + '.previous'].map(file => readFile(file)))
+  const saved = await bytes()
+  const inspect = async () => (await f.rpc.call('topic.inspect', { topicId })).topic
+  expect(await inspect()).toMatchObject({ zoneId, ownerSpaceId: null, projectSpaceIds: [display] })
+  const input = bound ? { runtimeId, workspaceId: configured.id, expectedResource: { hostId, workspacePath: path, projectRootPath: path } }
+    : { runtimeId, directory: (await f.rpc.call('space.folder.inspect', { runtimeId, path })).resource! }
+  const register = () => f.rpc.call('space.folder.register', input)
+  await expect(register()).rejects.toMatchObject({ code: 'PROJECT_TOPIC_AUTHORITY_CONFLICT' })
+  const result = await runCompiledObjectCli(['space', 'folder', 'register', '--input', '-'],
+    objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + f.server.path }), JSON.stringify(input))
+  expect(result.code, result.stderr).toBe(1)
+  expect(JSON.parse(result.stderr).error).toMatchObject({ code: 'PROJECT_TOPIC_AUTHORITY_CONFLICT', message: expect.stringContaining('topic move') })
+  expect(await bytes()).toEqual(saved)
+  expect(await cold()).toEqual(before)
+  const move = (targetSpaceId: string, expectedRevision: number) => f.rpc.call('topic.move', { topicId, targetSpaceId, expectedRevision })
+  expect((await move(display, before.revision)).topic.ownerSpaceId).toBe(display)
+  const registered = await register()
+  expect(registered.reference.spaceId).toBe(spaceId)
+  if (!bound) await f.rpc.call('space.bind', { binding: { kind: 'zone-space', zoneId, spaceId } })
+  expect((await f.rpc.call('project.ls', { spaceId })).projects[0]).toMatchObject({ topicZoneIds: [zoneId], ownedTopicZoneIds: [] })
+  const moved = await move(spaceId, (await cold())!.revision)
+  expect(await register()).toMatchObject({ created: false, revision: moved.spatialRevision })
+  expect(await inspect()).toMatchObject({ zoneId, ownerSpaceId: spaceId, projectSpaceIds: [spaceId] })
+  expect(await readFile(join(path, 'topic.md'), 'utf8')).toBe(body)
 })
 
 it.each(['configured', 'directory', 'retained', 'folder-first'])('registers both capabilities on the same original Project · %s', async mode => {

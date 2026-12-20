@@ -332,6 +332,34 @@ it('keeps the first claim when using the content Space as owner would grant a fo
     ownerSpaceId: 'original', spaceIds: [home.spaceId, 'original', 'display'] })
 })
 
+it.each([1, 512])('checks only the original Home before registering a description beside %i unrelated Topics', count => {
+  const { graph, homeId, key, home, topicId } = legacyHome()
+  const zone = graph.zones.find(item => item.zoneId === homeId)!
+  graph.resources[key] = { ...home, ownerSpaceId: home.spaceId }
+  const description = { spaceId: home.spaceId, hostId: 'local', directoryPath: zone.directoryPath!,
+    categoryId: mintObjectId(), title: 'Library', revision: null }
+  let unrelatedReads = 0
+  for (let index = 0; index < count; index++) {
+    const spaceId = 'neighbor-' + index, zoneId = homeZoneId(spaceId)
+    graph.zones.push({ ...zone, zoneId })
+    graph.bindings.push({ zoneId, spaceId: 'display' })
+    Object.defineProperty(graph.resources, 'zone:' + zoneId, {
+      get() { unrelatedReads++; return { ...home, spaceId, topicId: spaceId } }
+    })
+  }
+  expect(() => registerProjectDescription(graph, description)).toThrowError(expect.objectContaining(refusal))
+  expect(graph.spaces.some(space => space.spaceId === home.spaceId)).toBe(false)
+  expect(graph.resources['space:' + home.spaceId]).toBeUndefined()
+  expect(registerProjectDescription(graph, { ...description, spaceId: 'independent', directoryPath: fixturePath('independent') })).toBe(true)
+  expect(unrelatedReads).toBe(0)
+  const origin = { source: 'managed' as const, ownerSpaceId: null, zoneId: homeId, topicId }
+  const claimed = planProjectTopicOwnership(graph, { ...origin, targetSpaceId: 'original' }).graph
+  expect(registerProjectDescription(claimed, description)).toBe(true)
+  const moved = planProjectTopicOwnership(claimed, { ...origin, ownerSpaceId: 'original', targetSpaceId: home.spaceId }).graph
+  expect(registerProjectDescription(moved, { ...description, title: 'Renamed' })).toBe(true)
+  expect(projectCatalog(moved).topics.find(topic => topic.zoneId === homeId)?.ownerSpaceId).toBe(home.spaceId)
+})
+
 it('keeps a legacy directory owner when the last display is exchanged through the compiled CLI', async () => {
   const { graph, zoneId, topicId } = projects()
   delete graph.resources['zone:' + zoneId]
