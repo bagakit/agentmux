@@ -3,7 +3,7 @@ import { AgentExecutionBindingService, type AgentExecutionHostPort } from './age
 import { connectHostedAgentMux } from './hosted-client.js'
 import { mintObjectId } from './object-id.js'
 import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from './runtime-owner-protocol.js'
-import { chmod, lstat, mkdir, open, type FileHandle } from 'node:fs/promises'
+import { chmod, mkdir, open, type FileHandle } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { AgentMuxClient } from './client.js';
@@ -13,7 +13,7 @@ import { AgentMuxError } from './errors.js'
 import { createAgentMuxDeviceAccess, createDeviceAdministration } from './device-access.js'
 import { DeliveryAttemptStore } from './delivery-attempt-store.js'
 import { defaultAgentMuxControlSocketPath, defaultAgentMuxStateDirectory } from './runtime-paths.js'
-import { initializeRuntimeAddress, recoverRetainedSigner } from './runtime-address-initialization.js'
+import { initializeRuntimeAddress, prepareRuntimeAddress, recoverRetainedSigner } from './runtime-address-initialization.js'
 import type { SessionRuntimeAddress } from './runtime-address.js'
 import { AgentMuxControlServer, type AgentMuxRpcHttpOptions, type AgentMuxControlServerOptions } from './public-rpc-server.js'
 import type { AgentMuxRpcCoreClient, AgentMuxRpcServiceOptions } from './public-rpc-service.js'
@@ -27,7 +27,7 @@ import type { AdoptedHostRoute } from './host-route.js'
 import type { AgentMuxRuntimeOwnerIdentity, AgentMuxHostedClient, AgentMuxHostedRpcPort, AgentMuxHostedStreamEvent } from './hosted-client-contract.js'
 import { CapsuleRunManager, type CapsuleDesktopAdapters } from './capsule-run-manager.js'
 import { AgentMuxStorageRecovery, type RecoverySource } from './storage-recovery.js'
-import { legacySessionRecoverySource, retainedSessionRecovery, semanticRecoverySource, sessionRecoverySource } from './storage-recovery-sources.js'
+import { legacySessionRecoverySource, semanticRecoverySource, sessionRecoverySource } from './storage-recovery-sources.js'
 
 export type AgentMuxHeadlessRuntimeOptions = AgentMuxClientOptions & {
   socketPath?: string
@@ -102,14 +102,10 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
     let runtimeId: string = mintObjectId()
     let durableAddress: SessionRuntimeAddress | undefined
     if (store instanceof AgentMuxFileAgentSessionStore) {
-      const storePath = store.path
-      try { await lstat(storePath) }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        if (await retainedSessionRecovery(stateDirectory, storePath)) throw new AgentMuxError('The original Session database is missing and its retained recovery source is available. Use the original storage recovery owner; no empty database was initialized.', 'AGENT_SESSION_STORE_UNAVAILABLE')
-      }
+      const location = { stateDirectory, storePath: store.path }
+      const prepared = await prepareRuntimeAddress(location)
       durableAddress = await store.initializeRuntimeAddress((freshId, originalIncarnation) =>
-        initializeRuntimeAddress({ stateDirectory, storePath }, freshId, originalIncarnation))
+        initializeRuntimeAddress(location, freshId, originalIncarnation, prepared))
       runtimeId = durableAddress.runtimeId
     }
     const ownerInstanceId = mintObjectId()

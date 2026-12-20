@@ -2,8 +2,9 @@ import { constants } from 'node:fs'
 import { lstat, mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import { AgentMuxError } from './errors.js'
+import { sessionDatabaseRestoreFile } from './agent-session-database.js'
 import { durableWriteFile } from './durable-write.js'
-import { confirmRecoveryDirectory, hashRecoveryFile, recoveryDigest } from './storage-snapshot.js'
+import { confirmRecoveryDirectory, hashRecoveryFile, recoveryDigest, sessionSource, type RecoveryCaptureIdentity } from './storage-snapshot.js'
 import { type AgentMuxStorageRecovery, type RecoveryRestoreMember, type RecoverySource, type RecoveryInputSelector } from './storage-recovery.js'
 import { isObjectId, mintObjectId } from './object-id.js'
 
@@ -21,7 +22,22 @@ const digestPattern = /^[a-f0-9]{64}$/u
 function invalid(message: string): never { throw new AgentMuxError(message, 'STORAGE_RECOVERY_INVALID') }
 const absent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const code = (error: unknown) => /^[A-Z0-9_-]{1,100}$/u.test(String((error as NodeJS.ErrnoException)?.code)) ? String((error as NodeJS.ErrnoException).code) : 'RECOVERY_RESTORE_UNKNOWN'
-const digest = async (path: string) => { try { return (await hashRecoveryFile(path)).sha256 } catch (error) { if (absent(error)) return null; throw error } }
+async function inspectTarget(owner: RecoverySource | undefined, member: RecoveryCaptureIdentity) {
+  if (member.kind === 'session-database') {
+    // Re-resolve the enrolled alias at preflight and apply. Closing a raw FD
+    // for a live SQLite file would release this process's writer locks.
+    const target = owner?.id === sessionSource && member.id === 'database' && owner.ownedPaths?.includes(member.target)
+      ? await sessionDatabaseRestoreFile(member.target) : member.target
+    if (target !== null) {
+      const info = await lstat(target).catch(error => { if (!absent(error)) throw error })
+      if (!info) return { present: false, baseline: null }
+      if (!info.isFile()) invalid('The Session restore target is not a regular database file.')
+    }
+    return { present: true, baseline: null }
+  }
+  try { return { present: true, baseline: (await hashRecoveryFile(member.target)).sha256 } }
+  catch (error) { if (!absent(error)) throw error; return { present: false, baseline: null } }
+}
 const observation = (op: Operation): RestoreObservation => ({ operationId: op.operationId, generationId: op.generationId, manifestHash: op.manifestHash, state: op.state,
   items: op.items.map(({ sourceId, memberId, state, code }) => ({ sourceId, memberId, state, ...(code ? { code } : {}) })) })
 
@@ -132,10 +148,10 @@ export class StorageRestoreOperations {
     for (const source of manifest.sources) for (const member of source.members) {
       if (request.inputs && !request.selectors) continue
       const key = JSON.stringify([source.id, member.id]); if (keys && !keys.delete(key)) continue
-      const baseline = await digest(member.target), actor = this.source(source.id)
+      const actor = this.source(source.id), { present, baseline } = await inspectTarget(actor, member)
       const { bytes: _bytes, ...sourceMember } = member
-      items.push({ sourceId: source.id, memberId: member.id, baseline, state: baseline === member.sha256 ? 'same' : baseline !== null ? 'retained-current' : actor?.restoreMissing ? 'missing' : 'unavailable',
-        ...(!actor?.restoreMissing && baseline === null ? { code: 'RECOVERY_ORIGINAL_OWNER_UNAVAILABLE' } : {}),
+      items.push({ sourceId: source.id, memberId: member.id, baseline, state: baseline === member.sha256 ? 'same' : present ? 'retained-current' : actor?.restoreMissing ? 'missing' : 'unavailable',
+        ...(!actor?.restoreMissing && !present ? { code: 'RECOVERY_ORIGINAL_OWNER_UNAVAILABLE' } : {}),
         member: { ...sourceMember, file: this.recovery.blobPath(member.sha256), operationId: request.operationId, originalSHA256: member.sha256 } })
     }
     if (keys?.size) invalid('A selected original recovery member is unavailable.')
@@ -263,11 +279,11 @@ export class StorageRestoreOperations {
           await actor!.restoreInput!(item.member.file, item.input, item.baseline!, item.resultHash!)
           item.state = 'restored'; delete item.code; await this.save(op); continue
         }
-        const current = await digest(item.member.target)
-        if (item.publicationAttempted && current === null) {
+        const current = await inspectTarget(actor, item.member)
+        if (item.publicationAttempted && !current.present) {
           throw new AgentMuxError('The original publication is unconfirmed.', 'RECOVERY_PUBLICATION_UNCONFIRMED')
         }
-        if (current !== null && current !== item.member.sha256) {
+        if (current.present && current.baseline !== item.member.sha256) {
           if (item.publicationAttempted) {
             // Only the original owner may recognize a legitimately extended
             // journal. A different object alone cannot settle a lost ACK.

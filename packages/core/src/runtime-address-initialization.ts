@@ -1,10 +1,12 @@
-import { AgentMuxCreationAuthority, inspectCreationSigner, parseOriginalCreationIdentity } from './agent-creation-authority.js'
+import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { AgentMuxCreationAuthority, inspectCreationSigner, parseOriginalCreationIdentity } from './agent-creation-authority.js'
+import { AgentMuxError } from './errors.js'
 import { inspectSessionRuntimeBinding } from './agent-session-database.js'
 import type { SessionRuntimeAddress } from './runtime-address.js'
 import { parseSemanticRuntimeIdentity, readLegacyRuntimeIdentity, semanticRuntimeAuthority, type SemanticRuntimeLocation } from './legacy-runtime-address.js'
 import { NodePublishingOwner } from './node-publishing-owner.js'
-import { retainedSessionRuntimeAddress } from './storage-recovery-sources.js'
+import { retainedSessionRecovery, retainedSessionRuntimeAddress } from './storage-recovery-sources.js'
 import { AgentMuxStorageRecovery, recoveryDigest } from './storage-recovery.js'
 import { readProtectedIdentityFile } from './immutable-identity-file.js'
 
@@ -45,6 +47,26 @@ async function backupSigner(location: SemanticRuntimeLocation, address: Retained
   } finally { await recovery.dispose() }
 }
 
+/** Both replacement preflight and startup must confirm a missing Store before accepting a prepared identity. */
+export async function prepareRuntimeAddress(location: SemanticRuntimeLocation, environment?: Readonly<Record<string, string | undefined>>) {
+  const { stateDirectory, storePath } = location
+  // An alias may survive database loss, or an interrupted very first publication.
+  try { await stat(storePath); return }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+  if (await retainedSessionRecovery(stateDirectory, storePath)) throw new AgentMuxError('The original Session database is missing and its retained recovery source is available. Use the original storage recovery owner; no empty database was initialized.', 'AGENT_SESSION_STORE_UNAVAILABLE')
+  if (storePath !== join(stateDirectory, 'agent-sessions.json')) return
+  // The default profile's signer can rule out first use. Only a matching legacy
+  // binding can precede publication of this Store and authorize its address.
+  const [retained, savedSigner] = await Promise.all([
+    readLegacyRuntimeIdentity(location, environment ? { environment } : {}),
+    inspectCreationSigner(stateDirectory)
+  ])
+  if (savedSigner && (retained?.runtimeId !== savedSigner.runtimeId ||
+    retained.creationIdentity !== undefined && retained.creationIdentity.publicKey !== savedSigner.publicKey))
+    throw new AgentMuxError('The original Session database is missing from this profile. Restore the original file and retry. No empty database was initialized.', 'AGENT_SESSION_STORE_UNAVAILABLE')
+  return { retained, savedSigner, fromBackup: null, signerExists: Boolean(savedSigner) }
+}
+
 async function retainedAddress(location: SemanticRuntimeLocation, originalIncarnation: string | null,
   environment?: Readonly<Record<string, string | undefined>>) {
   const [legacy, signer] = await Promise.allSettled([
@@ -76,13 +98,16 @@ export async function retainedRuntimeAddress(location: SemanticRuntimeLocation, 
 export async function inspectInstalledRuntimeAddress(location: SemanticRuntimeLocation, environment?: Readonly<Record<string, string | undefined>>): Promise<string | null> {
   const database = await inspectSessionRuntimeBinding(location.storePath)
   if (database?.address) return database.address.runtimeId
+  const prepared = !database && await prepareRuntimeAddress(location, environment)
+  if (prepared) return prepared.retained?.runtimeId ?? null
   const { retained, fromBackup, savedSigner } = await retainedAddress(location, database?.incarnation ?? null, environment)
   return retained?.runtimeId ?? fromBackup?.runtimeId ?? savedSigner?.runtimeId ?? null
 }
 
 /** Transfer an existing address once, in the transaction establishing the Session database's address. */
-export async function initializeRuntimeAddress(location: SemanticRuntimeLocation, freshId: string, originalIncarnation: string | null): Promise<SessionRuntimeAddress> {
-  const { retained, fromBackup, savedSigner, signerExists } = await retainedAddress(location, originalIncarnation)
+export async function initializeRuntimeAddress(location: SemanticRuntimeLocation, freshId: string, originalIncarnation: string | null,
+  prepared?: Awaited<ReturnType<typeof prepareRuntimeAddress>>): Promise<SessionRuntimeAddress> {
+  const { retained, fromBackup, savedSigner, signerExists } = prepared && originalIncarnation === null ? prepared : await retainedAddress(location, originalIncarnation)
   const runtimeId = retained?.runtimeId ?? fromBackup?.runtimeId ?? savedSigner?.runtimeId ?? freshId
   const seed = retained?.creationIdentity ?? (!savedSigner && fromBackup ? await backupSigner(location, fromBackup) : null)
   let signerPublicKey = seed?.publicKey ?? (savedSigner?.runtimeId === runtimeId ? savedSigner.publicKey : null)
