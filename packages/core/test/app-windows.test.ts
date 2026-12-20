@@ -253,7 +253,7 @@ it('uses an isolated CLI, Host and Desktop to grant, narrow and revoke only the 
   const coreClients = () => [{ hostId: 'local', client: client as never }]
   const effects: unknown[] = []
   let holdNext: (() => Promise<void>) | undefined
-  const desktop = new AgentMuxControlServer({ socketPath: join(directory, 'desktop.sock'), coreClients,
+  const desktop = new AgentMuxControlServer({ socketPath: join(directory, 'desktop.sock'), coreClients, approvePageGrant: async () => true,
     windows: { call: async () => {
       const wait = holdNext
       holdNext = undefined
