@@ -36,12 +36,19 @@ function duration(ms: number) {
   return (ms ? '≈' : '') + parts.join(' ')
 }
 
+const savedDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+
 export function savedSpanLabel(span: Span, compact = false): string {
   if (span === undefined) return 'Saved span unavailable'
   if (span === null) return 'No saved records'
-  const first = compact ? new Date(span.earliestAt).toLocaleString(undefined, {
-    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
-  }) : formatEndpoint(span.earliestAt)
+  // Context timestamps can be safe integers beyond the Date range accepted by Intl.
+  if (compact) {
+    const start = new Date(span.earliestAt)
+    const end = new Date(span.latestAt)
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 'Saved span unavailable'
+    return 'Saved ' + savedDate.formatRange(start, end)
+  }
+  const first = formatEndpoint(span.earliestAt)
   if (span.earliestAt === span.latestAt) return 'One timestamp · ' + first
   return duration(span.latestAt - span.earliestAt) + ' · Earliest ' + first
 }

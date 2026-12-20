@@ -13,12 +13,13 @@ import { useSettingsSave } from '../SettingsSaveBar'
 import { grantSelection } from './grantReview'
 import { SourceGuide } from './SourceGuide'
 import { SourceAction, SourceHint, SourceHintScope } from './SourceHint'
-import { conversationLabel, ConversationTitle, repeatedNames } from './ContextConversation'
+import { ConversationIdentity, repeatedNames } from './ContextConversation'
+import { ConversationAvatar } from '../../human-context/ConversationAvatar'
 import { sourceKey } from '../../../lib/context-source'
 import { CollectionRange, SavedSpan, savedSpanLabel } from './CollectionRange'
 import { parseRange, RangeLabel } from './ContextRange'
 import { SourceAccount } from './HumanConnectors'
-import { humanConnectorName, humanConnectorPage, sourceCapabilities } from './HumanConnectorCatalog'
+import { HumanConnectorIcon, humanConnectorName, humanConnectorPage, sourceCapabilities } from './HumanConnectorCatalog'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 import { useInlinePanel } from './useInlinePanel'
@@ -45,6 +46,31 @@ function PageResult({ received, written }: NonNullable<Check['page']>) {
   return <strong data-collection-page>{!received ? <SourceHint label="No records returned"
     detail="This page was empty. The source may have older records. Check earlier dates where supported." />
     : received + ' received · ' + (written ? written + ' new or updated' : 'No changes')}</strong>
+}
+
+function sourceLabel({ displayName, source: { channelId } }: HumanSource) {
+  return displayName || (channelId.length > 16 ? channelId.slice(0, 5) + '…' + channelId.slice(-7) : channelId)
+}
+
+function SourceCoordinates({ source }: { source: ContextSource }) {
+  return <div className="source-coordinates">
+    <span>ID <code><bdi>{source.channelId}</bdi></code></span>
+    <span>Account <code><bdi>{source.accountId}</bdi></code></span>
+  </div>
+}
+
+function SourceTitle({ item, distinguish, document }: { item: HumanSource; distinguish: boolean; document: boolean }) {
+  const { source, displayName } = item
+  const connector = <><HumanConnectorIcon adapterId={source.adapterId} size={13} />{humanConnectorName(source.adapterId)}</>
+  return <ConversationIdentity source={source} mark={<ConversationAvatar name={displayName} />}
+    title={displayName ? <bdi>{displayName}</bdi> : <>
+      {document ? 'Document' : 'Conversation'} <bdi className="source-id">{sourceLabel(item)}</bdi>
+    </>}>
+    {distinguish ? <div className="source-provider">{connector}</div> : <details>
+      <summary>{connector}</summary>
+      <SourceCoordinates source={source} />
+    </details>}
+  </ConversationIdentity>
 }
 
 function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
@@ -163,37 +189,32 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
       {receipt.existing ? '. Settings and progress are unchanged.' :
         enabled && !continuous && item.collectedAt === null && !issue && (document ? '. Choose Collect now to check the latest edit.' : '. Choose Collect now to start with the last 7 days.')}
     </p>}
-    <div className="context-line">
+    <div className="source-overview">
       <div className="source-row-title">
         <input type="checkbox" role="checkbox" aria-label={'Select ' + (item.displayName ? item.displayName + ' · ' : '') + source.channelId + ' · ' + source.accountId}
           checked={selected} onChange={event => onSelect(item, event.target.checked)} />
-        <ConversationTitle source={source} displayName={item.displayName} distinguish={distinguish} />
+        <SourceTitle item={item} document={document} distinguish={distinguish} />
       </div>
-      <strong className="context-source-state" data-enabled={enabled}>
-        <SourceHint label={timing} detail={!enabled ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
-          : continuous ? 'This Host checks automatically. Grant access and configure a Hook separately for Mote work.'
-          : 'This source reads only when requested. Saving it does not start background checks.'} />
-      </strong>
-    </div>
-    <p className="source-policy-line"><SourceHint label={retentionTitles[retention]} detail={keepHint} /></p>
-    <p data-collection-status role="status" hidden={selecting && !issue && !page && !more}>
-      {page && <><PageResult {...page} /> · </>}
-      {item.collectedAt === null ? 'No successful check yet' : 'Last successful check ' + new Date(item.collectedAt).toLocaleString()}
-      {document && ' · Latest edit only'}{more && ' · More available'}
-    </p>
-    {item.savedSpan && <details className="saved-coverage">
-      <summary>{savedSpanLabel(item.savedSpan, true)}</summary>
-      <SavedSpan span={item.savedSpan} />
-    </details>}
-    {item.savedSpan === null && <SavedSpan span={null} />}
-    {range && <p>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
-    {issue && <p role="alert">{issue}</p>}
-    {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
-      <Button onClick={() => { setBase(item.revision); action.resolve() }}>Keep draft on current revision</Button>
-      <Button onClick={discard}>Use saved settings</Button>
-    </p>}
-    <fieldset disabled={action.saving || changed}>
-      <div className="context-actions source-row-actions" data-expanded={expanded || undefined}>
+      <div className="source-facts">
+        {distinguish && <SourceCoordinates source={source} />}
+        <strong className="context-source-state" data-enabled={enabled}>
+          <SourceHint label={timing} detail={!enabled ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
+            : continuous ? 'This Host checks automatically. Grant access and configure a Hook separately for Mote work.'
+            : 'This source reads only when requested. Saving it does not start background checks.'} />
+        </strong>
+        <p className="source-policy-line"><SourceHint label={retentionTitles[retention]} detail={keepHint} /></p>
+        <p data-collection-status role="status" hidden={selecting && !issue && !page && !more}>
+          {page && <><PageResult {...page} /> · </>}
+          {item.collectedAt === null ? 'No successful check yet' : <>Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
+          {document && ' · Latest edit only'}{more && ' · More available'}
+        </p>
+        {item.savedSpan && <details className="saved-coverage">
+          <summary>{savedSpanLabel(item.savedSpan, true)}</summary>
+          <SavedSpan span={item.savedSpan} />
+        </details>}
+        {item.savedSpan === null && <SavedSpan span={null} />}
+      </div>
+      <fieldset disabled={action.saving || changed} className="context-actions source-row-actions" data-expanded={expanded || undefined}>
         {enabled && <SourceAction detail={issue ? 'Retry the original check. ' + checkHint : checkHint}
           icon="action.download" className="source-collect" data-attention={!!issue || !!pendingRange || undefined} onClick={() => collect()}>
           {issue ? 'Retry page' : more ? 'Collect next page' : pendingRange ? 'Resume backfill' : 'Collect now'}
@@ -207,7 +228,15 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
         <Button className="source-more" aria-expanded={expanded} onClick={() => expand(!expanded)}>
           {expanded ? 'Less' : selecting ? 'Manage' : 'More'}
         </Button>
-      </div>
+      </fieldset>
+    </div>
+    {range && <p>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
+    {issue && <p role="alert">{issue}</p>}
+    {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
+      <Button onClick={() => { setBase(item.revision); action.resolve() }}>Keep draft on current revision</Button>
+      <Button onClick={discard}>Use saved settings</Button>
+    </p>}
+    <fieldset disabled={action.saving || changed} hidden={!expanded && !tool}>
       <div className="context-actions source-extra" hidden={!expanded}>
         {issue && accountPage && <SourceAction detail="Verify the original account without changing this source."
           aria-expanded={tool === 'account'} onClick={() => choose('account')}>Review account</SourceAction>}
@@ -396,7 +425,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     const text = [displayName, humanConnectorName(source.adapterId), source.accountId, source.channelId].join(' ').toLowerCase()
     if (!terms.every(word => text.includes(word))) visible.delete(key)
   }
-  const duplicate = repeatedNames(Array.from(visible.values(), item => conversationLabel(item.source, item.displayName)))
+  const duplicate = repeatedNames(Array.from(visible.values(), sourceLabel))
   const rows = new Map(visible)
   for (const [key, item] of retained) if (!visible.has(key)) rows.set(key, item)
   const batch = [...saved.values()].filter(item => item.inBatch)
@@ -506,7 +535,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
           Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>
       </details>}
       <ul>{[...rows].map(([key, item]) =>
-        <SourceRow distinguish={duplicate.has(conversationLabel(item.source, item.displayName))} selecting={selected.size > 0} key={key} item={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
+        <SourceRow distinguish={duplicate.has(sourceLabel(item))} selecting={selected.size > 0} key={key} item={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
           onCreated={value => { filter(''); created([savedReceipt(value)]) }}
           openAccounts={() => {
             const page = item.backgroundSource && humanConnectorPage(item.backgroundSource.adapterId)

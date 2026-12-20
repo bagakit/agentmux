@@ -14,13 +14,14 @@ export function repeatedNames(names: Iterable<string | undefined>) {
   return repeated
 }
 
-export function ConversationIdentity({ source, title, children }: {
+export function ConversationIdentity({ source, title, mark, children }: {
   source: ContextSource
   title: ReactNode
+  mark?: ReactNode
   children: ReactNode
 }) {
   return <div className="conversation-identity">
-    <HumanConnectorIcon adapterId={source.adapterId} />
+    {mark ?? <HumanConnectorIcon adapterId={source.adapterId} />}
     <div>
       <h3>{title}</h3>
       {children}
