@@ -47,7 +47,7 @@ it('actual compiled CLI consumes discovered routeHostId through the original pub
   const discovered = listed.sessions[0]
   expect(discovered.routeHostId).toBe('build-host'); expect(discovered.session.hostId).toBe('local')
   const sid = discovered.session.agentSessionId
-  for (const selector of [['--session', sid], ['--run', discovered.session.run.runId]]) {
+  for (const selector of [['--session', sid], ['--host', discovered.routeHostId, '--session', sid], ['--run', discovered.session.run.runId]]) {
     const inspected = json(await h.cli(endpoint, ['agent', 'inspect', ...selector])).result
     expect(inspected).toMatchObject({ routeHostId: 'build-host', session: { agentSessionId: sid, hostId: 'local' } })
   }
@@ -57,6 +57,44 @@ it('actual compiled CLI consumes discovered routeHostId through the original pub
   const snapshot = json(await h.cli(endpoint, ['app', 'snapshot', '--include', 'sessions'])).result
   expect(snapshot.sessions).toHaveLength(1); expect(snapshot.sessions[0]).toMatchObject({ routeHostId: discovered.routeHostId, session: discovered.session })
   expect(await readFile(join(h.root, 'sessions.json'))).toEqual(before); keepRun(h)
+})
+it('reads only the requested route and exact Session while unscoped inspection still checks every owner once', async ({ task }) => {
+  const h = await originalOwner()
+  const other = vi.fn(async (id: string) => h.routed.readAgentSession(id))
+  const duplicate = new Proxy(h.routed, { get(target, property) {
+    return property === 'readAgentSession' ? other : Reflect.get(target, property)
+  } })
+  const inventory = vi.spyOn(h.client, 'readAgentSessions')
+  const forward = vi.fn(async () => { throw new Error('A scoped miss must not switch endpoints') })
+  const target = { kind: 'agent-session', agentSessionId: 'healthy' } as const
+  const benchmark: Record<string, unknown> = {}
+  for (const width of [1, 32]) {
+    const routes = [{ hostId: 'build-host', client: h.routed }, ...Array.from({ length: width }, (_, index) => ({ hostId: 'other-' + index, client: duplicate }))]
+    // Older ports may ignore the hint. The service must still restrict the owner set.
+    const clients = vi.fn((_id?: string) => routes)
+    const service = new AgentMuxRpcService({ coreClients: clients, forwardControl: forward })
+    const scoped = { ...target, hostId: 'build-host' }
+    other.mockClear()
+    await expect(service.call('agent.inspect', { target })).rejects.toMatchObject({ code: 'AMBIGUOUS_AGENT_SESSION' })
+    expect(other).toHaveBeenCalledTimes(width)
+    expect(clients.mock.calls.map(([id]) => id)).toEqual([undefined])
+    const unscopedReads = other.mock.calls.length
+    clients.mockClear(); other.mockClear()
+    const result = await service.call('agent.inspect', { target: scoped })
+    expect(result).toMatchObject({ routeHostId: 'build-host', session: { agentSessionId: 'healthy', hostId: 'local' } })
+    expect(clients.mock.calls.map(([id]) => id)).toEqual(['build-host'])
+    benchmark['route-' + width] = { unscopedReads, scopedReads: other.mock.calls.length, directories: clients.mock.calls.length }
+    for (const mismatch of [{ ...scoped, hostId: 'other-0' }, { ...scoped, agentSessionId: 'health' }]) {
+      expect(() => parseRpcNativeResult('agent.inspect', result, { target: mismatch })).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+    }
+    await expect(service.call('agent.inspect', { target: { ...scoped, agentSessionId: 'health' } })).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' })
+    await expect(h.service.call('agent.inspect', { target: { ...scoped, hostId: 'missing' } })).rejects.toMatchObject({ code: 'UNKNOWN_HOST' })
+    expect(other).not.toHaveBeenCalled()
+    expect(inventory).not.toHaveBeenCalled()
+    expect(forward).not.toHaveBeenCalled()
+  }
+  Object.assign(task.meta, { benchmark })
+  keepRun(h)
 })
 it('direct service local refers to that receiving original Core, and failures identify the exact service route', async () => {
   const h = await originalOwner(), endpoint = `unix:${h.source.path}`
@@ -154,6 +192,14 @@ it('compiled help, command help and skill share exact service-relative remote se
     expect(await read(...path, '--help')).toContain('amux --help --full ' + path.join(' '))
     expect(await read('--help', '--full', ...path)).toContain('amux system endpoint --help')
   }
+  for (const selector of [['--run', 'run-healthy'], ['--session', 'self']]) {
+    const rejected = await h.cli(offline, ['agent', 'inspect', '--host', 'local', ...selector])
+    expect(rejected.code).toBe(1)
+    expect(JSON.parse(rejected.stderr).error.code).toBe('INVALID_CLI_ARGUMENT')
+  }
+  const inspect = await read('--help', '--full', 'agent', 'inspect')
+  expect(inspect).toContain('--session ID [--host ID]')
+  expect(inspect).toContain('complete Session ID')
   const endpoint = await read('system', 'endpoint', '--help')
   expect(endpoint).toContain('Usage: amux system endpoint [--stdio | --inspect]')
   expect(endpoint).toContain('Only --inspect accepts --source-host')

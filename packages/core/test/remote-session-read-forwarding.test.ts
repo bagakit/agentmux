@@ -123,6 +123,15 @@ it('keeps a handled receipt at the authenticated Inbox when a remote owner has t
   noWrites(f)
 })
 
+it('retains a Desktop-only route through the default Host even when its SID also exists locally', async () => {
+  const f = await fixture(['remote-target'])
+  const result = await f.cli(['agent', 'inspect', '--host', 'remote-route', '--session', 'remote-target'])
+  expect(result.code, result.stderr).toBe(0)
+  expect(JSON.parse(result.stdout).result).toMatchObject({ routeHostId: 'remote-route', session: { agentSessionId: 'remote-target', hostId: 'local' } })
+  expect(f.forwardedCalls).toHaveBeenCalledExactlyOnceWith('agent.inspect',
+    { target: { kind: 'agent-session', agentSessionId: 'remote-target', hostId: 'remote-route' } }, expect.anything())
+  noWrites(f)
+})
 it('compiled CLI inspects an exact remote SID through the default Host and Desktop borrowed target SDK', async () => {
   const f = await fixture()
   const result = await f.cli(['agent', 'inspect', '--session', 'remote-target'])
@@ -218,6 +227,8 @@ it('invalid source credentials cannot invoke either Desktop forwarding port', as
   const f = await fixture(), invalid = { ...f.local.credentials, capability: 'forged-capability' }
   await expect(f.rpc.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: 'remote-target' } },
     { credentials: invalid })).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
+  await expect(f.rpc.call('agent.inspect', { target: { kind: 'agent-session', hostId: 'remote-route', agentSessionId: 'remote-target' } },
+    { credentials: invalid })).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
   const bad = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.host.path }, credentials: invalid })
   cleanups.push(() => bad.dispose())
   await expect(bad.subscribe('agent.output', { agentSessionId: 'remote-target' }, {
@@ -252,7 +263,10 @@ it.each(['agent.inspect', 'agent.output'] as const)('%s never turns an unconfirm
 it.each([
   { target: { kind: 'agent-session', agentSessionId: 'remote-target', extra: true } },
   { target: { kind: 'agent-session', agentSessionId: 'remote-target' }, extra: true },
-  { target: { kind: 'unsupported', agentSessionId: 'remote-target' } }
+  { target: { kind: 'unsupported', agentSessionId: 'remote-target' } },
+  { target: { kind: 'run', run: { runId: 'original' }, hostId: 'remote-route' } },
+  { target: { kind: 'agent-session', agentSessionId: 'self', hostId: 'remote-route' } },
+  { target: { kind: 'agent-session', agentSessionId: 'remote-target', hostId: '' } }
 ])('rejects malformed inspect parameters before any read delegation: %j', async params => {
   const f = await fixture()
   await expect(f.rpc.call('agent.inspect', params as never)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
