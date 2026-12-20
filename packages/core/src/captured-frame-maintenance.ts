@@ -33,9 +33,16 @@ function select(db: DatabaseSync, prior?: Progress) {
   const through = prior?.through_id ?? Number(db.prepare('SELECT max(rowid) AS last FROM captured_record_versions').get()!.last)
   const pageSize = Number(db.prepare('PRAGMA page_size').get()!.page_size)
   // Stop fetching leaf pages as soon as the next original has to wait.
-  const rows = db.prepare(`SELECT rowid, CASE WHEN typeof(item_json)='text' THEN octet_length(item_json) ELSE 0 END AS bytes
-    FROM captured_record_versions WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`)
-    .iterate(prior?.after_id ?? 0, through, windowRows)
+  // A sub-page body can spill with its keys. Only in this borderline case
+  // consult the exact head, before loading a body or charging a tool slot.
+  const rows = db.prepare(`SELECT rowid, CASE WHEN typeof(item_json)='text' THEN octet_length(item_json) ELSE 0 END AS bytes,
+    CASE WHEN typeof(item_json)='text' AND octet_length(item_json) BETWEEN ? AND ?
+      AND octet_length(item_json)+octet_length(record_id)+octet_length(revision)+octet_length(session_id)+octet_length(epoch)>=?
+      AND EXISTS (SELECT 1 FROM captured_record_heads h WHERE h.session_id=v.session_id AND h.epoch=v.epoch
+        AND h.record_id=v.record_id AND h.latest_sequence=v.sequence AND h.kind='tool_call')
+      THEN 1 ELSE 0 END AS overflow_tool
+    FROM captured_record_versions v WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`)
+    .iterate(pageSize / 2, pageSize - 1, pageSize, prior?.after_id ?? 0, through, windowRows)
   const read = db.prepare(`SELECT v.rowid,v.session_id,v.epoch,v.sequence,v.record_id,v.revision,CAST(v.item_json AS BLOB) AS original
     FROM captured_record_versions v WHERE v.rowid=? AND ${eligible}`)
   const originals: Original[] = []
@@ -43,7 +50,7 @@ function select(db: DatabaseSync, prior?: Progress) {
   for (const row of rows) {
     if (++scanned === windowRows) after = Number(row.rowid)
     const bytes = Number(row.bytes)
-    if (bytes < pageSize || bytes > maxFrameBytes) continue
+    if ((bytes < pageSize && !row.overflow_tool) || bytes > maxFrameBytes) continue
     // A larger original can only be considered by itself.
     if (originals.length && (originals.length >= 2 || bytes > remaining)) { after = Number(row.rowid) - 1; break }
     const version = read.get(row.rowid!) as Original | undefined
