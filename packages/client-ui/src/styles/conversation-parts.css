@@ -7,6 +7,10 @@
 .conversation-column {
   flex-basis: 0; min-inline-size: min(100%, 21ch); overflow-wrap: anywhere;
 }
+.conversation-column:has(.md-table-scroll) { min-inline-size: min(100%, 39ch); }
+.conversation-column [data-part-format='table'] .md-table td {
+  min-inline-size: 6ch; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .log-turn [data-part-align] { display: block; }
 .log-turn [data-part-align='left'] { text-align: left; }
 .log-turn [data-part-align='center'] { text-align: center; }

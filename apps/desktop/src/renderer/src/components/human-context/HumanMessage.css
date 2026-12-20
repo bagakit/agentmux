@@ -4,6 +4,7 @@
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1);
   padding: var(--sp-3) var(--sp-5);
 }
+.hi-message[data-kind='card'] .log-turn__text:has(.conversation-columns) { width: 100%; }
 
 .hi-message .hi-copy-text,
 .hi-message .hi-original summary {
