@@ -39,6 +39,7 @@ export class CapturedOrderTree {
   private readonly epoch: string
   private readonly read
   private write?: StatementSync
+  private match?: StatementSync
 
   constructor(db: DatabaseSync, id: string, epoch: string) {
     this.db = db
@@ -222,6 +223,19 @@ export class CapturedOrderTree {
 
   private persist(ref: Ref): CapturedOrderRoot {
     if (ref === null || typeof ref === 'number') return ref
-    return this.store(ref.member, this.persist(ref.left), this.persist(ref.right), ref.height)
+    // A left rotation can recreate an older subtree. Postorder writes its
+    // parent just after the right child. Treat adjacency only as a lookup
+    // hint: another writer, a different tree or a missing node is a miss.
+    const { left, right, member, height } = ref
+    if (typeof left === 'number' && typeof right === 'number' && left < right) {
+      // Compare inside SQLite so a nonmatching historical integer outside
+      // JavaScript's safe range cannot prevent publishing a healthy root.
+      this.match ??= this.db.prepare(`SELECT 1 FROM captured_order_tree_nodes
+        WHERE node_id=? AND session_id=? AND epoch=? AND left_id=? AND right_id=? AND height=?
+          AND lane=? AND position=? AND first_sequence=? AND record_id=? AND recorded_at IS ?`)
+      if (this.match.get(right + 1, this.id, this.epoch, left, right, height, member.lane, member.position,
+        member.first_sequence, member.record_id, member.recorded_at)) return right + 1
+    }
+    return this.store(member, this.persist(left), this.persist(right), height)
   }
 }
