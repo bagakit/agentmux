@@ -1,3 +1,4 @@
+@import './conversation-parts.css';
 @import './conversation-attachment.css';
 @import './conversation-turn.css';/* Variants style their own slots; an embedded original remains a separate message. */
 /* Explicit compact records share the conversation body, without the ordinary bubble lane. */
