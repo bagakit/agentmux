@@ -287,13 +287,52 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     const work = { tabs: { a: original }, layouts: { project: createWorkspaceLayout('group', ['a']) } }
     const project = (state: { tabs: Record<string, typeof original>, layouts: Record<string, ReturnType<typeof createWorkspaceLayout>> }) =>
       desktopSpatialGraph({ config, sessions: [], ...state, spatialRequests: {}, spaceZoneBindings: {} } as never, [])
-    const promote = (tabId: string) => {
-      const promoted = promoteRegionToTab({ ...work, workspaceId: 'project', tabId: 'a', regionId: 'notes', mint: { tabId } })
+    const promote = (tabId: string, regionId = 'notes') => {
+      const promoted = promoteRegionToTab({ ...work, workspaceId: 'project', tabId: 'a', regionId, mint: { tabId } })
       if (promoted.kind !== 'promoted') throw new Error('Expected the original Region to move')
       return project(promoted)
     }
     return { original, project, work, promote }
   }
+
+  it('shares a new split with a concurrent mirror without rolling back the original edit', () => {
+    const { project, work } = promotion()
+    const remote = project(work)
+    remote.layouts.mirror = createWorkspaceLayout('group', ['a'])
+    const changed = addWorkbenchRegion(fileTab('a'), 'a-region', 'right',
+      { kind: 'file', workspaceId: 'project', regionId: 'added', path: 'added.md' })
+    const { graph } = reconcileSpatialGraphs(project(work), project({ ...work, tabs: { a: changed } }), remote)
+    const restored = desktopWorkbenchFromSpatial(parseAgentMuxSpatialGraph(graph))
+    expect(graph.layouts.mirror!.groups[0]!.tabOrder).toEqual(['a'])
+    expect(Object.keys(restored.tabs.a!.regions).sort()).toEqual(['a-region', 'added'])
+    expect(restored.tabs.a!.regions.added).toMatchObject({ path: 'added.md' })
+  })
+
+  it('keeps the confirmed final leaf if both writers detach different halves of a split', () => {
+    const { project, work, promote } = promotion()
+    const { graph, conflicts } = reconcileSpatialGraphs(project(work), promote('mine', 'a-region'), promote('theirs'))
+    expect(conflicts).toContainEqual({ key: 'regions:a-region' })
+    expect(graph.tabs.map(tab => tab.tabId)).toEqual(['a', 'theirs'])
+    expect(graph.layouts.project!.groups[0]!.tabOrder).toEqual(['a', 'theirs'])
+    const restored = desktopWorkbenchFromSpatial(parseAgentMuxSpatialGraph(graph))
+    expect(restored.tabs.a!.regions['a-region']).toMatchObject({ path: 'a.md' })
+    expect(restored.tabs.theirs!.regions.notes).toMatchObject({ path: 'notes.md' })
+  })
+
+  it('keeps a detached file readable when an old window closes its former Tab', async () => {
+    const { project, work, promote } = promotion()
+    const store = await owner()
+    await store.commit({ expectedRevision: 0, graph: project(work) })
+    const closer = client(store)
+    await closer.read()
+    await store.commit({ expectedRevision: 1, graph: promote('theirs') })
+    closer.removeEntity('a')
+    closer.stage(derive([]))
+    await closer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).read())!.graph
+    expect(saved.layouts.project!.groups[0]!.tabOrder).toEqual(['theirs'])
+    expect(desktopWorkbenchFromSpatial(saved).tabs.theirs!.regions.notes).toMatchObject({ path: 'notes.md' })
+  })
 
   it('keeps only the confirmed destination when two writers detach the same Region', () => {
     const { project, work, promote } = promotion()
@@ -589,6 +628,23 @@ describe('a Launcher Agent position is recorded by Core at creation', () => {
     createOperationId: 'original-creation' } as never
   const result = (runId = 'created-run', workspacePath = config.workspaces[0]!.path) => ({ created: { kind: 'agent', agentSessionId: 'created-agent', hostId: 'host',
     workspacePath, creation: { createOperationId: 'original-creation', createdRun: { runId } } }, projectionFailures: [] }) as never
+
+  it('keeps the actual Agent attached after another window closed its former Launcher', async () => {
+    const store = await owner()
+    await store.commit({ expectedRevision: 0, graph: launcherGraph() })
+    const closer = client(store)
+    await closer.read()
+    expect(await attachLauncherAgentPosition(launch, result(), null, config.workspaces, store)).toBeUndefined()
+    closer.removeEntity('launch-tab')
+    closer.stage(derive(['another']))
+    await closer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).read())!.graph
+    expect(saved.layouts.project!.groups[0]!.tabOrder).toContain('launch-tab')
+    expect(desktopWorkbenchFromSpatial(saved).tabs['launch-tab']!.regions['launch-region']).toMatchObject({
+      kind: 'agent', sessionId: 'created-agent', phase: 'attached'
+    })
+    expect(closer.conflicts).toContainEqual({ key: 'tabs:launch-tab:new-region' })
+  })
 
   it('attaches the exact Launcher Region with no Renderer save, and a repeat is settled without a new revision', async () => {
     const store = await owner()
