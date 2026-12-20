@@ -37,7 +37,7 @@ export function SurveyZoneItem({ zone, title, glyph, selected, activity, activit
   onEdit?: (editing: boolean) => void
   onCloseSingleTab?: (() => void) | undefined
   onContextMenu?(button: HTMLElement): void
-  onSelect(zoneId: string): void
+  onSelect(zoneId: string, event: React.MouseEvent): void
 }) {
   const reference = { kind: 'research' as const, zoneId: zone.zoneId }, drag = useSurveyContentDrag(reference, compositionEnabled && !editing, { title, icon: glyph })
   const localDraft = useRef({ value: title, revision: { revision: 0 } })
@@ -48,7 +48,7 @@ export function SurveyZoneItem({ zone, title, glyph, selected, activity, activit
   useEffect(() => { ++editGeneration.current; if (editing && !nameDraft) { setDraft(title); draft.revision = { revision: currentDisplayNameRevision('zone', zone.zoneId) } } return () => { ++editGeneration.current; if (!nameDraft) draft.revision = { revision: 0 } } }, [editing, zone.zoneId, nameDraft])
   const beginEdit = () => { ++editGeneration.current; setDraft(title); onEdit?.(true) }
   const item = <button ref={drag.setNodeRef} {...drag.attributes} {...drag.listeners} data-survey-content-key={surveyContentKey(reference)} type="button" className="survey-item" aria-label={`Show survey item: ${title}`}
-      aria-current={selected ? 'true' : undefined} aria-description={activityDescription} title={activityDescription ? `${title}\n${activityDescription}` : title} onClick={() => onSelect(zone.zoneId)} onDoubleClick={beginEdit} onKeyDown={event => {
+      aria-current={selected ? 'true' : undefined} aria-description={activityDescription} title={activityDescription ? `${title}\n${activityDescription}` : title} onClick={event => onSelect(zone.zoneId, event)} onDoubleClick={event => { if (!selection && !event.metaKey && !event.ctrlKey && !event.shiftKey) beginEdit() }} onKeyDown={event => {
         if (onContextMenu && (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) {
           event.preventDefault()
           const rect = event.currentTarget.getBoundingClientRect()
@@ -72,7 +72,7 @@ export function SurveyZoneItem({ zone, title, glyph, selected, activity, activit
         target !== event.currentTarget && !target.classList.contains('survey-item-tabs')) return
       drag.listeners?.onPointerDown?.(event)
     }}
-    onClick={event => { if (compact && event.target === event.currentTarget) onSelect(zone.zoneId) }} onKeyDown={event => {
+    onClick={event => { if (compact && (event.target === event.currentTarget || (event.target as Element).classList.contains('survey-item-tabs'))) onSelect(zone.zoneId, event) }} onKeyDown={event => {
       if (!compact) return
       if (event.key === 'F2' && onRename) { event.preventDefault(); beginEdit() }
       if (onContextMenu && (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) {

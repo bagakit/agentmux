@@ -11,7 +11,7 @@ import { SurveyPageItem } from './SurveyPageItem'
 import { SurveyItemOptions, SurveyPageOptionsContext, type SurveyItemOptionsProps } from './SurveyItemOptions'
 
 type PageActions = {
-  select(page: Page): void
+  select(page: Page, event: React.MouseEvent): void
   close(page: Page): void
   context(page: Page, button: HTMLElement): void
 }
@@ -30,7 +30,7 @@ const SavedPage = memo(function SavedPage({ page, order, browser, hint, ordinal,
   PageState & Visibility & { page: Page; order: readonly Page[] | null; actions: RefObject<PageActions> }) {
   const title = [surveyPageTitle(browser), hint].filter(Boolean).join(' · ')
   const item = (dragHandle?: ReactNode) => <SurveyPageItem page={page} browser={browser} title={title} hint={hint} ordinal={ordinal} visible={visible} regionUnconfirmed={regionUnconfirmed} pinned={pinned} selected={selected}
-    enabled={enabled} selection={selection} dragHandle={dragHandle} onSelect={() => actions.current.select(page)}
+    enabled={enabled} selection={selection} dragHandle={dragHandle} onSelect={event => actions.current.select(page, event)}
     onClose={browser ? () => actions.current.close(page) : undefined}
     onContextMenu={button => actions.current.context(page, button)}
     actions={<SurveyItemOptions savedPage={page} title={title} visible={visible} zone={null} rowAction compact />} />

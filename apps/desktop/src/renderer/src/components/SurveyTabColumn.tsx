@@ -22,7 +22,7 @@ const FileIcon = semanticIconComponent('file.text')
 const CloseIcon = semanticIconComponent('action.close')
 
 /** The same Tab naming owner as the workbench, scoped to this Tab's Sessions. */
-export function SurveyTabColumn({ tab, zoneId, order, selected, onSelect, onClose, unconfirmedBrowserRegionIds, compositionEnabled = false, selection, active = true }: { tab: WorkbenchTab; zoneId: string; order: readonly string[]; selected: boolean; onSelect(): void; onClose(title: string): void; unconfirmedBrowserRegionIds?: ReadonlySet<string> | undefined; compositionEnabled?: boolean; selection?: SurveyCompositionSelectionControl | undefined; active?: boolean }) {
+export function SurveyTabColumn({ tab, zoneId, order, selected, onSelect, onClose, unconfirmedBrowserRegionIds, compositionEnabled = false, selection, active = true }: { tab: WorkbenchTab; zoneId: string; order: readonly string[]; selected: boolean; onSelect(event: React.MouseEvent): void; onClose(title: string): void; unconfirmedBrowserRegionIds?: ReadonlySet<string> | undefined; compositionEnabled?: boolean; selection?: SurveyCompositionSelectionControl | undefined; active?: boolean }) {
   const reference = { kind: 'tab' as const, tabId: tab.id }
   const { active: dragActive } = useDndContext()
   const source = (dragActive?.data.current as SurveyContentDrag | undefined)?.reference

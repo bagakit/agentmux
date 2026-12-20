@@ -37,7 +37,7 @@ import { SurveyPageTabHeader } from './SurveyPageTabHeader'
 import { surveyPinnedReferences, surveyPinKey } from '../lib/survey-pins'
 import type { AgentMuxSurveyPinReference } from '@agentmux/core/control'
 import { surveyCompositionDestinations, type SurveyCompositionDestinationIntent } from '../lib/survey-composition-destinations'
-import type { SurveyContentReference, SurveyCompositionDropTarget, SurveyCompositionSelectionControl } from '../lib/survey-composition-drag'
+import { surveyContentKey, type SurveyContentReference, type SurveyCompositionDropTarget, type SurveyCompositionSelectionControl } from '../lib/survey-composition-drag'
 import { SurveyItemList } from './SurveyItemList'
 import { useSurveyListOrganization } from '../hooks/useSurveyListOrganization'
 import { surveyResearchTabOrder, type SurveyResearchTabOrder } from '../lib/survey-research-tab-order'
@@ -233,31 +233,57 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     const sources = inputs.map(input => captureSurveyCompositionSource(state, catalog, input))
     return sources.length && sources.every(source => source !== null) ? sources : null
   }
+  const selectionAnchor = useRef<SurveyContentReference | null>(null)
   const sourceKey = (source: SurveyCompositionSource) => source.kind === 'tab' ? JSON.stringify(['tab', source.tab.id]) : JSON.stringify(['page', source.regionId, source.browserId])
-  function selectionFor(reference: SurveyContentReference): SurveyCompositionSelectionControl | undefined {
-    if (!selectingContent) return undefined
+  const selectionIndex = useMemo(() => ({
+    keys: new Set(selectedSources.map(sourceKey)),
+    tabs: new Set(selectedSources.map(source => source.tab.id)),
+    zones: new Set(selectedSources.map(source => source.zoneId))
+  }), [selectedSources])
+  function cancelSelection() {
+    selectionAnchor.current = null
+    setSelectingContent(false)
+    setSelectedSources([])
+  }
+  function selectContent(references: SurveyContentReference[], replace = false) {
+    const captured = references.map(captureContent)
+    if (captured.some(items => !items)) {
+      setError('This original selection changed. Existing content is kept; select its current exact page or Tab again.')
+      return
+    }
+    const sources = captured.flatMap(items => items ?? [])
+    const wholeTabs = new Set(sources.flatMap(source => source.kind === 'tab' ? [source.tab.id] : []))
+    const pages = new Set(sources.flatMap(source => source.kind === 'page' ? [source.regionId] : []))
+    const tabs = new Set(sources.map(source => source.tab.id))
+    // A range can span a saved page and the research containing its whole Tab.
+    const additions = sources.filter(source => source.kind === 'tab' || !wholeTabs.has(source.tab.id))
+    setSelectedSources(current => replace ? additions : [...current.filter(original =>
+      original.kind === 'tab' ? !tabs.has(original.tab.id) : !wholeTabs.has(original.tab.id) && !pages.has(original.regionId)), ...additions])
+  }
+  function selectionFor(reference: SurveyContentReference, enabled = selectingContent): SurveyCompositionSelectionControl | undefined {
+    if (!enabled) return undefined
     const matches = (source: SurveyCompositionSource) => reference.kind === 'research' ? source.zoneId === reference.zoneId
       : reference.kind === 'tab' ? source.kind === 'tab' && source.tab.id === reference.tabId
         : source.kind === 'page' && source.regionId === reference.regionId && source.browserId === reference.browserId
-    const checked = reference.kind === 'research' ? (tabsByZone.get(reference.zoneId) ?? []).length > 0 &&
-      (tabsByZone.get(reference.zoneId) ?? []).every(id => selectedSources.some(source => source.kind === 'tab' && source.tab.id === id)) : selectedSources.some(matches)
-    const overlap = selectedSources.some(source => matches(source) || reference.kind === 'tab' && source.tab.id === reference.tabId)
+    const members = reference.kind === 'research' ? tabsByZone.get(reference.zoneId) : undefined
+    const checked = members ? members.length > 0 && members.every(tabId => selectionIndex.keys.has(surveyContentKey({ kind: 'tab', tabId })))
+      : selectionIndex.keys.has(surveyContentKey(reference))
+    const overlap = reference.kind === 'research' ? selectionIndex.zones.has(reference.zoneId)
+      : reference.kind === 'tab' && selectionIndex.tabs.has(reference.tabId)
     return { checked, partial: !checked && overlap, toggle(value) {
-      if (!value) { setSelectedSources(current => current.filter(source => !matches(source))); return }
-      const sources = captureContent(reference)
-      if (!sources) { setError('This original selection changed. Existing content is kept; select its current exact page or Tab again.'); return }
-      setSelectedSources(current => [...current.filter(original => !sources.some(source => source.tab.id === original.tab.id &&
-        (source.kind === 'tab' || original.kind === 'tab' || source.regionId === original.regionId))), ...sources])
+      selectionAnchor.current = reference
+      if (!value) setSelectedSources(current => current.filter(source => !matches(source)))
+      else selectContent([reference])
     } }
   }
   function startComposition(reference: SurveyContentReference) {
     const captured = !compositionBusy.current && captureContent(reference)
-    const selected = captured && captured.every(source => selectedSources.some(original => sourceKey(original) === sourceKey(source)))
-    const sources = captured ? selected ? selectedSources : captured : null
+    const inSelection = captured && captured.every(source => selectionIndex.keys.has(sourceKey(source)))
+    const sources = captured ? inSelection ? selectedSources : captured : null
     const tabOrder = reference.kind === 'tab' && sources?.length === 1 && sources[0]?.zoneId && catalog
       ? surveyResearchTabOrder(useAppStore.getState(), catalog, sources[0].zoneId, reference.tabId) : null
     compositionDrag.current = sources ? { sources, tabOrder, requestId: mintObjectId(), reservedZoneId: mintObjectId(),
-      researchZoneId: reference.kind === 'research' && captured && sources.length === captured.length && sources.every(source => captured.some(original => sourceKey(original) === sourceKey(source))) ? reference.zoneId : null,
+      researchZoneId: reference.kind === 'research' && captured && sources.length === captured.length ? reference.zoneId : null,
       organization: list.stored, editable: list.editable } : null
     return sources ? `${sources.length} ${sources.every(source => source.kind === 'page') ? sources.length === 1 ? 'page' : 'pages' : sources.every(source => source.kind === 'tab') ? sources.length === 1 ? 'Tab' : 'Tabs' : 'items'}` : null
   }
@@ -305,22 +331,33 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       return
     }
     const surveyGroupId = target.kind === 'list-group' ? target.groupId : undefined
-    const intent: SurveyCompositionDestinationIntent = target.kind === 'research' ? { kind: 'existing', zoneId: target.zoneId }
+    const destinationIntent: SurveyCompositionDestinationIntent = target.kind === 'research' ? { kind: 'existing', zoneId: target.zoneId }
       : { kind: 'new-research', zoneId: held.reservedZoneId, ...(target.kind === 'page' ? { anchor: target } : {}) }
     if (target.kind === 'page') {
       const page = captureSurveyCompositionSource(useAppStore.getState(), catalog, target)
       if (!page) { setError('The original target page changed. Its content and this selection are kept; choose that same page again.'); return }
       sources = [...sources, page]
     }
-    const destinations = surveyCompositionDestinations(useAppStore.getState(), catalog, sources, intent)
+    const destinations = surveyCompositionDestinations(useAppStore.getState(), catalog, sources, destinationIntent)
     if (destinations.length !== 1) {
-      setMovingIntent({ intent, requestId: held.requestId, ...(surveyGroupId === undefined ? {} : { surveyGroupId }) }); setMovingSources(sources); return
+      setMovingIntent({ intent: destinationIntent, requestId: held.requestId, ...(surveyGroupId === undefined ? {} : { surveyGroupId }) }); setMovingSources(sources); return
     }
+    const navigation = intent.current
     compositionBusy.current = true
     void useAppStore.getState().composeSurveyTabs({ requestId: held.requestId, sources, target: destinations[0]!.target, ...(surveyGroupId === undefined ? {} : { surveyGroupId }) }).then(result => {
       if (result.outcome === 'unknown' || result.outcome === 'partial') setReviewingComposition(result.requestId)
       else if (result.issue) setError(result.issue)
-      if (result.outcome === 'moved') setSelectedSources(current => current.filter(source => !sources.includes(source)))
+      if (result.outcome === 'moved') {
+        setSelectedSources(current => current.filter(source => !sources.includes(source)))
+        if (target.kind === 'page' || target.kind === 'independent') {
+          ownerDocument.defaultView?.requestAnimationFrame(() => {
+            if (navigation !== intent.current) return
+            const list = surfaceRef.current?.querySelector('.survey-page-list')
+            const card = list?.querySelector<HTMLElement>(`[data-survey-zone-id="${result.targetZoneId}"]`)
+            if (card && !card.closest('[hidden]')) card.scrollIntoView({ block: 'nearest' })
+          })
+        }
+      }
     }).finally(() => { compositionBusy.current = false }).catch(cause => setError(presentError(cause)))
   }
   const tabClose = useWorkbenchTabsClose()
@@ -836,6 +873,39 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       return browser ? surveyPageSite(browser) : undefined
     })
   }, [sections, pageGrouping, ordinaryPages, pageBrowsers])
+  function activateContent(event: React.MouseEvent, reference: SurveyContentReference, navigate: () => void) {
+    const additive = event.metaKey || event.ctrlKey
+    if (!selectingContent && !additive && !event.shiftKey) {
+      selectionAnchor.current = reference
+      navigate()
+      return
+    }
+    if (sidebarCollapsed) setSidebarCollapsed(false)
+    setSelectingContent(true)
+    const anchor = selectionAnchor.current
+    if (event.shiftKey && anchor) {
+      // Read the rendered order only on a range gesture. Captures still use the original typed sources.
+      const members = new Map<string, SurveyContentReference>()
+      const add = (member: SurveyContentReference) => members.set(surveyContentKey(member), member)
+      for (const page of profileReferences.pages) add({ kind: 'page', ...page })
+      for (const zoneId of itemTitles.keys()) {
+        add({ kind: 'research', zoneId })
+        for (const tabId of tabsByZone.get(zoneId) ?? []) add({ kind: 'tab', tabId })
+      }
+      const order = [...event.currentTarget.closest('.survey-page-list')!.querySelectorAll<HTMLElement>('[data-survey-content-key]')].flatMap(node => {
+        const item = members.get(node.dataset.surveyContentKey!)
+        if (!item || node.closest('[hidden],[inert]')) return []
+        return (item.kind === 'tab') === (reference.kind === 'tab') ? [item] : []
+      })
+      const from = order.indexOf(members.get(surveyContentKey(anchor))!), to = order.indexOf(members.get(surveyContentKey(reference))!)
+      if (from >= 0 && to >= 0) {
+        selectContent(order.slice(Math.min(from, to), Math.max(from, to) + 1), !additive)
+        return
+      }
+    }
+    const control = selectionFor(reference, true)!
+    control.toggle(!control.checked)
+  }
   function pageOptionsFor(page: SurveyPageSelection): SurveyItemOptionsProps {
     const browser = surveyPageOwner(tabs, page, catalog)?.surface
     const hint = pageHints.get(surveyPageKey(page))?.label
@@ -860,7 +930,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     }}
     options={page => pageOptionsFor({ kind: 'page', ...page })}
     commands={{
-      select: page => setSelection({ kind: 'page', ...page }),
+      select: (page, event) => activateContent(event, { kind: 'page', ...page }, () => setSelection({ kind: 'page', ...page })),
       close: page => closePage({ kind: 'page', ...page }),
       context: (page, button) => { contextOrigin.current = button; setContextItem({ kind: 'page', ...page }) }
     }} /> : null
@@ -876,7 +946,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const todayPages = sections?.current.map(groupRows)
   const ordinaryPageRows = automaticGroups === null ? pageItems(ordinaryPages, true) : automaticGroups.map(groupRows)
   const selectionControls = selectingContent ? <div className="survey-composition-toolbar" role="group" aria-label="Select content to combine">
-    {selectingContent ? <><span role="status">{selectedSources.length} selected</span><Menu.Root modal={false}>
+    <span role="status">{selectedSources.length} selected</span><Menu.Root modal={false}>
       <Menu.Trigger asChild><button type="button" disabled={!selectedSources.length} aria-label="Actions for selected content">Actions</button></Menu.Trigger>
       <Menu.Portal><Menu.Content className="tab-context-menu" align="start" sideOffset={4}>
         <Menu.Item className="tab-context-menu__item" onSelect={() => { setMovingIntent(null); setMovingSources([...selectedSources]) }}>Move selected to research…</Menu.Item>
@@ -889,8 +959,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
             }}>{group.name || 'Unnamed group'}</Menu.Item>)}</Menu.SubContent>
         </Menu.Sub>
       </Menu.Content></Menu.Portal></Menu.Root>
-      <button type="button" aria-label="Cancel content selection" onClick={() => { setSelectingContent(false); setSelectedSources([]) }}>Cancel</button>
-    </> : null}
+      <button type="button" aria-label="Cancel content selection" onClick={cancelSelection}>Cancel</button>
   </div> : null
 
   const returnInTools = Boolean(windowChrome && controlsCoverPage && workspace && toolsOpen)
@@ -924,7 +993,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
           {unresolvedCompositions.map(operation => <button key={operation.requestId} type="button" onClick={() => setReviewingComposition(operation.requestId)}>Review combination · {operation.sources.length} {operation.sources.every(source => source.kind === 'page') ? 'pages' : 'items'}</button>)}
           {pendingCompositions.length > unresolvedCompositions.length ? <details><summary>A saved combination record could not be read</summary><p>The original record is kept. Other content and combinations remain available.</p><pre>{JSON.stringify(pendingCompositions.filter(entry => !isSurveyCompositionRecovery(entry)), null, 2)}</pre></details> : null}
         </div> : null}
-        <SurveyItemList leading={selectionControls} pinnedZoneIds={pinnedZoneIds} pinnedPages={pageItems(pinnedPages)} todayPages={todayPages} trailing={ordinaryPageRows} pageOrder={{ references: pageReferences, commit(next, expected) {
+        <SurveyItemList onCancelSelection={selectingContent ? cancelSelection : undefined} leading={selectionControls} pinnedZoneIds={pinnedZoneIds} pinnedPages={pageItems(pinnedPages)} todayPages={todayPages} trailing={ordinaryPageRows} pageOrder={{ references: pageReferences, commit(next, expected) {
           const requestId = mintObjectId()
           void useAppStore.getState().executeControl({ schemaVersion: 5, requestId, operation: 'space.survey-list',
             collection: { pageReferences: [...next], expectedPageReferences: [...expected] } }).then(result => {
@@ -947,11 +1016,11 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
             const itemOptions = itemOptionsFor(zone, status.details)
             return <SurveyZoneItem pinned={pinnedKeys.has(surveyPinKey({ kind: 'zone', zoneId }))} selection={selectionFor({ kind: 'research', zoneId: zone.zoneId })} compositionEnabled={compositionEnabled} dragHandle={dragHandle} key={zone.zoneId} zone={zone} title={itemTitle(zone)} glyph={itemGlyph(zone)} selected={selection?.zoneId === zone.zoneId || currentPageZoneId === zone.zoneId}
               showTitle={selectingContent || sidebarCollapsed || itemTabs.length < 2 || Boolean(explorationNames[zone.zoneId]?.trim())}
-              tabColumns={itemTabs.length > 1 ? <div className="survey-item-tabs" aria-label={`Tabs in ${itemTitle(zone)}`}>{itemTabs.map(tabId => <SurveyTabColumn zoneId={zone.zoneId} order={itemTabs} active={observeWork && !controlsCoverPage && !sidebarCollapsed} selection={selectionFor({ kind: 'tab', tabId })} compositionEnabled={compositionEnabled} key={tabId} tab={tabs[tabId]!} unconfirmedBrowserRegionIds={unconfirmedBrowserRegionIds} selected={selection?.zoneId === zone.zoneId && selection.active?.tabId === tabId || currentPageOwner?.tab.id === tabId} onSelect={() => chooseTab(zone.zoneId, tabId)} onClose={title => closeItemTab(zone.zoneId, tabId, title)} />)}</div> : null}
+              tabColumns={itemTabs.length > 1 ? <div className="survey-item-tabs" aria-label={`Tabs in ${itemTitle(zone)}`}>{itemTabs.map(tabId => <SurveyTabColumn zoneId={zone.zoneId} order={itemTabs} active={observeWork && !controlsCoverPage && !sidebarCollapsed} selection={selectionFor({ kind: 'tab', tabId })} compositionEnabled={compositionEnabled} key={tabId} tab={tabs[tabId]!} unconfirmedBrowserRegionIds={unconfirmedBrowserRegionIds} selected={selection?.zoneId === zone.zoneId && selection.active?.tabId === tabId || currentPageOwner?.tab.id === tabId} onSelect={event => activateContent(event, { kind: 'tab', tabId }, () => chooseTab(zone.zoneId, tabId))} onClose={title => closeItemTab(zone.zoneId, tabId, title)} />)}</div> : null}
               onCloseSingleTab={itemTabs.length === 1 ? () => closeItemTab(zone.zoneId, itemTabs[0]!, itemTitle(zone)) : undefined}
               options={<SurveyItemOptions {...itemOptions} rowAction compact />}
               onContextMenu={button => { contextOrigin.current = button; contextOrganization.current = list.stored; setContextItem({ kind: 'zone', zoneId: zone.zoneId }) }} activity={status.summary} activityDescription={status.description} editing={renamingZoneId === zone.zoneId} nameDraft={itemNameDraft.current?.zoneId === zone.zoneId ? itemNameDraft.current : undefined} onEdit={editing => editItemName(zone, editing)}
-              onRename={async (name, revision) => { const applied = await useAppStore.getState().setSurveyExplorationName(zone.zoneId, name, revision); if (!applied) setError('The exploration source or name revision is unconfirmed. Your name draft is kept here.'); return applied }} onSelect={chooseZone} />
+              onRename={async (name, revision) => { const applied = await useAppStore.getState().setSurveyExplorationName(zone.zoneId, name, revision); if (!applied) setError('The exploration source or name revision is unconfirmed. Your name draft is kept here.'); return applied }} onSelect={(zoneId, event) => activateContent(event, { kind: 'research', zoneId }, () => chooseZone(zoneId))} />
         }} />
         </SurveyItemContextMenu>
       </aside>

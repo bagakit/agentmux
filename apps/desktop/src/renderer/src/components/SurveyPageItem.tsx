@@ -26,7 +26,7 @@ export function SurveyPageItem({ page, browser, title, hint, ordinal, visible, r
   selection?: SurveyCompositionSelectionControl | undefined
   dragHandle?: ReactNode
   onContextMenu?(button: HTMLElement): void
-  page: AgentMuxSurveyPageReference; browser: BrowserWorkbenchSurface | null; selected: boolean; enabled: boolean; actions: ReactNode; onSelect(): void
+  page: AgentMuxSurveyPageReference; browser: BrowserWorkbenchSurface | null; selected: boolean; enabled: boolean; actions: ReactNode; onSelect(event: React.MouseEvent): void
 }) {
   const activity = browser && surveyBrowserActivity(browser, regionUnconfirmed)
   const status = activity?.control === 'unknown' ? 'Page status unconfirmed · open this page to check'

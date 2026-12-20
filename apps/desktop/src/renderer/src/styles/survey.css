@@ -317,11 +317,19 @@
 .survey-list-item[data-compose-over="true"], .survey-item-row[data-compose-over="true"] { border-radius: var(--radius-sm); background: color-mix(in srgb, var(--focus-line) 9%, transparent); box-shadow: inset 0 0 0 1px var(--focus-line); }
 .survey-compose-cue { position: absolute; z-index: 5; left: 32px; right: 34px; top: 18px; overflow: hidden; padding: 0 5px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); font-size: 10px; line-height: 12px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .survey-list-item[data-compose-over="true"]:has(> .survey-item-row[data-headerless="true"]) > .survey-compose-cue { left: 8px; top: 2px; }
+.survey-item-row[data-compose-over="true"] .survey-page-hint { visibility: hidden; }
 .survey-item-row[data-compose-over="true"] > .survey-item > strong, .survey-list-item[data-compose-over="true"] > .survey-item-row > .survey-item > strong { transform: translateY(-5px); }
 
 [data-content-dragging="true"] { opacity: .55; }
 
-.survey-composition-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 28px; padding: 0 3px 4px; color: var(--text-3); font-size: var(--fs-meta); }
+.survey-list-group-toggle[aria-pressed="true"],
+.survey-item-row:has(> .survey-composition-checkbox input:checked) > .survey-item,
+.survey-tab-cell:has(> .survey-composition-checkbox input:checked) > .survey-tab-column {
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--focus-line) 12%, transparent);
+  color: var(--text);
+}
+.survey-composition-toolbar { position: sticky; top: 0; z-index: 6; background: var(--surface-1); flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 28px; padding: 0 3px 4px; color: var(--text-3); font-size: var(--fs-meta); }
 .survey-composition-toolbar > span { margin-right: auto; }
 .survey-composition-toolbar button { border: 0; border-radius: var(--radius-sm); padding: 4px 6px; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; }
 .survey-composition-toolbar button:hover { color: var(--text); background: var(--wash-2); }
