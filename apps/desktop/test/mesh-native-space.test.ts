@@ -203,6 +203,12 @@ it('mounts the original Folder and live member through a signed Mesh device with
   try {
     await expect(desktop.api.call('meshFolders', { hostId })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   } finally { other.mockRestore() }
+  const fingerprint = await desktop.api.call('meshAccessFingerprint', {})
+  const receiving = await until(() => remoteRpc.call('mesh.inspect', { deviceAccess: true }),
+    state => Boolean(state.network?.deviceAccessCandidates?.some(device => device.runtimeId === source.owner.runtimeId)),
+    'original requesting device published to the receiver')
+  expect(receiving.network!.deviceAccessCandidates!.find(device => device.runtimeId === source.owner.runtimeId))
+    .toMatchObject({ keyFingerprint: fingerprint, clientPublicKey: exportPublicKey(key.publicKey) })
   linkReads.mockClear()
   const folders = await desktop.api.call('meshFolders', { hostId })
   const links = () => linkReads.mock.calls.filter(([method]) => method === 'mesh.group.link').length

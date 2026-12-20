@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { act } from 'react'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import type { MeshNetworkInspection, MeshNetworkParams, MeshNetworkSettings } from '@agentmux/core/mesh-network'
-import { meshDomainSettingsField } from '../src/renderer/src/components/SettingsNavigation'
+import { meshAccessReviewField, meshDomainSettingsField } from '../src/renderer/src/components/SettingsNavigation'
 import { MeshNetworkSettings as Editor } from '../src/renderer/src/components/settings/MeshNetworkSettings'
 import { api } from '../src/renderer/src/lib/api'
 import { meshDraftForRuntime } from '../src/renderer/src/lib/mesh-settings-draft'
@@ -404,4 +404,70 @@ it('does not write through an unconfirmed save even from the signed-device list'
   await click('Revoke access', document.querySelector<HTMLElement>('[role="dialog"]')!)
   expect(calls.mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
   expect(dom.container.textContent).toContain('unconfirmed')
+})
+
+it('opens only the original receiving Host, domain and exact fingerprint without approving on arrival', async () => {
+  const original = useAppStore.getState().config!
+  const host = { kind: 'ssh' as const, id: 'lab-east', hostname: 'example.invalid', label: 'Lab', runtimeId: owner.runtimeId }
+  const fingerprint = 'sha256:' + sameName.keyFingerprint
+  const request = { section: 'network-node' as const, hostId: host.id, field: meshAccessReviewField(networkId, {
+    hostId: host.id, runtimeId: host.runtimeId, fingerprint }) }
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.networks') return { owner, networks: [{domain: networkId, mode: 'signed'}] } as never
+    if (method === 'settings.mesh.inspect') return { ...saved, domain: networkId } as never
+    if (method === 'mesh.inspect') {
+      const data = observation()
+      if ('deviceAccess' in params && params.deviceAccess)
+        data.network!.deviceAccessCandidates = [candidate, { ...sameName, keyFingerprint: fingerprint }]
+      return data as never
+    }
+    throw new Error('Unexpected access change')
+  })
+  try {
+    useAppStore.setState({ config: { ...original, hosts: [...original.hosts, host] } })
+    await dom.render(<Editor active operatorRequest={request} />)
+    const approvals = dom.container.querySelector<HTMLElement>('[aria-label="Review device access"]')!
+    expect(dom.container.textContent).not.toContain('Leave network')
+    expect(dom.container.textContent).not.toContain('Manual access keys')
+    expect(call.mock.calls.every(([,p]) => 'target' in p && p.target?.expectedRuntimeId === owner.runtimeId && p.target.hostId === host.id)).toBe(true)
+    expect(call.mock.calls.filter(([method]) => method === 'settings.mesh.inspect')[0]?.[1]).toMatchObject({ domain: networkId, observationOnly: true })
+    expect(approvals.querySelectorAll('.mesh-device-approval-list > li')).toHaveLength(1)
+    expect(approvals.textContent).toContain(fingerprint)
+    expect(approvals.textContent).not.toContain(candidate.keyFingerprint)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await click('Review access for Studio', approvals)
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(fingerprint)
+    await click('Cancel', document.querySelector<HTMLElement>('[role="dialog"]')!)
+    expect(call.mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
+    const count = call.mock.calls.length
+    expect(approvals.querySelector('input')).toBeNull()
+    expect(approvals.textContent).not.toContain('Show all')
+    await dom.render(<Editor active operatorRequest={{ ...request, hostId: undefined }} />)
+    expect(dom.container.textContent).toContain('original receiving Host')
+    await act(async () => { useAppStore.setState({ config: { ...original, hosts: [...original.hosts, { ...host, runtimeId: 'different' }] } }) })
+    await dom.render(<Editor active operatorRequest={request} />)
+    expect(dom.container.textContent).toContain('receiving device changed')
+    expect(call.mock.calls.length).toBe(count)
+  } finally { await act(async () => { useAppStore.setState({ config: original }) }) }
+})
+
+it('accepts a complete pasted access fingerprint only and filters without extra reads', async () => {
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.inspect') return observation({ candidates: true }) as never
+    return saved as never
+  })
+  await dom.render(<Editor active />)
+  await openDeviceSection()
+  const count = call.mock.calls.length
+  const list = () => dom.container.querySelectorAll('.mesh-device-approval-list > li')
+  expect(list()).toHaveLength(2)
+  await editField('Find by access fingerprint', sameName.keyFingerprint.slice(0, 18))
+  expect(dom.container.textContent).toContain('No match')
+  expect(list()).toHaveLength(0)
+  await editField('Find by access fingerprint', '  ' + sameName.keyFingerprint.toUpperCase() + '  ')
+  expect(list()).toHaveLength(1)
+  expect(list()[0]?.textContent).toContain(sameName.peerId)
+  await click('Show all')
+  expect(list()).toHaveLength(2)
+  expect(call.mock.calls.length).toBe(count)
 })

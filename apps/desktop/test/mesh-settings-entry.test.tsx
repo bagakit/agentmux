@@ -2,6 +2,7 @@
 import { act, useContext } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { SettingsNavigation as Navigation } from '../src/renderer/src/components/SettingsNavigation'
+import { desktopObservationSchema } from '../src/shared/desktop-focus-observation'
 import type { AgentMuxDesktopFocusResult } from '@agentmux/core/control'
 const entry = vi.hoisted(() => {
   const value = { evaluations: 0, attempts: 0, mode: 'ready' as 'ready' | 'held' | 'failed', release: undefined as (() => void) | undefined,
@@ -28,7 +29,7 @@ import { api } from '../src/renderer/src/lib/api'
 async function inspect() {
   const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'inspect.client' })
   if (result.operation !== 'inspect.client') throw Error('The original public client observation is required')
-  return result.observation.desktop
+  return desktopObservationSchema.parse(result.observation.desktop)
 }
 async function ready() { await vi.waitFor(async () => { await act(async () => {}); expect(app.host.querySelector('[data-cluster-page="node"]')).not.toBeNull() }, { timeout: 5000 }) }
 async function openNode(field?: string, hostId = 'local') { await act(async () => entry.navigation!.open('network-node', undefined, field, hostId)) }
@@ -133,5 +134,32 @@ it('keeps a later Settings page when the old Node module finishes after navigati
   await act(async () => entry.release!()); await app.settle()
   expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'profile', visible: true })
   expect(app.host.querySelector('[data-cluster-page="node"]')).toBeNull()
+  sameWork(before)
+})
+
+it('carries a Space review through the delayed Node pane to the original SSH receiver without a write', async () => {
+  const { meshAccessReviewField } = await import('../src/renderer/src/components/SettingsNavigation')
+  entry.mode = 'held'
+  const host = { id: 'mesh-receiver', runtimeId: 'receiver-runtime', kind: 'ssh' as const, label: 'Office', hostname: 'office.invalid' }
+  await act(async () => {
+    useAppStore.setState(state => ({ config: { ...state.config!, hosts: [...state.config!.hosts, host] } }))
+  })
+  const before = useAppStore.getState()
+  const owner = { runtimeId: host.runtimeId, ownerInstanceId: 'original-instance' }
+  const domain = 'office-mesh'
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.networks') return { owner, networks: [{ domain, mode: 'signed' }] } as never
+    throw new Error('Receiver is temporarily unavailable')
+  })
+  await openNode(meshAccessReviewField(domain, { hostId: host.id, runtimeId: host.runtimeId, fingerprint: 'sha256:' + 'a'.repeat(64) }), host.id)
+  await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="loading"]')))
+  await act(async () => entry.release!())
+  await ready()
+  await app.until(() => Boolean(app.host.querySelector('[data-mesh-settings] [role="alert"]')))
+  expect(call).toHaveBeenCalledWith('settings.mesh.inspect', {
+    target: { hostId: host.id, expectedRuntimeId: host.runtimeId }, domain, observationOnly: true
+  }, expect.objectContaining({ expectedOwner: owner }))
+  expect(call.mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
+  expect(app.host.querySelector('[data-settings-target-issue]')).toBeNull()
   sameWork(before)
 })

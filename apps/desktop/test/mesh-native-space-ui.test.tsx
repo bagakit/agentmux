@@ -7,6 +7,8 @@ import { installFileTreeGeometry } from './helpers/file-tree-geometry'
 import { deferred } from './helpers/deferred'
 import { ProjectFilesTool } from '../src/renderer/src/components/ProjectFilesTool'
 import { originalSpaceWorkspace } from '../src/renderer/src/lib/original-space-navigation'
+import { MeshAccessHelp } from '../src/renderer/src/components/MeshAccessHelp'
+import { SettingsNavigation, meshDomainSettingsTarget } from '../src/renderer/src/components/SettingsNavigation'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -286,7 +288,8 @@ it.each(['CONTROL_UNAVAILABLE', 'MESH_LINK_UNAVAILABLE', 'CONTROL_PERMISSION_DEN
       expect(mount).toHaveBeenCalledTimes(1)
       if (code === 'CONTROL_PERMISSION_DENIED') {
         expect(dom.container.querySelector('.mesh-space-notice summary')?.textContent).toContain('Access denied')
-        expect(dom.container.textContent).toContain('Mesh device access')
+        expect(dom.container.querySelector<HTMLDetailsElement>('.mesh-space-notice > details')?.open).toBe(false)
+        expect(dom.container.querySelector('.mesh-space-notice > button')?.textContent).toBe('Retry')
       }
       await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
       expect(mesh).toHaveBeenCalledTimes(retryable ? 4 : 2)
@@ -1261,14 +1264,73 @@ it('directs permission recovery to the selected receiving device and network, in
     .mockRejectedValue(Object.assign(new Error('Receiver refused'), { code: 'CONTROL_PERMISSION_DENIED' }))
   await dom.render(<WorkspaceSidebar />)
   await dom.click('.mesh-trigger')
+  async function expand() {
+    const details = dom.container.querySelector<HTMLDetailsElement>('.mesh-space-notice > details')!
+    await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  }
+  await expand()
   const details = () => dom.container.querySelector('.mesh-space-notice')!.textContent
   expect(details()).toContain('owner of Main studio')
   const alternate = [...dom.container.querySelectorAll<HTMLButtonElement>('.mesh-space-paths button')].find(b => b.textContent === 'other-domain')!
   await act(async () => alternate.click())
+  await expand()
   expect(details()).toContain('owner of Field station')
   expect(details()).toContain('other-domain')
   expect(details()).not.toContain('Main studio')
   expect(details()).toContain('Settings → Node → Gateway → Device access to this Core')
   expect(details()).toContain('access fingerprint')
-  expect(mount.mock.calls.map(([, input]) => input)).toEqual([{ hostId }, { hostId: approvedHostId }])
+  expect(details()).toContain('Cannot read')
+  expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([
+    ['meshFolders', { hostId }], ['meshAccessFingerprint', {}], ['meshFolders', { hostId: approvedHostId }], ['meshAccessFingerprint', {}]
+  ])
+})
+
+it.each([true, false])('reads the native fingerprint only on expanded denial and targets a matching SSH binding (%s)', async bound => {
+  const ssh = { id: 'station', kind: 'ssh' as const, label: 'Office', hostname: 'station.invalid', runtimeId: bound ? runtimeId : 'different-runtime' }
+  useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, ssh], workspaces: [] } })
+  observeSelectedMesh(() => true)
+  const fingerprint = 'sha256:' + 'e'.repeat(64)
+  const open = vi.fn()
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const read = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'meshAccessFingerprint') return fingerprint as never
+    throw Object.assign(new Error('Refused'), { code: 'CONTROL_PERMISSION_DENIED' })
+  })
+  await dom.render(<SettingsNavigation.Provider value={{ open } as never}><WorkspaceSidebar /></SettingsNavigation.Provider>)
+  await dom.click('.mesh-trigger')
+  expect(read.mock.calls.map(([method]) => method)).toEqual(['meshFolders'])
+  const details = dom.container.querySelector<HTMLDetailsElement>('.mesh-space-notice > details')!
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  expect(read.mock.calls.map(([method]) => method)).toEqual(['meshFolders', 'meshAccessFingerprint'])
+  const buttons = [...details.querySelectorAll('button')]
+  expect(copy).not.toHaveBeenCalled()
+  await act(async () => buttons.find(b => b.textContent === 'Copy access fingerprint')!.click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith(fingerprint)
+  const review = buttons.find(b => b.textContent?.includes('Review via SSH'))
+  expect(Boolean(review)).toBe(bound)
+  if (review) {
+    await act(async () => review.click())
+    expect(open).toHaveBeenCalledExactlyOnceWith('network-node', undefined, expect.any(String), ssh.id)
+    expect(meshDomainSettingsTarget(open.mock.calls[0]![2])).toEqual({ domain, review: { runtimeId, hostId: ssh.id, fingerprint } })
+  }
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('withdraws a stale SSH shortcut without losing the native fingerprint when a saved Host changes', async () => {
+  const host = { id: 'office', kind: 'ssh' as const, hostname: 'office.invalid', label: 'Office', runtimeId }
+  const fingerprint = 'sha256:' + 'd'.repeat(64)
+  const read = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue(fingerprint as never)
+  const open = vi.fn()
+  useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, host] } })
+  await dom.render(<SettingsNavigation.Provider value={{ open } as never}>
+    <MeshAccessHelp deviceLabel={host.label} domain={domain} hostId={host.id} runtimeId={runtimeId} />
+  </SettingsNavigation.Provider>)
+  expect(dom.container.textContent).toContain('Review via SSH')
+  await act(async () => {
+    useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, { ...host, runtimeId: 'replacement' }] } })
+  })
+  expect(dom.container.textContent).not.toContain('Review via SSH')
+  expect(dom.container.textContent).toContain(fingerprint)
+  expect(open).not.toHaveBeenCalled()
+  expect(read).toHaveBeenCalledTimes(1)
 })
