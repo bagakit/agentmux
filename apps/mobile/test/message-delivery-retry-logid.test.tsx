@@ -298,6 +298,7 @@ it.each(['known', 'unknown'] as const)('retains offline failure with %s diagnost
   await settled(() => expect(storedAttempt().logId).toBeDefined())
   const original = structuredClone(storedAttempt()), record = log(original.logId!).record
   expect(record.stage).toBe('client-validation')
+  expect(view.element.querySelector('.mobile-send-status__summary')?.textContent).toContain('连接未就绪 · 草稿已保留')
   expect(record.conditionAvailable).toBe(false)
   expect(original.inputRequested).toBe(false)
   expect(original.explicit).toBe(true)

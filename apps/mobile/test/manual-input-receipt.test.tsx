@@ -264,6 +264,134 @@ it('rejoins a verified handoff under its original key after the Session changes 
   expect(attempt().draft).toBe(body)
 })
 
+it('does not offer a second send when a confirmed input cannot be inspected after reopening', async () => {
+  const f = fixture(), view = await mount(<MobileConversationSurface {...props(f)} />)
+  await paste(view.element, body)
+  await click(button(view.element, 'Send'))
+  await settled(() => expect(attempt().phase).toBe('confirmed'))
+  const first = mounted.pop()!
+  await act(async () => first.root.unmount())
+  first.element.remove()
+  f.inspectInput.mockRejectedValue(Object.assign(new Error('Read unavailable'), { code: 'CONTROL_UNAVAILABLE' }))
+  const cold = await mount(<MobileConversationSurface {...props(f)} />)
+  await settled(() => expect(attempt().logId).toBeDefined())
+  const status = cold.element.querySelector('.mobile-send-status')!
+  expect(status.textContent).toContain('已送达')
+  expect(status.textContent).not.toMatch(/重试发送|尚未发送|草稿已保留/)
+  expect(attempt().phase).toBe('confirmed')
+  expect(f.submit).toHaveBeenCalledOnce()
+})
+
+it('keeps a late confirmation that arrives while retry is reading the original session', async () => {
+  const f = fixture(), resume = deferred<void>()
+  f.submit.mockRejectedValueOnce(Object.assign(new Error('Opening failed'), {
+    code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
+  }))
+  f.inspectInput.mockResolvedValue(null)
+  const view = await mount(<MobileConversationSurface {...props(f)} />)
+  await paste(view.element, body)
+  await click(button(view.element, 'Send'))
+  await settled(() => expect(attempt().logId).toBeDefined())
+  const receipt = await receiptFor(f.submit.mock.calls[0]![0])
+  const read = vi.mocked(f.client.readAgentSession).mockClear().mockImplementationOnce(async id => {
+    await resume.promise
+    return f.sessions.get(id)!
+  })
+  await click(button(view.element, '重试发送'))
+  await settled(() => expect(read).toHaveBeenCalled())
+  await act(async () => f.emit({ type: 'agent-input', receipt }))
+  await settled(() => expect(attempt().phase).toBe('confirmed'))
+  await act(async () => resume.resolve())
+  expect(attempt().phase).toBe('confirmed')
+  expect(f.submit).toHaveBeenCalledOnce()
+})
+
+it.each(['remount', 'new draft', 'new draft and lost ACK'] as const)('protects a manual retry awaiting its ACK across %s', async mode => {
+  const f = fixture(), pending = deferred<AgentInputSubmissionReceipt>()
+  f.submit.mockRejectedValueOnce(Object.assign(new Error('Could not open relay'), {
+    code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
+  })).mockImplementationOnce(() => pending.promise)
+  f.inspectInput.mockResolvedValue(null)
+  const view = await mount(<MobileConversationSurface {...props(f)} />)
+  await paste(view.element, body)
+  await click(button(view.element, 'Send'))
+  await settled(() => expect(attempt().logId).toBeDefined())
+  const operationId = attempt().operationId
+  await click(button(view.element, '重试发送'))
+  await settled(() => expect(f.submit).toHaveBeenCalledTimes(2))
+  expect(f.submit.mock.calls[1]![0].operationId).toBe(operationId)
+  const saved = new DeviceWorkfaceStore(() => localStorage).snapshot().record.conversation.attempts[0]![1]
+  expect(saved).toMatchObject({ operationId, phase: 'unknown', inputRequested: true, draft: body })
+  const receipt = await receiptFor(f.submit.mock.calls[1]![0])
+  if (mode === 'remount') {
+    const first = mounted.pop()!
+    await act(async () => first.root.unmount())
+    first.element.remove()
+    const cold = await mount(<MobileConversationSurface {...props(f)} />)
+    const reads = f.inspectInput.mock.calls.length
+    await click(button(cold.element, 'Send'))
+    await settled(() => expect(f.inspectInput.mock.calls.length).toBeGreaterThan(reads))
+    expect(f.submit).toHaveBeenCalledTimes(2)
+    await act(async () => pending.resolve(receipt))
+    expect(attempt().phase).toBe('unknown')
+    await act(async () => f.emit({ type: 'agent-input', receipt }))
+    await settled(() => expect(attempt().phase).toBe('confirmed'))
+  } else {
+    await paste(view.element, '下一条独立消息')
+    await click(button(view.element, 'Send'))
+    await settled(() => expect(f.submit).toHaveBeenCalledTimes(3))
+    const retained = () => getDeviceWorkface().snapshot().record.conversation.attempts.find(([, item]) => item.operationId === operationId)?.[1]
+    expect(retained()?.phase).toBe('unknown')
+    if (mode === 'new draft and lost ACK') {
+      const oldLog = retained()?.logId
+      await act(async () => pending.reject(Object.assign(new Error('Reply lost'), { code: 'CONTROL_UNAVAILABLE' })))
+      await settled(() => expect(retained()?.logId).not.toBe(oldLog))
+      expect(retained()?.phase).toBe('unknown')
+      const reads = f.inspectInput.mock.calls.length
+      await paste(view.element, body)
+      await click(button(view.element, 'Send'))
+      await settled(() => expect(f.inspectInput.mock.calls.length).toBeGreaterThan(reads))
+      expect(f.submit).toHaveBeenCalledTimes(3)
+      await act(async () => f.emit({ type: 'agent-input', receipt }))
+    } else await act(async () => pending.resolve(receipt))
+    await settled(() => expect(retained()?.phase).toBe('confirmed'))
+    expect(attempt().operationId).not.toBe(operationId)
+  }
+})
+
+it('keeps an unwritten manual input retryable across a failed receipt check, but never replays a lost ACK', async () => {
+  const f = fixture()
+  const unavailable = () => Object.assign(new Error('Relay disconnected'), { code: 'CONTROL_UNAVAILABLE' })
+  f.submit.mockRejectedValueOnce(Object.assign(new Error('Handshake failed before dispatch'), {
+    code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
+  })).mockRejectedValueOnce(unavailable())
+  const view = await mount(<MobileConversationSurface {...props(f)} />)
+  await paste(view.element, body)
+  await click(button(view.element, 'Send'))
+  await settled(() => expect(attempt().logId).toBeDefined())
+  const first = structuredClone(attempt())
+  expect(first.phase).toBe('rejected')
+  expect(view.element.querySelector('.mobile-send-status__summary')?.textContent).toContain('发送准备失败 · 草稿已保留')
+  f.inspectInput.mockRejectedValueOnce(unavailable()).mockResolvedValue(null)
+  await click(button(view.element, '重试发送'))
+  await settled(() => expect(attempt().logId).not.toBe(first.logId))
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(attempt().phase).toBe('rejected')
+  expect(editor(view.element).textContent).toBe(body)
+  await click(button(view.element, 'Send'))
+  await settled(() => expect(attempt().phase).toBe('unknown'))
+  expect(f.submit).toHaveBeenCalledTimes(2)
+  expect(f.submit.mock.calls[1]![0]).toMatchObject({
+    agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, prompt: body, operationId: first.operationId
+  })
+  const checks = f.inspectInput.mock.calls.length
+  await click(button(view.element, 'Send'))
+  await settled(() => expect(f.inspectInput.mock.calls.length).toBeGreaterThan(checks))
+  expect(f.submit).toHaveBeenCalledTimes(2)
+  expect(f.rejoinInput).not.toHaveBeenCalled()
+  expect(attempt()).toMatchObject({ phase: 'unknown', operationId: first.operationId, draft: body })
+})
+
 it('retries the original unsaved manual operation after the same Session replaces its Run', async () => {
   const f = fixture()
   f.submit.mockRejectedValueOnce(Object.assign(new Error('Original input preparation refused before writing'), {
