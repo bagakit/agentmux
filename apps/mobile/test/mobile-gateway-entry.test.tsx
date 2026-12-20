@@ -6,7 +6,7 @@ import { MobileConnectionRoot } from '../src/connection/MobileConnectionRoot'
 import { gatewayLink } from '../src/connection/MobileGatewayAccess'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { button, click, fixture, mount, mounted, waitForElement } from './conversation-fixture'
+import { button, click, deferred, fixture, mount, mounted, waitForElement } from './conversation-fixture'
 
 const ports = vi.hoisted(() => ({ connect: vi.fn(), existing: vi.fn(), create: vi.fn() }))
 vi.mock('@agentmux/core/relay-hosted', async original => ({ ...await original<object>(), connectRelayHostedClient: ports.connect }))
@@ -31,13 +31,16 @@ afterEach(async () => {
   for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() }
   dom.setURL(originalUrl)
 })
+async function pasteLink(input: HTMLInputElement, text: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
 async function open() {
   const view = await mount(<MobileConnectionRoot platform={{ ...createBrowserPlatform(), copyText }} native={false} />)
   const input = await waitForElement<HTMLInputElement>(view.element, '.mobile-gateway input')
-  return { ...view, paste: async (text: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  }), submit: async () => act(async () => input.form!.requestSubmit()) }
+  return { ...view, paste: (text: string) => pasteLink(input, text), submit: async () => act(async () => input.form!.requestSubmit()) }
 }
 it('transfers the exact scoped Mesh offer from another origin to Hosted only after explicit submit and persists after admission', async () => {
   const f = fixture()
@@ -64,13 +67,45 @@ it('declined entry keeps the old address and can copy only this device’s publi
   await view.paste(url); await view.submit()
   expect(view.element.textContent).toContain('原 Mac 未允许本次访问')
   expect(JSON.parse(localStorage.getItem(saved)!)).toEqual(old)
+  const actions = view.element.querySelector('.mobile-connect-panel')!
+  expect(actions.querySelector('button')?.textContent).toBe('复制访问公钥')
+  expect(actions.querySelector('details')?.open).toBe(false)
+  expect(actions.querySelector('details input')).not.toBeNull()
   await click(button(view.element, '复制访问公钥'))
   await act(async () => { await vi.dynamicImportSettled() })
   expect(copyText.mock.calls[0]?.[0]).toEqual(exportPublicKey(pair.publicKey))
   expect(ports.connect).toHaveBeenCalledTimes(1)
-  await click(button(view.element, '重新检查连接'))
+  await click(button(view.element, '授权后重新连接'))
   expect(ports.connect).toHaveBeenCalledTimes(2)
   expect(ports.connect.mock.calls[1]![0].offer).toEqual(offer)
+})
+it('keeps an opened link usable without clipboard access and lets the user explicitly change it', async () => {
+  ports.connect.mockRejectedValue(Object.assign(Error('denied'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  copyText.mockResolvedValueOnce(false)
+  const view = await mount(<MobileConnectionRoot offer={offer} platform={{ ...createBrowserPlatform(), copyText }} native={false} />)
+  await waitForElement(view.element, '.mobile-gateway summary')
+  await click(button(view.element, '复制访问公钥'))
+  const key = await waitForElement(view.element, '.mobile-gateway code')
+  expect(key.textContent).toBe(exportPublicKey(pair.publicKey))
+  expect(view.element.textContent).toContain('长按')
+  expect(ports.connect).toHaveBeenCalledOnce()
+  await click(view.element.querySelector('.mobile-gateway summary')!)
+  const input = view.element.querySelector<HTMLInputElement>('.mobile-gateway input')!
+  const other = { ...offer, relay: { endpoint: 'other.example.test', useTls: true } }
+  await pasteLink(input, connectionOfferUrl('https://other.example.test/', other))
+  expect(ports.connect).toHaveBeenCalledOnce()
+  const retry = deferred<never>()
+  ports.connect.mockReturnValueOnce(retry.promise)
+  await click(button(view.element, '授权后重新连接'))
+  expect(ports.connect.mock.calls[1]?.[0]).toMatchObject({ offer, keyPair: pair })
+  expect(view.element.textContent).not.toContain(other.relay.endpoint)
+  await act(async () => retry.reject(Object.assign(Error('denied'), { code: 'CONTROL_PERMISSION_DENIED' })))
+  await click(view.element.querySelector('.mobile-gateway summary')!)
+  const draft = view.element.querySelector<HTMLInputElement>('.mobile-gateway input')!
+  expect(draft.value).toBe(input.value)
+  await click(button(view.element, '连接 Mac'))
+  expect(ports.connect.mock.calls[2]?.[0]).toMatchObject({ offer: other, keyPair: pair })
+  expect(localStorage.getItem(saved)).toBeNull()
 })
 it('does not substitute a new key after losing the stored device identity', async () => {
   await getDeviceWorkface().confirmHost({ hostId: offer.serverId, origin: location.origin })
@@ -101,6 +136,7 @@ it('halts automatic retries after a runtime mismatch until the user explicitly r
   ports.connect.mockRejectedValue(Object.assign(Error('wrong runtime'), { code: 'RUNTIME_OWNER_MISMATCH' }))
   await view.paste(url); await view.submit()
   expect(view.element.textContent).toContain('与原 Mac 不符')
+  expect(view.element.querySelector('.mobile-gateway details')).toBeNull()
   await act(async () => { window.dispatchEvent(new Event('online')); document.dispatchEvent(new Event('visibilitychange')) })
   expect(ports.connect).toHaveBeenCalledTimes(1)
   expect(localStorage.getItem(saved)).toBeNull()
