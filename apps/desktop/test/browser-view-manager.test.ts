@@ -49,7 +49,7 @@ const fakeElectron = vi.hoisted(() => {
     readonly executeJavaScript = vi.fn(async (_code: string) => true)
     readonly openDevTools = vi.fn()
     executeJavaScriptInIsolatedWorldImpl = async (_worldId: number, scripts: Array<{ code: string }>): Promise<unknown> =>
-      scripts[0]?.code.includes('Select an element') ? null : true
+      scripts[0]?.code.includes('Select an element') ? null : scripts[0]?.code.includes('hasDisplay:') ? { confirmed: true, hasDisplay: false } : true
     readonly executeJavaScriptInIsolatedWorld = vi.fn(async (
       worldId: number,
       scripts: Array<{ code: string }>
@@ -797,9 +797,13 @@ describe('a retired Agent releases only its own exact Browser associations', () 
   })
 
   it('a restored page whose saved Agent retired while closed offers a new Agent', async () => {
-    const f = fakeWindow(), agents = authority(async () => retired), manager = browserManager(f.window, undefined, agents)
+    // Hold the Core observation until both sides of the retirement transition are observable.
+    let confirm!: () => void
+    const observation = new Promise<typeof retired>(resolve => { confirm = () => resolve(retired) })
+    const f = fakeWindow(), agents = authority(() => observation), manager = browserManager(f.window, undefined, agents)
     const restored = await manager.ensure('restored', async () => saved('restored', agent))
     expect(restored.control?.agent).toEqual(agent)
+    confirm()
     await vi.waitFor(() => expect(manager.target('restored')?.control?.agent).toBeNull())
     manager.close('restored')
   })
@@ -1621,7 +1625,7 @@ describe('BrowserViewManager', () => {
     await expect(manager.captureScreenshot('browser-1')).resolves.toEqual({
       browserId: 'browser-1',
       navigationId: expect.any(String),
-      source: { url: view.webContents.getURL(), title: view.webContents.getTitle(), viewport: null, viewportWarning: expect.stringContaining('could not be confirmed') },
+      source: { url: view.webContents.getURL(), title: view.webContents.getTitle(), hostOverlays: 'excluded', viewport: null, viewportWarning: expect.stringContaining('could not be confirmed') },
       image: {
         mimeType: 'image/png',
         dataUrl: `data:image/png;base64,${png().toString('base64')}`,
