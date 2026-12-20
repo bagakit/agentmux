@@ -567,6 +567,26 @@
           "changedRssKib"
         ]
       }
+    },
+    "workface-placement": {
+      "config": "apps/desktop/test/vitest.workface-save-integrity.config.mts",
+      "scenario": "Close the last known view while a different writer has placed the same Tab in another Group.",
+      "invariant": "Read once at open and once after the rejected stale write. One new commit preserves the other placement and its original Region.",
+      "adversary": "Increase unrelated open files without increasing reads, write attempts or duplicated Regions.",
+      "samples": {
+        "tabs-8": [
+          "count",
+          "reads",
+          "writes",
+          "retained"
+        ],
+        "tabs-256": [
+          "count",
+          "reads",
+          "writes",
+          "retained"
+        ]
+      }
     }
   },
   "checks": {
@@ -1096,7 +1116,15 @@
     "executor-fork-route": "apps/desktop/test/space-agent-control.test.ts",
     "launcher-availability-recovery": "apps/desktop/test/launcher-availability-recovery.test.tsx",
     "saved-chat-search": "apps/desktop/test/human-context-search.test.tsx",
-    "terminal-http-boundaries": "apps/desktop/test/terminal-http-link-boundary.test.ts"
+    "terminal-http-boundaries": "apps/desktop/test/terminal-http-link-boundary.test.ts",
+    "workface-placement": "apps/desktop/test/workface-save-integrity.test.ts",
+    "workface-cold-read": "apps/desktop/test/desktop-spatial-state.test.ts",
+    "workface-startup": "apps/desktop/test/desktop-spatial-store.test.ts",
+    "workface-quit": "apps/desktop/test/spatial-workbench-checkpoint.test.ts",
+    "workface-shutdown": "apps/desktop/test/quit-disposal-failure.test.ts",
+    "workface-note": "apps/desktop/test/note-create-store.test.ts",
+    "launcher-original-draft": "apps/desktop/test/launcher-utility-quality.test.tsx",
+    "workface-reconnect": "apps/desktop/test/startup-recovery-progress.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1336,7 +1364,9 @@
       "message-tool-ordered-input",
       "queued-message-body",
       "agent-observation-preferences",
-      "saved-chat-search"
+      "saved-chat-search",
+      "workface-placement",
+      "workface-startup"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1735,7 +1765,15 @@
       "executor-removal",
       "executor-restart",
       "launcher-availability-recovery",
-      "saved-chat-search"
+      "saved-chat-search",
+      "workface-placement",
+      "workface-cold-read",
+      "workface-startup",
+      "workface-quit",
+      "workface-shutdown",
+      "workface-note",
+      "launcher-original-draft",
+      "workface-reconnect"
     ],
     "disk": {
       "gap": "focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1805,5 +1843,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "7f7f3c3ce4e112a0e7b81096593d5ee56a316dab2135de02e716fb8f0ba5631f"
+  "revision": "f3eb1ffbc1600fc4948ec41493be33c79050d13c997a779b02d665d17937d8ef"
 }
