@@ -241,6 +241,33 @@ it.each(['tab-occurrence', 'region', 'file alone'] as const)('keeps the original
   } finally { await closeOwner.dispose() }
 })
 
+it('reports the surviving Tab when a new file replaces every original Region', async () => {
+  await openDirtySplit()
+  const closeOwner = await connectWorkbenchCloseApiOwner()
+  try {
+    const state = useAppStore.getState()
+    const target = { kind: 'tab-occurrence' as const, displayWorkspaceId: 'workspace', groupId: 'group', tabId: survivor.id }
+    const prepared = await state.prepareWorkbenchClose({ target, keepAgentSessions: true })
+    const replacement = createWorkbenchTab(survivor.id, {
+      kind: 'file', workspaceId: 'workspace', regionId: 'new-file', path: 'replacement.md'
+    })
+    vi.mocked(api.spatial.commit).mockImplementationOnce(async input => {
+      await owner.commitLayout({ expectedRevision: input.expectedRevision, allowEntityRemoval: true,
+        graph: desktopSpatialGraph({ ...state, tabs: { ...state.tabs, [survivor.id]: replacement } }, []) })
+      return owner.commitLayout(input)
+    })
+    expect(await state.applyWorkbenchClose(prepared)).toBe(false)
+    const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: prepared.operationId })
+    expect(operation?.clientProjection).toMatchObject({
+      applied: false, removedRegions: expect.arrayContaining(['healthy-region', 'file-region']), retainedRegions: []
+    })
+    const saved = (await owner.readForLayout())!.graph
+    expect(saved.layouts.workspace!.groups.filter(g => g.tabOrder.includes(survivor.id))).toHaveLength(1)
+    expect(useAppStore.getState().tabs[survivor.id]?.regions['new-file']).toMatchObject({ path: 'replacement.md' })
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  } finally { await closeOwner.dispose() }
+})
+
 it.each(['confirmed', 'newer edit', 'unconfirmed'])('discards only the draft covered by a confirmed close (%s)', async mode => {
   const key = await openDirtySplit()
   const closeOwner = await connectWorkbenchCloseApiOwner()
