@@ -326,6 +326,29 @@ describe('name authority at its durable boundary and real projection consumers',
     expect((await owner.read())!.graph.tabs.some(tab => tab.tabId === newTab.id)).toBe(false)
     expect(useAppStore.getState().nameEditFailure?.message).toContain(warning)
   })
+  it('applies a changed Region and its Tab name together on the first read after a missed notification', async () => {
+    const { owner, launcher } = await appFixture()
+    const id = launcher.id, regionId = launcher.layout.activeRegionId
+    const original = useAppStore.getState().tabs[id]!
+    // Miss both announcements. Reconnect with one real read of the latest
+    // document, so the name cannot be applied separately from the Region edit.
+    const subscription = vi.mocked(api.spatial.onChange).mock.results.at(-1)
+    if (subscription?.type !== 'return') throw new Error('Expected an active spatial subscription')
+    subscription.value()
+    await owner.mutateDisplayLabel({ operationId: 'rename-offline', target: { kind: 'tab', id },
+      value: 'Recovered task', source: 'manual', expectedNameRevision: 0 }, ui)
+    const { graph, revision } = (await owner.readForLayout())!
+    const key = 'region:' + regionId, resource = graph.resources[key]
+    if (!resource || typeof resource !== 'object' || Array.isArray(resource)) throw new Error('Expected the original launcher')
+    graph.resources[key] = { ...resource, executorId: 'private' }
+    await owner.commitLayout({ expectedRevision: revision, graph })
+    expect(useAppStore.getState().tabs[id]).toBe(original)
+    await useAppStore.getState().refreshSpatialState()
+    const current = useAppStore.getState().tabs[id]!
+    expect(current.name).toBe('Recovered task')
+    expect(current.regions[regionId]).toMatchObject({ kind: 'launcher', executorId: 'private' })
+    expect(current.regions).not.toBe(original.regions)
+  })
   it('uses the actual Desktop Store for durable manual clear, stale hydration, failed save and a deliberate retry', async () => {
     const { owner } = await appFixture()
     expect(useAppStore.getState().agentNames['legacy-session']).toBe('Preserved original alias')
