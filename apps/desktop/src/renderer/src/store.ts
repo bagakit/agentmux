@@ -11958,7 +11958,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { operation: request.operation, requestId: request.requestId }
     }
     const original = get(), previousTabs = original.tabs, previousTab = previousTabs[target.tabId]
-    const originalFiles = !placement && previousTab ? workbenchSurfaces(previousTab).flatMap(surface => {
+    const closingEntity = !placement || Boolean(coreSpatialPersistence && previousTab && !previousTab.source && record.plan.projection.closesView)
+    const originalFiles = closingEntity && previousTab ? workbenchSurfaces(previousTab).flatMap(surface => {
       if (surface.kind !== 'file') return []
       const key = fileDocumentKey(surface)
       return [{ key, document: original.documents[key], generation: original.documentGenerations[key] }]
@@ -11989,13 +11990,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       projection = { ...projection, applied: Boolean(removedOriginal || unlinkedOriginal || workbenchCloseBrowsersAlreadyApplied(current, record)), removedRegions: closesView ? record.plan.projection.surfaces.filter(s => !topology.tabs[target.tabId]?.regions[s.owner.regionId]).map(s => s.owner.regionId) : [],
         retainedRegions: closesView ? record.plan.projection.surfaces.filter(s => topology.tabs[target.tabId]?.regions[s.owner.regionId]).map(s => s.owner.regionId) : [] }
       retiredBeforeCommit = !projection.applied && workbenchCloseAgentsAlreadyApplied(current, record)
-      // An unplaced Tab can acquire an authoritative position during the spatial CAS.
-      // Its file buffers and other client state stay live until the save settles that race.
-      return placement ? finishProjection(current, topology) : topology
+      // A concurrent placement can retain this Tab or Region during the spatial CAS.
+      // Removing only an occurrence does not retire a resource and needs no such wait.
+      return closingEntity ? topology : finishProjection(current, topology)
     })
-    if (removedTab && placement && !get().tabs[removedTab.id]) publishWorkbenchTabRemoved(removedTab,
-      { displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, tabOrder: removedTabOrder }, error => get().reportError(error))
-    if (target.kind === 'region' && projection.applied) reconcileMoteRegionClose(target)
     const save = async (owner: 'client' | 'spatial') => {
       const value = { layoutApplied: projection.applied, clientStateWritten: false, storageFlushRequested: false, diskDurability: 'unconfirmed' as const, reason: null as string | null }
       try {
@@ -12004,14 +12002,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         return { ...value, clientStateWritten: true, storageFlushRequested: true, diskDurability: !__AGENTMUX_WEB_PREVIEW__ || owner === 'spatial' ? 'confirmed' as const : 'unconfirmed' as const }
       } catch (error) { get().reportWorkbenchSaveFailure(error, owner === 'client' ? 'local-storage' : 'workbench'); return { ...value, reason: presentError(error) } }
     }
-    let unplacedSave: Awaited<ReturnType<typeof save>> | undefined
-    if (!placement) {
-      unplacedSave = await save('spatial')
+    let entitySave: Awaited<ReturnType<typeof save>> | undefined
+    if (closingEntity) {
+      entitySave = await save('spatial')
       const graph = currentCoreSpatialGraph()
-      if (unplacedSave.diskDurability === 'confirmed' && graph && projection.applied) {
-        if (tabStillOpen(graph.layouts, target.tabId)) {
+      if (entitySave.diskDurability === 'confirmed' && graph && projection.applied) {
+        const retained = graph.tabs.find(tab => tab.tabId === target.tabId)
+        if (target.kind === 'region' ? retained?.regionIds.includes(target.regionId) : tabStillOpen(graph.layouts, target.tabId)) {
           projection = { ...projection, applied: false, removedRegions: [], retainedRegions: record.plan.projection.surfaces.map(s => s.owner.regionId) }
-          unplacedSave = { ...unplacedSave, layoutApplied: false, reason: 'A new position was saved for the original Tab. Open that position to review or close it.' }
+          entitySave = { ...entitySave, layoutApplied: false, reason: 'A new position was saved for the original Tab. Open that position to review or close it.' }
         } else if (previousTab) set(current => {
           const newer = new Set(originalFiles.flatMap(({ key, document, generation }) => document !== current.documents[key] ||
             generation !== current.documentGenerations[key] || current.savingDocuments[key] ? [key] : []))
@@ -12019,12 +12018,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         })
       }
     }
-    if (placement || unplacedSave?.diskDurability === 'confirmed' && projection.applied) {
+    if (!closingEntity || entitySave?.diskDurability === 'confirmed' && projection.applied) {
+      if (removedTab && placement && !get().tabs[removedTab.id]) publishWorkbenchTabRemoved(removedTab,
+        { displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, tabOrder: removedTabOrder }, error => get().reportError(error))
+      if (target.kind === 'region' && projection.applied) reconcileMoteRegionClose(target)
       pruneClosedRegionState(get().tabs)
       await disposeClosedFileOwners(original, get()).catch(error => get().reportError(error))
       if (collectionChanged) void saveSurveyPreferences()
     }
-    const [client, spatial] = await Promise.all([save('client'), unplacedSave ?? save('spatial')])
+    const [client, spatial] = await Promise.all([save('client'), entitySave ?? save('spatial')])
     if (retiredBeforeCommit) {
       // A confirmed save may have merged a newer location. Recheck the original
       // lease, live projection and accepted graph after both writers settle.
