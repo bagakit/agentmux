@@ -26,8 +26,8 @@ export function batchPages(sources: readonly SurveyCompositionSource[]): BatchPa
   }))
 }
 
-function samePage({ source, regionId, page }: BatchPage) {
-  const current = useAppStore.getState().tabs[source.tab.id]?.regions[regionId]
+function samePage({ source, regionId, page }: BatchPage, tabs = useAppStore.getState().tabs) {
+  const current = tabs[source.tab.id]?.regions[regionId]
   return current?.kind === 'browser' && current.browserId === page.browserId && current.workspaceId === page.workspaceId &&
     current.profileId === page.profileId && current.navigationId === page.navigationId && current.url === page.url && current.objectLink === page.objectLink
 }
@@ -38,16 +38,22 @@ export function checkPage(item: BatchPage) {
 }
 
 export type BrowserMaterial = { index: number; title: string; url: string; excerpt?: string }
-export async function readBrowserMaterial(pages: BatchPage[], excerpts: boolean) {
+export async function readBrowserPage(item: BatchPage, excerpts: boolean) {
+  checkPage(item)
+  const { browserId, navigationId, url } = item.page
+  const excerpt = excerpts ? await api.browser.readPageSummary(browserId, navigationId, url) : undefined
+  checkPage(item)
+  if (excerpts && !excerpt?.trim()) throw new Error('No readable page text was found.')
+  return { title: pageName(item), url: pageLink(item), ...(excerpt ? { excerpt } : {}) }
+}
+
+export async function readBrowserMaterial(pages: BatchPage[], excerpts: boolean, isCurrent?: () => boolean) {
   const material: BrowserMaterial[] = [], issues: string[] = []
   // One bounded read at a time. No activation, driver claim or speculative background reads.
   for (const item of pages) {
+    if (isCurrent && !isCurrent()) break
     try {
-      checkPage(item)
-      const { browserId, navigationId, url } = item.page
-      const excerpt = excerpts ? await api.browser.readPageSummary(browserId, navigationId, url) : undefined
-      checkPage(item)
-      material.push({ index: material.length + 1, title: pageName(item), url: pageLink(item), ...(excerpt ? { excerpt } : {}) })
+      material.push({ index: material.length + 1, ...await readBrowserPage(item, excerpts) })
     } catch (cause) { issues.push(pageName(item) + ' · ' + presentError(cause)) }
   }
   return { material, issues }
@@ -94,12 +100,15 @@ export function closeRows(sources: SurveyCompositionSource[], catalog: AgentMuxS
   })
 }
 
-function originalContent({ source, item }: BatchCloseRow) {
-  if (item) return samePage(item)
-  const current = useAppStore.getState().tabs[source.tab.id]
-  return current && current.workspaceId === source.tab.workspaceId && Object.keys(current.regions).length === Object.keys(source.tab.regions).length &&
+/** A selected page does not depend on its siblings. A whole Tab includes every original panel. */
+export function originalSource(source: SurveyCompositionSource, tabs = useAppStore.getState().tabs): boolean {
+  const current = tabs[source.tab.id]
+  if (!current || current.workspaceId !== source.tab.workspaceId) return false
+  const pages = batchPages([source])
+  if (source.kind === 'page') return pages.length === 1 && samePage(pages[0]!, tabs)
+  return Object.keys(current.regions).length === Object.keys(source.tab.regions).length &&
     Object.entries(source.tab.regions).every(([id, surface]) => sameWorkbenchSurfaceOwner(current.regions[id], surface)) &&
-    batchPages([source]).every(samePage)
+    pages.every(item => samePage(item, tabs))
 }
 
 /** Never save later pages after a cancelled close. Only an acknowledged bookmark permits its own close. */
@@ -113,7 +122,7 @@ export function closeSteps(rows: BatchCloseRow[], choices: string[], bookmark: b
     const { workspaceId, groupId } = position, tabId = source.tab.id
     const validate = () => {
       const state = useAppStore.getState(), layout = state.layouts[workspaceId]
-      return !!originalContent(row) && (groupId === null ? unplacedWorkbenchCloseTarget(state, tabId)?.workspaceId === workspaceId
+      return (item ? samePage(item, state.tabs) : originalSource(source, state.tabs)) && (groupId === null ? unplacedWorkbenchCloseTarget(state, tabId)?.workspaceId === workspaceId
         : !!layout && groupIds(layout.root).includes(groupId) && layout.groups.some(group => group.id === groupId && group.tabOrder.includes(tabId)))
     }
     try {

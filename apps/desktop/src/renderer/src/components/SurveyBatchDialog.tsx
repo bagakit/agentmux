@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import { useAppStore } from '../store'
-import { batchPages, browserActions, browserPrompt, checkPage, closeRows, closeSteps, pageLink, readBrowserMaterial, sourceName,
+import { batchPages, browserActions, browserPrompt, checkPage, closeRows, closeSteps, pageLink, pageName, readBrowserPage, sourceName,
   type BatchPage, type BrowserMaterial } from '../lib/survey-batch'
+import { agentFor } from '../lib/material-derive'
 import { handoffAgentTask } from '../lib/agent-task-handoff'
 import type { ExistingAgentTarget } from '../lib/session-presentation'
 import type { CloseStep } from '../hooks/useWorkbenchTabsClose'
@@ -15,6 +16,7 @@ import type { SurveyCompositionSource } from '../lib/survey-tab-composition'
 import { ExistingAgentField } from './ExistingAgentField'
 import { SelectionField } from './SelectionField'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
+import '../styles/survey-derive.css'
 
 export type SurveyBatch = { kind: 'close' | 'bookmark' | 'derive' | 'detach'; sources: SurveyCompositionSource[] }
 type Props = {
@@ -84,50 +86,118 @@ function Review({ batch: { kind, sources }, catalog, container, complete, close,
   </>
 }
 
+type Preview = { state: 'waiting' | 'reading' }
+  | { state: 'ready'; material: Omit<BrowserMaterial, 'index'> }
+  | { state: 'failed'; issue: string }
+  | { state: 'excluded' }
+type PreviewRow = { page: BatchPage } & Preview
+
+const previewLabels = { waiting: 'Waiting', reading: 'Reading…', ready: 'Ready', failed: 'Failed', excluded: 'Excluded' }
+const PagePreview = memo(function PagePreview({ row, number, change }: {
+  row: PreviewRow; number: number | undefined; change(page: BatchPage, preview: Preview): void
+}) {
+  const title = pageName(row.page)
+  const retry = row.state === 'excluded' ? 'Include again' : 'Retry'
+  return <li value={number} className={row.state === 'excluded' ? 'survey-derive-excluded' : undefined}>
+    <div className="survey-derive-row"><strong>{title}</strong><span>{previewLabels[row.state]}</span></div>
+    <span>{pageLink(row.page)}</span>
+    {row.state === 'ready' && row.material.excerpt ? <p>{row.material.excerpt}</p> : null}
+    {row.state === 'failed' ? <p className="survey-derive-issue">{row.issue}</p> : null}
+    {row.state === 'failed' || row.state === 'excluded' ? <div className="survey-derive-recovery">
+      <Button aria-label={retry + ' ' + title} onClick={() => change(row.page, { state: 'waiting' })}>{retry}</Button>
+      {row.state === 'failed' ? <Button aria-label={'Exclude ' + title}
+        onClick={() => change(row.page, { state: 'excluded' })}>Exclude</Button> : null}
+    </div> : null}
+  </li>
+})
+
 function Derive({ batch, container, dismiss, notice, report }: Props & { container: HTMLElement | null }) {
-  const [pages] = useState<BatchPage[]>(() => batchPages(batch.sources))
-  const [actions] = useState(() => browserActions(pages.length))
-  const [id, setId] = useState(actions[0]?.id ?? '')
-  const action = actions.find(entry => entry.id === id)
+  const [rows, setRows] = useState<PreviewRow[]>(() => batchPages(batch.sources).map(page => ({ page, state: 'waiting' })))
+  const count = rows.filter(row => row.state !== 'excluded').length
+  const actions = useMemo(() => browserActions(count), [count])
+  const [action, setAction] = useState(actions[0])
   const [target, setTarget] = useState<ExistingAgentTarget | null>(null)
-  const [preview, setPreview] = useState<{ material: BrowserMaterial[]; issues: string[] } | null>(null)
   const [issue, setIssue] = useState(''), submitted = useRef(false)
-  const excerpts = action?.inputConditions?.scope !== 'references'
+  const excerpts = action && action.inputConditions?.scope !== 'references'
+  const eligible = actions.some(entry => entry.id === action?.id)
+  const ready = rows.filter(row => row.state === 'ready').length
+  const failed = rows.filter(row => row.state === 'failed').length
+  // A retry above the current read must not interrupt it or read a ready page again.
+  const reading = rows.find(row => row.state === 'reading')?.page ?? rows.find(row => row.state === 'waiting')?.page
+  const update = useCallback((page: BatchPage, preview: Preview) => {
+    if (preview.state === 'excluded' || preview.state === 'waiting') setIssue('')
+    setRows(previous => previous.map(row => row.page === page ? { page, ...preview } : row))
+  }, [])
   useEffect(() => {
-    if (!action) return
+    if (excerpts === undefined || !reading) return
     let current = true
-    void readBrowserMaterial(pages, excerpts).then(result => { if (current) setPreview(result) })
+    update(reading, { state: 'reading' })
+    void readBrowserPage(reading, excerpts).then(
+      material => { if (current) update(reading, { state: 'ready', material }) },
+      cause => { if (current) update(reading, { state: 'failed', issue: presentError(cause) }) }
+    )
     return () => { current = false }
-  }, [action, pages, excerpts])
+  }, [reading, excerpts, update])
+
+  function chooseAction(id: string) {
+    const next = actions.find(entry => entry.id === id)
+    if (!next || next.id === action?.id) return
+    if ((next.inputConditions?.scope !== 'references') !== excerpts)
+      setRows(previous => previous.map(row => row.state === 'excluded' ? row : { page: row.page, state: 'waiting' }))
+    setAction(next); setIssue(''); setTarget(null)
+  }
   function send() {
-    if (submitted.current || !target || !action || preview?.material.length !== pages.length) return
+    if (submitted.current || !target || !action || !eligible || ready !== count) return
     try {
-      pages.forEach(checkPage)
-      if (!browserActions(pages.length).some(entry => JSON.stringify(entry) === JSON.stringify(action)))
+      const material: BrowserMaterial[] = []
+      for (const row of rows) {
+        if (row.state !== 'ready') continue
+        try { checkPage(row.page) }
+        catch (cause) { update(row.page, { state: 'failed', issue: presentError(cause) }); continue }
+        material.push({ index: material.length + 1, ...row.material })
+      }
+      if (material.length !== count) return
+      if (!browserActions(count).some(entry => JSON.stringify(entry) === JSON.stringify(action)))
         throw new Error('This action changed. Reopen Derive to review the new instructions.')
+      const recipient = agentFor(target)
+      const destination = recipient.name + ' · ' + target.hostId + ' / ' + target.sessionId
+      const prompt = browserPrompt(action, material)
       submitted.current = true
-      const result = handoffAgentTask(target, { prompt: browserPrompt(action, preview.material) }, failure => report(failure.detail), [], action.allowedExecutorIds)
-      if (result.state !== 'queued') { submitted.current = false; setIssue(result.detail || 'Could not queue the request.'); return }
-      notice(action.label + ' queued for the selected Agent.')
+      const result = handoffAgentTask(target, { prompt }, failure => report(destination + ' · ' + failure.detail), [], action.allowedExecutorIds)
+      if (result.state !== 'queued') {
+        submitted.current = result.state === 'unconfirmed' || result.state === 'retained'
+        setIssue(destination + ' · ' + (result.detail || 'Could not queue the request.'))
+        return
+      }
+      notice(action.label + ' queued for ' + destination + ' · ' + count + (count === 1 ? ' page' : ' pages'))
       dismiss()
     } catch (cause) { setIssue(presentError(cause)) }
   }
+  let citation = 0
+  const { minItems = 1, maxItems } = action?.inputConditions ?? {}
+  const limitIssue = !count ? 'Include a page to continue.'
+    : count < minItems ? 'This action needs at least ' + minItems + ' pages. Include more pages or choose another action.'
+    : maxItems && count > maxItems ? 'This action accepts at most ' + maxItems + (maxItems === 1 ? ' page.' : ' pages.') + ' Choose another action.'
+    : 'This action changed. Reopen Derive to review the new instructions.'
   return <>
     <Dialog.Title className="confirmation-dialog__title">Derive from Browser pages</Dialog.Title>
-    <Dialog.Description className="confirmation-dialog__description">{pages.length} {pages.length === 1 ? 'page' : 'pages'} · Only Browser actions matching this selection are shown.</Dialog.Description>
+    <Dialog.Description className="confirmation-dialog__description">Review the material and choose an Agent.</Dialog.Description>
     {action ? <>
-      <SelectionField label="Derive action" menuContainer={container} value={id} options={actions.map(entry => ({ value: entry.id, label: entry.label }))}
-        onValueChange={value => { if (value !== id) { setId(value); setPreview(null); setIssue(''); setTarget(null) } }} />
+      <SelectionField label="Derive action" menuContainer={container} value={action.id} missingOptionLabel={action.label}
+        options={actions.map(entry => ({ value: entry.id, label: entry.label }))} onValueChange={chooseAction} />
       <p className="confirmation-dialog__description">{action.instruction}</p>
-      <ExistingAgentField sources={[]} language="en" busy={false} target={target} onSelect={setTarget} container={container} allowedExecutorIds={action.allowedExecutorIds} />
-      <p className="confirmation-dialog__subject">{excerpts ? 'Links and page excerpts' : 'Links only'}</p>
-      {preview ? <ol className="survey-batch-list">{preview.material.map(item => <li key={item.index}>
-        <strong>{item.title}</strong><span>{item.url}</span>{item.excerpt ? <p>{item.excerpt}</p> : null}
-      </li>)}</ol> : <p role="status">Reading pages…</p>}
-      {preview?.issues.map((text, index) => <p className="surface-inline-error" role="alert" key={index}>{text}</p>)}
+      <ExistingAgentField sources={[]} language="en" busy={false} target={target} onSelect={value => { setTarget(value); setIssue('') }}
+        container={container} allowedExecutorIds={action.allowedExecutorIds} />
+      <div className="confirmation-dialog__subject survey-derive-summary">
+        <span>{excerpts ? 'Links and page excerpts' : 'Links only'}</span>
+        <span role="status">{ready} of {count} ready{failed ? ' · ' + failed + ' failed' : ''}{rows.length > count ? ' · ' + (rows.length - count) + ' excluded' : ''}</span>
+      </div>
+      <ol className="survey-batch-list">{rows.map((row, index) => <PagePreview key={index} row={row}
+        number={row.state === 'excluded' ? undefined : ++citation} change={update} />)}</ol>
+      {!eligible ? <p className="surface-inline-error" role="alert">{limitIssue}</p> : null}
     </> : <p role="status">Enable Browser pages for a matching action in Settings.</p>}
     {issue ? <p className="surface-inline-error" role="alert">{issue}</p> : null}
     <footer className="confirmation-dialog__actions"><Button type="button" onClick={dismiss}>Cancel</Button>
-      <Button type="button" variant="secondary" disabled={!target || !action || preview?.material.length !== pages.length} onClick={send}>Send to Agent</Button></footer>
+      <Button type="button" variant="secondary" disabled={!target || !eligible || ready !== count || submitted.current} onClick={send}>Send to Agent</Button></footer>
   </>
 }

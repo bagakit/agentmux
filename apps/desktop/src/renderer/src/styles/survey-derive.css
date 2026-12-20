@@ -1,0 +1,21 @@
+.survey-derive-summary,
+.survey-derive-row,
+.survey-derive-recovery {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.survey-derive-summary,
+.survey-derive-recovery { flex-wrap: wrap; }
+.survey-derive-summary > [role="status"],
+.survey-derive-row > span {
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.survey-derive-row > span { flex: none; }
+.survey-derive-issue { color: var(--red-text); }
+.survey-derive-recovery { margin-top: var(--sp-2); }
+.survey-derive-excluded { list-style: none; }
