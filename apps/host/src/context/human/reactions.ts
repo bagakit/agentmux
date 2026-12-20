@@ -144,15 +144,16 @@ export class PersonalReactions {
         // Waiting for a slot spends only this observation's own lifetime.
         while (this.batches.size >= 2) await observeRead(Promise.race(this.batches), signal)
         current()
-        const slot = Promise.withResolvers<void>()
-        this.batches.add(slot.promise)
+        let release!: () => void
+        const slot = new Promise<void>(resolve => { release = resolve })
+        this.batches.add(slot)
         try {
           rows = await observeRead(channel.messageReactions({ ...saved.source }, [...targets.keys()], async () => current(), signal), signal)
           signal.throwIfAborted()
         } finally {
           observation.abort()
-          this.batches.delete(slot.promise)
-          slot.resolve()
+          this.batches.delete(slot)
+          release()
         }
       }
       if (!rows?.length) return
