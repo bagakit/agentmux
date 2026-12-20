@@ -552,6 +552,25 @@ describe('a merge never hides a Tab or produces a graph Core rejects', () => {
     expect(merged.conflicts).toContainEqual({ key: 'tabs:b:new-placement' })
   })
 
+  it('keeps a new placement in a Group the closing snapshot would also collapse', () => {
+    const base = original(), remote = structuredClone(base)
+    remote.layouts.project = addTabOccurrence(remote.layouts.project!, 'side', 'b')!
+    const merged = reconcileSpatialGraphs(base, derive(['a', 'c']), remote)
+    expect(merged.graph.layouts.project!.groups.find(group => group.id === 'side')?.tabOrder).toEqual(['b'])
+    expect(merged.graph.layouts.project!.groups.find(group => group.id === 'group')?.tabOrder).toEqual(['a', 'c'])
+    expect(unshown(merged.graph)).toEqual([])
+  })
+
+  it('closes a placement known to the same writer from an attempted save whose reply was lost', () => {
+    const base = original(), attempted = structuredClone(base)
+    attempted.layouts.project = addTabOccurrence(attempted.layouts.project!, 'side', 'b')!
+    const local = derive(['a', 'c'], {}, split(['a', 'c']))
+    const merged = reconcileSpatialGraphs(base, local, structuredClone(attempted), attempted)
+    expect(merged.conflicts).toEqual([])
+    expect(merged.graph.tabs.map(tab => tab.tabId)).toEqual(['a', 'c'])
+    expect(merged.graph.layouts.project!.groups.map(group => group.tabOrder)).toEqual([['a'], ['c']])
+  })
+
   it('keeps a Tab this window moved into a new Group when another writer changed the split tree', () => {
     const base = derive(['a', 'b'])
     const local = structuredClone(base)
