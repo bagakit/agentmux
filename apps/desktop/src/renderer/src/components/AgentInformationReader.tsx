@@ -446,12 +446,14 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
   useLayoutEffect(() => {
     const surface = panel.current
     if (!surface || !visible) return
+    // Compound rows keep the button as their focus owner and the full hit area clear.
+    const bounds = request.anchor.closest<HTMLElement>('[data-agent-preview-bounds]') ?? request.anchor
     let current = true
     const update = async () => {
       if (bookmarkWindow.isGesturing()) return
       const epoch = bookmarkWindow.positionEpoch()
       const canPosition = () => current && !bookmarkWindow.isGesturing() && bookmarkWindow.positionEpoch() === epoch
-      const { x, y } = await computePosition(request.anchor, surface, {
+      const { x, y } = await computePosition(bounds, surface, {
         strategy: 'fixed', placement: 'right-start', middleware: [offset(8),
           flip({ padding: 10, fallbackPlacements: ['left-start', 'bottom-start', 'top-start'] }), shift({ padding: 10 }),
           size({ padding: 10, apply({ availableHeight, elements }) {
@@ -475,7 +477,7 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
       contain(); window.addEventListener('resize', contain)
       return () => { current = false; window.removeEventListener('resize', contain); cancelDeparture() }
     }
-    const stop = autoUpdate(request.anchor, surface, () => { void update() })
+    const stop = autoUpdate(bounds, surface, () => { void update() })
     return () => { current = false; stop(); cancelDeparture() }
   }, [request.token, request.pinned, request.bookmark?.bounds, document, visible])
   function escapeReading(event: KeyboardEvent) {

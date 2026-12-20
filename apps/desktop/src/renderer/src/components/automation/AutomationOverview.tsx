@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { type ReactElement, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { AutomationWorkbench } from '@agentmux/client-ui/automation'
 import '@agentmux/client-ui/automation/styles.css'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
@@ -13,6 +13,8 @@ import { ScheduleArrangementRow } from '../ScheduleArrangementRow'
 import { ContinuousProgressControl } from '../ContinuousProgressControl'
 import { useLocalMoteHomes } from '../settings/context/LocalMotePane'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
+import { AutomationAgentLink } from './AutomationAgentLink'
+import { ResolvedAgentAvatar } from '../AgentAvatar'
 import { AgentTarget, agentLabels, agentReference, useAutomationAgents } from './automation-agents'
 import { SavedFilters } from './SavedFilters'
 import { CreateArrangement } from './CreateArrangement'
@@ -106,8 +108,8 @@ function Original({ row, homes, onOpenHooks, onExit }: {
 
 const renderSavedFilters = (props: React.ComponentProps<typeof SavedFilters>) => <SavedFilters {...props} />
 
-export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
-  onClose(): void; onBack: (() => void) | undefined; onOpenHooks(field: string): void
+export function AutomationOverview({ onClose, onBack, onOpenHooks, onNavigate = onClose }: {
+  onNavigate?(): void; onClose(): void; onBack: (() => void) | undefined; onOpenHooks(field: string): void
 }) {
   const calendar = useTeamCalendar()
   const { window } = calendar
@@ -134,17 +136,36 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
     const target = labelFor(row)
     return target && <AgentTarget agent={target.agent} mark={target.mark} />
   }, [labelFor])
+  const [unavailable, setUnavailable] = useState('')
+  const agentLink = useMemo(() => (row: Row, { filter, tabIndex }: { filter?: ReactElement; tabIndex?: number } = {}) => {
+    if (row.target.kind !== 'agent' && row.target.kind !== 'legacy') return
+    const agent = labelFor(row)?.agent
+    if (!filter && !agent?.presentationId) return
+    const ref = agentReference(row)
+    const identity = JSON.stringify([row.ref.hostId, automationOrigin(row.ref)?.runtimeId, ref?.hostId, ref?.agentSessionId, filter ? null : agent?.presentationId])
+    return <AutomationAgentLink key={identity} row={row} id={agent?.presentationId} filter={filter} tabIndex={tabIndex} onNavigate={onNavigate} onUnavailable={setUnavailable}>
+      {agent && <ResolvedAgentAvatar label={agent.name} providerId={agent.providerId} executorId={agent.executorId}
+        appearance={agent.appearance} size={filter ? 18 : 14} />}
+      {!filter && <span>{row.target.label}</span>}
+    </AutomationAgentLink>
+  }, [labelFor, onNavigate])
+  const targetAction = useMemo(() => (row: Row, filter: ReactElement) => agentLink(row, { filter }), [agentLink])
   useLayoutEffect(() => {
     if (editor && editor !== 'create' && !hosts.some(host => host.hostId === editor.ref.hostId && host.page)) open(undefined)
   }, [editor, hosts])
   return <>
     {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
-    <AutomationWorkbench hosts={views} renderTarget={renderTarget} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
+    <AutomationWorkbench hosts={views} renderTarget={renderTarget} renderTargetAction={targetAction} renderAgentLink={agentLink} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
       renderSavedFilters={renderSavedFilters}
-      calendarTimeZone={calendar.zone} renderCalendar={props => <TeamCalendar {...props} calendar={calendar} />}
-      renderDetail={(row, slot) => <TeamRuleFacts row={row} slot={slot} zone={calendar.zone} />}
+      calendarTimeZone={calendar.zone} renderCalendar={props => <TeamCalendar {...props} agentLink={agentLink} calendar={calendar} />}
+      renderDetail={(row, slot) => <TeamRuleFacts agentLink={agentLink} row={row} slot={slot} zone={calendar.zone} />}
       onClose={onClose} onBack={onBack} onRefresh={refresh} onMore={more} />
+    {unavailable && <div role="status" className="automation-result automation-location-issue">
+      <span>The original location for {unavailable} is unconfirmed. Refresh and try again.</span>
+      <button className="automation-button" onClick={() => { refresh(); setUnavailable('') }}>Refresh</button>
+      <button className="automation-button" onClick={() => setUnavailable('')}>Dismiss</button>
+    </div>}
     {editor && <Dialog.Root open onOpenChange={value => { if (!value) open(undefined) }}>
       <DocumentOverlayPortal component={Dialog.Portal}>
         <Dialog.Overlay className="dialog-scrim" />

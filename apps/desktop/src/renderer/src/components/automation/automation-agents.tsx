@@ -47,7 +47,7 @@ function identify(state: AppState, ref: Reference, prompt: (id: string) => strin
   const { providerId, executorId, workspacePath } = source
   const workspace = focusProjectRoots(state.config).get(JSON.stringify([hostId, workspacePath]))
   const project = workspace?.name || workspacePath.split('/').filter(Boolean).at(-1)
-  return { ...name, providerId, executorId, project, hostId, appearance: executorAvatarAppearance(state.config, executorId) }
+  return { ...name, providerId, executorId, project, hostId, presentationId: id, appearance: executorAvatarAppearance(state.config, executorId) }
 }
 
 type Identity = NonNullable<ReturnType<typeof identify>>
@@ -143,7 +143,7 @@ export function agentLabels(hosts: readonly AutomationHostView[], identify: Retu
 
 export function AgentTarget({ agent, mark }: { agent: Identity; mark: string | undefined }) {
   const context = [mark, agent.project, agent.hostId !== 'local' && agent.hostId].filter(Boolean).join(' · ')
-  return <FocusListLine identity={<span aria-hidden="true"><ResolvedAgentAvatar label={agent.name} providerId={agent.providerId}
+  return <FocusListLine identity={agent.presentationId ? null : <span aria-hidden="true"><ResolvedAgentAvatar label={agent.name} providerId={agent.providerId}
     executorId={agent.executorId} appearance={agent.appearance} size={18} /></span>}
     title={agent.name} agentTitleSource={agent.nameSource}
     supporting={context && <span className="focus-task-list__summary">{context}</span>} />

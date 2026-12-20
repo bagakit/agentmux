@@ -28,6 +28,13 @@ function connectedRoute(id: string) {
   return host?.kind === 'ssh' && transport?.state === 'connected'
     ? { host, runtimeId: transport.runtimeId ?? host.runtimeId } : undefined
 }
+export function currentAutomationOwner(ref: Row['ref']) {
+  if (ref.hostId === 'local') return true
+  const route = connectedRoute(ref.hostId)
+  const original = automationOrigin(ref)
+  return !!route && !!original?.runtimeId && (!route.runtimeId || original.runtimeId === route.runtimeId)
+    && sameHostConnectionConfiguration(route.host, original.host)
+}
 const batches = createAutomationBatches((...args) => api.automation.workspace(...args), desktopBatchJournal(desktopUserFragments),
   (receipts, owner) => { for (const notify of changed) notify(receipts, owner) }, { current: connectedRoute, origin: automationOrigin })
 

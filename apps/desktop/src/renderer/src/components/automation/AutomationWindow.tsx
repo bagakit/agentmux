@@ -47,6 +47,7 @@ export default function AutomationWindow({ session, source, name, draft, opener,
   const settings = useContext(SettingsNavigation)
   const content = useRef<HTMLDivElement>(null)
   const overviewTrigger = useRef<HTMLButtonElement>(null)
+  const navigated = useRef(false)
   const wasGlobal = useRef(global)
   useLayoutEffect(() => {
     if (wasGlobal.current && !global) overviewTrigger.current?.focus({ preventScroll: true })
@@ -67,7 +68,8 @@ export default function AutomationWindow({ session, source, name, draft, opener,
           } else if (content.current?.querySelector('[data-automation-back]')) event.preventDefault()
         }}
         onCloseAutoFocus={event => {
-          if (opener?.isConnected) { event.preventDefault(); opener.focus({ preventScroll: true }) }
+          if (navigated.current) event.preventDefault()
+          else if (opener?.isConnected) { event.preventDefault(); opener.focus({ preventScroll: true }) }
         }}>
         <Dialog.Title className="automation-window__sr">Automation</Dialog.Title>
         <Dialog.Description className="automation-window__sr">Review rules and upcoming checks, inspect the original task or schedule a message.</Dialog.Description>
@@ -84,7 +86,7 @@ export default function AutomationWindow({ session, source, name, draft, opener,
               : <ContinuousProgressControl session={session} targetName={label} onStatusChange={setStatus} visible={local} />)}
           </div>
         </div>}
-        {global && <AutomationOverview onBack={session ? () => setGlobal(false) : undefined} onClose={onClose}
+        {global && <AutomationOverview onNavigate={() => { navigated.current = true; onClose() }} onBack={session ? () => setGlobal(false) : undefined} onClose={onClose}
           onOpenHooks={field => {
             if (!settings) throw new Error('Open Automation hooks in Settings on the original Host.')
             onClose()

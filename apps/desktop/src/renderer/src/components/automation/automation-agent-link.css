@@ -1,0 +1,47 @@
+.aw-board button.automation-agent {
+  display: inline-flex; align-items: center; min-width: 0; max-width: 100%; gap: var(--sp-1);
+  appearance: none; border: 0; border-radius: var(--radius-sm); padding: 2px 3px;
+  background: none; color: var(--blue-text, var(--blue)); font: inherit; line-height: 1.35;
+  cursor: pointer; text-align: start; vertical-align: middle;
+}
+.aw-board button.automation-agent:hover, .aw-board button.automation-agent:focus-visible,
+.aw-board button.automation-agent[data-state=open] { background: var(--wash-2); text-decoration: underline; }
+.automation-agent > span:last-child:not(.agent-avatar) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aw-board .aw-target-entry .automation-agent { min-height: 28px; padding: var(--sp-2); }
+.automation-window .aw-target-entry:has(.aw-target-action) .focus-task-list__line { grid-template-columns: minmax(0,1fr); }
+.dialog-surface.automation-agent-rename { position: fixed; inset: 0; margin: auto; height: fit-content; width: min(350px, 90vw); padding: var(--sp-6); overflow: auto; }
+.automation-agent-rename h2 { font-size: var(--fs-body); margin: 0 0 var(--sp-4); }
+.team-calendar__pair, .team-calendar__hour-day:has(.automation-agent) { display: grid; grid-template-columns: minmax(0, 1fr); }
+:is(.team-calendar__pair, .team-calendar__hour-day) > :is(.team-calendar__event, .team-calendar__bucket, .automation-agent) {
+  grid-area: 1 / 1;
+}
+.aw-board .team-calendar :is(.team-calendar__pair, .team-calendar__hour-day) > .automation-agent {
+  z-index: 1; align-self: start; margin: 2px 2px 0 43px; max-width: calc(100% - 45px);
+  font-size: var(--fs-micro); justify-self: start;
+}
+.aw-board .team-calendar .team-calendar__previews .team-calendar__pair > .automation-agent { margin-top: 0; padding-block: 0; }
+.aw-board .team-calendar .team-calendar__agenda .team-calendar__pair > .automation-agent {
+  margin-inline-start: calc(var(--aw-inset) + 43px); max-width: 120px; margin-block: 0; align-self: center; font-size: var(--fs-meta);
+}
+.team-calendar__check { display: inline-flex; align-items: center; flex-wrap: wrap; min-width: 0; }
+.team-calendar__checks .team-calendar__check .automation-agent { margin-inline-start: 0; }
+.team-calendar__members h4 { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.team-calendar__members h4 .automation-agent { justify-self: start; font-weight: 600; }
+.aw-board .team-calendar button.team-calendar__bucket { justify-content: flex-start; }
+.aw-rule-target { min-width: 0; display: flex; align-items: center; gap: var(--sp-1); color: var(--aw-muted); }
+.aw-rule-target span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.aw-rule-target svg { flex-shrink: 0; }
+.aw-rule-pair { display: grid; grid-template-columns: minmax(0, 17%) minmax(0, 1fr); align-items: center; gap: var(--sp-3); }
+.aw-rule-pair > :is(.automation-agent,.aw-rule-target) { justify-self: start; font-size: var(--fs-meta); }
+@container agenda (max-width: 649px) {
+  .aw-board .team-calendar .team-calendar__agenda .team-calendar__pair > .automation-agent {
+    align-self: start; margin-block-start: 9px; max-width: calc(50% - var(--aw-inset) - 48px);
+  }
+  .aw-rule-pair { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+
+.automation-window .automation-location-issue {
+  margin: 0; padding: var(--sp-2) var(--sp-4); color: var(--amber-text); background: var(--surface-1);
+  border-block-start: 1px solid var(--line); font-size: var(--fs-meta); overflow-wrap: anywhere;
+}
+.automation-location-issue button { flex: none; }

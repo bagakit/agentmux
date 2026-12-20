@@ -55,7 +55,7 @@ function distribute(buckets: readonly Bucket[], rows: readonly Row[], now: numbe
 }
 
 export function teamCalendar(rows: readonly Row[], dates: readonly DateTime[], hours: ReadonlyMap<string, Window>,
-  layers: Layers, now: number) {
+  layers: Layers, now: number, explicitHeartbeat = false) {
   const schedules: Row[] = [], missing = new Set<string>()
   const checks: Row[] = []
   let events = 0, heartbeats = 0, hidden = 0
@@ -64,7 +64,7 @@ export function teamCalendar(rows: readonly Row[], dates: readonly DateTime[], h
       events++
     } else if (row.ref.kind === 'schedule') {
       if (row.origin === 'heartbeat') heartbeats++
-      if (!visible(row, layers)) { hidden++; continue }
+      if (!(explicitHeartbeat && row.origin === 'heartbeat') && !visible(row, layers)) { hidden++; continue }
       if (!row.occurrences) missing.add(row.ref.hostId)
       else schedules.push(row)
     } else if ((row.ref.kind === 'progress' || row.ref.kind === 'legacy') && row.state === 'active' &&

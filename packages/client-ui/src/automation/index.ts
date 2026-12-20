@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import type { BatchPreview, Page, Row } from '@agentmux/automation'
 
 export { automationTargetRole } from './filters.js'
@@ -44,6 +44,7 @@ export interface AutomationBatchController {
 
 /** The client owns calendar layout. Selection and operations keep the original directory reference. */
 export type AutomationOccurrence = NonNullable<Row['occurrences']>[number]
+type Role = 'receiver' | 'assigned'
 /** A saved view is a predicate over the live, authorized directory, never an action target. */
 export type AutomationFilters = {
   query: string
@@ -51,7 +52,14 @@ export type AutomationFilters = {
   hostId: string
   target: string
   owner?: string | undefined
-  role: '' | 'receiver' | 'assigned'
+  role: '' | Role
+  /** Additional alternatives within each group. The first selection keeps its original wire shape. */
+  more?: {
+    hosts: readonly { hostId: string; owner?: string | undefined }[]
+    kinds: readonly string[]
+    roles: readonly Role[]
+    targets: readonly string[]
+  } | undefined
 }
 
 export interface AutomationSavedFiltersProps {
@@ -63,6 +71,7 @@ export interface AutomationSavedFiltersProps {
 export interface AutomationCalendarProps {
   /** An explicit type query takes precedence over the default visibility of heartbeat checks. */
   typeFilter?: string
+  typeFilters?: readonly string[]
   isSelected?(row: Row, slot?: AutomationOccurrence): boolean
   onViewChecks?(): void
   rows: readonly Row[]
@@ -87,6 +96,9 @@ export interface AutomationWorkbenchProps {
   onInspect?: ((row: Row) => void) | undefined
   /** Content of a single delivery target. The list owns selection, counts and keyboard navigation. */
   renderTarget?: ((row: Row) => ReactNode) | undefined
+  /** Independent actions are siblings of the filter and rule buttons, never nested inside them. */
+  renderTargetAction?: ((row: Row, filter: ReactElement) => ReactNode) | undefined
+  renderAgentLink?: ((row: Row) => ReactNode) | undefined
   calendarTimeZone?: string
   renderSavedFilters?: ((props: AutomationSavedFiltersProps) => ReactNode) | undefined
   renderCalendar?: ((props: AutomationCalendarProps) => ReactNode) | undefined

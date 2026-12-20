@@ -1,5 +1,5 @@
 import * as ContextMenu from '@radix-ui/react-context-menu'
-import { useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject, type ReactNode } from 'react'
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { FocusSelectionMenu } from './FocusSelectionMenu'
 import { SettingsNavigation } from './SettingsNavigation'
@@ -91,20 +91,63 @@ function FocusAgentPinItem({ group, pinKeys, onUnpin }: { group: FocusAgentPinGr
   </ContextMenu.RadioGroup>
 }
 
-function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename, onRestoreFocus, pinGroup, onUnpin }: {
+type LocalMenuProps = {
   open: boolean; context: FocusContext; children: ReactNode; onOpenChange(open: boolean): void; onRename(): void; onRestoreFocus(): void; pinGroup?: FocusAgentPinGroup | undefined
   onUnpin?: (() => void) | undefined
-}) {
+}
+
+function LocalFocusContextMenu(props: LocalMenuProps) {
+  return <FocusAgentMenu {...props} />
+}
+
+/** Repeated links resolve their original subject only at menu intent. Keep the
+ * confirmation controller after dismissal, without starting one for every link. */
+export function FocusAgentMenu({ open, resolve, context: live, disabled, children, onOpenChange, ...actions }:
+  Omit<LocalMenuProps, 'context'> & { disabled?: boolean } & (
+    { context: FocusContext; resolve?: never } | { context?: never; resolve(): FocusContext | undefined }
+  )) {
+  const origin = useRef<HTMLElement | null>(null)
+  const [requested, setSubject] = useState<FocusContext>()
+  const subject = live ?? requested
+  function change(next: boolean) {
+    if (next && !live) {
+      const context = resolve()
+      if (!context) return
+      setSubject(context)
+    }
+    onOpenChange(next)
+  }
+  return <ContextMenu.Root modal={false} open={open} onOpenChange={change}>
+    <ContextMenu.Trigger asChild disabled={!!disabled} onContextMenu={event => {
+      origin.current = (event.target as Element).closest<HTMLElement>('button') ?? event.currentTarget
+    }} onKeyDown={event => {
+      if (disabled || (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey))) return
+      event.preventDefault()
+      const trigger = (event.target as Element).closest('button') ?? event.currentTarget
+      const rect = trigger.getBoundingClientRect()
+      trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }))
+    }}>{children}</ContextMenu.Trigger>
+    {subject && <LocalAgentActions {...actions} open={open} context={subject} origin={origin} onOpenChange={onOpenChange} />}
+  </ContextMenu.Root>
+}
+
+function LocalAgentActions({ open, context, origin, onOpenChange, onRename, onRestoreFocus, pinGroup, onUnpin }:
+  Omit<LocalMenuProps, 'children'> & { origin: RefObject<HTMLElement | null> }) {
   const active = useWorkbenchPresentationActive()
   const pinKeys = open && pinGroup ? focusAgentPinKeys(context, pinGroup.runtimeByHost) : undefined
   const settings = useContext(SettingsNavigation)
   const activeRef = useRef(active); activeRef.current = active
   const sessionId = context.id
   const actionOwnsFocus = useRef(false)
-  const origin = useRef<HTMLElement | null>(null)
   const stop = useSessionStop(active)
   const restart = useSessionRestart(active)
   const connector = useAgentConnectorMenu(undefined, context.id, undefined, { source: context, active })
+  const notifyConnector = useRef(connector.onOpen)
+  notifyConnector.current = connector.onOpen
+  useLayoutEffect(() => {
+    if (open) actionOwnsFocus.current = false
+    notifyConnector.current(open)
+  }, [open])
   // Keep the original confirmation controller through dismissal, but only an open
   // menu subscribes to Store changes. Closed cards add no update fan-out/readers.
   const subscribe = useCallback((listener: () => void) => open ? useAppStore.subscribe(listener) : () => {}, [open])
@@ -161,13 +204,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
       requestWorkbenchReferenceClose(reference)
     } catch (error) { useAppStore.getState().reportError(error) }
   }
-  return <><ContextMenu.Root modal={false} open={open} onOpenChange={open => { if (open) actionOwnsFocus.current = false; connector.onOpen(open); onOpenChange(open) }}>
-    <ContextMenu.Trigger asChild onContextMenu={event => { origin.current = event.currentTarget }} onKeyDown={event => {
-      if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
-      event.preventDefault()
-      const rect = event.currentTarget.getBoundingClientRect()
-      event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }))
-    }}>{children}</ContextMenu.Trigger>
+  return <>
     {open ? <DocumentOverlayPortal component={ContextMenu.Portal}>
       <ContextMenu.Content className="tab-context-menu focus-context-menu" data-agent-session-id={sessionId} collisionPadding={8} onKeyDownCapture={moveAcrossWorkbenchChoiceRow}
         onCloseAutoFocus={event => {
@@ -207,7 +244,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
         </WorkbenchMenuSubmit.Provider></WorkbenchMenuScope.Provider>
       </ContextMenu.Content>
     </DocumentOverlayPortal> : null}
-  </ContextMenu.Root>{promotion.feedback}{active ? <>{promotion.dialog ? <FocusWorkspaceStage sessionId={context.id} trigger={origin.current} onNavigateAway={promotion.dismiss}>{promotion.dialog}</FocusWorkspaceStage> : null}{restart.dialog}{stop.dialog}{connector.dialog}{reading ? <AgentSessionReadingSurface source={reading.source} label={reading.label} returnTrigger={origin.current} onClose={() => setReading(null)} /> : null}
+  {promotion.feedback}{active ? <>{promotion.dialog ? <FocusWorkspaceStage sessionId={context.id} trigger={origin.current} onNavigateAway={promotion.dismiss}>{promotion.dialog}</FocusWorkspaceStage> : null}{restart.dialog}{stop.dialog}{connector.dialog}{reading ? <AgentSessionReadingSurface source={reading.source} label={reading.label} returnTrigger={origin.current} onClose={() => setReading(null)} /> : null}
     {derive.review}</> : null}</>
 }
 

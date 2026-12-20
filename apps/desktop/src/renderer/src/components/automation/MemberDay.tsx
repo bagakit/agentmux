@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { DateTime } from 'luxon'
 import type { Row } from '@agentmux/automation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -81,6 +81,7 @@ function timeAxis(items: readonly TeamItem[], zone: string) {
 }
 
 type Props = {
+  agentLink?: ((row: Row) => ReactNode) | undefined
   items: readonly TeamItem[]
   zone: string
   now: number
@@ -89,7 +90,7 @@ type Props = {
   onChoose(row: Row, slot: TeamItem['slot']): void
 }
 
-export function MemberDay({ items, zone, now, hostName, isSelected, onChoose }: Props) {
+export function MemberDay({ agentLink, items, zone, now, hostName, isSelected, onChoose }: Props) {
   if (!items.length) return null
   const { groups, duplicates } = members(items)
   const { ticks, position, divisions } = timeAxis(items, zone)
@@ -106,8 +107,9 @@ export function MemberDay({ items, zone, now, hostName, isSelected, onChoose }: 
       const host = hostName(row) + (row.targetHostId && row.targetHostId !== row.ref.hostId ? ' → ' + row.targetHostId : '')
       const title = target.label || target.id
       const identity = [title, name, host, title !== target.id && target.id].filter(Boolean).join(' · ')
+      const link = agentLink?.(row)
       return <section key={key} data-kind={target.kind} aria-label={identity}>
-        <h4 title={identity}><strong><Icon size={14} aria-hidden />{title}</strong>
+        <h4 title={link ? undefined : identity}>{link ?? <strong><Icon size={14} aria-hidden />{title}</strong>}
           <small>{name} · {host}</small>
           {duplicates.has(target.label) && title !== target.id && <small>{target.id}</small>}
         </h4>

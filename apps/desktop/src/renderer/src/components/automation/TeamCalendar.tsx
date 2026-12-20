@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DateTime } from 'luxon'
 import { automationRuleKey, type Row } from '@agentmux/automation'
 import { automationTargetRole, type AutomationCalendarProps, type AutomationOccurrence } from '@agentmux/client-ui/automation'
@@ -59,7 +59,9 @@ function explanation(row: Row) {
 
 const stamp = (at: number, zone: string) => DateTime.fromMillis(at, { zone }).toFormat('ccc, LLL d yyyy · HH:mm ZZ')
 
-export function TeamRuleFacts({ row, slot, zone }: { row: Row; slot: AutomationOccurrence | undefined; zone: string }) {
+type AgentLinks = { agentLink?: ((row: Row, options?: { tabIndex?: number }) => ReactNode) | undefined }
+
+export function TeamRuleFacts({ row, slot, zone, agentLink }: AgentLinks & { row: Row; slot: AutomationOccurrence | undefined; zone: string }) {
   // A compact interval may have been sliced at a day or hour boundary. Verify the
   // exact instant against this Host's latest projection, not an older selection.
   const current = slot && row.occurrences && sliceScheduleOccurrences(row.occurrences, { from: slot.at, to: slot.at + 1 })
@@ -77,7 +79,7 @@ export function TeamRuleFacts({ row, slot, zone }: { row: Row; slot: AutomationO
       <p>{occurrenceStatus({ row, slot }, Date.now())}</p>
     </> : <p data-tone="warn">This occurrence changed or is no longer in view. Select it again to check the time.</p>)}
     <dl>
-      <dt>{targetLabel}</dt><dd>{type === row.target.label ? type : type + ' · ' + row.target.label}</dd>
+      <dt>{targetLabel}</dt><dd>{agentLink?.(row) ?? (type === row.target.label ? type : type + ' · ' + row.target.label)}</dd>
       {row.assignment && <><dt>Audience</dt><dd>{row.assignment.kind === 'direct' ? 'Direct' : 'Group'}</dd></>}
       <dt>Source</dt><dd>{row.origin === 'goal' ? 'Goal supervision' : row.origin === 'heartbeat' ? 'Mote heartbeat'
         : row.origin === 'subscription' ? 'Subscription' : row.origin === 'manual' ? 'Manual' : 'Other'}</dd>
@@ -87,9 +89,9 @@ export function TeamRuleFacts({ row, slot, zone }: { row: Row; slot: AutomationO
 }
 
 const noHours = new Map<string, { from: number; to: number }>()
-type Props = AutomationCalendarProps & { calendar: ReturnType<typeof useTeamCalendar> }
+type Props = AutomationCalendarProps & AgentLinks & { calendar: ReturnType<typeof useTeamCalendar> }
 
-export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, loading, hostName, onChoose, isSelected, onViewRules, typeFilter, onViewChecks }: Props) {
+export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, loading, hostName, onChoose, isSelected, onViewRules, typeFilter, typeFilters, agentLink, onViewChecks }: Props) {
   const { range, zone, period, setPeriod, mode, setMode, layers, setLayers, hour, setHour, viewport } = calendar
   const { visibleDates, hourWindows } = range
   const today = DateTime.fromMillis(now, { zone })
@@ -100,7 +102,9 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
   const [showAllChecks, setShowAllChecks] = useState(false)
   const [groupBy, setGroupBy] = useState<'time' | 'members'>('time')
   const heartbeatOnly = typeFilter === 'heartbeat'
-  const visibleLayers = heartbeatOnly ? allLayers : layers
+  const explicitHeartbeat = heartbeatOnly || typeFilters?.includes('heartbeat')
+  const visibleLayers = useMemo(() => heartbeatOnly ? allLayers : explicitHeartbeat ? { ...layers, heartbeat: true } : layers,
+    [layers, heartbeatOnly, explicitHeartbeat])
   useLayoutEffect(() => {
     const element = root.current
     if (!element || typeof ResizeObserver === 'undefined') return
@@ -113,7 +117,7 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
   const view = narrow && mode === 'week' ? 'agenda' : mode
   const activeHours = view === 'week' || drill?.hour !== undefined ? hourWindows : noHours
   const { days, hourly, missing: missingRows, checks, events, heartbeats, hidden } = useMemo(
-    () => teamCalendar(rows, visibleDates, activeHours, visibleLayers, now), [rows, visibleDates, activeHours, visibleLayers, now])
+    () => teamCalendar(rows, visibleDates, activeHours, visibleLayers, now, explicitHeartbeat), [rows, visibleDates, activeHours, visibleLayers, now, explicitHeartbeat])
   const total = visibleDates.reduce((sum, date) =>
     view === 'month' && date.month !== range.monthStart.month ? sum : sum + (days.get(date.toISODate()!)?.planned ?? 0), 0)
   const firstHour = Math.min(...Array.from(hourly.keys(), key => Number(key.slice(key.lastIndexOf(':') + 1))))
@@ -159,13 +163,13 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
     return [stamp(item.slot.at, zone), item.row.title, item.row.target.label, hostName(item.row),
       occurrenceStatus(item, now), item.slot.repeat && item.slot.repeat.count > 1 ? item.slot.repeat.count + ' occurrences' : ''].filter(Boolean).join(' · ')
   }
-  function content(item: TeamItem) {
+  function content(item: TeamItem, link: ReactNode) {
     const { row, slot } = item
     const Target = row.origin === 'heartbeat' ? Heartbeat : row.target.kind === 'mote' ? Mote : row.target.kind === 'agent' ? Agent : Original
     const status = occurrenceStatus(item, now)
     return <>
-      <span className="team-calendar__who"><time>{clock.format(slot.at)}</time><Target size={12} aria-hidden />
-        <span>{row.target.label}</span></span>
+      <span className="team-calendar__who"><time>{clock.format(slot.at)}</time>{!link && <><Target size={12} aria-hidden />
+        <span>{row.target.label}</span></>}</span>
       <strong>{row.title}</strong>
       {row.assignment && <small>{row.assignment.kind === 'direct' ? 'Direct assignment' : 'Group assignment'}</small>}
       {slot.repeat && slot.repeat.count > 1 && <small>×{slot.repeat.count}</small>}
@@ -174,11 +178,13 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
   }
   function point(item: TeamItem, agenda = false) {
     const label = details(item)
-    return <button type="button" key={item.key} className="team-calendar__event" data-kind={item.row.target.kind}
+    const link = agentLink?.(item.row)
+    const event = <button type="button" key={item.key} className="team-calendar__event" data-kind={item.row.target.kind}
       title={label} aria-label={label} aria-pressed={isSelected?.(item.row, item.slot)} onClick={() => onChoose(item.row, item.slot)}>
-      {content(item)}
+      {content(item, link)}
       {agenda && <span className="team-calendar__source">{hostName(item.row)} · {item.row.ruleLabel}</span>}
     </button>
+    return link ? <div className="team-calendar__pair" data-kind={item.row.target.kind} key={item.key}>{event}{link}</div> : event
   }
   const drillItems = dayKey ? (drill?.hour === undefined ? days.get(dayKey) : hourly.get(dayKey + ':' + drill.hour)) : undefined
   function summary(bucket?: CalendarBucket, records?: string) {
@@ -214,7 +220,7 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
       {heartbeatOnly ? <b>Heartbeats · {heartbeats} {heartbeats === 1 ? 'rule' : 'rules'}</b> : (['mote', 'agent', 'original', 'heartbeat'] as const).map(layer =>
         layer === 'original' && !rows.some(row => row.origin !== 'heartbeat' &&
           (row.target.kind === 'legacy' || row.target.kind === 'thread')) ? null : <label key={layer} data-kind={layer}>
-        <input type="checkbox" checked={layers[layer]} onChange={e => setLayers({ ...layers, [layer]: e.currentTarget.checked })} />
+        <input type="checkbox" checked={visibleLayers[layer]} disabled={layer === 'heartbeat' && explicitHeartbeat} onChange={e => setLayers({ ...layers, [layer]: e.currentTarget.checked })} />
         {layer === 'mote' ? 'Motes' : layer === 'agent' ? 'Agents' : layer === 'original' ? 'Original targets' : 'Heartbeats' + (heartbeats ? ' · ' + heartbeats + (heartbeats === 1 ? ' rule' : ' rules') : '')}
       </label>)}
       <span>{loading ? 'Reading…' : (limited ? 'Loaded only · ' : '') + timeWindow} · {zone}</span>
@@ -228,7 +234,7 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
         <button type="button" onClick={() => setLayers(allLayers)}>Show hidden</button>
       </> : <>No dated schedules here. <button type="button" onClick={() => onViewRules()}>View rules</button></>}
     </div>}
-    {members && drillItems ? <MemberDay items={drillItems.items} zone={zone} now={now} hostName={hostName} isSelected={isSelected} onChoose={onChoose} />
+    {members && drillItems ? <MemberDay agentLink={agentLink} items={drillItems.items} zone={zone} now={now} hostName={hostName} isSelected={isSelected} onChoose={onChoose} />
     : dayKey ? <div className="team-calendar__agenda">
       {drillItems?.items.map(item => point(item, true)) ?? ((days.size || showEmpty) && <p>{noSlots}</p>)}
     </div> : view === 'agenda' ? <div className="team-calendar__agenda">
@@ -259,15 +265,16 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
               onClick={() => openDay(DateTime.fromISO(key, { zone }))}>+{group.items.length - 3} more</button>}
           </div> }
       }}
-      renderHour={({ slotKey }) => {
+      renderHour={({ slotKey, selected }) => {
         const group = hourly.get(slotKey)
         if (!group) return {}
         const item = group.items[0]!
+        const link = agentLink?.(item.row, { tabIndex: selected ? 0 : -1 })
         const sameTime = hourSummary(group.items, zone, now)
         const mixed = group.items.some(other => other.row.target.kind !== item.row.target.kind)
         return { description: summary(group, sameTime), details: group.items.slice(0, 3).map(details).join(' · '),
           attributes: { 'data-kind': mixed ? 'mixed' : item.row.target.kind },
-          content: <>{content(item)}{sameTime && <small className="team-calendar__same">{sameTime}</small>}
+          action: link, content: <>{content(item, link)}{sameTime && <small className="team-calendar__same">{sameTime}</small>}
             {group.items.length > 1 && <small>+{group.items.length - 1} more</small>}</> }
       }}>
       {showEmpty && <div className="team-calendar__notice" role="status">{empty}</div>}
@@ -280,10 +287,12 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
         const goal = row.origin === 'goal'
         const original = row.ref.kind === 'legacy'
         const Icon = goal ? Goal : original ? Original : Continuous
-        return <button type="button" key={automationRuleKey(row.ref)} aria-pressed={isSelected?.(row)} onClick={() => onChoose(row)} title={row.title + ' · ' + hostName(row)}>
+        const link = agentLink?.(row)
+        const check = <button type="button" key={automationRuleKey(row.ref)} aria-pressed={isSelected?.(row)} onClick={() => onChoose(row)} title={row.title + ' · ' + hostName(row)}>
           <Icon size={15} /><strong>{DateTime.fromMillis(row.nextEligibleAt!, { zone }).toFormat('LLL d HH:mm')}</strong>
-          {goal ? 'Goal loop' : original ? 'Original target' : 'Continuous'} · {row.target.label}
+          {goal ? 'Goal loop' : original ? 'Original target' : 'Continuous'}{!link && ' · ' + row.target.label}
         </button>
+        return link ? <span className="team-calendar__check" key={automationRuleKey(row.ref)}>{check}{link}</span> : check
       })}
       {!checks.length && <span>{loading ? 'Checking…' : limited ? 'None in loaded range' : 'None scheduled'}</span>}
       {checks.length > 3 && <button type="button" aria-expanded={showAllChecks} onClick={() => setShowAllChecks(!showAllChecks)}>

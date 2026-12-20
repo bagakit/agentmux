@@ -1,8 +1,9 @@
-import { memo, useEffect, useRef, type KeyboardEvent } from 'react'
+import { Fragment, memo, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import type { Row } from '@agentmux/automation'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
 import type { AutomationWorkbenchProps } from './index.js'
+import type { FilterKeys } from './filters.js'
 import type { Display } from './display.js'
 
 const icons = {
@@ -49,7 +50,7 @@ export function targetIndex(rows: readonly Row[], keyFor: (row: Row) => string) 
 function moveTarget(event: KeyboardEvent<HTMLDivElement>) {
   if (event.altKey || event.ctrlKey || event.metaKey || isImeOwnedKeyboardEvent(event)) return
   if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-  const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-level]'))
   const position = buttons.findIndex((button) => button === event.target)
   if (position < 0) return
   event.preventDefault()
@@ -70,11 +71,13 @@ export const Targets = memo(function Targets({
   partial,
   hosts,
   renderTarget,
+  renderTargetAction,
 }: {
+  renderTargetAction: AutomationWorkbenchProps['renderTargetAction']
   renderTarget: AutomationWorkbenchProps['renderTarget']
   index: ReturnType<typeof targetIndex>
-  selected: string
-  onSelect(key: string): void
+  selected: FilterKeys
+  onSelect(key: string, multiple: boolean): void
   display: Display
   partial: boolean
   hosts: ReadonlyMap<string, string>
@@ -82,18 +85,14 @@ export const Targets = memo(function Targets({
   const { t } = display
   const labels = { agent: 'Agent', mote: 'Mote', thread: 'Thread', legacy: t('Original target', '原目标') }
   const title = t('Delivery target', '生效对象')
-  const menu = useRef<HTMLSelectElement>(null)
-  useEffect(() => {
-    const select = menu.current
-    const owner = select?.ownerDocument.defaultView
-    if (!select || !owner?.CSS?.supports('selector(select:open)')) return
-    const keepEscapeInPicker = (event: WindowEventMap['keydown']) => {
-      if (event.key !== 'Escape' || isImeOwnedKeyboardEvent(event)) return
-      if (event.composedPath().includes(select) && select.matches(':open')) event.stopPropagation()
-    }
-    owner.addEventListener('keydown', keepEscapeInPicker, true)
-    return () => owner.removeEventListener('keydown', keepEscapeInPicker, true)
-  }, [])
+  const menu = useRef<HTMLButtonElement>(null)
+  const [expanded, expand] = useState(false)
+  const [multiple, setMultiple] = useState(false)
+  const panel = useId()
+  function collapse() {
+    expand(false)
+    menu.current?.focus({ preventScroll: true })
+  }
   const entries: TargetEntry[] = [
     {
       key: '',
@@ -122,59 +121,68 @@ export const Targets = memo(function Targets({
       })
     }
   }
-  if (selected && !entries.some((e) => e.key === selected))
+  for (const key of selected.keys()) {
+    if (index.targets.has(key) || index.kinds.has(key as Kind)) continue
     entries.push({
-      key: selected,
+      key,
       label: t('Target unavailable', '对象暂不可用'),
       count: 0,
       level: 'item',
       icon: 'object.automation',
     })
+  }
+  const first = selected.keys().next().value ?? ''
+  const chosen = entries.find(entry => entry.key === first)!
   return (
-    <>
-      <aside className="aw-targets" aria-label={title}>
-        <div
-          className="aw-directory"
-          role="toolbar"
-          aria-orientation="vertical"
-          aria-label={title}
-          onKeyDown={moveTarget}
-        >
-          {entries.map(({ key, label, level, count, icon, row, detail }) => (
-            <button
-              type="button"
-              key={key}
-              data-level={level}
-              tabIndex={key === selected ? 0 : -1}
-              aria-pressed={key === selected}
-              onClick={() => onSelect(key)}
-              title={detail ? label + ' · ' + detail : label}
-            >
-              {(row && renderTarget?.(row)) ?? (
-                <>
-                  {level !== 'kind' && <Icon name={icon} size={15} />}
-                  <span>{label}</span>
-                </>
-              )}
+    <aside className="aw-targets" aria-label={title} data-expanded={expanded} data-automation-back={expanded || undefined}
+      onBlur={event => {
+        const next = event.relatedTarget as HTMLElement | null
+        if (expanded && next?.closest?.('.aw-board') && !event.currentTarget.contains(next)) expand(false)
+      }}
+      onKeyDown={event => {
+        if (expanded && event.key === 'Escape' && !isImeOwnedKeyboardEvent(event)) {
+          event.preventDefault()
+          event.stopPropagation()
+          collapse()
+        }
+      }}>
+      <button type="button" className="aw-target-menu" aria-label={title} aria-expanded={expanded}
+        aria-controls={panel} ref={menu} onClick={() => expand(!expanded)}>
+        <span>{chosen.label}</span>
+        <small>{selected.size > 1 ? '+' + (selected.size - 1) : chosen.count}</small>
+        <Icon name="navigation.down" size={14} />
+      </button>
+      <div className="aw-target-panel" id={panel}>
+        <div className="aw-target-tools">
+          <span>{selected.size ? selected.size + t(' selected', ' 项已选') : title}</span>
+          <button type="button" className="aw-multi-toggle" aria-pressed={multiple} onClick={() => setMultiple(!multiple)}>
+            <Icon name="object.criteria" size={14} />{t('Multi-select', '多选')}
+          </button>
+        </div>
+        <div className="aw-directory" role="toolbar" aria-orientation="vertical" aria-label={title} onKeyDown={moveTarget}>
+          {entries.map(({ key, label, level, count, icon, row, detail }) => {
+            const pressed = key ? selected.has(key) : !selected.size
+            const filter = <button type="button" key={key} data-level={level} tabIndex={key === first ? 0 : -1}
+              aria-pressed={pressed} title={detail ? label + ' · ' + detail : label}
+              onClick={event => {
+                const extend = multiple || event.metaKey || event.ctrlKey
+                onSelect(key, extend)
+                if (expanded && !extend) collapse()
+              }}>
+              {(row && renderTarget?.(row)) ?? <>
+                {level !== 'kind' && <Icon name={icon} size={15} />}
+                <span>{label}</span>
+              </>}
               <small>{count}</small>
+              {multiple && key && <span className="aw-target-mark" aria-hidden="true">
+                {pressed && <Icon name="status.selected" size={12} />}
+              </span>}
             </button>
-          ))}
+            return <Fragment key={key}>{(row && renderTargetAction?.(row, filter)) ?? filter}</Fragment>
+          })}
           {partial && <small>{t('Counts in loaded range', '仅统计已读范围')}</small>}
         </div>
-      </aside>
-      <select
-        ref={menu}
-        className="aw-target-menu"
-        aria-label={title}
-        value={selected}
-        onChange={(event) => onSelect(event.currentTarget.value)}
-      >
-        {entries.map(({ key, label, count, detail }) => (
-          <option value={key} key={key} title={detail}>
-            {label} · {count}
-          </option>
-        ))}
-      </select>
-    </>
+      </div>
+    </aside>
   )
 })

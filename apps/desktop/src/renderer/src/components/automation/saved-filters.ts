@@ -14,15 +14,31 @@ const target = z.string().refine(value => {
   } catch { return false }
 })
 
+const role = z.enum(['receiver', 'assigned'])
+const kind = z.enum(['schedule', 'progress', 'goal', 'heartbeat', 'event', 'recording', 'legacy'])
+const more = z.strictObject({
+  hosts: z.array(z.strictObject({ hostId: key, owner: key })),
+  kinds: z.array(kind),
+  targets: z.array(target.min(1)),
+  roles: z.array(role)
+})
 // Only the explicitly named predicate crosses the Desktop preference boundary.
 const predicate = z.strictObject({
   query: z.string().max(4096).regex(/^[^\0\r\n]*$/u),
-  kind: z.enum(['', 'schedule', 'progress', 'goal', 'heartbeat', 'event', 'recording', 'legacy']),
+  kind: z.union([z.literal(''), kind]),
   hostId: z.union([z.literal(''), key]),
   owner: key.optional(),
   target,
-  role: z.enum(['', 'receiver', 'assigned'])
-}).refine(filters => !!filters.hostId === !!filters.owner)
+  role: z.union([z.literal(''), role]),
+  more: more.optional()
+}).refine(({ hostId, owner, target, kind, role, more }) => {
+  if (!!hostId !== !!owner) return false
+  if (!more) return true
+  const valid = (first: string, rest: string[]) =>
+    rest.length === 0 || (!!first && new Set([first, ...rest]).size === rest.length + 1)
+  return valid(hostId, more.hosts.map(h => h.hostId)) && valid(target, more.targets) &&
+    valid(kind, more.kinds) && valid(role, more.roles)
+})
 export const nameLimit = 64
 export const filterLimit = 100
 const entry = z.strictObject({
@@ -33,8 +49,8 @@ export type SavedFilter = z.infer<typeof entry>
 export type FilterList = { raw: string | null; items: SavedFilter[] }
 const savedDocument = z.strictObject({ version: z.literal(1), items: z.array(entry).max(filterLimit) })
 
-export function savedFilter(name: string, { query, kind, hostId, owner, target, role }: AutomationFilters) {
-  return entry.safeParse({ name, filters: { query, kind, hostId, owner, target, role } })
+export function savedFilter(name: string, { query, kind, hostId, owner, target, role, more }: AutomationFilters) {
+  return entry.safeParse({ name, filters: { query, kind, hostId, owner, target, role, more } })
 }
 
 function parse(raw: string | null) {

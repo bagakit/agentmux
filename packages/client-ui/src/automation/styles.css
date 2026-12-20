@@ -54,37 +54,29 @@
 .aw-coverage b { color: var(--amber-text) }
 .aw-stage { flex:1; min-height:0; display:grid; grid-template-columns:clamp(182px,19%,238px) minmax(0,1fr); border-top:1px solid var(--aw-line) }
 .aw-stage[data-open=true] { grid-template-columns:clamp(182px,19%,238px) minmax(0,1fr) clamp(300px,30%,394px) }
-.aw-target-menu { display:none }
-@supports (appearance:base-select) {
-  .aw-board select.aw-target-menu:not([multiple]), .aw-target-menu::picker(select) { appearance:base-select }
-  .aw-target-menu::picker-icon { display:none }
-  .aw-target-menu::picker(select) {
-    width:anchor-size(width); min-width:0; box-sizing:border-box;
-    margin-block:4px; padding:4px; max-height:min(60dvh,360px); overflow:auto; overscroll-behavior:contain;
-    background:var(--surface-1); color:var(--text); border:1px solid var(--line); border-radius:var(--radius);
-    font:var(--aw-body)/1.45 var(--font-sans); box-shadow:var(--elev-3);
-  }
-  .aw-target-menu option { white-space:normal; overflow-wrap:anywhere; padding:6px 8px; border-radius:var(--radius-sm) }
-  .aw-target-menu option:hover { background:var(--wash-2) }
-  .aw-target-menu option:checked { background:var(--aw-tint); color:var(--green-text); font-weight:600 }
-  .aw-target-menu option:focus-visible { outline:2px solid var(--focus-line); outline-offset:-2px }
-  .aw-target-menu option[title]:focus-visible { display:grid; grid-template-columns:1em minmax(0,1fr); row-gap:1px }
-  .aw-target-menu option[title]:focus-visible::after {
-    content:attr(title) / ''; grid-column:2; font-size:var(--fs-meta,13px); font-weight:400; color:var(--aw-muted);
-  }
-}
-.aw-targets { border-inline-end:1px solid var(--aw-line); min-height:0; display:flex; flex-direction:column; background:var(--surface-0) }
+.aw-board button.aw-target-menu:not(.agent-button) { display:none }
+.aw-targets { border-inline-end:1px solid var(--aw-line); min-height:0; min-width:0; display:flex; flex-direction:column; background:var(--surface-0) }
+.aw-target-panel { display:flex; flex-direction:column; flex:1; min-height:0 }
+.aw-target-tools { display:flex; gap:4px; align-items:center; justify-content:space-between; padding:6px 8px 0 14px; font-size:var(--aw-small); color:var(--aw-muted) }
+.aw-target-tools button.aw-multi-toggle:not(.agent-button) { padding-inline:5px; gap:4px; flex:none }
+.aw-target-tools button[aria-pressed=true]:not(.agent-button) { color:var(--green-text); background:var(--aw-tint) }
+.aw-target-entry { display:flex; align-items:center; gap:2px }
+.aw-target-action { display:flex; flex:none; align-items:center; justify-content:center }
+.aw-target-mark { display:inline-flex; flex:none; align-items:center; justify-content:center; width:14px; height:14px; border:1px solid var(--line); border-radius:var(--radius-sm) }
+.aw-target-mark:has(svg) { border-color:currentColor }
+.aw-target-panel:has(.aw-multi-toggle[aria-pressed=true]) .aw-directory button[data-level] { padding-inline:5px; gap:5px }
+.aw-target-entry:has(.aw-target-action) button[data-level] { padding-inline-start:4px }
 .aw-directory { flex:1; min-height:0; overflow:auto; padding:8px; scrollbar-width:thin }
 .aw-directory button:not(.agent-button,.icon-button) { min-height:32px; width:100%; justify-content:flex-start; padding-inline:10px; gap:9px; color:var(--text); font-size:var(--fs-meta,13px) }
-.aw-directory button span { overflow-wrap:anywhere; min-width:0 }
-.aw-directory button svg { color:var(--aw-muted) }
-.aw-directory button small { margin-inline-start:auto }
+.aw-directory button[data-level] span { overflow-wrap:anywhere; min-width:0 }
+.aw-directory button[data-level] svg { color:var(--aw-muted) }
+.aw-directory button[data-level] small { margin-inline-start:auto }
 .aw-directory button[data-level=kind] { margin-top:10px; color:var(--aw-muted); font-size:var(--aw-small); font-weight:600 }
 .aw-directory button[aria-pressed=true]:not(.agent-button) { background:var(--aw-tint); color:var(--green-text); font-weight:620 }
 .aw-directory button[aria-pressed=true] strong { font-weight:inherit }
 .aw-directory button[aria-pressed=true] :is(small,svg) { color:inherit }
-.aw-directory button[data-level=item]:focus-visible { anchor-name:--aw-target }
-.aw-directory button[data-level=item]:focus-visible::after {
+.aw-directory button[data-level=item][title]:focus-visible { anchor-name:--aw-target }
+.aw-directory button[data-level=item][title]:focus-visible::after {
   content:attr(title) / ''; position:fixed; position-anchor:--aw-target; position-area:inline-end center;
   margin-inline-start:10px; z-index:var(--layer-popover); pointer-events:none;
   width:max-content; max-width:min(32em,45vw); padding:7px 10px; overflow-wrap:anywhere;
@@ -97,6 +89,8 @@
 .aw-day { color:var(--aw-muted); font-size:var(--aw-small); padding-block:9px 3px; font-weight:600 }
 .aw-day:first-child { color:var(--green-text) }
 .aw-results .aw-active-filter { overflow-wrap:anywhere; max-width:100% }
+.aw-excluded { display:flex; align-items:center; flex-wrap:wrap; margin-inline:var(--aw-inset); gap:4px; color:var(--aw-muted); font-size:var(--fs-meta,13px) }
+.aw-results .aw-excluded button:not(.agent-button) { color:var(--green-text) }
 .aw-main { min-width:0; min-height:0; container: agenda / inline-size; overflow:auto; display:flex; flex-direction:column; scrollbar-width:thin }
 .aw-time, .aw-bar, .aw-filters, .aw-footer { flex: none; margin-inline:var(--aw-inset) }
 .aw-time { padding-block:5px 7px; border-bottom:1px solid var(--aw-line); color:var(--aw-muted); font-size:var(--aw-small) }
@@ -125,6 +119,12 @@
 .aw-tools .aw-filter-button:is([aria-expanded=true],[data-active=true]) { color:var(--green-text);background:var(--aw-tint) }
 .aw-filters { flex-wrap:wrap; margin-block:9px; font-size:var(--fs-meta,13px) }
 .aw-filters input { flex:1 1 110px }
+.aw-filters button.aw-filter-choice:not(.agent-button) {
+  width:auto; max-width:min(100%,16em); min-height:34px; padding-inline:8px; gap:5px; font-size:inherit;
+  color:var(--text); border:1px solid var(--aw-line); background:var(--surface-1);
+}
+.aw-filters button.aw-filter-choice[data-state=open] { border-color:var(--focus-line) }
+.aw-filters button.aw-filter-choice .selection-field__count { color:var(--green-text); flex:none }
 .aw-results {
   flex:1; min-height:127px; padding-inline:var(--aw-inset); overflow:auto;
   scrollbar-color: var(--line) transparent; scrollbar-width:thin; scroll-padding-block:6px;
@@ -190,9 +190,13 @@
 }
 @container aw (max-width:920px) {
   .aw-stage { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) }
-  .aw-targets { display:none }
-  .aw-target-menu { display:block; margin:7px var(--aw-inset) 0; max-width:calc(100% - var(--aw-inset)*2) }
-  .aw-stage[data-open=true] .aw-target-menu { display:none }
+  .aw-targets { margin:7px var(--aw-inset) 0; border:1px solid var(--aw-line); border-radius:var(--radius) }
+  .aw-targets[data-expanded=false] .aw-target-panel,.aw-stage[data-open=true] .aw-targets { display:none }
+  .aw-target-panel { flex:auto; max-height:min(40dvh,350px) }
+  .aw-board button.aw-target-menu:not(.agent-button) { display:flex; color:var(--text); font-size:var(--fs-meta,13px) }
+  .aw-target-menu span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-inline-end:auto }
+  .aw-target-menu[aria-expanded=true] svg { transform:rotate(180deg) }
+  .aw-directory button[data-level=item][title]:focus-visible::after { display:none }
   .aw-stage[data-open=true] { display:block }.aw-stage[data-open=true] .aw-main { display:none }
   .aw-detail { height:100%; border:0; padding:14px 17px; background:var(--aw-surface) }
 }
@@ -238,7 +242,7 @@
   .aw-tabs button:not(.agent-button,.icon-button) { min-height:34px }
   .aw-tools { font-size:var(--aw-small) }.aw-tools .icon-button {width:28px}
   .aw-filters { gap:6px }.aw-filters input { flex-basis:100% }
-  .aw-filters select, .aw-filters button:not(.agent-button,.icon-button) { font-size:var(--aw-small); padding-inline:5px }
+  .aw-filters button:not(.agent-button,.icon-button) { font-size:var(--aw-small); padding-inline:5px }
 }
 @container agenda (max-width:500px) {
   .aw-tabs {gap:8px;flex-wrap:wrap;flex:1 1 auto;justify-content:space-between}
@@ -260,7 +264,6 @@
 .aw-receipt { margin-block:4px }
 .aw-detail-back + section { padding-block-end:12px }
 .aw-detail section:has(>dl:first-child) > dl { margin:0 }
-.aw-filters select { min-width:0; max-width:100% }
 @container agenda (max-width:600px) {
   .aw-tabs { flex-wrap:wrap; gap:0 12px }
   .aw-bar { gap:2px }

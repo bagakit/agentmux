@@ -6,6 +6,7 @@ import { ScheduleListItem } from '../components/ScheduleListItem.js'
 import { Button } from '../components/Button.js'
 
 interface Summary {
+  renderAgentLink?: ((row: Row) => ReactNode) | undefined
   row: Row
   host: string
   display: Display
@@ -24,6 +25,7 @@ export const RuleButton = memo(function RuleButton({
   host,
   display,
   now,
+  renderAgentLink,
   reference,
   selected,
   onChoose,
@@ -35,10 +37,17 @@ export const RuleButton = memo(function RuleButton({
   const last = row.last ? stamp(row.last.at, now) : ''
   const tone = attention ? 'warn' : row.last?.kind === 'delivered' ? 'good' : 'neutral'
   const type = types[kindOf(row)]
-  return (
+  const link = renderAgentLink?.(row)
+  const target = link ?? (renderAgentLink && <span className="aw-rule-target" title={row.target.label}>
+    <Icon name={row.target.kind === 'mote' ? 'object.mote' : row.target.kind === 'thread' ? 'object.conversation'
+      : row.target.kind === 'agent' ? 'object.agent' : 'object.automation'} size={14} />
+    <span>{row.target.label}</span>
+  </span>)
+  const rule = (
     <ScheduleListItem
       className="aw-rule"
       aria-pressed={selected}
+      aria-description={target ? row.target.label : undefined}
       onClick={() => onChoose(row)}
       title={[row.title, reference, row.target.label, host, type, row.ruleLabel, issue, decision(row), when]
         .filter(Boolean)
@@ -58,7 +67,7 @@ export const RuleButton = memo(function RuleButton({
       description={
         <>
           <span className="aw-identity">
-            {row.target.label} · {host} · {row.ruleLabel}
+            {!target && row.target.label + ' · '}{host} · {row.ruleLabel}
           </span>
           {reference && <span className="aw-reference">{reference}</span>}
         </>
@@ -78,6 +87,7 @@ export const RuleButton = memo(function RuleButton({
       }
     />
   )
+  return target ? <div className="aw-rule-pair">{target}{rule}</div> : rule
 })
 
 export function RuleDetail({
@@ -86,6 +96,7 @@ export function RuleDetail({
   display,
   now,
   onBack,
+  renderAgentLink,
   onManage,
   children,
   occurrence,
@@ -113,7 +124,7 @@ export function RuleDetail({
           {kind} · {states[row.state]}
         </small>
         <h2>{row.title}</h2>
-        <p>{row.target.label}</p>
+        <p>{renderAgentLink?.(row) ?? row.target.label}</p>
         {issue && <p data-tone="warn">{issue}</p>}
       </section>
       {occurrence && children}
