@@ -123,6 +123,14 @@ returns only a safe scene phase summary and reference; frames, traces and profil
 system metrics scene inspect, even with --include-raw. A pending heap publication keeps the prior
 file plus one candidate and refuses further native heap captures.
 
+Use system metrics trace capture --style-invalidations for a single timeline with native node
+invalidation, display lock and accessibility events. Start with --duration-ms 1000 and --output
+pointing to a new private file. This mode can affect timing and reveal private DOM attributes,
+text, paths or URLs. Do not combine it with --memory-allocators. The requested categories are
+not proof of observed events. Within the original Renderer thread, follow invalidation reasons
+and node IDs through UpdateLayoutTree and subsequent accessibility work. A scheduling stack
+alone does not identify the cause. Missing node data remains unknown.
+
 system metrics trace capture --memory-allocators selects one explicit allocator trace instead
 of the default timeline. It requests exactly one deterministic:false, levelOfDetail:light
 native dump, with fixed memory-infra categories and no periodic triggers. It does not request forced GC.
