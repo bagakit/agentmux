@@ -1,0 +1,192 @@
+import { expect, it, vi, type TestContext } from 'vitest'
+import { mkdtemp, readFile, readlink, readdir, realpath, rm, stat, writeFile, open, unlink, symlink, rename, link } from 'node:fs/promises'
+import * as directoryWrite from '../src/directory-write.js'
+import * as snapshots from '../src/storage-snapshot.js'
+import { cloneNativeFile } from '../src/native-file-clone.js'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { compactSessionDatabase } from '../src/session-compaction.js'
+import { capturedStorageRecords, capturedStorageSession } from './helpers/captured-history-fixture.js'
+import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
+import { runSourceObjectCli } from './helpers/source-object-cli.js'
+
+const test = it.runIf(process.platform === 'darwin')
+async function fixture(t: TestContext, padding = true) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'session-compact-')))
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const logical = join(root, 'agent-sessions.json'), physical = join(root, 'agent-sessions.sqlite')
+  const owner = join(root, 'semantic-owner.lock')
+  await writeFile(owner, '', { mode: 0o600 })
+  const store = new AgentMuxFileAgentSessionStore(logical)
+  const session = capturedStorageSession(root)
+  await store.compareAndSwap(null, session)
+  const id = session.agentSessionId
+  for (const item of capturedStorageRecords(3, 4096))
+    await store.applyTimelineMutation({ type: 'append', agentSessionId: id, item })
+  // Only the fixture recreates the old layout. Give the historical writer
+  // non-contiguous rowids plus a real, persistent cursor over those rows.
+  const db = new DatabaseSync(physical)
+  try {
+    db.exec('PRAGMA auto_vacuum=NONE; VACUUM')
+    db.exec(`CREATE TABLE cursor_source(id TEXT PRIMARY KEY, value BLOB);
+      INSERT INTO cursor_source(rowid,id,value) VALUES (29,'first',x'ff00'),(307,'second',x'65');
+      CREATE TABLE cursor_cut(after_id INTEGER); INSERT INTO cursor_cut VALUES (29)`)
+    if (padding) db.exec('CREATE TABLE previous_load(x); INSERT INTO previous_load VALUES(zeroblob(4194304)); DROP TABLE previous_load')
+  } finally { db.close() }
+  const history = () => new AgentMuxFileAgentSessionStore(logical).readCapturedHistory(id, { limit: 20 })
+  const args = ['storage', 'session', 'compact', '--state-directory', root, '--apply-offline']
+  const cli = (extra: NodeJS.ProcessEnv = {}, prefix: string[] = []) =>
+    runSourceObjectCli([...prefix, ...args], objectCliEnvironment(root, { HOME: root, ...extra }), '', 30000)
+  return { root, logical, physical, owner, history, cli, before: await readFile(physical) }
+}
+
+test('the real offline CLI releases old allocation and preserves the original history and cursor', async t => {
+  const f = await fixture(t)
+  const old = await f.history(), before = await stat(f.physical)
+  const result = await f.cli()
+  expect(result.code, result.stderr + result.stdout).toBe(0)
+  const receipt = JSON.parse(result.stdout).result
+  expect(receipt).toMatchObject({ status: 'compacted', before: { incremental: false }, after: { incremental: true } })
+  const after = await stat(f.physical)
+  expect(after.blocks * 512).toBeLessThan(before.blocks * 512 - 3 * 1024 * 1024)
+  expect(receipt.allocationReductionBytes).toBeGreaterThan(3 * 1024 * 1024)
+  Object.assign(t.task.meta, receipt)
+  expect(await readlink(f.logical)).toBe('agent-sessions.sqlite')
+  expect(await f.history()).toEqual(old)
+  const reader = new DatabaseSync(f.physical, { readOnly: true })
+  try {
+    expect(reader.prepare('SELECT id FROM cursor_source WHERE rowid>(SELECT after_id FROM cursor_cut)').all()).toEqual([{ id: 'second' }])
+  } finally { reader.close() }
+  expect((await compactSessionDatabase(f.root, true)).status).toBe('already-incremental')
+  expect((await readdir(f.root)).filter(n => n.includes('.compact-'))).toEqual([])
+})
+
+test('a live owner, writer or even an idle independent reader prevents replacement', async t => {
+  const f = await fixture(t)
+  const native = createRequire(import.meta.url)('fs-native-extensions')
+  for (const path of [f.owner, f.logical + '.lock']) {
+    const held = await open(path, 'r+')
+    try {
+      expect(native.tryLock(held.fd)).toBe(true)
+      await expect(compactSessionDatabase(f.root, true)).rejects.toMatchObject({ code: 'RUNTIME_OWNER_BUSY' })
+    } finally { await held.close() }
+  }
+  const db = new DatabaseSync(f.physical, { readOnly: true })
+  try {
+    const result = await f.cli()
+    expect(result.code).not.toBe(0)
+    expect(result.stderr + result.stdout).toContain('RUNTIME_OWNER_BUSY')
+  } finally { db.close() }
+  expect((await readFile(f.physical)).equals(f.before)).toBe(true)
+})
+
+test('read-only inspection, no gain and a foreign marker leave the original file untouched', async t => {
+  const f = await fixture(t, false)
+  expect((await compactSessionDatabase(f.root, false)).status).toBe('inspected')
+  expect((await compactSessionDatabase(f.root, true)).status).toBe('no-gain')
+  await writeFile(f.logical + '.sqlite-identity.original', 'other')
+  await expect(compactSessionDatabase(f.root, true)).rejects.toBeDefined()
+  expect((await readFile(f.physical)).equals(f.before)).toBe(true)
+})
+
+test('managed callers and explicit endpoints cannot start offline maintenance', async t => {
+  const f = await fixture(t)
+  for (const result of [await f.cli({ AGENTMUX_AGENT_SESSION_ID: 'agent', AGENTMUX_AGENT_CAPABILITY: 'untrusted' }),
+    await f.cli({ AGENTMUX_RPC_ENDPOINT: 'unix:' + join(f.root, 'inherited.sock') }),
+    await f.cli({}, ['--endpoint', 'unix:' + join(f.root, 'empty.sock')])]) {
+    expect(result.code).not.toBe(0)
+    expect(result.stderr + result.stdout).toContain('CONTROL_PERMISSION_DENIED')
+  }
+  expect((await readFile(f.physical)).equals(f.before)).toBe(true)
+})
+
+test('after interruption only the original registered scratch file is reclaimed', async t => {
+  const f = await fixture(t)
+  const id = await readFile(f.logical + '.sqlite-identity', 'utf8')
+  const prefix = join(f.root, '.agent-sessions.compact-' + id)
+  const old = prefix + '.123.456.789'
+  await writeFile(old, 'foreign', { mode: 0o600 })
+  // A kill between link and unlink leaves two names for a zero-byte
+  // reservation. Neither name authorizes discarding a second reference.
+  const empty = join(f.root, 'empty-reserve')
+  await writeFile(empty, '', { mode: 0o600 })
+  const pending = await stat(empty, { bigint: true })
+  const twin = prefix + '.' + [pending.dev, pending.ino, pending.birthtimeNs].join('.')
+  await link(empty, twin)
+  const start = join(f.root, 'interrupted')
+  await writeFile(start, 'partial', { mode: 0o600 })
+  const st = await stat(start, { bigint: true })
+  const owned = prefix + '.' + [st.dev, st.ino, st.birthtimeNs].join('.')
+  await rename(start, owned)
+  expect((await compactSessionDatabase(f.root, true)).status).toBe('compacted')
+  expect(await readFile(old, 'utf8')).toBe('foreign')
+  expect((await stat(twin)).nlink).toBe(2)
+  await expect(stat(owned)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+test('a retry confirms a previously unconfirmed publication without replacing the file twice', async t => {
+  const f = await fixture(t)
+  const sync = vi.spyOn(directoryWrite, 'syncDirectoryWriteParent').mockRejectedValueOnce(new Error('sync failed'))
+  try {
+    await expect(compactSessionDatabase(f.root, true)).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_DURABILITY_UNCONFIRMED' })
+    const published = await stat(f.physical)
+    expect((await compactSessionDatabase(f.root, true)).status).toBe('already-incremental')
+    expect(sync).toHaveBeenCalledTimes(2)
+    expect((await stat(f.physical)).ino).toBe(published.ino)
+  } finally { sync.mockRestore() }
+})
+
+test('an APFS recovery clone prevents a losing rewrite until its final reference is released', async t => {
+  const f = await fixture(t)
+  const clone = join(f.root, 'held-recovery')
+  const db = new DatabaseSync(f.physical)
+  try { db.exec('CREATE TABLE kept(b); INSERT INTO kept VALUES (zeroblob(1048576))') }
+  finally { db.close() }
+  const original = await readFile(f.physical)
+  const source = await open(f.physical, 'r')
+  try { await cloneNativeFile(source, f.root, 'held-recovery') }
+  finally { await source.close() }
+  const writer = new DatabaseSync(f.physical)
+  try { writer.exec('CREATE TABLE later(a)') } finally { writer.close() }
+  const current = await readFile(f.physical)
+  const shared = await compactSessionDatabase(f.root, true)
+  expect(shared.status).toBe('shared')
+  expect((await readFile(f.physical)).equals(current)).toBe(true)
+  expect((await readFile(clone)).equals(original)).toBe(true)
+  await unlink(clone)
+  const recovered = await compactSessionDatabase(f.root, true)
+  expect(recovered.status).toBe('compacted')
+  Object.assign(t.task.meta, { shared, recovered })
+})
+
+test('inspection rejects an indirect marker and a WAL database without creating sidecars', async t => {
+  const f = await fixture(t)
+  const marker = f.logical + '.sqlite-identity'
+  await rename(marker, marker + '.moved')
+  await symlink(marker + '.moved', marker)
+  await expect(compactSessionDatabase(f.root, false)).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
+  await unlink(marker)
+  await rename(marker + '.moved', marker)
+  const db = new DatabaseSync(f.physical)
+  try { db.exec('PRAGMA journal_mode=WAL') } finally { db.close() }
+  const names = await readdir(f.root)
+  expect(names).not.toContain('agent-sessions.sqlite-shm')
+  for (const apply of [false, true]) {
+    await expect(compactSessionDatabase(f.root, apply)).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
+    expect((await readdir(f.root)).sort()).toEqual(names.sort())
+  }
+})
+
+test('a full disk and concurrent SQLite access report distinct retry causes and preserve the original', async t => {
+  const f = await fixture(t)
+  const space = vi.spyOn(snapshots, 'requireRecoverySpace')
+  try {
+    space.mockRejectedValueOnce({ code: 'ENOSPC' }).mockRejectedValueOnce({ code: 'ERR_SQLITE_ERROR', errcode: 5 })
+    await expect(compactSessionDatabase(f.root, true)).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    await expect(compactSessionDatabase(f.root, true)).rejects.toMatchObject({ code: 'RUNTIME_OWNER_BUSY' })
+    expect((await readFile(f.physical)).equals(f.before)).toBe(true)
+  } finally { space.mockRestore() }
+})

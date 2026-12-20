@@ -627,7 +627,9 @@
     "captured-cold-segments": "packages/core/test/captured-cold-segments.test.ts",
     "captured-cold-reads": "packages/core/test/captured-cold-reads.test.ts",
     "session-tier-recovery": "packages/core/test/session-tier-recovery.test.ts",
-    "session-tier-control": "packages/core/test/session-tier-control.test.ts"
+    "session-tier-control": "packages/core/test/session-tier-control.test.ts",
+    "session-compaction": "packages/core/test/session-compaction.test.ts",
+    "session-compaction-check": "packages/core/test/session-compaction-check.test.ts"
   },
   "coverage": {
     "performance": [
@@ -888,7 +890,9 @@
       "captured-cold-segments",
       "captured-cold-reads",
       "session-tier-recovery",
-      "session-tier-control"
+      "session-tier-control",
+      "session-compaction",
+      "session-compaction-check"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -922,5 +926,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "27f1b21ddeb094c6eb2408ab410027c35733ac4cd0e3e31136ca1c045de1c76c"
+  "revision": "8c8e03fdd705cebd503fb5b65d0071983e25d9bb1bbc3be106106715729d53af"
 }
