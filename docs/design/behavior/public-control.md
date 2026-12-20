@@ -53,6 +53,8 @@ Work、Survey、Recall 与左下 Mote 面板的导航范围，以及明确跨上
 
 Settings 是原主画面之上的覆盖面，`app focus` 可按原 Settings catalog 的准确 section ID 打开分节，`app inspect` 发现候选并报告实际已选分节；不把 Settings 另造为主 Surface，不复制配置、页面草稿或目录。默认 preserve 只保留仍可用的真实输入，不能通过 Panel 自动聚焦搜索或关闭复焦破坏它；原主面输入因覆盖而不可用时如实报告，Mote 浮窗的可用输入继续保留。未知分节只拒绝本次导航并保留原页面与草稿。显式关闭 Settings 也沿原覆盖面 owner，保留未保存编辑与仍可用输入，不用关闭后重新创建页面或强制复焦来伪造保全。
 
+原本机用户可显式执行 `amux app focus --surface human-context` 打开个人消息主画面，保留原阅读选择和可用输入，不激活原生窗口。此命令只选择页面，不能同时指定账号、会话、消息或接管输入。可用 `amux app inspect` 核对呈现状态。导航不触发截图，截图也不触发导航。
+
 自举像素观察和可停止录制沿[工作面自截图与录制](capture-and-recording.md#工作面自截图与录制)，原语义操作、像素和权限决定各自沿原 owner。
 
 ### 对话消费者的只读观察

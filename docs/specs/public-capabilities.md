@@ -145,6 +145,14 @@
 
 公共类型、严格解析和预算归 [App capture](../../packages/core/src/app-capture.ts)，CLI 与本机新文件输出归 [capture CLI](../../packages/core/src/app-capture-cli.ts)。`app capture` 和 `app record start/inspect/stop/read` 经同一公共服务接入 [Desktop 采集端口](../../apps/desktop/src/main/app-capture-owner.ts)、[像素源](../../apps/desktop/src/main/app-capture.ts)与[录制 owner](../../apps/desktop/src/main/app-recording.ts)；窗口及文档代次复用 `app.window.ls`，Region 复用 `space inspect` 返回的 occurrence。采集只针对本次请求的来源，不导航、不授权操作；PNG、实际采集区间、裁剪与图层身份、WebM 及操作回执分别表达。录制元信息、产物与重启时未完成的结果保存在同一应用状态目录，结果未知时不重录。
 
+`amux app capture --input - --output page.png` 从标准输入读取 JSON。将下例中的两个身份换成 `amux app window ls` 返回的原窗口和文档代次。可选的 `target.surface` 只核对已呈现的主画面，不能和 `target.region` 同用。省略两者仍按原窗口观察。
+
+```json
+{"target":{"windowId":"WINDOW_ID","documentGeneration":"GENERATION","surface":"human-context"}}
+```
+
+采集沿[工作面自截图与录制](../design/behavior/capture-and-recording.md#工作面自截图与录制)确认通知、页面和原调用者。个人页面限原本机 Unix 用户。HTTP 令牌及委派的用户请求无法在 Unix 转发时保留这一身份边界，拒绝其截图和各录制操作，包括仅携带操作 ID 的读取。原 Agent 和已验证设备仍可按自身权限观察普通工作面。
+
 ### 文件资源的读取、修改与发现
 
 Note 使用同一组 `file.read/write/create`，经共享的 [NoteFileWriter](../../apps/host/src/note-file-writer.ts) 读写 `.recall.md`。正文、稳定块／引用和可信作者的边界见 [Note Markdown](note-markdown.md)。`notebook.inspect --content` 与 GUI 的 `notebook:content` 经 [NotebookObservationOwner](../../apps/host/src/notebook-observation-owner.ts) 观察同一已保存正文与修订绑定的元数据，`notebook.graph/resolve` 从正文派生关系。[NotebookStore](../../packages/core/src/notebook-store.ts) 以笔记库本地文件持有目录、关注、操作历史和块归因，存储机制见 [Note Markdown](note-markdown.md#元数据与公共消费)。`notebook.inspect` 同时公开 NotesStorage 的 `resourceChanges` 与 `conversionIssues`，供消费者确认同一 Note 的位置与部分转换问题。
