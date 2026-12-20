@@ -328,8 +328,11 @@ export function NewTabSurface({
   const locationConfirmed = useMemo(() => creationTarget ? !!emptyLocation : !focusProject || focusProject.valid(),
     [creationTarget, emptyLocation, focusProject, focusBinding, focusSnapshot, focusLayout, workspace])
   const topicId = useAppStore(state => workspace?.id === SCRATCH_WORKSPACE_ID && tabId ? state.tabs[tabId]?.topicId : emptyLocation?.topicId)
-  const topics = useAppStore(state => topicId ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace) : null)
-  const topic = topics?.find(item => item.id === topicId)
+  const topicSnapshot = useAppStore(state => topicId && workspace ? state.scratchTopicSnapshots[workspace.id] : undefined)
+  const topic = useMemo(() => {
+    if (!workspace || !topicSnapshot) return
+    return scratchTopicsForWorkspace({ [workspace.id]: topicSnapshot }, workspace)?.find(item => item.id === topicId)
+  }, [topicId, topicSnapshot, workspace])
   const inboxSurface = !virtualProject && !sourceMode && !mote && !splitExecution &&
     !presentation.survey && (!presentation.surface || presentation.surface === 'space') &&
     (!projection || projection.presentationId === 'workbench-tab')
