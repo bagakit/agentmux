@@ -860,6 +860,54 @@ it('rejects a controlled checkpoint when the mounted terminal cannot persist its
   expect(api.sessions.write).not.toHaveBeenCalled()
 })
 
+it.each(['new line', 'return to latest', 'following output', 'unknown position'] as const)(
+  'checkpoints reading during a live parser write (%s)', async scenario => {
+    const write = persistReading()
+    if (scenario === 'unknown position') vi.mocked(api.ui.readTerminalRegionReading).mockRejectedValueOnce(new Error('Reading unavailable'))
+    const initial = attachment(history)
+    if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+    initial.terminal.checkpoint.readPosition = { seedId: crypto.randomUUID(), throughByte: fence, resizeRevision: 3 }
+    const terminal = await ready(initial)
+    const changed = scenario === 'new line' || scenario === 'return to latest'
+    if (changed) {
+      await act(() => terminal.scrollToLine(290))
+      await checkpointTerminalViewReadings()
+      expect(write).toHaveBeenCalledExactlyOnceWith(origin.regionId, expect.objectContaining({ line: 290 }))
+      write.mockClear()
+    }
+    const parse = terminal.write.bind(terminal)
+    let finish!: () => void
+    vi.spyOn(terminal, 'write').mockImplementationOnce((bytes, callback) => {
+      parse(bytes, () => { finish = () => callback?.() })
+    })
+    await act(async () => {
+      receive(output(fence, 'LIVE'))
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+    })
+    if (scenario === 'new line') await act(() => { terminal.scrollToLine(314); terminal.select(0, 314, 6) })
+    if (scenario === 'return to latest') {
+      await act(() => terminal.scrollToLine(terminal.buffer.normal.baseY))
+      expect(terminal.buffer.normal.viewportY).toBe(terminal.buffer.normal.baseY)
+    }
+    const pending = terminalViewReadingsPending()
+    let settled = false
+    const save = checkpointTerminalViewReadings().then(() => { settled = true })
+    try {
+      if (!changed) await vi.waitFor(() => expect(settled).toBe(true))
+      expect(write).not.toHaveBeenCalled()
+      await act(() => receive(output(fence + 4, 'NEXT')))
+    } finally { finish() }
+    await save
+    expect.soft(pending).toBe(changed)
+    if (scenario === 'new line') expect(write).toHaveBeenCalledExactlyOnceWith(origin.regionId,
+      expect.objectContaining({ throughByte: fence + 4, line: 314, selection: terminal.getSelectionSnapshot() }))
+    else if (scenario === 'return to latest') expect(write).toHaveBeenCalledExactlyOnceWith(origin.regionId, null)
+    else expect(write).not.toHaveBeenCalled()
+    await idle()
+    expect(terminalViewReadingsPending()).toBe(false)
+    expect(terminal.buffer.normal.getLine(799)?.translateToString(true)).toBe('ROW799LIVENEXT')
+  })
+
 it('clears a reading whose write landed without a receipt when the user returns to latest', async () => {
   let disk: TerminalRegionReadingRecord | null = null
   vi.spyOn(api.ui, 'readTerminalRegionReading').mockResolvedValue(null)
