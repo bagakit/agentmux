@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { transform } from 'esbuild'
+import { buildCli } from './build-cli.mjs'
 
 // One exact private source/artifact snapshot; no shared source/dist mutations or Native build.
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -18,8 +18,8 @@ const sources = [
   'packages/core/src/agentmux-cli-commands.ts', 'packages/core/src/agentmux-cli-browser-guide.ts',
   'packages/core/src/agentmux-cli-resource-guide.ts',
   'packages/core/src/agent-messaging-entries.ts', 'packages/core/src/agent-messaging-guidance.ts', 'packages/core/src/browser-page-capability.ts',
-  'packages/core/test/agentmux-cli-module-skills.test.ts', 'packages/core/test/helpers/object-cli-rpc.ts',
-  'packages/core/package.json', 'packages/core/bin/amux'
+  'packages/core/test/agentmux-cli-module-skills.test.ts', 'packages/core/test/helpers/object-cli-rpc.ts', 'packages/core/test/helpers/fixture-values.ts',
+  'packages/core/package.json', 'packages/core/bin/amux', 'packages/core/scripts/build-cli.mjs'
 ]
 const inputs = Object.fromEntries(await Promise.all(sources.map(async file => [file, sha(await readFile(join(root, file)))])))
 const privateRoot = await mkdtemp(join(output, 'private-'))
@@ -45,7 +45,7 @@ const mutations = [
 async function execute(name, red = false, owner = undefined, compiledSha256 = undefined) {
   const report = join(output, `${name}.json`), loaded = join(output, `${name}.loads.jsonl`)
   const config = join(output, `${name}.config.mts`), hook = join(output, `${name}.loader.mjs`)
-  const captured = ['agentmux.js', 'agentmux-cli-module-skills.js', 'agentmux-cli-help.js', 'goal-role-guidance.js']
+  const captured = ['agentmux.js']
     .map(file => pathToFileURL(join(privateRoot, 'packages/core/dist', file)).href)
   await writeFile(config, `import {defineConfig} from 'vitest/config';export default defineConfig({root:${JSON.stringify(privateRoot)},test:{include:['packages/core/test/agentmux-cli-module-skills.test.ts'],passWithNoTests:false,maxWorkers:1}})\n`)
   await writeFile(hook, `import {registerHooks} from 'node:module';import {appendFileSync,readFileSync} from 'node:fs';import {createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';const captured=new Set(${JSON.stringify(captured)});registerHooks({load(url,context,next){const result=next(url,context);if(captured.has(url)){const file=fileURLToPath(url);appendFileSync(${JSON.stringify(loaded)},JSON.stringify({file,sha256:createHash('sha256').update(readFileSync(file)).digest('hex')})+'\\n')}return result}});\n`)
@@ -75,7 +75,7 @@ async function execute(name, red = false, owner = undefined, compiledSha256 = un
     test.failureMessages.some(message => message.includes('AssertionError'))) : undefined
   if (red) {
     assert.ok(businessFailure, name + ': the designated product assertion must fail')
-    const compiled = join(privateRoot, owner.file.replace('/src/', '/dist/').replace(/\.ts$/, '.js'))
+    const compiled = join(privateRoot, 'packages/core/dist/agentmux.js')
     assert.ok(loads.some(load => load.file === compiled && load.sha256 === compiledSha256), name + ': actual CLI must load the exact compiled mutant')
   } else assert.equal(data.numFailedTests, 0, text.slice(-5000))
   assert.ok(loads.some(load => load.file === join(privateRoot, 'packages/core/dist/agentmux.js')))
@@ -96,7 +96,7 @@ try {
   assert.ok(Math.min(...artifactStats.map(item => item.mtimeMs)) > Math.max(...sourceStats.map(item => item.mtimeMs)),
     'Build current Core source before taking the exact compiled snapshot; stale output is not qualification.')
   for (const file of ['packages/core/src', 'packages/core/dist', 'packages/core/bin', 'packages/core/package.json',
-    'packages/core/test/agentmux-cli-module-skills.test.ts', 'packages/core/test/helpers/object-cli-rpc.ts']) {
+    'packages/core/test/agentmux-cli-module-skills.test.ts', 'packages/core/test/helpers/object-cli-rpc.ts', 'packages/core/test/helpers/fixture-values.ts']) {
     const target = join(privateRoot, file)
     await mkdir(dirname(target), { recursive: true })
     await cp(join(root, file), target, { recursive: true })
@@ -109,19 +109,18 @@ try {
   receipt.baseline = await execute('baseline')
   for (const mutation of mutations) {
     const sourceFile = join(privateRoot, mutation.file)
-    const compiledFile = join(privateRoot, mutation.file.replace('/src/', '/dist/').replace(/\.ts$/, '.js'))
+    const compiledFile = join(privateRoot, 'packages/core/dist/agentmux.js')
     const original = await readFile(sourceFile, 'utf8'), originalCompiled = await readFile(compiledFile)
     assert.equal(original.split(mutation.from).length - 1, 1, mutation.id + ': mutation anchor must be unique')
     const candidate = original.replace(mutation.from, mutation.to)
-    // Compile only this exact TypeScript target. Compilation failure aborts; it never counts RED.
-    const artifact = (await transform(candidate, { loader: 'ts', format: 'esm', target: 'node24', sourcefile: mutation.file })).code
     const candidateFile = join(output, `${mutation.id}.source.ts`), artifactFile = join(output, `${mutation.id}.compiled.js`)
     await writeFile(candidateFile, candidate)
-    await writeFile(artifactFile, artifact)
     let red
     try {
       await writeFile(sourceFile, candidate)
-      await writeFile(compiledFile, artifact)
+      await buildCli(join(privateRoot, 'packages/core'), dirname(compiledFile))
+      const artifact = await readFile(compiledFile)
+      await writeFile(artifactFile, artifact)
       red = await execute(mutation.id, true, mutation, sha(artifact))
     } finally {
       await writeFile(sourceFile, original)
@@ -132,7 +131,7 @@ try {
     assert.equal(green.total, receipt.baseline.total)
     receipt.mutations.push({ id: mutation.id, file: mutation.file, sourceSha256: sha(original),
       transformedSource: relative(root, candidateFile), transformedSourceSha256: sha(candidate),
-      compiledOwner: relative(root, artifactFile), compiledOwnerSha256: sha(artifact), red, green })
+      compiledOwner: relative(root, artifactFile), compiledOwnerSha256: red.compiledCliSha256, red, green })
     await writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
     process.stdout.write(`${mutation.id}: bound actual CLI semantic RED -> restored GREEN\n`)
   }

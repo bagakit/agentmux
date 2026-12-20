@@ -1,5 +1,21 @@
 {
   "benchmarks": {
+    "cli-imports": {
+      "config": "packages/core/test/vitest.cli-cost.config.mts",
+      "scenario": "Launch fresh CLI processes for help and a real Unix RPC to a missing endpoint.",
+      "invariant": "Loading the command must stay bounded independently of the number of Core files.",
+      "adversary": "An unavailable service still uses the normal RPC path without loading a local service.",
+      "samples": {
+        "help": [
+          "fileLoads",
+          "elapsedMs"
+        ],
+        "rpc": [
+          "fileLoads",
+          "elapsedMs"
+        ]
+      }
+    },
     "local-input-reader-isolation": {
       "config": "packages/core/test/native-writer-retirement.vitest.config.mts",
       "scenario": "Read a split UTF-8 character over Unix and HTTP with only the original replay grant.",
@@ -799,5 +815,5 @@
       "context-reactions"
     ]
   },
-  "revision": "019004c4eb001954eed223abc3b9f38068f9bf6abf9ddd781840c281fcc760d0"
+  "revision": "a25ddcb2fe84509144fc7609b3366e51496618ddefc0d28e60252e8cb9f9a9d2"
 }
