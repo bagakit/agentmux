@@ -2683,6 +2683,7 @@ function TerminalViewOwner({
       return JSON.stringify([reading?.viewport, reading?.selection])
     }
     let confirmedIntent: string | undefined
+    let readingWriteRevision = 0
     const readableRegion = () => readingCutKnown && readyForLiveOutput && !readingUnconfirmed && linkPreviewWrites === 0
       ? readingRegion() : undefined
     const checkpointReading = async (): Promise<void> => {
@@ -2695,9 +2696,12 @@ function TerminalViewOwner({
       if (JSON.stringify(record) !== JSON.stringify(savedReading)) {
         // A write can land even when its reply is lost. Returning to the
         // previous value must still reach the original Region's owner.
+        const revision = ++readingWriteRevision
         savedReading = undefined
         confirmedIntent = undefined
         await api.ui.writeTerminalRegionReading(regionId, record)
+        // Retry and Quit may overlap. An older receipt cannot confirm a newer write.
+        if (revision !== readingWriteRevision) return
         savedReading = record
       }
       confirmedIntent = intent
