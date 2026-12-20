@@ -14,6 +14,7 @@ export type SpaceDevice = {
   groupedRoute?: string
   context: string
   qualifier?: string
+  connection?: string
 }
 
 /** The same saved Host bindings as Devices. A source locator never becomes a Host. */
@@ -63,9 +64,22 @@ export function spaceDeviceDirectory(hosts: readonly HostConfig[], hostIds: stri
     if (fact) original(fact.runtimeId).opened.push(source)
   }
   const counts = new Map<string, number>()
-  for (const row of rows) counts.set(row.label, (counts.get(row.label) ?? 0) + 1)
+  const routes = new Map<string, number>()
+  function connection(row: SpaceDevice) {
+    return row.hostIds.length === 0 ? 'Mesh'
+      : row.hostIds.every(id => configured.get(id)?.kind === 'ssh') ? 'SSH' : 'Host'
+  }
   for (const row of rows) {
-    if (counts.get(row.label)! > 1) row.qualifier = row.hostIds[0] ?? row.runtimeId!
+    counts.set(row.label, (counts.get(row.label) ?? 0) + 1)
+    const key = connection(row) + row.label
+    routes.set(key, (routes.get(key) ?? 0) + 1)
+  }
+  for (const row of rows) {
+    if (counts.get(row.label)! > 1) {
+      const route = connection(row)
+      row.qualifier = row.hostIds[0] ?? row.runtimeId!
+      row.connection = routes.get(route + row.label)! > 1 ? route + ' · ' + row.qualifier : route
+    }
     row.context = ['Folders', row.label, row.runtimeId, ...row.hostIds.flatMap(id => [id, configured.get(id)?.label]),
       ...(row.mesh ? ['Mesh', row.mesh.label, ...row.mesh.paths.flatMap(path => [path.name, path.domain])] : [])].join(' ')
   }

@@ -85,6 +85,7 @@ const preferenceDomains = new Map<string, PreferenceDomain>(Object.entries({
     merge: 'authored'
   },
   'toolkit.tools': { resolve: value => value ?? [], merge: 'resolved' },
+  'appearance.projectDirectories': { resolve: value => value ?? {}, merge: 'authored' },
   'appearance.channelHeaderVisibility': { resolve: value => value ?? {}, merge: 'authored', field: (_key, value) => value ?? true }
 } satisfies Record<string, PreferenceDomain>))
 

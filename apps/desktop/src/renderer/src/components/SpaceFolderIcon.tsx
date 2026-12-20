@@ -42,7 +42,7 @@ export function SpaceFolderImages({ mesh, filtering, children }: { mesh: Mesh; f
 /** A Source's local Host is relative to its own Runtime. The carrier is only
  * the route for this read, never the key for an unrelated device's home. */
 export function useSpaceFolderIcon(folder: Folder | undefined, icons: SpaceIconOverrides, workspaceId: string | undefined,
-  source: OriginalFolderIndexEntry | undefined, lastActivityAt: number | null | undefined, visible: boolean | undefined) {
+  source: OriginalFolderIndexEntry | undefined, lastActivityAt: number | null | undefined, visible: boolean | undefined, builtIn = false) {
   const directory = useContext(Directory)
   const [read, setRead] = useState<FolderImageSnapshot & { key: string }>()
   const target = folder && folderSpaceIconTarget(folder)
@@ -75,6 +75,7 @@ export function useSpaceFolderIcon(folder: Folder | undefined, icons: SpaceIconO
   if (!target) return {}
   const { name } = target
   const homeDetail = atHome ? local ? 'Local home directory' : 'Remote home directory' : undefined
+  if (!manual && builtIn) return { detail: 'Built-in AgentMux folder', icon: <BuiltInFolderIcon /> }
   if (manual || (!eligible && !atHome)) return {
     detail: homeDetail,
     icon: <SpaceObjectIcon kind="folder" name={name} manualIcon={manual}
@@ -101,4 +102,10 @@ export function useSpaceFolderIcon(folder: Folder | undefined, icons: SpaceIconO
           lastActivityAt={appearance ? lastActivityAt : undefined} visible={visible} imageFailed={failed}
           pending={!!key && active && !current?.issue && !appearance} />}
   </span> }
+}
+
+export function BuiltInFolderIcon() {
+  return <span className="project-rail-row__icon" data-space-icon-source="automatic" aria-label="Built-in AgentMux folder">
+    <SemanticIcon name="object.amux-folder" size={14} aria-hidden="true" />
+  </span>
 }

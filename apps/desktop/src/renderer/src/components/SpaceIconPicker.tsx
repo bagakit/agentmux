@@ -10,6 +10,7 @@ import { DEFAULT_MOTE_FACE, isMoteFace, MOTE_AVATAR_EDGE, MOTE_AVATAR_INPUT_MAX_
 import { api } from '../lib/api'
 import { isMoteAvatarSeriesChoice, type MoteAvatarSeriesChoice, type MoteAvatarSeriesParameters } from '@agentmux/core/mote-avatar-series'
 import type { MoteAvatarRead, MoteAvatarSave } from '@agentmux/core/mote-avatar-write'
+import { isObjectAvatarRef } from '@agentmux/core/object-avatar'
 import { isSpaceIconChoice } from '../../../shared/space-object-appearance'
 import { MoteAvatarSeriesEditor, type MoteAvatarSeriesDraft } from './MoteAvatarSeriesEditor'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -256,6 +257,10 @@ export function SpaceIconPicker({ target, onClose, returnFocus }: {
   async function save(): Promise<void> {
     if (!target || busy || preparing || (editingSeries && !automaticPending && seriesPreparing) || (seriesAttempt && seriesAttempt.state !== 'saved' && editingSeries && !automaticPending) || (editingSeries && !automaticPending && seriesStorageIssue) || (!editingFace && !automaticPending && preview && !previewReady)) return
     if (target.imageTarget) {
+      // Reopening has already retried the same asset for the mounted row.
+      // An untouched confirmed image is neither a PNG upload nor an automatic reset.
+      if (!localIntent.current && !preview && !automaticPending && isObjectAvatarRef(draft) &&
+          draft === objectAvatar.baseline?.choice) { onClose(); return }
       const original = target, session = editor.current
       setBusy(true); setError(null)
       try {

@@ -2,20 +2,29 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { useRailDirectoryEditor } from './RailDirectoryEditor'
+import type { DirectoryAddress } from '../lib/rail-directories'
+import { copyTextToClipboard } from '../lib/clipboard-copy'
+import { useAppStore } from '../store'
 import type { ReactNode } from 'react'
-import type { SpaceIconTarget } from '../lib/space-object-appearance'
+import { isSpaceObjectIdentityKey, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { useSpaceObjectActionsMenu, useSpaceObjectMenu } from './SpaceObjectContextMenu'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
 const ThemeObjectShapesIcon = semanticIconComponent('object.shapes')
 const ThemeActionEditIcon = semanticIconComponent('action.edit')
 const ThemeObjectLinkIcon = semanticIconComponent('object.link')
+const DirectoryIcon = semanticIconComponent('object.folder')
+const CopyIcon = semanticIconComponent('action.copy')
 const ThemeActionMoreIcon = semanticIconComponent('action.more')
 
 
 export type ProjectMenuActions = {
   target: SpaceIconTarget
   actionLabel?: string
+  directory?: DirectoryAddress
+  onEditDirectory?(): void
+  copyPath?: string
   onChangeIcon?(target: SpaceIconTarget): void
   onRename?(): void
   onCopyLink?(): void
@@ -27,14 +36,18 @@ export function projectMenuItems(Item: typeof ContextMenu.Item, Separator: typeo
   actions: ProjectMenuActions, openDialog: (callback: () => void) => void) {
   return <>
     {actions.onChangeIcon ? <Item className="tab-context-menu__item" onSelect={() => openDialog(() => actions.onChangeIcon?.(actions.target))}><ThemeObjectShapesIcon size={14} /><span>{actions.target.kind === 'folder' ? 'Change icon…' : 'Change avatar…'}</span></Item> : null}
+    {actions.onEditDirectory ? <Item className="tab-context-menu__item" onSelect={() => openDialog(actions.onEditDirectory!)}><DirectoryIcon size={14} /><span>Directory settings…</span></Item> : null}
     {actions.onRename ? <Item className="tab-context-menu__item" onSelect={() => openDialog(actions.onRename!)}><ThemeActionEditIcon size={14} /><span>Rename project…</span></Item> : null}
     {actions.onCopyLink && (actions.onChangeIcon || actions.onRename) ? <Separator className="tab-context-menu__separator" /> : null}
     {actions.onCopyLink ? <Item className="tab-context-menu__item" onSelect={actions.onCopyLink}><ThemeObjectLinkIcon size={14} /><span>Copy project link</span></Item> : null}
+    {actions.copyPath ? <Item className="tab-context-menu__item" onSelect={() => void copyTextToClipboard(actions.copyPath!, useAppStore.getState().reportError)}><CopyIcon size={14} /><span>Copy Path</span></Item> : null}
     {actions.directoryItems?.(Item, Separator)}
   </>
 }
 
-export function ProjectMenuEntry({ children, ...actions }: ProjectMenuActions & { children: ReactNode }) {
+export function ProjectMenuEntry({ children, directory, ...items }: ProjectMenuActions & { children: ReactNode }) {
+  const edit = useRailDirectoryEditor()
+  const actions = edit && directory && isSpaceObjectIdentityKey(items.target.key) ? { ...items, onEditDirectory: () => edit(directory) } : items
   return <ProjectContextMenu {...actions}>
     <div className="project-rail-entry" data-space-entry>
       {children}

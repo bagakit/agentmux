@@ -357,6 +357,7 @@ export const SEMANTIC_ICON_CATALOG = {
   'layout.rows-2': { label: 'Rows 2', glyph: 'rows-2' },
   'layout.rows-3': { label: 'Rows 3', glyph: 'rows-3' },
   'layout.rows-4': { label: 'Rows 4', glyph: 'rows-4' },
+  'object.amux-folder': { label: 'Built-in AgentMux folder', glyph: 'amux-folder' },
   'object.folders': { label: 'Folders', glyph: 'folders' },
   'action.create-topic': { label: 'Create Topic', glyph: 'plus' },
   'action.create-tab': { label: 'Create Tab', glyph: 'plus' },

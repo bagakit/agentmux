@@ -74,7 +74,10 @@ export function useWorkbenchNameTooltip(name: string, detail: ReactNode, suppres
     const panel = surface.current, document = anchor.ownerDocument, window = document.defaultView!
     const update = async () => {
       const position = await computePosition(anchor, panel, { strategy: 'fixed', placement,
-        middleware: [offset(({ placement }) => typeof gap === 'function' ? gap(anchor, placement) : gap), flip(), shift({ padding: 8 }), size({ padding: 8,
+        middleware: [offset(({ placement }) => typeof gap === 'function' ? gap(anchor, placement) : gap),
+          // A full-width rail can leave less than one glyph on either side.
+          flip(placement === 'right-start' ? { fallbackAxisSideDirection: 'end', padding: 8 } : undefined),
+          shift({ padding: 8 }), size({ padding: 8,
           apply: ({ availableWidth, availableHeight }) => {
             if (!disposed) {
               panel.style.setProperty('--tooltip-available-width', `${Math.max(0, availableWidth)}px`)

@@ -15,7 +15,8 @@ import { api } from '../lib/api'
 import { beginDeviceNavigation, useAppStore, watchFileNavigation } from '../store'
 import { OriginalDeviceHeader } from './OriginalDeviceHeader'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
-import { SourceFolderNavigation, isBound, originalGroupProject, type DirectoryEntry as FolderEntry, type DirectoryCatalog, type useSourceFolderNavigation } from './SourceFolderNavigation'
+import { directorySearchContext } from '../lib/rail-directories'
+import { SourceFolderNavigation, entryDirectory, isBound, originalGroupProject, type DirectoryEntry as FolderEntry, type DirectoryCatalog, type useSourceFolderNavigation } from './SourceFolderNavigation'
 import { observeMeshDomains, retainDomainObservations, type MeshDomainDirectory } from './settings/mesh-domain-observation'
 import { directoryDevices, type MeshSpaceDevice } from './mesh-space-directory'
 
@@ -155,7 +156,8 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
         fact.resource.path === resource.path && fact.resource.hostId === resource.hostId))
     })
   }, [current?.folders, choices, opened, retained.byHost])
-  const hasResult = !matches && entries?.some(entry => matchesProjectQuery(query, context,
+  const hasResult = !matches && entries?.some(entry => matchesProjectQuery(query,
+    directorySearchContext(context, entryDirectory(entry, hostIds.length === 1 ? hostIds[0] : undefined, device.runtimeId), retained.settings),
     { name: entry.resource.name, repoPath: entry.resource.path }, [entry.resource], undefined, () => pathFor(entry)))
   const { opening, selectFolder, finishFolder, openRetained } = observation
   const request = opening?.entry.target.reference.runtimeId === device.runtimeId ? opening : undefined
@@ -248,7 +250,8 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   if (!shown) return null
 
   const singleHost = hostIds.length === 1
-  const qualifier = device.qualifier && <small className="device-qualifier" title={device.qualifier}>{device.qualifier}</small>
+  const qualifier = device.qualifier && <small className="device-qualifier" title={device.qualifier}
+    aria-label={device.connection + ' · ' + device.qualifier}>{device.connection}</small>
   const changePath = (id: string | undefined) => {
     if (request) selectFolder(undefined)
     setOptions(undefined)
@@ -274,7 +277,10 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const browse = selected && mesh ? <MeshBrowseButton label={label} published={published}
     route={routeLabel} domain={selected.domain} runtime={mesh.runtimeId} peer={selected.peerId}
     expanded={expanded} toggle={toggle} navId={navId + ':browse'} /> : null
-  const meshAction = browse ? <span className="mesh-space-device mesh-inline" data-space-entry>{browse}</span> : null
+  const meshAction = <>
+    {device.connection === 'Mesh' && browse ? null : qualifier}
+    {browse && <span className="mesh-space-device mesh-inline" data-space-entry>{browse}</span>}
+  </>
   const meshEntry = selected && mesh && expanded ? <div className="mesh-space-content">
       <small className="mesh-space-caption">{published !== label ? published + ' · ' : null}{routeLabel}</small>
       {paths.length > 1 ? <div className="mesh-space-paths" role="group" aria-label={`Mesh paths to ${label}`}>
@@ -295,11 +301,11 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   </div> : null
 
   const sources = <>
-    {qualifier}
-    {pathIssue ? <MeshNotice summary={pathIssue.code === 'CONTROL_PERMISSION_DENIED' ? 'Access denied'
-      : transientDeviceRead(pathIssue.code) ? 'Host disconnected' : 'Home unconfirmed'}
-      action="Retry" label={'Retry path format on ' + label} onClick={pathIssue.retry}>
-      Could not confirm the home directory on {label}. Original paths remain available.
+    {pathIssue ? <MeshNotice summary={pathIssue.code === 'CONTROL_PERMISSION_DENIED' ? 'Home access denied' : 'Home path unconfirmed'}
+      action={pathIssue.retrying ? 'Retrying…' : 'Retry'} busy={pathIssue.retrying}
+      label={'Retry path format on ' + label} onClick={pathIssue.retry}>
+      <span>{label} · {pathIssue.hostId}</span>
+      <span>Showing original paths. Retry checks the home directory for this connection.</span>
       {pathIssue.message ? <span>{pathIssue.message}</span> : null}
     </MeshNotice> : null}
     {meshEntry}
@@ -355,7 +361,7 @@ function MeshNotice({ summary, action, label, busy, onClick, children }: {
       </summary>
       <div>{children}</div>
     </details>
-    <button type="button" aria-label={label} aria-busy={busy} aria-disabled={busy} onClick={onClick}>{action}</button>
+    <button type="button" aria-label={label} aria-busy={busy} onClick={onClick}>{action}</button>
   </div>
 }
 

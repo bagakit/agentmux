@@ -1,3 +1,5 @@
+import type { ProjectTopicFact } from '@agentmux/core/spatial-graph'
+import { topicSessionPaths } from './topic-session-subscriptions'
 import { useMemo } from 'react'
 import type { RailProject } from '@agentmux/client-ui/project-rail-tree'
 import { SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
@@ -10,10 +12,11 @@ import { matchesSpaceQuery } from './space-tree-navigation'
 import type { WorkspaceProject } from './workspace-projects'
 
 type PinnedTopic = { topic: ScratchTopicSnapshot; target: SpaceIconTarget | null }
-export type ProjectOverviewEntry = { category: ProjectOverview; count: number | null; matches: boolean; pinnedTopics: PinnedTopic[] }
+export type ProjectOverviewEntry = { category: ProjectOverview; count: number | null; matches: boolean; pinnedTopics: PinnedTopic[]; paths?: string[]; members?: ProjectTopicFact[] }
 export type SpaceProject = RailProject & {
   name: string
   workspaces: WorkspaceRecord[]
+  builtIn?: boolean
   folder?: WorkspaceProject
   overview?: ProjectOverviewEntry
 }
@@ -49,7 +52,8 @@ const NO_PINNED_TOPIC_IDS: readonly string[] = []
 
 export function useSpaceProjects(projects: readonly WorkspaceProject[], workspace: WorkspaceRecord | null | undefined, query: string) {
   const catalog = useDesktopProjectCatalog()
-  const { complete: countKnown } = useTopicDirectorySnapshot(workspace)
+  const { complete: countKnown, topics } = useTopicDirectorySnapshot(workspace)
+  const aliases = useMemo(() => workspace && topics ? topicSessionPaths(workspace, topics) : null, [workspace, topics])
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const pinnedIds = useAppStore(state => state.pinnedItems[SCRATCH_WORKSPACE_ID] ?? NO_PINNED_TOPIC_IDS)
   return useMemo(() => {
@@ -69,8 +73,12 @@ export function useSpaceProjects(projects: readonly WorkspaceProject[], workspac
         matches = true
         if (pin) pinnedTopics.push({ topic, target: topicSpaceIconTarget(workspace, topic, bindings) })
       }
-      overviews.push({ category, count: countKnown ? catalog.topicCount(spaceId) : null, matches, pinnedTopics })
+      const managed = catalog.members(spaceId)
+      const paths = workspace.hostId === category.hostId ? [...managed.keys()].flatMap(id => aliases?.get(id) ?? []) : []
+      const members = catalog.bySpace.get(spaceId)?.filter(item =>
+        !item.archived && item.hostId === category.hostId && (item.source === 'directory' || managed.has(item.topicId))) ?? []
+      overviews.push({ category, count: countKnown ? catalog.topicCount(spaceId) : null, matches, pinnedTopics, paths, members })
     }
     return spaceProjects(projects, overviews)
-  }, [projects, workspace, countKnown, bindings, pinnedIds, query, catalog])
+  }, [projects, workspace, countKnown, bindings, pinnedIds, query, catalog, aliases])
 }

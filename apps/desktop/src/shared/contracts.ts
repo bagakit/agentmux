@@ -385,6 +385,8 @@ export type AppearanceConfig = {
   customThemes?: Record<string, unknown>
   /** Main-owned authored Space choices; unreadable records are retained and diagnosed independently. */
   spaceObjectIcons?: Record<string, unknown>
+  /** Sidebar presentation only. Neither aliases nor pins register a directory. */
+  projectDirectories?: Record<string, { label?: string | undefined; topLevel?: boolean | undefined }>
   /** Original ConfigOwner conflict metadata; callers cannot publish or roll back these nonces. */
   spaceObjectIconRevisions?: Record<string, unknown>
   /** Executor-owned decoration, edited with its template; durable key stays stable. */

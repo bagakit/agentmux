@@ -2,22 +2,22 @@ import { ProjectPathButton } from './ProjectRailRow'
 import { Fragment, useMemo, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { projectGroupKey, projectRailNodes, PROJECT_RAIL_MAX_DEPTH,
-  type ProjectRailGroup, type ProjectRailNode, type RailProject } from '@agentmux/client-ui/project-rail-tree'
+  type RailDirectory, type ProjectRailGroup, type ProjectRailNode, type RailProject } from '@agentmux/client-ui/project-rail-tree'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { agentActivityCounts } from '../lib/project-board'
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
-import { useDirectorySessions } from '../lib/workbench-session-subscriptions'
+import { useRailProjectSessions } from '../lib/rail-project-presence'
 import { useAppStore } from '../store'
 import { ProjectActivity } from './ProjectActivity'
 import { ProjectMenuEntry } from './ProjectMenu'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { folderSpaceIconTarget, isSpaceObjectIdentityKey, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 
+import { BuiltInFolderIcon } from './SpaceFolderIcon'
 const ThemeObjectFoldersIcon = semanticIconComponent('object.folders')
 export function projectCollapseKey(id: string): string { return `project:${id}` }
 
-// Only configured workspaces participate in local Session rollups.
 type Project = RailProject & { workspaces?: readonly WorkspaceRecord[] }
 
 export type ProjectDisclosure = { expanded: boolean; disabled: boolean; onToggle(): void }
@@ -27,7 +27,9 @@ type GroupAppearance = {
   onChangeIcon: ((target: SpaceIconTarget) => void) | undefined
 }
 
-export function ProjectRailGroups<T extends Project>({ groups, parentKey, filtering, visible, row, icons, onChangeIcon }: GroupAppearance & {
+export function ProjectRailGroups<T extends Project>({ groups, parentKey, filtering, visible, row, icons, onChangeIcon, preferences, current }: GroupAppearance & {
+  current?: (project: T) => boolean
+  preferences?: ReadonlyMap<string, RailDirectory>
   groups: readonly ProjectRailGroup<T>[]
   parentKey: string
   filtering: boolean
@@ -52,7 +54,7 @@ export function ProjectRailGroups<T extends Project>({ groups, parentKey, filter
       })
       if (key === null) return <Fragment key={group.nodes[0]?.project.id}>{rows}</Fragment>
       return <div className="project-rail-group" key={key}>
-        <GroupHeader group={group} icons={icons} onChangeIcon={onChangeIcon} parentKey={parent} depth={Math.min(depth, PROJECT_RAIL_MAX_DEPTH + 2)}
+        <GroupHeader group={group} current={current} automatic={!!preferences?.get(key)?.automatic} icons={icons} onChangeIcon={onChangeIcon} parentKey={parent} depth={Math.min(depth, PROJECT_RAIL_MAX_DEPTH + 2)}
           collapsed={collapsed} filtering={filtering} visible={visible}
           onToggle={() => { if (!filtering) toggleProjectGroup(key) }} />
         {rows}
@@ -65,6 +67,8 @@ export function ProjectRailGroups<T extends Project>({ groups, parentKey, filter
 /** Path-derived disclosure; member attention remains visible when collapsed. */
 function GroupHeader<T extends Project>({
   group,
+  automatic,
+  current,
   icons,
   onChangeIcon,
   parentKey,
@@ -76,6 +80,8 @@ function GroupHeader<T extends Project>({
 }: GroupAppearance & {
   parentKey: string
   group: ProjectRailGroup<T>
+  automatic: boolean
+  current: ((project: T) => boolean) | undefined
   depth: number
   collapsed: boolean
   filtering: boolean
@@ -83,8 +89,9 @@ function GroupHeader<T extends Project>({
   onToggle: () => void
 }) {
   const displayPath = usePathDisplay()
-  const workspaces = useMemo(() => projectRailNodes([group]).flatMap(node => node.project.workspaces ?? []), [group])
-  const groupSessions = useDirectorySessions(workspaces, visible)
+  const projects = useMemo(() => projectRailNodes([group]).map(node => node.project), [group])
+  const containsCurrent = collapsed && current && projects.some(current)
+  const groupSessions = useRailProjectSessions(projects, visible)
   const attention = rowAttention(groupSessions)
   const activity = agentActivityCounts(groupSessions)
   const attentionLabel = rowAttentionLabel(attention.category === 'needs-you' ? { ...attention, count: activity.needsYou } : attention)
@@ -106,20 +113,21 @@ function GroupHeader<T extends Project>({
       type="button"
       className="project-rail-group__header"
       style={{ '--rail-depth': depth } as CSSProperties}
-      aria-label={[group.label, memberLabel, workingLabel, idleLabel, unknownLabel, requestLabel, attentionLabel].filter(Boolean).join(' · ')}
+      data-contains-current={containsCurrent || undefined}
+      aria-label={[group.label, containsCurrent && 'Contains current project', memberLabel, workingLabel, idleLabel, unknownLabel, requestLabel, attentionLabel].filter(Boolean).join(' · ')}
       aria-expanded={!collapsed}
       data-space-nav={projectGroupKey(group) ?? undefined}
       data-space-parent={parentKey}
       data-space-expanded={!filtering ? !collapsed : undefined}
       data-space-disclosure
-      detail={[displayPath(group.groupPath, group.hostId), memberLabel, workingLabel, idleLabel, unknownLabel]
+      detail={[displayPath(group.groupPath, group.hostId), automatic && 'Built-in AgentMux folder', memberLabel, workingLabel, idleLabel, unknownLabel]
         .filter(Boolean)
         .join(' · ')}
       onClick={onToggle}
     >
       <span className="project-rail-group__identity">
         {icon ? <SpaceObjectIcon kind="folder" name={target.name} manualIcon={icon} />
-          : <span className="space-disclosure__type project-rail-row__icon"><ThemeObjectFoldersIcon size={13} aria-label="Automatic path group" /></span>}
+          : automatic ? <BuiltInFolderIcon /> : <span className="space-disclosure__type project-rail-row__icon"><ThemeObjectFoldersIcon size={14} aria-label="Automatic path group" /></span>}
         <span className="project-rail-group__label">{group.label}</span>
         {collapsed ? <small className="project-rail-group__count">{topLevel}</small> : null}
       </span>
@@ -133,6 +141,6 @@ function GroupHeader<T extends Project>({
     ) : null}
   </>
   return onChangeIcon && isSpaceObjectIdentityKey(target.key)
-    ? <ProjectMenuEntry target={target} onChangeIcon={onChangeIcon} actionLabel={`Actions for directory group ${target.name}`}>{content}</ProjectMenuEntry>
+    ? <ProjectMenuEntry directory={{ hostId: group.hostId, repoPath: group.groupPath }} copyPath={group.groupPath} target={target} onChangeIcon={onChangeIcon} actionLabel={`Actions for directory group ${target.name}`}>{content}</ProjectMenuEntry>
     : <div className="project-rail-entry" data-space-entry>{content}</div>
 }

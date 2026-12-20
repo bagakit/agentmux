@@ -55,21 +55,22 @@ export function filterProjectRail<T extends RailProject>(
 /** 缩进封顶。再深的目录也不继续吃标题宽度（密度合同《Project Rail Nesting Indent》）。 */
 export const PROJECT_RAIL_MAX_DEPTH = 3
 
-function parentPath(path: string): string {
+export function railParentPath(path: string): string {
   const root = path.replace(/[\\/]+$/, '')
   const cut = Math.max(root.lastIndexOf('/'), root.lastIndexOf('\\'))
   return cut > 0 ? root.slice(0, cut) : root
 }
 
-// Only a proper path prefix ending at a separator can be an ancestor.
-// Equal directories are peers, even if their trailing separators differ.
-function ancestorId(path: string, index: ReadonlyMap<string, string | null>): string | null {
-  for (let i = path.length - 1; i >= 0; i--) {
-    if (path[i] !== '/' && path[i] !== '\\') continue
-    const id = index.get(path.slice(0, i))
-    if (id !== undefined) return id
-  }
-  return null
+/** Optional presentation hints keyed by the same device/path as disclosure. */
+export type RailDirectory = {
+  label?: string
+  topLevel?: boolean
+  automatic?: boolean
+  keep?: boolean
+}
+
+export function railDirectoryKey(hostId: string, path: string) {
+  return JSON.stringify([hostId, path])
 }
 
 /**
@@ -79,12 +80,12 @@ function ancestorId(path: string, index: ReadonlyMap<string, string | null>): st
  * 三条规则，每条都有它自己的失败模式：
  * - **跨 host 绝不同组**：路径字符串一样不代表是同一个地方，混排会让用户点错机器。
  * - **认最深的祖先**：一个 Project 嵌在多个 Project 里时挂到最深的那个，否则中间层凭空消失。
- * - **单例不成组**：只领一个成员的分组头不携带信息，那个 Project 直接平铺在顶层。
+ * - **自动单例省略组头**：保留用户命名、设图标或固定的入口。
  *
  * worktree 不参与：它已经是所属 Project 的一个 Workspace，按路径再变成子节点，同一个东西
  * 就有了两套嵌套。这里遍历的是 Project（每个 Project 一个 repoPath），worktree 天然不在其中。
  */
-export function projectRailTree<T extends RailProject>(projects: readonly T[]): ProjectRailGroup<T>[] {
+export function projectRailTree<T extends RailProject>(projects: readonly T[], preferences?: ReadonlyMap<string, RailDirectory>): ProjectRailGroup<T>[] {
   const hosts = new Map<string, Map<string, string | null>>()
   const directories = projects.map(project => {
     if (project.groupByPath === false) return { project }
@@ -97,14 +98,40 @@ export function projectRailTree<T extends RailProject>(projects: readonly T[]): 
     // A path lookup places children only. Never merge distinct project IDs.
     if (project.groupByPath === 'siblings') {
       // Stop the ancestor walk at this directory. A registered parent wins in either order.
-      const root = parentPath(path)
+      const root = railParentPath(path)
       if (!index.has(root)) index.set(root, null)
     } else if (index.get(path) == null) index.set(path, project.id)
     return { project, path, index }
   })
   const children = new Map<string | null, T[]>()
+  const roots = new Map<T, string>()
+  const priority = new Map<T, number>()
   for (const { project, path, index } of directories) {
-    const parent = index ? ancestorId(path, index) : null
+    let parent: string | null = null
+    if (index && path !== undefined) {
+      // Prefer a registered ancestor over a synthetic group at the same path.
+      // Stop only at the nearest chosen root, never at a partial directory name.
+      const hint = (value: string) => preferences?.get(railDirectoryKey(project.hostId, value))
+      const self = hint(path || project.repoPath)
+      if (self?.topLevel || self?.automatic) {
+        priority.set(project, self.topLevel ? 2 : 1)
+      } else {
+        for (let i = path.length - 1; i >= 0; i--) {
+          if (path[i] !== '/' && path[i] !== '\\') continue
+          const prefix = path.slice(0, i)
+          const id = index.get(prefix)
+          if (id != null) { parent = id; break }
+          const entry = hint(prefix)
+          if (entry?.topLevel || entry?.automatic) {
+            roots.set(project, prefix)
+            priority.set(project, entry.topLevel ? 2 : 1)
+            break
+          }
+          if ((entry?.label || entry?.keep || id === null) && !roots.has(project)) roots.set(project, prefix)
+          if (id === null) break
+        }
+      }
+    }
     const siblings = children.get(parent)
     if (siblings) siblings.push(project)
     else children.set(parent, [project])
@@ -114,17 +141,24 @@ export function projectRailTree<T extends RailProject>(projects: readonly T[]): 
     const parentId = parent?.id ?? null
     const groups = new Map<string | T, { path: string | null; hostId: string; nodes: ProjectRailNode<T>[] }>()
     for (const project of children.get(parentId) ?? []) {
-      const path = project.groupByPath === false ? null : parentPath(project.repoPath)
-      const key = path === null ? project : JSON.stringify([project.hostId, path])
+      const path = project.groupByPath === false || priority.has(project) && !roots.has(project)
+        ? null : roots.get(project) ?? railParentPath(project.repoPath)
+      const key = path === null ? project : railDirectoryKey(project.hostId, path)
       const node = { project, depth, parentId, children: organize(project, Math.min(depth + 1, PROJECT_RAIL_MAX_DEPTH)) }
       const existing = groups.get(key)
       if (existing) existing.nodes.push(node)
       else groups.set(key, { path, hostId: project.hostId, nodes: [node] })
     }
-    return [...groups.values()].map(group => {
-      const showGroup = group.nodes.length > 1 && group.path !== parent?.repoPath.replace(/[\\/]+$/, '')
+    const ordered = [...groups.values()]
+    if (!parent && priority.size) {
+      const rank = (group: typeof ordered[number]) => priority.get(group.nodes[0]!.project) ?? 0
+      ordered.sort((a, b) => rank(b) - rank(a))
+    }
+    return ordered.map(group => {
+      const entry = group.path === null ? undefined : preferences?.get(railDirectoryKey(group.hostId, group.path))
+      const showGroup = (group.nodes.length > 1 || entry?.keep || entry?.label || entry?.topLevel) && group.path !== parent?.repoPath.replace(/[\\/]+$/, '')
       const groupPath = showGroup ? group.path : null
-      return { hostId: group.hostId, nodes: group.nodes, groupPath, label: groupPath === null ? null : basename(groupPath) }
+      return { hostId: group.hostId, nodes: group.nodes, groupPath, label: groupPath === null ? null : entry?.label || basename(groupPath) }
     })
   }
   return organize(null, 0)
@@ -141,6 +175,6 @@ export function railGroupAddress(path: string, segments = 3): string {
 
 /** 分组的折叠状态键。跨 host 同名目录不是一个分组，所以 hostId 必须进 key。 */
 export function projectGroupKey(group: Pick<ProjectRailGroup, 'hostId' | 'groupPath'>): string | null {
-  return group.groupPath === null ? null : JSON.stringify([group.hostId, group.groupPath])
+  return group.groupPath === null ? null : railDirectoryKey(group.hostId, group.groupPath)
 }
 

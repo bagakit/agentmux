@@ -32,6 +32,28 @@ const INSET_AGENT_FACE = {
 /** AgentMux drawings on the original 24-unit grid. Keep the theme pen, complete
  * still silhouette and negative space at 12–14px. Only declared parts can move. */
 export const AUTHORED_ICON_DEFINITIONS = {
+  "amux-folder": {
+    "shapes": [
+      [
+        "path",
+        {
+          "d": "M1.5 5.8A2.3 2.3 0 0 1 3.8 3.5H8q1.2 0 2 1l1.35 1.6q.5.6 1.35.6h7.5a2.3 2.3 0 0 1 2.3 2.3v9.2a2.3 2.3 0 0 1-2.3 2.3H3.8a2.3 2.3 0 0 1-2.3-2.3Z M5.75 18.1 10.1 9h3.8l4.35 9.1h-3.4l-.68-1.65H9.83l-.68 1.65Z M10.45 14.3h3.1l-1.17-3.2h-.76Z",
+          "fill": "currentColor",
+          "stroke": "none",
+          "fill-rule": "evenodd"
+        }
+      ]
+    ],
+    "design": {
+      "rest": "带页签的文件夹正面镂出 A，标识 AgentMux 内置目录。",
+      "motion": {
+        "kind": "still",
+        "animation": "none",
+        "description": "静态目录身份，不表示读写权限或同步进度。",
+        "trigger": "目录来源已确认为 AgentMux 内置目录。"
+      }
+    }
+  },
   "launch-deck": {
     shapes: [
       ["path",{"d":"M3 15V7A3 3 0 0 1 6 4H17M10 8H19Q22 8 22 11V18Q22 21 19 21H10Q7 21 7 18V11Q7 8 10 8Z"}],

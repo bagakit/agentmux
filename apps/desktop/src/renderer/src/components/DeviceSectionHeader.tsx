@@ -22,7 +22,7 @@ export function DeviceSectionHeader({ openHome, ...props }: Props) {
     finally { pending.current = false; setBusy(false) }
   }
   return <>
-    <SpaceSectionHeader {...props} {...(props.filtering ? { countLabel: null } : {})}
+    <SpaceSectionHeader {...props} {...(props.filtering || !props.count ? { countLabel: null } : {})}
       onOpen={open} openLabel={'Open ' + props.label + ' home'} opening={busy}
       labelSuffix={<><span className="space-device-home-mark" aria-hidden="true">~</span>
         {busy ? <span className="space-device-home-progress" role="status" aria-label={'Opening ' + props.label + ' home'}>

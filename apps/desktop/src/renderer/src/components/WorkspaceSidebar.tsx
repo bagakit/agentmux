@@ -1,4 +1,5 @@
 import { hostIndex } from '../lib/observation-index'
+import { directorySearchContext } from '../lib/rail-directories'
 import { navigationProjectId } from '../lib/inbox-navigation'
 import { type ProjectDisclosure } from './ProjectRailGroups'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
@@ -17,10 +18,11 @@ import { HostFolderDialog } from './HostFolderDialog'
 import { SpaceIconPicker } from './SpaceIconPicker'
 import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import { ProjectActivity } from './ProjectActivity'
+import { useRailProjectSessions } from '../lib/rail-project-presence'
 import { useDirectorySessions } from '../lib/workbench-session-subscriptions'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
-import { PROJECT_RAIL_DENSITY_DEFAULT, type ProjectRailDensity, type WorkspaceRecord, type SessionSnapshot } from '../../../shared/contracts'
+import { PROJECT_RAIL_DENSITY_DEFAULT, type ProjectRailDensity, type SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import {
   projectRailNavigation, projectRailNodes,
@@ -161,7 +163,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       return [hostId, {
         hostId, context, key: folderSectionKey(hostId),
         label: hostIdentityProjection(hostId, hosts?.get(hostId)).label,
-        projects: entries, workspaces: entries.flatMap(entry => entry.workspaces)
+        projects: entries
       }] as const
     }))
   }, [hosts, devices, projectsByHost])
@@ -262,7 +264,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
 
   function projectRow({ project, depth, children }: ProjectRailNode<SpaceProject>, parentKey: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, match: ProjectPathMatch) {
     const collapsed = disclosure?.expanded === false
-    return <ProjectPresence key={project.id} workspaces={project.workspaces} hidden={collapsed ? children : undefined} visible={visible}>{(projectSessions, lastActivityAt) => {
+    return <ProjectPresence key={project.id} project={project} hidden={collapsed ? children : undefined} visible={visible}>{(projectSessions, lastActivityAt) => {
       const sessionCount = projectSessions.length
       // Rolled up from the same Session projection the window bar and the tab dots read, so a
       // collapsed project can no longer hide an Agent that is waiting on you.
@@ -313,7 +315,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         : count === 0 ? null : <span className="project-topic-overview" aria-hidden="true">{topicCount}</span>
       return <div data-space-folder={project.id}
         className={`project-rail-folder-block${showPinnedGroup ? ' project-rail-folder-block--pinned' : ''}`}>
-        <ProjectRailRow folder={project} projectIcon={managed && projectOverviewIconTarget(managed)}
+        <ProjectRailRow folder={project} builtIn={project.builtIn} projectIcon={managed && { ...projectOverviewIconTarget(managed), name: project.name }}
           path={path} deviceLabel={deviceLabel} pathHint={match.hint} branch={branch} icons={icons}
           workspaceId={preferred} registeredWorkspaceId={folder?.preferredWorkspaceId}
           lastActivityAt={lastActivityAt} visible={visible} disclosure={disclosure}
@@ -373,7 +375,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
         openHome={() => openHostHome(section.hostId)}
         createLabel={section.hostId === 'local' ? 'Open Folder' : `Open Folder on ${section.label}`} onCreate={async () => { if (section.hostId === 'local') await chooseFolder(); else setFolderHost({ hostId: section.hostId, label: section.label }) }}
-        activity={foldersCollapsed ? <DirectoryActivity workspaces={section.workspaces} visible={visible} /> : undefined} />
+        activity={foldersCollapsed ? <DirectoryActivity projects={section.projects} visible={visible} /> : undefined} />
       {paths}
       {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon}
         hostId={section.hostId} parentId={section.key} context={section.context} configured={section.projects}
@@ -431,8 +433,8 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
               configured={device.hostIds.some(id => !!folderSections.get(id)?.projects.length || sourceFolders.byHost.has(id))}
               retained={sourceFolders} onChangeIcon={changeIcon} query={query} renderHost={renderHost}
               matches={!filtering || matchesSpaceQuery(query, device.context) ||
-                device.hostIds.some(id => folderSections.get(id)!.projects.some(p => p.overview?.matches || matchesProjectQuery(query, device.context, p, p.workspaces, undefined, path => displayPath(path, p.hostId)))) ||
-                [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}
+                device.hostIds.some(id => folderSections.get(id)!.projects.some(p => p.overview?.matches || matchesProjectQuery(query, directorySearchContext(device.context, p, config?.appearance?.projectDirectories), p, p.workspaces, undefined, path => displayPath(path, p.hostId)))) ||
+                [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context, device.hostIds.length === 1 ? device.hostIds[0] : undefined, device.runtimeId).length > 0)} />)}
           </div>
         </SpaceFolderImages>
         {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matches in loaded Spaces</p> : null}
@@ -490,23 +492,23 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   )
 }
 
-function ProjectPresence({ workspaces, hidden, visible, children }: {
-  workspaces: readonly WorkspaceRecord[]
+function ProjectPresence({ project, hidden, visible, children }: {
+  project: SpaceProject
   hidden: ProjectRailNode<SpaceProject>['children'] | undefined
   visible: boolean
   children(sessions: SessionSnapshot[], lastActivityAt: number | null): ReactNode
 }) {
-  const scope = useMemo(() => hidden
-    ? [...workspaces, ...projectRailNodes(hidden).flatMap(node => node.project.workspaces)]
-    : workspaces, [hidden, workspaces])
-  const sessions = useDirectorySessions(scope, visible)
-  const own = useDirectorySessions(workspaces, visible)
+  const scope = useMemo(() => hidden ? [project, ...projectRailNodes(hidden).map(node => node.project)] : [project], [hidden, project])
+  const sessions = useRailProjectSessions(scope, visible)
+  const aggregate = !!hidden || !!project.overview
+  const folder = useDirectorySessions(project.workspaces, visible && aggregate)
+  const own = aggregate ? folder : sessions
   const lastActivityAt = useMemo(() => folderLastActivityAt(own, Date.now()), [own])
   return children(sessions, lastActivityAt)
 }
 
-function DirectoryActivity({ workspaces, visible }: { workspaces: readonly WorkspaceRecord[]; visible: boolean }) {
-  const sessions = useDirectorySessions(workspaces, visible)
+function DirectoryActivity({ projects, visible }: { projects: readonly SpaceProject[]; visible: boolean }) {
+  const sessions = useRailProjectSessions(projects, visible)
   return sessions.some(session => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={sessions} /> : null
 }
 

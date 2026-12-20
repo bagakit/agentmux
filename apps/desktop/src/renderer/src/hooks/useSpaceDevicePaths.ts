@@ -22,7 +22,7 @@ export function useSpaceDevicePaths(device: SpaceDevice, active: boolean, config
   const retained = opened.find(id => mesh?.paths.some(path => path.id === id && path.route))
   const hostId = active ? browsing ?? route ?? retained ?? device.groupedRoute : undefined
   const [attempt, retry] = useState(0)
-  const [failed, setFailed] = useState<{ hostId: string; code?: string | undefined; message?: string | undefined }>()
+  const [failed, setFailed] = useState<{ hostId: string; retrying: boolean; code?: string | undefined; message?: string | undefined }>()
   // A renamed device is still the same connection. A changed route retires this read.
   const addresses = JSON.stringify(routes.map(clusterHostKey))
   useEffect(() => {
@@ -34,7 +34,7 @@ export function useSpaceDevicePaths(device: SpaceDevice, active: boolean, config
     let release: (() => void) | undefined
     observeDeviceRead(signal, () => api.spaceMounts.call('pathStyle', { hostId, ...(runtimeId ? { expectedRuntimeId: runtimeId } : {}) }, signal), style => {
       if (!style?.home || !style.runtimeId || runtimeId && style.runtimeId !== runtimeId) {
-        setFailed({ hostId })
+        setFailed({ hostId, retrying: false })
         return
       }
       setFailed(undefined)
@@ -49,7 +49,7 @@ export function useSpaceDevicePaths(device: SpaceDevice, active: boolean, config
         for (const key of keys) if (spacePathStyles.get(key) === style) spacePathStyles.delete(key)
         return { spacePathStyles }
       })
-    }, (cause, code) => setFailed({ hostId, code, message: cause instanceof Error ? cause.message : undefined }))
+    }, (cause, code, retrying) => setFailed({ hostId, code, retrying, message: cause instanceof Error ? cause.message : undefined }))
     return () => { controller.abort(); release?.() }
   }, [hostId, runtimeId, addresses, refresh, attempt])
   return hostId && failed?.hostId === hostId ? { ...failed, retry: () => retry(value => value + 1) } : undefined

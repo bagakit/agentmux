@@ -202,6 +202,9 @@ const appearanceSchema = z.object({
   customThemes: z.custom<Record<string, unknown>>(value => value !== null && typeof value === 'object' &&
     !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)).optional(),
   spaceObjectIcons: z.record(z.string(), z.unknown()).optional(),
+  projectDirectories: z.record(z.string(), z.object({
+    label: z.string().optional(), topLevel: z.boolean().optional()
+  })).optional(),
   spaceObjectIconRevisions: z.record(z.string(), z.unknown()).optional(),
   agentAvatars: z.record(z.string().min(1), z.object({
     tint: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
