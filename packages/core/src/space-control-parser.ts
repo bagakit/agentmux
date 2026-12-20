@@ -276,7 +276,8 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
     fields(source, ['schemaVersion', 'requestId', 'operation', 'target', 'presentation', ...(operation === 'space.ls' ? ['directory'] : [])], code)
     if (source.directory !== undefined && (source.directory !== true || source.presentation !== undefined)) fail('A Space directory read cannot include workface presentation.', code)
     const directory = source.directory === true ? { directory: true as const } : {}
-    const presentation = Object.hasOwn(source, 'presentation') ? { presentation: source.presentation === 'status' ? 'status' as const : bool(source.presentation, 'presentation', code) } : {}
+    const titles = operation === 'space.ls' && source.presentation === 'titles'
+    const presentation = !titles && Object.hasOwn(source, 'presentation') ? { presentation: source.presentation === 'status' ? 'status' as const : bool(source.presentation, 'presentation', code) } : {}
     if (operation === 'space.inspect' && source.target && typeof source.target === 'object' && Object.hasOwn(source.target, 'requestId')) {
       const target = fields(source.target, ['requestId'], code)
       request = { ...base, operation, target: { requestId: spaceControlId(target.requestId, 'Inspected Request ID', code) }, ...presentation }
@@ -284,7 +285,7 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
       const target = selector(source.target, code)
       if (operation === 'space.inspect' && !['spaceId', 'zoneId', 'tabId', 'regionId'].some(key => Object.hasOwn(target, key))) fail('Space inspect requires one exact Space, Zone, Tab, Region, or Request.', code)
       if (operation === 'space.ls' && (target.tabId || target.regionId || Object.keys(target).length > 1)) fail('Space ls accepts one Space or Zone filter.', code)
-      request = operation === 'space.ls' ? { ...base, operation, target, ...presentation, ...directory }
+      request = operation === 'space.ls' ? { ...base, operation, target, ...(titles ? { presentation: 'titles' as const } : presentation), ...directory }
         : { ...base, operation, target, ...presentation }
     }
   } else if (operation === 'space.bind' || operation === 'space.unbind') {

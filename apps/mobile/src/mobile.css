@@ -534,10 +534,14 @@ button:disabled { opacity: .5; cursor: default; }
 }
 
 /* One-line summary with on-demand detail for notices beneath the composer. */
-.mobile-compact-notice { align-items: center; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
-.mobile-compact-notice p { margin: 0; }
-.mobile-compact-notice summary { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; cursor: pointer; color: var(--amber-text); }
-.mobile-compact-notice .ui-notice-diagnostics { flex-direction: row-reverse; justify-content: flex-end; }
+.mobile-compact-notice { align-items: center; padding-inline: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
+.mobile-compact-notice:has(details[open]) { align-items: flex-start; }
+.mobile-compact-notice p { margin: 0; white-space: pre-wrap; user-select: text; }
+.mobile-compact-notice summary { min-height: 44px; padding-inline: 0; color: var(--text-2); }
+.mobile-compact-notice .ui-notice-details__label { display: flex; align-items: center; gap: var(--sp-3); }
+.mobile-compact-notice .ui-notice-details__label > svg { flex: none; color: var(--amber-text); }
+.mobile-compact-notice .ui-notice-details__body { padding-inline: 0; }
+.mobile-compact-notice .content-copy { min-width: 44px; min-height: 44px; }
 
 .mobile-conversation-slot[hidden], .mobile-session-tool-slot[hidden] { display: none; }
 .mobile-mote-recent { display: contents; }

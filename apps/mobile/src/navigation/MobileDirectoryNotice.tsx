@@ -9,19 +9,19 @@ export function MobileDirectoryNotice(props: DirectoryNoticeProps) {
   return props.issues.length ? <DirectoryIssueDialog {...props} /> : null
 }
 
-type DirectoryNoticeProps = { issues: { source: string; message: string }[]; retry(): void; retainedFocus?: boolean }
+type DirectoryNoticeProps = { issues: { source: string; message: string }[]; retry(): void; focus?: 'retained' | 'partial' }
 
-function DirectoryIssueDialog({ issues, retry, retainedFocus }: DirectoryNoticeProps) {
+function DirectoryIssueDialog({ issues, retry, focus }: DirectoryNoticeProps) {
   const description = useId()
   const [open, setOpen] = useState(false)
   return <Dialog.Root open={open} onOpenChange={setOpen}><Dialog.Trigger asChild><button type="button" className="mobile-directory-notice"
-    aria-label={retainedFocus ? `目录待核对 · ${issues.length} 项待确认` : `目录信息 · ${issues.length} 项待确认`} title="查看目录问题与处理方式">
-    {retainedFocus ? <span className="mobile-focus-directory-label" role="status">目录待核对</span>
+    aria-label={focus ? `目录待核对 · ${issues.length} 项待确认` : `目录信息 · ${issues.length} 项待确认`} title="查看目录问题与处理方式">
+    {focus ? <span className="mobile-focus-directory-label" role="status">目录待核对</span>
       : <><SemanticIcon name="status.warning" size={16} /><span>{issues.length}</span></>}
   </button></Dialog.Trigger>
     <Dialog.Portal><Dialog.Overlay className="mobile-sheet-backdrop" /><Dialog.Content className="mobile-sheet mobile-directory-issues" aria-describedby={description}>
       <MobileSheetHeader onClose={() => setOpen(false)} title="目录信息" closeLabel="关闭目录信息" />
-      <Dialog.Description id={description}>{retainedFocus
+      <Dialog.Description id={description}>{focus === 'retained'
         ? '项目和排序沿用上次读取的结果。仍可打开已有会话，查看最新消息。'
         : '部分资料尚未确认，已读目录和对话仍可使用。'}</Dialog.Description>
       <button type="button" className="mobile-text-button mobile-directory-retry" onClick={retry}><SemanticIcon name="action.refresh" size={16} />重新读取目录</button>

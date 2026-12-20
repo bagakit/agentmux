@@ -271,14 +271,20 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     let signal: AbortSignal | undefined, traffic: AgentMuxHostedRpcTraffic | undefined
     let prompt: PromptOpening | undefined, encodedPrompt: AgentMuxHostedInvocation | undefined
     if (method === 'writeAgent' || method === 'pasteAgent' || method === 'writeTerminal' || method === 'writeTerminalBytes') traffic = 'terminal-input'
-    if (method === 'submitAgentPrompt') {
-      const input = args[0] as Parameters<AgentMuxHostedClient['submitAgentPrompt']>[0]
+    if (method === 'submitAgentPrompt' || method === 'replySessionQuestion') {
+      const input = args[0] as Parameters<AgentMuxHostedClient[typeof method]>[0]
       // Only this SDK field carries cancellation. Nested data crosses unchanged.
       if (isAbortSignal(input.signal)) {
         const { signal: cancellation, ...value } = input
         signal = cancellation; args = [value, ...args.slice(1)]
       }
-      if (input.admissionIntent && input.authorHuman === true) {
+      // Enter binds the predecessor instead of using directed admission.
+      // Both human paths can repair a failed opening, never a dispatched write.
+      const direct = 'prompt' in input
+        ? input.expectedCompletionId === undefined && input.expectedRestoredFromRunId === undefined &&
+          input.expectedFutureIntent === undefined && input.expectedInputByte === undefined
+        : input.externalAction === undefined
+      if (direct && input.authorHuman === true) {
         signal?.throwIfAborted()
         traffic = 'prompt-input'
         // Capture the complete intent once, before any asynchronous owner lookup.
@@ -987,9 +993,10 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     } } : {}),
     sessionObservation,
     sessionObservationScope: () => bootstrap?.sessionScope ? structuredClone(bootstrap.sessionScope) : null,
-    captureControlConnection: () => {
+    captureControlConnection: (): ReturnType<AgentMuxHostedClient['captureControlConnection']> => {
       const epoch = controlEpoch
-      return () => !disposed && !controlOwnerRejected && epoch === controlEpoch && !!controlOwner
+      return check => !disposed && !controlOwnerRejected && epoch === controlEpoch &&
+        (check === 'not-revoked' || !!controlOwner)
     },
     runtimeOwnerIdentity: () => controlOwner ? structuredClone(controlOwner) : null,
     readRuntimeOwnerIdentity: async (options?: { signal?: AbortSignal }) => {

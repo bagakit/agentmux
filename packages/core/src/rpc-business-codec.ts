@@ -1,4 +1,5 @@
 import { isBrowserProfileStorageOperation } from './browser-profile-storage.js'
+import { assertSpaceTitlePreview } from './space-title-preview.js'
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import { continuousProgressRequestDigest } from './continuous-progress-scheduler.js'
 import { currentGoalConfirmationNotice } from '@agentmux/demand/goal-patrol'
@@ -628,6 +629,7 @@ export function parseRpcControlResult(method: keyof typeof AGENTMUX_RPC_CONTROL_
           catalog.appearance[0]?.spaceId !== spaceId || catalog.appearance[0]?.activities)
         throw new AgentMuxError('The original device returned unrelated data for a Space appearance request.', 'CONTROL_PROTOCOL_ERROR')
     }
+    if (result.operation === 'space.ls' && p.presentation === 'titles') assertSpaceTitlePreview(result)
     if (result.operation === 'space.ls' && p.directory === true &&
         (result.catalog.tabs.length || result.catalog.regions.length || result.catalog.locations.length || presentation !== undefined)) {
       throw new AgentMuxError('The original device returned workface data for a Space directory request. Check the AgentMux version on that device.', 'CONTROL_PROTOCOL_ERROR')

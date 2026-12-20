@@ -37,13 +37,15 @@ export function questionReplyFailurePhase(previous: QuestionReplyPhase | undefin
   return 'rejected'
 }
 
-// A permission error by itself says nothing about input already claimed.
+// Only a typed pre-dispatch rejection can settle this attempt. A previous
+// unknown operation stays unknown, even when reopening its channel failed.
 function refusedBeforeDispatch(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false
   const { code, detail, controlFailure } = error as { code?: unknown; detail?: unknown;
     controlFailure?: { disposition?: unknown; confirmedInputBytes?: unknown } }
-  return code === 'CONTROL_PERMISSION_DENIED' && detail === 'not_applied' &&
-    controlFailure?.disposition === 'not_applied' && controlFailure.confirmedInputBytes === 0
+  if (controlFailure?.disposition !== 'not_applied' || controlFailure.confirmedInputBytes !== 0) return false
+  return code === 'CONTROL_PERMISSION_DENIED' && detail === 'not_applied' ||
+    code === 'AGENT_PROMPT_PREPARATION_FAILED' && detail !== 'unknown'
 }
 
 /** Hosts retain their own records; both clients share the one explicit reply transition. */

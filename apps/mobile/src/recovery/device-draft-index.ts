@@ -9,7 +9,35 @@ export const prefix = DEVICE_WORKFACE_KEY + '/'
 export const token = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{1,128}$/.test(value)
 export const address = (bucket: TextBucket, key: string) => JSON.stringify([bucket, key])
 export const isTextBucket = (bucket: unknown): bucket is TextBucket => bucket === 'drafts' || bucket === 'moteTextSources' || bucket === 'attachmentDrafts'
-export const validAddress = (bucket: unknown, key: unknown) => isTextBucket(bucket) && typeof key === 'string' && key.length > 0 && key.length <= 256
+export const deviceId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256
+export function addressParts(key: unknown): unknown[] | undefined {
+  if (typeof key !== 'string' || !key.startsWith('[')) return
+  try {
+    const parts: unknown = JSON.parse(key)
+    return Array.isArray(parts) && JSON.stringify(parts) === key ? parts : undefined
+  } catch { return }
+}
+
+// The same draft address occurs in the page index, its base record and the manual input.
+export function draftSessionId(parts: unknown[]): string | undefined {
+  if (parts.length !== 2 || parts[0] !== 'draft') return
+  if (deviceId(parts[1]) && !parts[1].startsWith('[')) return parts[1]
+  const member = addressParts(parts[1])
+  if (!member || member.length !== 9 || member[0] !== 'member' || !deviceId(member[8])) return
+  const [, source, space, region, runtime, contextSpace, tab, contextRegion] = member
+  if (source !== null && !deviceId(source)) return
+  if (!(space === null && region === null && runtime === null ||
+        deviceId(source) && deviceId(space) && deviceId(region) && deviceId(runtime))) return
+  if (!(contextSpace === null && tab === null && contextRegion === null ||
+        (contextSpace === null || deviceId(contextSpace)) && deviceId(tab) && deviceId(contextRegion))) return
+  return member[8]
+}
+export function validAddress(bucket: unknown, key: unknown): boolean {
+  if (!isTextBucket(bucket)) return false
+  if (deviceId(key)) return true
+  const parts = bucket === 'drafts' && addressParts(key)
+  return Boolean(parts && draftSessionId(parts))
+}
 export const unreadable = () => new Error('设备工作面的草稿索引或原始数据页暂不可读。')
 
 export function draftPageIndex(value: unknown): DraftPageIndex | undefined {

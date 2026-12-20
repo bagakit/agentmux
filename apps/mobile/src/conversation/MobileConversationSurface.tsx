@@ -13,7 +13,7 @@ import { useMobilePosture } from './use-mobile-posture'
 import { useMobileQuestionCapability } from './use-mobile-question-capability'
 import { projectSessionInputs } from '@agentmux/core/conversation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
-import { mobileQuestionKey, mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
+import { mobileQuestionConflictVisible, mobileQuestionKey, mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
 import { conversationAwaitingFirstContent } from '@agentmux/client-ui/use-conversation-view'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { DeliveryLogDetails } from '@agentmux/client-ui/components/DeliveryLogDetails'
@@ -263,7 +263,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   mainObservation.current = moteMain
   const moteMainIssue = moteDirectAgent ? undefined : mobileMoteMainInputIssue(moteDialogue?.page?.main, moteTarget, agentSessionId, Boolean(moteDialogue?.unavailable))
     ?? ((moteTarget || moteDirectAgent === false) && !moteMain ? '主对话角色还没核对。可以重新核对，或从 Threads 打开之前的 Agent。' : undefined)
-  const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
+  const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts: promptConflicts, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
     historyLocalEntries, promptGroupId, clearedInput, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
       client, agentSessionId, draftScope, moteSource, moteMain, ...(moteThreadClient ? { moteThreadClient } : {}), moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired, threadNavigationRevision: moteThreadNavigationRevision, ...(onMoteThreadSetup ? { onThreadSetup: onMoteThreadSetup } : {}),
@@ -545,6 +545,14 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
     runtimeId: pageClient?.memberRuntimeId ?? pageClient?.runtimeOwnerIdentity?.()?.runtimeId
   }
   const originalQuestionPage = currentPage && questionScope.hostId === session?.hostId && questionScope.runtimeId === runtimeId
+  const conflicts = currentPage && agentSessionId && local.conflicts.length
+    ? [...promptConflicts, ...local.conflicts.flatMap((item, index) => {
+        if (!mobileQuestionConflictVisible(item, agentSessionId, questionScope)) return []
+        // On the editing page show the primary in place of this page’s own copy.
+        const primary = item.bucket === 'questionDrafts' && local.questionDraftCopyIndex(item.key) === index && local.questionDrafts.get(item.key)
+        return [primary ? { ...item, value: primary } : item]
+      })]
+    : promptConflicts
   const readMoteInput = useMemo(() => createMobileMoteInputReader(pageClient ?? null, pageSessionId ?? null), [pageClient, pageSessionId])
   const conversationPlatform = useMemo(() => ({ ...conversationIoPlatform,
     conversationToolLabels: chineseConversationToolLabels,
@@ -708,7 +716,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
       {conflicts.length > 0 && <details className="mobile-conversation__notice"><summary>保全的冲突内容</summary>
         {conflicts.map((item, index) => {
           const body = typeof item.value === 'string' ? item.value : Array.isArray(item.value) ? item.value.map(answer => answer.answer).join('\n') : 'draft' in item.value ? item.value.draft : 'input' in item.value ? item.value.input.answers.map(answer => answer.answer).join('\n') : '这条答复还没确认送达。'
-          return <div key={index}>{typeof item.value !== 'string' && <p>请求记录已保留，可以核对结果。</p>}<pre>{body}</pre><button type="button" onClick={() => { void platform.copyText(body, error => setCopyNotice(errorMessage(error))) }}>复制这份保全内容</button></div>
+          return <div key={index}>{Array.isArray(item.value) ? <p>另一份答案草稿</p> : typeof item.value !== 'string' && <p>请求记录已保留，可以核对结果。</p>}<pre>{body}</pre><button type="button" onClick={() => { void platform.copyText(body, error => setCopyNotice(errorMessage(error))) }}>复制这份保全内容</button></div>
         })}
       </details>}
       <div className="mobile-conversation__reader">
@@ -742,10 +750,10 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
             outline={reading.frame?.outline} openProcessGroup={reading.openProcessGroup} readProcessDetail={reading.readProcessDetail} sourceLabelsInDetails detailsOnlyMetadata coverageSummary="阅读范围与来源" readingGeometry={readingGeometry} presentation={{ controller: presentation, pending: reading.held, onRelease: reading.acceptHeld, intent: presentationIntent.current }} page={reading.page} readActivity={reading.readActivity} timeline={reading.timeline ?? undefined} questionAnswerContext={reading.answerContext} records={reading.projection?.records ?? []} originalRecords={reading.projection?.originalRecords ?? []} coverage={reading.projection?.timeline.coverage ?? []} showInputSource={false} sessionId={agentSessionId} describeSpeaker={describeSpeaker}
             renderProcess={props => <NativeProcessObservation {...props} compact />}
             questionReplyState={target => mobileQuestionReplyState(local, agentSessionId, target, questionScope)}
-            questionReplyDraft={target => local.questionDrafts.get(mobileQuestionKey(agentSessionId, target, questionScope))}
+            questionReplyDraft={target => local.questionDraft(mobileQuestionKey(agentSessionId, target, questionScope))}
             onQuestionDraftChange={(target, answers) => {
-              local.questionDrafts.set(mobileQuestionKey(agentSessionId, target, questionScope), structuredClone(answers))
-              void local.save().then(() => { if (mounted.current) redraw(value => value + 1) })
+              void local.saveQuestionDraft(mobileQuestionKey(agentSessionId, target, questionScope), answers)
+                .then(() => { if (mounted.current) redraw(value => value + 1) })
             }}
             onQuestionReply={input => submitMobileQuestionReply(local, agentSessionId, pageClient ?? null, input,
               () => { if (mounted.current) redraw(value => value + 1) }, { session, runtimeId }, pageClient === client ? moteSource : undefined)}
@@ -878,10 +886,13 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
               event.stopPropagation()
             }
           }}>
-        {preparationIssue ? <MobileNotice identity={[agentSessionId,preparationIssue]} role="status" className="mobile-compact-notice">{preparationDetail
-          ? <NoticeDiagnostics summary={preparationIssue} text={preparationDetail} identity={agentSessionId ?? undefined} copyLabel="复制输入准备诊断" />
-          : <p>{preparationIssue}</p>}</MobileNotice> : null}
         {attempt && showAttempt && !representedByConversation(attempt) ? renderPromptAttempt([attemptKey, attempt]) : null}
+        {preparationIssue ? <MobileNotice identity={[agentSessionId,preparationIssue]} role="status" className="mobile-compact-notice">{preparationDetail
+          ? <NoticeDetails key={agentSessionId} summary={<><SemanticIcon name="status.info" size={15} />{preparationIssue}</>}>
+              <p>{preparationDetail}</p>
+              <ContentCopyButton text={preparationDetail} identity={agentSessionId ?? undefined} label="复制输入准备诊断" actionLabel="复制诊断" />
+            </NoticeDetails>
+          : <p>{preparationIssue}</p>}</MobileNotice> : null}
         {unsent.length ? <details className="mobile-retained-prompts">
           <summary>未发送的附件正文 · {unsent.length} 条</summary>
           {unsent.map(({ key, encoded, saved }) => <div key={key} className="mobile-send-status">

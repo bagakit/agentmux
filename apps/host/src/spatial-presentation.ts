@@ -59,7 +59,7 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       return { appearance: [{ spaceId, issue: 'The original Folder resource or image is unconfirmed. Refresh its registration on this device.' }] }
     }
     let configuration = emptyConfiguration(), configurationIssue: string | undefined
-    try {
+    if (requestedPresentation !== 'titles') try {
       if (options.configurationPath) configuration = await readPresentationConfiguration(options.configurationPath)
       else configurationIssue = 'The original Workspace presentation configuration is unavailable. Original spatial references and Agent input remain available.'
     } catch (error) { configurationIssue = message(error) }
@@ -143,8 +143,36 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       return subject
     }
     for (const region of catalog.regions) if (region.agentSessionId) placed(region.execution?.hostId ?? null, region.agentSessionId).regions.push(region)
-    const clients = options.clients()
     const labelFor = (id: string) => (namedHosts.get(id)?.size ?? 0) <= 1 ? names[nameTargetKey({ kind: 'agent-session', id })] : undefined
+    // Resolve retained names from the same graph as the routes. The inventory,
+    // retired Session history and presentation files belong to later reads.
+    if (requestedPresentation === 'titles') {
+      const spacesByZone = new Map<string, string | null>()
+      for (const { zoneId, spaceId } of catalog.bindings) {
+        spacesByZone.set(zoneId, spacesByZone.has(zoneId) ? null : spaceId)
+      }
+      const agentPresentation: AgentMuxAgentPresentation[] = []
+      for (const { hostId, agentSessionId, regions } of bySession.values()) {
+        const placements = regions.map(region => tabs.get(region.tabId)).filter(tab => tab !== undefined)
+        const tabNames = new Set(placements.map(tab => tab.name?.trim()).filter(Boolean))
+        const fallback = tabNames.size === 1 ? [...tabNames][0] : undefined
+        const durableLabel = labelFor(agentSessionId)
+        if (!durableLabel?.value && !fallback) continue
+        const title = resolveAgentPresentationName({ durableLabel, fallback: fallback ?? '' })
+        const ids = new Set(placements.map(tab => tab.zoneId && spacesByZone.get(tab.zoneId)))
+        const ownerId = ids.size === 1 && [...ids][0]
+        const owner = ownerId ? spaces.get(ownerId) : undefined
+        const workspaceIds = new Set(placements.map(tab => tab.workspaceId))
+        const workspaceId = owner?.kind === 'folder' && workspaceIds.size === 1 ? [...workspaceIds][0] : undefined
+        const projectGroup = owner && { key: workspaceId ? JSON.stringify([owner.hostId, workspaceId]) : owner.spaceId,
+          projectId: owner.projectId ?? workspaceId ?? owner.spaceId, hostId: owner.hostId, name: owner.name, spaceId: owner.spaceId }
+        agentPresentation.push({ hostId, agentSessionId, ...title, ...(projectGroup ? { projectGroup } : {}),
+          project: owner?.name ?? 'Project unconfirmed', providerId: '', detail: '', group: 'unknown', state: 'unknown',
+          stateMark: 'unknown', presenceUnknown: true, recap: null })
+      }
+      return { agentPresentation }
+    }
+    const clients = options.clients()
     let titles: TitleRead | undefined
     const unnamed = new Map<string, AgentMuxAgentPresentation>()
     // The complete Focus directory includes original unplaced local Sessions.

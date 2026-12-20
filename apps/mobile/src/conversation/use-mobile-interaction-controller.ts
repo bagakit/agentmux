@@ -20,6 +20,10 @@ type MobileInteractionControllerOptions = {
 /** Focus and conversation share a page owner. An outstanding read has no durable delivery state. */
 const pendingByPage = new WeakMap<MobileInteractionControllerOptions['local'], Map<string, Promise<unknown>>>()
 
+// Two surfaces may display the same frozen response. Only an inspection on
+// the same connection may share its pending read. No result is cached here.
+const inspections = new WeakMap<ResponseAttempt, { client: MobileConversationClient; read: Promise<void> }>()
+
 export function mobileInteractionRequestKey(session: string, host: string, runtime: string | null | undefined, run: string, request: string): string {
   return JSON.stringify([session, host, runtime, run, request])
 }
@@ -122,21 +126,24 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
       if (restriction) throw new Error(restriction)
       responses.current.set(originalKey, original)
       if (mounted.current) redraw(value => value + 1)
-      const retained = await local.save('durable')
+      const retained = await local.saveReply('responses', originalKey)
       if (!retained) throw new Error(local.saveIssue ?? '设备尚未确认保存答复，请核对记录后重试。')
       if (device.recordIdentity() !== recordId || responses.current.get(originalKey) !== original ||
           client.runtimeOwnerIdentity?.()?.runtimeId !== runtimeId) throw new Error('设备记录或原答复已变化，请重新核对。')
+      if (original.phase === 'confirmed') return original.receipt
       const send = mobileCapability(client, 'respondAgentInteraction')
       dispatched = true
       const receipt = await send(input)
       if (responses.current.get(originalKey) !== original) return
       adoptResponseReceipt(original, receipt)
       if (original.phase === 'unknown') report('unknown')
-      return receipt
+      return original.receipt
     } catch (error) {
       // Keep a refused choice retryable only on its original page and record.
       if (!dispatched && stillOriginal()) responses.current.set(originalKey, original)
       if (responses.current.get(originalKey) !== original) throw error
+      // A read can confirm this operation before its original transport fails.
+      if (original.phase === 'confirmed') return original.receipt
       original.phase = dispatched ? deliveryOutcome(error, 'interaction') : 'rejected'
       report(dispatched ? original.phase : 'preflight')
       original.message = original.phase === 'unknown'
@@ -145,38 +152,57 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
       throw error
     } finally {
       // The page owns this attempt beyond the ticket's lifetime. Only painting depends on its view.
-      if (responses.current.get(originalKey) === original) void local.save().then(() => { if (mounted.current) redraw(value => value + 1) })
+      if (responses.current.get(originalKey) === original) void local.saveReply('responses', originalKey).then(() => { if (mounted.current) redraw(value => value + 1) })
     }
   }
   function adoptResponseReceipt(attempt: ResponseAttempt, receipt: AgentMuxInteractionOperationReceipt) {
     const input = attempt.original!.input
     if (!agentInteractionOperationReceiptMatches(input, receipt)) throw new Error('确认结果不属于这条答复，没有采用。')
-    if (interactionReceiptPhase(attempt.receipt) === 'completed') return
-    attempt.receipt = receipt
     const phase = interactionReceiptPhase(receipt)
+    if (interactionReceiptPhase(attempt.receipt) === 'completed') return
+    // The device retains the confirmed phase across a reload, not the live receipt.
+    if (attempt.phase === 'confirmed' && (phase === 'saved' || phase === 'unknown')) return
+    attempt.receipt = receipt
     attempt.phase = phase === 'unknown' || phase === 'saved' ? 'unknown' : 'confirmed'
     attempt.message = phase === 'completed' ? '这个请求已完成。'
       : phase === 'saved' ? '答复已保存，送达待确认'
       : phase === 'unknown' ? '还没确认答复是否送达' : '答复已送达，Agent 是否采用待查看。'
   }
-  async function inspectResponse(key: string, attempt: ResponseAttempt): Promise<AgentMuxInteractionOperationReceipt | null> {
-    if (!client || !attempt.original) return null
+  async function inspectResponse(key: string, attempt: ResponseAttempt) {
+    if (!client || !attempt.original || responses.current.get(key) !== attempt) return
     const original = attempt.original
+    const sameOwner = () => responseOwnerMatches(attempt) && client.runtimeOwnerIdentity?.()?.runtimeId === original.runtimeId
+    if (!sameOwner()) {
+      attempt.message = (attempt.phase === 'confirmed' ? '答复已送达。' : '') + '当前连接的不是这条答复所在的 Mac。'
+      redraw(value => value + 1)
+      return
+    }
+    const pending = inspections.get(attempt)
+    const read = pending?.client === client ? pending.read : readResponse(client, key, attempt, original, sameOwner)
+    if (read !== pending?.read) inspections.set(attempt, { client, read })
+    try { await read } finally {
+      if (inspections.get(attempt)?.read === read) inspections.delete(attempt)
+      if (mounted.current) redraw(value => value + 1)
+    }
+  }
+  async function readResponse(source: MobileConversationClient, key: string, attempt: ResponseAttempt,
+    original: NonNullable<ResponseAttempt['original']>, sameOwner: () => boolean) {
+    const current = () => responses.current.get(key) === attempt && sameOwner()
     try {
-      // The original operation is readable after its request or Run has ended.
-      if (!responseOwnerMatches(attempt) || client.runtimeOwnerIdentity?.()?.runtimeId !== original.runtimeId) throw new Error('当前连接的不是这条答复所在的 Mac。')
-      const receipt = await mobileCapability(client, 'inspectAgentInteractionOperation')({ agentSessionId: original.input.agentSessionId, operationId: original.input.operationId })
-      if (responses.current.get(key) !== attempt) return receipt
+      // The original operation remains readable after its request or Run ends.
+      const { agentSessionId, operationId } = original.input
+      const receipt = await mobileCapability(source, 'inspectAgentInteractionOperation')({ agentSessionId, operationId })
+      if (!current()) return
+      const previous = attempt.phase
       if (receipt) adoptResponseReceipt(attempt, receipt)
-      else if (!attempt.receipt) attempt.message = '还没查到确认结果，答复是否送达仍未知。'
-      await local.save()
-      return receipt
+      else if (!attempt.receipt && attempt.phase === 'unknown') attempt.message = '还没查到确认结果，答复是否送达仍未知。'
+      if (attempt.phase !== previous) await local.saveReply('responses', key)
     } catch (error) {
-      if (responses.current.get(key) === attempt && interactionReceiptPhase(attempt.receipt) !== 'completed') {
-        attempt.message = `没有查到答复结果。${errorMessage(error)}`
+      if (current() && interactionReceiptPhase(attempt.receipt) !== 'completed') {
+        attempt.message = (attempt.phase === 'confirmed' ? '答复已送达，最新进展查询失败。' : '没有查到答复结果。') + errorMessage(error)
       }
       throw error
-    } finally { if (mounted.current) redraw(value => value + 1) }
+    }
   }
   const retainedResponses = [...responses.current.forSession(agentSessionId ?? '')].filter(([key, attempt]) =>
     responseOwnerMatches(attempt) && key !== responseEntry?.[0])

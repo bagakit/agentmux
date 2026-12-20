@@ -6,6 +6,8 @@ import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { questionReplyKey, submitQuestionReply,
   questionReplyState, type ConversationQuestionInput, type ConversationQuestionTarget, type QuestionReplyAttempt, type QuestionReplyState } from '@agentmux/client-ui/conversation-question-reply'
 import type { createLocalDrafts } from './local-drafts'
+import type { ConversationConflict } from '../recovery/device-workface'
+import { addressParts } from '../recovery/device-draft-index'
 import { recordQuestionFailure } from './mobile-delivery-diagnostics'
 
 export type MobileQuestionReplyAttempt = QuestionReplyAttempt & { runtimeId: string | null; hostId: string }
@@ -66,7 +68,7 @@ export async function submitMobileQuestionReply(local: Local, sessionId: string,
         if (local.questions.get(key) !== expected) throw new Error('另一个页面更新了这条答复，请核对记录。')
         local.questions.set(key, next)
         notify()
-        const saved = await local.save('durable')
+        const saved = await local.saveReply('questions', key)
         notify()
         if (!saved || local.questions.get(key) !== next) throw new Error(local.saveIssue ?? '答复还没存到这台手机上，恢复设备存储后可以重试。')
         if (next.phase === 'sending' && runtimeId && runtimeId !== client.runtimeOwnerIdentity?.()?.runtimeId) {
@@ -94,17 +96,31 @@ function originalReplyNotApplied(attempt: MobileQuestionReplyAttempt, sessionId:
 }
 export function mobileQuestionReplyState(local: Local, sessionId: string, target: ConversationQuestionTarget, scope: ReplyScope): QuestionReplyState | undefined {
   const attempt = local.questions.get(operationKey(local, sessionId, target, scope))
-  return scope.runtimeId && attempt?.runtimeId === scope.runtimeId && attempt.hostId === scope.hostId ? questionReplyState(attempt) : undefined
+  return scope.runtimeId && attempt?.runtimeId === scope.runtimeId && attempt.hostId === scope.hostId &&
+    questionReplyKey(sessionId, attempt.input) === questionReplyKey(sessionId, target) ? questionReplyState(attempt) : undefined
+}
+export function mobileQuestionConflictVisible(item: ConversationConflict, sessionId: string, scope: ReplyScope): boolean {
+  if (!scope.hostId || !scope.runtimeId || item.bucket !== 'questions' && item.bucket !== 'questionDrafts') return false
+  if (item.bucket === 'questions') {
+    const attempt = item.value as MobileQuestionReplyAttempt
+    return attempt.runtimeId === scope.runtimeId && attempt.hostId === scope.hostId &&
+      (item.key === mobileQuestionKey(sessionId, attempt.input, scope) || item.key === questionReplyKey(sessionId, attempt.input))
+  }
+  const parts = addressParts(item.key)
+  if (parts?.length !== 4 || parts[0] !== sessionId || parts[1] !== scope.runtimeId || parts[2] !== scope.hostId) return false
+  const target = addressParts(parts[3])
+  return target?.length === 5 && target[0] === sessionId && target.every(value => typeof value === 'string' && value.length > 0)
 }
 export async function reconcileMobileQuestionReplies(local: Local, sessionId: string, session?: AgentMuxAgentSession | null, runtimeId?: string | null): Promise<boolean> {
   if (!session || !agentPromptNotApplied(session)) return false
-  let changed = false
+  const saves: Promise<boolean>[] = []
   for (const [key, attempt] of local.questions.forSession(sessionId)) {
     if (attempt.phase !== 'unknown' || key !== mobileQuestionKey(sessionId, attempt.input, attempt) && key !== questionReplyKey(sessionId, attempt.input)) continue
     if (originalReplyNotApplied(attempt, sessionId, session, runtimeId)) {
-      local.questions.set(key, { ...attempt, phase: 'rejected', diagnostic: notAppliedDiagnostic }); changed = true
+      local.questions.set(key, { ...attempt, phase: 'rejected', diagnostic: notAppliedDiagnostic })
+      saves.push(local.saveReply('questions', key))
     }
   }
-  if (changed) await local.save()
-  return changed
+  await Promise.all(saves)
+  return saves.length > 0
 }

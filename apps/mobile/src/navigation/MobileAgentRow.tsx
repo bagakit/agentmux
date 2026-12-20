@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useRef, type ReactNode } from 're
 import { AgentAvatarFace } from '@agentmux/client-ui/components/AgentAvatarFace'
 import { FocusStateMark } from '@agentmux/client-ui/components/FocusStateMark'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
-import { formatMobileClock } from '../presentation/time'
+import { formatMobileClock, formatMobileTime } from '../presentation/time'
 import { mobileAgentStateLabel } from './mobile-agent-status'
 import { mobileNeedsYouReason } from './needs-you'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
@@ -64,21 +64,31 @@ export function MobileAgentRow({ agentSessionId, identity, presentation, refresh
 }
 
 /** One presentation for directory and Zone rows; it never reads or qualifies a Session. */
-export function MobileAgentRowContent({ title, presentation, providerId, detail }: { title: string; presentation?: MobileAgentPresentation | undefined; providerId?: string | undefined; detail?: string | undefined }) {
+export function MobileAgentRowContent({ title, presentation, providerId, detail, availableSession }: {
+  title: string; presentation?: MobileAgentPresentation | undefined; providerId?: string | undefined; detail?: string | undefined
+  availableSession?: { createdAt?: number } | undefined
+}) {
   const state = presentation?.stateMark ?? 'unknown', label = mobileAgentStateLabel(presentation)
   const reason = mobileNeedsYouReason(presentation)
   const recovery = presentation?.recovery ? {
     pending: '待恢复', restoring: '恢复中', failed: '恢复失败', unconfirmed: '恢复待确认'
   }[presentation.recovery] : null
-  const summary = reason ? label : presentation?.recap?.text ?? detail ?? ''
+  // An SDK-only conversation has no Focus title yet. Its creation time identifies
+  // the original object, never its activity or position in the Focus ordering.
+  const provider = providerId ? agentProviderLabel(providerId) : null
+  const provisionalTitle = availableSession && provider ? `${provider} 对话` : null
+  const createdAt = availableSession?.createdAt
+  const creation = formatMobileTime(createdAt)
+  const summary = reason ? label : presentation?.recap?.text ?? detail ?? (provisionalTitle && !creation ? title : '')
   const clock = formatMobileClock(presentation?.lastActivityAt)
   return <>
     <span className="mobile-row-avatar mobile-executor-avatar"><AgentAvatarFace providerId={providerId} appearance={presentation?.avatar} size={24} />
       <span className="mobile-row-status" title={label}><FocusStateMark kind={state} presenceUnknown={presentation?.presenceUnknown} /></span></span>
-    <span className="mobile-row-copy mobile-session-copy"><span className="mobile-row-title"><strong>{title}</strong>{recovery && <small className="mobile-agent-recovery" data-agent-recovery={presentation?.recovery}>{recovery}</small>}</span>
-      <span className="mobile-row-detail"><span className="mobile-session-recap" data-state={reason ?? undefined} title={summary}>{summary}</span>
+    <span className="mobile-row-copy mobile-session-copy"><span className="mobile-row-title"><strong>{provisionalTitle ?? title}</strong>{recovery && <small className="mobile-agent-recovery" data-agent-recovery={presentation?.recovery}>{recovery}</small>}</span>
+      <span className="mobile-row-detail">{(summary || !creation) && <span className="mobile-session-recap" data-state={reason ?? undefined} title={summary}>{summary}</span>}
+        {creation && <time dateTime={new Date(createdAt!).toISOString()}>创建于 {creation}</time>}
         {clock && <time dateTime={new Date(presentation!.lastActivityAt!).toISOString()}>{clock}</time>}</span>
-      <small className="mobile-visually-hidden">{label}{providerId ? ` · ${agentProviderLabel(providerId)}` : ' · 元信息未确认'}</small>
+      <small className="mobile-visually-hidden">{label}{!provider ? ' · 元信息未确认' : !provisionalTitle ? ` · ${provider}` : null}</small>
     </span>
   </>
 }

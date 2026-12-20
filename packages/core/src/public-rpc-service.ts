@@ -397,7 +397,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   }
   /** Read only original host metadata; topology and execution remain with their Core owners. */
   spatialPresentation?(input: { catalog: import('./space-control.js').AgentMuxSpaceCatalog; target: import('./space-control.js').AgentMuxSpaceSelector } & (
-    | { graph: import('./spatial-graph.js').AgentMuxSpatialGraph; presentation?: import('./space-control.js').AgentMuxSpacePresentationSelection; imageSpaceId?: string }
+    | { graph: import('./spatial-graph.js').AgentMuxSpatialGraph; presentation?: import('./space-control.js').AgentMuxSpacePresentationSelection | 'titles'; imageSpaceId?: string }
     | { graph?: never; presentation: 'appearance'; imageSpaceId: string }),
     context: AgentMuxRpcCallContext): Promise<Pick<import('./space-control.js').AgentMuxSpaceCatalog,
       'agentPresentation' | 'motePresentation' | 'appearance' | 'survey'>>
@@ -4461,7 +4461,7 @@ export class AgentMuxRpcService {
           const selector = request.operation === 'space.ls' || request.operation === 'space.inspect' ? request.target as import('./space-control.js').AgentMuxSpaceSelector : {}
           context.signal?.throwIfAborted()
           const catalog = directory ? spatialDirectoryCatalog(state.graph, selector) : spatialCatalog(state.graph, selector)
-          if ((p.presentation === true || p.presentation === 'status') && this.ports.spatialPresentation) Object.assign(catalog,
+          if ((p.presentation === true || p.presentation === 'status' || p.presentation === 'titles') && this.ports.spatialPresentation) Object.assign(catalog,
             await this.ports.spatialPresentation({ graph: state.graph, catalog, target: selector, presentation: p.presentation,
               ...(method === 'space.inspect' && typeof target.spaceId === 'string' ? { imageSpaceId: target.spaceId } : {}) }, context))
           context.signal?.throwIfAborted()

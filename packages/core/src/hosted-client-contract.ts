@@ -238,8 +238,9 @@ export type AgentMuxHostedClient<P extends AgentMuxHostedSessionProjection = 'fu
   sessionObservationScope(): import('./hosted-session-summary.js').AgentMuxHostedSessionScope | null
   /** Read-only whole-directory availability. No snapshot is not an empty directory. */
   sessionObservation(): import('./types.js').AgentMuxHostedSessionObservation
-  /** A definite owner change or disconnect revokes the original observation. */
-  captureControlConnection(): () => boolean
+  /** The default requires an admitted owner. Use "not-revoked" only for diagnostics
+   * from the original connection attempt, which may fail before admission. */
+  captureControlConnection(): (check?: 'admitted' | 'not-revoked') => boolean
   runtimeOwnerIdentity(): AgentMuxRuntimeOwnerIdentity | null
   /** Recheck the admitted Relay event reader without retrying an operation. */
   recheckRelayReader?(): Promise<AgentMuxHostedRelayRecheck>

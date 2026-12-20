@@ -377,7 +377,8 @@ export type AgentMuxSpaceControlRequest = Base & (
   | { operation: 'agent.rename'; agentSessionId: string; name: string | null; expectedNameRevision: number; nameSource?: 'derived' }
   | { operation: 'agent.inspect'; agentSessionId: string }
   | { operation: 'space.rename'; tabId: string; name: string | null; expectedNameRevision: number; nameSource?: 'derived' }
-  | { operation: 'space.ls'; target: AgentMuxSpaceSelector; presentation?: AgentMuxSpacePresentationSelection; directory?: true }
+  /** titles is a provisional list of named positions. No Run observations, attention count or complete membership. */
+  | { operation: 'space.ls'; target: AgentMuxSpaceSelector; presentation?: AgentMuxSpacePresentationSelection | 'titles'; directory?: true }
   | ({ operation: 'space.inspect' } & AgentMuxSpaceAppearanceSelection)
   | { operation: 'space.inspect'; presentation?: AgentMuxSpacePresentationSelection; target: AgentMuxSpaceSelector | { requestId: string } }
   | { operation: 'agent.open'; content:

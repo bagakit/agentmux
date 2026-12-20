@@ -10,6 +10,7 @@ import type { AgentMuxRpcMethod, AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxR
 import type { AgentMuxRpcSubscriptionOptions, AgentMuxRpcSubscription } from './public-rpc-client.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { randomClientRequestId } from './client-request-id.js'
+import { assertSpaceTitlePreview } from './space-title-preview.js'
 import { parseAgentMuxRpcDeviceResult } from './public-rpc-device.js'
 import { parseConnectionOffer } from '@agentmux/relay/offer'
 import type { KeyPair } from '@agentmux/relay/e2ee'
@@ -189,7 +190,9 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
     return { subscriptionId: envelope.subscriptionId as string, dispose: () => opened.subscription.dispose() }
   }
   async forward<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>, context?: AgentMuxRpcCallContext): Promise<AgentMuxRpcResult<M>> {
-    return (await this.exchange(method, params, undefined, context)).value as AgentMuxRpcResult<M>
+    const result = (await this.exchange(method, params, undefined, context)).value
+    if (method === 'space.ls' && (params as AgentMuxRpcParams<'space.ls'>).presentation === 'titles') assertSpaceTitlePreview(result)
+    return result as AgentMuxRpcResult<M>
   }
   dispose(): void {
     if (this.closed) return

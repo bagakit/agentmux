@@ -4,13 +4,14 @@ import { parseGoalDecisionAction } from '@agentmux/demand/goals'
 import { parseMobileAgentCreateIntent, type MobileAgentCreateIntent } from './agent-create-intents'
 import { parseMobileAgentResumeIntent, type MobileAgentResumeIntent } from './agent-resume-intents'
 import { moteQuickDraftKey, parseMoteQuickDraft, parseMoteQuickDrafts, MoteQuickDraftInvalidError, MoteQuickDraftCapacityError, type MoteQuickDraft, type MoteQuickDraftCommit } from './mote-quick-drafts'
-import { parseQuestionReplyAttempt } from '@agentmux/client-ui/conversation-question-reply'
+import { parseQuestionReplyAttempt, questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
 import type { MobileQuestionReplyAttempt } from '../conversation/question-replies'
 import type { AgentSessionHistoryQuestionAnswer } from '@agentmux/core'
 import { parseAgentInputMoteSource } from '@agentmux/core/mote-input-source'
 import { sameOriginalInputWait } from '@agentmux/core/input-receipt-projection'
 import { parseMobileMoteMainInput } from '../conversation/mote-main-input'
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
+import { deviceId as id, addressParts, draftSessionId, validAddress } from './device-draft-index'
 import { isTextBucket, collectDraftGeneration, confirmDraftPublication, draftPageIndex, hasPreparedDrafts, publishDraftPages, readDraftPage, storedDraftPages, unconfirmedDraftText, type DeviceStorage, type DraftPageIndex, type TextBucket, type TextValue, type PreparedDraft } from './device-draft-pages'
 import { DeviceProjectionError, withDeviceStorageLock, DEVICE_WORKFACE_KEY } from './device-storage-lock'
 import { hasConversationReference, MAX_DEVICE_RECORD_BYTES as MAX_BYTES, type StartupWorkface } from './startup-workface'
@@ -18,6 +19,7 @@ import { parseMobileGoalOperationRecord as parseGoalOperation, type MobileGoalOp
 import { validateDeliveryLogId } from '@agentmux/core/delivery-attempt'
 import { validateAgentPromptCondition, validateAgentPromptInputBinding, validateAgentPromptInputKey } from '@agentmux/core/prompt-condition'
 import { isWorkfaceOrigin } from './workface-origin'
+import { deliveryUpdate, sameConversationValue } from './conversation-delivery'
 import type { PromptAttempt, ResponseAttempt } from '../conversation/local-drafts'
 import { parseMobileFileUpload, type MobileFileUpload } from '../conversation/attachments'
 import { parsePresentationRoute, type MobilePresentationRoute } from './presentation-route'
@@ -32,6 +34,7 @@ import { parseMobileModelIntent, type MobileModelIntent } from './model-intents'
 import { mobilePostureIntentKey, parseMobilePostureIntent, type MobilePostureIntent } from './posture-intents'
 
 export { DEVICE_WORKFACE_KEY } from './device-storage-lock'
+export { sameConversationValue } from './conversation-delivery'
 export type MobilePanel = 'conversation' | 'sessions' | 'terminal'
 export type Navigation = { selectedSessionId: string | null; hostUrl: string; panel: MobilePanel }
 export type DraftRecord = { version: 1; drafts: Array<[string, string]>;
@@ -45,21 +48,16 @@ export type DraftRecord = { version: 1; drafts: Array<[string, string]>;
 export const conversationBuckets = ['drafts', 'attempts', 'responses', 'questions', 'questionDrafts', 'moteTextSources', 'attachmentDrafts'] as const
 export type ConversationBucket = typeof conversationBuckets[number]
 export type ConversationValue = string | Omit<PromptAttempt, 'message'> | Omit<ResponseAttempt, 'message' | 'receipt'> | MobileQuestionReplyAttempt | AgentSessionHistoryQuestionAnswer[]
-export type ConversationEdit = { bucket: ConversationBucket; key: string; expected?: ConversationValue | undefined; next?: ConversationValue | undefined }
+export type ConversationEdit = { bucket: ConversationBucket; key: string; expected?: ConversationValue | undefined; next?: ConversationValue | undefined
+  /** This page is editing its preserved answer copy, even if it now equals the primary draft. */
+  answerCopy?: number }
 /** Only unsaved draft text can follow an explicit device-record replacement. */
 export type UnstoredConversationDraft = { key: string; expected: string | undefined; next: string }
 export type ConversationConflict = { bucket: ConversationBucket; key: string; value: ConversationValue }
 /** Facts written by this transaction, excluding later optimistic edits. */
 export type ConversationCommit = { recordId: string | null; conversation: DraftRecord; unconfirmed?: true }
-export type ConversationSave = { failed: Map<string, ConversationEdit>; retry: boolean; baseline: DraftRecord }
-export function sameConversationValue(left: unknown, right: unknown): boolean {
-  if (left === right) return true
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object' || Array.isArray(left) !== Array.isArray(right)) return false
-  if (Array.isArray(left) && Array.isArray(right)) return left.length === right.length && left.every((item, index) => sameConversationValue(item, right[index]))
-  const before = left as Record<string, unknown>, after = right as Record<string, unknown>
-  return Object.keys(before).every(key => sameConversationValue(before[key], after[key])) &&
-    Object.keys(after).every(key => Object.hasOwn(before, key) || after[key] === undefined)
-}
+export type ConversationSave = { failed: Map<string, ConversationEdit>; retry: boolean; baseline: DraftRecord
+  answerBranch?: { index(key: string): number | undefined; retain(key: string, index: number): void } }
 export function conversationStopNotice(record: DraftRecord): string | null {
   for (const [, attempt] of record.attempts) {
     const control = attempt.mainThread ?? attempt.manualInput
@@ -137,6 +135,12 @@ export const MAX_BACKUP_BYTES = 2 * MAX_BYTES
 const MAX_ENTRIES = 256
 export class DeviceHostMismatchError extends Error {}
 export class DeviceWorkfaceRecordChangedError extends Error {}
+export class DeviceConversationCapacityError extends Error {
+  constructor(bucket: ConversationBucket) {
+    const name = bucket === 'questionDrafts' ? '答案草稿' : bucket === 'questions' || bucket === 'responses' ? '答复记录' : '对话记录'
+    super(`这台手机上的${name}已达 ${MAX_ENTRIES} 条。这次修改还没保存，原记录仍保留。请先保留当前页面并复制未保存的内容。`)
+  }
+}
 
 export function emptyDeviceWorkface(): DeviceWorkface {
   return { version: 1, selectedSessionId: null, hostUrl: '', panel: 'conversation', host: null,
@@ -148,7 +152,6 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
     || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) throw invalid()
   return value as Record<string, unknown>
 }
-function id(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 256 }
 function parseMobileGoalOperationRecord(value: unknown): MobileGoalOperationRecord {
   const item = value as MobileGoalOperationRecord
   if (item?.method !== 'goal.delete' || !Object.hasOwn(item.request ?? {}, 'expectedOwner')) return parseGoalOperation(value)
@@ -168,11 +171,36 @@ function validateHost(value: unknown): void {
 function phase(value: unknown): value is PromptAttempt['phase'] {
   return value === 'sending' || value === 'unknown' || value === 'rejected' || value === 'confirmed'
 }
-function entries(value: unknown): Array<[string, unknown]> {
+// Keep historical short keys. Compound keys can exceed a single ID's limit only
+// in their own bucket, with the complete original tuple and bounded components.
+function conversationAddress(bucket: ConversationBucket, key: unknown, value?: unknown): boolean {
+  if (id(key)) return true
+  if (isTextBucket(bucket)) return validAddress(bucket, key)
+  const address = addressParts(key)
+  if (!address) return false
+  if (bucket === 'attempts') {
+    const attempt = value as PromptAttempt | undefined
+    const retained = address.length === 3 && (address[0] === 'retained-prompt' || address[0] === 'refused-prompt')
+    const session = retained ? address[1] : draftSessionId(address)
+    return id(session) && (!retained || id(address[2]) && (!attempt || attempt.operationId === address[2])) &&
+      (!attempt?.manualInput || attempt.manualInput.agentSessionId === session)
+  }
+  if (bucket === 'responses') return (address.length === 3 || address.length === 4) && address.every(id)
+  const scoped = address.length === 4
+  const parts = scoped ? addressParts(address[3]) : address
+  if (!parts || parts.length !== 5 || !parts.every(id)) return false
+  if (scoped && (address[0] !== parts[0] || address[1] !== null && !id(address[1]) ||
+      address[2] !== null && !id(address[2]))) return false
+  if (bucket === 'questionDrafts' || value === undefined) return true
+  const attempt = value as MobileQuestionReplyAttempt
+  return Boolean(attempt?.input?.source && questionReplyKey(parts[0]!, attempt.input) === (scoped ? address[3] : key) &&
+    (!scoped || address[1] === attempt.runtimeId && address[2] === attempt.hostId))
+}
+function entries(value: unknown, bucket: ConversationBucket): Array<[string, unknown]> {
   if (!Array.isArray(value) || value.length > MAX_ENTRIES) throw invalid()
   const found = new Set<string>()
   for (const item of value) {
-    if (!Array.isArray(item) || item.length !== 2 || !id(item[0]) || found.has(item[0])) throw invalid()
+    if (!Array.isArray(item) || item.length !== 2 || !conversationAddress(bucket, item[0], item[1]) || found.has(item[0])) throw invalid()
     found.add(item[0])
   }
   return value
@@ -192,10 +220,10 @@ export function readAttachmentDraft(value: unknown): AttachmentDraft {
 export function parseDraftRecord(value: unknown): DraftRecord {
   const v = record(value, ['version', 'drafts', 'attempts', 'responses', ...['conflicts', 'questions', 'questionDrafts', 'moteTextSources', 'attachmentDrafts'].filter(key => Object.hasOwn(value ?? {}, key))])
   if (v.version !== 1) throw invalid()
-  const drafts = entries(v.drafts), attempts = entries(v.attempts), responses = entries(v.responses)
+  const drafts = entries(v.drafts, 'drafts'), attempts = entries(v.attempts, 'attempts'), responses = entries(v.responses, 'responses')
   for (const [, draft] of drafts) if (!body(draft)) throw invalid()
-  if (v.attachmentDrafts !== undefined) for (const [, draft] of entries(v.attachmentDrafts)) readAttachmentDraft(draft)
-  if (v.moteTextSources !== undefined) for (const [, source] of entries(v.moteTextSources)) {
+  if (v.attachmentDrafts !== undefined) for (const [, draft] of entries(v.attachmentDrafts, 'attachmentDrafts')) readAttachmentDraft(draft)
+  if (v.moteTextSources !== undefined) for (const [, source] of entries(v.moteTextSources, 'moteTextSources')) {
     if (!id(source)) throw invalid()
     let key: unknown
     try { key = JSON.parse(source) } catch { throw invalid() }
@@ -224,7 +252,7 @@ export function parseDraftRecord(value: unknown): DraftRecord {
     if (attempt.logId !== undefined) validateDeliveryLogId(attempt.logId)
     if (attempt.textSource !== undefined) {
       const source = record(attempt.textSource, ['key', 'recordId'])
-      if (!id(source.key) || source.recordId !== null && !id(source.recordId)) throw invalid()
+      if (!validAddress('drafts', source.key) || source.recordId !== null && !id(source.recordId)) throw invalid()
     }
     if (attempt.admissionIntent !== undefined) {
       const intent = record(attempt.admissionIntent, ['kind'])
@@ -292,7 +320,7 @@ export function parseDraftRecord(value: unknown): DraftRecord {
   }
   for (const [key, item] of responses) {
     const attempt = record(item, ['phase', ...Object.hasOwn(item ?? {}, 'original') ? ['original'] : []])
-    if (!phase(attempt.phase)) throw invalid()
+    if (!phase(attempt.phase) || !id(key) && attempt.original === undefined) throw invalid()
     if (attempt.original !== undefined) {
       const original = record(attempt.original, ['input', 'hostId', 'runtimeId'])
       const input = record(original.input, ['agentSessionId', 'expectedRun', 'operationId', 'expectedRequest', 'response',
@@ -309,12 +337,12 @@ export function parseDraftRecord(value: unknown): DraftRecord {
             key !== JSON.stringify([input.agentSessionId, run.runId, request.id, input.operationId])) || !body(JSON.stringify(input))) throw invalid()
     }
   }
-  if (v.questions !== undefined) for (const [, item] of entries(v.questions)) {
+  if (v.questions !== undefined) for (const [, item] of entries(v.questions, 'questions')) {
     const attempt = parseQuestionReplyAttempt(item), scope = item as MobileQuestionReplyAttempt
     if (attempt.input.moteSource !== undefined) parseAgentInputMoteSource(attempt.input.moteSource)
     if (!(scope.runtimeId === null || id(scope.runtimeId)) || !id(scope.hostId) || !attempt.input.answers.length) throw invalid()
   }
-  if (v.questionDrafts !== undefined) for (const [, item] of entries(v.questionDrafts)) {
+  if (v.questionDrafts !== undefined) for (const [, item] of entries(v.questionDrafts, 'questionDrafts')) {
     if (!Array.isArray(item) || item.length > MAX_ENTRIES) throw invalid()
     const ids = new Set<string>()
     for (const answer of item) {
@@ -327,7 +355,7 @@ export function parseDraftRecord(value: unknown): DraftRecord {
     if (!Array.isArray(v.conflicts)) throw invalid()
     for (const item of v.conflicts) {
       const c = record(item, ['bucket', 'key', 'value'])
-      if (!conversationBuckets.some(bucket => bucket === c.bucket) || !id(c.key)) throw invalid()
+      if (!conversationBuckets.some(bucket => bucket === c.bucket)) throw invalid()
       parseDraftRecord({ version: 1, drafts: [], attempts: [], responses: [], [String(c.bucket)]: [[c.key, c.value]] })
     }
   }
@@ -582,7 +610,7 @@ export class DeviceWorkfaceStore {
   }
 
   private setText(conversation: DraftRecord, bucket: TextBucket, key: string, value: string | undefined): DraftRecord {
-    if (!id(key)) throw invalid()
+    if (!validAddress(bucket, key)) throw invalid()
     if (value !== undefined) parseDraftRecord({ version: 1, drafts: [], attempts: [], responses: [], [bucket]: [[key, value]] })
     const previous = conversation[bucket] ?? [], at = previous.findIndex(([id]) => id === key)
     if (at < 0 && value === undefined || at >= 0 && previous[at]![1] === value) return conversation
@@ -594,7 +622,7 @@ export class DeviceWorkfaceStore {
       const { [bucket]: _removed, ...rest } = conversation
       return rest
     }
-    if (rows.length > MAX_ENTRIES) throw invalid()
+    if (rows.length > MAX_ENTRIES) throw new DeviceConversationCapacityError(bucket)
     return { ...conversation, [bucket]: rows }
   }
   private refresh(startup?: StartupWorkface): void {
@@ -1129,34 +1157,58 @@ export class DeviceWorkfaceStore {
       throw error
     })
   }
-  private applyConversationEdits(value: DeviceWorkface, captured: readonly ConversationEdit[], recordId: string | null): DeviceWorkface {
+  private applyConversationEdits(value: DeviceWorkface, captured: readonly ConversationEdit[], recordId: string | null,
+    copies?: Map<string, number>, branch?: ConversationSave['answerBranch']): DeviceWorkface {
     const conversation = { ...value.conversation }
     const buckets = conversation as Record<ConversationBucket, Array<[string, ConversationValue]>>
     let changed = false
     for (const edit of captured) {
-      if (!conversationBuckets.includes(edit.bucket) || !id(edit.key)) throw invalid()
+      if (!conversationBuckets.includes(edit.bucket) || edit.next === undefined && !conversationAddress(edit.bucket, edit.key)) throw invalid()
       const items = buckets[edit.bucket] ?? []
       const at = items.findIndex(([key]) => key === edit.key), current = at < 0 ? undefined : items[at]![1]
-      if (sameConversationValue(current, edit.next)) continue
+      // A queued keystroke may have been captured before its predecessor's receipt.
+      // Recheck branch ownership under the same lock as the primary row.
+      const answer = edit.bucket === 'questionDrafts'
+      const copy = answer ? branch?.index(edit.key) ?? edit.answerCopy : undefined
+      if (copy === undefined && sameConversationValue(current, edit.next) &&
+          (!answer || sameConversationValue(current, edit.expected))) continue
       if (edit.next !== undefined) parseDraftRecord({ version: 1, drafts: [], attempts: [], responses: [], [edit.bucket]: [[edit.key, edit.next]] })
-      if ((value.recordId ?? null) !== recordId || !sameConversationValue(current, edit.expected)) {
+      const sameRecord = (value.recordId ?? null) === recordId
+      const delivery = sameRecord ? deliveryUpdate(edit, current) : undefined
+      if (copy !== undefined || !sameRecord || delivery?.conflict || !delivery && !sameConversationValue(current, edit.expected)) {
         if (edit.next !== undefined) {
           const conflicts = conversation.conflicts ?? []
           const conflict = { bucket: edit.bucket, key: edit.key, value: edit.next }
-          if (!conflicts.some(item => sameConversationValue(item, conflict))) {
+          // Indices never shift within one record. Equal text on two pages is
+          // two drafts. Only a previously acknowledged slot can be updated.
+          if (answer) {
+            const prior = sameRecord && copy !== undefined ? conflicts[copy] : undefined
+            const index = copy !== undefined && prior?.bucket === edit.bucket && prior.key === edit.key &&
+              sameConversationValue(prior.value, edit.expected) ? copy : conflicts.length
+            copies?.set(edit.key, index)
+            if (sameConversationValue(conflicts[index], conflict)) continue
+            conversation.conflicts = conflicts.slice()
+            conversation.conflicts[index] = conflict
+            changed = true
+          } else if (!conflicts.some(item => sameConversationValue(item, conflict))) {
             conversation.conflicts = [...conflicts, conflict]
             changed = true
           }
         }
-        continue
+        // A competing stop is retained separately. Its matching input
+        // receipt can still advance the original row.
+        if (!delivery) continue
       }
+      const next = delivery?.value ?? edit.next
+      if (delivery && sameConversationValue(current, next)) continue
       if (buckets[edit.bucket] === value.conversation[edit.bucket]) buckets[edit.bucket] = items.slice()
       const rows = buckets[edit.bucket]
-      if (edit.next === undefined) rows.splice(at, 1)
-      else rows[at < 0 ? rows.length : at] = [edit.key, edit.next]
+      if (next === undefined) rows.splice(at, 1)
+      else rows[at < 0 ? rows.length : at] = [edit.key, next]
       changed = true
     }
-    if (conversationBuckets.some(bucket => (conversation[bucket]?.length ?? 0) > MAX_ENTRIES)) throw invalid()
+    const full = conversationBuckets.find(bucket => (conversation[bucket]?.length ?? 0) > MAX_ENTRIES)
+    if (full) throw new DeviceConversationCapacityError(full)
     return changed ? { ...value, conversation } : value
   }
   private conversationReceipt(source: DraftRecord, baseline?: DraftRecord): DraftRecord {
@@ -1180,12 +1232,12 @@ export class DeviceWorkfaceStore {
     this.conversationSources.set(copy, source)
     return copy
   }
-  editConversation(edits: ConversationEdit[], recordId: string | null, focusedText = false, save?: ConversationSave): Promise<ConversationCommit> {
+  editConversation(edits: ConversationEdit[], recordId: string | null, focused = false, save?: ConversationSave): Promise<ConversationCommit> {
     const captured = structuredClone(edits)
     const address = (edit: ConversationEdit) => edit.bucket + ':' + edit.key
     const pendingEdits = () => {
       if (!save?.retry || !save.failed.size) return captured
-      const pending = new Map(focusedText ? [] : save.failed)
+      const pending = new Map(focused ? [] : save.failed)
       for (const edit of captured) {
         const key = address(edit), previous = save.failed.get(key)
         pending.set(key, previous ? { ...edit, expected: previous.expected } : edit)
@@ -1193,11 +1245,13 @@ export class DeviceWorkfaceStore {
       return [...pending.values()]
     }
     let pageEdits: ConversationEdit[] | undefined
+    const copies = new Map<string, number>()
     const change = (value: DeviceWorkface) => {
+      copies.clear()
       const pending = pendingEdits()
       pageEdits = pending.length <= 2 && new Set(pending.map(edit => edit.bucket)).size === pending.length &&
         pending.every(edit => isTextBucket(edit.bucket) && (edit.next === undefined || typeof edit.next === 'string')) ? pending : undefined
-      if (!pageEdits) return this.applyConversationEdits(value, pending, recordId)
+      if (!pageEdits) return this.applyConversationEdits(value, pending, recordId, copies, save?.answerBranch)
       let conversation = value.conversation
       for (const edit of pageEdits) {
         const bucket = edit.bucket as TextBucket, current = conversation[bucket]?.find(([id]) => id === edit.key)?.[1]
@@ -1208,20 +1262,29 @@ export class DeviceWorkfaceStore {
     }
     const receipt = (committed: DeviceWorkface): ConversationCommit => {
       if (save && !save.retry && save.failed.size) return { recordId, conversation: save.baseline, unconfirmed: true }
-      if (!focusedText || !pageEdits?.length) {
+      for (const [key, index] of copies) save?.answerBranch?.retain(key, index)
+      if (!focused) {
         return { recordId, conversation: this.conversationReceipt(committed.conversation, save?.baseline) }
       }
       const partial: DraftRecord = { version: 1, drafts: [], attempts: [], responses: [] }
-      for (const edit of captured) {
-        const bucket = edit.bucket as TextBucket
-        partial[bucket] = structuredClone(committed.conversation[bucket]?.filter(([id]) => id === edit.key) ?? [])
+      // Replacing an active operation can retain its predecessor in the
+      // same bucket. Return all affected rows in a single pass per bucket.
+      const keys = new Map<ConversationBucket, Set<string>>()
+      for (const { bucket, key } of captured) {
+        const group = keys.get(bucket) ?? new Set<string>()
+        group.add(key)
+        keys.set(bucket, group)
+      }
+      for (const [bucket, group] of keys) {
+        const rows = committed.conversation[bucket]?.filter(([id]) => group.has(id)) ?? []
+        Object.assign(partial, { [bucket]: structuredClone(rows) })
       }
       if (committed.conversation.conflicts) partial.conflicts = structuredClone(committed.conversation.conflicts)
       return { recordId: committed.recordId ?? null, conversation: partial }
     }
     const settled = (committed: ConversationCommit) => {
       if (save && !committed.unconfirmed) {
-        if (focusedText) for (const edit of captured) save.failed.delete(address(edit))
+        if (focused) for (const edit of captured) save.failed.delete(address(edit))
         else save.failed.clear()
       }
       return committed
