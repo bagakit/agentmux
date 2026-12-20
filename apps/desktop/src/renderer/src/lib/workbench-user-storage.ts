@@ -19,6 +19,9 @@ const object = (value: unknown): value is Record<string, unknown> => Boolean(val
 const fragmentKey = (name: DesktopFragmentName) => 'desktop-fragment:' + name
 const names = Object.keys(DESKTOP_FRAGMENT_KEYS) as DesktopFragmentName[]
 
+// New Desktop members have no Web Storage predecessor to import or fence.
+const nativeOnly = (name: DesktopFragmentName) => name === 'browserProfileTextDrafts' || name === 'automationSavedFilters'
+
 type QueueAttempt = Map<string, Set<string>>
 type InputQueueEviction = { ownerKey: string; entry: Record<string, unknown> }
 const missingQueues: Record<string, unknown> = {}
@@ -112,7 +115,8 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
   }
   const read = <N extends DesktopFragmentName>(name: N): DesktopFragmentValues[N] => {
     if (!ready.has(name)) throw new Error('Original ' + name + ' data is not yet readable. Current input and original bytes are retained.')
-    return fragments()[name] as DesktopFragmentValues[N]
+    const members = fragments()
+    return (nativeOnly(name) && !Object.hasOwn(members, name) ? null : members[name]) as DesktopFragmentValues[N]
   }
   const hydrate = async (readOriginal = false) => {
     if (readOriginal) {
@@ -265,7 +269,7 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
         const native = fragments()
         let source: Storage | undefined
         for (const name of names) {
-          if (name === 'browserProfileTextDrafts' || ready.has(name) || Object.hasOwn(native, name)) continue
+          if (nativeOnly(name) || ready.has(name) || Object.hasOwn(native, name)) continue
           source ??= original()
           if (name === 'moteAvatarSaveDrafts') {
             const count = source.length
@@ -292,8 +296,7 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
       const work = (async () => {
         await hydrate()
         let value = fragments()[name] as DesktopFragmentValues[N]
-        if (!Object.hasOwn(fragments(), name) && name === 'browserProfileTextDrafts') {
-          // The structured Profile text member has no Desktop localStorage predecessor.
+        if (!Object.hasOwn(fragments(), name) && nativeOnly(name)) {
           value = null as DesktopFragmentValues[N]
         } else if (!Object.hasOwn(fragments(), name)) {
           const source = original(), held: [string, string][] = []

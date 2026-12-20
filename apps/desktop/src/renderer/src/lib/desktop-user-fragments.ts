@@ -10,6 +10,7 @@ export const DESKTOP_FRAGMENT_KEYS = {
   moteFloating: 'agentmux.leader-topic-floating.v1',
   moteAvatarSaveDrafts: 'agentmux.mote-avatar-save-draft.v1:',
   automationBatches: 'agentmux.automation-batches.v1',
+  automationSavedFilters: 'agentmux.automation-saved-filters.v1',
   globalGoalPatrolOperation: 'agentmux.global-goal-patrol.operation.v1',
   profileEnvironmentDrafts: 'agentmux.browser-profile-environment-drafts.v1'
 } as const
@@ -22,6 +23,7 @@ export type DesktopFragmentValues = {
   moteFloating: string | null
   moteAvatarSaveDrafts: Record<string, string>
   automationBatches: string | null
+  automationSavedFilters: string | null
   globalGoalPatrolOperation: string | null
   profileEnvironmentDrafts: string | null
 }

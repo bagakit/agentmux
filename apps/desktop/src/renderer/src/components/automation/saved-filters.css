@@ -1,0 +1,17 @@
+.aw-filters .aw-saved-toggle[aria-expanded=true]:not(.agent-button) { color: var(--green-text); background: var(--aw-tint) }
+.aw-saved {
+  flex: 1 0 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
+  border-top: 1px solid var(--aw-line); padding-block-start: 8px;
+}
+.aw-saved :is(form, li, div) { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.aw-saved form input {
+  flex: 1 1 0; min-width: 0; max-width: 24em; font: inherit; color: var(--text);
+  background: var(--surface-1); border: 1px solid var(--aw-line); border-radius: var(--radius);
+  min-height: 32px; padding: 5px 9px;
+}
+.aw-saved form button:not(.agent-button):enabled { color: var(--green-text) }
+.aw-saved ul { display: grid; margin: 0; padding: 3px; max-height: min(22dvh, 172px); overflow: auto; overscroll-behavior: contain }
+.aw-saved li > button:first-child:not(.agent-button) { flex: 1; justify-content: flex-start; color: var(--text) }
+.aw-saved li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.aw-saved li small { margin-inline-start: auto; color: var(--amber-text) }
+.aw-saved div button, .aw-saved form button { flex-shrink: 0 }
