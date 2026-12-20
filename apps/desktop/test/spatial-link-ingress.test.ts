@@ -13,7 +13,7 @@ const settled = async () => { await new Promise(resolve => setImmediate(resolve)
 const capsuleId = '4JkN7Q2vR8sW'
 const capsule = () => formatAmuxObjectLink({ kind: 'capsule', capsuleId })
 const capsuleResult = (operationId: string): CapsuleOpenResult => ({ capsuleId, operationId,
-  endpoint: { status: 'available', url: 'http://127.0.0.1:43879/', instanceId: '3LkM7P2vR8sQ' },
+  endpoint: { status: 'available', url: 'http://127.0.0.1:43879/', port: 43879, observedAt: 1, instanceId: '3LkM7P2vR8sQ' },
   rendering: { status: 'available', browserId: 'original-browser', tabId: 'original-tab', regionId: 'original-region' } })
 function ports() {
   const requests: AgentMuxControlFocusRequest[] = [], signals: AbortSignal[] = []
@@ -29,6 +29,27 @@ function ports() {
   return { requests, signals, execute, report: vi.fn() }
 }
 describe('the single native spatial link ingress', () => {
+  it('waits for confirmation of the addressed message even when Human Context was already visible', async () => {
+    const ingress = new SpatialLinkIngress(), p = ports()
+    const address = { chatId: 'iP9W3FAcvTq8', messageId: 'au1R2p3H5NYE' }
+    const target = { kind: 'human-chat' as const, ...address }
+    const raw = formatAmuxObjectLink(target)
+    const pending = ingress.receive(raw)
+    let exact = false
+    ingress.ready(async (request, signal) => {
+      const response = await p.execute(request, signal)
+      if (response.operation !== 'focus') throw Error('Expected a focus request.')
+      response.navigation.selection.surface = response.navigation.selection.mainSurface = 'human-context'
+      response.presentation.humanChat = exact ? address : { chatId: address.chatId }
+      return response
+    }, p.report)
+    await expect(pending).resolves.toContain('unconfirmed')
+    exact = true
+    await expect(ingress.receive(raw)).resolves.toBeNull()
+    expect(p.requests.map(call => call.target)).toEqual([target, target])
+    expect(p.report).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps a valid pending navigation when a legacy Recall link cannot name the original library', async () => {
     const ingress = new SpatialLinkIngress(), p = ports()
     const original = ingress.receive(zone('original-zone'))
@@ -271,7 +292,7 @@ it.each(['ambiguous', 'unconfirmed', 'missing', 'wrong-runtime'] as const)('keep
 it('cancels only an old Node lookup when a later native URL arrives', async () => {
   const ingress = new SpatialLinkIngress(), p = ports(), host = hostPorts()
   let finish!: (result: NodeLocateResult) => void
-  host.locate = vi.fn(async () => await new Promise(resolve => { finish = resolve }))
+  host.locate = vi.fn(async () => await new Promise<NodeLocateResult>(resolve => { finish = resolve }))
   ingress.ready(p.execute, p.report, undefined, host)
   const first = ingress.receive('amux://host/studio'); const second = ingress.receive(zone('newer'))
   expect(await first).toContain('superseded')

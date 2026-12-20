@@ -12,6 +12,7 @@ import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 const local = { transport: 'unix', principal: { kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'current') } } as const
 const document = { windowId: 'main', documentGeneration: 'original' }
 const personal = { ...document, surface: 'human-context' } as const
+const linked = { target: { kind: 'human-chat', chatId: 'Kzd5Qt1abCSX', messageId: 'RZKvsfW7q8xy' }, inputPolicy: 'preserve' } as const
 const ordinary = { ...document, surface: 'space' } as const
 const request = (id: string, method: string, params: unknown) => ({ jsonrpc: '2.0', id, method, params })
 const denied = { error: { data: { code: 'CONTROL_PERMISSION_DENIED' } } }
@@ -36,6 +37,7 @@ it('prevents SSH stdio from acquiring Unix page authority while forwarding ordin
     const focus = { target: { kind: 'surface', surface: 'human-context' }, inputPolicy: 'preserve' }
     const forbidden = [request('grant', 'app.permission.grant', { ...personal, operationId: 'test', runId: 'run', agentSessionId: 'caller', allow: ['focus'] }),
       request('revoke', 'app.permission.revoke', { grantId: 'grant' }), request('list', 'app.permission.ls', {}),
+      request('linked', 'app.focus', linked), request('linked-alias', 'space.focus', { ...linked, caller }),
       request('open', 'app.focus', focus), request('alias', 'space.focus', { ...focus, caller }),
       request('scroll', 'app.scroll', { ...personal, viewport: 'main', direction: 'down', caller }),
       request('agent', 'app.capture', { target: personal, caller }), request('user', 'app.capture', { target: personal }),
@@ -95,6 +97,7 @@ it('keeps ordinary and single forwarded captures, and rechecks a direct private 
   try {
     const { grant } = await host.call('app.permission.grant', { ...personal, operationId: 'approval', runId: 'run-managed',
       agentSessionId: 'managed', allow: ['capture'] }, local)
+    expect(await forward.receive(request('linked', 'app.focus', { ...linked, caller: owner.credentials }), channel)).toMatchObject(denied)
     expect(await forward.receive([capture, safe, original], channel)).toMatchObject([
       { id: 'restricted', ...denied }, { id: 'ordinary', result: { target: ordinary } }, { id: 'person', result: { target: personal } }])
     expect(pixels).toHaveLength(2)
@@ -111,4 +114,41 @@ it('keeps ordinary and single forwarded captures, and rechecks a direct private 
     release.resolve()
     await host.dispose(); await desktop.dispose(); await owner.close()
   }
+})
+
+it('binds saved chat navigation to the same Agent, page and live focus grant as opening Human Context', async () => {
+  const { focusFacts } = await import('./fixtures/desktop-focus-facts.js')
+  const owner = await rpcOwnerFixture(['managed'])
+  const client = Object.assign(owner.client, { runtimeOwnerIdentity: () => ({ runtimeId: 'runtime', availability: 'connected' }) })
+  const navigated = vi.fn()
+  const desktop = new AgentMuxRpcService({
+    coreClients: () => [{ hostId: 'local', client: client as never }],
+    approvePageGrant: async () => true,
+    windows: { call: async () => ({ windows: [{ ...document, target: null, presentation: 'visible', focused: true,
+      bounds: { x: 0, y: 0, width: 100, height: 100 } }], recordedOperation: null }) },
+    execute: async (request, _, context) => {
+      if (request.operation !== 'focus' || request.target.kind !== 'human-chat') throw Error('Wrong operation')
+      expect(context?.authorizePageFocus).toBeTypeOf('function')
+      await context!.authorizePageFocus!()
+      navigated(request.target)
+      const result = focusFacts(request)
+      result.navigation.selection.surface = result.navigation.selection.mainSurface = 'human-context'
+      result.presentation = { ...result.presentation, state: 'main-visible', provenance: 'observed', tabId: null, regionId: null,
+        humanChat: { chatId: linked.target.chatId, messageId: linked.target.messageId } }
+      return result
+    }
+  })
+  const channel: AgentMuxRpcConnection = { ...local, signal: new AbortController().signal, stream: true,
+    afterResponse: [], send: vi.fn(), activate: vi.fn(), cancel: async () => true }
+  const forward = new AgentMuxRpcDispatcher(desktop)
+  const navigate = () => forward.receive(request('open', 'app.focus', { ...linked, caller: owner.credentials }), channel)
+  try {
+    expect(await navigate()).toMatchObject(denied)
+    const { grant } = await desktop.call('app.permission.grant', { ...personal, operationId: 'approval',
+      runId: 'run-managed', agentSessionId: 'managed', allow: ['focus'] }, local)
+    expect(await navigate()).toMatchObject({ result: { navigation: { requested: linked.target, state: 'applied' } } })
+    await desktop.call('app.permission.revoke', { grantId: grant.grantId }, local)
+    expect(await navigate()).toMatchObject(denied)
+    expect(navigated).toHaveBeenCalledExactlyOnceWith(linked.target)
+  } finally { await desktop.dispose(); await owner.close() }
 })

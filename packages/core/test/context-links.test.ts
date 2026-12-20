@@ -40,3 +40,36 @@ it('rejects invented credentials and ambiguous or malformed targets on either si
     expect(() => result('context.resolve-link', address, url)).toThrow(expect.objectContaining({code:'CONTROL_PROTOCOL_ERROR'}))
   }
 })
+
+it('routes only a single valid archive address through the compiled focus CLI', async () => {
+  const { ObjectCliProbe } = await import('./helpers/object-cli-rpc.js')
+  const probe = new ObjectCliProbe()
+  try {
+    await probe.start()
+    const run = (...flags: string[]) => probe.run(['app', 'focus', '--human-chat', detail.url, ...flags])
+    expect(JSON.parse((await run()).stderr).error.code).toBe('CLI_ROUTE_PROBE')
+    expect(probe.requests).toEqual([expect.objectContaining({ method: 'app.focus', params: expect.objectContaining({
+      target: { ...chat, messageId: '123456789DEF' }, inputPolicy: 'preserve'
+    }) })])
+    expect(JSON.parse((await run('--surface','survey')).stderr).error.code).toBe('INVALID_CLI_ARGUMENT')
+    expect(probe.requests).toHaveLength(1)
+  } finally { await probe.stop() }
+})
+
+it('requires visible evidence of the exact personal archive target in focus receipts', async () => {
+  const { parseDesktopFocusRequest, parseDesktopFocusSuccessReceipt } = await import('../src/desktop-focus-parser.js')
+  const { focusFacts } = await import('./fixtures/desktop-focus-facts.js')
+  const metadata = { schemaVersion: 5, requestId: 'chat', operation: 'focus' }
+  const target = { ...chat, messageId: '123456789DEF' }
+  const request = parseDesktopFocusRequest({ ...metadata, target })
+  const { operation: _op, ...facts } = focusFacts(request)
+  const humanChat = { chatId: target.chatId, messageId: target.messageId }
+  const result = { ...facts, navigation: { ...facts.navigation, selection: { ...facts.navigation.selection,
+    mainSurface: 'human-context', surface: 'human-context' } },
+    presentation: { ...facts.presentation, state: 'main-visible', provenance: 'observed', tabId: null, regionId: null, humanChat } }
+  const receipt = { ...metadata, ok: true, result }
+  expect(parseDesktopFocusSuccessReceipt(receipt)).toEqual(receipt)
+  for (const change of [{ humanChat: { chatId: target.chatId } }, { state: 'covered' }, { humanChat: { ...humanChat, chatId: 'abcdef123456' } }])
+    expect(() => parseDesktopFocusSuccessReceipt({ ...receipt, result: { ...result, presentation: { ...result.presentation, ...change } } })).toThrow()
+  expect(() => parseDesktopFocusRequest({ ...metadata, target: { ...target, source } })).toThrow()
+})

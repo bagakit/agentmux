@@ -4,6 +4,19 @@ import { formatAmuxSharing, formatSessionAddress, formatRegionAddress, formatTab
   formatSpaceAddress, formatZoneAddress, formatMoteAddress, formatHostAddress, formatAmuxObjectLink, parseAmuxObjectLink, type AmuxObjectLinkTarget } from '../src/sharing.js'
 
 describe('amux object sharing', () => {
+  it('keeps chat and message addresses opaque and canonical', () => {
+    const chat = { kind: 'human-chat' as const, chatId: 'Kzd5Qt1abCSX' }
+    const url = 'amux://context/human/chat/Kzd5Qt1abCSX'
+    expect(formatAmuxObjectLink(chat)).toBe(url)
+    expect(parseAmuxObjectLink(url)).toEqual(chat)
+    const message = { ...chat, messageId: 'RZKvsfW7q8xy' }
+    expect(formatAmuxObjectLink(message)).toBe(url + '/message/RZKvsfW7q8xy')
+    expect(parseAmuxObjectLink(formatAmuxObjectLink(message))).toEqual(message)
+    for (const value of [url + '/message/', url + '/message/01', url + '/other', url + '?access=read', url + '#text', url.replace('K', '%4B')])
+      expect(() => parseAmuxObjectLink(value)).toThrow()
+    expect(() => formatAmuxObjectLink({ ...chat, chatId: 'account/channel' })).toThrow()
+  })
+
   it('round-trips one original Group and rejects authority or execution additions', () => {
     const original = { kind: 'mote-group' as const, groupId: 'original/group' }
     expect(formatAmuxObjectLink(original)).toBe('amux://mote-group/original%2Fgroup')

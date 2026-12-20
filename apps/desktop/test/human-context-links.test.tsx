@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
+import { locateHumanLink, openHumanLink, releaseHumanLink } from '../src/renderer/src/lib/human-context-links'
 import { api } from '../src/renderer/src/lib/api'
 import { HumanInbox } from '../src/renderer/src/components/human-context/HumanInbox'
 import { HumanMessage } from '../src/renderer/src/components/human-context/HumanMessage'
@@ -103,4 +104,59 @@ it('keeps the same action available after a lookup error and a clipboard error',
   expect(button.getAttribute('data-copy-state')).toBe('copied')
   expect(call.mock.calls).toEqual(Array(3).fill(['context.link', address]))
   expect(copy.mock.calls).toEqual([[response.url], [response.url]])
+})
+
+const chat = { kind: 'human-chat' as const, chatId: 'Kzd5Qt1abCSX' }
+const target = { ...chat, messageId: 'RZKvsfW7q8xy' }
+
+it('opens a cold linked details-only message without collecting and returns to the original chat', async () => {
+  const current = { ...event, text: '', retained: 'metadata' as const }
+  const record = { ...conversation, retention: 'metadata' as const, latest: current }
+  const call = vi.spyOn(api.userContext, 'call')
+    .mockResolvedValueOnce(address)
+    .mockResolvedValueOnce({ sources: [record], next: null })
+    .mockResolvedValueOnce({ source, events: [current], next: null })
+    .mockResolvedValueOnce({ sources: [record], next: null })
+    .mockResolvedValue({ source, events: [current], next: null })
+  const link = await locateHumanLink(target)
+  expect(call.mock.calls[0]).toEqual(['context.resolve-link', { url: 'amux://context/human/chat/Kzd5Qt1abCSX/message/RZKvsfW7q8xy' }])
+  expect(call.mock.calls[2]?.[1]).toMatchObject({ source, anchor: event.sequence })
+  openHumanLink(link)
+  try {
+    await dom.render(<HumanInbox />)
+    expect(dom.container.querySelector('[data-selected=true][data-message-id=m]')).toBeTruthy()
+    expect(dom.container.querySelector('.hi-room')?.textContent).not.toContain(event.text)
+    await dom.click('.hi-context-reader .hi-search-summary button')
+    expect(dom.container.querySelector('.hi-context-reader')).toBeNull()
+    expect(dom.container.querySelector('.hi-room')).toBeTruthy()
+    expect(call.mock.calls.every(([name]) => ['context.sources', 'context.history', 'context.resolve-link'].includes(name))).toBe(true)
+  } finally { releaseHumanLink(link) }
+})
+
+it('preserves the original reader when an address or its original record is unavailable', async () => {
+  const call = vi.spyOn(api.userContext, 'call')
+    .mockResolvedValueOnce({ source })
+    .mockResolvedValueOnce(address)
+    .mockResolvedValueOnce({ sources: [{ ...conversation, source: { ...source, accountId: 'elsewhere' } }], next: null })
+  await expect(locateHumanLink(target)).rejects.toThrow('original saved message')
+  await expect(locateHumanLink(target)).rejects.toThrow('original saved chat')
+  for (const changed of [{ ...event, id: 'another' }, { ...event, sequence: 72 }, { ...event, deleted: true as const }]) {
+    call.mockResolvedValueOnce(address).mockResolvedValueOnce({ sources: [conversation], next: null })
+      .mockResolvedValueOnce({ source, events: [changed], next: null })
+    await expect(locateHumanLink(target)).rejects.toThrow(changed.sequence === event.sequence ? 'no longer available' : 'Could not verify this saved version')
+  }
+  await dom.render(<HumanMessage source={source} event={{ ...event, text: '', deleted: true }}
+    revision="current" self={undefined} continuation={false} />)
+  expect(dom.container.querySelector(messageLink)).toBeNull()
+})
+
+it('does not revive a cancelled chat navigation on a later mount', async () => {
+  const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce({ source })
+    .mockResolvedValue({ sources: [conversation], next: null })
+  const reading = await locateHumanLink(chat)
+  openHumanLink(reading)
+  releaseHumanLink(reading)
+  await dom.render(<HumanInbox />)
+  expect(dom.container.querySelector('.hi-room')).toBeNull()
+  expect(call.mock.calls.some(([name]) => name === 'context.history')).toBe(false)
 })
