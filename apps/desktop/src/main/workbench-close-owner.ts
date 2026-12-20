@@ -332,7 +332,10 @@ export class WorkbenchCloseOwner implements SpaceClosePort {
         while (this.writes.has(record.operationId)) await this.writes.get(record.operationId)
         if (record.diskDurability !== 'confirmed') return structuredClone(record)
         const committed = parseSpaceCloseCommitResult(await this.ports.commit(record))
-        const outcome = committed.clientProjection.retainedRegions.length || record.resources.some(r => r.outcome !== 'acknowledged') ? 'partial'
+        // Keeping the workface visible while a spatial write is unconfirmed
+        // is not proof that a partial close reached the original document.
+        const outcome = !committed.clientProjection.applied && committed.spatialContribution.save?.diskDurability === 'unconfirmed' ? 'unknown'
+          : committed.clientProjection.retainedRegions.length || record.resources.some(r => r.outcome !== 'acknowledged') ? 'partial'
           : committed.clientProjection.applied && committed.clientProjection.save?.diskDurability === 'confirmed' && committed.spatialContribution.save?.diskDurability === 'confirmed' ? 'applied' : 'unknown'
         // A malformed/partial source envelope cannot erase already-held ACKs or
         // certify missing projection rows as a completed close.
