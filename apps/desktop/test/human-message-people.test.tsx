@@ -143,3 +143,63 @@ it('keeps readable initials and a plain sender label with an older Host', async 
   expect(dom.container.querySelector('.hi-profile-trigger')).toBeNull()
   expect(call).toHaveBeenCalledTimes(1)
 })
+
+it('keeps the available photo on the first visible author when earlier pages extend a message group', async () => {
+  const later = { ...row, id: 'later', at: 2000, sequence: 2, text: 'Next' }
+  const call = history([row], [{ senderId: profile.senderId, name: profile.name, observedAt: profile.observedAt }])
+  call.mockResolvedValueOnce({ source, events: [later], people: [profile], next: 2 })
+  await dom.render(<MessageTimeline item={detailed} collected={false} />)
+  await dom.click('.hi-log .hi-earlier')
+  expect(messages('.hi-log')).toEqual(['Hello', 'Next'])
+  const first = dom.container.querySelector('[data-message-id="msg"]')!
+  expect(first.querySelector('.hi-sender-avatar img')?.getAttribute('src')).toBe(avatarDataUrl)
+  expect(dom.container.querySelector('[data-message-id="later"] [data-message-continuation="true"]')).not.toBeNull()
+  await dom.click('[data-message-id="msg"] .hi-profile-trigger')
+  expect(card().querySelector('img')?.getAttribute('src')).toBe(avatarDataUrl)
+  expect(call).toHaveBeenCalledTimes(2)
+})
+
+it('uses a photo from a loaded reply page for the exact author without decorating withheld rows or namesakes', async () => {
+  const reply = { ...row, parentId: row.id }
+  const call = history([row], [profile])
+  call.mockResolvedValueOnce({ source, events: [
+    { ...reply, id: 'removed', at: 4000, sequence: 4, deleted: true, text: '' },
+    { ...reply, id: 'other', at: 3000, sequence: 3, senderId: 'Writer', senderName: 'Maya' },
+    { ...reply, id: 'reply', at: 2000, sequence: 2, text: 'Reply' }
+  ], next: 2 })
+  await dom.render(<MessageTimeline item={detailed} collected={false} />)
+  await dom.click('.hi-log .hi-earlier')
+  const photos = (id: string) => dom.container.querySelectorAll('[data-message-id="' + id + '"] .hi-sender-avatar img')
+  expect(photos('reply')).toHaveLength(1)
+  expect(photos('other')).toHaveLength(0)
+  expect(photos('removed')).toHaveLength(0)
+  expect(dom.container.querySelector('.hi-open-thread img')?.getAttribute('src')).toBe(avatarDataUrl)
+  await dom.click('.hi-log [data-message-id="reply"] .hi-quote')
+  expect(dom.container.querySelectorAll('.hi-thread .hi-sender-avatar img')).toHaveLength(2)
+  expect(call).toHaveBeenCalledTimes(2)
+})
+
+it.each(['styled', 'structured'] as const)('preserves only confirmed mentions in the %s message and its inert quote', async rich => {
+  const call = history([
+    { ...row, id: 'reply', sequence: 2, at: 2000, parentId: row.id, senderId: 'other', text: '@Maya' },
+    { ...row, text: 'See @_user_1 and @Maya', parts: [
+      { kind: 'link', text: 'See', href: 'https://example.org' },
+      { kind: 'text', text: ' @Maya and ' },
+      { kind: 'text', text: '@Maya', style: { role: 'mention' } }
+    ] }
+  ])
+  await dom.render(<MessageTimeline item={{ ...item, canReadRichHistory: rich }} collected={false} />)
+  const mention = '[data-part-role="mention"]'
+  const quote = dom.container.querySelector('.hi-quote')!
+  expect(quote.textContent).toBe('Maya · See @Maya and @Maya')
+  expect(quote.querySelector('button, a, [role="link"]')).toBeNull()
+  expect(quote.querySelectorAll(mention)).toHaveLength(1)
+  expect(quote.querySelector(mention)?.previousSibling?.textContent).toContain('@Maya and ')
+  expect(dom.container.querySelectorAll('.hi-log .log-turn__text ' + mention)).toHaveLength(1)
+  await dom.click('.hi-quote')
+  expect(quote.textContent).toBe('Maya')
+  expect(dom.container.querySelector('.hi-thread ' + mention)?.textContent).toBe('@Maya')
+  await dom.click('[aria-label="Back to messages"]')
+  expect(quote.querySelector(mention)?.textContent).toBe('@Maya')
+  expect(call).toHaveBeenCalledOnce()
+})
