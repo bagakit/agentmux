@@ -1,3 +1,4 @@
+import { LOCAL_FILE_LIST_SOURCE } from './workspace-file-list.js'
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { AgentMuxError } from './errors.js';
@@ -21,7 +22,7 @@ export type NodePublishedRead = {
 // The kernel pins cwd before executing Node. Every filesystem operation below is
 // relative to that directory; public input cannot select an executable or write.
 const READER = String.raw `
-import { open, opendir, stat, realpath } from 'node:fs/promises';
+import { open, opendir, lstat, stat, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';import { resolve,sep } from 'node:path';import {createHash} from 'node:crypto';
 const p=JSON.parse(process.argv[1]),inside=(root,path)=>path===root||path.startsWith(root===sep?root:root+sep);
 const fail=(code,message)=>{throw Object.assign(new Error(message),{code})};
@@ -34,7 +35,9 @@ async function guard(){
 }
 try{
  await guard();let result;
- if(p.action==='list'){
+ if(p.action==='workspace-files'){
+  result=await listFileNames(p.limit);await guard();
+ }else if(p.action==='list'){
   const before=await witness('.');if(p.expectedRevision&&p.expectedRevision!==before.revision)fail('NODE_DIRECTORY_CHANGED','This directory changed. Read a new first page.');
   const entries=[];let visible=0,more=false;const directory=await opendir('.');
   for await(const entry of directory){
@@ -63,12 +66,21 @@ try{
  process.stdout.write(JSON.stringify({result}));
 }catch(error){process.stdout.write(JSON.stringify({error:{code:typeof error.code==='string'?error.code:'NODE_READ_UNAVAILABLE',message:error.code?.startsWith('NODE_')||error.code==='INVALID_CONTROL_REQUEST'?error.message:'The shared resource is unavailable. Refresh its published root and original path.'}}));}
 `;
-export async function readNodePublishedDirectory(input: NodePublishedRead, signal?: AbortSignal): Promise<unknown> {
+const FILE_LIST_READER = "import { execFileSync, spawn } from 'node:child_process';\n" + LOCAL_FILE_LIST_SOURCE + READER;
+export function readNodePublishedDirectory(input: NodePublishedRead, signal?: AbortSignal): Promise<unknown> {
+    return readPinnedDirectory(input, signal)
+}
+
+/** Internal folder reads retain the same pinned cwd and root checks. The Node
+ * publication surface only admits its original list/read requests. */
+export async function readPinnedDirectory(input: Omit<NodePublishedRead,'action'> & {
+    action: NodePublishedRead['action'] | 'workspace-files'
+}, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
     delete env.NODE_OPTIONS;
-    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', READER, JSON.stringify(input)], {
-        cwd: input.directory.path, env, ...(signal ? { signal } : {}), maxBuffer: 1024 * 1024, encoding: 'utf8'
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', input.action === 'workspace-files' ? FILE_LIST_READER : READER, JSON.stringify(input)], {
+        cwd: input.directory.path, env, ...(signal ? { signal } : {}), maxBuffer: Math.max(1024 * 1024, input.action === 'workspace-files' ? 16 * 1024 * 1024 : 2 * input.maxBytes + 4096), encoding: 'utf8'
     });
     signal?.throwIfAborted();
     const result = JSON.parse(stdout) as {

@@ -13,6 +13,7 @@ import { useAppStore } from '../../store'
 import type { WorkspaceRecord } from '../../../../shared/contracts'
 import './host-projects.css'
 import { HostOriginalSpaces } from './HostOriginalSpaces'
+import { HostProjectMigration } from './HostProjectMigration'
 import { AgentExecutorPicker } from '../AgentExecutorPicker'
 
 const ThemeActionCreateFolderIcon = semanticIconComponent('action.create-folder')
@@ -174,6 +175,7 @@ export const HostProjectsPane = memo(function HostProjectsPane({ config, hostId,
       {progress.error && progress.workspace ? <Button type="button" disabled={busy}
         onClick={() => void openRegistered(progress.workspace!)}>Open registered folder</Button> : null}
     </div> : null}
+    {host?.kind === 'ssh' && host.runtimeId ? <HostProjectMigration config={config} target={host} active={active && !hidden} /> : null}
     {projects.length > 0 ? <>
       <SearchInput className="settings-resource-search" aria-label={`Find a project on ${host?.label ?? hostId}`}
         clearLabel="Clear project filter" placeholder="Find a project or worktree…" value={query} onValueChange={setQuery} />

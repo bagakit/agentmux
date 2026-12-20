@@ -144,7 +144,7 @@ export async function parseSettingsCommand(args: readonly string[]): Promise<Rec
       return { id, operationId: args[4] }
     }
   }
-  if (resource === 'workspaces' && action === 'register' && args.length === 4 && id === '--input') {
+  if (resource === 'workspaces' && (action === 'register' || action === 'migrate') && args.length === 4 && id === '--input') {
     return { input: await input(args[3]!) }
   }
   if (resource === 'browser-links') {

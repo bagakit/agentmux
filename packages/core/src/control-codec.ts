@@ -1,3 +1,4 @@
+import { parseProjectMigrationInput, parseProjectMigrationResult } from './project-migration.js'
 import { optionalInputEpoch } from './agent-prompt-condition.js'
 import { parseFocusParams, parseFocusResult, parseFocusSource } from './focus-control.js'
 import { parseGoalAddress, parseGoalLink } from './sharing.js'
@@ -431,6 +432,10 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
     }
     settingsResourceBudget(request, code)
     return request
+  }
+  if (source.operation === 'settings.workspaces.migrate') {
+    settingsResourceEnvelope(source, ['schemaVersion', 'requestId', 'operation', 'input'], 'INVALID_CONTROL_REQUEST')
+    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, input: parseProjectMigrationInput(source.input) }
   }
   if (source.operation === 'settings.workspaces.add') {
     const code = 'INVALID_CONTROL_REQUEST'
@@ -1674,6 +1679,10 @@ function parseSuccessReceipt(source: Record<string, unknown>): AgentMuxControlSu
     return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { path, outcome: 'check-failed', cause: {
       code: text(original.code, 'Crash log cause code', code), message: text(original.message, 'Crash log cause message', code)
     } } }
+  }
+  if (operation === 'settings.workspaces.migrate') {
+    settingsResourceEnvelope(source, ['schemaVersion', 'requestId', 'ok', 'operation', 'result'], 'CONTROL_PROTOCOL_ERROR')
+    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: parseProjectMigrationResult(result) }
   }
   if (operation === 'settings.workspaces.add') {
     const code = 'CONTROL_PROTOCOL_ERROR'

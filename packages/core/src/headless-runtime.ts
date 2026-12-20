@@ -1,3 +1,5 @@
+import { headlessFolders } from './headless-folders.js'
+import { AgentMuxSpatialStateStore, defaultAgentMuxSpatialStatePath } from './spatial-state.js'
 import { NodePublishingOwner } from './node-publishing-owner.js'
 import { AgentExecutionBindingService, type AgentExecutionHostPort } from './agent-execution-coordinator.js'
 import { connectHostedAgentMux } from './hosted-client.js'
@@ -232,6 +234,12 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
         }
         return { runtimeId: identity.runtimeId, client: original, executionPort: scoped }
     }
+    // Embedded Hosts supply their own Files and configured directory owners.
+    const folders = !options.service?.spatialState && !options.service?.spatialFolderDirectory &&
+      !options.service?.callOriginalCore && !options.service?.forwardControl && !options.service?.files
+      ? headlessFolders(new AgentMuxSpatialStateStore(defaultAgentMuxSpatialStatePath({
+        ...process.env, AGENTMUX_STATE_DIRECTORY: stateDirectory })), runtimeId, client) : undefined
+    const spatial = options.service?.spatialState ?? folders?.spatialState
     executionBindings = options.service?.executionBindings ? undefined : new AgentExecutionBindingService(join(stateDirectory, 'execution-bindings'), {
       authorize: (input, context, retained, existing) => (options.service?.hostRoutes ?? hostRoutes!).retainExecution(input, context, retained, existing),
       localProjectExecutor: input => client!.readProjectExecutionHelperPreparation(input.bindingId, input.resourceWorkspacePath, input.agent.agentSessionId),
@@ -239,15 +247,15 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
       reconcileLocalProjectExecutor: (prepared, expectedInstanceId) => client!.reconcilePreparedProjectExecutor(prepared, expectedInstanceId),
       resolveHost: async (hostId, route, access) => { const host = await executionHost(hostId, route, access); return { runtimeId: host.runtimeId, client: host.executionPort,
         ...(host.adoptedRoute ? { adoptedRoute: host.adoptedRoute } : {}), ...(host.dispose ? { dispose: host.dispose } : {}) } }
-    }, options.service?.spatialState ? { spatial: options.service.spatialState, runtimeId: () => runtimeId } : undefined)
+    }, spatial ? { spatial, runtimeId: () => runtimeId } : undefined)
     if (store instanceof AgentMuxFileAgentSessionStore) {
       const directory = join(stateDirectory, 'recovery')
       storageRecovery = new AgentMuxStorageRecovery(directory, runtimeId, [sessionRecoverySource(store),
         legacySessionRecoverySource(store.path), semanticRecoverySource(stateDirectory, directory, [...creationAuthority.recoveryPaths(), join(stateDirectory, 'host-executors.json')], runtimeId, () => durableAddress?.signerPublicKey ?? undefined), ...client.storageRecoverySources(),
-        ...(options.service?.spatialState ? [options.service.spatialState.storageRecoverySource()] : []),
+        ...(spatial ? [spatial.storageRecoverySource()] : []),
         ...(options.recoverySources ?? [])], undefined, { admit: input => store.admitRecoveryInputCut(input) })
     }
-    server = new AgentMuxControlServer({ ...options.service, socketPath, meshState: { directory: stateDirectory, owner: { runtimeId, ownerInstanceId } }, ...(options.http ? { http: options.http } : {}),
+    server = new AgentMuxControlServer({ ...folders, ...options.service, socketPath, meshState: { directory: stateDirectory, owner: { runtimeId, ownerInstanceId } }, ...(options.http ? { http: options.http } : {}),
       ...(storageRecovery ? { storageRecovery } : {}),
       ...(signingRecovery ? { signingRecovery } : {}),
       ...(options.relayGateway === undefined ? {} : { relayGateway: options.relayGateway }),

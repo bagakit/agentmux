@@ -4350,6 +4350,10 @@ export class AgentMuxRpcService {
             typeof context.principal.id !== 'string' || !context.principal.id.trim() || context.principal.id.includes('\0'))) {
         throw new AgentMuxError('Core maintenance requires its original operator transport and authenticated local Agent, user or device.', 'CONTROL_PERMISSION_DENIED')
       }
+      if (method === 'settings.workspaces.migrate' && (context.transport !== 'unix' || context.principal?.kind !== 'user' ||
+          context.routeDelegation || caller && caller.hostId !== 'local')) {
+        throw new AgentMuxError('Migrate projects from the original local configuration owner.', 'CONTROL_PERMISSION_DENIED')
+      }
       const internalCaller: AgentMuxControlCaller | undefined = caller
         ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined
       const originalControlOperation = AGENTMUX_RPC_CONTROL_METHODS[method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS]

@@ -373,6 +373,8 @@ import type { SpaceZoneResourceInput } from '../shared/space-addresses.js'
 import { sessionSnapshotPayload } from './session-snapshot-payload.js'
 import { rebindLocalFolder } from './workspace-rebind.js'
 import { checkLocalFolder } from './workspace-folder-location.js'
+import { projectMigrations } from './project-migration.js'
+import { backUpProjectWorkface } from './project-migration-backup.js'
 import { executeSettingsWorkspaceAddControl, registerWorkspace } from './settings-workspace-add-control.js'
 import { GitService } from './git-service.js'
 import { GhService } from './gh-service.js'
@@ -518,6 +520,8 @@ export async function registerIpc(args: {
   const notesStorageOwner = new NotesStorageOwner(configOwner, spatialState, snapshot => { if (!args.window.isDestroyed() && !contents.isDestroyed()) contents.send('notesStorage:changed', notesStorageInspection(snapshot)) }, notesStorage)
   const notesStorageReady = notesStorageOwner.initialize().catch(error => process.stderr.write('Notes directory recovery remains available: ' + String(error) + '\n'))
   const maintenance = new RemoteCoreUpgradeManager({ stateDirectory: join(app.getPath('userData'), 'remote-core-upgrades') })
+  const migrateProjects = projectMigrations({ config: configOwner, runtime: args.runtime,
+    backup: (source, workspaces) => backUpProjectWorkface(join(app.getPath('userData'), 'project-backups'), source, workspaces, spatialState, workbenchUserState) })
   const hostUpgrades = new SettingsHostsUpgradeOwner(maintenance, configOwner, args.runtime, join(app.getPath('userData'), 'remote-core-upgrade-adoptions.json'))
   const hostInstalls = new SettingsHostsInstallOwner(new RemoteCoreInstallManager({
     stateDirectory: join(app.getPath('userData'), 'remote-core-upgrades'), artifact: () => maintenance.artifact()
@@ -1045,6 +1049,7 @@ export async function registerIpc(args: {
     if (request.operation === 'settings.browser.default.inspect' || request.operation === 'settings.browser.default.open-settings') return executeBrowserDefaultControl(request)
     if (request.operation === 'diagnostics.crash-log.get' || request.operation === 'diagnostics.crash-log.reveal') return await executeCrashLogControl(request)
     if (request.operation === 'settings.get' || request.operation === 'settings.set') return await executeSettingsControl(request, configOwner, notesStorageOwner)
+    if (request.operation === 'settings.workspaces.migrate') return { operation: request.operation, ...await migrateProjects(request.input) }
     if (request.operation === 'settings.workspaces.add') return await executeSettingsWorkspaceAddControl(request, configOwner, id => args.runtime.executionHost(id))
     if (request.operation === 'settings.hosts.install-check' || request.operation === 'settings.hosts.install' || request.operation === 'settings.hosts.install-inspect' || request.operation === 'settings.hosts.list' || request.operation === 'settings.hosts.create' || request.operation === 'settings.hosts.configure' || request.operation === 'settings.hosts.delete' || request.operation === 'settings.hosts.update' || request.operation === 'settings.hosts.test' || request.operation === 'settings.hosts.upgrade-check' || request.operation === 'settings.hosts.upgrade' || request.operation === 'settings.hosts.upgrade-inspect' || request.operation === 'settings.hosts.upgrade-reconnect') return await executeSettingsHostsControl(request, configOwner, args.runtime, hostUpgrades, hostInstalls)
     if (request.operation === 'settings.executors.refresh') return await executeSettingsExecutorRefreshControl(request, configOwner, runtimeIncidents ?? args.runtime)
@@ -1299,6 +1304,7 @@ export async function registerIpc(args: {
     return result.workspace
   })
   handle('workspaces:checkLocalFolder', (workspaceId: string) => checkLocalFolder(workspaceId, configOwner))
+  handle('workspaces:migrateProjects', async (input: import('../shared/project-migration.js').ProjectMigrationRequest) => migrateProjects(input))
   handle('workspaces:add', async (input: CreateWorkspaceInput) =>
     (await registerWorkspace(input, configOwner, id => args.runtime.executionHost(id))).workspace)
   handle('workspaces:addFromFile', async (location: FileActionLocation, input: CreateWorkspaceInput) => {

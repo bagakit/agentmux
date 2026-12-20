@@ -1,0 +1,45 @@
+.host-migration {
+  min-width: 0;
+  container-type: inline-size;
+  border-block: 1px solid var(--line-soft);
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.host-migration__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-5) 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-weight: 550;
+  text-align: start;
+  cursor: pointer;
+}
+.host-migration__toggle svg { flex: none; color: var(--text-3); }
+.host-migration__toggle:hover, .host-migration__toggle:hover svg { color: var(--green-text); }
+.host-migration__content { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-5); padding-block: var(--sp-1) var(--sp-5); }
+.host-migration__endpoints { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
+.host-migration__endpoints > div, .host-migration__backup { display: grid; gap: var(--sp-2); align-content: start; }
+.host-migration__endpoints strong { align-content: center; min-height: 28px; }
+.host-migration__endpoints small, .host-migration__endpoints > div > span, .host-migration li span { color: var(--text-3); font-size: var(--fs-meta); }
+.host-migration strong { color: var(--text); font-weight: 550; }
+.host-migration ul { list-style: none; margin: 0; padding: 0; }
+.host-migration li { display: grid; gap: var(--sp-1); padding-block: var(--sp-4); border-block-start: 1px solid var(--line-soft); }
+.host-migration li > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--sp-1) var(--sp-4); }
+.host-migration [data-state='ready'], .host-migration [data-state='added'] { color: var(--green-text); }
+.host-migration [data-state='skipped'] { color: var(--amber-text); }
+.host-migration p, .host-migration small, .host-migration code { margin: 0; font-size: var(--fs-meta); }
+.host-migration code { color: var(--text-3); font-family: var(--font-mono); white-space: pre-wrap; user-select: text; }
+.host-migration [role='alert'] { color: var(--red-text); }
+.host-migration__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-3); }
+.host-migration__actions button { max-width: 100%; height: auto; white-space: normal; }
+@container (width < 330px) {
+  .host-migration__endpoints { grid-template-columns: minmax(0, 1fr); }
+  .host-migration__endpoints strong { min-height: 0; }
+  .host-migration__actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+}

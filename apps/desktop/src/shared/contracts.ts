@@ -2032,6 +2032,7 @@ export type AgentMuxDesktopApi = {
     revoke(params: AgentMuxRpcParams<'device.revoke'>): Promise<AgentMuxRpcResult<'device.revoke'>>
   }
   workspaces: {
+    migrateProjects(input: import('./project-migration.js').ProjectMigrationRequest): Promise<import('./project-migration.js').ProjectMigrationResult>
     appearance(id: string): Promise<{ kind: 'repository' | 'directory'; icon: string | null }>
     chooseLocalFolder(document?: WorkbenchWindowDocument): Promise<WorkspaceRecord | null>
     /** Pick a replacement directory while preserving the existing Workspace identity. */

@@ -146,6 +146,7 @@ export const AGENTMUX_RPC_CONTROL_METHODS = {
   'settings.hosts.upgrade-inspect': 'settings.hosts.upgrade-inspect',
   'settings.hosts.upgrade-reconnect': 'settings.hosts.upgrade-reconnect',
   'settings.executors.refresh': 'settings.executors.refresh',
+  'settings.workspaces.migrate': 'settings.workspaces.migrate',
   'settings.workspaces.register': 'settings.workspaces.add',
   'settings.browser-default.inspect': 'settings.browser.default.inspect',
   'settings.browser-default.open-settings': 'settings.browser.default.open-settings',

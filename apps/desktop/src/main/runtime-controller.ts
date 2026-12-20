@@ -3381,6 +3381,10 @@ export class RuntimeController {
       runtimeId: host.kind === 'local' ? runtimeId : host.runtimeId ?? null })) }
   }
 
+  async inspectProjectDirectory(hostId: string, input: import('@agentmux/core/space-folder').FolderDirectoryInspectInput) {
+    const { rpc } = await this.sourceFilesControl({ hostId, expectedRuntimeId: input.runtimeId })
+    return await rpc.call('space.folder.inspect', input)
+  }
   async registerFolderSpace(hostId: string, registration: import('@agentmux/core/space-folder').FolderSpaceRegisterInput, signal?: AbortSignal) {
     const packet = structuredClone(registration)
     const { rpc } = await this.sourceFilesControl({ hostId, expectedRuntimeId: packet.runtimeId }, signal)

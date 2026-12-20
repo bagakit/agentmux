@@ -14,7 +14,7 @@ export function MatchText({ text }: { text: string }) {
 }
 
 const openLink = (url: string) => api.ui.openExternal(url)
-const readParts = createConversationReader()
+const readParts: ReturnType<typeof createConversationReader> = createConversationReader()
 
 export function messageLinks(row: Message) {
   if (row.deleted || row.retained || row.truncated || row.kind === 'document' || (!row.parts?.length && isStructuredContextMessage(row))) return []
@@ -65,7 +65,7 @@ function legacyCard(parts: ContextMessagePart[]): Card {
 
 // Copy and display share this exact reading. Keep the independent plain
 // projection cached by parts for search, quote and archive consumers.
-export function useCardReading(parts: ContextMessagePart[] | undefined, card: Card | true | undefined) {
+export function useCardReading(parts: ContextMessagePart[] | undefined, card: Card | true | undefined): ReturnType<typeof readParts> | undefined {
   return useMemo(() => parts?.length && card ? readParts(parts, card === true ? legacyCard(parts) : card)
     : undefined, [parts, card])
 }

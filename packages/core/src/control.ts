@@ -416,6 +416,8 @@ export type AgentMuxControlThemeIconCatalog = {
   icons: { id: string; label: string; description: string; groupId: string; defaultGlyph: string }[]
   glyphs: string[]
 }
+export type { ProjectMigrationInput, ProjectMigrationItem, ProjectMigrationResult } from './project-migration.js'
+export { parseProjectMigrationInput } from './project-migration.js'
 export type AgentMuxControlSettingsWorkspaceAddRequest = RequestBase & {
   operation: 'settings.workspaces.add'; input: AgentMuxControlSettingsResourceFields
 }
@@ -806,6 +808,7 @@ export type AgentMuxControlRequest =
   | AgentMuxControlSettingsBrowserLinksRequest
   | (RequestBase & BrowserDefaultPayload)
   | (RequestBase & BrowserProfileControlPayload)
+  | (RequestBase & { operation: 'settings.workspaces.migrate'; input: import('./project-migration.js').ProjectMigrationInput })
   | AgentMuxControlSettingsWorkspaceAddRequest
   | import('./settings-preferences.js').SettingsPreferenceRequest
   | AgentMuxControlSettingsResourceRequest
@@ -949,6 +952,7 @@ export type AgentMuxControlResult =
   | BrowserProfileControlResult
   | { operation: 'settings.browser.links.list'; entries: AgentMuxControlSettingsBrowserLinkEntry[] }
   | { operation: 'settings.browser.links.forget'; scheme: string; changed: boolean }
+  | ({ operation: 'settings.workspaces.migrate' } & import('./project-migration.js').ProjectMigrationResult)
   | { operation: 'settings.workspaces.add'; item: AgentMuxControlSettingsResourceItem; changed: boolean }
   | AgentMuxControlSettingsResourceResult
   | AgentMuxControlSettingsHostsResult
@@ -1270,6 +1274,7 @@ const OPERATION_BUDGET: Record<AgentMuxControlRequest['operation'], 'long' | 'sh
   'settings.browser.default.open-settings': 'long',
   'settings.browser.links.list': 'short',
   'settings.browser.links.forget': 'long',
+  'settings.workspaces.migrate': 'long',
   'settings.workspaces.add': 'long',
   'settings.resource.list': 'short',
   'settings.resource.get': 'short',

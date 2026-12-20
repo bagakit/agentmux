@@ -574,6 +574,10 @@
       "types": "./dist/space-sessions.d.ts",
       "import": "./dist/space-sessions.js"
     },
+    "./space-folder-owner": {
+      "types": "./dist/space-folder-owner.d.ts",
+      "import": "./dist/space-folder-owner.js"
+    },
     "./space-folder": {
       "types": "./dist/space-folder.d.ts",
       "import": "./dist/space-folder.js"

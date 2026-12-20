@@ -2473,6 +2473,8 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
     'JSON {expected,operationId}. Use the exact expected value from upgrade-check. Use upgrade-inspect after an uncertain result.'),
   settings('settings.hosts.upgrade-inspect', '<id> --operation-id ID', 'Inspect the original Core update without replaying it.', 1),
   settingsWrite('settings.hosts.upgrade-reconnect', '<id> --operation-id ID', 'Explicitly adopt the verified connection from this original completed Core update; never redeploy.', 1),
+  settings('settings.workspaces.migrate', '--input <file|->', 'Preview or back up and migrate registered project directories between two saved SSH Runtimes.', 0,
+    'JSON {source:{id,runtimeId},target:{id,runtimeId},step:"preview"}. For apply pass the same pair with step:"apply" and the returned planId. The original workface remains intact. After an unknown result preview again, inspect the original resources and do not blindly replay.'),
   settingsWrite('settings.workspaces.register', '--input <file|->', 'Register an existing directory; this does not run Git, focus or start an Agent.', 0,
     'JSON {hostId,path,name?,expectedHost?}. The directory path is literal. Supply the full saved Host record as expectedHost to check the original connection.'),
   empty('settings.browser-default.inspect', 'Read current HTTP and HTTPS default handlers through this desktop host.'),

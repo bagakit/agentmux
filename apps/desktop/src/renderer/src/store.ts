@@ -10254,7 +10254,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (request.operation === 'settings.channels.header.inspect' || request.operation === 'settings.channels.header.configure' || request.operation === 'settings.goals.common-actions.inspect' || request.operation === 'settings.goals.common-actions.configure') throw controlFailure('CONTROL_FAILED', 'Structured preferences belong to the original Main ConfigOwner.')
     if (request.operation === 'settings.get' || request.operation === 'settings.set' ||
-        request.operation === 'settings.workspaces.add' ||
+        request.operation === 'settings.workspaces.add' || request.operation === 'settings.workspaces.migrate' ||
         request.operation === 'settings.executors.refresh' ||
         request.operation === 'settings.hosts.list' || request.operation === 'settings.hosts.create' || request.operation === 'settings.hosts.configure' || request.operation === 'settings.hosts.delete' || request.operation === 'settings.hosts.update' || request.operation === 'settings.hosts.test' ||
         request.operation === 'settings.hosts.install-check' || request.operation === 'settings.hosts.install' || request.operation === 'settings.hosts.install-inspect' ||
