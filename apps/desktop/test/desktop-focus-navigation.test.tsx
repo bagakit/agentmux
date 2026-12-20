@@ -141,6 +141,17 @@ async function confirmInitialPlacement() {
   await act(async () => { await checkpointSpatialWorkbench() })
 }
 async function settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) }) }
+async function expectCapturePage(page: { surface: string; ready: boolean; settings: boolean }, personal?: boolean) {
+  const root = document.documentElement
+  await vi.waitFor(() => {
+    root.dispatchEvent(new Event('agentmux-capture-observe'))
+    expect(root.dataset.capturePagePending).toBeUndefined()
+    expect(root.dataset.captureSettingsPending).toBeUndefined()
+    expect(JSON.parse(root.dataset.capturePage ?? 'null')).toMatchObject(page)
+    if (personal !== undefined) expect(JSON.parse(root.dataset.captureSettings ?? 'null')).toMatchObject({ personal })
+    else expect(root.dataset.captureSettings).toBeUndefined()
+  }, { timeout: 5_000 })
+}
 async function control(target: AgentMuxDesktopFocusTarget, inputPolicy: 'preserve' | 'target' = 'preserve') {
   let pending!: Promise<unknown>
   await act(async () => {
@@ -345,12 +356,14 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(result.navigation.selection).toMatchObject({ surface: 'human-context', mainSurface: 'human-context', focusView: null })
     const page = await confirmColdPresentation(result, '[data-desktop-surface="human-context"] [data-human-context-view]')
     await vi.waitFor(() => expect(page.textContent).toContain(displayName))
+    await expectCapturePage({ surface: 'human-context', ready: true, settings: false })
     const inspection = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'inspect.client' })
     expect(JSON.stringify([result, inspection])).not.toMatch(/Private conversation label|private-owner|private-channel/u)
     expect(document.activeElement).toBe(outside)
     expect([outside.value, outside.selectionStart, outside.selectionEnd]).toEqual(['Keep user input', 2, 5])
     const restored = await control({ kind: 'surface', surface: 'space' })
     expect(restored.presentation).toMatchObject({ state: 'main-visible', regionId: 'source-region' })
+    await expectCapturePage({ surface: 'space', ready: true, settings: false })
     expect(page.hidden).toBe(true)
     expect(read.mock.calls.map(([method]) => method)).toEqual(['context.sources'])
     const after = useAppStore.getState()
@@ -358,6 +371,56 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(after.sessions).toBe(before.sessions)
     expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
     expect(document.activeElement).toBe(outside)
+  })
+  it('withholds capture readiness during documentation and startup failure, then confirms the original page', async () => {
+    const work = { surface: 'space', ready: true, settings: false }
+    await expectCapturePage(work)
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-documentation-open]')!.click())
+    await expectCapturePage({ ...work, ready: false })
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close documentation"]')!.click())
+    await expectCapturePage(work)
+    const original = useAppStore.getState().config
+    await act(async () => useAppStore.setState({ config: null, error: 'Startup failed' }))
+    expect(container.querySelector('[data-desktop-surface]')).toBeNull()
+    await expectCapturePage({ ...work, ready: false })
+    await act(async () => useAppStore.setState({ config: original, error: null }))
+    await expectCapturePage(work)
+  })
+  it('distinguishes a Survey sidebar from tools covering the same page in a narrow window', async () => {
+    const resize = async (width: number) => {
+      vi.stubGlobal('innerWidth', width)
+      await act(async () => { window.dispatchEvent(new Event('resize')) })
+    }
+    await resize(1280)
+    await control({ kind: 'surface', surface: 'survey' })
+    await act(async () => useAppStore.getState().setSurveyToolsOpen(true))
+    const survey = { surface: 'survey', settings: false, ready: true }
+    await expectCapturePage(survey)
+    const navigation = container.querySelector<HTMLElement>('[data-knowledge-surface="survey"] .survey-navigation')!
+    expect(navigation.hasAttribute('inert')).toBe(false)
+    await resize(960)
+    expect(navigation.hasAttribute('inert')).toBe(true)
+    await expectCapturePage({ ...survey, ready: false })
+    await act(async () => useAppStore.getState().setSurveyToolsOpen(false))
+    await expectCapturePage(survey)
+  })
+  it('protects a personal Settings summary and observes the public replacement without disturbing input', async () => {
+    const profile = { displayName: 'Private profile name', about: '', avatar: '', shareWithAgents: false }
+    const covered = { surface: 'space', settings: true, ready: false }
+    await control({ kind: 'settings', sectionId: 'overview' })
+    await expectCapturePage(covered, false)
+    const overview = JSON.parse(document.documentElement.dataset.captureSettings!)
+    await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, profile } })))
+    expect(container.querySelector('[data-settings-overview]')?.textContent).toContain(profile.displayName)
+    await expectCapturePage(covered, true)
+    expect(JSON.parse(document.documentElement.dataset.captureSettings!).epoch).toBeGreaterThan(overview.epoch)
+    expect(document.documentElement.dataset.captureSettings).not.toContain(profile.displayName)
+    await control({ kind: 'settings', sectionId: 'appearance' })
+    await expectCapturePage(covered, false)
+    await control({ kind: 'settings', sectionId: null })
+    await expectCapturePage({ surface: 'space', settings: false, ready: true })
+    expect(document.activeElement).toBe(outside)
+    expect([outside.value, outside.selectionStart, outside.selectionEnd]).toEqual(['Keep user input', 2, 5])
   })
   it('retains Focus List and Map owners, exact original workface and input across actual App navigation', async () => {
     installCollaborationCanvasGeometry(); installCollaborationLayoutLoopback()
