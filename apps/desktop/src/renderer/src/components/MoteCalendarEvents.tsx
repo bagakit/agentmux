@@ -77,7 +77,7 @@ function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: numb
   return { at, record, receipt, planned, result, nativeStatus, status, heartbeat, label, publication,
     key: JSON.stringify([record.loopId, at, publication?.operationId ?? (receipt ? receiptKey(receipt) : 'plan')]),
     attention: receipt ? needsAttention({ nativeState: receipt.nativeResult.state, delivery: receipt.delivery })
-      : state === 'Delivery unconfirmed',
+      : planned?.kind === 'next-due' && record.lastOutcome === 'unknown',
     upcoming: at >= now && (planned?.kind === 'projected' || state === 'Active') }
 }
 

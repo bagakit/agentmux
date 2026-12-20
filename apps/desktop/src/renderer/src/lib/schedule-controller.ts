@@ -193,10 +193,10 @@ function notifyScheduleChange() {
 
 /** A manual or conflict read can discover another client's change on the connected Host. */
 export async function inspectOriginalSchedule(scheduleId: string) {
-  const { schedule } = await api.schedule.inspect({ scheduleId })
-  if (schedule?.loopId !== scheduleId) return
-  notifyScheduleChange()
-  return schedule
+  const query = { scheduleId }
+  const receipt = validateScheduleRpcResult('schedule.inspect', await api.schedule.inspect(query), query)
+  if (receipt.schedule) notifyScheduleChange()
+  return receipt
 }
 
 /** One original UI operation per arrangement/form. Unknown work never blocks other rows. */
@@ -327,7 +327,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
           setError(presentError(failure), request.action === 'editOccurrence' ? request.params : undefined)
           if (code === 'SCHEDULE_REVISION_CONFLICT' && 'scheduleId' in request.params && isCurrent()) {
             try {
-              const schedule = await inspectOriginalSchedule(request.params.scheduleId)
+              const { schedule } = await inspectOriginalSchedule(request.params.scheduleId)
               if (isCurrent() && schedule) accept(schedule)
             } catch { /* Keep the refusal visible. A subsequent refresh can recover the arrangement. */ }
           }
