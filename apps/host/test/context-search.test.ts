@@ -95,6 +95,7 @@ test('keeps a personal type hint across reopen without publishing it or joining 
   expect(old.events[0]?.parts).toEqual([{kind:'text',text:'draft'}])
   const directory = await sample.owner.call('context.sources',{source:first,rich:'structured',previews:true},person)
   expect(directory.sources[0]?.latest).not.toHaveProperty('nativeType')
+  expect(directory.sources[0]?.latest?.text).toBe('https://example.org draft')
   expect(directory.sources[0]?.canReadRichHistory).toBe('structured')
   expect(sample.channel.resource).not.toHaveBeenCalled()
 })
