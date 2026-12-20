@@ -69,7 +69,13 @@ export function useHostedConversation(client: MobileConversationClient | null, i
         (['runtimeId', 'ownerInstanceId'] as const).some(key => expectedOwner?.[key] && expectedOwner[key] !== currentOwner?.[key])) return null
     setMetadata(previous => {
       const original = previous.id === id && previous.owner === client ? previous : empty(id, client)
-      return { ...original, session: result.metadata.state === 'unconfirmed' ? original.session : result.session, metadata: result.metadata }
+      // A parked reader can miss a restore. An exact Session read and both
+      // SDK connections can confirm recovery even when statusAgent is down.
+      const restored = currentOwner?.availability === 'connected' && currentOwner.ctxmux &&
+        result.metadata.state === 'active' && result.session && original.session?.hostId === result.session.hostId &&
+        original.session.run.runId === result.session.run.runId
+      return { ...original, disconnected: original.disconnected && !restored,
+        session: result.metadata.state === 'unconfirmed' ? original.session : result.session, metadata: result.metadata }
     })
     return result
   }, [client, id])
@@ -82,10 +88,13 @@ export function useHostedConversation(client: MobileConversationClient | null, i
     setMetadata(value => value.id === id && value.owner === client ? value : empty(id, client))
     if (!client || !id || !active) return
     const patch = (next: Partial<Metadata>) => { if (live) setMetadata(value => ({ ...(value.id === id && value.owner === client ? value : empty(id, client)), ...next })) }
-    function clearActivity(keepFirstCheck = false) {
+    function invalidateActivity(keepFirstCheck = false) {
       epoch++
       if (!keepFirstCheck) clearTimeout(activityTimer)
       clearTimeout(expiry); expiry = undefined
+    }
+    function clearActivity(keepFirstCheck = false) {
+      invalidateActivity(keepFirstCheck)
       patch({ activity: null })
     }
     async function sessionMetadata(opening = false): Promise<void> {
@@ -145,8 +154,11 @@ export function useHostedConversation(client: MobileConversationClient | null, i
     const unlisten = client.onEvent?.(event => {
       if (!live) return
       if (event.type === 'connection-state') {
-        clearActivity(); patch({ disconnected: event.state !== 'restored' })
-        if (event.state === 'restored') { void sessionMetadata(); void view.resume(); if (hasQuestion) void answers.resume() }
+        invalidateActivity()
+        if (event.state === 'restored') {
+          patch({ disconnected: false, activity: null })
+          void sessionMetadata(); void view.resume(); if (hasQuestion) void answers.resume()
+        } else patch({ disconnected: true })
       } else if (event.type === 'agent-session' && event.session.agentSessionId === id) {
         // A same-Run bootstrap may start a second metadata read that never
         // replies. Keep the original activity deadline until a check starts.
@@ -192,9 +204,13 @@ export function useHostedConversation(client: MobileConversationClient | null, i
   const retryReading = useCallback(async (afterActivation = false) => {
     await Promise.all([retryView?.({ afterActivation }), retryAnswers?.({ afterActivation })])
   }, [retryView, retryAnswers])
-  const activity = active && selected.activity?.owner === activityOwner &&
-    selected.activity.hostId === selected.session?.hostId && selected.activity.runId === selected.session?.run.runId ? selected.activity.observation : null
-  return { id: selected.id, metadataClient: selected.owner, agentIssue: selected.agentIssue, session: selected.session, metadata: selected.metadata, disconnected: selected.disconnected, activity, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, held: view.held, acceptHeld: view.acceptHeld, page: reading?.historyPage ?? null, timeline: reading?.captured ?? null, projection: reading,
+  // A disconnected screen can show the last verified time for the same Run.
+  // Current activity and its actions always require the live observation owner.
+  const verified = selected.activity && selected.activity.hostId === selected.session?.hostId &&
+    selected.activity.runId === selected.session?.run.runId ? selected.activity : null
+  const activity = active && !selected.disconnected && verified?.owner === activityOwner ? verified.observation : null
+  const lastWorkingAt = verified?.observation.semantic === 'active' ? verified.observation.observedAt : undefined
+  return { id: selected.id, metadataClient: selected.owner, agentIssue: selected.agentIssue, session: selected.session, metadata: selected.metadata, disconnected: selected.disconnected, activity, lastWorkingAt, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, held: view.held, acceptHeld: view.acceptHeld, page: reading?.historyPage ?? null, timeline: reading?.captured ?? null, projection: reading,
     frame: view.snapshot, readDirection: view.readDirection, failedOperation: view.windowFullDirection ? null : view.errorOperation,
     windowFullDirection: view.windowFullDirection, readError, readActivity: { sourceRead: view.sourceRead, loading: view.loading },
     pageOwner: view.snapshot ? pageOwner.current?.owner ?? null : null, answerContext, reading: view.loading, explicitReading: view.explicitReading || answers.explicitReading,

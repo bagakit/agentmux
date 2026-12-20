@@ -274,9 +274,11 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
     currentComposer.current.sourceCurrent(composerSource) : currentComposer.current === null)
   const currentActivity = connection.state === 'connected' && reading.activity?.semantic === 'active'
   const retainedActivity = currentAgentSemanticStatus(reading.session?.semanticStatus)
+  const offline = connection.state !== 'connected' || reading.disconnected
   const workingObservedAt = currentActivity ? reading.activity?.observedAt
-    : reading.activity?.lastKnownActivity?.state === 'working' ? reading.activity.lastKnownActivity.observedAt
-      : retainedActivity?.state === 'working' ? retainedActivity.observedAt : undefined
+    : offline && reading.lastWorkingAt !== undefined ? reading.lastWorkingAt
+      : reading.activity?.lastKnownActivity?.state === 'working' ? reading.activity.lastKnownActivity.observedAt
+        : retainedActivity?.state === 'working' ? retainedActivity.observedAt : undefined
   useEffect(() => {
     if (agentSessionId) void reconcileMobileQuestionReplies(local, agentSessionId, reading.session, client?.runtimeOwnerIdentity?.()?.runtimeId).then(changed => { if (changed && mounted.current) redraw(value => value + 1) })
   }, [reading.session, agentSessionId, client, local])
