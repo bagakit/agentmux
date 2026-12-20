@@ -36,10 +36,18 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: (p
 vi.mock('../src/renderer/src/components/EditorPane', () => ({ EditorPane: (props: { surface: { path: string }; preview?: import('react').ReactNode }) => workspaceFileFormat(props.surface.path).sourcePreview === 'note' && props.preview ? props.preview : <textarea data-file-probe defaultValue="Original file input" /> }))
 const observation = vi.hoisted(() => ({
   catalogUnavailable: false,
+  titlebars: { survey: 0, recall: 0 },
   survey: [] as Parameters<typeof import('../src/renderer/src/components/GlobalSurveySurface').GlobalSurveySurface>[0][],
   memory: [] as { input: SurfaceMemoryCollectionInput; candidates: { id: string; kind: string; visible: boolean; navigationContextActive: boolean }[] }[],
   stages: [] as { stage: HTMLElement; host: string | null; update: () => void; stopped: boolean }[]
 }))
+vi.mock('../src/renderer/src/components/KnowledgeSurfaceWindow', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/components/KnowledgeSurfaceWindow')>()
+  return { ...actual, KnowledgeSurfaceTitlebar: (props: Parameters<typeof actual.KnowledgeSurfaceTitlebar>[0]) => {
+    observation.titlebars[props.surface]++
+    return <actual.KnowledgeSurfaceTitlebar {...props} />
+  } }
+})
 vi.mock('../src/renderer/src/components/GlobalSurveySurface', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/renderer/src/components/GlobalSurveySurface')>()
   return { ...actual, GlobalSurveySurface: (props: Parameters<typeof actual.GlobalSurveySurface>[0]) => {
@@ -750,6 +758,35 @@ it('keeps original content attached when the same addressed slot is replaced by 
   expect(dom.container.querySelector('.survey-panel-status')).toBeNull()
   expect(dom.container.querySelectorAll('.global-survey-surface .retained-workbench-view')).toHaveLength(2)
   expect(useAppStore.getState().layouts[workspace.id]).toBe(layout); expect(api.browser.create).not.toHaveBeenCalled(); healthy()
+})
+
+it('leaves parked knowledge lists alone when the main window resizes within a layout', async () => {
+  const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1400)
+  try {
+    await renderApp()
+    await enterSurvey()
+    await act(async () => useAppStore.setState({ mainSurface: 'recall' }))
+    const byName = (name: string) => dom.container.querySelector(`[aria-label="Open ${name} in separate window"]`)
+    await vi.waitFor(async () => { await act(async () => {}); expect(byName('Recall')).not.toBeNull() })
+    await dom.click('[aria-label="Space: show terminal and file workbench"]')
+    const survey = byName('Survey'), recall = byName('Recall')
+    expect(survey).not.toBeNull()
+    expect(recall).not.toBeNull()
+    const before = { ...observation.titlebars }
+    const parents = observation.survey.length
+    for (const next of [1401, 1402, 1403]) {
+      width.mockReturnValue(next)
+      await act(async () => { window.dispatchEvent(new Event('resize')) })
+    }
+    expect(observation.survey.length - parents).toBeGreaterThanOrEqual(3)
+    expect({ survey: observation.titlebars.survey - before.survey, recall: observation.titlebars.recall - before.recall }).toEqual({ survey: 0, recall: 0 })
+    await enterSurvey()
+    expect(byName('Survey')).toBe(survey)
+    expect(observation.titlebars.survey).toBeGreaterThan(before.survey)
+    await act(async () => useAppStore.setState({ mainSurface: 'recall' }))
+    expect(byName('Recall')).toBe(recall)
+    expect(observation.titlebars.recall).toBeGreaterThan(before.recall)
+  } finally { width.mockRestore() }
 })
 
 it('keeps the spatial projection stable for status clocks and unreferenced Sessions but updates exact execution facts', async () => {
