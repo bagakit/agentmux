@@ -848,7 +848,7 @@ describe('a stalled or failing background save is visible while the user works',
 
 describe('a Launcher Agent position is recorded by Core at creation', () => {
   const launcherTab = () => createWorkbenchTab('launch-tab', { regionId: 'launch-region', kind: 'launcher', workspaceId: 'project' } as never)
-  const launcherGraph = () => desktopSpatialGraph({ config, sessions: [], tabs: { 'launch-tab': launcherTab() },
+  const launcherGraph = (tab = launcherTab()) => desktopSpatialGraph({ config, sessions: [], tabs: { 'launch-tab': tab },
     layouts: { project: createWorkspaceLayout('group', ['launch-tab']) }, spaceZoneBindings: {}, spatialRequests: {} } as never, [])
   const launch = { launcher: { tabId: 'launch-tab', regionId: 'launch-region' }, executionWorkspaceId: 'project', executorId: 'codex',
     hostId: 'host', workspacePath: config.workspaces[0]!.path, prompt: 'Original first instruction', agentSessionId: 'created-agent',
@@ -856,17 +856,21 @@ describe('a Launcher Agent position is recorded by Core at creation', () => {
   const result = (runId = 'created-run', workspacePath = config.workspaces[0]!.path) => ({ created: { kind: 'agent', agentSessionId: 'created-agent', hostId: 'host',
     workspacePath, creation: { createOperationId: 'original-creation', createdRun: { runId } } }, projectionFailures: [] }) as never
 
-  it('keeps the actual Agent attached after another window closed its former Launcher', async () => {
+  it.each(['Tab', 'Region'])('keeps the actual Agent attached after another window closed its former Launcher %s', async kind => {
     const store = await owner()
-    await store.commit({ expectedRevision: 0, graph: launcherGraph() })
+    const file = fileTab('launch-tab')
+    const tab = kind === 'Tab' ? launcherTab() : addWorkbenchRegion(file, 'launch-tab-region', 'right', launcherTab().regions['launch-region']!)
+    await store.commit({ expectedRevision: 0, graph: launcherGraph(tab) })
     const closer = client(store)
     await closer.read()
     expect(await attachLauncherAgentPosition(launch, result(), null, config.workspaces, store)).toBeUndefined()
-    closer.removeEntity('launch-tab')
-    closer.stage(derive(['another']))
+    closer.removeEntity(kind === 'Tab' ? 'launch-tab' : 'launch-region')
+    closer.stage(kind === 'Tab' ? derive(['another']) : launcherGraph(file))
     await closer.flush()
     const saved = (await new AgentMuxSpatialStateStore(store.path).read())!.graph
     expect(saved.layouts.project!.groups[0]!.tabOrder).toContain('launch-tab')
+    expect(saved.tabs.find(tab => tab.tabId === 'launch-tab')!.regionIds).toContain('launch-region')
+    if (kind === 'Region') expect(saved.tabs[0]!.regionIds).toContain('launch-tab-region')
     expect(desktopWorkbenchFromSpatial(saved).tabs['launch-tab']!.regions['launch-region']).toMatchObject({
       kind: 'agent', sessionId: 'created-agent', phase: 'attached'
     })
