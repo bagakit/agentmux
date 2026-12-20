@@ -331,6 +331,34 @@ describe('actual Desktop navigation and content-free observation owners', () => 
       expect(outcome).toEqual({ value: ownerResults[0] })
     } finally { await act(async () => { release(); if (observed) await finished }); bridge.dispose(); stop() }
   })
+  it('opens Human Context without sharing the directory, reading a conversation or taking input', async () => {
+    const displayName = 'Private conversation label'
+    const read = vi.spyOn(api.userContext, 'call').mockResolvedValue({ sources: [{
+      source: { adapterId: 'saved', accountId: 'private-owner', channelId: 'private-channel' },
+      displayName, revision: 'original', enabled: true, retention: 'full', coverage: 'unknown',
+      issue: null, collectedAt: null, more: false, range: null
+    }], next: null })
+    await control({ kind: 'space', regionId: 'source-region' })
+    const before = useAppStore.getState()
+    const workface = structuredClone({ layouts: before.layouts, selection: before.workbenchSpaceSelection })
+    const result = await control({ kind: 'surface', surface: 'human-context' })
+    expect(result.navigation.selection).toMatchObject({ surface: 'human-context', mainSurface: 'human-context', focusView: null })
+    const page = await confirmColdPresentation(result, '[data-desktop-surface="human-context"] [data-human-context-view]')
+    await vi.waitFor(() => expect(page.textContent).toContain(displayName))
+    const inspection = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'inspect.client' })
+    expect(JSON.stringify([result, inspection])).not.toMatch(/Private conversation label|private-owner|private-channel/u)
+    expect(document.activeElement).toBe(outside)
+    expect([outside.value, outside.selectionStart, outside.selectionEnd]).toEqual(['Keep user input', 2, 5])
+    const restored = await control({ kind: 'surface', surface: 'space' })
+    expect(restored.presentation).toMatchObject({ state: 'main-visible', regionId: 'source-region' })
+    expect(page.hidden).toBe(true)
+    expect(read.mock.calls.map(([method]) => method)).toEqual(['context.sources'])
+    const after = useAppStore.getState()
+    expect({ layouts: after.layouts, selection: after.workbenchSpaceSelection }).toEqual(workface)
+    expect(after.sessions).toBe(before.sessions)
+    expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
+    expect(document.activeElement).toBe(outside)
+  })
   it('retains Focus List and Map owners, exact original workface and input across actual App navigation', async () => {
     installCollaborationCanvasGeometry(); installCollaborationLayoutLoopback()
     vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })

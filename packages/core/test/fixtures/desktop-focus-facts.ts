@@ -7,7 +7,7 @@ export function focusFacts(request: AgentMuxControlFocusRequest): AgentMuxDeskto
   const target = request.target
   const surface = target.kind === 'focus-agent' ? 'focus' : target.kind === 'goal' ? 'goals' : target.kind === 'surface' ? target.surface : 'space'
   const focusView = target.kind === 'focus-agent' ? 'list' : surface === 'focus' && target.kind === 'surface' && target.surface === 'focus' ? target.view ?? 'list' : null
-  const mainSurface = ({ space: 'workbench', goals: 'board', focus: 'agents', survey: 'survey', recall: 'recall' } as const)[surface]
+  const mainSurface = ({ space: 'workbench', goals: 'board', focus: 'agents', survey: 'survey', recall: 'recall', 'human-context': 'human-context' } as const)[surface]
   const space = { spaceId: target.kind === 'space' ? target.spaceId ?? 'space' : 'space',
     zoneId: target.kind === 'space' ? target.zoneId ?? 'zone' : 'zone', workspaceId: 'workspace',
     tabId: target.kind === 'space' ? target.tabId ?? 'tab' : 'tab', groupId: 'group',

@@ -6,6 +6,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentMuxControlServer, parseAgentMuxControlReceipt, parseAgentMuxControlRequest } from '../src/control-host.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { parseHostRouteCall } from '../src/host-route.js'
+import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import type { AgentMuxControlRequest, AgentMuxControlResult } from '../src/control.js'
 import { focusFacts } from './fixtures/desktop-focus-facts.js'
 import { agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
@@ -62,13 +65,68 @@ describe('public Desktop focus and client inspection', () => {
     expect(await json(['space', 'focus', flag, id, '--input', 'preserve'])).toMatchObject({ ok: true, operation: 'space.focus', result: { partial: true } })
     expect(seen).toEqual([{ ...base, requestId: expect.any(String), operation: 'focus', target: { kind: 'space', [`${flag.slice(2)}Id`]: id }, inputPolicy: 'preserve' }])
   })
-  it('transports exact Goal and each existing Surface without an Agent launch/send', async () => {
+  it('transports exact Goal and non-private Surfaces without an Agent launch/send', async () => {
     expect(await json(['goal', 'focus', '--goal', '--help'])).toMatchObject({ ok: true, operation: 'goal.focus', result: { partial: true } })
     for (const surface of ['space', 'focus', 'goals', 'survey', 'recall']) expect(await json(['app', 'focus', '--surface', surface])).toMatchObject({ ok: true, operation: 'app.focus', result: { partial: true } })
     expect(seen.map(request => request.operation)).toEqual(['focus', 'focus', 'focus', 'focus', 'focus', 'focus'])
     expect(seen[0]).toMatchObject({ target: { kind: 'goal', goalId: '--help' }, inputPolicy: 'preserve' })
     expect(seen.slice(1).map(request => request.operation === 'focus' && request.target)).toEqual(
       ['space', 'focus', 'goals', 'survey', 'recall'].map(surface => ({ kind: 'surface', surface })))
+  })
+  it('routes explicit Human Context navigation without selecting a conversation or transferring input', async () => {
+    const target = { kind: 'surface', surface: 'human-context' }
+    expect(await json(['app', 'focus', '--surface', 'human-context'])).toMatchObject({
+      ok: true, operation: 'app.focus', result: { navigation: { requested: target,
+        selection: { surface: 'human-context', mainSurface: 'human-context', focusView: null } }, input: { policy: 'preserve' } }
+    })
+    expect(seen).toEqual([{ ...base, requestId: expect.any(String), operation: 'focus', target, inputPolicy: 'preserve' }])
+    expect(agentMuxCommandHelp('app.focus')).toContain('human-context')
+  })
+  it('checks the original Human Context caller before a second Unix hop can appear local', async () => {
+    const owner = await rpcOwnerFixture(['managed'])
+    const token = 'fixture-http-user', forwarded: string[] = []
+    const host = new AgentMuxControlServer({ socketPath: join(root, 'host.sock'), coreClients: owner.coreClients,
+      http: { host: '127.0.0.1', port: 0, token },
+      forwardControl: async (method, params, context) => {
+        forwarded.push(method)
+        const desktop = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path },
+          ...(context.caller ? { credentials: context.caller } : {}) })
+        try { return await desktop.call(method, params, context.signal ? { signal: context.signal } : {}) }
+        finally { await desktop.dispose() }
+      } })
+    const human = { target: { kind: 'surface', surface: 'human-context' }, inputPolicy: 'preserve' } as const
+    const principal = { kind: 'user', id: `local-user:${process.getuid?.() ?? 'current'}` } as const
+    const clients: Awaited<ReturnType<typeof connectAgentMuxRpc>>[] = []
+    try {
+      await host.start()
+      const endpoint = { transport: 'unix', path: host.path } as const
+      const local = await connectAgentMuxRpc({ endpoint })
+      clients.push(local)
+      const remote = await connectAgentMuxRpc({ endpoint: { transport: 'http', url: `http://127.0.0.1:${host.httpAddress!.port}/`, token } })
+      clients.push(remote)
+      const agent = await connectAgentMuxRpc({ endpoint, credentials: owner.credentials })
+      clients.push(agent)
+      for (const method of ['app.focus', 'space.focus'] as const) {
+        const denied = { code: 'CONTROL_PERMISSION_DENIED' }
+        await expect(remote.call(method, human)).rejects.toMatchObject(denied)
+        await expect(agent.call(method, human)).rejects.toMatchObject(denied)
+        await expect(host.callRpc(method, human, { transport: 'unix', principal: { kind: 'device', id: 'approved' } })).rejects.toMatchObject(denied)
+        await expect(host.callRpc(method, human, { transport: 'unix', principal, routeDelegation: {} as never }))
+          .rejects.toMatchObject({ code: 'HOST_ROUTE_AUTHORITY_INVALID' })
+        expect(() => parseHostRouteCall({ method, params: human }, false)).toThrow()
+      }
+      expect(forwarded).toEqual([])
+      expect(seen).toEqual([])
+      await expect(remote.call('app.focus', { target: { kind: 'surface', surface: 'space' }, inputPolicy: 'preserve' }))
+        .resolves.toMatchObject({ navigation: { selection: { surface: 'space' } } })
+      await expect(local.call('app.focus', human)).resolves.toMatchObject({ navigation: { selection: { surface: 'human-context' } } })
+      expect(forwarded).toEqual(['app.focus', 'app.focus'])
+      expect(seen.map(request => request.operation === 'focus' && request.target)).toEqual([{ kind: 'surface', surface: 'space' }, human.target])
+    } finally {
+      await Promise.all(clients.map(client => client.dispose()))
+      await host.stop()
+      await owner.close()
+    }
   })
   it('allows explicit input target only for exact existing Tab/Region selectors', async () => {
     expect(await json(['space', 'focus', '--tab', 'tab', '--input', 'target'])).toMatchObject({ ok: true, result: { input: { policy: 'target', outcome: 'unconfirmed' } } })
@@ -103,8 +161,14 @@ describe('public Desktop focus and client inspection', () => {
     const observed = { ...receipt, result: { ...body, navigation: { ...body.navigation, state: 'unconfirmed', selection },
       presentation: { ...body.presentation, tabId: null, regionId: null } } }
     expect(parseAgentMuxControlReceipt(observed)).toMatchObject({ result: { navigation: { selection } } })
-    // A human's current reading surface is observable but cannot be opened by a remote focus request.
-    expect(() => parseAgentMuxControlRequest({ ...request, target: { kind: 'surface', surface: 'human-context' } })).toThrow()
+    // The RPC owner checks the original local user. The wire carries only a page and preserves input.
+    const human = { ...request, target: { kind: 'surface', surface: 'human-context' } }
+    expect(parseAgentMuxControlRequest(human)).toEqual(human)
+    expect(() => parseAgentMuxControlRequest({ ...human, target: { kind: 'surface', surface: 'toString' } })).toThrow()
+    expect(() => parseAgentMuxControlRequest({ ...human, inputPolicy: 'target' })).toThrow()
+    for (const extra of [{ view: 'list' }, { channelId: 'chat' }, { hostId: 'local' }]) {
+      expect(() => parseAgentMuxControlRequest({ ...human, target: { ...human.target, ...extra } })).toThrow()
+    }
     expect(body.issues[0]?.candidates).toHaveLength(1)
     // Protocol-only synthetic confirmed facts: the parser must preserve false as faithfully
     // as partial=true. Actual DOM confirmation belongs to the Desktop/Native consumers.
