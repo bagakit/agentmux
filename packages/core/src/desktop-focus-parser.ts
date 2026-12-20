@@ -7,6 +7,7 @@ import { AgentMuxError } from './errors.js'
 import { settingsResourceEnvelope } from './settings-resource-json.js'
 import { parseSpaceControlSelector, spaceControlId } from './space-control-parser.js'
 import { parseSurveyPinReference, parseSurveySelection } from './survey-organization.js'
+import { desktopMainSurfaces, isDesktopSurface } from './desktop-focus-control.js'
 import type {
   AgentMuxDesktopFocusTarget, AgentMuxDesktopFloating, AgentMuxDesktopInput,
   AgentMuxDesktopObservation, AgentMuxDesktopOverlays, AgentMuxDesktopPresentation,
@@ -16,10 +17,9 @@ import type {
 type Code = 'INVALID_CONTROL_REQUEST' | 'CONTROL_PROTOCOL_ERROR' | 'INVALID_CLI_ARGUMENT'
 const fail = (message: string, code: Code): never => { throw new AgentMuxError(message, code) }
 const fields = settingsResourceEnvelope
-// A person can open their local archive. Observing that page never makes it a remote navigation target.
-const focusTargets = ['space', 'focus', 'goals', 'survey', 'recall'] as const
-const surfaces = [...focusTargets, 'human-context'] as const
-const mainSurfaces = { space: 'workbench', focus: 'agents', goals: 'board', survey: 'survey', recall: 'recall', 'human-context': 'human-context' } as const
+function desktopSurface(value: unknown, code: Code) {
+  return isDesktopSurface(value) ? value : fail('Surface is invalid.', code)
+}
 function member<T extends string>(value: unknown, values: readonly T[], name: string, code: Code): T {
   if (!values.includes(value as T)) fail(`${name} is invalid.`, code)
   return value as T
@@ -123,7 +123,7 @@ function parseDesktopFocusTarget(value: unknown, code: Code): AgentMuxDesktopFoc
       agentSessionId: spaceControlId(source.agentSessionId, 'Agent Session ID', code) }
   }
   if (source.kind === 'surface') {
-    const surface = member(source.surface, focusTargets, 'Surface', code)
+    const surface = desktopSurface(source.surface, code)
     if (surface === 'focus') {
       fields(source, ['kind', 'surface', 'view'], code)
       return { kind: 'surface', surface, ...(Object.hasOwn(source, 'view') ? { view: member(source.view, ['list', 'map'], 'Focus view', code) } : {}) }
@@ -170,11 +170,11 @@ function spaceSelection(value: unknown, code: Code): AgentMuxDesktopSpaceSelecti
 }
 function selection(value: unknown, code: Code): AgentMuxDesktopSelection {
   const source = fields(value, ['surface', 'mainSurface', 'focusView', 'space', 'goalId', 'survey'], code)
-  const surface = member(source.surface, surfaces, 'Surface', code)
-  if (source.mainSurface !== mainSurfaces[surface]) fail('Public and internal Surface disagree.', code)
+  const surface = desktopSurface(source.surface, code)
+  if (source.mainSurface !== desktopMainSurfaces[surface]) fail('Public and internal Surface disagree.', code)
   const focusView = surface === 'focus' ? member(source.focusView, ['list', 'map'], 'Focus view', code) : null
   if (surface !== 'focus' && source.focusView !== null) fail('A non-Focus Surface cannot select a Focus view.', code)
-  return { surface, mainSurface: mainSurfaces[surface], focusView, space: spaceSelection(source.space, code), goalId: source.goalId === null ? null : goalId(source.goalId, 'Selected Goal', code),
+  return { surface, mainSurface: desktopMainSurfaces[surface], focusView, space: spaceSelection(source.space, code), goalId: source.goalId === null ? null : goalId(source.goalId, 'Selected Goal', code),
     ...(source.survey === undefined ? {} : { survey: parseSurveySelection(source.survey, code) }) }
 }
 function documentIdentity(source: Record<string, unknown>, required: boolean, code: Code): { windowId?: string; documentGeneration?: string } {

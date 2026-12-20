@@ -18,7 +18,7 @@ import { categoriesFromSpatial } from '@agentmux/host/topic-categories'
 import { surveySelectionPresentation, type SurveySelection } from './survey-page-references'
 import { isOriginalSourceWorkspaceProjection, originalSourceEntryForSelection, originalSourceProjectionAt } from './original-space-navigation'
 
-export const desktopMainSurface = { space: 'workbench', focus: 'agents', goals: 'board', survey: 'survey', recall: 'recall' } as const
+export { desktopMainSurfaces as desktopMainSurface } from '@agentmux/core/control'
 export const desktopSurface: Record<AgentMuxDesktopMainSurface, AgentMuxDesktopSurface> = {
   workbench: 'space', agents: 'focus', board: 'goals', survey: 'survey', recall: 'recall', 'human-context': 'human-context'
 }
