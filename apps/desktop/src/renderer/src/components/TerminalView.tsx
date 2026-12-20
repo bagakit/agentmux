@@ -1336,6 +1336,7 @@ function TerminalViewOwner({
     const liveOutputQueue = delivery.queue
     let repairEffects: Array<() => void> | undefined
     let liveDrain: Promise<void> | null = null
+    let liveWrite: Promise<void> | undefined
     let liveDrainBoundary: { throughByte: number; resizeRevision: number } | 'refresh-merge' | null = null
     const pending: TerminalLiveChange[] = []
     let pendingBytes = 0
@@ -2113,12 +2114,14 @@ function TerminalViewOwner({
         }
         const beforeLine = historyMarker?.line
         try {
-          await writeOutput(data, 'live')
+          liveWrite = writeOutput(data, 'live')
+          await liveWrite
         } catch (error) {
           // xterm may have consumed part of this write. Raw backfill cannot prove which part.
           pendingLiveRepair = { through: nextCursor, beforeLine }
           throw error
         } finally {
+          liveWrite = undefined
           guard?.dispose()
         }
         if (!disposed) parserAppliedBytes = nextCursor
@@ -2680,15 +2683,26 @@ function TerminalViewOwner({
     // at the latest row must not by itself keep an application from quitting.
     const readingIntent = () => {
       const reading = captureTerminalReading(terminal)
-      return JSON.stringify([reading?.viewport, reading?.selection])
+      return reading && JSON.stringify([reading.viewport, reading.selection])
     }
-    let confirmedIntent: string | undefined
+    let confirmedIntent: string | null | undefined
     let readingWriteRevision = 0
-    const readableRegion = () => readingCutKnown && readyForLiveOutput && !readingUnconfirmed && linkPreviewWrites === 0
+    const readableRegion = () => readingCutKnown && readyForLiveOutput && !readingUnconfirmed
       ? readingRegion() : undefined
+    const readingPending = () => {
+      if (!readableRegion()) return false
+      const confirmed = confirmedIntent === undefined && savedReading === null ? null : confirmedIntent
+      return confirmed !== readingIntent()
+    }
     const checkpointReading = async (): Promise<void> => {
+      // The drain advances cursor on this callback before the checkpoint resumes.
+      // Wait for this batch only. New output must not extend the save indefinitely.
+      if (liveWrite && !disposed && readingPending()) {
+        await observeRead(liveWrite, observationLifetime.signal)
+        if (disposed) return
+      }
       const regionId = readableRegion()
-      if (!regionId) return
+      if (!regionId || linkPreviewWrites > 0) return
       const intent = readingIntent()
       const record = rememberTerminalRegionReading(regionId, readingSource, {
         throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {})
@@ -2706,8 +2720,7 @@ function TerminalViewOwner({
       }
       confirmedIntent = intent
     }
-    const releaseCheckpoint = readingRegionId && registerTerminalReadingCheckpoint(readingRegionId, checkpointReading,
-      () => Boolean(readableRegion()) && confirmedIntent !== readingIntent())
+    const releaseCheckpoint = readingRegionId && registerTerminalReadingCheckpoint(readingRegionId, checkpointReading, readingPending)
     return () => {
       disposed = true
       delivery.flush()
