@@ -1387,7 +1387,8 @@ it('[detach] actual research-body pointer drop on a list heading changes only th
   const before = useAppStore.getState(), graph = (await core.read())!.graph
   const from = [...document.querySelectorAll<HTMLElement>('[data-survey-content-key]')].find(element => element.dataset.surveyContentKey === JSON.stringify(['research', zones.source]))!
   expect(from).toBeDefined(); vi.mocked(api.spatial.commit).mockClear()
-  await dragPointer(from, { x: 100, y: 782 })
+  const heading = document.querySelector<HTMLElement>('[data-survey-list-group="reading-group"] [data-survey-list-target]')!.getBoundingClientRect()
+  await dragPointer(from, { x: 100, y: heading.top + 18 })
   await vi.waitFor(() => expect(useAppStore.getState().surveyOrganization.groups[0]!.zoneIds).toEqual([zones.source]))
   expect((await core.read())!.graph).toEqual(graph)
   expect(useAppStore.getState().tabs).toBe(before.tabs); expect(useAppStore.getState().surveyCollectedZones).toBe(before.surveyCollectedZones)
@@ -1480,6 +1481,7 @@ it('[detach] a list group deleted after Core commit stays partial and never sile
 })
 
 it('[detach] the named group ID ungrouped and the actual Ungrouped target stay distinct for real pointer drops', async () => {
+  useAppStore.setState({ surveyRecents: { grouped: true, order: [] } })
   await prepareDetach()
   await act(async () => useAppStore.setState(state => ({ surveyOrganization: { ...state.surveyOrganization,
     groups: [{ groupId: 'ungrouped', name: 'Named ungrouped group', collapsed: true, zoneIds: [] }] } })))
@@ -2025,6 +2027,7 @@ it('[survey-page-menu] background sole page closes its own Browser through Main 
 
 // T007 ordinary exact-page order: the original reference owner, not a new topology.
 async function pageOrderFixture() {
+  useAppStore.setState({ surveyRecents: { order: [], grouped: true } })
   await dragPagePair()
   const old = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!
   vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function(this: HTMLElement) {
@@ -2052,8 +2055,11 @@ it('[page-order] filtered page slots preserve hidden, pinned and unavailable ori
 
 it('[page-order] actual PointerSensor grip reorders once through the public owner and keeps the same Browser input and graph', async () => {
   const f = await pageOrderFixture(), before = useAppStore.getState(), graph = (await core.read())!.graph
-  const input = document.querySelector<HTMLInputElement>('.global-survey-surface [data-workbench-region-id="composition-page"] [aria-label="Browser address"]')!
-  expect(input).not.toBeNull()
+  const input = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLInputElement>('.global-survey-surface [data-workbench-region-id="composition-page"] [aria-label="Browser address"]')
+    expect(element).not.toBeNull()
+    return element!
+  })
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Unsubmitted same original address'); input.dispatchEvent(new Event('input', { bubbles: true })) }); input.setSelectionRange(3, 12)
   const requests = vi.spyOn(useAppStore.getState(), 'executeControl'), close = vi.spyOn(api.browser, 'close'), navigate = vi.spyOn(api.browser, 'navigate')
   const rect = f.secondRow().getBoundingClientRect()
@@ -2406,6 +2412,7 @@ it.each(['frame', 'grid gap'] as const)('[headerless-drag] original compact %s m
 })
 
 it('[headerless-drag] its independent grip changes only original list order and saves without a Core composition', async () => {
+  useAppStore.setState({ surveyRecents: { order: [], grouped: true } })
   const commit = vi.spyOn(useAppStore.getState(), 'setSurveyOrganization'), row = await prepareHeaderlessResearch(), before = useAppStore.getState(), graph = await core.read()
   const destination = [...document.querySelectorAll<HTMLElement>('[data-survey-zone-id]')].find(node => node.dataset.surveyZoneId === zones.target)!.getBoundingClientRect()
   vi.mocked(api.spatial.commit).mockClear()
@@ -3055,4 +3062,76 @@ it('[survey-batch] two pages form one new research inside a new named list group
   expect(catalog().tabs.filter(tab => tab.zoneId === group.zoneIds[0])).toHaveLength(2)
   expect(source().regions['composition-file']).toBe(before.regions['composition-file'])
   expect(source().regions['composition-agent-region']).toBe(before.regions['composition-agent-region'])
+})
+
+function recentZone(id: string) {
+  return [...document.querySelectorAll<HTMLElement>('[data-survey-zone-id]')].find(item => item.dataset.surveyZoneId === id)!
+}
+
+function recentRows() {
+  return [...document.querySelectorAll<HTMLElement>('.survey-page-list > :is(.survey-list-item, .survey-list-group)')].map(row =>
+    row.dataset.surveyPageOrder ?? row.dataset.surveyListGroup ?? row.querySelector<HTMLElement>('[data-survey-zone-id]')!.dataset.surveyZoneId)
+}
+
+it('[survey-recent] visits lift one peer including a whole research and never rearrange its Tabs', async () => {
+  const tab = await prepareDetach()
+  const before = useAppStore.getState(), order = before.layouts[resource.id]!.groups[0]!.tabOrder
+  const row = (id: string) => recentZone(id).querySelector<HTMLElement>('.survey-item')!
+  expect(recentRows()).toEqual([zones.source, zones.target, 'reading-group'])
+  await click(row(zones.target))
+  expect(recentRows()).toEqual([zones.target, zones.source, 'reading-group'])
+  await click(tab)
+  expect(recentRows()).toEqual([zones.source, zones.target, 'reading-group'])
+  expect(useAppStore.getState().layouts[resource.id]!.groups[0]!.tabOrder).toEqual(order)
+  await act(async () => { await before.setSurveyOrganization({ ungrouped: [zones.source], groups: [
+    { groupId: 'reading-group', name: 'Reading', collapsed: false, zoneIds: [zones.target] }
+  ] }, before.surveyOrganization) })
+  await click(row(zones.target))
+  expect(recentRows()).toEqual(['reading-group', zones.source])
+})
+
+it('[survey-recent] pointer edge inserts a page between researches while center replaces the target in place', async () => {
+  const { from, to } = await dragPagePair()
+  const members = useAppStore.getState().surveyPageReferences
+  expect(recentRows()).toEqual(['composition-page', 'target-page', zones.source, zones.target])
+  const target = recentZone(zones.source).getBoundingClientRect()
+  vi.mocked(api.spatial.commit).mockClear()
+  const second = to.querySelector<HTMLElement>('[data-survey-content-key]')!
+  await dragPointer(second, { x: target.left + 80, y: target.bottom - 2 })
+  expect(recentRows()).toEqual(['composition-page', zones.source, 'target-page', zones.target])
+  expect(useAppStore.getState().surveyPageReferences).toBe(members)
+  expect(api.spatial.commit).not.toHaveBeenCalled()
+  const rect = to.getBoundingClientRect()
+  await dragPointer(from, { x: rect.left + 80, y: rect.top + rect.height / 2 })
+  await vi.waitFor(() => expect(useAppStore.getState().surveyPageReferences).toEqual([]))
+  const created = Object.keys(useAppStore.getState().surveyCollectedZones).find(zone => zone !== zones.source && zone !== zones.target)!
+  expect(created).toBeTruthy()
+  expect(recentRows()).toEqual([zones.source, created, zones.target])
+  const ordered = [...recentZone(created).querySelectorAll<HTMLElement>('[data-survey-tab-id]')].map(tab =>
+    Object.keys(useAppStore.getState().tabs[tab.dataset.surveyTabId!]!.regions)[0])
+  expect(ordered).toEqual(['target-page', 'composition-page'])
+  expect(api.spatial.commit).toHaveBeenCalledOnce()
+})
+
+it('[survey-recent] clicks and cross-type grips use one order without promoting selections or changing the grouped view', async () => {
+  const { from, to } = await dragPagePair()
+  const second = to.querySelector<HTMLElement>('[data-survey-content-key]')!
+  const grouped = document.querySelectorAll<HTMLButtonElement>('.survey-list-view button')
+  expect(grouped[0]!.getAttribute('aria-pressed')).toBe('true')
+  await modifiedClick(second, { metaKey: true })
+  expect(recentRows()[0]).toBe('composition-page')
+  await click(document.querySelector('[aria-label="Cancel content selection"]')!)
+  await click(second)
+  expect(recentRows().slice(0, 2)).toEqual(['target-page', 'composition-page'])
+  const target = recentZone(zones.source).getBoundingClientRect()
+  await dragPointer(from.closest('.survey-item-row')!.querySelector<HTMLElement>('.survey-drag-handle')!, { x: target.left + 50, y: target.top + 50 })
+  const expected = ['target-page', zones.source, 'composition-page', zones.target]
+  expect(recentRows()).toEqual(expected)
+  await new Promise(resolve => setTimeout(resolve, 60)) // Allow the pointer sensor to release its click suppression.
+  await click(grouped[1]!)
+  expect(document.querySelector('.survey-list-ungrouped')).not.toBeNull()
+  await click(grouped[0]!)
+  expect(recentRows()).toEqual(expected)
+  await click(document.querySelector<HTMLElement>('[data-survey-page-region-id="composition-page"] [data-survey-content-key]')!)
+  expect(recentRows()[0]).toBe('composition-page')
 })

@@ -36,6 +36,8 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   const group = async () => (await state()).layouts[identity.workspaceId]?.groups.find((group: { id: string }) => group.id === identity.groupId)
   const selector = (tab: string) => `[data-survey-zone-id="${identity.zoneId}"] [data-survey-tab-id="${tab}"]`
   const visibleOrder = () => evaluate(`[...document.querySelectorAll(${JSON.stringify(`[data-survey-zone-id="${identity.zoneId}"] [data-survey-tab-id]`)})].map(node => node.dataset.surveyTabId)`)
+  const recentRows = () => evaluate(`[...document.querySelectorAll('.survey-page-list > :is(.survey-list-item, .survey-list-group)')].map(row =>
+    row.dataset.surveyPageOrder ?? row.dataset.surveyListGroup ?? row.querySelector('[data-survey-zone-id]').dataset.surveyZoneId)`)
   const clickSurvey = async () => evaluate(`[...document.querySelectorAll('button')].find(node => node.getAttribute('aria-label') === 'Survey: browse and explore').click()`)
   if (phase === 'restart' && (await state()).mainSurface !== 'survey') await clickSurvey()
   assert.ok(await until(async () => (await visibleOrder()).length === 3), 'Original multi-Tab research must render')
@@ -49,6 +51,8 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     assert.deepEqual(await composition(identity.pages), identity.composed, 'Original merged Tab, Region and Browser identities survive restart')
     assert.deepEqual((await state()).surveyPageReferences, [])
     assert.deepEqual(await evaluate('profileSurveyNative.surveyGroups()'), identity.groups)
+    assert.deepEqual(await recentRows(), identity.recentRows)
+    assert.equal(await evaluate(`document.querySelector('.survey-list-view button[aria-pressed=true]').textContent.trim()`), 'Recent')
     // The two recovered background Browsers are disposable fixture resources.
     // Verify both actual close receipts on the native client (preview has no durable disk ACK).
     for (const id of [identity.tabs[0], identity.tabs[2]]) await evaluate(`document.querySelector(${JSON.stringify(selector(id))}).dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))`)
@@ -243,6 +247,51 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   })()`)
   for (const suffix of ['alpha', 'beta']) await evaluate(`profileSurveyNative.openSurveyUrl(${JSON.stringify(pageUrl + '?page=' + suffix + (offlineInputs ? '&test=PRIVATE_QUEUE' : ''))})`)
   const page = '[data-survey-page-region-id] > .survey-item'
+  assert.ok(await until(() => center(page, 1)))
+  const originalRows = await recentRows()
+  const first = originalRows[0], second = originalRows[1]
+  assert.ok(first && second && first !== second)
+  const settledRows = async (scene: string) => {
+    assert.ok(await until(() => evaluate(`(() => {
+      const rows = [...document.querySelectorAll('.survey-page-list > :is(.survey-list-item, .survey-list-group)')]
+      return rows.length === 3 && rows.every((row, i) => !row.getAnimations().some(a => a.playState === 'running') &&
+        getComputedStyle(row).transform === 'none' && (!i || row.getBoundingClientRect().top >= rows[i - 1].getBoundingClientRect().bottom))
+    })()`)), 'Expected separate, stationary rows for ' + scene)
+    await capture(scene)
+  }
+  const firstCenter = await center(page)
+  const edge = await evaluate(`(() => {
+    const rect = document.querySelector('[data-survey-zone-id]').closest('.survey-list-item').getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.bottom - 3 }
+  })()`)
+  await mouse('mouseMoved', firstCenter, false)
+  await mouse('mousePressed', firstCenter, true)
+  await mouse('mouseMoved', edge, true)
+  assert.ok(await until(() => evaluate(`document.querySelector('.survey-list-item[data-sort-edge=after]') !== null`)), 'Insert at research edge')
+  await capture('recent-insert-dark')
+  await mouse('mouseReleased', edge, false)
+  assert.deepEqual((await recentRows()).slice(0, 3), [second, identity.zoneId, first])
+  await settledRows('recent-mixed-dark')
+  // Move the last row into the actual gap, not the body of either neighbor.
+  const gap = await evaluate(`(() => {
+    const [a,b] = document.querySelectorAll('.survey-page-list > .survey-list-item')
+    const upper = a.getBoundingClientRect(), lower = b.getBoundingClientRect()
+    return { x: upper.left + 50, y: (upper.bottom + lower.top) / 2 }
+  })()`)
+  const lastPage = await center(page, 1)
+  await mouse('mouseMoved', lastPage, false)
+  await mouse('mousePressed', lastPage, true)
+  await mouse('mouseMoved', gap, true)
+  assert.ok(await until(() => evaluate(`!!document.querySelector('.survey-sortable-page[data-sort-edge=after]')`)))
+  await mouse('mouseReleased', gap, false)
+  assert.deepEqual(await recentRows(), [second, first, identity.zoneId])
+  await settledRows('recent-gap-dark')
+  await clickAt(await point(identity.tabs[1]))
+  assert.equal((await recentRows())[0], identity.zoneId)
+  assert.deepEqual(await visibleOrder(), expected)
+  await clickAt(await center(page, 1))
+  assert.deepEqual((await recentRows()).slice(0, 3), [first, identity.zoneId, second])
+  await settledRows('recent-visit-dark')
   const start = await until(() => center(page, 1)), dest = await center(page)
   assert.ok(start && dest, 'Both original saved pages must render')
   const pages = (await state()).surveyPageReferences
@@ -364,6 +413,9 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   assert.equal(await checked(), 0)
   assert.deepEqual((await state()).surveySelection, chosen)
   await evaluate(`profileSurveyNative.prepareSurveyGroups(${JSON.stringify([identity.zoneId, composed.zoneId])})`)
+  await clickAt(await center('.survey-list-view button', 1))
+  assert.ok(await until(() => evaluate(`!!document.querySelector('.survey-list-ungrouped')`)))
+  await capture('grouped-light')
   const heading = '.survey-list-group-toggle'
   const groupOrder = () => evaluate('profileSurveyNative.surveyGroups()')
   const original = await groupOrder()
@@ -391,7 +443,19 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   assert.equal(await picked(), 0)
   assert.deepEqual((await state()).surveySelection, chosen)
   await evaluate('profileSurveyNative.checkpoint()')
-  receipt.savedIdentity = { ...identity, order, visibleOrder: expected, selection: chosen, pages, composed, groups }
+  await clickAt(await center('.survey-list-view button'))
+  assert.ok(await until(async () => (await recentRows()).length === 3))
+  const beforeRecent = await recentRows()
+  const startGroup = await center(heading), endGroup = await center(heading, 2)
+  await mouse('mouseMoved', startGroup, false)
+  await mouse('mousePressed', startGroup, true)
+  await mouse('mouseMoved', endGroup, true)
+  await mouse('mouseReleased', endGroup, false)
+  assert.deepEqual(await recentRows(), [beforeRecent[1], beforeRecent[2], beforeRecent[0]])
+  assert.deepEqual(await groupOrder(), groups, 'Manual organization is independent of recent presentation')
+  await settledRows('recent-groups-light')
+  await evaluate('profileSurveyNative.checkpoint()')
+  receipt.savedIdentity = { ...identity, order, visibleOrder: expected, selection: chosen, pages, composed, groups, recentRows: await recentRows() }
   await writeFile(identityPath, JSON.stringify(receipt.savedIdentity))
   await evaluate(`document.querySelector('[aria-label="Settings"]').click()`)
   assert.ok(await until(() => center('[data-settings-target="derived-actions"]')))

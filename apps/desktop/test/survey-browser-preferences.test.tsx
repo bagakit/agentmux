@@ -78,7 +78,7 @@ function setupPages(sameProfile = false) {
   vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1,
     profiles: [{ id: 'default-profile', revision: 'profile-revision', label: 'Default', isDefault: true, createdAt: 1, source: null }], folders: [], views: [] })
   const create = vi.fn()
-  useAppStore.setState({ tabs, layouts, createSurveyBrowser: create, mainSurface: 'survey', surveyPageReferences: refs,
+  useAppStore.setState({ surveyRecents: { grouped: true, order: [] }, tabs, layouts, createSurveyBrowser: create, mainSurface: 'survey', surveyPageReferences: refs,
     surveyCollectedZones: {}, surveyProfileView: { kind: 'default' }, surveyProfileViewReadRecovery: null, surveyZoneSelection: null })
   return { refs, config, tabs, create, catalog }
 }

@@ -30,6 +30,7 @@ beforeEach(async () => {
   vi.spyOn(api.notebooks, 'read').mockResolvedValue(emptyNotebookState())
   vi.spyOn(api.notebooks, 'onChange').mockImplementation(() => () => {})
   fixture = await arrangeSurveyListUi()
+  useAppStore.setState({ surveyRecents: { grouped: true, order: [] } })
   Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.closest('[hidden]')) return new DOMRect(0, 0, 0, 0)
