@@ -2317,8 +2317,9 @@ export async function registerIpc(args: {
   handle('sessions:historySource', async (reference: import('../shared/contracts.js').SessionHistorySourceReference) => args.runtime.sessionHistorySource(reference))
   handle('sessions:historySources', async (options?: import('../shared/contracts.js').SessionHistorySourcesRequest) => {
     if (options === undefined) return await args.runtime.sessionHistorySources()
-    if (!options || options.observation !== true || Object.keys(options).some(key => !['observation', 'hostId', 'page', 'afterAgentSessionId'].includes(key)) ||
+    if (!options || options.observation !== true || Object.keys(options).some(key => !['observation', 'hostId', 'page', 'afterAgentSessionId', 'checkOriginalSession'].includes(key)) ||
       options.page !== undefined && options.page !== true ||
+      options.checkOriginalSession !== undefined && (options.checkOriginalSession !== true || options.page !== true) ||
       options.afterAgentSessionId !== undefined && (options.page !== true || options.hostId === undefined ||
         typeof options.afterAgentSessionId !== 'string' || !options.afterAgentSessionId || /[\0\r\n]/u.test(options.afterAgentSessionId)) ||
       (options.hostId !== undefined && (typeof options.hostId !== 'string' || !options.hostId.trim() || /[\0\r\n]/u.test(options.hostId)))) {

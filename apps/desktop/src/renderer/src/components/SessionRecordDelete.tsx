@@ -3,7 +3,7 @@ import { mintObjectId } from '@agentmux/identity'
 import type { AgentSessionRecordDeleteInput, AgentSessionRecordDeletionReceipt, AgentSessionRecordInspection } from '@agentmux/core/agent-session-record'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { api } from '../lib/api'
-import { retainedSessionRecordDelete } from '../lib/session-record-delete'
+import { retainedSessionRecordDelete, sameSessionRecordDelete } from '../lib/session-record-delete'
 import type { LocalInputTarget } from '../lib/local-retained-inputs'
 import { useAppStore, retainSessionRecordDeleteRequest, settleSessionRecordDeleteRequest } from '../store'
 
@@ -13,7 +13,7 @@ export function SessionRecordDelete({ target, onDeleted }: { target: LocalInputT
   const request = held.state === 'retained' ? held.request : null
   const [observed, setObserved] = useState<AgentSessionRecordInspection | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [confirming, setConfirming] = useState(false)
+  const [confirmation, setConfirmation] = useState<AgentSessionRecordDeleteInput | null>(null)
   const [busy, setBusy] = useState(false)
   const [checking, setChecking] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -21,6 +21,7 @@ export function SessionRecordDelete({ target, onDeleted }: { target: LocalInputT
   const reportDeleted = useRef(onDeleted); reportDeleted.current = onDeleted
   useEffect(() => {
     const controller = new AbortController()
+    setConfirmation(null)
     setChecking(true)
     void api.sessions.inspectRecord(target, request ? { operationId: request.operationId } : {}, { signal: controller.signal }).then(async page => {
       controller.signal.throwIfAborted()
@@ -38,16 +39,20 @@ export function SessionRecordDelete({ target, onDeleted }: { target: LocalInputT
     // Only bounded inspection is automatic. A saved request is never automatically replayed.
   }, [target.hostId, target.agentSessionId, request?.operationId, attempt])
 
+  // A second click may authorize only the exact retirement reviewed on the first click.
+  const confirming = confirmation && observed?.state === 'retired' && !observed.pendingLifecycle &&
+    confirmation.hostId === target.hostId && confirmation.agentSessionId === target.agentSessionId &&
+    confirmation.expectedRetiredAt === observed.retiredAt && confirmation.expectedRetirementRevision === observed.retirementRevision &&
+    (request ? sameSessionRecordDelete(request, confirmation) : held.state === 'missing') ? confirmation : null
+
   async function execute(continuing = false) {
-    if (held.state === 'unavailable' || busy) return
-    let original = request
+    if (held.state === 'unavailable' || busy || checking) return
+    let original = continuing ? request : confirming
     if (!original && continuing && observed?.state === 'deleted') original = { ...target, operationId: observed.receipt.deletion.operationId,
       expectedRetiredAt: observed.receipt.retiredAt, expectedRetirementRevision: observed.receipt.deletion.retirementRevision }
-    if (!original && observed?.state === 'retired' && !observed.pendingLifecycle) original = { ...target,
-      operationId: mintObjectId(), expectedRetiredAt: observed.retiredAt, expectedRetirementRevision: observed.retirementRevision }
     if (!original) return
     if (continuing && (observed?.state !== 'deleted' || observed.receipt.deletion.operationId !== original.operationId || observed.receipt.deletion.phase !== 'pending')) return
-    setBusy(true); setError(null); setConfirming(false)
+    setBusy(true); setError(null); setConfirmation(null)
     const controller = new AbortController(); writer.current = controller
     try {
       // The original local persistence owner acknowledges this reference before destructive admission.
@@ -84,9 +89,10 @@ export function SessionRecordDelete({ target, onDeleted }: { target: LocalInputT
         <strong>Delete AgentMux record?</strong>
         <p>{target.hostId} · <span className="session-record-delete__identity">{target.agentSessionId}</span></p>
         <p>Core records for this original closed Session will no longer be readable or continued. Provider originals, Runtime resources and saved local drafts and queues are kept. This does not reclaim physical disk space.</p>
-        <div className="session-record-delete__actions"><Button type="button" onClick={() => setConfirming(false)}>Keep record</Button>
-          <button type="button" className="small-button danger-button" disabled={busy} onClick={() => void execute()}>Delete AgentMux record</button></div>
-      </div> : <button type="button" className="small-button danger-button" disabled={busy || checking || observed.pendingLifecycle || Boolean(drifted) || held.state === 'unavailable'} onClick={() => setConfirming(true)}>
+        <div className="session-record-delete__actions"><Button type="button" onClick={() => setConfirmation(null)}>Keep record</Button>
+          <button type="button" className="small-button danger-button" disabled={busy || checking} onClick={() => void execute()}>Delete AgentMux record</button></div>
+      </div> : <button type="button" className="small-button danger-button" disabled={busy || checking || observed.pendingLifecycle || Boolean(drifted) || held.state === 'unavailable'}
+        onClick={() => setConfirmation(request ?? { ...target, operationId: mintObjectId(), expectedRetiredAt: observed.retiredAt, expectedRetirementRevision: observed.retirementRevision })}>
         {request ? 'Retry original deletion' : 'Delete AgentMux record'}</button>}
     </> : observed?.state === 'active' ? <p role="status">Core reports this Session as active. Its existing capabilities and records are kept.</p>
       : <p role="status">{checking ? 'Checking the original Core record…' : 'The original record state has not been confirmed. Absence is not a deletion receipt.'}</p>}

@@ -183,6 +183,13 @@ function runtimeOwner(client: AgentMuxClient) {
   return 'runtimeOwnerIdentity' in client ? client.runtimeOwnerIdentity() : null
 }
 
+function sameHistoryOwner(client: AgentMuxClient, original: ReturnType<typeof runtimeOwner>) {
+  if (!original) return true
+  const current = runtimeOwner(client)
+  return current?.runtimeId === original.runtimeId && current?.ownerInstanceId === original.ownerInstanceId &&
+    (original.availability !== 'connected' || current?.availability === 'connected')
+}
+
 /** This synchronous metadata getter performs no connection or Runtime observation. */
 function hostTransportSnapshot(client: AgentMuxClient): HostTransportSnapshot | null {
   try {
@@ -1585,7 +1592,9 @@ export class RuntimeController {
   async sessionHistorySource(reference: import('../shared/contracts.js').SessionHistorySourceReference): Promise<import('../shared/contracts.js').SessionHistorySourceObservation> {
     const id = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()) && !/[\0\r\n]/u.test(value)
     if (!reference || typeof reference !== 'object' || !id(reference.agentSessionId) ||
-        ('hostId' in reference ? !id(reference.hostId) || Object.keys(reference).some(key => !['hostId', 'agentSessionId'].includes(key))
+        ('hostId' in reference ? !id(reference.hostId) ||
+          reference.checkOriginalSession !== undefined && reference.checkOriginalSession !== true ||
+          Object.keys(reference).some(key => !['hostId', 'agentSessionId', 'checkOriginalSession'].includes(key))
           : !('runtimeId' in reference) || !id(reference.runtimeId) || Object.keys(reference).some(key => !['runtimeId', 'agentSessionId'].includes(key)))) {
       throw new TypeError('History metadata requires one exact Host or semantic Runtime and Session ID.')
     }
@@ -1598,9 +1607,9 @@ export class RuntimeController {
         : 'The original metadata owner is not available. Its Session reference is retained.', matches.length ? 'AMBIGUOUS_AGENT_SESSION' : 'RUNTIME_UNAVAILABLE')
       const [hostId, host] = matches[0]!, owner = runtimeOwner(host.client)
       this.assertObservationHostConnection(hostId, host)
-      const sources = await host.client.sessionHistorySources({ agentSessionId: reference.agentSessionId })
-      if (this.hosts.get(hostId) !== host || owner && (runtimeOwner(host.client)?.runtimeId !== owner.runtimeId ||
-          runtimeOwner(host.client)?.ownerInstanceId !== owner.ownerInstanceId || owner.availability === 'connected' && runtimeOwner(host.client)?.availability !== 'connected')) throw new AgentMuxError(
+      const sources = await host.client.sessionHistorySources({ agentSessionId: reference.agentSessionId,
+        ...('checkOriginalSession' in reference && reference.checkOriginalSession ? { checkOriginalSession: true } : {}) })
+      if (this.hosts.get(hostId) !== host || !sameHistoryOwner(host.client, owner)) throw new AgentMuxError(
         'The original metadata owner changed during this read. Retry the retained reference.', 'EXECUTOR_HOST_CHANGED')
       if (sources.length > 1 || sources.some(source => source.agentSessionId !== reference.agentSessionId)) throw new AgentMuxError(
         'The metadata owner returned another Session. The original reference is retained.', 'CONTROL_PROTOCOL_ERROR')
@@ -1619,11 +1628,17 @@ export class RuntimeController {
     const step = 'Reading retained History sources'
     const pageSize = 64
     const warnings = new Map<string, RuntimeEndpointWarning>()
+    const owners = hosts.map(([, host]) => options?.checkOriginalSession ? runtimeOwner(host.client) : null)
+    const currentHost = (index: number) => {
+      const [hostId, host] = hosts[index]!
+      return this.hosts.get(hostId) === host && sameHistoryOwner(host.client, owners[index]!)
+    }
     const results = await Promise.allSettled(hosts.map(async ([hostId, host]) => {
       try {
         if (options?.observation) this.assertObservationHostConnection(hostId, host)
         const descriptors = options?.page
           ? await host.client.sessionHistorySources({ limit: pageSize + 1,
+            ...(options.checkOriginalSession ? { checkOriginalSession: true } : {}),
             ...(options.afterAgentSessionId ? { afterAgentSessionId: options.afterAgentSessionId } : {}) })
           : await host.client.sessionHistorySources()
         if (this.hosts.get(hostId) !== host) throw new AgentMuxError('The execution Host changed while reading its retained History sources.', 'EXECUTOR_HOST_CHANGED')
@@ -1636,7 +1651,7 @@ export class RuntimeController {
         throw error
       }
     }))
-    const current = results.filter((result, index) => result.status === 'fulfilled' && this.hosts.get(hosts[index]![0]) === hosts[index]![1])
+    const current = results.filter((result, index) => result.status === 'fulfilled' && currentHost(index))
     const failure = results.find(result => result.status === 'rejected')
     if (!options?.observation && failure?.status === 'rejected') throw failure.reason
     if (hosts.length && !current.length) {
@@ -1645,7 +1660,7 @@ export class RuntimeController {
     if (current.length !== results.filter(result => result.status === 'fulfilled').length) {
       const error = new AgentMuxError('The execution Host changed while reading its retained History sources.', 'EXECUTOR_HOST_CHANGED')
       if (!options?.observation) throw error
-      for (const [index, result] of results.entries()) if (result.status === 'fulfilled' && this.hosts.get(hosts[index]![0]) !== hosts[index]![1]) {
+      for (const [index, result] of results.entries()) if (result.status === 'fulfilled' && !currentHost(index)) {
         const hostId = hosts[index]![0]
         warnings.set(hostId, observationWarning(hostId, step, error, false))
       }

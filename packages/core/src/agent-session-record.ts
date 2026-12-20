@@ -1,11 +1,13 @@
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
+import type { AgentOriginalSessionObservation } from './types.js'
 
 /** A terminal fact on the original retired row; it is never authority over a Run or native file. */
 export type AgentSessionRecordDeletion = { operationId: string; retirementRevision: string; deletedAt: number; phase: 'pending' | 'complete' }
 export type AgentSessionRecordDeletionEvent = { type: 'agent-session-record-deleted'; agentSessionId: string; retiredAt: number; recordDeletion: AgentSessionRecordDeletion }
-export type AgentSessionRecordInput = { hostId: string; agentSessionId: string; operationId?: string }
+export type AgentSessionRecordInput = { hostId: string; agentSessionId: string; operationId?: string; checkOriginalSession?: true }
 export type AgentSessionRecordDeleteInput = AgentSessionRecordInput & {
+  checkOriginalSession?: never
   operationId: string
   expectedRetiredAt: number
   expectedRetirementRevision: string
@@ -20,8 +22,9 @@ export type AgentSessionRecordDeletionReceipt = {
   persistence: 'confirmed'
 }
 export type AgentSessionRecordInspection = { hostId: string; agentSessionId: string; observedAt: number } & (
-  | { state: 'active' | 'absent' }
-  | { state: 'retired'; retiredAt: number; retirementRevision: string; pendingLifecycle: boolean }
+  | { state: 'active'; originalSession?: AgentOriginalSessionObservation }
+  | { state: 'absent' }
+  | { state: 'retired'; retiredAt: number; retirementRevision: string; pendingLifecycle: boolean; originalSession?: AgentOriginalSessionObservation }
   | { state: 'deleted'; receipt: AgentSessionRecordDeletionReceipt; operationIdMatched?: boolean }
 )
 const fail = (message: string, code = 'INVALID_CONTROL_REQUEST'): never => { throw new AgentMuxError(message, code) }
@@ -30,7 +33,8 @@ const natural = (value: unknown): value is number => Number.isSafeInteger(value)
 const revision = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
 
 export function parseAgentSessionRecordInput(value: unknown, deleting = false): AgentSessionRecordInput | AgentSessionRecordDeleteInput {
-  const input = { ...rpcRecord(value, deleting ? ['hostId', 'agentSessionId', 'operationId', 'expectedRetiredAt', 'expectedRetirementRevision', 'continue'] : ['hostId', 'agentSessionId', 'operationId']) }
+  const input = { ...rpcRecord(value, deleting ? ['hostId', 'agentSessionId', 'operationId', 'expectedRetiredAt', 'expectedRetirementRevision', 'continue'] : ['hostId', 'agentSessionId', 'operationId', 'checkOriginalSession']) }
+  if (input.checkOriginalSession !== undefined && input.checkOriginalSession !== true) fail('Original Session checking requires an explicit request.')
   if (!id(input.hostId) || !id(input.agentSessionId) || input.agentSessionId === 'self' ||
     input.operationId !== undefined && !id(input.operationId)) fail('Record control requires the exact original Host, Session and operation identity.')
   if (deleting && (!id(input.operationId) || !natural(input.expectedRetiredAt) || !revision(input.expectedRetirementRevision) || input.continue !== undefined && input.continue !== true)) fail('Deletion requires the original retirement observation and revision.')
@@ -67,16 +71,20 @@ export function parseAgentSessionRecordReceipt(value: unknown, expected: Pick<Ag
 }
 
 export function parseAgentSessionRecordInspection(value: unknown, expected: AgentSessionRecordInput): AgentSessionRecordInspection {
-  const code = 'CONTROL_PROTOCOL_ERROR', page = rpcRecord(value, ['hostId', 'agentSessionId', 'observedAt', 'state', 'retiredAt', 'retirementRevision', 'pendingLifecycle', 'receipt', 'operationIdMatched'], code)
+  const code = 'CONTROL_PROTOCOL_ERROR', page = rpcRecord(value, ['hostId', 'agentSessionId', 'observedAt', 'state', 'retiredAt', 'retirementRevision', 'pendingLifecycle', 'receipt', 'operationIdMatched', 'originalSession'], code)
   if (page.hostId !== expected.hostId || page.agentSessionId !== expected.agentSessionId || !natural(page.observedAt)) fail('Record inspection belongs to another original target.', code)
+  if (page.originalSession !== undefined && (expected.checkOriginalSession !== true || page.state !== 'active' && page.state !== 'retired' ||
+      page.originalSession !== 'not-found' && page.originalSession !== 'path-present' && page.originalSession !== 'unconfirmed')) {
+    fail('Original Session observation is invalid for this inspection.', code)
+  }
   if (page.state === 'deleted') {
     rpcRecord(page, ['hostId', 'agentSessionId', 'observedAt', 'state', 'receipt', 'operationIdMatched'], code)
     const receipt = parseAgentSessionRecordReceipt(page.receipt, { hostId: expected.hostId, agentSessionId: expected.agentSessionId })
     if (expected.operationId === undefined ? page.operationIdMatched !== undefined : page.operationIdMatched !== (expected.operationId === receipt.deletion.operationId)) fail('Record inspection changed the original operation correlation.', code)
   } else if (page.state === 'retired') {
-    rpcRecord(page, ['hostId', 'agentSessionId', 'observedAt', 'state', 'retiredAt', 'retirementRevision', 'pendingLifecycle'], code)
+    rpcRecord(page, ['hostId', 'agentSessionId', 'observedAt', 'state', 'retiredAt', 'retirementRevision', 'pendingLifecycle', 'originalSession'], code)
     if (!natural(page.retiredAt) || !revision(page.retirementRevision) || typeof page.pendingLifecycle !== 'boolean') fail('Retirement inspection is incomplete.', code)
-  } else if (page.state === 'active' || page.state === 'absent') rpcRecord(page, ['hostId', 'agentSessionId', 'observedAt', 'state'], code)
+  } else if (page.state === 'active' || page.state === 'absent') rpcRecord(page, ['hostId', 'agentSessionId', 'observedAt', 'state', 'originalSession'], code)
   else fail('Record inspection must retain its exact lifecycle observation.', code)
   return page as AgentSessionRecordInspection
 }

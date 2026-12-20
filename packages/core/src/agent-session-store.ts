@@ -411,6 +411,8 @@ export type AgentMuxAgentSessionStore = {
   }>
   /** Exact private original invocation only; never materializes cumulative input/recovery bodies. */
   readExecutorInvocation(agentSessionId: string): Promise<unknown>
+  /** Same private facts for an already bounded history page, in one committed read. */
+  readExecutorInvocations?(agentSessionIds: readonly string[], signal: AbortSignal): Promise<ReadonlyMap<string, unknown>>
   /** Bounded original creation relations; never probes or restores a Run. */
   listSpawns(input: AgentMuxSpawnQuery): Promise<AgentMuxSpawnPage>
   /** Exact original admission, including its retained retirement projection. */
@@ -4088,14 +4090,24 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   async readExecutorInvocation(agentSessionId: string): Promise<unknown> {
     await this.sessionWriteTails.get(agentSessionId)
+    return (await this.readExecutorInvocations([agentSessionId])).get(agentSessionId)
+  }
+  async readExecutorInvocations(agentSessionIds: readonly string[], signal?: AbortSignal): Promise<ReadonlyMap<string, unknown>> {
     return await this.withReadDatabase(db => {
-      const row = db.prepare("SELECT json -> '$.executorInvocation' AS value FROM sessions WHERE id=?").get(agentSessionId)
-        ?? db.prepare("SELECT json -> '$.executorInvocation' AS value FROM retired_sessions WHERE id=?").get(agentSessionId)
-      return row?.value == null ? undefined : JSON.parse(String(row.value))
+      const active = db.prepare("SELECT json -> '$.executorInvocation' AS value FROM sessions WHERE id=?")
+      let retired: ReturnType<typeof db.prepare> | undefined
+      return new Map(agentSessionIds.map(id => {
+        const row = active.get(id) ?? (retired ??= db.prepare("SELECT json -> '$.executorInvocation' AS value FROM retired_sessions WHERE id=?")).get(id)
+        return [id, row?.value == null ? undefined : JSON.parse(String(row.value))] as const
+      }))
     }, document => {
-      const active = document.sessions.find(session => session.agentSessionId === agentSessionId)
-      return structuredClone(active ? active.executorInvocation : document.retiredAgentSessions.find(session => session.agentSessionId === agentSessionId)?.executorInvocation)
-    }, undefined, true)
+      const selected = new Set(agentSessionIds), values = new Map<string, unknown>()
+      for (const rows of [document.sessions, document.retiredAgentSessions]) for (const session of rows) {
+        if (!selected.size) return values
+        if (selected.delete(session.agentSessionId)) values.set(session.agentSessionId, structuredClone(session.executorInvocation))
+      }
+      return values
+    }, signal, true)
   }
   async listSpawns(input: AgentMuxSpawnQuery): Promise<AgentMuxSpawnPage> {
     const query = parseAgentSpawnQuery(input)

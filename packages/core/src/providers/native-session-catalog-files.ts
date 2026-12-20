@@ -1,10 +1,57 @@
 import { createHash } from 'node:crypto'
-import { lstat, opendir, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { access, constants, lstat, opendir, realpath, stat } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { AgentMuxError } from '../errors.js'
 import { NativeJsonlHistoryReader } from '../native-jsonl-history-reader.js'
 import { observeRecoveryFileRevision, recoveryFileRevision } from '../storage-snapshot.js'
-import type { AgentNativeSessionCatalog, AgentProviderNativeSessionListContext } from '../types.js'
+import type { AgentNativeSessionCatalog, AgentOriginalSessionObservation, AgentProviderNativeSessionListContext } from '../types.js'
+
+function nativeChild(root: string, path: string): string | undefined {
+  const child = relative(root, path)
+  return child && !isAbsolute(child) && child !== '..' && !child.startsWith(`..${sep}`) ? child : undefined
+}
+
+/** The configured root may itself be an alias. Redirects below it cannot prove
+ * a missing original. The retained locator may use the alias or the physical root. */
+async function originalLocation(path: string, roots: readonly string[], signal: AbortSignal) {
+  if (!isAbsolute(path) || resolve(path) !== path) return
+  for (const root of roots) {
+    signal.throwIfAborted()
+    let physical: string
+    try { physical = await realpath(root) } catch { continue }
+    const child = nativeChild(root, path) ?? nativeChild(physical, path)
+    if (child) return { path: join(physical, child), root, physical }
+  }
+}
+
+/** Only the leaf lookup can establish absence. A missing mount, replaced parent,
+ * unreadable file or redirected ancestor leaves the retained location unconfirmed. */
+export async function checkOriginalNativeFile(locator: string, roots: readonly string[], signal: AbortSignal): Promise<AgentOriginalSessionObservation> {
+  const location = await originalLocation(locator, roots, signal)
+  if (!location) return 'unconfirmed'
+  const { path, root, physical } = location
+  const parent = dirname(path)
+  signal.throwIfAborted()
+  if (await realpath(parent) !== parent) return 'unconfirmed'
+  const before = await lstat(parent, { bigint: true })
+  if (!before.isDirectory()) return 'unconfirmed'
+  await access(parent, constants.R_OK | constants.X_OK)
+  signal.throwIfAborted()
+  let leaf
+  try { leaf = await lstat(path) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  if (leaf) {
+    if (!leaf.isFile()) return 'unconfirmed'
+    await access(path, constants.R_OK)
+  }
+  signal.throwIfAborted()
+  const after = await lstat(parent, { bigint: true })
+  if (before.dev !== after.dev || before.ino !== after.ino || before.ctimeNs !== after.ctimeNs ||
+      await realpath(parent) !== parent || await realpath(root) !== physical) return 'unconfirmed'
+  return leaf ? 'path-present' : 'not-found'
+}
 
 export function nativeCatalogIssue(error: unknown): AgentNativeSessionCatalog['issues'][number] {
   return { code: error instanceof AgentMuxError ? error.code : (error as NodeJS.ErrnoException)?.code ?? 'AGENT_NATIVE_SESSION_DISCOVERY_FAILED',
@@ -121,8 +168,7 @@ export async function assertNativeCatalogPath(path: string, roots: readonly stri
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
       throw error
     }
-    const fromRoot = relative(actualRoot, path)
-    if (fromRoot && !isAbsolute(fromRoot) && fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`)) contained = true
+    if (nativeChild(actualRoot, path)) contained = true
   }
   if (!contained) throw new AgentMuxError('Native resume source belongs to another Provider storage location.', 'INVALID_AGENT_NATIVE_RESUME_SOURCE')
 }

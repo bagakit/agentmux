@@ -936,6 +936,9 @@ export type AgentSessionHistoryMetadata = Pick<AgentMuxStoredAgentSession,
   previousNativeHandle?: Extract<AgentNativeSessionHandle, { kind: 'provider' }>
 }
 
+/** A point observation at the retained Provider path. Neither existence nor absence proves recoverability or deletion. */
+export type AgentOriginalSessionObservation = 'not-found' | 'path-present' | 'unconfirmed'
+
 export type AgentSessionHistoryDescriptor = {
   agentSessionId: string
   hostId: string
@@ -947,13 +950,16 @@ export type AgentSessionHistoryDescriptor = {
   pendingReopen?: { operationId?: string }
   /** Absence means no retained locator, not an invitation to infer one. */
   history?: AgentSessionHistoryMetadata
+  /** Omitted when not requested or no original source can be checked. Never persisted. */
+  originalSession?: AgentOriginalSessionObservation
 }
 
 /** Read one exact identity, or a bounded page ordered by Session ID (UTF-8 bytes).
  * Resume after the last returned ID until a short page. Omission reads the complete catalogue. */
 export type AgentSessionHistorySourcesOptions = { signal?: AbortSignal } & (
-  | { agentSessionId?: string; limit?: never; afterAgentSessionId?: never }
-  | { agentSessionId?: never; limit: number; afterAgentSessionId?: string }
+  | { agentSessionId?: string; limit?: never; afterAgentSessionId?: never; checkOriginalSession?: never }
+  | { agentSessionId: string; limit?: never; afterAgentSessionId?: never; checkOriginalSession?: true }
+  | { agentSessionId?: never; limit: number; afterAgentSessionId?: string; checkOriginalSession?: true }
 )
 
 /** Native conversation pages are separate from captured AgentMux Timeline and Run byte Replay. */

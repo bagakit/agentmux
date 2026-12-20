@@ -1293,7 +1293,7 @@ export type RuntimeEndpointWarning = {
   evidence?: import('@agentmux/core').AgentMuxEvidence
 }
 
-export type SessionHistorySourcesRequest = { observation: true; hostId?: string; page?: true; afterAgentSessionId?: string }
+export type SessionHistorySourcesRequest = { observation: true; hostId?: string; page?: true; afterAgentSessionId?: string; checkOriginalSession?: true }
 
 /** Only successful Host reads are in sources; warnings retain this cut's unresolved Hosts. */
 export type SessionHistorySourcesObservation = {
@@ -1304,7 +1304,7 @@ export type SessionHistorySourcesObservation = {
 }
 
 /** Exact retained metadata lookup; Runtime IDs name semantic Core owners, never ctxmux instances. */
-export type SessionHistorySourceReference = SessionHistoryReference | { runtimeId: string; agentSessionId: string }
+export type SessionHistorySourceReference = (SessionHistoryReference & { checkOriginalSession?: true }) | { runtimeId: string; agentSessionId: string }
 export type SessionHistorySourceObservation = {
   reference: SessionHistorySourceReference
   source: SessionHistoryDescriptor | null

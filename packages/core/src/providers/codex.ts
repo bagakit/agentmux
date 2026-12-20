@@ -7,8 +7,9 @@ import { readCodexResumedTurnInterruption } from './codex-resumed-turn-interrupt
 import { readCodexInformation } from './codex-information.js'
 import { readCodexConfiguration, setCodexConfiguration } from './codex-configuration.js'
 import { observeCodexConfiguration } from './codex-configuration-observer.js'
-import { codexHome, createCodexNativeCatalog } from '@agentmux/providers/codex/native-catalog'
-import { assertNativeCatalogPath, nativeCatalogFiles, nativeCatalogIssue, readNativeCatalogFile } from './native-session-catalog-files.js'
+import { basename } from 'node:path'
+import { codexHome, codexTranscriptRoots, createCodexNativeCatalog, isCodexRollout } from '@agentmux/providers/codex/native-catalog'
+import { assertNativeCatalogPath, checkOriginalNativeFile, nativeCatalogFiles, nativeCatalogIssue, readNativeCatalogFile } from './native-session-catalog-files.js'
 import { AgentMuxError } from '../errors.js'
 import { createCodexPromptTransportPreparation } from './codex-prompt-transport-preparation.js'
 import { inspectCodexPromptExecution } from './codex-prompt-execution.js'
@@ -64,6 +65,11 @@ export function createCodexProvider(defineAgentProvider: ProviderFactory): Agent
     discoverNativeSession: context => discoverAppServerNativeSession(context, 'codex', codexMainNativeRecord),
     nativeCatalogSource: codexHome,
     listNativeSessions: listCodexNativeSessions,
+    async checkOriginalSession({ transcriptPath, env, signal }) {
+      const file = basename(transcriptPath)
+      if (!isCodexRollout(file)) return 'unconfirmed'
+      return checkOriginalNativeFile(transcriptPath, codexTranscriptRoots(env), signal)
+    },
     assertNativeResumeSource: assertCodexNativeResumeSource,
     readConversationChanges: readCodexSavedConversationChanges,
     readNativeMessageCandidates: readCodexMessageCandidates,

@@ -1,4 +1,6 @@
+import { basename, sep } from 'node:path'
 import { claudeTranscriptRoot } from '@agentmux/providers/claude/native-catalog'
+import { checkOriginalNativeFile } from './native-session-catalog-files.js'
 import { listClaudeNativeSessions, assertClaudeNativeResumeSource, claudeRecoveryFiles, discoverClaudeNativeSession,
   readClaudeMessageCandidates, readClaudeInputCandidates, readClaudeSessionHistoryPage, readClaudeSessionHistoryRecord, readClaudeConversationChanges } from './claude-native-sources.js'
 import { inspectClaudeHookSettings, prepareClaudeOwnedWorkspaceTrust, readClaudeInputInitialization } from './claude-native-settings.js'
@@ -55,6 +57,10 @@ export function createClaudeProvider(defineAgentProvider: ProviderFactory): Agen
     prepareNativeInput: prepareClaudeNativeInput,
     nativeCatalogSource: claudeTranscriptRoot,
     listNativeSessions: listClaudeNativeSessions,
+    async checkOriginalSession({ transcriptPath, env, signal, source }) {
+      if (basename(transcriptPath) !== `${source.nativeSessionId}.jsonl` || transcriptPath.split(sep).includes('subagents')) return 'unconfirmed'
+      return checkOriginalNativeFile(transcriptPath, [claudeTranscriptRoot(env)], signal)
+    },
     assertNativeResumeSource: assertClaudeNativeResumeSource,
     observeSessionHistory: observeNativeJsonlHistory,
     ...claude,

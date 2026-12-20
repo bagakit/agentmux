@@ -57,11 +57,16 @@ function Usage({ target }: { target: LocalInputTarget }) {
   </section>
 }
 
-export function SessionRecordDetails({ target, deleted = false, onDeleted }: { target: LocalInputTarget; deleted?: boolean; onDeleted?(receipt: AgentSessionRecordDeletionReceipt): void }) {
+export function SessionRecordDetails({ target, deleted = false, onDeleted, onOpenChange }: {
+  target: LocalInputTarget
+  deleted?: boolean
+  onDeleted?(receipt: AgentSessionRecordDeletionReceipt): void
+  onOpenChange?(open: boolean): void
+}) {
   const [open, setOpen] = useState(false)
   const [confirmedDeleted, setConfirmedDeleted] = useState(deleted)
   const identity = JSON.stringify([target.hostId, target.agentSessionId])
-  return <Dialog.Root open={open} onOpenChange={setOpen}>
+  return <Dialog.Root open={open} onOpenChange={next => { setOpen(next); onOpenChange?.(next) }}>
     <Dialog.Trigger asChild><Button type="button" className="session-record-details-trigger">Record details</Button></Dialog.Trigger>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />

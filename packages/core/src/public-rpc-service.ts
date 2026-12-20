@@ -617,7 +617,7 @@ const NATIVE_FIELDS = {
   'agent.conversation.landmark.ls': ['hostId', 'agentSessionId', 'operationId'],
   'agent.conversation.landmark.apply': ['hostId', 'agentSessionId', 'operationId', 'expectedRevision', 'change'],
   'agent.history.usage': ['hostId', 'agentSessionId', 'cursor', 'limit'],
-  'agent.history.record.inspect': ['hostId', 'agentSessionId', 'operationId'],
+  'agent.history.record.inspect': ['hostId', 'agentSessionId', 'operationId', 'checkOriginalSession'],
   'agent.history.record.delete': ['hostId', 'agentSessionId', 'operationId', 'expectedRetiredAt', 'expectedRetirementRevision', 'continue'],
   'agent.history': ['hostId', 'agentSessionId', 'source', 'nativeSource', 'limit', 'cursor', 'maxBytes', 'kind', 'query', 'caseSensitive', 'scanLimit', 'expectedRun'],
   'agent.reopen': ['hostId', 'agentSessionId', 'expectedRetiredAt', 'operationId', 'args', 'env', 'commandOverride', 'launchOptions', 'cols', 'rows'], 'agent.reopen.check': ['hostId', 'agentSessionId', 'expectedRetiredAt', 'operationId'], 'agent.role.ls': ['workspacePath'],

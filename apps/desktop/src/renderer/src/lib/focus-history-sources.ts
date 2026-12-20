@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSessionHistoryDescriptor, AgentSessionRecordDeletionReceipt } from '@agentmux/core'
 import type { RuntimeEndpointWarning, SessionHistoryReference } from '../../../shared/contracts'
+import { originalSessionBindingKey } from './original-session-binding'
 import { api } from './api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
 type Scope = string | undefined
 type Observation = { pending: boolean; more?: boolean; loaded: boolean; warnings: readonly RuntimeEndpointWarning[]; error: string | null }
-type Change = { reference: SessionHistoryReference; reason: 'tick' | 'removal' | 'lookup' }
+type Change = { reference: SessionHistoryReference; reason: 'tick' | 'binding' | 'removal' | 'lookup' }
 type Failure = { reference: SessionHistoryReference; warning: RuntimeEndpointWarning }
 type Request = { discovery?: 'first' | 'next'; changes: Map<string, Change>; current?: Change }
 const originalKey = ({ hostId, agentSessionId }: SessionHistoryReference) => JSON.stringify([hostId, agentSessionId])
@@ -23,10 +24,10 @@ function keepHistorySource(previous: AgentSessionHistoryDescriptor | undefined, 
   return next
 }
 
-async function readChange(reference: SessionHistoryReference) {
+async function readChange(reference: SessionHistoryReference, checkOriginalSession: boolean) {
   const { hostId } = reference
   try {
-    const { source, issue } = await api.sessions.historySource(reference)
+    const { source, issue } = await api.sessions.historySource(checkOriginalSession ? { ...reference, checkOriginalSession: true } : reference)
     if (issue) return { warning: { hostId, step, ...issue } }
     if (!source) return { warning: missingSource(hostId) }
     if (originalKey(source) !== originalKey(reference)) return { warning: { hostId, step,
@@ -45,7 +46,7 @@ type Discovery = {
 
 // A missing identity is meaningful only once its Host has finished paging.
 // Keep keys, not old descriptors. Later exact observations resolve the same keys.
-function beginDiscovery(scope: Scope, retained: ReadonlyMap<string, AgentSessionHistoryDescriptor>): Discovery {
+function beginDiscovery(scope: Scope, retained: Map<string, AgentSessionHistoryDescriptor>): Discovery {
   const unseen = new Map<string, string>()
   for (const [key, source] of retained) {
     if (source.state !== 'deleted' && (scope === undefined || source.hostId === scope)) unseen.set(key, source.hostId)
@@ -53,10 +54,11 @@ function beginDiscovery(scope: Scope, retained: ReadonlyMap<string, AgentSession
   return { next: [], unseen, warnings: [] }
 }
 
-async function readDiscovery(scope: Scope, discovery: Discovery) {
+async function readDiscovery(scope: Scope, discovery: Discovery, checkOriginalSession: boolean) {
   const [cursor, ...remaining] = discovery.next
   const hostId = cursor?.hostId ?? scope
   const result = await api.sessions.historySources({ observation: true, page: true,
+    ...(checkOriginalSession ? { checkOriginalSession: true } : {}),
     ...(hostId === undefined ? {} : { hostId }), ...(cursor ? { afterAgentSessionId: cursor.agentSessionId } : {}) })
   if (hostId !== undefined && result.sources.some(source => source.hostId !== hostId)) throw new Error('Saved Sessions returned another History Host.')
   const next = result.next ?? []
@@ -77,7 +79,7 @@ function coverageWarnings(discovery: Discovery) {
 }
 
 /** Each mounted reader retains metadata. Core alone establishes identity and deletion. */
-export function useFocusHistorySources(enabled: boolean, hostIds?: readonly string[], complete = true) {
+export function useFocusHistorySources(enabled: boolean, hostIds?: readonly string[], complete = true, checkOriginalSession = false) {
   const hostKey = hostIds?.length ? JSON.stringify([...new Set(hostIds)].sort()) : undefined
   const scopes = useMemo<Scope[]>(() => hostKey === undefined ? [undefined] : JSON.parse(hostKey), [hostKey])
   const retained = useRef(new Map<string, AgentSessionHistoryDescriptor>())
@@ -96,13 +98,34 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     setObservations(previous => new Map(previous).set(scope, update(previous.get(scope) ?? emptyObservation)))
   }, [])
 
+  const checkGeneration = useRef(0)
+  const lastBindings = useRef(new Map<string, string>())
+  // Expire only the check. The saved record survives Host removal, errors and new observations.
+  const expireChecks = useCallback((only?: string) => {
+    let changed = false
+    const expire = (key: string, source?: AgentSessionHistoryDescriptor) => {
+      if (source?.originalSession === undefined) return
+      const { originalSession: _, ...saved } = source
+      retained.current.set(key, saved)
+      changed = true
+    }
+    if (only !== undefined) expire(only, retained.current.get(only))
+    else for (const [key, source] of retained.current) expire(key, source)
+    if (changed) setSources([...retained.current.values()])
+  }, [])
+
   const merge = useCallback((incoming: readonly AgentSessionHistoryDescriptor[]) => {
     let changed = false
     for (const source of incoming) {
       const key = originalKey(source)
       deferred.current.delete(key)
       for (const discovery of pages.current.values()) discovery.unseen.delete(key)
-      const previous = retained.current.get(key), next = keepHistorySource(previous, source)
+      const live = lastBindings.current.get(key)
+      const previous = retained.current.get(key)
+      // The durable location can still refer to the prior binding after a live change.
+      const stale = live && source.state === 'active' && source.originalSession !== undefined &&
+        (!source.history || originalSessionBindingKey(source.history) !== live)
+      const next = keepHistorySource(previous, stale ? { ...source, originalSession: 'unconfirmed' } : source)
       if (next !== previous) { retained.current.set(key, next); changed = true }
     }
     if (changed) {
@@ -137,6 +160,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
       const pending = request.changes.get(key) ?? (request.current && originalKey(request.current.reference) === key ? request.current : undefined)
       const state = retained.current.get(key)?.state
       if (state === 'deleted') return
+      if (change.reason === 'tick' && pending?.reason === 'binding') return
       if (change.reason === 'tick' && (pending ? pending.reason === 'tick' : state === 'active')) return
       if (change.reason === 'lookup' && pending) return
       request.changes.set(key, change)
@@ -151,24 +175,41 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     void (async () => {
       try {
         while (current() && (request.changes.size || request.discovery)) {
+          const generation = checkGeneration.current
           if (request.changes.size) {
             const [key, next] = request.changes.entries().next().value!
             request.changes.delete(key)
             if (retained.current.get(key)?.state === 'deleted') continue
             request.current = next
-            const result = await readChange(next.reference)
+            const result = await readChange(next.reference, checkOriginalSession)
             delete request.current
             if (!current() || retained.current.get(key)?.state === 'deleted') continue
+            if (result.source?.state !== 'deleted') {
+              if (request.changes.has(key)) continue
+              if (generation !== checkGeneration.current) {
+                request.changes.set(key, next)
+                continue
+              }
+            }
             if (result.source) merge([result.source])
-            else setFailures(previous => new Map(previous).set(key, { reference: next.reference, warning: result.warning }))
+            else {
+              expireChecks(key)
+              setFailures(previous => new Map(previous).set(key, { reference: next.reference, warning: result.warning }))
+            }
           } else {
             const discovery = request.discovery === 'next' ? pages.current.get(scope)! : beginDiscovery(scope, retained.current)
             pages.current.set(scope, discovery)
             delete request.discovery
             try {
-              const incoming = await readDiscovery(scope, discovery)
+              const incoming = await readDiscovery(scope, discovery, checkOriginalSession)
               if (!current()) return
-              merge(incoming)
+              if (generation !== checkGeneration.current) {
+                merge(incoming.filter(source => source.state === 'deleted'))
+                continue
+              }
+              // A binding event while awaiting this page takes precedence over its old check.
+              merge(request.changes.size ? incoming.filter(source => source.state === 'deleted' ||
+                request.changes.get(originalKey(source))?.reason !== 'binding') : incoming)
               for (const [key, change] of deferred.current) {
                 if (scope !== undefined && change.reference.hostId !== scope) continue
                 deferred.current.delete(key)
@@ -180,7 +221,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
               if (!more) pages.current.delete(scope)
               observationsFor(scope, () => ({ pending: true, loaded: true, more, warnings, error: null }))
             } catch (cause) {
-              if (current()) {
+              if (current() && generation === checkGeneration.current) {
                 const more = discovery.next.length > 0
                 if (!more) pages.current.delete(scope)
                 observationsFor(scope, previous => ({ ...previous, more, error: presentError(cause) }))
@@ -196,7 +237,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
         }
       }
     })()
-  }, [merge, observationsFor])
+  }, [merge, observationsFor, checkOriginalSession, expireChecks])
 
   const lookup = useCallback((reference: SessionHistoryReference) => {
     if (!retained.current.has(originalKey(reference))) {
@@ -205,14 +246,19 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
   }, [observe])
 
   const refresh = useCallback(() => {
+    if (checkOriginalSession) {
+      checkGeneration.current++
+      expireChecks()
+    }
     for (const scope of visibleScopes.current) {
       const observation = observations.get(scope)
       const retry = [...failures.values()].filter(({ reference }) => scope === undefined || reference.hostId === scope)
-      if (observation?.error && observation.more) observe(scope, 'next')
+      if (checkOriginalSession) observe(scope)
+      else if (observation?.error && observation.more) observe(scope, 'next')
       else if (!retry.length || !observation?.loaded || observation.error || observation.warnings.length) observe(scope)
       for (const { reference } of retry) observe(scope, { reference, reason: 'lookup' })
     }
-  }, [observe, observations, failures])
+  }, [observe, observations, failures, checkOriginalSession, expireChecks])
 
   // Even an offscreen reader with retained data must consume a confirmed deletion.
   const subscribed = enabled || observations.size > 0
@@ -230,9 +276,24 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
       const id = core.type === 'agent-session' ? core.session.agentSessionId : core.agentSessionId
       if (!id) return
       const reference = { hostId: event.hostId, agentSessionId: id }
-      observe(visibleScopes.current.has(undefined) ? undefined : event.hostId, { reference, reason: core.type === 'agent-session' ? 'tick' : 'removal' })
+      const scope = visibleScopes.current.has(undefined) ? undefined : event.hostId
+      if (checkOriginalSession && core.type === 'agent-session' && visibleScopes.current.has(scope)) {
+        const key = originalKey(reference)
+        const source = retained.current.get(key)
+        if (source?.state !== 'deleted') {
+          const binding = originalSessionBindingKey(core.session)
+          const before = lastBindings.current.get(key) ?? (source?.history && originalSessionBindingKey(source.history))
+          lastBindings.current.set(key, binding)
+          if (source?.state === 'active' && before !== binding) {
+            expireChecks(key)
+            observe(scope, { reference, reason: 'binding' })
+            return
+          }
+        }
+      }
+      observe(scope, { reference, reason: core.type === 'agent-session' ? 'tick' : 'removal' })
     })
-  }, [subscribed, scopes, observe, acceptDeletion])
+  }, [subscribed, scopes, observe, acceptDeletion, checkOriginalSession, expireChecks])
   useEffect(() => {
     if (!enabled) return
     const update = () => setDocumentVisible(document.visibilityState !== 'hidden')
@@ -242,6 +303,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
   }, [enabled])
   useEffect(() => {
     if (!enabled || !documentVisible) return
+    expireChecks()
     visibleScopes.current = new Set(scopes)
     for (const scope of scopes) observe(scope)
     return () => {
@@ -250,10 +312,11 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
         if (request.current) deferred.current.set(originalKey(request.current.reference), request.current)
         for (const [key, change] of request.changes) deferred.current.set(key, change)
       }
+      lastBindings.current.clear()
       inFlight.current.clear()
       pages.current.clear()
     }
-  }, [enabled, documentVisible, scopes, observe])
+  }, [enabled, documentVisible, scopes, observe, expireChecks])
 
   useEffect(() => {
     if (complete) for (const scope of scopes) {

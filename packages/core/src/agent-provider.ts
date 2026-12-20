@@ -50,6 +50,7 @@ import type {
   AgentProviderNativeSessionDiscovery,
   AgentProviderNativeSessionDiscoveryContext,
   AgentProviderNativeSessionListContext,
+  AgentOriginalSessionObservation,
   AgentProviderNativeResumeContext,
   AgentNativeSessionCatalog,
   AgentProviderSessionHistoryContext,
@@ -279,6 +280,9 @@ export type AgentProvider = {
   nativeCatalogSource?(env: Readonly<Record<string, string | undefined>>): string
   /** Persisted conversation discovery is independent of a currently managed Run. */
   listNativeSessions?(context: AgentProviderNativeSessionListContext): Promise<Omit<AgentNativeSessionCatalog, 'capabilities'>>
+  /** Only a retained locator supplied by Core. Never enumerate, read a transcript body or attempt resume. */
+  checkOriginalSession?(context: Pick<AgentProviderSessionHistoryContext, 'source' | 'workspacePath' | 'env' | 'signal'> &
+    { transcriptPath: string }): Promise<AgentOriginalSessionObservation>
   /** Recheck only this exact selected source before starting its native resume. */
   assertNativeResumeSource?(context: AgentProviderNativeResumeContext): Promise<void>
   /** Original native recovery cohort; this read grants neither input nor resume authority. */
@@ -373,6 +377,7 @@ export type AgentProviderDefinition = {
   discoverNativeSession?: (context: AgentProviderNativeSessionDiscoveryContext) => Promise<AgentProviderNativeSessionDiscovery | null>
   nativeCatalogSource?: AgentProvider['nativeCatalogSource']
   listNativeSessions?: AgentProvider['listNativeSessions']
+  checkOriginalSession?: AgentProvider['checkOriginalSession']
   assertNativeResumeSource?: AgentProvider['assertNativeResumeSource']
   recoveryFiles?: AgentProvider['recoveryFiles']
   readNativeMessageCandidates?: AgentProvider['readNativeMessageCandidates']
@@ -625,6 +630,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.discoverNativeSession ? { discoverNativeSession: definition.discoverNativeSession } : {}),
     ...(definition.nativeCatalogSource ? { nativeCatalogSource: definition.nativeCatalogSource } : {}),
     ...(definition.listNativeSessions ? { listNativeSessions: definition.listNativeSessions } : {}),
+    ...(definition.checkOriginalSession ? { checkOriginalSession: definition.checkOriginalSession } : {}),
     ...(definition.assertNativeResumeSource ? { assertNativeResumeSource: definition.assertNativeResumeSource } : {}),
     ...(definition.recoveryFiles ? { recoveryFiles: definition.recoveryFiles } : {}),
     ...(definition.readConversationChanges ? { async readConversationChanges(context: ProviderConversationChangesContext) {

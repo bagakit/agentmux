@@ -7,6 +7,7 @@ import { workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
 import { resolveAgentName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { workspaceProjectId } from './workspace-projects'
 import { launcherNativeLocatorKey } from './launcher-native-discovery'
+import { originalSessionBindingKey } from './original-session-binding'
 import { recoveryPresentation } from './session-presentation'
 
 export type LauncherNativeCandidate = Pick<AgentSessionRecoveryCandidate,
@@ -42,6 +43,21 @@ export type LauncherResumeRow = {
   time: { label: 'Last active' | 'Closed' | 'Record updated'; at: number | null }
 }
 
+/** A saved location check can describe only the same native binding as the displayed Session. */
+function checkedSource(source: SessionHistoryDescriptor, current: LauncherManagedCandidate | undefined): SessionHistoryDescriptor {
+  if (source.originalSession !== 'not-found') return source
+  const history = source.history, handle = history?.nativeHandle
+  if (history && handle?.kind === 'provider' && handle.providerId === history.providerId && handle.transcriptPath) {
+    const { observedNativeHandle: _, ...saved } = history
+    const binding = originalSessionBindingKey(saved)
+    if ((!history.observedNativeHandle || originalSessionBindingKey(history) === binding) &&
+      (!current || current.nativeHandle && (!current.nativeSessionId || current.nativeSessionId === handle.sessionId) &&
+      originalSessionBindingKey(current) === binding)) return source
+  }
+  const { originalSession: _, ...saved } = source
+  return saved
+}
+
 /** Running Sessions remain resumable even when they already have a Runtime projection. */
 export function launcherManagedCandidates(candidates: readonly LauncherManagedCandidate[], sessions: readonly SessionSnapshot[],
   sources: readonly SessionHistoryDescriptor[] = []): LauncherManagedCandidate[] {
@@ -58,16 +74,22 @@ export function launcherManagedCandidates(candidates: readonly LauncherManagedCa
       ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}),
       ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}),
       ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
+      ...(session.observedNativeHandle ? { observedNativeHandle: session.observedNativeHandle } : {}),
       ...(session.nativeHandle ? { nativeHandle: session.nativeHandle } : {}) })
   }
   for (const source of sources) {
     const id = key(source.hostId, source.agentSessionId)
     if (source.state === 'deleted') { saved.delete(id); continue }
     const { history } = source
-    if (!history || source.state === 'active' && saved.has(id)) continue
     const live = saved.get(id)
+    if (source.state === 'active' && live) {
+      // The catalogue owns the original location check. It never replaces a live Run.
+      if (source.originalSession || live.retained) saved.set(id, { ...live, retained: checkedSource(source, live) })
+      continue
+    }
+    if (!history) continue
     saved.set(id, { agentSessionId: source.agentSessionId, hostId: source.hostId, executorId: history.executorId,
-      providerId: history.providerId, workspacePath: history.workspacePath, retained: source,
+      providerId: history.providerId, workspacePath: history.workspacePath, retained: checkedSource(source, live),
       label: live?.label ?? source.agentSessionId, createdAt: history.createdAt, updatedAt: source.retiredAt ?? history.createdAt,
       ...(history.toolExecution ? { toolExecution: history.toolExecution } : {}),
       ...(source.workPlacement ? { workPlacement: source.workPlacement } : {}),
@@ -186,13 +208,17 @@ export function launcherResumeRows(input: {
       stateLabel,
       stateDetail: retired ? candidate.retained?.pendingReopen
         ? 'The original resume is unconfirmed. Check that operation to continue.'
-        : 'This Session is closed. Resume to continue its original conversation.'
+        : 'This Session is closed. Resume checks whether you can continue the original conversation.'
         : continuity === 'unavailable' || continuity === 'conflict' ? session!.status.detail ?? 'The saved Session is kept. Check its recovery status before retrying.'
         : session?.processState === 'running' ? 'This Agent process is running. Continue to reconnect to the same Session.'
         : session?.processState === 'exited' ? 'This Agent process has ended. Continue to resume the saved Session.'
         : 'This Session is saved. Continue to check its connection and resume where you left off.'
     }
   })
+}
+
+export function originalSessionNotFound({ candidate }: LauncherResumeRow): boolean {
+  return !('native' in candidate) && candidate.retained?.originalSession === 'not-found'
 }
 
 export function filterLauncherResumeRows(rows: readonly LauncherResumeRow[], scope: 'project' | 'global', query: string): LauncherResumeRow[] {

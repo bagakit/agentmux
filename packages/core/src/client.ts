@@ -208,6 +208,7 @@ import type { AgentMuxExecutorProbeResult } from './control.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import { isGoalReportCandidate } from './goal-delegation-source.js'
 import { observeRead } from './observation-read.js'
+import type { AgentOriginalSessionObservation, AgentSessionHistorySourcesOptions } from './types.js'
 import { observeMessageJournal } from './agent-message-observer.js'
 import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import { agentInputIdentity, type AgentInputIdentity } from './agent-input-identity.js'
@@ -250,7 +251,7 @@ import { readRecordedFile, readRecordedImage, readRecordedMarkdownImage } from '
 import { nativeContentSnapshotBacking, nativeContentSnapshotBacked, isNativeContentReference, nativeContentNeedsRevalidation, readNativeContentResource, revalidateNativeContentReference } from './native-history-content.js'
 import { isUserMessageHistoryRead, readAgentSessionHistory, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage, type NativeUsagePage } from './session-history-reader.js'
 import { deriveAgentSessionId, mintAgentSessionId } from './agent-session-id.js'
-import { AgentMuxFileAgentSessionStore, AgentMuxSessionDurabilityError, loadAgentSessionMetadata, loadSessionHistorySources, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation } from './agent-session-store.js';
+import { AgentMuxFileAgentSessionStore, AgentMuxSessionDurabilityError, loadAgentSessionMetadata, loadSessionHistorySources, sessionHistoryMetadata, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation } from './agent-session-store.js';
 import { normalizeAgentInteractionRequest, parseAgentCreationSpatialIntent } from "./agent-session-codec.js";
 import { agentLifecycleOperationIdentity, assertMetadataIdentity, nativeCreationOwners } from "./agent-session-identity.js";
 import {
@@ -281,7 +282,7 @@ import { acceptsAgentActivityState, advanceAgentActivityCommit, agentActivityTim
 import { isKnownAgentTime } from './agent-time.js'
 import { retainedTime, taskHistoryRunId } from './session-directory-time.js'
 import type { AgentActivityObservation, AgentSemanticState, AgentActivityState, AgentCapabilitySnapshot, AgentCatalogEntry, AgentExecutorId, AgentProviderId, AgentMuxAgentPasteInput, AgentMuxAgentWriteInput, AgentMuxAgentSession, AgentMuxAgentCreationInspection, AgentNativeActivityEvent, AgentCurrentActivity, AgentMuxNativeSessionConfirmationInput, AgentMuxNativeSessionConfirmation, AgentPromptMessageContent, AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxObservationOrigin, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationReceipt, AgentMuxRun, AgentMuxRunAppliedSize, AgentMuxRunAttachment, AgentMuxRunAttachmentRequest, AgentMuxRunDataEvent, AgentMuxRunInputAck, AgentMuxRunInputData, AgentMuxRunInputOperation, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentMuxRuntimeDiagnostics, AgentMuxRuntimeIdentity, AgentMuxRuntimeResourceSnapshot, AgentNativeSessionHandle, AgentNativeResumeSource, AgentNativeSessionCatalog, AgentNativeSessionCandidate, AgentNativeHistoryReadOptions, AgentProviderSessionHistoryPage, AgentNativeHistoryResourceReadOptions, AgentProviderSessionHistoryResourceReadResult, AgentSessionHistoryMetadata, AgentSessionHistoryPage, AgentSessionHistoryPageOptions, AgentSessionHistoryResourceReadOptions, AgentSessionHistoryResourceReadResult, AgentSessionQuestionReplyReceipt, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentSessionHistoryObservation, AgentSessionHistoryObservationOptions, AgentSessionHistoryObservationHandle, AgentTerminalCapabilityState, AgentTerminalOutputChannelState, AgentTimelineItem, AgentTimelineMutation, AgentTimelinePreview, AgentTimelineSnapshot, AgentStatus, NativeHookEnvelope } from './types.js';
-import { normalizeSessionHistoryPage, SESSION_HISTORY_TIMEOUT_MS, watchSessionHistoryProgress } from './session-history.js'
+import { normalizeSessionHistoryPage, SESSION_HISTORY_TIMEOUT_MS, reportSessionHistoryProgress, watchSessionHistoryProgress } from './session-history.js'
 import type { GoalTicketSigner } from '@agentmux/demand/types'
 import { parseGoalPlanPeerRequest, type GoalPlanPeerRequest, type GoalPlanProof } from './goal-plan-proof.js'
 import { parseHostRouteIdentity, type HostRouteIdentity } from './host-route.js'
@@ -311,6 +312,17 @@ function permissionNativeTurnEnd(session: AgentMuxStoredAgentSession, request: E
   return request.agentSessionId === session.agentSessionId && request.evidence.run?.runId === session.run.runId &&
     session.nativeHandle?.kind === 'provider' && hook?.nativeSessionId === session.nativeHandle.sessionId
     ? agentNativeTurnEnd(session, hook.nativeTurnId) : undefined
+}
+
+function usesOriginalInvocation(creation: AgentSessionHistoryMetadata['creation'], allowSdkSource: boolean): boolean {
+  return Boolean(creation?.executorProfile || creation?.executorRevision === undefined && creation?.executorInvocationDigest && allowSdkSource)
+}
+
+/** Exact history metadata need not include the independent input epoch and restoration facts. */
+function originalSessionBinding(history: AgentSessionHistoryMetadata | undefined) {
+  if (!history) return
+  const { inputEpoch: _epoch, inputRestoration: _restoration, ...binding } = history
+  return binding
 }
 
 type ReadableHistoryDescriptor = AgentSessionHistoryDescriptor & { state: 'active' | 'retired' }
@@ -3964,6 +3976,10 @@ export class AgentMuxClient {
   async inspectAgentSessionRecord(value: AgentSessionRecordInput, options: { signal?: AbortSignal } = {}): Promise<AgentSessionRecordInspection> {
     const input = parseAgentSessionRecordInput(value), signal = options.signal
     signal?.throwIfAborted()
+    // Inspect lifecycle and deletion receipts after the optional Provider check.
+    // No pre-check retirement revision or pending operation can survive a rebind.
+    const [source] = input.checkOriginalSession && input.hostId === 'local'
+      ? await this.sessionHistorySources({ agentSessionId: input.agentSessionId, checkOriginalSession: true, ...(signal && { signal }) }) : []
     const retired = await this.store.readRetiredAgentSession(input.agentSessionId, signal)
     const active = await this.store.readMetadata(input.agentSessionId)
     if (input.hostId !== 'local' && (retired?.hostId ?? active?.hostId) !== input.hostId) throw new AgentMuxError('The exact record Host is unavailable.', 'UNKNOWN_AGENT_SESSION')
@@ -3975,11 +3991,15 @@ export class AgentMuxClient {
       return { ...base, state: 'deleted', receipt: this.sessionRecordDeletionReceipt(input.hostId, confirmed),
         ...(input.operationId === undefined ? {} : { operationIdMatched: input.operationId === confirmed.recordDeletion!.operationId }) }
     }
-    if (active) return { ...base, state: 'active' }
+    const checked = source?.originalSession && source.state === (active ? 'active' : 'retired') &&
+      source.hostId === (active?.hostId ?? retired?.hostId) && source.retiredAt === retired?.observedAt &&
+      isDeepStrictEqual(originalSessionBinding(source.history), originalSessionBinding(active ? sessionHistoryMetadata(active) : retired?.history))
+      ? { originalSession: source.originalSession } : {}
+    if (active) return { ...base, ...checked, state: 'active' }
     if (!retired) return { ...base, state: 'absent' }
     const pending = await this.store.readLifecycleReservation(input.agentSessionId)
     signal?.throwIfAborted()
-    return { ...base, state: 'retired', retiredAt: retired.observedAt,
+    return { ...base, ...checked, state: 'retired', retiredAt: retired.observedAt,
       retirementRevision: agentSessionRetirementRevision(retired), pendingLifecycle: pending !== null }
   }
 
@@ -4499,9 +4519,86 @@ export class AgentMuxClient {
     return this.store.readSessionDirectory(hostId)
   }
 
-  /** Discover bounded retained sources without connecting to or controlling Runtime. */
-  async sessionHistorySources(options: import('./types.js').AgentSessionHistorySourcesOptions = {}): Promise<AgentSessionHistoryDescriptor[]> {
-    return await loadSessionHistorySources(this.store, options)
+  /** Discover retained sources without connecting to or controlling Runtime.
+   * Original-path observations require an exact identity or a page of at most 100. */
+  async sessionHistorySources(options: AgentSessionHistorySourcesOptions = {}): Promise<AgentSessionHistoryDescriptor[]> {
+    if (!options || !Object.hasOwn(options, 'checkOriginalSession')) return loadSessionHistorySources(this.store, options)
+    const { checkOriginalSession, ...scope } = options
+    if (checkOriginalSession !== true || Array.isArray(options) || (scope.limit === undefined ? scope.agentSessionId === undefined : scope.limit > 100)) {
+      throw new AgentMuxError('Checking original Sessions requires one retained identity or a page of up to 100.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
+    }
+    const sources = await loadSessionHistorySources(this.store, scope)
+    const checks = new Map<string, {
+      entry: AgentSessionHistoryDescriptor
+      check(signal: AbortSignal, invocations?: ReadonlyMap<string, unknown>): Promise<AgentOriginalSessionObservation>
+      fact?: AgentOriginalSessionObservation
+    }>()
+    const privateIds: string[] = []
+    const hostConfigs = new Map<string, Promise<AgentSessionHistoryPageOptions>>()
+    for (const entry of sources) {
+      const history = entry.history, handle = history?.nativeHandle
+      if (entry.hostId !== 'local' || entry.state === 'deleted' || !history || handle?.kind !== 'provider' ||
+          handle.providerId !== history.providerId || !handle.transcriptPath) continue
+      const provider = this.providers.find(handle.providerId)
+      if (!provider?.checkOriginalSession) continue
+      const transcriptPath = handle.transcriptPath
+      const privateSource = usesOriginalInvocation(history.creation, true)
+      const shared = !privateSource && history.creation?.executorRevision !== undefined
+        ? JSON.stringify([history.providerId, history.executorId, history.creation.executorRevision]) : undefined
+      if (privateSource) privateIds.push(entry.agentSessionId)
+      checks.set(entry.agentSessionId, { entry, check: async (signal, invocations) => {
+        if (history.observedNativeHandle && !sameNativeHandle(handle, history.observedNativeHandle)) return 'unconfirmed'
+        const owner = invocations && privateSource
+          ? { ...history, executorInvocation: invocations.get(entry.agentSessionId) ?? null } : history
+        let config = shared && hostConfigs.get(shared)
+        if (!config) {
+          config = this.sessionExecutorOptions<AgentSessionHistoryPageOptions>(owner, {}, entry.agentSessionId)
+          if (shared) hostConfigs.set(shared, config)
+        }
+        const executor = await config
+        signal.throwIfAborted()
+        return provider.checkOriginalSession!({ source: { providerId: handle.providerId, nativeSessionId: handle.sessionId },
+          transcriptPath, workspacePath: history.workspacePath, env: executor.env ?? {}, signal })
+      } })
+    }
+    if (!checks.size) return sources
+    const { signal } = scope
+    try {
+      // One physical Provider read slot per page, including late completion after cancellation.
+      const lifetime = this.providerReadLifetime('history')
+      const cancel = () => lifetime.controller.abort(signal?.reason)
+      signal?.addEventListener('abort', cancel, { once: true })
+      try {
+        signal?.throwIfAborted()
+        const reader = lifetime.controller.signal
+        let invocations: ReadonlyMap<string, unknown> | undefined
+        if (privateIds.length > 1 && this.store.readExecutorInvocations) {
+          try { invocations = await lifetime.read(this.store.readExecutorInvocations(privateIds, reader)) }
+          catch { reader.throwIfAborted(); invocations = new Map() }
+        }
+        for (const request of checks.values()) {
+          try {
+            const fact = await lifetime.read(request.check(reader, invocations))
+            if (fact === 'path-present' || fact === 'not-found') request.fact = fact
+          } catch { reader.throwIfAborted() }
+          reportSessionHistoryProgress(reader)
+        }
+      } finally {
+        signal?.removeEventListener('abort', cancel)
+        lifetime.close()
+      }
+    } catch {
+      // A busy or stalled Provider cannot withdraw completed observations or the saved records.
+      signal?.throwIfAborted()
+    }
+    // Recheck one bounded committed page independently of the Provider's timeout.
+    // A changed binding, retirement or Executor cannot inherit the previous fact.
+    const current = await loadSessionHistorySources(this.store, scope)
+    return current.map(entry => {
+      const result = checks.get(entry.agentSessionId)
+      if (!result || entry.state === 'deleted') return entry
+      return { ...entry, originalSession: result.fact && isDeepStrictEqual(result.entry, entry) ? result.fact : 'unconfirmed' }
+    })
   }
 
   /** Original durable source contributions, independent of Native connection or any Run control. */
@@ -4792,7 +4889,7 @@ export class AgentMuxClient {
     const explicit = input.commandOverride !== undefined || input.args !== undefined || input.env !== undefined
     const targetOwned = session.creation?.executorRevision !== undefined
     // A profile is bound to the Session, including when the Host later replaces its registry entry.
-    if (session.creation?.executorProfile || !targetOwned && session.creation?.executorInvocationDigest && (!explicit || historyAgentSessionId !== undefined)) {
+    if (usesOriginalInvocation(session.creation, !explicit || historyAgentSessionId !== undefined)) {
       let value = session.executorInvocation
       if (value === undefined && historyAgentSessionId !== undefined) {
         value = await this.store.readExecutorInvocation(historyAgentSessionId)

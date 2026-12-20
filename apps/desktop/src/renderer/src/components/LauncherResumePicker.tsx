@@ -13,7 +13,7 @@ import { useAppStore } from '../store'
 import { api } from '../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { formatRelativeAge } from '../lib/relative-age'
-import { filterLauncherResumeRows, launcherCandidateIdentity, launcherCandidateKey, launcherDisplayFacts, launcherManagedCandidates, launcherNativeResumeRows, launcherResumeRows, launcherResumeShortId, type LauncherResumeRow } from '../lib/launcher-resume'
+import { filterLauncherResumeRows, launcherCandidateIdentity, launcherCandidateKey, launcherDisplayFacts, launcherManagedCandidates, launcherNativeResumeRows, launcherResumeRows, launcherResumeShortId, originalSessionNotFound, type LauncherResumeRow } from '../lib/launcher-resume'
 import { launcherNativeRecap, launcherSavedNativeRecap, launcherTimelineRecap, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -21,6 +21,8 @@ import { projectConversationRecords } from '@agentmux/core/conversation'
 import { AgentAvatar } from './AgentAvatar'
 import { LauncherResumeConversation } from './LauncherResumeConversation'
 import { LauncherResumeActions } from './LauncherResumeActions'
+import { SessionRecordDetails } from './SessionRecordDetails'
+import type { LocalInputTarget } from '../lib/local-retained-inputs'
 import { launcherTakeoverSource } from '../lib/launcher-resume-actions'
 import { SessionTakeoverSurface } from './SessionTakeoverSurface'
 import type { TakeoverSource } from '../lib/session-takeover'
@@ -40,12 +42,15 @@ const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const ThemeActionSearchIcon = semanticIconComponent('action.search')
+const FilterIcon = semanticIconComponent('action.filter')
 const ThemeActionClearIcon = semanticIconComponent('action.clear')
 const ThemeStatusSelectedIcon = semanticIconComponent('status.selected')
 const ThemeObjectFolderOpenIcon = semanticIconComponent('object.folder-open')
 const ThemeNavigationForwardIcon = semanticIconComponent('navigation.forward')
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 const ThemeObjectScheduleIcon = semanticIconComponent('object.schedule')
+const originalFilterLabel = 'Original Session not found'
+const originalFilterHint = 'Only Sessions missing at their recorded location are shown. Unverified locations are excluded.'
 
 const resumeTimePrefix = { 'Last active': '', Closed: 'Closed · ', 'Record updated': 'Updated · ' }
 const resumeTimeOrder = { 'Last active': 0, Closed: 1, 'Record updated': 2 }
@@ -71,7 +76,11 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const recoverSession = useAppStore(state => state.recoverSession)
   const reopenRetiredSession = useAppStore(state => state.reopenRetiredSession)
   const resumeNativeSession = useAppStore(state => state.resumeNativeSession)
-  const retained = useFocusHistorySources(open, config?.hosts.map(host => host.id))
+  const [originalFilter, setOriginalFilter] = useState<'unchecked' | 'missing' | 'all'>('unchecked')
+  const onlyNotFound = originalFilter === 'missing'
+  const checkingLocations = open && originalFilter !== 'unchecked'
+  const retained = useFocusHistorySources(open, config?.hosts.map(host => host.id), true, checkingLocations)
+  const [openRecord, setOpenRecord] = useState<LocalInputTarget | null>(null)
   const reopenOperations = useRef(new Map<string, { source: SessionHistoryDescriptor; operationId: string }>())
   const [discoveryPaused, setDiscoveryPaused] = useState(false)
   const [discoveryRetry, setDiscoveryRetry] = useState(0)
@@ -135,8 +144,9 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     launcherCandidateIdentity(left.candidate).localeCompare(launcherCandidateIdentity(right.candidate)) ||
     launcherCandidateKey(left.candidate).localeCompare(launcherCandidateKey(right.candidate))) : EMPTY_ROWS,
   [open, candidates, catalogs, config, workspace, facts, reads, nativeReads, topics, executorFilter, retained.sources])
-  const previews = useLauncherResumePreviews(open, list, sourceRows, selectedId, recapRetry, JSON.stringify([scope, query, executorFilter]))
-  const rows = useMemo(() => sourceRows.map(row => row.recap ? row : { ...row, recap: previews[launcherPreviewKey(row)]?.recap ?? null }), [sourceRows, previews])
+  const matchingSources = useMemo(() => onlyNotFound ? sourceRows.filter(originalSessionNotFound) : sourceRows, [onlyNotFound, sourceRows])
+  const previews = useLauncherResumePreviews(open, list, matchingSources, selectedId, recapRetry, JSON.stringify([scope, query, executorFilter]))
+  const rows = useMemo(() => matchingSources.map(row => row.recap ? row : { ...row, recap: previews[launcherPreviewKey(row)]?.recap ?? null }), [matchingSources, previews])
   const filtered = useMemo(() => filterLauncherResumeRows(rows, scope, query), [rows, scope, query])
   const idLabels = useMemo(() => {
     const sorted = rows.map(row => row.candidate).sort((a, b) => launcherCandidateIdentity(a) < launcherCandidateIdentity(b) ? -1 : launcherCandidateIdentity(a) > launcherCandidateIdentity(b) ? 1 : 0)
@@ -180,6 +190,9 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   }, [savedSelection, presentationId, selectedKey, config, workspace, recapTimeline, selectedName, selectedSession, ownsDisplay, facts, reads, previews, topics])
   const selectedRetirement = selected && 'retained' in selected.candidate && selected.candidate.retained?.state === 'retired'
     ? selected.candidate.retained : undefined
+  // The selected row can disappear while its deletion receipt is still on screen.
+  const recordTarget = openRecord ?? (selectedRetirement && { hostId: selectedRetirement.hostId, agentSessionId: selectedRetirement.agentSessionId })
+  const missingOriginal = checkingLocations && selected && originalSessionNotFound(selected)
   function savedReopen(row: LauncherResumeRow) {
     const candidate = row.candidate
     if ('native' in candidate) return undefined
@@ -317,7 +330,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
         names: state.agentNames,
         sessions
       })
-      setScope('project'); setExecutorFilter(''); setQuery(''); setSelectedId(null); setFeedback(null)
+      setScope('project'); setExecutorFilter(''); setOriginalFilter('unchecked'); setOpenRecord(null); setQuery(''); setSelectedId(null); setFeedback(null)
     } else setFacts(EMPTY_FACTS)
   }
 
@@ -509,6 +522,16 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
               {executorFilter && !executorOptions.some(option => option.id === executorFilter) ? <option value={executorFilter}>{executorFilter}</option> : null}
               {executorOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
             </NativeSelect>
+            <Button type="button" className="launcher-resume__original-filter" aria-pressed={onlyNotFound}
+              title={originalFilterHint} onClick={() => {
+                presentationOwner.current += 1
+                // Leave an unsupported or incomplete checked read via the ordinary catalogue.
+                setOriginalFilter(onlyNotFound ? retained.available ? 'all' : 'unchecked' : 'missing')
+              }}>
+              {checkingLocations && retained.loading ? <ThemeStatusLoadingIcon size={12} animation="spin" aria-label="Checking recorded locations" />
+                : onlyNotFound ? <ThemeStatusSelectedIcon size={12} aria-hidden="true" /> : <FilterIcon size={12} aria-hidden="true" />}
+              {originalFilterLabel}
+            </Button>
           </div>
           <label className="launcher-resume__search"><ThemeActionSearchIcon size={14} aria-hidden="true" />
             <TextInput ref={searchRef} aria-label="Search saved Sessions" role="combobox" aria-expanded="true"
@@ -521,7 +544,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
             {query ? <button type="button" className="icon-button" aria-label="Clear Session search" onClick={() => { changeQuery(''); searchRef.current?.focus() }}><ThemeActionClearIcon size={12} /></button> : null}
           </label>
           <IconButton type="button" aria-label="Refresh discovery" title="Refresh saved conversations"
-            onClick={() => { setDiscoveryPaused(false); setDiscoveryRetry(value => value + 1); setRecapRetry(value => value + 1) }}><ThemeActionRefreshIcon size={14} /></IconButton>
+            onClick={() => { if (checkingLocations) retained.refresh(); setDiscoveryPaused(false); setDiscoveryRetry(value => value + 1); setRecapRetry(value => value + 1) }}><ThemeActionRefreshIcon size={14} /></IconButton>
         </div>
         <div className="launcher-resume__body">
           <div className="launcher-resume__list" ref={setList} id={listId} role="listbox" aria-label="Saved Sessions">
@@ -543,6 +566,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
                     ? <span className="launcher-resume__row-time">{row.time.label === 'Last active' ? 'Activity unknown' : 'Time unknown'}</span>
                     : <time className="launcher-resume__row-time" dateTime={new Date(row.time.at).toISOString()} title={`${row.time.label} · ${new Date(row.time.at).toLocaleString()}`}>{resumeTimePrefix[row.time.label]}{formatRelativeAge(Date.now() - row.time.at, ' ago')}</time>}</span>
                 <span className="launcher-resume__row-recap" title={row.recap ? `${row.recap.source}: ${row.recap.displayText ?? row.recap.text}` : preview?.error}>
+                  {checkingLocations && originalSessionNotFound(row) ? <strong className="launcher-resume__original-mark">{originalFilterLabel} · </strong> : null}
                   {row.recap ? <><span>{row.recap.source === 'Last assistant message' ? 'Reply' : row.recap.source === 'Last prompt' ? 'Input' : row.recap.source === 'Last reply observation' ? COLLECTED_REPLY_TITLE : 'Saved conversation excerpt'} · </span>{row.recap.displayText ?? row.recap.text}</>
                     : preview?.state === 'error' ? 'Preview could not be read'
                     : preview?.state === 'ready' ? 'No text on this page'
@@ -554,9 +578,11 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
               </button>
             })}
             {!filtered.length ? <div className="launcher-resume__empty"><ThemeObjectFolderOpenIcon size={23} aria-hidden="true" />
-              <strong>{discoveryUnconfirmed ? query || executorFilter ? 'No matches among listed Sessions' : 'Discovering saved conversations'
+              <strong>{onlyNotFound ? retained.loading ? 'Checking recorded locations…' : 'No confirmed matches in this view'
+                : discoveryUnconfirmed ? query || executorFilter ? 'No matches among listed Sessions' : 'Discovering saved conversations'
                 : query || executorFilter ? 'No matching Sessions' : scope === 'project' ? 'No saved Sessions in this project' : 'No saved Sessions yet'}</strong>
-              <p>{discoveryUnconfirmed ? 'Some conversation sources are still unconfirmed. Completed sources appear here as they are read.'
+              <p>{onlyNotFound ? originalFilterHint
+                : discoveryUnconfirmed ? 'Some conversation sources are still unconfirmed. Completed sources appear here as they are read.'
                 : query ? 'Try an Agent name, Session ID, project or a recap already available here.'
                   : executorFilter ? 'No saved Sessions match this Executor in the current scope.'
                     : scope === 'project' ? 'Switch to All projects to continue work elsewhere.' : 'Your saved Sessions will appear here.'}</p>
@@ -574,6 +600,10 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
                 setTakeover({ source: launcherTakeoverSource(row, origin), trigger })
               } catch (cause) { setFeedback({ id: launcherCandidateIdentity(row.candidate), name: row.name, outcome: 'failed', text: presentError(cause) }) }
             } } : {})} />
+            {missingOriginal ? <div className="launcher-resume__state" role="status">
+              <strong>{originalFilterLabel}</strong>
+              <p>The original was missing at its recorded location. AgentMux kept this record.</p>
+            </div> : null}
             {conversationKey ? <div className="launcher-resume__conversation"><h3>Conversation</h3>
               {selectedNativeRead?.state === 'loading' ? <p className="launcher-resume__muted"><ThemeStatusLoadingIcon size={12} animation="spin" /> Reading this saved conversation…</p> : null}
               {selectedNativeRead?.page ? <>
@@ -582,7 +612,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
                 {selectedNativeRead.page.nextCursor ? <Button type="button" disabled={selectedNativeRead.loadingMore}
                   onClick={() => void readOlderNativeMessages()}>{selectedNativeRead.loadingMore ? 'Reading older messages…' : 'Read older messages'}</Button> : null}
               </> : null}
-              {selectedNativeRead?.error ? <div className="launcher-resume__recap-notice" role="status"><span>Conversation could not be read: {selectedNativeRead.error}. The original conversation and Resume remain available.</span>
+              {selectedNativeRead?.error ? <div className="launcher-resume__recap-notice" role="status"><span>Conversation could not be read: {selectedNativeRead.error}. Resume remains available.</span>
                 <Button type="button" onClick={() => setRecapRetry(value => value + 1)}>Retry conversation</Button></div> : null}
             </div> : <div className="launcher-resume__recap"><h3>Recap</h3>
               {selected.recap ? <><p>{selected.recap.text}</p><small>{selected.recap.source} · {selected.recap.origin === 'native' ? 'Provider conversation' : 'Captured conversation'}</small></>
@@ -627,6 +657,8 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
         {feedback ? <div className="launcher-resume__feedback" role="status"><strong>{feedback.outcome === 'restored' ? 'Session restored' : feedback.outcome === 'unconfirmed' ? 'Original resume unconfirmed' : 'Restoring this Session did not complete'} · {feedback.name}</strong><code>{feedback.id}</code><p>{feedback.text}</p></div> : null}
         <footer className="launcher-resume__footer"><span>{filtered.length} {filtered.length === 1 ? 'Session' : 'Sessions'}{workspace && scope === 'project' ? ` · ${workspace.name}` : ' · all projects'}</span>
           <div className="launcher-resume__footer-actions">
+            {recordTarget ? <SessionRecordDetails key={JSON.stringify([recordTarget.hostId, recordTarget.agentSessionId])}
+              target={recordTarget} onDeleted={retained.acceptDeletion} onOpenChange={next => setOpenRecord(next ? recordTarget : null)} /> : null}
             {selectedReopen?.operationId ? <Button type="button" disabled={busyAction !== null || disabled}
               onClick={() => void openCurrent(selectedReopen.source)}>{busyAction === 'open' ? 'Opening…' : 'Open current Session'}</Button> : null}
             <Button type="button" variant="primary" disabled={!selected || busyAction !== null || disabled}
