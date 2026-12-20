@@ -6,6 +6,7 @@ import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
 import { parseSearch, parseSearchResult, searchVersion, type ContextSearch, type ContextSearchResult } from './search.js'
 import { discoveryLimits, isConversationName, type ConversationPage } from './discovery.js'
+import { parseAmuxObjectLink } from '../sharing.js'
 import { rpcRecord } from '../rpc-data.js'
 import { contextCapabilities, contextEvents, hookStatuses, checkContextPreviews, id, integer, invalid, parseContextSource, parsePublicContextSignal,
   parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSenderProfile, type ContextSignal, type ContextSource } from './human.js'
@@ -47,7 +48,11 @@ type RecordedHook = {
 type ContextAccount = Pick<ContextSource, 'adapterId' | 'accountId'>
 type SourceMutation = { source: ContextSource; expectedRevision?: string }
 type SourcePolicy = Pick<HumanSource, 'enabled' | 'retention'>
+type PersonalAddress = { source: ContextSource; message?: { sequence: number; id: string } }
+type PersonalLink = { url: string }
 export type HumanSourceParamsMap = {
+  'context.link': PersonalAddress
+  'context.resolve-link': PersonalLink
   'context.search': ContextSearch
   'context.query': ContextQuery
   'context.around': ContextAround
@@ -68,6 +73,8 @@ export type HumanSourceParamsMap = {
   'context.resource': { source: ContextSource; sequence: number; resourceId: string; purpose?: 'preview' }
 }
 export type HumanSourceResultMap = {
+  'context.link': PersonalLink
+  'context.resolve-link': PersonalAddress
   'context.search': ContextSearchResult
   'context.query': ContextQueryResult
   'context.around': ContextAroundResult
@@ -86,6 +93,7 @@ export type HumanSourceResultMap = {
 }
 export type HumanSourceMethod = keyof HumanSourceParamsMap
 export const HUMAN_SOURCE_METHODS = {
+  'context.link': 'short', 'context.resolve-link': 'short',
   'context.search':'short', 'context.query':'short', 'context.around':'short', 'context.discover':'long',
   'context.accounts': 'short', 'context.account': 'long', 'context.connectors': 'short', 'context.sources': 'short', 'context.source': 'short',
   'context.background-source': 'long', 'context.collect': 'long', 'context.history': 'short', 'context.item': 'short', 'context.resource': 'long'
@@ -94,6 +102,8 @@ export const isHumanSourceMethod = (value: unknown): value is HumanSourceMethod 
   typeof value === 'string' && Object.hasOwn(HUMAN_SOURCE_METHODS, value)
 
 const fields = {
+  'context.link': ['source', 'message'],
+  'context.resolve-link': ['url'],
   'context.discover':['adapterId','accountId','after','groupQuery','directQuery'],
   'context.accounts': ['adapterId'],
   'context.account': ['adapterId', 'accountId'],
@@ -106,6 +116,23 @@ const fields = {
   'context.item': ['source', 'sequence', 'rich', 'presentation', 'expectedVersion'],
   'context.resource': ['source', 'sequence', 'resourceId', 'purpose']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.search'|'context.query'|'context.around'>, readonly string[]>
+
+function checkAddress(row: Record<string, unknown>, code: Code) {
+  parseContextSource(row.source, code)
+  if ('message' in row) {
+    const message = rpcRecord(row.message, ['sequence', 'id'], code)
+    integer(message.sequence, code, 1)
+    id(message.id, code)
+  }
+}
+
+function checkLink(value: unknown, code: Code) {
+  const url = id(value, code)
+  let target
+  try { target = parseAmuxObjectLink(url) } catch { invalid(code) }
+  if (target.kind !== 'human-chat') invalid(code)
+  return target
+}
 
 function checkPolicy(p: Record<string, unknown>, code: Code) {
   if ('continuous' in p && (typeof p.continuous !== 'boolean' || p.continuous && !p.enabled)) invalid(code)
@@ -130,6 +157,12 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
     searchVersion(p.expectedVersion,code)
   }
   switch (method) {
+    case 'context.link':
+      checkAddress(p, code)
+      break
+    case 'context.resolve-link':
+      checkLink(p.url, code)
+      break
     case 'context.discover':
       id(p.adapterId,code)
       id(p.accountId,code)
@@ -296,7 +329,14 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   if (method==='context.search') return parseSearchResult(value,input as ContextSearch) as HumanSourceResultMap[M]
   if (method==='context.query') return parseQueryResult(value,input as ContextQuery) as HumanSourceResultMap[M]
   if (method==='context.around') return parseAroundResult(value,input as ContextAround) as HumanSourceResultMap[M]
-  if (method==='context.discover') {
+  if (method === 'context.link') {
+    const p = rpcRecord(value, fields['context.resolve-link'], protocol)
+    if (Boolean(checkLink(p.url, protocol).messageId) !== ('message' in input)) invalid()
+  } else if (method === 'context.resolve-link') {
+    const p = rpcRecord(value, fields['context.link'], protocol)
+    checkAddress(p, protocol)
+    if (Boolean(checkLink((input as PersonalLink).url, protocol).messageId) !== ('message' in p)) invalid()
+  } else if (method==='context.discover') {
     const request = input as HumanSourceParamsMap['context.discover']
     const page = rpcRecord(value,['adapterId','accountId','conversations','next','refine','partial'],protocol)
     const direct = request.directQuery !== undefined
