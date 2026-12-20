@@ -15,7 +15,8 @@ export type MessageSection = {
   firstPiece: number; afterPiece: number; firstLink: number; afterLink: number
 }
 type AttachmentLabel = { kind: 'attachment'; resource: MessageResource; text: string }
-export type MessageSegment = Exclude<ContextMessagePart, MessageResource> | MessageProse | MessageSection | AttachmentLabel
+type MessageColumns = { kind: 'columns'; columns: { weight: number; body: MessageSegment[] }[] }
+export type MessageSegment = Exclude<ContextMessagePart, MessageResource | { kind: 'columns' }> | MessageProse | MessageSection | MessageColumns | AttachmentLabel
 export type ConversationReading = ReadingText & { links: AuthoredLink[]; segments: MessageSegment[]; sectionPieces?: ReadingPiece[] }
 
 export function messageAttachmentName(part: MessageResource) {
@@ -41,7 +42,8 @@ export function visitProseLinks(text: string, visit: (href: string, index: numbe
 function readProse(parts: TextPart[], links: AuthoredLink[], pieces: ReadingPiece[], httpLinkText?: typeof terminalHttpLinkText): MessageProse {
   const text = parts.map(part => part.text).join('')
   const first = parts[0]?.style
-  const style = first && parts.every(part => part.style?.role === first.role && part.style?.tone === first.tone) ? first : undefined
+  const style = first && parts.every(part => part.style?.role === first.role && part.style?.tone === first.tone &&
+    part.style?.level === first.level && part.style?.align === first.align) ? first : undefined
   const tokens: Token[] = []
   let index = 0, start = 0, cursor = 0
   function take(end: number, link?: AuthoredLink) {
@@ -87,6 +89,21 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
     }
     for (let index = start; index < end; index++) {
       const part = parts[index]!
+      if (part.kind === 'columns') {
+        flush()
+        const columns = part.sizes.map((size, column) => {
+          const from = index + 1
+          index += size
+          if (index >= end || !Number.isSafeInteger(size) || size < 1) throw new RangeError('Invalid message column')
+          const previous = pieces.at(-1)
+          const first = parts[from]!
+          if (column && !(typeof previous === 'string' ? previous : previous?.text)?.endsWith('\n') &&
+              !(first.kind === 'text' && first.text.startsWith('\n'))) pieces.push('\n')
+          return { weight: part.weights?.[column] ?? 1, body: group(from, index + 1) }
+        })
+        body.push({kind:'columns', columns})
+        continue
+      }
       if (!heading && 'disclosure' in part && part.disclosure) {
         flush()
         hasSections = true
