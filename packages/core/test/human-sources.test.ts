@@ -24,6 +24,8 @@ const event = { id: 'msg', at: range.from, updatedAt: 1100, kind: 'text', sender
 const preview = { ...event, sequence: 3, truncated: false }
 const history = { source, events: [preview], next: 3 }
 const inputs = {
+  'context.link': { source, message: { id: event.id, sequence: preview.sequence } },
+  'context.resolve-link': { url: 'amux://context/human/chat/123456789ABC/message/123456789DEF' },
   'context.search': { sources: [source], text: 'saved' },
   'context.query': { sources: [source] },
   'context.around': { ref: { source, sequence: 3 } },
@@ -40,6 +42,8 @@ const inputs = {
   'context.resource': { source, sequence: 3, resourceId: 'media' }
 } satisfies HumanSourceParamsMap
 const outputs = {
+  'context.link': inputs['context.resolve-link'],
+  'context.resolve-link': inputs['context.link'],
   'context.search': {
     items: [{ ref: inputs['context.item'], version: 'a'.repeat(64), at: event.at, kind: event.kind, senderId: event.senderId,
       field: 'body', snippet: event.text, start: 0, length: 5, mediaCount: 0 }],
