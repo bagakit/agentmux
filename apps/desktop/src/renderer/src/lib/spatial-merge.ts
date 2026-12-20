@@ -151,33 +151,48 @@ function mergeTabLayout(key: string, before: TabLayout | undefined, middle: TabL
   return { ...remote, root, activeRegionId: leaves.includes(active) ? active : leaves.includes(remote.activeRegionId) ? remote.activeRegionId : leaves[0]! };
 }
 
-/** A close knows its baseline and its own attempted write, even if the reply was lost. */
+/** A mirror shares edits and detached Regions. A pure close must retain leaves that mirror still displays. */
 function tabsChangedDuringRemoval(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
   intermediate: AgentMuxSpatialGraph) {
-  const localTabs = new Set(local.tabs.map(tab => tab.tabId));
-  // Editing one split is not a request to remove the entire Tab. A concurrent
-  // mirror shares those edits, including any new Region or attached Agent.
-  const removals = new Set(base.tabs.filter(tab => !localTabs.has(tab.tabId)).map(tab => tab.tabId));
-  if (intermediate !== base) for (const tab of intermediate.tabs) if (!localTabs.has(tab.tabId)) removals.add(tab.tabId);
+  const localTabs = new Map(local.tabs.map(tab => [tab.tabId, tab.regionIds]));
+  const present = new Map(remote.tabs.map(tab => [tab.tabId, tab.regionIds]));
+  const removals = new Set<string>(), inUse = new Set<string>();
+  let localRegions: Set<string> | undefined;
+  for (const known of intermediate === base ? [base] : [base, intermediate]) for (const { tabId, regionIds } of known.tabs) {
+    const remaining = localTabs.get(tabId);
+    if (!remaining) { removals.add(tabId); continue; }
+    if (remaining.length >= regionIds.length) continue;
+    const kept = new Set(remaining), removed = regionIds.filter(id => !kept.has(id));
+    if (removed.length + kept.size !== regionIds.length) continue; // A replacement split.
+    const visible = localRegions ??= new Set(local.regions.map(region => region.regionId));
+    if (removed.some(id => visible.has(id))) continue; // A leaf moved to another Tab.
+    // An unacknowledged split might exist only locally. Its new leaf must stay visible.
+    const shown = new Set(present.get(tabId));
+    if (removed.some(id => shown.has(id)) && remaining.every(id => shown.has(id))) inUse.add(tabId);
+  }
+  const layouts = new Map<string, 'new-placement' | 'new-region'>();
   const retained = new Map<string, 'new-placement' | 'new-region'>();
-  if (!removals.size) return retained;
-  const present = new Set(remote.tabs.map(tab => tab.tabId));
+  if (!removals.size && !inUse.size) return { retained, layouts };
   const originals = new Map(base.regions.map(region => [region.regionId, region]));
   const attempted = intermediate !== base ? new Map(intermediate.regions.map(region => [region.regionId, region])) : null;
+  const affected = (id: string) => removals.has(id) ? retained : inUse.has(id) ? layouts : undefined;
   for (const region of remote.regions) {
-    if (!removals.has(region.tabId) || !present.has(region.tabId)) continue;
+    const target = affected(region.tabId);
+    if (!target || !present.has(region.tabId) || target === layouts && localRegions?.has(region.regionId)) continue;
     // A known Region with a new binding still belongs to the other writer.
     const key = 'region:' + region.regionId;
     if (sameSpatialValue(originals.get(region.regionId), region) && sameSpatialValue(base.resources[key], remote.resources[key])) continue;
     if (attempted && sameSpatialValue(attempted.get(region.regionId), region) && sameSpatialValue(intermediate.resources[key], remote.resources[key])) continue;
-    retained.set(region.tabId, 'new-region');
+    target.set(region.tabId, 'new-region');
   }
   for (const [workspace, layout] of Object.entries(remote.layouts)) {
     const known = knownPlacements(base.layouts[workspace], intermediate.layouts[workspace]);
-    for (const group of layout.groups) for (const id of group.tabOrder)
-      if (removals.has(id) && present.has(id) && !known.get(group.id)?.has(id) && !retained.has(id)) retained.set(id, 'new-placement');
+    for (const group of layout.groups) for (const id of group.tabOrder) {
+      const target = affected(id);
+      if (target && present.has(id) && !known.get(group.id)?.has(id) && !target.has(id)) target.set(id, 'new-placement');
+    }
   }
-  return retained;
+  return { retained, layouts };
 }
 
 // A split needs one surviving display, not a copy at each location the user closed.
@@ -257,7 +272,11 @@ function withoutMovedRegions(layout: TabLayout, tabId: string, owners: ReadonlyM
 export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
   intermediate: AgentMuxSpatialGraph = base): SpatialMerge {
   const result = structuredClone(remote), conflicts: SpatialConflict[] = [];
-  const retainedTabs = tabsChangedDuringRemoval(base, local, remote, intermediate), retainedRegions = new Set<string>();
+  const { retained: retainedTabs, layouts: retainedLayouts } = tabsChangedDuringRemoval(base, local, remote, intermediate);
+  const retainedRegions = new Set<string>();
+  // A leaf close protects the tree only. withShownRegions restores its missing
+  // leaves without rolling back edits to surviving Regions or to the Tab.
+  for (const [id, change] of retainedLayouts) conflicts.push({ key: 'tabs:' + id + ':' + change });
   if (retainedTabs.size) {
     for (const region of remote.regions) if (retainedTabs.has(region.tabId)) retainedRegions.add(region.regionId);
     for (const [id, change] of retainedTabs) conflicts.push({ key: 'tabs:' + id + ':' + change });
@@ -307,7 +326,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
   for (const field of ['layouts', 'tabLayouts', 'resources'] as const) {
     for (const id of new Set([...Object.keys(base[field]), ...Object.keys(local[field]), ...Object.keys(intermediate[field])])) {
       if (field === 'resources' && (id === AGENTMUX_DISPLAY_LABEL_RESOURCE || id === AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE)) continue;
-      if (field === 'tabLayouts' && (retainedTabs.has(id) || retainedSplits.has(id)) || field === 'resources' &&
+      if (field === 'tabLayouts' && (retainedTabs.has(id) || retainedSplits.has(id) || retainedLayouts.has(id)) || field === 'resources' &&
         (id.startsWith('tab:') && retainedTabs.has(id.slice(4)) || id.startsWith('region:') && retainedRegions.has(id.slice(7)))) continue;
       const before = base[field][id], after = local[field][id], middle = intermediate[field][id], current = remote[field][id];
       // Closing a source Tab must not clear the resource of its detached leaf.
