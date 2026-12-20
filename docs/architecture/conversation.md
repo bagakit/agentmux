@@ -404,7 +404,7 @@ Core Reader 为每个 view 保留一份位置索引（[conversation-reader.ts](.
 共同布局为每个阅读位置持有一个 [`ConversationBodyWork`](../../packages/client-ui/src/lib/conversation-body-work.ts)：经 `ownerDocument` 的 IntersectionObserver 维护邻近候选，每个动画帧最多启动一个重正文的首次挂载，等实际组件提交后再继续。短正文立即呈现；重 Markdown、代码、图片与已展开的工具载荷经 [`ConversationProgressiveBody`](../../packages/client-ui/src/components/ConversationProgressiveBody.tsx) 延后首次工作，记录外壳、来源与 Copy 仍可达。默认折叠的思考或工具详情不使短答案整体变成占位；未自动呈现的正文保留显式展开入口，键盘焦点所在的占位不被后台挂载替换。
 
 - Desktop 已通过时间尺跟踪可见消息，向共同布局提供锚点捕获与恢复动作。此时共同布局只观察阅读区和等待挂载的重正文，首次进入视口仍触发锚点捕获。没有宿主锚点时，共同布局自行跟踪消息行。两种方式都保留原跟随意图，尺寸变化与正文挂载只恢复屏幕位置。
-- Desktop 的时间尺换行时，尺寸观察只更新阅读区的顶部滚动留白和可见范围。高度不传给历史消息。用[时间尺返回场景](../../apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs)核对实际留白、样式重算范围和返回偏移。
+- Desktop 的时间尺换行时，尺寸观察只更新阅读区的顶部滚动留白和可见范围。待发浮层的底部留白由阅读框扣除，内层布局不再继承。两种高度变化都不应触发历史消息逐条重算样式。用[时间尺返回场景](../../apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs)核对实际留白、排版过程中的样式解析次数和返回偏移。
 - 首次正文提交复用该次变更前取得的锚点，提交后执行一次几何动作。没有捕获可用锚点时，保留当前用户位置；仍在跟随时由实际贴底动作更新尾部事实。
 - 已读正文离屏、隐藏或收起后保留节点；只有内容改变或离开 Core 窗口时才随所属组件释放。隐藏与换 document 解除相应的观察，旧回调不能更新新的阅读位置。
 - Sequence 仍遍历完整的已载序列，所以这是有界窗口内的渐进首次挂载，不是固定 DOM 数量的完整虚拟列表。
