@@ -177,7 +177,10 @@ import { isTopicMethod, parseTopicParams, parseTopicResult, type AgentMuxRpcTopi
 import { SURVEY_SITE_NOTES_KEY } from './survey-site-notes.js'
 import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFileCreateParams, parseFileCreateResult, parseFileWriteParams, parseFileWriteResult, parseFileRestoreParams, parseFileRestoreResult, parseFileUndoParams, parseFileUndoResult, parseFileReadParams, parseFileReadResult, parseFileListParams, parseFileListResult, type AgentMuxRpcFilesOwner, type FileWriteResult } from './public-rpc-files.js'
 import { isGitMethod, parseGitParams, parseGitResult, type AgentMuxRpcGitOwner, type GitMethod } from './public-rpc-git.js'
-import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCapturePort, type AppCaptureMethod, type AppCaptureParamsMap } from './app-capture.js'
+import { isAppPermissionMethod, parseAppPermissionParams, parseAppPermissionResult, requiresAppPagePermission,
+  type AppPageGrantRequest, type AppPermissionMethod, type AppPermissionParamsMap } from './app-permission.js'
+import { AppPermissionOwner, denyPageAccess } from './app-permission-owner.js'
+import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCapturePort, type AppCaptureMethod } from './app-capture.js'
 import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type AgentMuxRpcWindowsOwner, type AppWindowActor, type AppWindowMethod } from './public-rpc-windows.js'
 import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleListWindow, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
@@ -434,6 +437,8 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   recordDeviceOperation?(source: import('./types.js').AgentOperationDevice, method: string, args: unknown[], result: 'confirmed' | 'failed' | 'unknown', operationId: string): Promise<void>
   /** Borrow the Host's original SDK business owner; never connect a second Runtime. */
   hostedRuntime?(): BorrowedHostedRuntime | Promise<BorrowedHostedRuntime>
+  /** Only opt in if forwardControl preserves exact managed credentials to the original local Desktop. */
+  forwardPagePermissions?: true
   /** Forward canonical GUI work before its original business orchestration begins. */
   forwardControl?<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>,
     context: AgentMuxRpcCallContext): Promise<AgentMuxRpcResult<M>>
@@ -679,7 +684,7 @@ const NATIVE_FIELDS = {
   'goal.activity': ['goalId', 'projectId', 'agentSessionId', 'assigneeSessionId', 'supervisorSessionId', 'status', 'since', 'limit'],
   'system.storage': ['hostId', 'runId'], 'system.doctor': ['workspacePath'], 'system.endpoint': [], 'system.relay.inspect': [],
   'system.subscription.cancel': ['subscriptionId']
-} as const satisfies Record<Exclude<keyof typeof AGENTMUX_RPC_NATIVE_METHODS, StorageRecoveryMethod | FocusMethod | MoteDialogueMethod | CapsuleRuntimeMethod | CapsuleMethod | AgentLearningMethod | 'capsule.input' | import('./public-rpc-device.js').AgentMuxRpcDeviceMethod | AgentMuxHostedRuntimeMethod | ApplicationAccessMethod | AutomationMethod | AutomationHookMethod | UserContextMethod | MoteChatMethod | MoteGroupMethod | MoteDirectMethod | MoteConnectionMethod | MoteAvatarSeriesMethod | MoteAvatarWriteMethod | AgentPromotionMethod | TopicMethod | ConnectionMethod | ObjectAvatarMethod | TailcatConfigurationMethod | NotesStorageMethod | ProviderCatalogMethod | HostSettingsMethod | MeshNetworkMethod | NodePublishingMethod | NodeLocatorMethod | import('./public-rpc-tailcat-key.js').TailcatKeyMethod | import('./public-rpc-host-maintenance.js').HostMaintenanceMethod | import('./public-rpc-files.js').FileMethod | GitMethod | AppWindowMethod | import('./app-permission.js').AppPermissionMethod | ScheduleMethod | ImageMethod | NativeDesktopMethod | keyof typeof HOST_ROUTE_METHODS>, readonly string[]>
+} as const satisfies Record<Exclude<keyof typeof AGENTMUX_RPC_NATIVE_METHODS, StorageRecoveryMethod | FocusMethod | MoteDialogueMethod | CapsuleRuntimeMethod | CapsuleMethod | AgentLearningMethod | 'capsule.input' | import('./public-rpc-device.js').AgentMuxRpcDeviceMethod | AgentMuxHostedRuntimeMethod | ApplicationAccessMethod | AutomationMethod | AutomationHookMethod | UserContextMethod | MoteChatMethod | MoteGroupMethod | MoteDirectMethod | MoteConnectionMethod | MoteAvatarSeriesMethod | MoteAvatarWriteMethod | AgentPromotionMethod | TopicMethod | ConnectionMethod | ObjectAvatarMethod | TailcatConfigurationMethod | NotesStorageMethod | ProviderCatalogMethod | HostSettingsMethod | MeshNetworkMethod | NodePublishingMethod | NodeLocatorMethod | import('./public-rpc-tailcat-key.js').TailcatKeyMethod | import('./public-rpc-host-maintenance.js').HostMaintenanceMethod | import('./public-rpc-files.js').FileMethod | GitMethod | AppWindowMethod | AppPermissionMethod | ScheduleMethod | ImageMethod | NativeDesktopMethod | keyof typeof HOST_ROUTE_METHODS>, readonly string[]>
 
 /** Home follows an exact execution route; its display name does not identify that route. */
 function homeHostRoute(configuration: import('./control.js').AgentMuxControlSettingsResourceFields | null) {
@@ -711,13 +716,13 @@ function validateFilters(p: Record<string, unknown>): void {
 }
 
 /** All business orchestration lives here; transports carry messages, clients parse argv. */
-function capturesPersonalPage(input: AppCaptureParamsMap[AppCaptureMethod]): boolean {
-  return 'target' in input && input.target.surface === 'human-context'
+function isLocalUnixPrincipal(context: AgentMuxRpcCallContext) {
+  return context.transport === 'unix' && !context.routeDelegation &&
+    context.principal?.kind === 'user' && context.principal.id === `local-user:${process.getuid?.() ?? 'current'}`
 }
 
 function isOriginalLocalUser(context: AgentMuxRpcCallContext) {
-  return context.transport === 'unix' && !context.routeDelegation && context.caller === undefined &&
-    context.principal?.kind === 'user' && context.principal.id === `local-user:${process.getuid?.() ?? 'current'}`
+  return context.caller === undefined && isLocalUnixPrincipal(context)
 }
 
 function confirmedRecipient(agent: import('./space-control.js').AgentMuxSpaceAgentFact | null,
@@ -732,6 +737,7 @@ function assertExecutionBindingAuthority(context: AgentMuxRpcCallContext): void 
     throw new AgentMuxError('Execution binding operations require a transport-approved user or device.', 'CONTROL_PERMISSION_DENIED')
 }
 export class AgentMuxRpcService {
+  private readonly pagePermissions = new AppPermissionOwner()
   private readonly diagnosticQuery = new DiagnosticEvidenceQuery()
   private readonly landmarks: ConversationLandmarkStore
   private readonly notebooks: AgentMuxNotebookStore
@@ -1170,6 +1176,7 @@ export class AgentMuxRpcService {
     return [{ hostId: 'local', client: await this.local }]
   }
   async dispose(): Promise<void> {
+    this.pagePermissions.dispose()
     this.spaceAuthority.dispose()
     // A borrowed SDK client belongs to RuntimeController. Only close this service's
     // own SDK connection; closing a reader/connection does not stop an Agent Run.
@@ -1313,6 +1320,54 @@ export class AgentMuxRpcService {
       throw error
     }
   }
+  private async confirmPageGrant(scope: AppPageGrantRequest, context: AgentMuxRpcCallContext): Promise<string> {
+    context.signal?.throwIfAborted()
+    await context.assertCurrent?.()
+    await this.assertRuntimeFence(context)
+    if (!isLocalUnixPrincipal(context) || !this.ports.windows) denyPageAccess()
+    const owner = context.caller ? await this.authenticated(context, true) : await this.owner(scope.agentSessionId, true, 'local')
+    if (!owner || owner.hostId !== 'local' || owner.agentSessionId !== scope.agentSessionId ||
+        owner.session.run.runId !== scope.runId || this.endpointUnverified(owner.client)) denyPageAccess()
+    const runtimeId = await this.agentOwnerRuntimeId(owner.client)
+    const status = await owner.client.statusAgent(scope.agentSessionId)
+    if (!runtimeId || status.session.agentSessionId !== scope.agentSessionId || status.session.hostId !== 'local' ||
+        status.session.run.runId !== scope.runId || status.run.runId !== scope.runId || status.run.state !== 'running' ||
+        this.endpointUnverified(owner.client) || runtimeId !== await this.agentOwnerRuntimeId(owner.client)) denyPageAccess()
+    const actor: AppWindowActor = context.caller ? { kind: 'agent', id: scope.agentSessionId } : { kind: 'user', id: context.principal!.id }
+    const page = await this.ports.windows.call('app.window.ls', {}, { actor, ...(context.signal ? { signal: context.signal } : {}) })
+    const main = page.windows.filter(window => window.target === null)
+    if (main.length !== 1 || main[0]!.windowId !== scope.windowId || main[0]!.documentGeneration !== scope.documentGeneration ||
+        !['visible', 'hidden'].includes(main[0]!.presentation)) denyPageAccess()
+    context.signal?.throwIfAborted()
+    return runtimeId
+  }
+
+  private async pagePermission<M extends AppPermissionMethod>(method: M, params: unknown, context: AgentMuxRpcCallContext) {
+    if (!isOriginalLocalUser(context)) denyPageAccess()
+    const input = parseAppPermissionParams(method, params)
+    context.signal?.throwIfAborted()
+    await context.assertCurrent?.()
+    context.signal?.throwIfAborted()
+    if (this.ports.forwardControl) {
+      if (!this.ports.forwardPagePermissions) denyPageAccess()
+      const receipt = await this.ports.forwardControl<AppPermissionMethod>(method, input, context)
+      return parseAppPermissionResult(method, receipt, input)
+    }
+    if (!this.ports.windows) throw new AgentMuxError('The original Desktop page owner is unavailable. Reconnect the same Desktop.', 'CONTROL_UNAVAILABLE')
+    if (method === 'app.permission.grant') {
+      const request = input as AppPageGrantRequest
+      if (request.allow.includes('capture') && !this.ports.captures || request.allow.includes('focus') && !this.ports.execute)
+        throw new AgentMuxError('The requested page operation is unavailable on this Desktop.', 'CONTROL_UNAVAILABLE')
+      const grant = await this.pagePermissions.grant(request, () => this.confirmPageGrant(request, context))
+      return parseAppPermissionResult(method, { grant }, input)
+    }
+    if (method === 'app.permission.revoke') {
+      const { grantId } = input as AppPermissionParamsMap['app.permission.revoke']
+      return { grantId, revoked: this.pagePermissions.revoke(grantId) }
+    }
+    return { grants: this.pagePermissions.list() }
+  }
+
   private async authenticated(context: AgentMuxRpcCallContext, exactOnly = false) {
     if (!context.caller) return undefined
     const caller = rpcRecord(context.caller, ['agentSessionId', 'capability'])
@@ -3553,6 +3608,7 @@ export class AgentMuxRpcService {
       }
       return parseCaptureSequenceResult(await this.ports.sequences.call(method, input, { actor, ...(context.signal ? { signal: context.signal } : {}), ...(context.assertCurrent ? { assertCurrent: context.assertCurrent } : {}) }), input) as AgentMuxRpcResult<M>
     }
+    if (isAppPermissionMethod(method)) return await this.pagePermission(method, params, context) as AgentMuxRpcResult<M>
     if (isAppCaptureMethod(method)) {
       const input = parseAppCaptureParams(method, params)
       context.signal?.throwIfAborted(); await context.assertCurrent?.()
@@ -3565,12 +3621,32 @@ export class AgentMuxRpcService {
       if (!originalLocalUser && actor.kind === 'user') {
         throw new AgentMuxError('This route cannot confirm the original local user for window pixels or recording IDs. Retry through the original local Unix endpoint. Nothing was captured or changed.', 'CONTROL_PERMISSION_DENIED')
       }
-      if (!originalLocalUser && capturesPersonalPage(input)) {
-        throw new AgentMuxError('Only the original local user can observe personal pages. The page and its recordings are unchanged.', 'CONTROL_PERMISSION_DENIED')
-      }
+      const target = 'target' in input ? input.target : undefined
+      const restricted = !originalLocalUser && requiresAppPagePermission(target?.surface)
+      if (restricted && (method !== 'app.capture' || !caller || caller.hostId !== 'local' || !isLocalUnixPrincipal(context) ||
+          !this.ports.captures && !this.ports.forwardPagePermissions)) denyPageAccess()
       if (!this.ports.captures) {
         if (!this.ports.forwardControl) throw new AgentMuxError('The Desktop capture owner is unavailable. Original work remains available.', 'CONTROL_UNAVAILABLE')
         return parseAppCaptureResult(method, await this.ports.forwardControl<AppCaptureMethod>(method, input, context), input, actor) as AgentMuxRpcResult<M>
+      }
+      if (restricted && target?.surface && caller) {
+        const { surface, windowId, documentGeneration } = target
+        const guard = this.pagePermissions.borrow(caller.agentSessionId, surface, 'capture', async grant => {
+          if (grant.windowId !== windowId || grant.documentGeneration !== documentGeneration || grant.runId !== caller.session.run.runId)
+            denyPageAccess()
+          return this.confirmPageGrant(grant, context)
+        }, context.signal)
+        await guard.authorize()
+        const result = await this.ports.captures.call(method, input, { actor, signal: guard.signal, assertCurrent: guard.authorize,
+          authorizedPage: { surface, windowId, documentGeneration, agentSessionId: caller.agentSessionId } })
+        const receipt = parseAppCaptureResult(method, result, input, actor)
+        // A slow sibling in a JSON-RPC batch can outlive this grant. Recheck just before releasing pixels.
+        if (context.beforeReply) {
+          const scope = 'app.capture/' + mintObjectId()
+          context.beforeReply({ target: scope, scope, withRole: work => work(), authorize: guard.authorize, check: guard.check })
+          guard.check()
+        } else await guard.authorize()
+        return receipt as AgentMuxRpcResult<M>
       }
       const result = await this.ports.captures.call(method, input, { actor, ...(originalLocalUser ? { originalLocalUser: true } : {}), ...(context.signal ? { signal: context.signal } : {}),
         ...(context.assertCurrent ? { assertCurrent: context.assertCurrent } : {}) })
@@ -4160,10 +4236,11 @@ export class AgentMuxRpcService {
       const internalCaller: AgentMuxControlCaller | undefined = caller
         ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined
       const originalControlOperation = AGENTMUX_RPC_CONTROL_METHODS[method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS]
-      if (originalControlOperation === 'focus' && method !== 'goal.focus' && rpcRecord(p.target).surface === 'human-context' &&
-          (caller || !isOriginalLocalUser(context))) {
-        throw new AgentMuxError('Opening personal messages requires the original local user. The existing page and input remain unchanged.', 'CONTROL_PERMISSION_DENIED')
-      }
+      const focusSurface = originalControlOperation === 'focus' && method !== 'goal.focus' ? rpcRecord(p.target).surface : undefined
+      const restrictedFocus = requiresAppPagePermission(focusSurface) && !isOriginalLocalUser(context)
+      if (restrictedFocus && (method !== 'app.focus' || rpcRecord(p.target).kind !== 'surface' || p.inputPolicy !== 'preserve' ||
+          !caller || caller.hostId !== 'local' || !isLocalUnixPrincipal(context) ||
+          this.ports.forwardControl && !this.ports.forwardPagePermissions)) denyPageAccess()
       // Ordinary Tab/Region inspection resolves a managed caller's self view at its presentation owner.
       const retainedSpatialLookup = method === 'space.inspect' && Object.hasOwn(rpcRecord(p.target), 'operationId')
       const originalSpatialRequest = method === 'agent.open' || retainedSpatialLookup ? rpcControlRequest(method, params) : null
@@ -4441,6 +4518,16 @@ export class AgentMuxRpcService {
         request.target = {kind:'mote',spaceId:resolved.target.spaceId,...(resolved.target.eventId === undefined ? {} : {eventId:resolved.target.eventId})}
       }
       if (requestedMoteAddress) await operationContext.assertCurrent?.()
+      if (restrictedFocus && caller) {
+        if (request.operation !== 'focus' || request.target.kind !== 'surface' || request.target.surface !== focusSurface ||
+            request.inputPolicy !== 'preserve') denyPageAccess()
+        const guard = this.pagePermissions.borrow(caller.agentSessionId, request.target.surface, 'focus', async grant => {
+          if (grant.runId !== caller.session.run.runId) denyPageAccess()
+          return this.confirmPageGrant(grant, context)
+        }, context.signal)
+        await guard.authorize()
+        operationContext = { ...context, signal: guard.signal, assertCurrent: guard.authorize }
+      }
       result = request.operation.startsWith('toolkit.') ? await this.toolkit(request, context.signal, nameContext)
         : request.operation === 'metrics.allocations.capture' ? { operation: 'metrics.allocations.capture', capture: await this.captureAllocations({ target: request.target, durationMs: request.durationMs }, context.signal) }
         : request.operation === 'metrics.scene.capture' ? { operation: 'metrics.scene.capture', capture: await this.captureScene({ target: request.target }, context.signal) }

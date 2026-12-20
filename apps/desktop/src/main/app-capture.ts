@@ -1,5 +1,5 @@
 import { nativeImage, type BrowserWindow, type WebContentsView } from 'electron'
-import { AgentMuxError, APP_CAPTURE_LIMITS, isDesktopSurface, parseAppCaptureFrame, parseAppCaptureTarget,
+import { AgentMuxError, APP_CAPTURE_LIMITS, isDesktopSurface, requiresAppPagePermission, parseAppCaptureFrame, parseAppCaptureTarget,
   type AppCaptureContext, type AppCaptureFrame, type AppCaptureRect, type AppCaptureTarget } from '@agentmux/core/control'
 import type { NotificationDelivery } from './agent-notifier.js'
 import type { WorkbenchWindows } from './workbench-windows.js'
@@ -85,9 +85,16 @@ export class AppCaptureSource {
         Boolean(page?.settings) !== Boolean(settings) || (page?.settings && page.ready)) {
       unavailable('The main page is not confirmed. Check app inspect before retrying.')
     }
-    if ((page?.surface === 'human-context' || settings?.personal) &&
+    const grant = context.authorizedPage
+    if (grant && (context.actor.kind !== 'agent' || context.actor.id !== grant.agentSessionId || !context.assertCurrent ||
+        grant.windowId !== target.windowId || grant.documentGeneration !== target.documentGeneration ||
+        grant.surface !== target.surface || !page?.ready || page.surface !== grant.surface || settings ||
+        this.windows.windowForDocument() !== window || this.layers(window).length)) {
+      throw new AgentMuxError('The granted page is covered, changed or unconfirmed. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
+    }
+    if ((requiresAppPagePermission(page?.surface) || settings?.personal) && !grant &&
         (context.actor.kind !== 'user' || !context.originalLocalUser)) {
-      throw new AgentMuxError('Only the original local user can observe personal pages. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
+      throw new AgentMuxError('Private pages require the original local user or an exact page capture grant. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
     }
     await context.assertCurrent?.()
     if (this.windows.windowForDocument(target) !== window) unavailable('The observed window document changed.')
@@ -101,6 +108,9 @@ export class AppCaptureSource {
 
   /** One admission per operation. The returned reader is private to this screenshot or recording. */
   async prepare(raw: AppCaptureTarget, context: AppCaptureContext, durationMs?: number) {
+    if (durationMs !== undefined && context.authorizedPage) {
+      throw new AgentMuxError('A screenshot grant cannot authorize a recording.', 'CONTROL_PERMISSION_DENIED')
+    }
     const target = parseAppCaptureTarget(raw), window = this.windows.windowForDocument(target)
     context.signal?.throwIfAborted()
     const original = await this.presentation(window, target, context)
@@ -108,7 +118,8 @@ export class AppCaptureSource {
     if (target.region) await this.crop(window, target)
     context.signal?.throwIfAborted()
     const delivery = await this.announce(durationMs === undefined
-      ? { title: 'AgentMux · 截图', body: '即将截取指定的应用画面。' }
+      ? { title: 'AgentMux · 截图', body: context.authorizedPage
+        ? `Agent ${context.actor.id} 即将截取 ${context.authorizedPage.surface} 页面。` : '即将截取指定的应用画面。' }
       : { title: 'AgentMux · 录制', body: `即将录制指定的应用画面，最长 ${durationMs / 1000} 秒。` })
     if (delivery.status !== 'shown') {
       throw new AgentMuxError('System notification display was not confirmed. No pixels were read. Check notification access and request a new observation.', 'APP_CAPTURE_NOTIFICATION_UNCONFIRMED')
@@ -125,18 +136,19 @@ export class AppCaptureSource {
       const before = await this.presentation(window, target, authority)
       if ((target.surface || durationMs === undefined) && !equal(before, original)) unavailable('The requested page changed before capture.')
       signal?.throwIfAborted()
-      return this.frame(window, target, signal, async () => {
+      return this.frame(window, target, signal, !!authority.authorizedPage, async () => {
         if (!equal(before, await this.presentation(window, target, authority))) frameChanged('The active page changed during capture.')
       })
     }
   }
 
-  private async frame(window: BrowserWindow, target: AppCaptureTarget, signal: AbortSignal | undefined, recheck: () => Promise<void>): Promise<AppCaptureFrame> {
+  private async frame(window: BrowserWindow, target: AppCaptureTarget, signal: AbortSignal | undefined, pageOnly: boolean, recheck: () => Promise<void>): Promise<AppCaptureFrame> {
     const startedAt = Date.now()
     const contents = window.webContents, crop = await this.crop(window, target), size = window.getContentSize()
     const width = crop.width, height = crop.height
     if (width <= 0 || height <= 0 || width * height > APP_CAPTURE_LIMITS.maxPixels) unavailable('This window exceeds the capture pixel memory budget.')
     const layers = this.layers(window).filter(layer => intersects(layer.bounds, crop))
+    if (pageOnly && layers.length) frameChanged('An additional view covers the granted page.')
     const verify = () => {
       signal?.throwIfAborted()
       if (this.windows.windowForDocument(target) !== window || window.isDestroyed() || contents.isDestroyed() ||
