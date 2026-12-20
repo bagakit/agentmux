@@ -112,10 +112,21 @@ it('requires the original Run or explicit human takeover and a late reply never 
   await f.dispatch('a'); await f.dispatch('b'); await f.dispatch('c', 'c', false)
   const request = (id: string, kind: 'execution-ended' | 'takeover', revision: number) =>
     f.revision({ nodeId: f.id(id), kind, delegationOperationId: id, workerRunId: 'run-' + id }, 'repair-' + id, revision)
-  const receipt = { delegationOperationId: 'a', workerRunId: 'run-a', state: 'interrupted' as const }
+  const confirm = vi.fn(async () => {})
+  const receipt = { delegationOperationId: 'a', workerRunId: 'run-a', state: 'interrupted' as const, confirm }
   await expect(f.store.revisePlan('goal', request('a', 'execution-ended', 1), manager, [], undefined,
     { ...receipt, workerRunId: 'other' })).rejects.toThrow(/Run receipt/)
-  await f.store.revisePlan('goal', request('a', 'execution-ended', 1), manager, [], undefined, receipt)
+  const reopen = (revision: number, proof = receipt) =>
+    f.store.revisePlan('goal', request('a', 'execution-ended', revision), manager, [], undefined, proof)
+  await expect(reopen(2)).rejects.toThrow()
+  expect(confirm).not.toHaveBeenCalled()
+  await expect(reopen(1, { ...receipt, confirm: undefined } as unknown as typeof receipt)).rejects.toThrow(/Run receipt/)
+  confirm.mockRejectedValueOnce(new Error('binding changed'))
+  await expect(reopen(1)).rejects.toThrow('binding changed')
+  expect((await f.read()).plan!.revision).toBe(1)
+  await reopen(1)
+  expect((await reopen(1)).replayed).toBe(true)
+  expect(confirm).toHaveBeenCalledTimes(2)
   const person = { kind: 'user' as const, id: 'person' }
   await expect(f.store.revisePlan('goal', request('b', 'takeover', 2), manager)).rejects.toThrow(/person/)
   await expect(f.store.revisePlan('goal', request('c', 'takeover', 2), person)).rejects.toThrow(/dispatch/)
@@ -192,7 +203,7 @@ it('requires a new independent submission after reopening even for the same crit
   await pass('signed')
   const proposal = observed('Checked the original paragraph')
   const submit = (operationId: string, expectedUpdatedAt?: number) =>
-    openDemandStore({ root }).update('goal', { grounding: proposal }, { operationId, expectedUpdatedAt })
+    openDemandStore({ root }).update('goal', { grounding: proposal }, { operationId, ...(expectedUpdatedAt !== undefined && { expectedUpdatedAt }) })
   const before = (await submit('original-report')).demand
   const alias = await submit('same-body')
   expect(alias.demand.grounding).toEqual(before.grounding)

@@ -65,6 +65,28 @@ it.each([false, true])('submits the original reminder with its local input autho
   expect(submit).toHaveBeenCalledTimes(1)
 })
 
+it('checks claims only at the exact Host and discards a late absence after a connection change', async () => {
+  const f = fixture(), query = { hostId: 'remote', agentSessionId: 'shared-session-id', messageId: 'old-input' }
+  const local = vi.fn(async () => false), remote = vi.fn(async () => true)
+  let epoch = 0
+  Object.assign(f.local.client, { hasAgentPromptClaim: local, captureControlConnection: () => () => true })
+  Object.assign(f.firstRemote.client, { hasAgentPromptClaim: remote, captureControlConnection() {
+    const current = epoch
+    return () => current === epoch
+  } })
+  f.change([{ hostId: 'remote', client: f.firstRemote.client }])
+  const { signal } = new AbortController()
+  expect(await f.runtime.hasGoalInputClaim(query, signal)).toBe(true)
+  expect(remote).toHaveBeenCalledExactlyOnceWith(query, { signal })
+  expect(local).not.toHaveBeenCalled()
+  remote.mockImplementationOnce(async () => { epoch++; return false })
+  await expect(f.runtime.hasGoalInputClaim(query)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  remote.mockImplementationOnce(async () => { f.change([{ hostId: 'remote', client: f.replacement.client }]); return false })
+  await expect(f.runtime.hasGoalInputClaim(query)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(await f.runtime.hasGoalInputClaim({ ...query, hostId: 'local' })).toBe(false)
+  expect(local).toHaveBeenCalledOnce()
+})
+
 it('subscribes a later original remote lease and keeps the same Session ID scoped to its Host', async () => {
   const f = fixture()
   expect(f.local.listeners.size).toBe(1); expect(f.firstRemote.listeners.size).toBe(0)

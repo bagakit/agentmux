@@ -544,6 +544,39 @@ it('reconciles an Agent grill on its confirmed successor without sending another
   expect(io.writes).toEqual(writes)
 })
 
+it('retains the original queued discussion message before its first dispatch and lets a separate plan proceed', async () => {
+  const f = await fixture(), { rpc, io, goals, primary, spatial } = f, caller = await supervisor(f)
+  const goalId = 'queued-discussion', operationId = 'waiting-plan', messageId = deriveObjectId('goal-discussion-message', operationId)
+  await seedStoredDemand(goals.demands, { id: goalId, title: 'Original work', supervisorSessionId: primary.agentSessionId,
+    assigneeSessionIds: [primary.agentSessionId] })
+  const { receipt } = await rpc.call('goal.discuss', { goalId, mode: 'open', operationId: 'original-discussion' })
+  if (receipt.route !== 'discussion' || !receipt.agentSessionId) throw Error('Expected a discussion')
+  const agentSessionId = receipt.agentSessionId, expectedRun = io.core.agentSession(agentSessionId).run
+  const key = { kind: 'message' as const, agentSessionId, expectedRun, messageId }
+  // Hold only the wake. Both original journal records are saved by the real Agent RPC.
+  const wake = vi.spyOn(io.core as unknown as { scheduleInputWaiting(id: string): Promise<void> }, 'scheduleInputWaiting').mockResolvedValue(undefined)
+  await caller.call('agent.send', { target: { kind: 'agent-session', agentSessionId }, expectedRun, operationId, messageId,
+    correlationId: deriveObjectId('goal-discussion-plan', goalId), text: 'Original queued request', execution: 'immediate', sourceChannel: 'api' })
+  const pending = (await caller.call('agent.input.inspect', { key })).input!
+  expect(pending).toMatchObject({ key, status: 'waiting', persistence: 'confirmed', admission: null, originalControlOperationId: operationId })
+  expect(await io.core.inspectAgentPromptSubmission(key)).toBeNull()
+  await closeDiscussionView(spatial, receipt.tabId, receipt.regionId)
+  const writes = [...io.requests], before = await goals.demands.snapshot()
+  await expect(rpc.call('goal.discuss', { goalId, mode: 'plan', operationId })).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  expect(await goals.demands.snapshot()).toEqual(before)
+  expect(io.requests).toEqual(writes)
+  expect(await io.core.hasAgentPromptClaim({ hostId: 'local', agentSessionId: primary.agentSessionId, messageId })).toBe(false)
+  expect(await io.core.hasAgentPromptClaim({ hostId: 'local', agentSessionId, submissionId: messageId })).toBe(false)
+  wake.mockRestore()
+  await caller.call('agent.input.rejoin', { ref: pending.ref, scope: 'wake-only' })
+  await Reflect.get(io.core, 'inputWaitingRecipients').waitForIdle()
+  expect((await caller.call('agent.input.inspect', { key })).input).toMatchObject({ key, ref: pending.ref, status: 'terminal-confirmed' })
+  await expect(rpc.call('goal.discuss', { goalId, mode: 'plan', operationId })).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  const fresh = await rpc.call('goal.discuss', { goalId, mode: 'plan', operationId: 'new-plan' })
+  expect(fresh.receipt).toMatchObject({ route: 'supervisor', agentSessionId: primary.agentSessionId })
+  expect(io.stop).not.toHaveBeenCalled()
+})
+
 it.each(['last', 'creation', 'middle', 'message', 'missing-creation'] as const)('checks the retired discussion Run after closing its view before routing a new plan to the Supervisor (%s)', async run => {
   const setup = await fixture(), { rpc, io, goals, spatial, primary } = setup
   const goalId = 'retired-plan', operationId = 'old-request'
@@ -739,7 +772,7 @@ it('a Supervisor change keeps the original planning request stale and only a new
   expect((await f.goals.demands.get(goalId))!.patrols).toHaveLength(2); expect(f.io.stop).not.toHaveBeenCalled()
 })
 
-it.each(['a plain prompt', 'another Goal check'] as const)('never borrows %s as a planning receipt on the same discussion', async source => {
+it.each(['a plain prompt', 'a waiting prompt', 'another Goal check'] as const)('never borrows %s as a planning receipt on the same discussion', async source => {
   const f = await fixture(), goalId = 'claimed-planning-discussion'
   const next = await f.io.core.createAgent({ agentSessionId: 'real-manager', providerId: 'claude', executorId: 'claude', workspacePath: f.primary.workspacePath,
     createOperationId: 'real-manager-create', injectAgentMuxGuide: false })
@@ -747,7 +780,14 @@ it.each(['a plain prompt', 'another Goal check'] as const)('never borrows %s as 
   await contributeGoalDiscussionBinding({ spatial: f.spatial, goalId, binding: { schema: 'agentmux.goal-discussion-binding.v1', tabId: 'primary-tab', regionId: 'primary-region',
     recipient: { kind: 'agent', hostId: 'local', agentSessionId: f.primary.agentSessionId } } })
   const operationId = 'old-claimed-plan'
-  if (source === 'a plain prompt') {
+  const key = { kind: 'prompt' as const, agentSessionId: f.primary.agentSessionId, expectedRun: f.primary.run, submissionId: operationId }
+  if (source === 'a waiting prompt') {
+    vi.spyOn(f.io.core as unknown as { scheduleInputWaiting(id: string): Promise<void> }, 'scheduleInputWaiting').mockResolvedValue(undefined)
+    await f.io.core.submitAgentPrompt({ agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, execution: 'immediate',
+      admissionIntent: { kind: 'manual-actor' }, prompt: 'Unsent user input', operationId, authorHuman: true })
+    expect((await f.rpc.call('agent.input.inspect', { key })).input).toMatchObject({ key, status: 'waiting', persistence: 'confirmed', admission: null })
+    expect(await f.io.core.inspectAgentPromptSubmission(key)).toBeNull()
+  } else if (source === 'a plain prompt') {
     await f.io.core.submitAgentPrompt({ agentSessionId: f.primary.agentSessionId, ...agentPromptCondition(f.io.core.agentSession(f.primary.agentSessionId)),
       prompt: 'Make a plan for this existing Goal: ' + goalId + '.', operationId, authorHuman: true })
   } else {
@@ -762,6 +802,7 @@ it.each(['a plain prompt', 'another Goal check'] as const)('never borrows %s as 
   expect(f.io.requests).toEqual(requests)
   expect(f.io.writes).toEqual(writes); expect((await f.goals.demands.get(goalId))!.patrols).toBeUndefined()
   const fresh = await f.rpc.call('goal.discuss', { goalId, mode: 'plan', operationId: 'explicit-new-plan' })
+  if (source === 'a waiting prompt') expect((await f.rpc.call('agent.input.inspect', { key })).input).toMatchObject({ key, status: 'waiting', admission: null })
   expect(fresh.receipt).toMatchObject({ route: 'supervisor', agentSessionId: next.agentSessionId })
   expect(readGoalDiscussionBinding((await f.spatial.read())!.graph, goalId)?.recipient).toMatchObject({ agentSessionId: f.primary.agentSessionId })
 })
@@ -782,6 +823,8 @@ it('reconciles an original frozen planning creation without sending another requ
   const writes = [...io.writes], requests = [...io.requests], starts = io.start.mock.calls.length
   const result = await rpc.call('goal.discuss', { goalId, operationId, mode: 'plan' })
   expect(result.receipt).toMatchObject({ route: 'discussion', agentSessionId, tabId, regionId })
+  await expect(rpc.call('goal.discuss', { goalId, operationId, mode: 'plan', executorId: 'verifier' }))
+    .rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
   const { revision } = (await spatial.read())!
   await spatial.commitOwnedResource({ key: goalDiscussionBindingKey(goalId), expectedRevision: revision, value: {
     schema: 'agentmux.goal-discussion-binding.v1', tabId: 'primary-tab', regionId: 'primary-region',

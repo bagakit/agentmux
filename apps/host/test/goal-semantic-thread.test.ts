@@ -6,6 +6,7 @@ import { DemandStore } from '@agentmux/demand'
 import type { DemandDelegationIntent } from '@agentmux/demand/delegations'
 import { nativeInputCorrelationKey } from '../../../packages/core/src/native-input-correlation.js'
 import { messagePacketDigest } from '../../../packages/core/src/agent-message-federation.js'
+import { GoalDelegationAttentionOwner } from '../src/goal-delegation-attention.js'
 import { GoalDelegationOwner } from '../src/goal-delegation-owner.js'
 
 const cleanup: CrossHostCleanup = []
@@ -722,41 +723,133 @@ it('reopens an ended remote Hosted worker by exact reads after an independent ow
   expect(remote.native.stop).not.toHaveBeenCalled()
 })
 
-it('cancels a stalled remote Hosted worker check and retries the same operation', async () => {
+it.each(['confirmGoalWorkerBinding', 'readGoalDispatchEvidence'] as const)('cancels a stalled remote Hosted worker check and retries the same operation (%s)', async method => {
   const { host, remote, request, goalId } = await remoteHostedTicket()
   // The original owner may still finish an admitted read. The waiting
   // consumer must release its own exact RPC reader before that reply.
   const rpc = vi.spyOn(remote.rpc, 'call')
   const readers = (remote.rpc as unknown as { readers: Set<unknown> }).readers
   const initial = new Set(readers)
-  let release!: (verified: boolean) => void
-  const held = new Promise<boolean>(resolve => { release = resolve })
-  const check = vi.spyOn(remote.client(), 'confirmGoalWorkerBinding').mockImplementationOnce(() => held)
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const client = remote.client()
+  const check = method === 'confirmGoalWorkerBinding'
+    ? vi.spyOn(client, method).mockImplementationOnce(async () => { await held; return true })
+    : vi.spyOn(client, method).mockImplementationOnce(async () => { await held; throw new Error('late read') })
   try {
     await expect(host.rpc.call('goal.plan.revise', request)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
     expect(check).toHaveBeenCalledOnce()
-    const invocation = rpc.mock.calls.find(([method, params]) => method === 'runtime.invoke' &&
-      'invocation' in params && (params.invocation as { method: string }).method === 'confirmGoalWorkerBinding')
+    const invocation = rpc.mock.calls.find(([rpcMethod, params]) => rpcMethod === 'runtime.invoke' &&
+      'invocation' in params && (params.invocation as { method: string }).method === method)
     expect(invocation?.[2]?.signal?.aborted).toBe(true)
     expect(readers).toEqual(initial)
     expect((await host.rpc.call('goal.plan', { goalId })).plan!.revision).toBe(1)
-  } finally { release(true) }
+  } finally { release() }
   expect((await host.rpc.call('goal.plan.revise', request)).plan!.revision).toBe(2)
   expect(check).toHaveBeenCalledTimes(2)
   expect(remote.native.input).toHaveBeenCalledOnce()
 })
 
-it('reads a concurrent original receipt after the remote Hosted worker disconnects', async () => {
+it.each(['signing', 'inspection'])('reads a concurrent original receipt after the remote Hosted worker disconnects during %s', async stage => {
   const { host, remote, request } = await remoteHostedTicket()
   const client = host.client(), prepare = client.prepareGoalTicketSigner.bind(client)
   let committed: unknown
-  vi.spyOn(client, 'prepareGoalTicketSigner').mockImplementationOnce(async owner => {
+  const commit = async () => {
     committed = (await host.rpc.call('goal.plan.revise', request)).plan
     host.routes([])
+  }
+  if (stage === 'inspection') {
+    vi.spyOn(remote.reader, 'inspectAgentCreation').mockImplementationOnce(async () => {
+      await commit()
+      throw new Error('original route disconnected')
+    })
+  } else vi.spyOn(client, 'prepareGoalTicketSigner').mockImplementationOnce(async owner => {
+    await commit()
     return prepare(owner)
   })
   const saved = await host.rpc.call('goal.plan.revise', request)
   expect(saved.plan!.revision).toBe(2)
   expect(saved.plan).toEqual(committed)
+  expect(remote.native.input).toHaveBeenCalledOnce()
+})
+
+it('rejects a changed control connection during original Run observation', async () => {
+  const { host, remote, request, goalId, intent } = await remoteHostedTicket()
+  const subject = remote.reader.runtimeSubject.bind(remote.reader)
+  let changed = false
+  vi.spyOn(remote.reader, 'runtimeSubject').mockImplementation(async target => {
+    const value = await subject(target)
+    if (!changed && target.kind === 'terminal-run' && target.runId === intent.workerRunId) {
+      changed = true
+      remote.reader.disconnect()
+      await remote.reader.connect()
+    }
+    return value
+  })
+  await expect(host.rpc.call('goal.plan.revise', request)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(changed).toBe(true)
+  expect((await host.rpc.call('goal.plan', { goalId })).plan!.revision).toBe(1)
+  expect((await host.rpc.call('goal.plan.revise', request)).plan!.revision).toBe(2)
+  expect(remote.native.input).toHaveBeenCalledOnce()
+})
+
+it('keeps an ended execution actionable when only attention fails', async () => {
+  const { host, request, goalId } = await remoteHostedTicket()
+  vi.spyOn(GoalDelegationAttentionOwner.prototype, 'observe').mockRejectedValue(new Error('attention unavailable'))
+  const before = await host.rpc.call('goal.delegations', { goalId })
+  expect(before.observations![0]!.unknown).toContain('attention unavailable')
+  expect((await host.rpc.call('goal.plan.revise', request)).plan!.revision).toBe(2)
+})
+
+it('retains a worker report arriving during Ticket signing', async () => {
+  const { host, goalId, intent, report, supervisor, recheck } = await delegatedTicket('report-signing')
+  const client = host.client(), reply = client.replyToMessage.bind(client)
+  const { kernel } = client as unknown as typeof host.original.inner
+  const competing = vi.spyOn(client, 'replyToMessage').mockImplementationOnce(async (...args) => {
+    kernel.status = async (runId: string) => runId === intent.workerRunId
+      ? { ...host.original.run(runId), state: { type: 'exited', code: 0, signal: null } } : host.original.run(runId)
+    let delivered: Awaited<ReturnType<typeof reply>> | undefined
+    const prepare = client.prepareGoalTicketSigner.bind(client)
+    vi.spyOn(client, 'prepareGoalTicketSigner').mockImplementationOnce(async owner => {
+      delivered = await reply(...args)
+      return prepare(owner)
+    })
+    await expect(host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    expect(delivered).toBeDefined()
+    return delivered!
+  })
+  const saved = await host.call('worker', ['goal', 'report', '--input', '-'], { goalId, operationId: intent.operationId, report })
+  expect(competing).toHaveBeenCalledOnce()
+  expect(saved.plan!.revision).toBe(1)
+  expect(saved.planState.nodes[0].attempt.reported).toBe(true)
+})
+
+it('keeps a late successful journal read from authorizing a write before the timer can fire', async () => {
+  const { host, remote, request, goalId } = await remoteHostedTicket()
+  const now = performance.now.bind(performance), clock = vi.spyOn(performance, 'now')
+  const read = remote.reader.readGoalDispatchEvidence.bind(remote.reader)
+  vi.spyOn(remote.reader, 'readGoalDispatchEvidence').mockImplementationOnce(async (...args) => {
+    const snapshot = await read(...args)
+    clock.mockImplementation(() => now() + 501)
+    return snapshot
+  })
+  try {
+    await expect(host.rpc.call('goal.plan.revise', request)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  } finally { clock.mockRestore() }
+  expect((await host.rpc.call('goal.plan', { goalId })).plan!.revision).toBe(1)
+  expect((await host.rpc.call('goal.plan.revise', request)).plan!.revision).toBe(2)
+})
+
+it('uses the original journal without participant diagnostics at the writer', async () => {
+  const { host, remote, intent, request } = await remoteHostedTicket()
+  const client = host.client(), prepare = client.prepareGoalTicketSigner.bind(client)
+  const evidence = vi.spyOn(remote.client(), 'readGoalDispatchEvidence')
+  vi.spyOn(client, 'prepareGoalTicketSigner').mockImplementationOnce(async owner => {
+    vi.spyOn(remote.client(), 'readDispatch').mockRejectedValue(new Error('participant diagnostics unavailable'))
+    return prepare(owner)
+  })
+  expect((await host.rpc.call('goal.plan.revise', request)).plan!.revision).toBe(2)
+  expect(evidence).toHaveBeenCalledOnce()
+  expect(evidence.mock.calls[0]![0]).toBe(intent.sourceMessageId)
   expect(remote.native.input).toHaveBeenCalledOnce()
 })
