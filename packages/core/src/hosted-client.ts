@@ -4,7 +4,7 @@ import { HostedAttachmentOpening, type HostedAttachment } from './hosted-attachm
 import { parseCreationInspection } from './agent-creation-inspection.js'
 import { parseCreationResolveInput } from './agent-creation-resolution.js'
 import { parseTerminalCreationRetire, parseTerminalCreationInspect, parseTerminalCreationInspection } from './terminal-creation.js'
-import { parseAgentSessionRecordInspection, parseAgentSessionRecordReceipt, parseAgentSessionRecordDeletionEvent, type AgentSessionRecordInput, type AgentSessionRecordDeleteInput } from './agent-session-record.js'
+import { parseAgentSessionTierInput, parseAgentSessionTierResult, type AgentSessionTierInput, parseAgentSessionRecordInspection, parseAgentSessionRecordReceipt, parseAgentSessionRecordDeletionEvent, type AgentSessionRecordInput, type AgentSessionRecordDeleteInput } from './agent-session-record.js'
 import { parseAgentSessionUsagePage, type AgentSessionUsageInput } from './agent-session-usage.js'
 import { parseCreationContinueInput, parseCreationContinueReceipt } from './agent-creation-continue.js'
 import { parseMessageFieldPage } from './agent-message-field.js'
@@ -287,10 +287,14 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         prompt = hostedPromptOpening(observationSignal(signal), () => epoch === controlEpoch)
       }
     }
+    if (method === 'tierAgentSessionRecord') {
+      if (options.forwardRpc) throw new AgentMuxError('Change storage on the original local Host.', 'CONTROL_PERMISSION_DENIED')
+      args = [parseAgentSessionTierInput(args[0]), ...args.slice(1)]
+    }
     const inputProof = method === 'supersededScheduledInputWasUnclaimed' || method === 'promptRecoveryWasUnclaimed' || method === 'hasAgentPromptClaim'
     const scopedRead = method === 'readAgentSession' || method === 'readScheduledPromptHistory' || inputProof || method === 'confirmGoalWorkerBinding' || method === 'readGoalDispatchEvidence'
     const conversationRead = method === 'readAgentConversation' || method === 'readConversationChanges'
-    const sourceSignal = scopedRead || conversationRead || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
+    const sourceSignal = scopedRead || conversationRead || method === 'tierAgentSessionRecord' || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
       : method === 'sessionHistorySources' || method === 'agentCreationAuthority' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot'
         ? (args[0] as { signal?: AbortSignal } | undefined)?.signal : undefined
     if (sourceSignal !== undefined && !isAbortSignal(sourceSignal)) throw new AgentMuxError('Source observation requires an AbortSignal.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
@@ -347,7 +351,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       const options = args[0] as { signal?: AbortSignal } | undefined
       if (isAbortSignal(options?.signal)) { signal = options.signal; wireArgs = [] }
     }
-    if (method === 'sessionHistoryPage' || method === 'sessionHistoryResource' || method === 'readAgentSessionHistory' || method === 'readAgentSessionUsage' || method === 'inspectAgentSessionRecord' || method === 'deleteAgentSessionRecord' || method === 'sessionHistoryCheckpoint' || method === 'readSessionHistoryChanges' || method === 'conversationCheckpoint' || conversationRead) {
+    if (method === 'sessionHistoryPage' || method === 'sessionHistoryResource' || method === 'readAgentSessionHistory' || method === 'readAgentSessionUsage' || method === 'inspectAgentSessionRecord' || method === 'tierAgentSessionRecord' || method === 'deleteAgentSessionRecord' || method === 'sessionHistoryCheckpoint' || method === 'readSessionHistoryChanges' || method === 'conversationCheckpoint' || conversationRead) {
       const input = args[1] as Parameters<AgentMuxHostedClient['sessionHistoryPage']>[1]
       if (input && isAbortSignal(input.signal)) {
         const { signal: cancellation, ...value } = input
@@ -448,6 +452,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     if (method === 'readAgentInputMailbox') return parseAgentInputMailboxPage(decoded, wireArgs[0] as import('./agent-input-mailbox.js').AgentInputMailboxRead)
     if (method === 'readAgentSessionUsage') return parseAgentSessionUsagePage(decoded, wireArgs[0] as AgentSessionUsageInput)
     if (method === 'inspectAgentSessionRecord') return parseAgentSessionRecordInspection(decoded, wireArgs[0] as AgentSessionRecordInput)
+    if (method === 'tierAgentSessionRecord') return parseAgentSessionTierResult(decoded, wireArgs[0] as AgentSessionTierInput)
     if (method === 'deleteAgentSessionRecord') return parseAgentSessionRecordReceipt(decoded, wireArgs[0] as AgentSessionRecordDeleteInput)
     if (method === 'readAgentSessionHistory') return parseAgentSessionHistoryReadPage(decoded, wireArgs[0] as AgentSessionHistoryReadInput)
     if (method === 'readMessage') {

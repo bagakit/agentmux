@@ -1,5 +1,6 @@
 import { configureSessionDatabase } from './agent-session-database.js'
 import { capturedBodyBytes, encodeCapturedBody, capturedFrameWriter, parseCapturedBody, retireCapturedFrame } from './captured-body.js'
+import { coldUnavailable, isColdFrame, type ColdFrameCache } from './captured-cold-file.js'
 import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
 import type { DatabaseSync } from 'node:sqlite';
@@ -9,7 +10,7 @@ import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
 import { CAPTURE_ORDER_UNAVAILABLE, capturedOrderUpdate, canRetireCapturedVersion, capturedOrderCut, hasCapturedOrderSeed, selectCapturedOrder, type CapturedOrderMaintenance } from './captured-history-order.js'
 import { capturedOrderWork, capturedOrderTimes, type CapturedOrderPosition, type CapturedProcessVersion,
-  type ConversationVersion, type CapturedConversationPage, type CapturedHistoryOpening, type CapturedInputProjection } from './captured-history-contract.js'
+  type ConversationVersion, type CapturedConversationPage, type CapturedHistoryOpening, type CapturedInputProjection, type CapturedNonInput, type CapturedUserPage } from './captured-history-contract.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js';
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
@@ -221,35 +222,56 @@ function accepted(db: DatabaseSync, id: string): StreamRow {
     throw new AgentMuxError('Captured history handover is unconfirmed; retain the original read and retry.', 'AGENT_SESSION_HISTORY_CAPTURE_UNCONFIRMED');
   return row;
 }
-function decode(row: Record<string, unknown>): AgentCapturedTimelineRecord {
-  const header = { firstSequence: Number(row.first_sequence), sequence: Number(row.sequence), revision: String(row.revision) };
-  const body = row.item_json;
-  return body === 'null' || body === null ? { ...header, item: null, recordId: String(row.record_id) }
-    : { ...header, item: normalizeAgentTimelineItem(parseCapturedBody(row)) };
+const missingColdBody = Symbol('missingColdBody')
+
+function versionHeader(row: Record<string, unknown>) {
+  return { firstSequence: Number(row.first_sequence), sequence: Number(row.sequence), revision: String(row.revision) }
+}
+
+function versionDecoder(db: DatabaseSync) {
+  // A single selected page can share a block. A new read must recheck the file.
+  const cache: ColdFrameCache = {}
+  return (row: Record<string, unknown>): AgentCapturedTimelineRecord & { [missingColdBody]?: true } => {
+    const header = versionHeader(row), body = row.item_json
+    if (body === 'null' || body === null) return { ...header, item: null, recordId: String(row.record_id) }
+    try {
+      return { ...header, item: normalizeAgentTimelineItem(parseCapturedBody(db, row, cache)) }
+    } catch (cause) {
+      if (!(body instanceof Uint8Array) || !isColdFrame(body) ||
+          !(cause instanceof AgentMuxError) || cause.code !== 'AGENT_CONVERSATION_VERSION_UNAVAILABLE') throw cause
+      return { ...header, item: null, recordId: String(row.record_id), [missingColdBody]: true }
+    }
+  }
 }
 function requireHead(record: ConversationVersion) {
   if (!('item' in record) || record.item === null) throw new AgentMuxError('The current captured head body is unavailable. Retain its original stream.', 'INVALID_AGENT_TIMELINE');
   return record;
 }
 
-function capturedHead(db: DatabaseSync, id: string, epoch: string, recordId: string) {
+function capturedHead(db: DatabaseSync, id: string, epoch: string, recordId: string, activityOnly = false) {
   const row = db.prepare(`SELECT v.*,h.first_sequence,h.kind,h.activity FROM captured_record_heads h LEFT JOIN captured_record_versions v
   ON v.session_id=h.session_id AND v.epoch=h.epoch AND v.record_id=h.record_id AND v.sequence=h.latest_sequence
-  WHERE h.session_id=? AND h.epoch=? AND h.record_id=?`).get(id, epoch, recordId);
+  WHERE h.session_id=? AND h.epoch=? AND h.record_id=?${activityOnly ? ' AND h.activity=1' : ''}`).get(id, epoch, recordId);
   if (row === undefined) return undefined;
-  const record = requireHead(decode(row));
+  const current = versionDecoder(db)(row)
+  if (current[missingColdBody]) coldUnavailable()
+  const record = requireHead(current);
   if (record.item.id !== recordId || record.item.agentSessionId !== id)
     throw new AgentMuxError('The current captured head body disagrees with its original record identity.', 'INVALID_AGENT_TIMELINE');
   return { ...record, compressed: row.item_json instanceof Uint8Array, kind: row.kind, activity: row.activity };
 }
 
 export function hasCapturedActivity(db: DatabaseSync, id: string, epoch: string, recordId: string): boolean {
-  return capturedHead(db, id, epoch, recordId)?.item.activityState !== undefined;
+  return capturedHead(db, id, epoch, recordId, true)?.item.activityState !== undefined;
 }
 /** Read-local disclosure, never one persistent gap per retired version. */
-export function capturedBodyGaps(records: readonly ConversationVersion[]): AgentCapturedTimelineStream['gaps'] {
-  return records.some(record => 'item' in record && record.item === null)
-    ? [{ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', message: 'Selected original captured versions have retired bodies. Their headers and positions remain; latest content does not replace them.' }] : [];
+export function capturedBodyGaps(records: readonly (ConversationVersion | CapturedNonInput)[]): AgentCapturedTimelineStream['gaps'] {
+  if (!records.some(record => 'item' in record && record.item === null)) return []
+  const cold = records.find(record => missingColdBody in record)
+  if (cold) return [{ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE',
+    message: `Original captured segment unavailable at sequence ${cold.sequence}. Retain the original positions, restore the segment and retry this read.` }]
+  return [{ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE',
+    message: 'Selected captured versions are unavailable because their bodies have retired. Their headers and positions remain. Later content cannot replace them.' }]
 }
 export function capturedStreamMetadata(db: DatabaseSync, id: string, cut?: number): AgentCapturedTimelineStream {
   const row = accepted(db, id), sequence = cut ?? row.sequence;
@@ -341,7 +363,7 @@ export function writeCapturedInputProjection(db: DatabaseSync, id: string, value
   if (previous && (previous.queueId !== cut.queueId || previous.incarnation !== cut.incarnation)) throw new AgentMuxError('The original input projection journal changed.', 'AGENT_INPUT_READ_UNCONFIRMED')
   if (!previous || previous.sequence < cut.sequence) db.prepare('INSERT INTO captured_input_projection VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET cut_json=excluded.cut_json').run(id, JSON.stringify(cut))
 }
-function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead, processDetails?: 'deferred') {
+function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead, processDetails?: 'deferred' | 'user-messages') {
   const stream = accepted(db, id), cut = input.throughSequence ?? stream.sequence, limit = input.limit ?? 100;
   if (input.epoch !== undefined && input.epoch !== stream.epoch || !Number.isSafeInteger(cut) || cut < 0 || cut > stream.sequence || !Number.isSafeInteger(limit) || limit < 1 || limit > 200 ||
     [input.beforeFirstSequence, input.afterSequence].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0)) || input.recordRevision !== undefined && !input.recordId) {
@@ -390,7 +412,13 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
 }
 
 function selectCapturedVersions(db: DatabaseSync, from: string, where: string,
-  query: (sql: string) => Record<string, unknown>[], processDetails?: 'deferred') {
+  query: (sql: string) => Record<string, unknown>[], processDetails?: 'deferred' | 'user-messages') {
+  // All user messages are inline. Keep the original scan positions and the
+  // literal retirement marker, even when the latest head changed kind.
+  if (processDetails === 'user-messages')
+    return query(`SELECT v.sequence,v.record_id,v.revision,h.first_sequence,
+      CASE WHEN typeof(v.item_json)='text' AND (octet_length(v.item_json)<=4
+        OR h.latest_sequence<>v.sequence OR h.kind='user_message') THEN v.item_json END AS item_json FROM ${from} WHERE ${where}`)
   let rows: Record<string, unknown>[] | undefined
   if (processDetails === 'deferred') {
     // A current non-process kind belongs to this version only at the exact latest sequence.
@@ -410,6 +438,7 @@ function selectCapturedVersions(db: DatabaseSync, from: string, where: string,
   return rows ?? query(`SELECT v.*,h.first_sequence FROM ${from} WHERE ${where}`)
 }
 function processVersionDecoder(db: DatabaseSync, id: string, epoch: string, remaining: number, repair?: CapturedProcessRepair) {
+  const decode = versionDecoder(db)
   return (row: Record<string, unknown>): ConversationVersion => {
     if (row.item_json !== null) {
       const original = decode(row)
@@ -442,7 +471,7 @@ function processVersionDecoder(db: DatabaseSync, id: string, epoch: string, rema
     return projected
   }
 }
-function capturedPage<Record extends ConversationVersion>(id: string, stream: AgentCapturedTimelineStream,
+function capturedPage<Record extends ConversationVersion | CapturedNonInput>(id: string, stream: AgentCapturedTimelineStream,
   records: Record[], more: boolean, forward: boolean, orderPage?: { next: CapturedOrderPosition | null; times: ReadonlyMap<number, number | null> }) {
   return { agentSessionId: id, stream: { ...stream, gaps: [...stream.gaps, ...capturedBodyGaps(records)] }, records,
     nextBeforeFirstSequence: more && !forward && !orderPage ? records.at(-1)!.firstSequence : null,
@@ -450,8 +479,15 @@ function capturedPage<Record extends ConversationVersion>(id: string, stream: Ag
 }
 export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {}): AgentCapturedTimelinePage {
   const { cut, rows, limit, orderPage } = selectCapturedPage(db, id, input);
-  const records = rows.slice(0, limit).map(decode);
+  const records = rows.slice(0, limit).map(versionDecoder(db));
   return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, orderPage);
+}
+
+export function readCapturedUserPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead): CapturedUserPage {
+  const { cut, rows, limit, orderPage } = selectCapturedPage(db, id, input, 'user-messages')
+  const decode = versionDecoder(db)
+  const records = rows.slice(0, limit).map(row => row.item_json === null ? { ...versionHeader(row), item: undefined } : decode(row))
+  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, orderPage)
 }
 
 export function readCapturedProcessPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {},
@@ -479,7 +515,7 @@ export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit
     orderPending = true;
   }
   const { cut, rows, limit, epoch } = selectCapturedPage(db, id, { limit: requestedLimit }, processDetails);
-  const read = processDetails === 'deferred' ? processVersionDecoder(db, id, epoch, maxBytes, repair) : decode;
+  const read = processDetails === 'deferred' ? processVersionDecoder(db, id, epoch, maxBytes, repair) : versionDecoder(db);
   // Preserve the original narrow probe's proof. Only later rows can fail after it.
   const first = rows[0] ? read(rows[0]) : undefined;
   const stream = capturedStreamMetadata(db, id, cut);
@@ -514,13 +550,20 @@ export function readRecentCaptured(db: DatabaseSync, id: string, processDetails?
     'v.session_id=$id AND v.epoch=$epoch AND v.sequence=h.latest_sequence ORDER BY h.first_sequence',
     sql => db.prepare(`${recentCapturedSql}\n${sql}`).all({ $id: id, $epoch: stream.epoch }), processDetails)
   // Recent windows require every selected head, including originals without a usable header.
-  const read = processDetails ? processVersionDecoder(db, id, stream.epoch, Infinity, repair) : decode
+  const read = processDetails ? processVersionDecoder(db, id, stream.epoch, Infinity, repair) : versionDecoder(db)
   const positions: NonNullable<AgentTimelinePreview['stream']>['positions'] = []
-  const items = rows.map(row => {
+  const items: AgentTimelinePreview['items'] = []
+  let incomplete: ConversationVersion | undefined
+  for (const row of rows) {
     const version = read(row), { firstSequence, sequence, revision } = version
+    if (missingColdBody in version) {
+      incomplete ??= version
+      continue
+    }
     const item = 'processHeader' in version ? version.processHeader : requireHead(version).item
     positions.push({ id: item.kind === 'captured' ? item.item.id : item.id, firstSequence, sequence, revision })
-    return item
-  })
+    items.push(item)
+  }
+  if (incomplete) stream.gaps.push(...capturedBodyGaps([incomplete]))
   return { agentSessionId: id, revision: stream.revision, items, stream: { ...stream, positions } }
 }

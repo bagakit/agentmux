@@ -4,6 +4,7 @@ import { parseMemoryRequest } from './knowledge-memory.js'
 import { parseMemoryReview } from './knowledge-memory-bench.js'
 import { parseKnowledgeCorrection } from './knowledge-correction.js'
 import { parseRecoveryActivityQuery } from './agent-session-recovery/activity.js'
+import { parseAgentSessionTierInput } from './agent-session-record.js'
 import { parseAgentInformationInspect } from './agent-information.js'
 import { parseAgentSkillPreviewInput } from './agent-skills.js'
 import { parseMessageReplySelector } from './agent-message-query.js'
@@ -843,6 +844,19 @@ turnOutcome reports completed, failed or interrupted independently of metrics an
     f => ({ hostId: id(f, '--host', true), agentSessionId: id(f, '--session', true), ...fields(f, { '--operation-id': 'operationId' }),
       ...(f.booleans.has('--check-original-session') ? { checkOriginalSession: true } : {}) }),
     'Check only the retained Provider location. originalSession reports path-present, not-found or unconfirmed when supported. This observation cannot establish deletion or resumability.'),
+  command('agent.history.record.tier', '--host local --session ID --retired-at MS --retirement-revision REV --tier cold|inline [--after-sequence N]',
+    'Move eligible tool details of one retired Session to cold storage or restore them inline.',
+    { '--host': 'data', '--session': 'data', '--retired-at': 'value', '--retirement-revision': 'data', '--tier': 'value', '--after-sequence': 'value' },
+    f => {
+      for (const flag of ['--retired-at', '--after-sequence']) {
+        const n = value(f, flag, flag === '--retired-at')
+        if (n !== undefined && !/^\d+$/u.test(n)) invalid(`${flag} requires a non-negative integer.`)
+      }
+      return parseAgentSessionTierInput({ hostId: id(f, '--host', true), agentSessionId: id(f, '--session', true),
+        expectedRetirementRevision: value(f, '--retirement-revision', true), tier: value(f, '--tier', true),
+        ...numbers(f, { '--retired-at': 'expectedRetiredAt', '--after-sequence': 'afterSequence' }) })
+    },
+    'Only the original local Unix user can change storage. Run agent history record inspect first and keep its retiredAt and retirementRevision. Cold processes one bounded page. Pass nextSequence as --after-sequence with the same retirement until null, even for zero frames. Inline restores the whole record before a downgrade. After an uncertain reply inspect the original record before explicitly retrying. reusableBytes measures database space available for reuse. It does not measure disk space returned.'),
   command('agent.history.record.delete', '--host ID --session ID --retired-at MS --retirement-revision REV --operation-id ID [--continue]', 'Delete AgentMux record for this exact retired identity; keep Provider originals, Runtime and local unsent content.',
     { '--host': 'data', '--session': 'data', '--retired-at': 'value', '--retirement-revision': 'data', '--operation-id': 'data', '--continue': 'boolean' },
     f => ({ hostId: id(f, '--host', true), agentSessionId: id(f, '--session', true), operationId: id(f, '--operation-id', true),

@@ -23,6 +23,12 @@ export type CapturedProcessVersion = {
 type UnreadProcessVersion = Pick<CapturedProcessVersion, 'recordId' | 'firstSequence' | 'sequence' | 'revision'> & { bodyBytes: number }
 export type ConversationVersion = AgentCapturedTimelineRecord | CapturedProcessVersion | UnreadProcessVersion
 
+/** A non-input slot counts against the same scan limit but is neither an original nor a missing body. */
+export type CapturedNonInput = Pick<AgentCapturedTimelineRecord, 'firstSequence' | 'revision' | 'sequence'> & { item: undefined }
+export type CapturedUserPage = Omit<AgentCapturedTimelinePage, 'records'> & {
+  records: Array<AgentCapturedTimelineRecord | CapturedNonInput>
+}
+
 // Only the original ordered read supplies these times, including for a retired body.
 export const capturedOrderTimes = Symbol('capturedOrderTimes')
 export const capturedOrderWork = Symbol('capturedOrderWork')
@@ -33,6 +39,7 @@ export type CapturedConversationPage = Omit<AgentCapturedTimelinePage, 'records'
 }
 
 export const readCapturedProcessHistory = Symbol('readCapturedProcessHistory')
+export const readCapturedUserMessages = Symbol('readCapturedUserMessages')
 /** An internal exact record read at a previously accepted, committed cut. */
 export const readCommittedCapturedRecord = Symbol('readCommittedCapturedRecord');
 /** The SQLite Store can confirm the opening cut even when a later row cannot decode. */

@@ -8,7 +8,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'agent.conversation.snapshot': 'Check custody of a native snapshot or release it after use.',
   'agent.creation': 'Trace creation paths, check receipts, resolve prepared requests or release waits.',
   'agent.execution': 'Bind an Agent to a resource Host and follow its tool operations.',
-  'agent.history.record': 'Inspect or delete a retired AgentMux record while keeping Provider history.',
+  'agent.history.record': 'Inspect, change storage or delete a retired AgentMux record while keeping Provider history.',
   'agent.information': 'Check model, plan, usage limits and thread Goal for one Session.',
   'agent.input': 'Submit a prompt or track and manage an existing input request.',
   'agent.interaction': 'Answer a typed request and check its response receipt.',

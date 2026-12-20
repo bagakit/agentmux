@@ -8,13 +8,14 @@ import { rpcRecord } from './rpc-data.js'
 import { projectSessionUserMessages, sessionHistoryTextForReading, sessionUserMessageMoteInputKey } from './session-user-messages.js'
 import { conversationRevision } from './conversation-stream.js'
 import type { AgentSessionHistoryReadInput, AgentSessionHistoryReadPage, AgentSessionHistoryReader, AgentSessionHistoryReadContext } from './session-history-reader.js'
-import type { AgentSessionHistoryDescriptor, AgentSessionHistoryPage, AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistoryContentPart, AgentSessionHistoryQuestionAnswer, AgentSessionHistorySource, AgentCapturedTimelinePage } from './types.js'
+import type { AgentSessionHistoryDescriptor, AgentSessionHistoryPage, AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistoryContentPart, AgentSessionHistoryQuestionAnswer, AgentSessionHistorySource } from './types.js'
+import type { CapturedUserPage } from './captured-history-contract.js'
 
 type Reader = Pick<AgentSessionHistoryReader, 'sessionHistorySources' | 'sessionTimeline' | 'sessionHistoryPage'> & Partial<Pick<AgentSessionHistoryReader, 'sessionHistoryResource'>>
 type Position = { page: string | null; index: number }
 type Cursor = Position & { version: 1; readId: string; scope: string }
 type View = { id: string; scope: string; binding: string; revision: string; touchedAt: number;
-  capturedCut?: {epoch:string;throughSequence:number}; firstCaptured?: AgentCapturedTimelinePage; firstNative?: AgentSessionHistoryPage; nativeSource?: AgentSessionHistorySource; bytes: number }
+  capturedCut?: {epoch:string;throughSequence:number}; firstCaptured?: CapturedUserPage; firstNative?: AgentSessionHistoryPage; nativeSource?: AgentSessionHistorySource; bytes: number }
 // Read snapshots only: no author/input/delivery state. An original continuation remains
 // append-safe without repeatedly loading/cloning/hashing the entire captured Timeline.
 // The weak owner and short idle lifetime release these with their actual reader.
@@ -240,6 +241,8 @@ async function matches(owner: Reader, input: AgentSessionHistoryReadInput, messa
 
 export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSessionHistoryReadInput, options: AgentSessionHistoryReadContext): Promise<AgentSessionHistoryReadPage> {
   const { signal } = options
+  const textMode = input.kind === 'text'
+  const readCaptured = textMode ? options.readCapturedHistory : options.readCapturedUserMessages ?? options.readCapturedHistory
   const entries = ownerViews(owner), scope = scopeOf(input), original = input.cursor ? decode(input.cursor, scope) : null
   let descriptor = await descriptorFor(owner, input, options)
   signal?.throwIfAborted()
@@ -249,8 +252,8 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
   if (!view) {
     const id = mintObjectId()
     if (input.source === 'captured') {
-      if(!options.readCapturedHistory)return fail('Original captured history reader is unavailable.','AGENT_SESSION_HISTORY_CAPTURE_UNCONFIRMED')
-      const firstCaptured=await options.readCapturedHistory(input.agentSessionId,{limit:100})
+      if(!readCaptured)return fail('Original captured history reader is unavailable.','AGENT_SESSION_HISTORY_CAPTURE_UNCONFIRMED')
+      const firstCaptured=await readCaptured(input.agentSessionId,{limit:100})
       signal?.throwIfAborted()
       if(firstCaptured.agentSessionId!==input.agentSessionId)return fail('Captured history belongs to another Agent.','CONTROL_PROTOCOL_ERROR')
       const capturedCut={epoch:firstCaptured.stream.epoch,throughSequence:firstCaptured.stream.sequence}
@@ -271,7 +274,6 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
   view.touchedAt = Date.now(); retain(entries, view)
   const position: Position = { page: original?.page ?? null, index: original?.index ?? 0 }
   const limit = input.limit ?? 30, scanLimit = input.scanLimit ?? 200, budgetBytes = input.maxBytes ?? 1024 * 1024
-  const textMode = input.kind === 'text'
   const result: AgentSessionHistoryReadPage = { hostId: input.hostId, sourceHostId: descriptor.hostId, agentSessionId: input.agentSessionId, source: input.source,
     kind: textMode ? 'text' : 'user-message', revision: view.revision, availability: 'empty', order: 'newest-first', items: [], ...(textMode ? {} : { userMessages: [] }),
     scan: { examined: 0, complete: false }, nextCursor: null, budgetBytes, ...(view.nativeSource ? { nativeSource: view.nativeSource } : {}),...(view.firstCaptured?{capturedStream:view.firstCaptured.stream}:{}) }
@@ -281,7 +283,7 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
   if (page && view.nativeSource && !sameSource(page.source, view.nativeSource)) return fail('Native query source changed.')
   let bodyUnavailable = view.firstCaptured?.records.some(record=>record.item===null) ?? false
   const capturedAt=async(before?:string)=>{
-    const page=await options.readCapturedHistory!(input.agentSessionId,{...view!.capturedCut,limit:100,...(before===undefined?{}:{beforeFirstSequence:Number(before)})})
+    const page=await readCaptured!(input.agentSessionId,{...view!.capturedCut,limit:100,...(before===undefined?{}:{beforeFirstSequence:Number(before)})})
     if(!bodyUnavailable&&page.records.some(record=>record.item===null)&&result.capturedStream){
       result.capturedStream={...result.capturedStream,gaps:[...result.capturedStream.gaps,page.stream.gaps.at(-1)!]}
       bodyUnavailable=true
@@ -289,7 +291,7 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
     return page
   }
   let captured=view.firstCaptured&&(position.page===null?view.firstCaptured:await capturedAt(position.page))
-  let items: readonly (AgentTimelineItem | AgentSessionHistoryItem | null)[]=captured?captured.records.map(r=>r.item):[...page!.items].reverse()
+  let items: readonly (AgentTimelineItem | AgentSessionHistoryItem | null | undefined)[]=captured?captured.records.map(r=>r.item):[...page!.items].reverse()
   while (true) {
     signal?.throwIfAborted()
     if (position.index > items.length) return fail('Query cursor exceeds its original page.')
@@ -310,8 +312,8 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
       continue
     }
     if (result.scan!.examined >= scanLimit || matchCount() >= limit) break
-    const item = items[position.index]!
-    if(item===null){position.index++;result.scan!.examined++;continue}
+    const item = items[position.index]
+    if (item === null || item === undefined) { position.index++; result.scan!.examined++; continue }
     const messages = textMode ? [] : input.source === 'captured'
       ? projectSessionUserMessages({ agentSessionId: input.agentSessionId, timeline: { agentSessionId: input.agentSessionId, revision: 0, items: [item as AgentTimelineItem] } })
       : projectSessionUserMessages({ agentSessionId: input.agentSessionId, historyPage: { agentSessionId: input.agentSessionId, source: view.nativeSource!, items: [item as AgentSessionHistoryItem], nextCursor: null } })

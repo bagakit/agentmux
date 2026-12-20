@@ -348,7 +348,10 @@ export async function openSessionDatabase(
     const databaseFile = await sessionDatabaseFile(path)
     const reservation = await open(candidate, 'wx', 0o600); await reservation.close()
     db = new DatabaseSync(candidate)
-    configureSessionDatabase(db); db.exec('BEGIN IMMEDIATE'); db.exec(schema)
+    configureSessionDatabase(db)
+    // New files only. Existing databases would require a blocking rebuild.
+    db.exec('PRAGMA auto_vacuum = INCREMENTAL; BEGIN IMMEDIATE')
+    db.exec(schema)
     db.prepare('INSERT INTO identity VALUES (?, ?)').run(incarnation, hash)
     if (raw) importOriginal(db, raw)
     db.exec('COMMIT'); db.close(); db = undefined

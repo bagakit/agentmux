@@ -4,6 +4,10 @@ import { activityLookup, retainTaskEvidence, retiredActivity, type StoredActivit
 import { nativeActivitySourceConflicted } from './agent-native-source.js'
 import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
+import { prepareColdSegment, publishColdSegment, warmColdFrames, collectColdSegments, removeUnusedColdSegments,
+  forgetColdSegments, registerColdSegment } from './captured-cold-segments.js'
+import { checkInlineBatch, deleteCapturedVersionBatch, inlineRecoverySegments, type InlineCursor } from './session-tier-recovery.js'
+import { parseAgentSessionTierInput, type AgentSessionTierInput, type AgentSessionTierResult } from './agent-session-record.js'
 import { CapturedFrameMaintenance } from './captured-frame-maintenance.js'
 import { parseRecoveryInformation } from './agent-information.js'
 import { parseAgentCreationCancellation, parseAgentCreationCancellationRecord, type AgentCreationCancellation } from './agent-creation-cancellation.js'
@@ -77,9 +81,9 @@ import { conversationRevision } from './conversation-stream.js'
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader } from './conversation-process-detail.js'
 import { capturedBodyBytes } from './captured-body.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
-  readCapturedProcessPage, readCapturedOpening, maintainCapturedProjections, repairCapturedProcessHeaders, RetiredProcessHeaders,
+  readCapturedProcessPage, readCapturedUserPage, readCapturedOpening, maintainCapturedProjections, repairCapturedProcessHeaders, RetiredProcessHeaders,
   type CapturedProcessRepair, type CapturedMaintenance } from './captured-history.js'
-import { capturedOrderWork, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata,
+import { capturedOrderWork, readCapturedProcessHistory, readCapturedUserMessages, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata,
   type CapturedHistoryOpening, type CapturedInputProjection, type CapturedProcessVersion } from './captured-history-contract.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
 import { CAPTURE_ORDER_UNAVAILABLE, prepareCapturedOrder } from './captured-history-order.js'
@@ -465,6 +469,7 @@ export type AgentMuxAgentSessionStore = {
   /** Exact original retirement authority; history descriptors cannot authorize recovery. */
   readRetiredAgentSession(agentSessionId: string, signal?: AbortSignal): Promise<AgentMuxRetiredAgentSession | null>
   readRecordDeletion(agentSessionId: string, signal?: AbortSignal): Promise<import('./agent-session-record.js').AgentSessionRecordDeletion | null>
+  tierRecord?(input: AgentSessionTierInput, signal?: AbortSignal): Promise<AgentSessionTierResult>
   deleteRecord(expected: AgentMuxRetiredAgentSession, operationId: string, signal?: AbortSignal): Promise<{ retirement: AgentMuxRetiredAgentSession; admitted: boolean }>
   confirmRecordDeletion(expected: AgentMuxRetiredAgentSession, signal?: AbortSignal): Promise<AgentMuxRetiredAgentSession>
   /** One bounded target-only payload step; the original terminal operation remains the owner. */
@@ -3928,6 +3933,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         await requireRecoverySpace(directory, 0n)
         await syncFile(file)
       } else await backupRecoverySqlite(db, file)
+      // A complete recovery point cannot depend on this Host's live segment directory.
+      await inlineRecoverySegments(file, this.path, incarnation)
       await verifyRecoverySqlite(file, async () => {
         const verified = await readCurrentSessionDatabase(file, { readOnly: true })
         try {
@@ -4490,6 +4497,92 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return await this.withReadDatabase(read, read, signal, true)
   }
 
+  /** Only an explicitly selected, unchanged retirement may move its process details. */
+  async tierRecord(input: AgentSessionTierInput, signal?: AbortSignal): Promise<AgentSessionTierResult> {
+    const { hostId, agentSessionId: id, expectedRetiredAt: retiredAt,
+      expectedRetirementRevision: retirementRevision, tier, afterSequence = 0 } = parseAgentSessionTierInput(input)
+    const verify = (db: DatabaseSync) => {
+      const current = this.retiredSession(db, id)
+      if (!current || current.recordDeletion || current.observedAt !== retiredAt ||
+          agentSessionRetirementRevision(current) !== retirementRevision ||
+          this.sessionMetadata(db, id) || this.reservationRow(db, id))
+        throw new AgentMuxError('Select the unchanged closed Session without pending lifecycle work.', 'STALE_AGENT_SESSION')
+    }
+    const result: AgentSessionTierResult = { hostId, agentSessionId: id, retiredAt, retirementRevision, tier,
+      nextSequence: null, frames: 0, frameBytes: 0, locatorBytes: 0, segmentBytes: 0, reusableBytes: 0, allocatedBytes: 0 }
+    await observeRead(this.tail, signal)
+    let cursor: InlineCursor | undefined
+    // Reopen a short read snapshot per segment. Inline is resumable, even if
+    // another process stopped between confirming the warm bytes and unlinking.
+    while (true) {
+      const plan = await this.withReadDatabase(db => {
+        verify(db)
+        if (tier === 'inline') {
+          if (collectColdSegments(db, id, 1).length) return 'warm' as const
+          cursor = checkInlineBatch(db, id, cursor)
+          return cursor ? 'verify' as const : undefined
+        }
+        if (collectColdSegments(db, id, 1, true).length) return 'reclaim' as const
+        const stream = capturedStream(db, id)
+        if (!stream || stream.state !== 'ready') return
+        return prepareColdSegment(db, id, stream.sequence, afterSequence)
+      }, () => { throw new AgentMuxError('The original Session database is unavailable.', 'AGENT_RESOURCE_UNAVAILABLE') }, signal, 'observation')
+      signal?.throwIfAborted()
+      if (!plan) return result
+      if (plan === 'verify') continue
+      if (plan === 'warm' || plan === 'reclaim') {
+        cursor = undefined
+        await this.enqueue(async () => {
+          verify(this.db)
+          if (plan === 'warm') result.frames += warmColdFrames(this.db, id, undefined, 1)
+          this.dirty = true // Confirm prior interrupted writes under the writer lease, too.
+        }, signal, id)
+        await this.enqueue(async () => {
+          verify(this.db)
+          this.releaseInlineSegments(id, 1, true)
+        }, signal, id)
+        continue
+      }
+      const { nextSequence, segment } = plan
+      result.nextSequence = nextSequence
+      if (!segment) return result
+      // Persist ownership before any file is created. Even after a process exit,
+      // the next tier or record deletion can finish an interrupted handover.
+      await this.enqueue(async () => {
+        verify(this.db)
+        registerColdSegment(this.db, segment)
+        this.dirty = true
+      }, signal, id)
+      await this.enqueue(async () => {
+        verify(this.db)
+        const published = publishColdSegment(this.db, segment)
+        if (!published.frames) {
+          removeUnusedColdSegments(this.db, [segment])
+          forgetColdSegments(this.db, [segment])
+        } else if (this.db.prepare('PRAGMA auto_vacuum').get()?.auto_vacuum === 2) {
+          // Only this explicit handover pays for truncation. Never vacuum an
+          // unbounded backlog or change the mode of an existing database.
+          const pageSize = Number(this.db.prepare('PRAGMA page_size').get()!.page_size)
+          const pages = Math.min(256, Math.floor(published.reusableBytes / pageSize))
+          if (pages > 0) this.db.exec(`PRAGMA incremental_vacuum(${pages})`)
+        }
+        Object.assign(result, published)
+        this.dirty = true
+      }, signal, id)
+      return result
+    }
+  }
+
+  /** Only called under the original writer after a prior committed return to inline or record removal. */
+  private releaseInlineSegments(id: string, limit: number, warmedOnly = false) {
+    const refs = collectColdSegments(this.db, id, limit, warmedOnly)
+    if (!refs.length) return false
+    removeUnusedColdSegments(this.db, refs)
+    forgetColdSegments(this.db, refs)
+    this.dirty = true
+    return true
+  }
+
   async deleteRecord(expected: AgentMuxRetiredAgentSession, operationId: string, signal?: AbortSignal) {
     let result!: AgentMuxRetiredAgentSession, admitted = false
     await this.enqueue(async () => {
@@ -4520,11 +4613,15 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       result = confirmDeletedRetirement(this.retiredSession(this.db, id), expected)
       if (result.recordDeletion!.phase === 'complete') return
       // Only known Session-owned indexed tables. Remaining original rows are the work queue;
-      // no count scan, cursor ledger, file action or cross-target rewrite is needed.
+      // no count scan, cursor ledger or cross-target rewrite is needed.
       for (const table of ['captured_order_seed_members', 'captured_order_seeds', 'captured_order_roots', 'captured_order_tree_nodes', 'captured_order_cuts',
         'captured_process_headers', 'captured_record_versions', 'captured_record_heads', 'captured_input_pending',
         'captured_input_projection', 'captured_streams', 'prompt_message_locations', 'prompt_admissions', 'future_intents', 'startup_observation_history']) {
         if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) continue
+        if (table === 'captured_record_versions') {
+          if (deleteCapturedVersionBatch(this.db, id)) { this.dirty = true; return }
+          continue
+        }
         const key = table === 'captured_order_seed_members' ? 'epoch,first_sequence'
           : table === 'captured_order_roots' ? 'epoch,through_sequence'
           : table === 'captured_order_cuts' ? 'epoch,baseline'
@@ -4533,6 +4630,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
           (SELECT ${key} FROM ${table} WHERE session_id=? LIMIT 128)`).run(id, id)
         if (deleted.changes) { this.dirty = true; return }
       }
+      // The preceding committed batches removed all exact version references.
+      // Retain the directory as a retry witness until the files are gone.
+      if (this.releaseInlineSegments(id, 8)) return
       const { interactionOperations: _responses, ...retained } = result
       result = { ...retained, recordDeletion: { ...result.recordDeletion!, phase: 'complete' } }
       this.db.prepare('UPDATE retired_sessions SET json=? WHERE id=?').run(JSON.stringify(result), id)
@@ -5320,6 +5420,12 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const { value: page, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedPage(db, agentSessionId, input), signal);
     page.stream.gaps.push(...gaps);
     return page;
+  }
+
+  async [readCapturedUserMessages](agentSessionId: string, input: AgentCapturedTimelineRead, signal?: AbortSignal) {
+    const { value: page, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedUserPage(db, agentSessionId, input), signal)
+    page.stream.gaps.push(...gaps)
+    return page
   }
 
   private async readProcessProjection<T>(id: string, read: (db: DatabaseSync, repair: CapturedProcessRepair) => T, signal?: AbortSignal) {

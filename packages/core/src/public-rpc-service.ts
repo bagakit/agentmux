@@ -58,7 +58,8 @@ import { isSpaceAuthorityMethod, parseSpaceAuthorityParams, type SpaceApply, typ
 import { locatePublishedNodes, parseNodeLocateParams, type NodeLocatorMethod } from './node-locator.js'
 import { isNodePublishingMethod, parseNodePublishingParams, parseNodePublishingResult, type NodePublishingMethod, type NodePublishingPort } from './node-publishing.js'
 import { sessionSemanticResumeSourceRuns } from './agent-session-resume-sources.js'
-import { parseAgentSessionRecordInput, deletedAgentSessionRecord, parseAgentSessionRecordInspection, parseAgentSessionRecordReceipt, type AgentSessionRecordDeleteInput } from './agent-session-record.js'
+import { isLocalUnixPrincipal, isOriginalLocalUser } from './rpc-local-user.js'
+import { parseAgentSessionTierInput, parseAgentSessionTierResult, SESSION_TIER_FIELDS, parseAgentSessionRecordInput, deletedAgentSessionRecord, parseAgentSessionRecordInspection, parseAgentSessionRecordReceipt, type AgentSessionRecordDeleteInput } from './agent-session-record.js'
 import { parseAgentSessionUsageInput, parseAgentSessionUsagePage } from './agent-session-usage.js'
 import { messageApprovalCandidate, parseMessageApprovalCandidate, parseSignedMessage, parseMessageReadAuthority, parseFederatedThread, parseSignedDispatchEvent } from './agent-message-federation.js'
 import { parseMessageApplication } from './agent-message-envelope.js'
@@ -254,6 +255,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
   'ackDeliveryBatch' | 'markInboxHandled' | 'inspectInboxHandled' | 'openDispatch' | 'showDispatch' | 'readMessage' | 'listMessages' | 'listMessageEvents' | 'inspectMessageBroadcast' | 'readDispatch' | 'listDispatches' | 'recordDispatchEvent' |
   'catalog' | 'connect' | 'inspectManagedHooks' | 'probeAgent' | 'probeExecutorAvailability' | 'listHostNativeAgentSessions' | 'readHostNativeAgentHistory' | 'readHostNativeAgentHistoryResource' |
   'readDeliveryAttempt' | 'readReadingDiagnostic' | 'findReadingDiagnostics' | 'readAgentStartupDiagnostic' | 'findAgentStartupDiagnostics' | 'observeRunStorage' | 'runtimeDiagnostics' | 'runtimeResourceSnapshot' | 'runtimeIdentity' | 'agentCreationAuthority' | 'listTrustedCreationSources' | 'trustCreationSource' | 'agentMessageAuthority' | 'listTrustedMessageSources' | 'trustMessageSource' | 'prepareFederatedMessage' | 'intakeFederatedMessage' | 'prepareFederatedRead' | 'exportFederatedThread' | 'readFederatedOutbox' | 'recordFederatedDispatchEvent' | 'intakeFederatedDispatchEvent' | 'recordFederatedInboxReceipt' | 'listHostExecutors' | 'configureHostExecutor' | 'removeHostExecutor' | 'hostEnvironment'> & {
+    tierAgentSessionRecord?: AgentMuxClient['tierAgentSessionRecord']
     onAgentInputReceipt?: AgentMuxClient['onAgentInputReceipt']
     promptRecoveryWasUnclaimed?: AgentMuxClient['promptRecoveryWasUnclaimed']
     replyToMessage?: AgentMuxClient['replyToMessage']
@@ -633,6 +635,7 @@ const NATIVE_FIELDS = {
   'agent.conversation.landmark.ls': ['hostId', 'agentSessionId', 'operationId'],
   'agent.conversation.landmark.apply': ['hostId', 'agentSessionId', 'operationId', 'expectedRevision', 'change'],
   'agent.history.usage': ['hostId', 'agentSessionId', 'cursor', 'limit'],
+  'agent.history.record.tier': SESSION_TIER_FIELDS,
   'agent.history.record.inspect': ['hostId', 'agentSessionId', 'operationId', 'checkOriginalSession'],
   'agent.history.record.delete': ['hostId', 'agentSessionId', 'operationId', 'expectedRetiredAt', 'expectedRetirementRevision', 'continue'],
   'agent.history': ['hostId', 'agentSessionId', 'source', 'nativeSource', 'limit', 'cursor', 'maxBytes', 'kind', 'query', 'caseSensitive', 'scanLimit', 'expectedRun'],
@@ -730,15 +733,6 @@ function validateFilters(p: Record<string, unknown>): void {
 }
 
 /** All business orchestration lives here; transports carry messages, clients parse argv. */
-function isLocalUnixPrincipal(context: AgentMuxRpcCallContext) {
-  return context.transport === 'unix' && !context.routeDelegation &&
-    context.principal?.kind === 'user' && context.principal.id === `local-user:${process.getuid?.() ?? 'current'}`
-}
-
-function isOriginalLocalUser(context: AgentMuxRpcCallContext) {
-  return context.caller === undefined && isLocalUnixPrincipal(context)
-}
-
 function confirmedRecipient(agent: import('./space-control.js').AgentMuxSpaceAgentFact | null,
   receipt: import('./agent-takeover.js').AgentTakeoverRecipientObservation | undefined) {
   return receipt?.handoff === 'confirmed' && receipt.run.state === 'running' &&
@@ -2780,6 +2774,8 @@ export class AgentMuxRpcService {
       const hosted = await this.hosted(method, params, context)
       const inputContext = this.inputCallContext(context)
       return await hosted.owner.call(method, hosted.params, {
+        ...(context.transport ? { transport: context.transport } : {}),
+        ...(context.routeDelegation ? { routeDelegation: context.routeDelegation } : {}),
         ...(context.principal ? { principal: context.principal } : {}),
         ...(context.signal ? { signal: context.signal } : {}),
         ...(inputContext.assertCurrent ? { assertCurrent: inputContext.assertCurrent } : {}),
@@ -2790,6 +2786,21 @@ export class AgentMuxRpcService {
       }) as AgentMuxRpcResult<M>
     }
     await this.assertRuntimeFence(context)
+    if (method === 'agent.history.record.tier') {
+      if (!isOriginalLocalUser(context)) throw new AgentMuxError(
+        'Changing Session storage requires the original local Unix user without an Agent or delegated route.', 'CONTROL_PERMISSION_DENIED')
+      const input = parseAgentSessionTierInput(params)
+      const owners = (await this.clients(input.hostId, { signal: context.signal })).filter(entry => entry.hostId === input.hostId)
+      const client = owners.length === 1 ? owners[0]!.client : undefined
+      if (!client || client.forwardRpc) throw new AgentMuxError(
+        'The original local storage owner is unavailable or ambiguous. No request was forwarded.', 'RUNTIME_UNAVAILABLE')
+      if (!client.tierAgentSessionRecord) throw new AgentMuxError(
+        'The original local Host does not support changing storage tiers.', 'HOST_CAPABILITY_UNAVAILABLE')
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted()
+      const result = await client.tierAgentSessionRecord(input, context.signal ? { signal: context.signal } : {})
+      return parseAgentSessionTierResult(result, input) as AgentMuxRpcResult<M>
+    }
     if (method === 'agent.takeover.deliver' || method === 'agent.takeover.deliver.inspect' || method === 'agent.takeover.deliver.ls') {
       const actor = delegatedHostRouteActor(context) ?? context.principal
       if (context.caller !== undefined || !context.principal || !['user','device'].includes(context.principal.kind) ||

@@ -23,7 +23,7 @@ export * from './mote/group-member-origin.js'
 export { moteGroupDiscussionBodyDigest, moteGroupReplyInputDigest, type MoteGroupThreadBinding, type MoteGroupReplyInputReceipt,
   type MoteGroupThreadDiscussionClaim, type MoteGroupThreadDiscussionPlan } from './mote/group-thread-call.js'
 export { parseAgentSessionRecordInput, parseAgentSessionRecordInspection, parseAgentSessionRecordReceipt } from './agent-session-record.js'
-export type { AgentSessionRecordInput, AgentSessionRecordDeleteInput, AgentSessionRecordInspection, AgentSessionRecordDeletion, AgentSessionRecordDeletionReceipt } from './agent-session-record.js'
+export type { AgentSessionTierInput, AgentSessionTierResult, AgentSessionRecordInput, AgentSessionRecordDeleteInput, AgentSessionRecordInspection, AgentSessionRecordDeletion, AgentSessionRecordDeletionReceipt } from './agent-session-record.js'
 export { isTerminalMouseReportPayload } from './terminal-input-protocol.js'
 export * from './author-profile.js'
 export * from './agent-terminal-frontend.js'

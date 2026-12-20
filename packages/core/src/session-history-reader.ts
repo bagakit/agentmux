@@ -7,6 +7,7 @@ import { observeModelUsage, type AgentModelUsage } from './model-usage.js'
 import { latestFollowUpReply } from './agent-follow-up-prompts.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
 import type { AgentInputMoteSource } from './mote/input-source.js'
+import type { CapturedUserPage } from './captured-history-contract.js'
 
 export * from './session-history-read-codec.js'
 import { validateSessionHistoryReadInput, isSessionHistoryQuery, type AgentSessionContextReference, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage, type AgentSessionHistoryReadEntry } from './session-history-read-codec.js'
@@ -16,6 +17,7 @@ export type NativeUsagePage = AgentSessionHistoryPage & { earlierResponses?: Age
 type Reader = Pick<AgentSessionHistoryReader, 'sessionHistorySources' | 'sessionTimeline' | 'sessionHistoryPage'> & Partial<Pick<AgentSessionHistoryReader, 'sessionHistoryResource'>> & Partial<Pick<AgentMuxClient, 'readAgentSessionHistory'>>
 /** Host-local owner port, never a wire parameter or caller-supplied source fact. */
 export type AgentSessionHistoryReadContext = { signal?: AbortSignal; resolveSource?: (agentSessionId: string) => Promise<AgentSessionHistoryDescriptor>; readCapturedHistory?: (agentSessionId: string, input?: AgentCapturedTimelineRead) => Promise<AgentCapturedTimelinePage>
+  readCapturedUserMessages?: (agentSessionId: string, input: AgentCapturedTimelineRead) => Promise<CapturedUserPage>
   readPinnedNativeHistory?: (agentSessionId: string, options: AgentSessionHistoryPageOptions, source: AgentSessionHistorySource) => Promise<NativeUsagePage>
   readMoteInputSource?: (key: AgentPromptInputKey) => Promise<AgentInputMoteSource | undefined>
   qualifyFollowUp?: (item: AgentSessionHistoryItem, source: AgentSessionHistorySource, atHead: boolean) => Promise<boolean>

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { capturedFrameField, parseCapturedBody } from './captured-body.js'
+import { capturedFrameField } from './captured-body.js'
 import { configureSessionDatabase } from './agent-session-database.js'
 import { AgentMuxError } from './errors.js'
 import { capturedOrderLane, conversationOrderTime, conversationTailTimeComesAfter, mergeConversationOrderStreams } from './conversation-stream.js'
@@ -104,10 +104,7 @@ export function canRetireCapturedVersion(db: DatabaseSync, id: string, stream: C
 }
 
 function orderOfVersion(db: DatabaseSync, row: Record<string, unknown>, id: string, epoch: string, first: number): OrderFact | undefined {
-  if (row.item_json === 'null') return readWitness(db, id, epoch, row, first)
-  const item = parseCapturedBody(row)
-  if (!item || item.id !== row.record_id || item.agentSessionId !== id) throw failure()
-  return orderOf(item, first)
+  return row.facts === null ? readWitness(db, id, epoch, row, first) : orderOfHead(row, id, first)
 }
 
 function headOrderFacts(db: DatabaseSync) {
@@ -179,7 +176,7 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
   for (const head of heads) {
     const first = head.first_sequence
     if (typeof first !== 'number' || !Number.isSafeInteger(first) || first <= 0 || first > stream.sequence) throw failure()
-    const order = head.facts === null ? readWitness(db, id, stream.epoch, head, first) : orderOfHead(head, id, first)
+    const order = orderOfVersion(db, head, id, stream.epoch, first)
     if (!order) throw failure()
     remember(id, stream.epoch, Number(head.sequence), String(head.record_id), String(head.revision), order)
     members.push(member(String(head.record_id), first, order))
@@ -191,12 +188,15 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
 // Replay only the original versions between the last confirmed root and this operation's cut.
 function catchUpCapturedOrder(db: DatabaseSync, id: string, stream: Capture, existing: IndexCut,
   tree: CapturedOrderTree, root: CapturedOrderRoot): boolean {
-  const missing = db.prepare(`SELECT v.sequence,v.revision,v.record_id,v.item_json,h.first_sequence
+  // A missed projection needs the same narrow ordering facts as a fresh seed.
+  // Neither this version nor its predecessor requires opening a cold segment.
+  const facts = `CASE WHEN octet_length(v.item_json)>4 THEN ${headOrderFacts(db)} END AS facts`
+  const missing = db.prepare(`SELECT v.sequence,v.revision,v.record_id,${facts},h.first_sequence
     FROM captured_record_versions v LEFT JOIN captured_record_heads h
       ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
     WHERE v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence`)
     .iterate(id, stream.epoch, existing.indexed_through, stream.sequence)
-  const priorVersion = db.prepare(`SELECT sequence,revision,record_id,item_json FROM captured_record_versions
+  const priorVersion = db.prepare(`SELECT sequence,revision,record_id,${facts} FROM captured_record_versions v
     WHERE session_id=? AND epoch=? AND record_id=? AND sequence<? ORDER BY sequence DESC LIMIT 1`)
   const remember = witnessWriter(db)
   let confirmed = existing.indexed_through

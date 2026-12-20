@@ -1,4 +1,6 @@
 import { terminalSnapshotStream, unpackTerminalSnapshot } from './attachment-snapshot-wire.js'
+import { isSessionTierCall } from './rpc-local-user.js'
+import { parseAgentSessionTierInput } from './agent-session-record.js'
 import { parseScheduleRpcParams } from './public-rpc-schedules.js'
 import { isMoteDirectMethod, parseMoteDirectParams, parseMoteDirectResult } from './mote/direct.js'
 import { isMoteGroupMethod, parseMoteGroupParams, parseMoteGroupResult } from './mote/group.js'
@@ -631,6 +633,9 @@ class RpcClient implements AgentMuxRpcClient {
     return { response, reader: finalReader!, ...(subscriptionId === undefined ? {} : { subscriptionId }) }
   }
   async call<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>, options: AgentMuxRpcCallOptions = {}): Promise<AgentMuxRpcResult<M>> {
+    if ((this.endpoint.transport === 'ssh' || this.endpoint.transport === 'tailcat') && isSessionTierCall(method, params))
+      throw new AgentMuxError('Change storage on the original local Unix endpoint.', 'CONTROL_PERMISSION_DENIED')
+    if (method === 'agent.history.record.tier') params = parseAgentSessionTierInput(params) as AgentMuxRpcParams<M>
     if (isAgentMuxRpcDeviceMethod(method) && method !== 'device.hello' && method !== 'device.link' && this.endpoint.transport !== 'unix') {
       throw new AgentMuxError('Device management requires the local Unix endpoint and a local user. Nothing was connected or submitted.', 'CONTROL_PERMISSION_DENIED')
     }

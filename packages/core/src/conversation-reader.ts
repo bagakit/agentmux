@@ -1429,7 +1429,8 @@ async function anchorBatch(input: ConversationRef, port: ConversationReaderPort,
       const cut = anchor.frontier.frontier.cuts.find(c => c.kind === 'captured')
       if (!cut || cut.kind !== 'captured') return fail('The original captured anchor has no accepted cut.')
       const page = await port.captured({ epoch: cut.epoch, throughSequence: cut.sequence, recordId: source.recordId, recordRevision: anchor.revision, limit: 1 }), record = page.records[0]
-      if (!record || !('item' in record) || record.item === null) return fail('The original captured version is unavailable; latest content cannot replace it.')
+      if (!record || !('item' in record) || record.item === null)
+        return fail(capturedBodyGaps(page.records)[0]?.message ?? 'The original captured version is unavailable; latest content cannot replace it.')
       rows.push(row(input, { kind: 'captured', item: record.item }, { kind: 'captured-stream', epoch: cut.epoch, firstSequence: record.firstSequence }, record.revision))
     }
   } catch (error) {

@@ -1,0 +1,29 @@
+import { decodeHostedValue } from './hosted-value.js'
+import type { AgentMuxRpcPrincipal } from './public-rpc.js'
+
+export type RpcAuthority = {
+  principal?: AgentMuxRpcPrincipal
+  transport?: 'unix' | 'http' | 'relay'
+  caller?: unknown
+  routeDelegation?: unknown
+}
+
+export function isLocalUnixPrincipal(context: RpcAuthority) {
+  return context.transport === 'unix' && !context.routeDelegation &&
+    context.principal?.kind === 'user' && context.principal.id === `local-user:${process.getuid?.() ?? 'current'}`
+}
+
+export function isOriginalLocalUser(context: RpcAuthority) {
+  return context.caller === undefined && isLocalUnixPrincipal(context)
+}
+
+/** A remote stdio connection terminates on a local Unix socket. Block both spellings
+ * before they could acquire its authority, without decoding unrelated SDK payloads. */
+export function isSessionTierCall(method: string, params: unknown): boolean {
+  if (method === 'agent.history.record.tier') return true
+  if (method !== 'runtime.invoke') return false
+  const invocation = (params as { invocation?: unknown } | undefined)?.invocation
+  if (!invocation || typeof invocation !== 'object') return false
+  const input = Object.hasOwn(invocation, '$agentmuxValue') ? decodeHostedValue(invocation) : invocation
+  return (input as { method?: unknown } | undefined)?.method === 'tierAgentSessionRecord'
+}

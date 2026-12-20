@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { constants, crc32, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { AgentMuxError } from './errors.js'
+import { isColdFrame, resolveColdBody, type ColdFrameCache } from './captured-cold-file.js'
 import type { AgentTimelineItem } from './types.js'
 
 // SQLite's storage class identifies the representation. Keep directory titles,
@@ -23,6 +24,14 @@ function checksum(bytes: Uint8Array, revision: string) {
   return crc32(bytes, crc32(revision))
 }
 
+export function compressCapturedFrame(bytes: string | Uint8Array, revision: string): Buffer {
+  const payload = zstdCompressSync(bytes, frameOptions)
+  const frame = Buffer.allocUnsafe(4 + payload.length)
+  frame.writeUInt32LE(checksum(payload, revision))
+  frame.set(payload, 4)
+  return frame
+}
+
 export function encodeCapturedBody(item: AgentTimelineItem, json: string, revision: string, retiringIn?: DatabaseSync): string | Buffer {
   const message = item.kind === 'assistant_message' || item.kind === 'system_message'
   if (item.inputOrigin || (!message && item.kind !== 'tool_call')) return json
@@ -41,13 +50,10 @@ export function encodeCapturedBody(item: AgentTimelineItem, json: string, revisi
   }
   if (message && (!item.content || item.source === 'user' || Object.keys(item).some(key => !messageFields.has(key)))) return json
   try {
-    const payload = zstdCompressSync(json, frameOptions)
-    if (payload.length + 512 >= bytes) return json
+    const frame = compressCapturedFrame(json, revision)
+    if (frame.length - 4 + 512 >= bytes) return json
     // A small replacement must never require a new table in a full legacy database.
     if (bytes < 2048 && retiringIn && !hasCapturedFrames(retiringIn)) return json
-    const frame = Buffer.allocUnsafe(4 + payload.length)
-    frame.writeUInt32LE(checksum(payload, revision))
-    frame.set(payload, 4)
     return frame
   } catch (cause) {
     process.emitWarning(`Storing the original captured JSON after compression failed: ${String(cause)}`,
@@ -68,12 +74,14 @@ export function decodeCapturedFrame(body: Uint8Array, revision: string): Buffer 
   throw new AgentMuxError('The selected captured version does not match its frame.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
 }
 
-export function parseCapturedBody(row: Record<string, unknown>): AgentTimelineItem {
+export function parseCapturedBody(db: DatabaseSync, row: Record<string, unknown>, cache: ColdFrameCache): AgentTimelineItem {
   const body = row.item_json
   if (typeof body === 'string') return JSON.parse(body)
   if (!(body instanceof Uint8Array) || typeof row.revision !== 'string')
     throw new AgentMuxError('The selected captured version does not match its frame.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
-  const bytes = decodeCapturedFrame(body, row.revision)
+  const bytes = isColdFrame(body)
+    ? resolveColdBody(db, body, row.revision, cache)
+    : decodeCapturedFrame(body, row.revision)
   try { return JSON.parse(bytes.toString('utf8')) }
   catch (cause) {
     throw new AgentMuxError('Cannot decode the selected captured version.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', String(cause))

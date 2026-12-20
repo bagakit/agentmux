@@ -307,6 +307,8 @@ async function main(): Promise<number> {
   }
   assertAgentToolContextAvailable()
   let endpointSelector = invocation.endpoint
+  if (method === 'agent.history.record.tier' && invocation.sourceHost !== undefined) throw new AgentMuxError(
+    'Change storage on the original local Unix endpoint without --source-host.', 'INVALID_CLI_ARGUMENT')
   if (method === 'mesh.diagnose') {
     const selected = endpointSelector ?? process.env.AGENTMUX_RPC_ENDPOINT
     if (invocation.sourceHost !== undefined || selected && !selected.startsWith('unix:')) {

@@ -11,6 +11,7 @@ import { parseTerminalRecoveryInput } from './terminal-recovery.js'
 import { parseAgentInputChangesRead } from './agent-input-changes.js'
 import { parseAgentInputMailboxRead } from './agent-input-mailbox.js'
 import { conversationPageRelease, opensConversationView, parseConversationCheckpointInput, type AgentConversationReadPage } from './conversation-changes.js'
+import { isOriginalLocalUser, type RpcAuthority } from './rpc-local-user.js'
 import { deletedAgentSessionRecord } from './agent-session-record.js'
 import { sanitizeHostedInputInvocation } from './performance-diagnostics.js'
 import type { AgentMuxControlEndpointState } from './control-endpoint-state.js'
@@ -33,7 +34,7 @@ import { canInlineHostedAttachment, splitHostedAttachment, type HostedAttachment
 import { parseHostEnvironmentSelector } from './host-environment.js'
 
 type Emit = (event: AgentMuxHostedStreamEvent) => void | Promise<void>
-type Context = { principal?: import('./public-rpc.js').AgentMuxRpcPrincipal; caller?: unknown; sourceDevice?: undefined | import('./types.js').AgentOperationDevice;
+type Context = RpcAuthority & { sourceDevice?: undefined | import('./types.js').AgentOperationDevice;
   assertCurrent?(): void | Promise<void>;
   retainAcceptedInputAuthority?: import('./agent-input-wait.js').AgentInputCallContext['retainAcceptedInputAuthority'];
   recordDeviceOperation?: (source: import('./types.js').AgentOperationDevice, method: string, args: unknown[], result: 'confirmed' | 'failed' | 'unknown', operationId: string) => Promise<void>; signal?: AbortSignal; afterResponse?: Array<() => void | Promise<void>> }
@@ -443,6 +444,12 @@ export class AgentMuxHostedRuntimeService {
       const retained = await this.client.readMessage({ messageId: invocation.args[0].envelope.messageId })
       messageIntake = retained === null || retained.deliveryMode === 'reference'
     }
+    if (invocation.method === 'tierAgentSessionRecord') {
+      if (!isOriginalLocalUser(context)) throw new AgentMuxError(
+        'Changing Session storage requires the original local Unix user without an Agent or delegated route.', 'CONTROL_PERMISSION_DENIED')
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted(); this.assertFence(p.fence)
+    }
     if (invocation.method === 'deleteAgentSessionRecord') {
       if (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))
         throw new AgentMuxError('Deleting an AgentMux record requires a transport-approved user or device.', 'CONTROL_PERMISSION_DENIED')
@@ -499,12 +506,12 @@ export class AgentMuxHostedRuntimeService {
     }
     if (context.signal && invocation.method === 'replySessionQuestion') invocation.args[0] = { ...invocation.args[0], signal: context.signal }
     if (context.signal && (invocation.method === 'sessionHistoryPage' || invocation.method === 'sessionHistoryResource' || invocation.method === 'sessionHistoryCheckpoint' || invocation.method === 'readSessionHistoryChanges' || invocation.method === 'conversationCheckpoint' || invocation.method === 'readConversationChanges' || invocation.method === 'readAgentConversation')) invocation.args[1] = { ...invocation.args[1], signal: context.signal }
-    if (['readAgentSessionUsage', 'inspectAgentSessionRecord', 'deleteAgentSessionRecord'].includes(invocation.method)) {
+    if (['readAgentSessionUsage', 'inspectAgentSessionRecord', 'tierAgentSessionRecord', 'deleteAgentSessionRecord'].includes(invocation.method)) {
       if (invocation.args.length > 2) throw new AgentMuxError('Record access accepts one exact request and cancellation options.', 'INVALID_CONTROL_REQUEST')
       record(invocation.args[1] ?? {}, [])
     }
     if (context.signal && (invocation.method === 'readAgentSessionHistory' || invocation.method === 'readAgentSessionUsage' ||
-      invocation.method === 'inspectAgentSessionRecord' || invocation.method === 'deleteAgentSessionRecord')) invocation.args[1] = { signal: context.signal }
+      invocation.method === 'inspectAgentSessionRecord' || invocation.method === 'tierAgentSessionRecord' || invocation.method === 'deleteAgentSessionRecord')) invocation.args[1] = { signal: context.signal }
     if (context.signal && (invocation.method === 'readNativeAgentHistory' || invocation.method === 'readHostNativeAgentHistory' ||
       invocation.method === 'readNativeAgentHistoryResource' || invocation.method === 'readHostNativeAgentHistoryResource')) invocation.args[0] = { ...invocation.args[0], signal: context.signal }
     if (context.signal && (invocation.method === 'clientPerformanceDiagnostics' || invocation.method === 'runtimeDiagnostics' || invocation.method === 'runtimeResourceSnapshot' || invocation.method === 'agentSessionResourceSnapshot' || invocation.method === 'runningSavedAgentResourceSnapshot')) invocation.args[0] = { signal: context.signal }
@@ -526,7 +533,7 @@ export class AgentMuxHostedRuntimeService {
     // Wire arguments cannot assert authenticated provenance. The original Host supplies it.
     for (const arg of invocation.args) if (arg && typeof arg === 'object' && 'sourceDevice' in arg)
       throw new AgentMuxError('Device origin is supplied by the authenticated Host.', 'INVALID_CONTROL_REQUEST')
-    const modifying = recoveryInput || invocation.method === 'deleteAgentSessionRecord' || invocation.method === 'resolveAgentCreation' || invocation.method === 'continueAgentCreation' || continuityControl || invocation.method === 'broadcastMessages' || /^(submit|reply|respond|write|paste|resize|signal|stop|remove|create|resume|reopen|respawn|setAgent|saveAgent|answer|cancel)/.test(invocation.method)
+    const modifying = recoveryInput || invocation.method === 'tierAgentSessionRecord' || invocation.method === 'deleteAgentSessionRecord' || invocation.method === 'resolveAgentCreation' || invocation.method === 'continueAgentCreation' || continuityControl || invocation.method === 'broadcastMessages' || /^(submit|reply|respond|write|paste|resize|signal|stop|remove|create|resume|reopen|respawn|setAgent|saveAgent|answer|cancel)/.test(invocation.method)
     const first = invocation.args[0] as unknown
     // Match the public human question-reply owner. Only transport-approved
     // user/device intent supplies human authorship; a wire claim cannot name an Agent.

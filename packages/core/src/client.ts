@@ -29,7 +29,7 @@ import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTe
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
 import { recoverablePromptStage, type PromptRecoverySource } from './agent-session-recovery/continuity-contract.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
-import { readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata } from './captured-history-contract.js'
+import { readCapturedProcessHistory, readCapturedUserMessages, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata } from './captured-history-contract.js'
 import type { AgentCapturedTimelineStream } from './types.js'
 import { nativeSnapshotSigningKey } from './native-snapshot-key.js'
 import { decodeNativeSnapshotCursor } from './native-snapshot-cursor.js'
@@ -37,6 +37,7 @@ import { NativeSourceSnapshots } from './native-source-snapshot.js'
 import { parseConversationSnapshotInput, type ConversationSnapshotInput, type ConversationSnapshotReleaseInput, type ConversationSnapshotPage, type ConversationSnapshotReleaseResult } from './conversation-snapshot.js'
 import { parseAgentSessionUsageInput, SESSION_USAGE_UNMEASURED, type AgentSessionUsageInput, type AgentSessionUsagePage } from './agent-session-usage.js'
 import { parseAgentSessionRecordInput, deletedAgentSessionRecord,
+  parseAgentSessionTierInput, parseAgentSessionTierResult, type AgentSessionTierInput, type AgentSessionTierResult,
   type AgentSessionRecordInput, type AgentSessionRecordDeleteInput, type AgentSessionRecordInspection, type AgentSessionRecordDeletionReceipt } from './agent-session-record.js'
 import { setImmediate as yieldRecordWriter, setTimeout as delay } from 'node:timers/promises'
 import { bindAgentInputClaimStore, withAgentInputClaimLease } from './agent-input-claim-lease.js'
@@ -249,7 +250,7 @@ import { agentCreationNotAppliedError, finishAgentCreationCleanup } from './agen
 import { parseSessionHistoryResourceOptions, SESSION_HISTORY_IMAGE_MAX_BYTES } from './session-history-resource.js'
 import { readRecordedFile, readRecordedImage, readRecordedMarkdownImage } from './session-history-resource-read.js'
 import { nativeContentSnapshotBacking, nativeContentSnapshotBacked, isNativeContentReference, nativeContentNeedsRevalidation, readNativeContentResource, revalidateNativeContentReference } from './native-history-content.js'
-import { isUserMessageHistoryRead, readAgentSessionHistory, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage, type NativeUsagePage } from './session-history-reader.js'
+import { readAgentSessionHistory, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage, type NativeUsagePage } from './session-history-reader.js'
 import { deriveAgentSessionId, mintAgentSessionId } from './agent-session-id.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxSessionDurabilityError, loadAgentSessionMetadata, loadSessionHistorySources, sessionHistoryMetadata, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation } from './agent-session-store.js';
 import { normalizeAgentInteractionRequest, parseAgentCreationSpatialIntent } from "./agent-session-codec.js";
@@ -3946,13 +3947,18 @@ export class AgentMuxClient {
         { ...options, resolveSource: id => this.historyDescriptor(id, options.signal),
           readPinnedNativeHistory: (id, query, source) =>
             this.readSessionHistoryPage(id, query, source, input.kind === 'model-usage' ? 'model-usage' : 'history'),
-          readMoteInputSource: key => this.moteInputs.readPromptSource(key, options.signal), readCapturedHistory: async (id, query) => {
-          if (!isUserMessageHistoryRead(input) || input.cursor || query?.throughSequence !== undefined) return this.store.readCapturedHistory(id, query)
-          const { inputJournal, failure } = await this.readInputConversationCut(id, options.signal)
-          const captured = await this.store.readCapturedHistory(id, query)
-          return { ...captured, stream: { ...captured.stream, ...(inputJournal ? { inputJournal } : {}),
-            gaps: [...captured.stream.gaps, ...(failure ? [failure] : [])] } }
-        },
+          readMoteInputSource: key => this.moteInputs.readPromptSource(key, options.signal),
+          readCapturedHistory: (id, query) => this.store.readCapturedHistory(id, query, options.signal),
+          readCapturedUserMessages: async (id, query) => {
+            const read = () => this.store instanceof AgentMuxFileAgentSessionStore
+              ? this.store[readCapturedUserMessages](id, query, options.signal)
+              : this.store.readCapturedHistory(id, query, options.signal)
+            if (input.cursor || query.throughSequence !== undefined) return read()
+            const { inputJournal, failure } = await this.readInputConversationCut(id, options.signal)
+            const captured = await read()
+            return { ...captured, stream: { ...captured.stream, ...(inputJournal ? { inputJournal } : {}),
+              gaps: [...captured.stream.gaps, ...(failure ? [failure] : [])] } }
+          },
           ...(input.expectedRun ? { qualifyFollowUp: (item, source, atHead) => this.currentFollowUpReply(input, item, source, atHead) } : {}) })
       return descriptor ? { ...page, hostId: input.hostId } : page
     })
@@ -4004,6 +4010,15 @@ export class AgentMuxClient {
     signal?.throwIfAborted()
     return { ...base, ...checked, state: 'retired', retiredAt: retired.observedAt,
       retirementRevision: agentSessionRetirementRevision(retired), pendingLifecycle: pending !== null }
+  }
+
+  /** Change the storage of this exact retired record without operating a Run or invalidating readers. */
+  async tierAgentSessionRecord(value: AgentSessionTierInput, options: { signal?: AbortSignal } = {}): Promise<AgentSessionTierResult> {
+    const input = parseAgentSessionTierInput(value), signal = options.signal
+    signal?.throwIfAborted()
+    if (!this.store.tierRecord) throw new AgentMuxError(
+      'This Session Store does not support changing storage tiers. Keep the original record.', 'HOST_CAPABILITY_UNAVAILABLE')
+    return parseAgentSessionTierResult(await this.store.tierRecord(input, signal), input)
   }
 
   /** Delete only this original AgentMux record; other owners and unsent client content are retained. */

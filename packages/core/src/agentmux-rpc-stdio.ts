@@ -6,6 +6,7 @@ import { rpcTransportError as transportError } from './rpc-transport-error.js'
 import { isAppCaptureMethod } from './app-capture.js'
 import { isDesktopSurface } from './desktop-focus-control.js'
 import { appFocusPage, isAppPermissionMethod, requiresAppPagePermission } from './app-permission.js'
+import { isSessionTierCall } from './rpc-local-user.js'
 import { isAgentMuxRpcDeviceMethod } from './public-rpc-device.js'
 import { AgentMuxRpcLines, parseRpcRequest, rpcFailure, rpcEncode } from './public-rpc-frame.js'
 
@@ -67,9 +68,12 @@ export async function forwardAgentMuxRpcStdio(options: { endpoint: AgentMuxRpcEn
     // Preserve the managed caller for the original Host to authenticate. A
     // callerless remote request must never acquire the Unix user's authority.
     const localPage = requests.some(localPageOperation)
-    if (!localPage && !requests.some(request => isAgentMuxRpcDeviceMethod(request.method) &&
+    const localStorage = requests.some(request => isSessionTierCall(request.method, request.params))
+    if (!localPage && !localStorage && !requests.some(request => isAgentMuxRpcDeviceMethod(request.method) &&
       (request.method !== 'device.link' || !Object.hasOwn(request.params ?? {}, 'caller')))) return raw
-    const error = new AgentMuxError(localPage
+    const error = new AgentMuxError(localStorage
+      ? 'Change Session storage only on the original local Unix endpoint. No part of the frame was forwarded.'
+      : localPage
       ? 'This page or recording request requires the original local endpoint. No part of the frame was forwarded.'
       : 'Device management cannot be forwarded through stdio. Use the local Unix client and original Host confirmation.', 'CONTROL_PERMISSION_DENIED')
     const responses = requests.filter(request => Object.hasOwn(request, 'id')).map(request => rpcFailure(request.id!, error))

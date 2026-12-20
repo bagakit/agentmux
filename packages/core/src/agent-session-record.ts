@@ -14,6 +14,30 @@ export type AgentSessionRecordDeleteInput = AgentSessionRecordInput & {
   /** Explicit completion of already confirmed cleanup, never an unknown-result replay. */
   continue?: true
 }
+export type AgentSessionTierInput = {
+  hostId: string
+  agentSessionId: string
+  expectedRetiredAt: number
+  expectedRetirementRevision: string
+  tier: 'cold' | 'inline'
+  /** Resume one bounded cold pass after the previous result's nextSequence. */
+  afterSequence?: number
+}
+export type AgentSessionTierResult = {
+  hostId: string
+  agentSessionId: string
+  retiredAt: number
+  retirementRevision: string
+  tier: 'cold' | 'inline'
+  nextSequence: number | null
+  frames: number
+  frameBytes: number
+  locatorBytes: number
+  segmentBytes: number
+  /** Database space available for reuse, distinct from disk blocks returned to the filesystem. */
+  reusableBytes: number
+  allocatedBytes: number
+}
 export type AgentSessionRecordDeletionReceipt = {
   hostId: string
   agentSessionId: string
@@ -39,6 +63,31 @@ export function parseAgentSessionRecordInput(value: unknown, deleting = false): 
     input.operationId !== undefined && !id(input.operationId)) fail('Record control requires the exact original Host, Session and operation identity.')
   if (deleting && (!id(input.operationId) || !natural(input.expectedRetiredAt) || !revision(input.expectedRetirementRevision) || input.continue !== undefined && input.continue !== true)) fail('Deletion requires the original retirement observation and revision.')
   return input as AgentSessionRecordInput | AgentSessionRecordDeleteInput
+}
+
+export const SESSION_TIER_FIELDS = ['hostId', 'agentSessionId', 'expectedRetiredAt', 'expectedRetirementRevision', 'tier', 'afterSequence'] as const
+export function parseAgentSessionTierInput(value: unknown): AgentSessionTierInput {
+  const input = { ...rpcRecord(value, SESSION_TIER_FIELDS) }
+  if (input.hostId !== 'local' || !id(input.agentSessionId) || input.agentSessionId === 'self' ||
+      !natural(input.expectedRetiredAt) || !revision(input.expectedRetirementRevision))
+    fail('Select the exact local Session and retirement from agent history record inspect.')
+  if (input.tier !== 'cold' && input.tier !== 'inline' ||
+      input.afterSequence !== undefined && (input.tier !== 'cold' || !natural(input.afterSequence)))
+    fail('Choose cold or inline. Only cold accepts a non-negative afterSequence.')
+  return input as AgentSessionTierInput
+}
+
+const tierCounters = ['frames', 'frameBytes', 'locatorBytes', 'segmentBytes', 'reusableBytes', 'allocatedBytes'] as const
+export function parseAgentSessionTierResult(value: unknown, expected: AgentSessionTierInput): AgentSessionTierResult {
+  const code = 'CONTROL_PROTOCOL_ERROR'
+  const result = rpcRecord(value, ['hostId', 'agentSessionId', 'retiredAt', 'retirementRevision', 'tier', 'nextSequence', ...tierCounters], code)
+  if (result.hostId !== expected.hostId || result.agentSessionId !== expected.agentSessionId ||
+      result.retiredAt !== expected.expectedRetiredAt || result.retirementRevision !== expected.expectedRetirementRevision ||
+      result.tier !== expected.tier) fail('Storage change does not confirm the selected Session, retirement and tier.', code)
+  if (!tierCounters.every(key => natural(result[key])) ||
+      result.nextSequence !== null && (expected.tier !== 'cold' || !natural(result.nextSequence) ||
+        result.nextSequence <= (expected.afterSequence ?? 0))) fail('Invalid storage counts or continuation.', code)
+  return result as AgentSessionTierResult
 }
 
 export function parseAgentSessionRecordDeletion(value: unknown, code = 'INVALID_AGENT_SESSION_STORE'): AgentSessionRecordDeletion {
