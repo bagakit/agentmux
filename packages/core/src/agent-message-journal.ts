@@ -1,3 +1,4 @@
+import { syncDatabasePath } from './sqlite-commit-confirmation.js'
 import { AgentMuxError } from './errors.js'
 import { isObjectId, mintObjectId } from './object-id.js'
 import { createHash } from 'node:crypto'
@@ -544,20 +545,9 @@ export async function openMessageJournalSnapshot(path: string, mutex: DatabaseSy
   } catch (error) { db.close(); throw error }
 }
 
-async function syncJournalPath(path: string): Promise<void> {
-  const handle = await open(path, 'r')
-  let failure: unknown
-  try { await handle.sync() } catch (error) { failure = error }
-  try { await handle.close() } catch (error) {
-    failure = failure === undefined ? error : Object.assign(
-      new Error('Message journal sync failed; closing its handle also failed.', { cause: failure }), { cleanup: [error] })
-  }
-  if (failure !== undefined) throw failure
-}
-
 export async function syncMessageJournal(path: string): Promise<void> {
-  await syncJournalPath(path)
-  await syncJournalPath(dirname(path))
+  await syncDatabasePath(path)
+  await syncDatabasePath(dirname(path))
 }
 
 async function header(path: string): Promise<Buffer | null> {
@@ -785,7 +775,7 @@ export async function openMessageJournal(path: string, mutex: DatabaseSync, mute
   // The candidate inode was flushed before linking, or SQLite committed the
   // reservation on this existing inode. Fence the canonical directory entry
   // without opening and closing another descriptor for SQLite's locked inode.
-  await syncJournalPath(dirname(path))
+  await syncDatabasePath(dirname(path))
   await unlinkJournalCandidate(`${mutexPath}.${bootstrap.incarnation}.tmp`)
   let journalIdentity: string
   if (prefix?.equals(sqliteHeader)) {

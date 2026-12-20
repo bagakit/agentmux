@@ -25,6 +25,7 @@ import { chmod, lstat, mkdir } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, relative, sep } from 'node:path'
 import type { RecoverySource } from './storage-snapshot.js'
+import { confirmSqliteCommit } from './sqlite-commit-confirmation.js'
 import { openMessageJournalMutex, messageRestorationHold, restoreMessageJournalMember, captureMessageJournalRecovery, messageJournalAbsent, hasLegacyMessageJournal,
   assertMessageJournalMutex, MessageJournalBootstrapPending, MessageJournalPublicationError } from './agent-message-journal.js'
 import { encodeAppendedInputIntent, decodeMessageJournalRecord } from './agent-message-journal-payload.js'
@@ -548,7 +549,7 @@ export class DurableAgentMuxMessageQueue {
       }
       // An idempotent return also confirms a previous lost durability ACK. Reading a row
       // alone cannot establish that the prior file or directory sync succeeded.
-      if (durableReceipt) { stage = 'journal-confirm'; await syncMessageJournal(this.path) }
+      if (durableReceipt) { stage = 'journal-confirm'; await confirmSqliteCommit(this.path) }
       stage = 'mutex-commit'
       mutex.exec('COMMIT')
       acquired = false

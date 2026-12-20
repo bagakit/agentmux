@@ -733,7 +733,7 @@ export class AgentPromptSubmissionCoordinator {
       nativeClaimAttempted = true
       beginClaim()
       if (control?.authorizeDispatch && !inputDispatch) {
-        const link = await control.authorizeDispatch(control.claimLease!, dispatchCarrier)
+        const link = await observeInput(diagnostic, 'input-authority', () => control.authorizeDispatch!(control.claimLease!, dispatchCarrier))
         if (!link) throw new AgentMuxError('The original waiting generation stopped before dispatch.', 'AGENT_INPUT_WAIT_STOPPED')
         inputDispatch = link
         // The original gate won. A later observer cancellation cannot recall it.
@@ -762,7 +762,7 @@ export class AgentPromptSubmissionCoordinator {
       const result = await withClaim(claim)
       if (createsClaim) {
         newClaim = { admission: structuredClone(result.promptCompletionAdmission!), terminal: structuredClone(result.terminalPromptSubmission) }
-        await this.deps.onInputAccepted?.(inputKey, result.updatedAt)
+        if (this.deps.onInputAccepted) await observeInput(diagnostic, 'input-receipt', () => this.deps.onInputAccepted!(inputKey, result.updatedAt))
       }
       return result
     }
