@@ -25,12 +25,21 @@ export async function desktopConversationReadBridge(f: { root: string; client: A
   closes.push(() => transport.dispose())
   const bridge = createPreloadConversationRead({ invoke: async (channel, ...args) => structuredClone(await handlers.get(channel)!(event, ...structuredClone(args))),
     on: (channel, listener) => events.on(channel, listener), removeListener: (channel, listener) => events.removeListener(channel, listener) })
-  const publicRead = createConversationReadApi(bridge)
+  // Unmount starts releases before the test restores its spies. Keep the
+  // original IPC promises until teardown, including releases from atSource.
+  const releases: ReturnType<typeof bridge.releaseConversationView>[] = []
+  const publicRead = createConversationReadApi({
+    ...bridge,
+    releaseConversationView(input, source) {
+      const result = bridge.releaseConversationView(input, source)
+      releases.push(result)
+      return result
+    }
+  })
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(publicRead.readAgentConversation)
   vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(publicRead.readConversationChanges)
   vi.spyOn(api.conversation, 'observeConversation').mockImplementation(publicRead.observeConversation)
-  const release = vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(publicRead.releaseConversationView)
-  // React unmount starts the final release. Let it reach Core before disposing the private transport.
-  closes.push(() => Promise.all(release.mock.results.map(result => result.value)))
+  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(publicRead.releaseConversationView)
+  closes.push(() => Promise.all(releases))
   return publicRead
 }
