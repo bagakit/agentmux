@@ -142,7 +142,7 @@ Host 校验原 Mote 归属时，直接消费持久图的 Space、Home Zone 和�
 必须成立的结果归[Topic 与 Mote 的物理目录](../design/behavior/motes-and-coordination.md#topic-与-mote-的物理目录)；本节只说明当前机制。
 
 - **首次认领**　Core 按原 Home 的归属标记核对登记。共享给其他项目后，同址文件夹或项目描述的登记仍须保留首次认领资格。若登记会让展示方取得管理权，先用 `topic move` 明确认领，再重试登记。
-- **创建重试**　Host 在写入前和登记时都核对同一话题 ID，包括旧版只在 Topic Space 保存的 ID。已登记的目录移走时保留原绑定，找回原件后按同一 ID 重试。已有话题须核实物理目录、内容身份和 `topic.md` 才能返回 `confirmed`。辅助资料暂不可读时，原件仍可核实。文件已写入而登记未完成时，重试沿用这份原文。
+- **创建重试**　Host 在写入前和登记时都核对同一话题 ID，包括旧版只在 Topic Space 保存的 ID。同一 Host 上，Mote 的原 Space 或 Home 仍保留它的 ID，即使其目录暂不可见。已登记的目录移走时保留原绑定，找回原件后按同一 ID 重试。已有话题须核实物理目录、内容身份和 `topic.md` 才能返回 `confirmed`。辅助资料暂不可读时，原件仍可核实。文件已写入而登记未完成时，重试沿用这份原文。
 - **目录根**。[`scratchTopicStorageRoots`](../../apps/host/src/mote-topic-model.ts) 从 Scratch 根派生并列的 `topics/` 与 `motes/` 根；Desktop 的 Scratch 根是 `SCRATCH_BACKING_PATH`，即 `~/.agentmux/scratch`（[config-store.ts](../../apps/desktop/src/main/config-store.ts)）。
 - **Mote 短名**。[`moteDirectoryName`](../../apps/host/src/mote-directory-identity.mjs) 取完整内容 ID 的 SHA-256 前 16 位十六进制，只作目录索引，不代替完整对象 ID。
 - **身份记录**。记录位于对象内的 `.agentmux/directory-identity.json`（`SCRATCH_DIRECTORY_IDENTITY_PATH`）。当前格式由 `directoryIdentityRecord` 生成：`{version: 3, topicId, identityRoot, identityDirectoryName, identityPathHash}`，其中 `identityRoot` 为 `scratch`、`topics` 或 `motes`，`identityPathHash` 是原逻辑地址的 SHA-256，记录中不写绝对路径。`verifiedRecord` 只在恰好一个候选地址与记录的根、目录名和哈希一致时确认身份；旧格式 v1（绝对路径）与 v2（目录名与路径哈希）仍可读取，但标为 `needsUpgrade`。记录无效或地址无法唯一确认时报告 `DIRECTORY_IDENTITY_INVALID`，保留原记录与内容。
