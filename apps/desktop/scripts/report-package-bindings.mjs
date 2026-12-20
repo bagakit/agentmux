@@ -27,11 +27,20 @@ function indexUnique(items, key) {
 
 // Only retain matching local identities. A partial catalog cannot prove retirement.
 async function localCatalog(query, wanted) {
-  const found = [], seen = new Set()
+  const found = [], seen = new Set(), uncertain = new Set()
+  let complete = true
   if (wanted.size) {
     let cursor
     do {
       const page = await query('agent', 'ls', '--limit', '500', ...(cursor ? ['--cursor=' + cursor] : []))
+      // A page can succeed while a local catalog source is unavailable. A
+      // status issue for another Session does not erase this Session's facts.
+      if (!Array.isArray(page.errors)) complete = false
+      else for (const issue of page.errors) {
+        if (issue.hostId !== 'local') continue
+        if (!issue.agentSessionId) complete = false
+        else uncertain.add(issue.agentSessionId)
+      }
       for (const { routeHostId, session, run } of [...page.sessions, ...page.unavailableSessions]) {
         const id = session.agentSessionId
         if (wanted.has(id) && routeHostId === 'local' && session.hostId === 'local') {
@@ -45,11 +54,13 @@ async function localCatalog(query, wanted) {
           found.push({ id, state: 'retired' })
       }
       cursor = page.nextCursor
-      if (cursor && seen.has(cursor)) throw new Error('Repeated discovery cursor')
+      if (cursor !== null && (typeof cursor !== 'string' || !cursor || seen.has(cursor)))
+        throw new Error('Invalid discovery cursor')
       seen.add(cursor)
     } while (cursor)
   }
-  return indexUnique(found, record => record.id)
+  const entries = indexUnique(found, record => record.id)
+  return { entries, confirmed: id => complete && !uncertain.has(id) }
 }
 
 function failedTransport(host, report) {
@@ -64,8 +75,10 @@ export async function reportBindings(query = read, { details = false } = {}) {
   const { observation } = await query('app', 'inspect')
   const rows = unconfirmedBindings(observation.workbench)
   const counts = { retiredProjection: 0, localSession: 0, connectionFailure: 0, unknown: 0 }
+  const unknownReasons = { localCatalogMiss: 0, missingExecution: 0, projectionWithoutConfiguredHost: 0, other: 0 }
   const report = { observedAt: new Date().toISOString(), total: rows.length,
-    projections: rows.filter(row => row.projection).length, counts, localStates: { running: 0, exited: 0, interrupted: 0 }, hosts: [], unavailable: [] }
+    projections: rows.filter(row => row.projection).length, counts, unknownReasons,
+    localStates: { running: 0, exited: 0, interrupted: 0 }, hosts: [], unavailable: [] }
   if (details) report.regions = []
   if (!rows.length) return report
 
@@ -103,6 +116,9 @@ export async function reportBindings(query = read, { details = false } = {}) {
         targets.set(host.id, host)
         return { host }
       }
+      // A different route (e.g. a mounted Mesh Space) may still be healthy.
+      if (seen && Array.isArray(settings?.hosts) && !byRuntime.has(p.runtimeId))
+        return { reason: 'projectionWithoutConfiguredHost' }
       return {}
     }
     const key = position(p?.tabId ?? row.tabId, p?.regionId ?? row.regionId)
@@ -114,7 +130,7 @@ export async function reportBindings(query = read, { details = false } = {}) {
     }
     if (region?.kind !== 'agent' || region.agentSessionId !== id) return {}
     const execution = region.execution
-    if (!execution) return {}
+    if (!execution) return execution === null ? { reason: 'missingExecution' } : {}
     const runtimeId = execution.hostId === 'local' ? localId : byHost.get(execution.hostId)?.runtimeId
     if (execution.runtimeId && execution.runtimeId !== runtimeId) return {}
     if (execution.hostId === 'local' && localId) {
@@ -140,22 +156,27 @@ export async function reportBindings(query = read, { details = false } = {}) {
       report.hosts.push(summary)
     }
   }
-  for (const [index, { id, absent, host }] of evidence.entries()) {
-    const current = catalog?.get(id)
+  for (const [index, { id, absent, host, reason }] of evidence.entries()) {
+    const current = catalog?.entries.get(id)
     const link = host && failed.get(host.id)
     let outcome = 'unknown'
     if (link) {
       outcome = 'connectionFailure'
       link.regions++
-    } else if (absent && current?.state === 'retired') outcome = 'retiredProjection'
+    } else if (absent && current?.state === 'retired' && catalog.confirmed(id)) outcome = 'retiredProjection'
     else if (!absent && Object.hasOwn(report.localStates, current?.state)) {
       outcome = 'localSession'
       report.localStates[current.state]++
     }
+    const unknownReason = outcome === 'unknown'
+      ? reason ?? (id && !absent && catalog?.confirmed(id) && !catalog.entries.has(id) ? 'localCatalogMiss' : 'other')
+      : undefined
+    if (unknownReason) unknownReasons[unknownReason]++
     counts[outcome]++
     if (details) {
       const { tabId, regionId, projection } = rows[index]
       report.regions.push({ tabId, regionId, projected: !!projection, outcome,
+        ...(unknownReason && { unknownReason }),
         ...(outcome === 'localSession' && { state: current.state }), ...(link && { hostId: link.hostId }) })
     }
   }
