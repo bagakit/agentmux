@@ -4,6 +4,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { api } from '../../lib/api'
+import { hasPendingBackfill } from '../../lib/context-source'
 import { useSettingsSave } from '../settings/SettingsSaveBar'
 import { AccountPicker, useHumanConnectors } from '../settings/context/HumanConnectors'
 import { validChannelId } from '../settings/context/HumanConnectorCatalog'
@@ -53,7 +54,7 @@ export function FindConversation({ collecting, onBack, onOpen }: FindProps) {
         onOpen(item, 'review-text')
         return
       }
-      const collect = !existing || (item.enabled && item.retention === retention && !(item.range && item.coverage === 'partial'))
+      const collect = !existing || (item.enabled && item.retention === retention && !hasPendingBackfill(item))
       onOpen(item, collect ? 'collect' : 'read')
     })
   }

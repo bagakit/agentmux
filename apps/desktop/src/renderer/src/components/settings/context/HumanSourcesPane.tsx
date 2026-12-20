@@ -16,7 +16,7 @@ import { SourceGuide } from './SourceGuide'
 import { SourceAction, SourceHint, SourceHintScope } from './SourceHint'
 import { ConversationIdentity, repeatedNames } from './ContextConversation'
 import { ConversationAvatar } from '../../human-context/ConversationAvatar'
-import { sourceKey } from '../../../lib/context-source'
+import { collectionTiming, hasPendingBackfill, sourceKey } from '../../../lib/context-source'
 import { CollectionRange, SavedSpan, savedSpanLabel } from './CollectionRange'
 import { parseRange, RangeLabel } from './ContextRange'
 import { SourceAccount } from './HumanConnectors'
@@ -173,12 +173,14 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
     })
   }
   const page = check?.revision === item.revision && !issue ? check.page : undefined
-  const pendingRange = range && item.coverage === 'partial'
-  const timing = !enabled ? 'Paused' : continuous ? 'Automatic' : 'On demand'
+  const pendingRange = hasPendingBackfill(item)
+  const mode = collectionTiming(item)
+  const scheduled = mode === 'background'
+  const timing = mode === 'off' ? 'Paused' : scheduled ? 'Automatic' : 'On demand'
   const automatic = supportsPersonalChecks(item.capabilities)
-  const unconfirmed = enabled && continuous && !automatic
-  const timingHelp = !enabled ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
-    : continuous ? pendingRange ? 'Finish or stop the pending backfill to resume automatic checks.'
+  const unconfirmed = scheduled && !automatic
+  const timingHelp = mode === 'off' ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
+    : scheduled ? pendingRange ? 'Finish or stop the pending backfill to resume automatic checks.'
       : document ? 'This Host checks the latest edit automatically.'
       : automatic ? automaticCheckHelp : 'Automatic checks are configured. This Host has not confirmed support.'
     : automatic ? 'Choose Automatic to check for updates on this Host without changing what you save.'
@@ -196,7 +198,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
     {receipt && <p role="status" className="source-receipt">
       {receipt.existing ? 'Already saved' : 'Saved source'}
       {receipt.existing ? '. Settings and progress are unchanged.' :
-        enabled && !continuous && item.collectedAt === null && !issue && (document ? '. Choose Collect now to check the latest edit.' : '. Choose Collect now to start with the last 7 days.')}
+        mode === 'on' && item.collectedAt === null && !issue && (document ? '. Choose Collect now to check the latest edit.' : '. Choose Collect now to start with the last 7 days.')}
     </p>}
     <div className="source-overview">
       <div className="source-row-title">
@@ -206,7 +208,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
       </div>
       <div className="source-facts">
         {distinguish && <SourceCoordinates source={source} />}
-        <strong className="context-source-state" data-enabled={enabled && continuous && !issue && !pendingRange && automatic}>
+        <strong className="context-source-state" data-enabled={scheduled && !issue && !pendingRange && automatic}>
           <SourceAction icon="action.edit" detail={timingHelp + ' Edit collection timing for this source.'}
             aria-label={'Edit collection timing · ' + timing + ' · ' + sourceLabel(item) + (distinguish ? ' · ' + source.channelId + ' · ' + source.accountId : '')}
             aria-expanded={tool === 'policy'} disabled={action.saving || changed}
@@ -216,7 +218,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
         <p data-collection-status role="status" hidden={selecting && !issue && !page && !more && !pendingRange && !unconfirmed}>
           {page && <><PageResult {...page} /> · </>}
           {unconfirmed && 'Automatic checks unconfirmed · '}
-          {enabled && continuous && pendingRange && 'Waiting for backfill · '}
+          {scheduled && pendingRange && 'Waiting for backfill · '}
           {item.collectedAt === null ? 'No successful check yet' : <>Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
           {document && ' · Latest edit only'}{more && ' · More available'}
         </p>

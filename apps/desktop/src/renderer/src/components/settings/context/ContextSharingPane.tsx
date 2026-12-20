@@ -3,6 +3,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import type { ContextSource, UserContextResultMap } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { useSubscriptionOperations } from './grantReview'
+import { collectionTiming } from '../../../lib/context-source'
 import { hookLabels } from '../../../lib/mote-automation'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { HookActivity } from '../automation/HookActivity'
@@ -18,6 +19,7 @@ import { useDeliveryPage } from './useDeliveryPage'
 
 type Sharing = UserContextResultMap['context.sharing']['items'][number]
 const suffix = (id: string) => '…' + id.slice(-Math.min(6, Math.max(1, Math.floor(id.length / 2))))
+const personalTiming = { off: 'Off', background: 'Background', on: 'On demand' }
 const time = (at: number) => new Date(at).toLocaleString()
 
 function SharingDetails({ item, subject, archived, activityFor }: {
@@ -33,8 +35,7 @@ function SharingDetails({ item, subject, archived, activityFor }: {
   return <details className="sharing-detail">
     <summary aria-label={summary + ' · ' + subject}>{summary}</summary>
     <dl className="context-sharing-facts">
-      <div><dt>Personal collection</dt><dd>{!personal ? 'No personal archive' : !personal.enabled ? 'Off' :
-        personal.continuous ? 'Background' : 'On demand'}
+      <div><dt>Personal collection</dt><dd>{personal ? personalTiming[collectionTiming(personal)] : 'No personal archive'}
         {personal?.issue ? ' · Check source' : personal?.more ? ' · Partial' : ''}</dd></div>
       <div><dt>New records</dt><dd>{retention === 'metadata' ? 'Metadata only' :
         retention === 'full' ? 'Full messages' : 'Retention unknown'}</dd></div>

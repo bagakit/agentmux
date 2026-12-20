@@ -8,7 +8,7 @@ import { SettingsNavigation } from '../SettingsNavigation'
 import { HumanConnectorIcon, humanConnectorName, sourceCapabilities } from '../settings/context/HumanConnectorCatalog'
 import { observeContext } from '../../lib/context-observation'
 import { ContextSyncStatus } from '../ContextSyncStatus'
-import { sourceKey } from '../../lib/context-source'
+import { collectionTiming, hasPendingBackfill, sourceKey } from '../../lib/context-source'
 import { savedSpanLabel } from '../settings/context/CollectionRange'
 import { ConversationCollection, type DateDraft } from './ConversationCollection'
 import { ConversationAvatar } from './ConversationAvatar'
@@ -232,7 +232,8 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const policyNote = status?.policyConfirmed && current?.retention === 'full'
     ? current.issue ? 'Saving message text is on. ' : 'Full messages enabled. '
     : ''
-  const pendingDates = current?.range && current.coverage === 'partial'
+  const mode = current && collectionTiming(current)
+  const pendingDates = current && hasPendingBackfill(current)
   const canImport = current?.enabled && canBackfill && (!failedPage || !current.more && !pendingDates)
   const needsText = canImport && current.retention === 'metadata'
 
@@ -383,7 +384,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
               onClick={() => settings(manage === key ? undefined : key)}>
               <span className="hi-scope">
                 <span title={current.source.accountId}>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi></span>
-                <span data-automatic={current.enabled && !!current.continuous}>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
+                <span data-automatic={mode === 'background'}>{mode === 'off' ? 'Collection off' : mode === 'background' ? 'Background' : 'On demand'}</span>
                 <span>{isDocument ? 'Latest edit only' :
                   current.retention === 'metadata' ? 'Text saving off' : 'Text saving on'}</span>
                 {(manage !== key || isDocument) && current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
@@ -407,7 +408,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           !failedPage && <Button onClick={() => void collectPage(current)}
             title={needsText ? 'Check for new message details without saving text' : 'Continue from the current collection position'}>
             {current.more ? 'Collect next page'
-              : current.range && current.coverage === 'partial' ? 'Resume backfill'
+              : pendingDates ? 'Resume backfill'
               : needsText ? 'Collect details' : 'Collect now'}
           </Button>}
         </div>}

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { hasPendingCollection } from '../../lib/context-source'
 import type { Conversation } from './inboxPages'
 import type { ContextRange, HumanSource } from '@agentmux/core'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -26,13 +27,13 @@ export function ConversationCollection({ item, busy, collect, draft, onEdit }: {
   item: Conversation; busy: boolean; collect(choice: CollectionChoice): void
   draft: DateDraft | undefined; onEdit(next: DateDraft): void
 }) {
-  const { enabled, source, revision, retention, coverage, range, savedSpan } = item
+  const { enabled, source, revision, retention, range, savedSpan } = item
   const [original, review] = useState(draft?.revision ?? revision)
   const [dates, edit] = useState(() => draft?.dates ?? recentDates(7))
   const requested = parseRange(dates)
   const { document, canBackfill } = sourceCapabilities(source.adapterId, item.capabilities)
   const keepText = retention === 'metadata' && !document
-  const pending = item.more || coverage === 'partial' && !!range
+  const pending = hasPendingCollection(item)
   const changed = revision !== original
   function update(next: RangeDraft) {
     edit(next)

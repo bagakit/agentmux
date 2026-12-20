@@ -11,7 +11,7 @@ import { api } from '../../../lib/api'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { ContextScene } from './ContextScene'
 import { ConversationPicker, useConversationPicker, type Conversation } from './ConversationPicker'
-import { sourceKey } from '../../../lib/context-source'
+import { collectionTiming, sourceKey } from '../../../lib/context-source'
 import { grantSelection } from './grantReview'
 import { documentSourceFor, humanConnectorName, sourceCapabilities, validChannelId } from './HumanConnectorCatalog'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
@@ -55,6 +55,7 @@ export function PolicyFields({ adapterId, value, onChange, reported, documentDra
   const automatic = supportsPersonalChecks(confirmed)
   const archiveOnly = confirmed?.includes('on-demand')
   const timing = useId()
+  const mode = collectionTiming(value)
   return <div className="context-policy source-policy">
     {document ? <div className="source-policy__retention">
       <strong>Latest edit only</strong>
@@ -69,14 +70,14 @@ export function PolicyFields({ adapterId, value, onChange, reported, documentDra
     </div>}
     <div className="source-policy__timing">
       <label htmlFor={timing}>When to collect</label>
-      <NativeSelect id={timing} value={!value.enabled ? 'off' : value.continuous ? 'background' : 'on'}
+      <NativeSelect id={timing} value={mode}
         onChange={e => onChange({ ...value, enabled: e.target.value !== 'off', continuous: e.target.value === 'background' })}>
         <option value="on">On demand</option>
         {(value.continuous || automatic) && <option value="background">Automatic</option>}
         <option value="off">Paused</option>
       </NativeSelect>
-      <small>{!value.enabled ? 'Pause personal collection. Keep saved history.' :
-        value.continuous ? !automatic ? 'This Host has not confirmed automatic checks.' :
+      <small>{mode === 'off' ? 'Pause personal collection. Keep saved history.' :
+        mode === 'background' ? !automatic ? 'This Host has not confirmed automatic checks.' :
           document ? 'This Host checks the latest edit automatically.' : automaticCheckHelp :
         automatic ? 'Use Collect now, or choose Automatic to check about once a minute while this Host runs.' :
           archiveOnly ? 'Use Collect now or the CLI. Automatic checks are unavailable on this Host.' :

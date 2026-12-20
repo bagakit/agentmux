@@ -4,7 +4,7 @@ import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { MessageSearchBar, useMessageSearch } from './MessageSearch'
-import { sourceKey } from '../../lib/context-source'
+import { hasPendingCollection, sourceKey } from '../../lib/context-source'
 import { HumanMessage, ReadingVisible, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
 import { MessageMediaSession, MatchTerm, mediaRevision, MessageMediaScope } from './MessageContent'
 import { type Message, autoImages, readMessages, timeLabel, useInboxPages } from './inboxPages'
@@ -200,7 +200,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   const details = useMemo(() => rows.filter(missingBody), [rows])
   const withText = useMemo(() => details.length ? rows.filter(hasSavedText).length : 0, [rows, details])
   const unavailable = !filtering ? details : []
-  const pendingImport = item.more || item.coverage === 'partial' && !!item.range
+  const pendingImport = hasPendingCollection(item)
   const allMissing = unavailable.length > 0 && unavailable.length === rows.length
   const folded = allMissing && !expanded && !active && !anchor
 
