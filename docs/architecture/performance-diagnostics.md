@@ -48,6 +48,12 @@ Focus 导航、菜单和讨论入口共用原位置解析。选定原 Tab 与 Re
 
 各层沿原公共 owner 接线。分析器是无 IO 的便携纯函数，不持有 Session、进程、debugger 或历史；本机 CLI 只转换用户明确指定的导出文件，不创建另一套服务事实。[Performance 本机导入](../../apps/desktop/src/renderer/src/components/performance/PerformanceProfileImport.tsx)通过用户选择的 `File` 读取有界原字节，复用同一解析、加权分析和技术摘要；[共享视图](../../apps/desktop/src/renderer/src/components/performance/PerformanceProfileView.tsx)同时服务原现场和导入结果。文件选择与下载归 client，Core 不引入文件系统或 UI 服务。
 
+### 核对一次提交和一次工作面更新
+
+在同一进程的 `prompt-submit` 记录里，`provider-send` 包含发送前复核与等待原生协议回执。支持细分的 Provider 另记 `provider-send-check` 和 `provider-request`。前者包含同一已认证连接上的并行只读检查，后者从进入协议调用算到结果或异常。缺项表示没有该观察。不能把子项与外层累计相加，也不能从回执时间推算首条回复时间。可用[输入通道回归](../../packages/core/test/input-lane-evidence.test.ts)检查经过 Hosted、公共指标与 Toolkit 的同一条记录。
+
+重新交付等价的 Session Tab 快照时，原工作面可以保留。用[隐藏会话回归](../../apps/desktop/test/hidden-session-presentation.test.tsx)对照同一时段的真实 Run 移除、其他面板的提交和同址替换后的新内容。单凭长任务和某次提交落在同一采样区间，无法判定调用栈。
+
 ## 函数样本的解释
 
 分析器保留原调用树和 `timeDeltas`。self 权重只分配到实际采样节点，inclusive 权重再沿树聚合；父子 inclusive 不能相加计算总工作。脚本热度按原 URL 聚合，属于生成脚本，不能从 bundle 名推断 React 组件或业务模块。

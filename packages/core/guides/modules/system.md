@@ -77,6 +77,10 @@ of the same processes. runTotals.detachedTools lists former descendants now pare
 by the system outside all tracked Runs. Their RSS is excluded from the totals.
 These observations cannot establish a leak or tell you which clients still use a tool.
 
+For prompt-submit, optional provider-send-check and provider-request durations
+are inside provider-send. They cover final verification and the native request
+through its reply or error. Missing timings are unknown. None measure first
+model output or authorize replay after an unknown receipt.
 Input diagnostics preserve an optional Renderer parent {observerId,source,sequence}; it is an
 untrusted correlation label, never identity, an operation ID or an input receipt. Compare
 Host/Session/Run and execution owner too; Main sender/window facts are captured independently.
