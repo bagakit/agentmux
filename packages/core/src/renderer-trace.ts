@@ -2,7 +2,7 @@ import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseRendererV8ProfileInput, sameRendererV8ProfileTarget, type RendererV8ProfileInput } from './renderer-v8-profile.js'
 
-export type RendererTraceInput = RendererV8ProfileInput & { purpose?: 'memory-allocators' }
+export type RendererTraceInput = RendererV8ProfileInput & { purpose?: 'memory-allocators' | 'style-invalidations' }
 /** Original native gzip bytes, never a reconstructed event array. */
 export type RendererTrace = { encoding: 'base64'; data: string; bytes: number; sha256: string }
 export const RENDERER_TRACE_MAX_BYTES = 8 * 1024 * 1024
@@ -11,6 +11,8 @@ export const RENDERER_TRACE_MAX_GZIP_BYTES = 3 * Math.floor((RENDERER_TRACE_MAX_
 export const RENDERER_TRACE_CATEGORIES = ['toplevel', 'devtools.timeline', 'disabled-by-default-devtools.timeline',
   'disabled-by-default-devtools.timeline.stack',
   'blink', 'blink.user_timing', 'cc', 'gpu', 'viz', 'input', 'latencyInfo'] as const
+export const RENDERER_STYLE_INVALIDATION_TRACE_CATEGORIES = [...RENDERER_TRACE_CATEGORIES,
+  'disabled-by-default-devtools.timeline.invalidationTracking', 'disabled-by-default-blink.debug.display_lock', 'accessibility'] as const
 export const RENDERER_ALLOCATOR_TRACE_CATEGORIES = ['disabled-by-default-memory-infra'] as const
 export type RendererTraceMemoryDump = {
   deterministic: false; levelOfDetail: 'light'; requested: boolean; acknowledged: boolean
@@ -56,7 +58,7 @@ function array(value: unknown): unknown[] {
 export function parseRendererTraceInput(value: unknown, code = 'INVALID_CONTROL_REQUEST'): RendererTraceInput {
   try {
     const r = rpcRecord(value, ['target', 'durationMs', 'purpose'], code)
-    if (r.purpose !== undefined && r.purpose !== 'memory-allocators') return invalid(code)
+    if (r.purpose !== undefined && r.purpose !== 'memory-allocators' && r.purpose !== 'style-invalidations') return invalid(code)
     const original = parseRendererV8ProfileInput({ target: r.target, durationMs: r.durationMs }, code)
     return r.purpose === undefined ? original : { ...original, purpose: r.purpose }
   } catch { return invalid(code) }
@@ -83,9 +85,9 @@ export function parseRendererTraceResult(value: unknown, input?: RendererTraceIn
   const allocatorPurpose = envelope.purpose === 'memory-allocators'
   const r = fields(envelope, ['target', 'durationMs', 'schema', 'scope', 'status', 'transferMode', 'streamFormat', 'streamCompression', 'traceTimeUnit', 'requestedCategories',
     'timing', 'sourceVerified', 'lifecycle', 'bufferUsage', 'receivedEvents', 'receivedTraceBytes', 'receivedGzipBytes', 'stream', 'trace', 'traceBytes', 'sha256', 'issues',
-    ...(allocatorPurpose ? ['purpose', 'memoryDump'] : [])])
+    ...(envelope.purpose === undefined ? [] : ['purpose']), ...(allocatorPurpose ? ['memoryDump'] : [])])
   const actual = parseRendererTraceInput({ target: r.target, durationMs: r.durationMs,
-    ...(allocatorPurpose ? { purpose: r.purpose } : {}) }, 'CONTROL_PROTOCOL_ERROR')
+    ...(r.purpose === undefined ? {} : { purpose: r.purpose }) }, 'CONTROL_PROTOCOL_ERROR')
   if (input && (!sameRendererV8ProfileTarget(actual.target, input.target) || actual.durationMs !== input.durationMs || actual.purpose !== input.purpose)) invalid()
   if (r.schema !== 'agentmux.renderer-trace.v2' || r.scope !== (allocatorPurpose ? 'chromium-target-related-memory-allocators' : 'chromium-target-related-timeline') ||
     !['completed', 'failed', 'unknown'].includes(String(r.status)) || r.transferMode !== 'ReturnAsStream' || r.streamFormat !== 'json' || r.streamCompression !== 'gzip' || r.traceTimeUnit !== 'microseconds' ||

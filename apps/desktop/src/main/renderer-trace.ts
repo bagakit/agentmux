@@ -3,6 +3,7 @@ import { AgentMuxError } from '@agentmux/core'
 import { scanRendererTraceBytes } from '@agentmux/core/renderer-trace-bytes'
 import { agentMuxControlTimeoutMs, parseRendererTraceInput, parseRendererTraceResult,
   sameRendererV8ProfileTarget, RENDERER_TRACE_MAX_GZIP_BYTES, RENDERER_TRACE_CATEGORIES, RENDERER_ALLOCATOR_TRACE_CATEGORIES,
+  RENDERER_STYLE_INVALIDATION_TRACE_CATEGORIES,
   type RendererTraceInput, type RendererTraceResult, type RendererV8ProfileTarget } from '@agentmux/core/control'
 
 const READ_BYTES = 64 * 1024
@@ -20,6 +21,8 @@ export class RendererTimelineTracer {
     const parsed = parseRendererTraceInput(raw), input: RendererTraceInput = { target: { ...parsed.target }, durationMs: parsed.durationMs,
       ...(parsed.purpose === undefined ? {} : { purpose: parsed.purpose }) }
     const allocatorPurpose = input.purpose === 'memory-allocators'
+    const categories = allocatorPurpose ? RENDERER_ALLOCATOR_TRACE_CATEGORIES
+      : input.purpose === 'style-invalidations' ? RENDERER_STYLE_INVALIDATION_TRACE_CATEGORIES : RENDERER_TRACE_CATEGORIES
     const verify = () => {
       const current = this.currentTarget()
       if (!current || !sameRendererV8ProfileTarget(current, input.target)) {
@@ -37,7 +40,7 @@ export class RendererTimelineTracer {
     const result: RendererTraceResult = { ...input, schema: 'agentmux.renderer-trace.v2', scope: allocatorPurpose ? 'chromium-target-related-memory-allocators' : 'chromium-target-related-timeline', status: 'failed',
       ...(allocatorPurpose ? { memoryDump: { deterministic: false as const, levelOfDetail: 'light' as const, requested: false, acknowledged: false,
         requestedAt: null, acknowledgedAt: null, response: null } } : {}),
-      transferMode: 'ReturnAsStream', streamFormat: 'json', streamCompression: 'gzip', traceTimeUnit: 'microseconds', requestedCategories: [...(allocatorPurpose ? RENDERER_ALLOCATOR_TRACE_CATEGORIES : RENDERER_TRACE_CATEGORIES)],
+      transferMode: 'ReturnAsStream', streamFormat: 'json', streamCompression: 'gzip', traceTimeUnit: 'microseconds', requestedCategories: [...categories],
       timing: { requestedAt: Date.now(), startedAt: null, endAcknowledgedAt: null, completedAt: null, finishedAt: Date.now(),
         startMonotonicMs: null, endMonotonicMs: null, completeMonotonicMs: null },
       sourceVerified: { before: true, after: false }, lifecycle: { startRequested: false, startAcknowledged: false,
@@ -125,8 +128,8 @@ export class RendererTimelineTracer {
       verify(); stage = 'start'
       await command('Tracing.start', { transferMode: 'ReturnAsStream', streamFormat: 'json', streamCompression: 'gzip', bufferUsageReportingInterval: 250,
         traceConfig: allocatorPurpose
-          ? { recordMode: 'recordUntilFull', includedCategories: [...RENDERER_ALLOCATOR_TRACE_CATEGORIES], excludedCategories: ['*'], memoryDumpConfig: { triggers: [] } }
-          : { recordMode: 'recordUntilFull', includedCategories: [...RENDERER_TRACE_CATEGORIES],
+          ? { recordMode: 'recordUntilFull', includedCategories: [...categories], excludedCategories: ['*'], memoryDumpConfig: { triggers: [] } }
+          : { recordMode: 'recordUntilFull', includedCategories: [...categories],
             excludedCategories: ['disabled-by-default-devtools.screenshot', 'disabled-by-default-memory-infra', 'disabled-by-default-v8.cpu_profiler'] } })
       result.lifecycle.startAcknowledged = true; result.timing.startedAt = Date.now(); result.timing.startMonotonicMs = performance.now()
       if (result.memoryDump) {
