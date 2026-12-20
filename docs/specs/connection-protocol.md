@@ -83,6 +83,12 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 两种倒序都可返回 `hooks`，按回执 ID 倒序最多五项，更多时附 `moreHooks:true`。每项关联 `receiptId, subscriptionId`，`event, status` 见[事件回执](#human-context-事件规则)。`at` 是批次记录时间，同批后续消息可能更晚。缺记录只表示没有该版本的本机命中证据。查询不触发执行或核验送达。
 
+### 本人消息回应
+
+`context.connectors` 与指定 `includeCapabilities:true` 的 `context.sources` 可传 `acceptCapabilities:["message-reactions"]`。旧请求只收到原有能力。新能力只有通道声明且能提供时才返回，不代表用户已授权。旧 Host 明确拒绝时省略该参数。
+
+本人 `context.history` 使用 `recent:true`、`bodies:true`、`rich:"structured"`，可再加 `reactions:true`。若旧 Host 明确拒绝新增参数，原样保留查询和游标，仅去掉该参数后重试。本机读取不联网。顶层可返回 `reactions`，按本页原件的 `messageId` 匹配。每项含 `reactions` 数组，按 `key` 区分，`label`、可选 `emoji`、正整数 `count`、可选 `self:true` 和 `names` 仅作展示。每条最多 32 组，每组最多 8 个已核实的名字，整页回应不超过 64 KiB。缺项不代表平台没有回应。删除标记、仅元数据、系统消息和文档不附回应。
+
 ### 正文与附件
 
 倒序 `context.history` 加 `bodies:true` 返回预算内的正文。截断时用 `context.item` 按原 `source` 和 `sequence` 点读当前版本。两者都不访问平台。完整记录可带 `parts`，分别位于历史行或单项结果根部，按顺序给出文字、HTTP(S) 链接、图片、音视频和文件引用。

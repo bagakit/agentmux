@@ -57,6 +57,14 @@ Host 只解析唯一挂载的用户通道，同时核对操作所需的声明和
 
 [Slack 内容解析](../../../../packages/connectors/src/human/slack-content.ts)识别原生链接、已存文件引用和提及标记。优先展示原生提及自带的称呼，缺少称呼时保留用户标识。代码、转义示例、链接标题和文件名中的字样不转换为提及。取件时核验原工作区与文件。外部链接不会自动请求。原生图片沿用[个人阅读的加载规则](../../../design/behavior/settings-and-observation.md#图片与附件)。
 
+## 消息回应
+
+用户通道声明 `message-reactions`，并实现随页读取或独立批量读取。前者由 `inlineReactions` 标明，只有本人显式全文采集请求才投影当前页的回应。后者实现 `messageReactions`，按 Host 确认的来源和当前原件批量读取，逐次复核账号、权限和取消。回应与消息信号分开，缺少观察不能删除旧值。原生表情名称、样式、人员样本与本人判断都归接入方。
+
+Host 在本人原来源的原件序号下保存回应。停用、撤权、换版或旧查询迟到都不能覆盖新事实。显式设置存储硬配额时保留已存资料，不新增回应缓存。补查每页最多 50 条，每个 Host 最多同时处理两页，排队和读取共用 20 秒上限，超时可在原来源再次手动采集。
+
+飞书用户 API 与 Lark CLI 用同一批量查询协议，一批最多 20 条。读取需要原账号的 `im:message.reactions:read` 权限。返回明细可能不全，人数取确认的分组计数。Slack 按[消息协议](https://docs.slack.dev/reference/events/message/)读取原页的回应分组，不额外逐条查询。两种方式都不根据参与者样本长度推断总数或把账号 ID 作为姓名。
+
 ## 飞书文档
 
 [文档连接器](../../../../packages/connectors/src/human/feishu-docx.ts)使用 `feishu-docx` 标识，复用原 Host 上同一飞书 OpenAPI 用户身份。来源 ID 为 `/docx/` 后的文档标识，不能使用整条链接、知识库节点或会话 ID。每次读取先核验本人，再用 [Drive 元数据接口](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/drive-v1/meta/batch_query)查询一个 `docx`，需要本人可访问文档和读取元数据的权限。只接受准确返回的目标、最后编辑者与秒级修改时间。缺失、错号、失败项或时间异常均不推进进度。
