@@ -83,7 +83,7 @@ Session 元数据与历史贡献可以在一次提交中合并：
 
 [Headless Runtime](../../packages/core/src/headless-runtime.ts) 把各原持久来源交给同一[恢复服务](../../packages/core/src/storage-recovery.ts)。运行状态、持久写入和恢复覆盖分别由原 Runtime、写入者和恢复服务确认。用户可见承诺见[备份与正式还原](../design/behavior/persistence.md#备份与正式还原)。
 
-正常保存只使用原持久存储和[快照读写原语](../../packages/core/src/storage-snapshot.ts)。普通存储模块不得引入自动调度、保留策略或还原操作。Headless 保留显式备份、检查和还原入口。仅[自动调度器](../../packages/core/src/storage-backup-scheduler.ts)持有变更订阅、待办和定时器。进程内启动选项 `automaticBackups` 默认为 `true`。传入 `false` 时仍读取已有清单摘要并检查原件缺失，显式请求成功或失败均不会开启调度。此选项只影响本次进程，不改写保留策略，也不增加远端授权。
+正常保存只使用原持久存储和[快照读写原语](../../packages/core/src/storage-snapshot.ts)。普通存储模块不得引入自动调度、保留策略或还原操作。Headless 保留显式备份、检查和还原入口。仅[自动调度器](../../packages/core/src/storage-backup-scheduler.ts)持有变更订阅、待办和定时器。只有进程内启动方显式传入 `automaticBackups: true` 才开启调度。省略或设为 `false` 时，启动仍读取已有清单摘要并检查原件缺失。手动请求成功或失败均不会开启调度，也不会启动依赖自动采集的冷历史压缩。此选项只影响本次进程，不改写保留策略，也不增加远端授权。
 
 1. [Capsule](../../packages/core/src/capsule-run-manager.ts) 在同一轮校正中复用原 Run 的观察。已结算的命令无需重复握手或写回执。[Terminal 创建记录](../../packages/core/src/terminal-recovery-owner.ts) 只复用自己确认过的原文件和同一发布内容，比较时排除观察时刻。当前 Run 仍取自 Native。执行操作、写新回执、外部替换与未确认写入重新经过原确认路径。
 2. [空间来源](../../packages/core/src/spatial-state.ts) 分别记录主件和上一版的文件版本。先合并采集期间的通知，再对照实际快照检查外部变化。之前确认过的快照不能替代这一次复核。同一版本连续读不到复核结果时，自动补查一次，后续文件变化仍可触发。一个可读的上一版可以同时覆盖两个还原目标。每份暂存内容只发布一次，缺失的主件仍有独立缺口。

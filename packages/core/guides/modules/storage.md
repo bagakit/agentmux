@@ -7,10 +7,13 @@ when: "Capture or inspect admitted storage owners without starting Agents or rep
 # storage
 
 <!-- amux:content -->
-Use storage backup create to capture the sources already configured by the
-original storage owner. Keep the returned generationId and inspect that exact
-generation. Storage backup list reads the retained generations; storage recovery
-status reports current capture state and coverage gaps.
+By default, saving a session updates the original store. To create a separate
+recovery point, run `amux storage backup create`. Keep the returned generationId
+and inspect that exact generation. Later changes are outside that backup.
+An embedded Host can opt into automatic backups at startup.
+
+Use `amux storage backup list` to see the retained generations. Run
+`amux storage recovery status` to check capture state and coverage gaps.
 
 These commands require the original local Unix user, with no managed Agent caller
 or delegated route. They accept no filesystem path, backup body or replacement
