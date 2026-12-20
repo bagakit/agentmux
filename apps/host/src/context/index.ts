@@ -1,4 +1,4 @@
-import { AgentMuxError, type ContinuousProgressLoop, type UserContextChannel } from '@agentmux/core'
+import { AgentMuxError, isDocumentOnlyChannel, type ContinuousProgressLoop, type UserContextChannel } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { privateAgentCheck, type AgentAudience } from './connectors/agent.js'
 import { readOriginalMoteConfiguration } from '../mote-resources.js'
@@ -35,7 +35,10 @@ export function createHostContext(options: {
   }, store)
   const runner = new HookRunner(store,owner,mote.authorize,privateAgentCheck(options.agentAudience),options.automation)
   const automationHooks = new AutomationHooks(store,mote,adapter => owner.supportsAutomation(adapter),runner,
-    adapter => owner.automationChannel(adapter).automationEvents)
+    adapter => {
+      const channel = owner.automationChannel(adapter)
+      return isDocumentOnlyChannel(channel.capabilities) ? ['document'] : channel.automationEvents
+    })
   const readSharing: ReadSharing = after => ({
     ...store.hookDirectory(after, adapter => owner.supportsAutomation(adapter)),
     latestRecording: subscription => store.hooks.latestRecording(subscription),

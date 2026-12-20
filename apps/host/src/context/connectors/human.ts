@@ -1,5 +1,5 @@
 import { dirname, isAbsolute } from 'node:path'
-import { AgentMuxError, isDetailedHistory, legacyContextParts, type ContextHistoryFormat, type ContextSignal, type ContextCapability, type ContextSource, type UserContextChannel } from '@agentmux/core'
+import { AgentMuxError, isDetailedHistory, isDocumentOnlyChannel, legacyContextParts, type ContextHistoryFormat, type ContextSignal, type ContextCapability, type ContextSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
 import { agentContextCapabilities, createUserContextChannels } from '@agentmux/connectors'
 
 const discoveryMethods = {
@@ -20,14 +20,51 @@ function isDiscovery(capability: ContextCapability): capability is Discovery {
   return Object.hasOwn(discoveryMethods, capability)
 }
 
+/** A user-approved send is still subject to the mounted adapter's policy.
+ * Older adapters declare their ability to send by implementing the method. */
+export function supportsSend(channel: UserContextChannel): channel is UserContextChannel & Required<Pick<UserContextChannel, 'send'>> {
+  return typeof channel.send === 'function' && !channel.capabilities?.includes('on-demand') &&
+    !isDocumentOnlyChannel(channel.capabilities)
+}
+
+function supportsAutomation(channel: UserContextChannel) {
+  return !!channel.capabilities?.includes('automation') && !channel.capabilities.includes('on-demand') &&
+    (!isDocumentOnlyChannel(channel.capabilities) || !!channel.automationEvents?.includes('document'))
+}
+
+function capabilities(channel: UserContextChannel): ContextCapability[] {
+  const result = new Set<ContextCapability>(channel.capabilities ?? ['account', 'history'])
+  for (const capability of result) {
+    if (isDiscovery(capability) && !supportsDiscovery(channel, capability)) result.delete(capability)
+  }
+  if (!channel.openWindow) result.delete('range')
+  if (!channel.collectTopic) result.delete('topic-history')
+  if (!supportsAutomation(channel)) result.delete('automation')
+  if (supportsSend(channel)) result.add('send')
+  else result.delete('send')
+  return [...result]
+}
+
 /** Resolve only user-identity adapters, even when an Agent connector has the same platform ID. */
 export function humanChannels(path: string, channels: readonly UserContextChannel[] =
   createUserContextChannels(isAbsolute(path) ? dirname(path) : undefined)) {
+  // Duplicate Human registrations have no authoritative owner. Keep other
+  // channels readable, including an Agent adapter with the same identifier.
+  const mounted = new Map<string, UserContextChannel | undefined>()
+  for (const channel of channels)
+    mounted.set(channel.adapterId, mounted.has(channel.adapterId) ? undefined : channel)
   function resolve(adapterId: string) {
-    const matches = channels.filter(channel => channel.adapterId === adapterId)
-    return matches.length === 1 ? matches[0] : undefined
+    return mounted.get(adapterId)
   }
   return {
+    capabilities(adapterId: string) {
+      const channel = resolve(adapterId)
+      return channel && capabilities(channel)
+    },
+    supportsAutomation(adapterId: string) {
+      const channel = resolve(adapterId)
+      return !!channel && supportsAutomation(channel)
+    },
     channel(adapterId: string, live = false) {
       const channel = resolve(adapterId)
       if (!channel) throw new AgentMuxError('Check the user channel adapter on the original Host. Saved events are retained.', 'CONTROL_UNAVAILABLE')
@@ -37,7 +74,7 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
     },
     canPreviewImages(adapterId: string) {
       const channel = resolve(adapterId)
-      return !!channel?.resource && !!channel.messageParts
+      return !!channel?.resource && !!channel.messageParts && !isDocumentOnlyChannel(channel.capabilities)
     },
     canCollectTopic(adapterId: string) {
       const channel = resolve(adapterId)
@@ -68,19 +105,17 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
       const candidate = origin?.backgroundSource?.({ ...source })
       if (!candidate || candidate.adapterId === source.adapterId || candidate.channelId !== source.channelId) return
       const target = resolve(candidate.adapterId)
-      if (!target || target.capabilities?.includes('on-demand')) return
+      if (!target || target.capabilities?.includes('on-demand') ||
+          isDocumentOnlyChannel(origin?.capabilities) !== isDocumentOnlyChannel(target.capabilities)) return
       const from = origin?.nativeAccount?.(source.accountId)
       const to = target.nativeAccount?.(candidate.accountId)
       if (from && to && from.namespace === to.namespace && from.accountId === to.accountId) return candidate
     },
     connectors() {
-      return { connectors: [...agentContextCapabilities(), ...channels.map(channel => {
-        const capabilities: ContextCapability[] = channel.capabilities?.filter(
-          capability => !isDiscovery(capability) || supportsDiscovery(channel, capability)
-        ) ?? ['account', 'history']
-        if (channel.send && !capabilities.includes('send')) capabilities.push('send')
-        return { adapterId: channel.adapterId, identity: 'human' as const, capabilities }
-      })] }
+      const connectors: UserContextResultMap['context.connectors']['connectors'] = agentContextCapabilities()
+      for (const [adapterId, channel] of mounted) if (channel)
+        connectors.push({ adapterId, identity: 'human', capabilities: capabilities(channel) })
+      return { connectors }
     }
   }
 }

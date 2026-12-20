@@ -1,4 +1,4 @@
-import { AgentMuxError, parseContextSignal, type ContextRange, type ContextSubscription, type UserContextChannel,
+import { AgentMuxError, isDocumentOnlyChannel, parseContextSignal, type ContextRange, type ContextSubscription, type UserContextChannel,
   type UserContextCaller, type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
 import { contextCollectionIssue } from '@agentmux/connectors'
 import type { ContextStore } from '../store.js'
@@ -6,7 +6,7 @@ import { sourceConflict, sourceKey, type Collection } from './sources.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
 
 export type HumanContextOptions = {
-  channel(adapterId: string): UserContextChannel
+  channel(adapterId: string, live?: boolean): UserContextChannel
   profile(): Promise<Partial<UserProfile> | undefined>
 }
 
@@ -66,7 +66,7 @@ export class HumanContext {
         throw new AgentMuxError(contextCollectionIssue(error) ?? 'Topic page unavailable. Retry this topic or restart from its first page.', 'CONTROL_UNAVAILABLE')
       }
       await caller.assertCurrent()
-      const page = verifiedPage(response, cursor)
+      const page = verifiedPage(response, cursor, null, channel.capabilities)
       if (page.events.some(event => event.threadId !== threadId))
         throw new AgentMuxError('The connector returned messages outside this topic.', 'CONTROL_PROTOCOL_ERROR')
       const saved = this.store.appendTopic(request, position, page, channel.resourceKeys)
@@ -83,6 +83,8 @@ export class HumanContext {
     const { source } = access
     const range = request?.range
     const personal = 'generation' in access
+    // Existing schedules and live grants outlive a particular adapter mount.
+    const channel = this.options.channel(source.adapterId, request?.trigger !== 'manual')
     const key = (personal ? access.generation : 'shared') + sourceKey(source)
     // Only a conditional request needs to verify the page before sharing a read.
     while (this.collecting.has(key)) {
@@ -92,7 +94,6 @@ export class HumanContext {
       if (shared && !restart && !range) return
     }
     const state = personal ? this.store.sources.checkpoint(source, request) : this.sharedCheckpoint(access.subscriptionId)
-    const channel = this.options.channel(source.adapterId)
     const { cursor, more, issue } = state
     if (restart && (!channel.openWindow || !more || !issue))
       throw new AgentMuxError('Only a failed continuation on a windowed channel may be reopened. Inspect the original source.', 'INVALID_CONTROL_REQUEST')
@@ -127,7 +128,7 @@ export class HumanContext {
     let page: Awaited<ReturnType<UserContextChannel['collect']>>
     try {
       const result = await channel.collect({ ...access.source }, start, beforeRead, signal)
-      page = verifiedPage(result,start,range)
+      page = verifiedPage(result, start, range, channel.capabilities)
     } catch (error) {
       if (authorityFailure) throw authorityFailure.error
       await current()
@@ -148,7 +149,8 @@ export class HumanContext {
   }
 }
 
-export function verifiedPage(result:Awaited<ReturnType<UserContextChannel['collect']>>,start:string|null,range:ContextRange|null=null) {
+export function verifiedPage(result:Awaited<ReturnType<UserContextChannel['collect']>>,start: string | null,
+  range: ContextRange | null, capabilities: UserContextChannel['capabilities']) {
   if (!result.cursor || typeof result.cursor !== 'string' || typeof result.more !== 'boolean' ||
       (result.more && result.cursor === start) || !Array.isArray(result.events) || result.events.length > 50)
     throw new AgentMuxError('Invalid channel page. The previous cursor is retained.', 'CONTROL_PROTOCOL_ERROR')
@@ -157,6 +159,8 @@ export function verifiedPage(result:Awaited<ReturnType<UserContextChannel['colle
   const events = result.automationIssue
     ? result.events.map(({automationEvent:_, ...event})=>parseContextSignal(event))
     : result.events.map(parseContextSignal)
+  if (isDocumentOnlyChannel(capabilities) && events.some(event => event.kind !== 'document'))
+    throw new AgentMuxError('Expected document metadata. The previous cursor is retained.', 'CONTROL_PROTOCOL_ERROR')
   if (range && events.some(event => event.at < range.from || event.at >= range.to)) sourceConflict()
   return { cursor: result.cursor, more: result.more, events }
 }

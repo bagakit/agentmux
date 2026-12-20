@@ -239,7 +239,7 @@ export class ContextStore {
       return bytes <= quota && available >= Math.max(Number(size), this.replyIndexRoom)
     })
   }
-  grant({ expectedRetention, ...input }: Grant, mote: string) {
+  grant({ expectedRetention, ...input }: Grant, mote: string, validateWrite?: () => void) {
     const source = sourceKey(input.source), target = targetKey(input.target)
     const created = this.transaction(db => {
       const prior = db.prepare('SELECT source,target,mote,grant_json FROM subscriptions WHERE id=?').get(input.subscriptionId)
@@ -250,6 +250,7 @@ export class ContextStore {
         return // Retrying a grant cannot resurrect a revoked subscription.
       }
       if (db.prepare('SELECT 1 FROM subscriptions WHERE target=? AND mote=? AND source=? AND active=1').get(target,mote,source)) conflict()
+      validateWrite?.()
       // Only a new grant depends on the retention the person saw. A page advance
       // or a retry of a committed grant must not require a new confirmation.
       if (expectedRetention !== undefined && this.sources.find(input.source)?.retention !== expectedRetention)
@@ -266,7 +267,8 @@ export class ContextStore {
     }
     return this.get(input.subscriptionId).subscription
   }
-  delivery({target,subscriptionId,receiving,expectedRevision}: UserContextParamsMap['context.delivery'], mote?: string) {
+  delivery({target,subscriptionId,receiving,expectedRevision}: UserContextParamsMap['context.delivery'], mote?: string,
+    validateResume?: (sub: Pick<Grant, 'source' | 'scope'>) => void) {
     let changed = false, cancelled = false
     const result = this.transaction(db => {
       const {subscription: sub, row} = this.subscriptionRecord(subscriptionId)
@@ -278,6 +280,7 @@ export class ContextStore {
         throw new AgentMuxError('Subscription changed. Refresh and check the original conversation before editing.', 'INVALID_CONTROL_REQUEST')
       }
       if (sub.receiving === receiving) return this.get(subscriptionId).subscription
+      if (receiving) validateResume?.(sub)
       db.prepare(`INSERT INTO context_delivery VALUES (?,?,?) ON CONFLICT(subscription) DO UPDATE SET
         receiving=excluded.receiving,revision=excluded.revision`).run(subscriptionId,Number(receiving),expectedRevision+1)
       const saved = this.get(subscriptionId).subscription

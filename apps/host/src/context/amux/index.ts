@@ -1,12 +1,12 @@
 import { withoutLabels } from '../human/signals.js'
 import { messageResource } from '../human/message-resource.js'
-import { AgentMuxError, isHumanSourceMethod, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
+import { AgentMuxError, isHumanSourceMethod, isDocumentOnlyChannel, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { PersonalChecks } from '../human/checks.js'
 import { HumanContext, type HumanContextOptions } from '../human/index.js'
-import { humanChannels, supportsDiscovery } from '../connectors/human.js'
+import { humanChannels, supportsDiscovery, supportsSend } from '../connectors/human.js'
 import type { createMoteContext } from '../mote/index.js'
 import { moteTargetKey } from '../../mote-main-observation.js'
 import { denied, ContextStore } from '../store.js'
@@ -35,12 +35,12 @@ export class ContextMux implements UserContextPort {
   }
 
   automationChannel(adapterId:string) {
-    const channel = this.adapters.channel(adapterId)
-    if (!channel.capabilities?.includes('automation')) denied()
+    const channel = this.adapters.channel(adapterId, true)
+    if (!this.supportsAutomation(adapterId)) denied()
     return channel
   }
   supportsAutomation(adapterId:string) {
-    return this.adapters.connectors().connectors.some(c => c.identity === 'human' && c.adapterId === adapterId && c.capabilities.includes('automation'))
+    return this.adapters.supportsAutomation(adapterId)
   }
   watch: NonNullable<UserContextPort['watch']> = (...args) => {
     this.store.signal.throwIfAborted()
@@ -62,7 +62,9 @@ export class ContextMux implements UserContextPort {
 
   private saveSource(settings: UserContextParamsMap['context.source'], origin?: UserContextParamsMap['context.background-source']) {
     const saved = this.store.sources.configure(settings, () => {
-      if (settings.enabled) this.adapters.channel(settings.source.adapterId, settings.continuous)
+      if (!settings.enabled) return
+      const channel = this.adapters.channel(settings.source.adapterId, settings.continuous)
+      if (isDocumentOnlyChannel(channel.capabilities) && settings.retention !== 'metadata') denied()
     }, origin)
     if (!saved.existing && saved.continuous) this.checks.wake()
     return this.describeSource(saved)
@@ -142,13 +144,15 @@ export class ContextMux implements UserContextPort {
         return { adapterId: channel.adapterId, accountId }
       }
       case 'context.sources': {
-        const { source, after, previews, order, rich } = input as UserContextParamsMap['context.sources']
+        const { source, after, previews, order, rich, includeCapabilities } = input as UserContextParamsMap['context.sources']
         const project = rich === 'structured' ? this.project : isStyledHistory(rich) ? this.adapters.messageParts : undefined
         let budget = 256 * 1024
         const preview = (row: HumanSource) => {
           const avatarDataUrl = previews && this.store.avatars.read(row.source, budget)
           if (avatarDataUrl) budget -= avatarDataUrl.length
-          return { ...this.describeSource(row, rich), ...(avatarDataUrl && { avatarDataUrl }) }
+          const capabilities = includeCapabilities ? this.adapters.capabilities(row.source.adapterId) : undefined
+          return { ...this.describeSource(row, rich), ...(avatarDataUrl && { avatarDataUrl }),
+            ...(capabilities !== undefined && { capabilities }) }
         }
         if (!source) {
           const page = this.store.sources.list(after, previews, order, project)
@@ -165,7 +169,10 @@ export class ContextMux implements UserContextPort {
         const request = input as UserContextParamsMap['context.collect']
         const saved = await this.human.personal(request, caller, 'manual')
         // A topic, joined check or unconfirmed page does not own a conversation lookup.
-        if (saved.page) await this.store.avatars.refresh(saved, this.adapters.channel(saved.source.adapterId), caller)
+        if (saved.page) {
+          const channel = this.adapters.channel(saved.source.adapterId)
+          if (!isDocumentOnlyChannel(channel.capabilities)) await this.store.avatars.refresh(saved, channel, caller)
+        }
         return this.describeSource(saved)
       }
       case 'context.history': {
@@ -187,7 +194,9 @@ export class ContextMux implements UserContextPort {
       }
       case 'context.resource': {
         const request = input as UserContextParamsMap['context.resource']
-        return messageResource(this.store, this.adapters.channel(request.source.adapterId), request, caller)
+        const channel = this.adapters.channel(request.source.adapterId)
+        if (isDocumentOnlyChannel(channel.capabilities)) denied()
+        return messageResource(this.store, channel, request, caller)
       }
     }
   }
@@ -201,11 +210,18 @@ export class ContextMux implements UserContextPort {
     }
   }
 
+  private checkGrant({ source, scope }: Pick<UserContextParamsMap['context.subscribe'], 'source' | 'scope'>) {
+    const channel = this.adapters.channel(source.adapterId, !scope?.range)
+    if (isDocumentOnlyChannel(channel.capabilities) && scope?.read !== 'metadata') denied()
+  }
+
   private async execute(method: SharedMethod, input: UserContextParamsMap[SharedMethod], caller: UserContextCaller) {
     if ('expectedRevision' in input) {
       const mote = input.receiving ? await this.options.authorize(input.target,caller) : undefined
       await caller.assertCurrent()
-      const result = this.store.delivery(input,mote)
+      const result = this.store.delivery(input, mote, sub => {
+        if (!sub.scope?.range) this.checkGrant(sub)
+      })
       if (result.receiving) this.options.resumeHooks?.()
       return result
     }
@@ -213,8 +229,7 @@ export class ContextMux implements UserContextPort {
       const apply = await this.bind(input.target,caller)
       return apply(mote => {
         if ('source' in input) {
-          this.adapters.channel(input.source.adapterId, !input.scope?.range)
-          return this.store.grant(input,mote)
+          return this.store.grant(input, mote, () => this.checkGrant(input))
         }
         return this.store.list(input.target,mote,input.after,input.subscriptionId,!!caller.agent)
       })
@@ -265,7 +280,7 @@ export class ContextMux implements UserContextPort {
       case 'context.review': return authorized(() => this.store.review(sub,(input as UserContextParamsMap['context.review']).sequence))
       case 'context.disclose':
       case 'context.approve':
-        if (!this.adapters.channel(sub.source.adapterId).send) denied()
+        if (!supportsSend(this.adapters.channel(sub.source.adapterId))) denied()
         return authorized(() => this.store.approve(sub,input as UserContextParamsMap['context.approve'],method === 'context.disclose'))
       case 'context.inspect': return authorized(() => this.store.receipt(sub,(input as UserContextParamsMap['context.inspect']).operationId,!!caller.agent))
       case 'context.send': {
@@ -273,7 +288,7 @@ export class ContextMux implements UserContextPort {
         const receipt = await authorized(() => this.store.receipt(sub,operationId,!!caller.agent))
         if (receipt.status !== 'approved') return receipt
         const channel = this.adapters.channel(sub.source.adapterId)
-        if (!channel.send) denied()
+        if (!supportsSend(channel)) denied()
         // The adapter authenticates its account first, then calls this exactly once at
         // the external write boundary. The durable claim prevents concurrent replays.
         let admitted = false

@@ -253,7 +253,7 @@ export class HookRunner {
       }
       const page = await fetch
       await check()
-      const {events}=verifiedPage(page,start)
+      const {events}=verifiedPage(page, start, null, adapter.capabilities)
       if (page.automationIssue) {
         rules.changes(sub,events)
         rules.postpone(id,cursor,'Native event classification unavailable. Verify conversation type and account permissions.',Date.now()+60000)
@@ -339,7 +339,7 @@ export class HookRunner {
       await current()
       const result = await adapter.collect({...sub.source},window.cursor,current,signal)
       await current()
-      const page = verifiedPage(result,window.cursor,range)
+      const page = verifiedPage(result, window.cursor, range, adapter.capabilities)
       // Apply confirmed edits and tombstones even if the continuation loops.
       const issue = rules.changes(sub,page.events.filter(event=>{
         const hit = window.expected.get(event.id)
