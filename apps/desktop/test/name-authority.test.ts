@@ -23,8 +23,11 @@ import { createWorkbenchTab, initialWorkbenchRegionId } from '../src/renderer/sr
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
+import { projectDesktopRecoverySession } from '../src/main/session-continuity-display'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
-import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { contributeGoalDiscussionBinding, readGoalDiscussionBinding } from '@agentmux/host/goal-discussion-bindings'
+import { goalDiscussionRequestKey } from '../src/renderer/src/lib/goal-discussion-request'
 // The registered vertical gate consumes the existing named-owner suite as well.
 import './name-change-owners.test'
 // The already-installed build tool belongs to Core; Desktop does not acquire a
@@ -88,8 +91,8 @@ function change(owner: AgentMuxSpatialStateStore, operationId: string, value: st
 async function appFixture(startup?: { observation: 'watch' | 'ack'; cleared?: boolean }) {
   const directory = await mkdtemp(join(tmpdir(), 'amux-name-client-')); directories.push(directory)
   const owner = new AgentMuxSpatialStateStore(join(directory, 'spatial.json'))
-  const config: AppConfig = { version: 9, hosts: [{ id: 'private-host', kind: 'local', label: 'Private' }],
-    workspaces: [{ id: 'private-workspace', name: 'Private project', hostId: 'private-host', path: directory, kind: 'folder' }],
+  const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private' }],
+    workspaces: [{ id: 'private-workspace', name: 'Private project', hostId: 'local', path: directory, kind: 'folder' }],
     executors: { private: { label: 'Private', providerId: 'codex', command: '/bin/cat', args: [], env: {}, injectAgentMuxGuide: false } },
     appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true,
       viewport: true, saveBookmark: true, more: true } } }
@@ -303,7 +306,7 @@ describe('name authority at its durable boundary and real projection consumers',
   })
   it('renames registered targets despite unrelated layout failure and keeps new targets behind registration', async () => {
     const { owner } = await appFixture()
-    const regions = useAppStore.getState().tabs['private-tab']!.regions
+    const { regions, layout } = useAppStore.getState().tabs['private-tab']!
     const warning = 'Unrelated layout unavailable'
     vi.spyOn(DesktopSpatialPersistence.prototype, 'flush').mockRejectedValue(new Error(warning))
     useAppStore.setState({ workbenchSaveWarning: warning })
@@ -312,6 +315,7 @@ describe('name authority at its durable boundary and real projection consumers',
     expect(displayLabel((await owner.read())!.graph, { kind: 'tab', id: 'private-tab' })?.value).toBe('Chosen tab')
     expect(displayLabel((await owner.read())!.graph, { kind: 'agent-session', id: 'legacy-session' })?.value).toBe('Chosen Agent')
     expect(useAppStore.getState().tabs['private-tab']!.regions).toBe(regions)
+    expect(useAppStore.getState().tabs['private-tab']!.layout).toBe(layout)
     expect(useAppStore.getState().workbenchSaveWarning).toBe(warning)
     const newTab = createWorkbenchTab('unregistered-tab', { regionId: initialWorkbenchRegionId('unregistered-tab'),
       kind: 'launcher', workspaceId: 'private-workspace' })
@@ -362,11 +366,11 @@ describe('name authority at its durable boundary and real projection consumers',
     expect(await useAppStore.getState().renameAgent(captured.agentSessionId!, null, 0)).toBe(true)
     expect(await useAppStore.getState().renameTab(launcher.id, null, 0)).toBe(true)
     const session: Extract<SessionSnapshot, { kind: 'agent' }> = { id: captured.agentSessionId!, kind: 'agent', providerId: 'codex', executorId: 'private',
-      hostId: 'private-host', workspacePath: directory, label: 'Private', createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1), processState: 'running',
+      hostId: 'local', workspacePath: directory, label: 'Private', agentSessionUpdatedAt: _reshape_fixtureEpoch(0, 0, 1), createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1), processState: 'running',
       status: { state: 'running', source: 'run-process', observedAt: _reshape_fixtureEpoch(0, 0, 1) }, latestOutputBytes: 0,
       capabilities: { terminal: true, timeline: 'streaming', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
-      control: { kind: 'agent', hostId: 'private-host', agentSessionId: captured.agentSessionId!, run: { runId: 'private-created-run' } } }
-    release({ created: agentCreationFixture(session), projectionFailures: [], session, timeline: { agentSessionId: session.id, revision: 0, items: [] } })
+      control: { kind: 'agent', hostId: 'local', agentSessionId: captured.agentSessionId!, run: { runId: 'private-created-run' } } }
+    release({ created: projectDesktopRecoverySession(agentCreationFixture(session)), projectionFailures: [], session, timeline: { agentSessionId: session.id, revision: 0, items: [] } })
     await launching
     expect(useAppStore.getState().agentNames[session.id]).toBeUndefined()
     expect(useAppStore.getState().tabs[launcher.id]!.name).toBeUndefined()
@@ -448,26 +452,38 @@ describe('name authority at its durable boundary and real projection consumers',
   })
   it('loads each necessary owner/rebase counterfactual and requires Assertion RED then exact-source GREEN', async () => {
     const root = resolve(import.meta.dirname, '../../..')
-    const output = join(root, ".local/state/session-status-diagnosis-fixture/name-implementation")
-    await mkdir(output, { recursive: true })
-    await symlink(join(root, 'packages/core/node_modules'), join(output, 'node_modules'), 'dir').catch(error => { if (error.code !== 'EEXIST') throw error })
+    const proofDirectory = join(root, '.local/state/session-status-diagnosis-fixture/name-implementation')
+    const fixture = await mkdtemp(join(tmpdir(), 'amux-name-proof-'))
+    directories.push(fixture)
+    // Endpoint publication resolves Core from the package above the loaded module.
+    const output = join(fixture, 'dist')
+    await mkdir(output)
+    await symlink(join(root, 'apps/desktop/node_modules'), join(fixture, 'node_modules'), 'dir')
+    await symlink(join(root, 'packages/core/node_modules'), join(output, 'node_modules'), 'dir')
     const cases = [
-      { id: 'manual-clear-priority', path: 'packages/core/src/spatial-state.ts',
+      { id: 'manual-clear-priority', failure: 'manual clear must remain authoritative',
+        path: 'packages/core/src/spatial-state.ts',
         old: "const rejected = conflict || (input.source !== 'manual' && protectedIntent);", next: 'const rejected = conflict;' },
-      { id: 'public-bulk-tab-authority', path: 'packages/core/src/spatial-state.ts',
+      { id: 'public-bulk-tab-authority', failure: 'ordinary public graph owner must reject label bypass',
+        path: 'packages/core/src/spatial-state.ts',
         old: 'if ((owned && owned.value !== tab.name) || (old && old.name !== tab.name))', next: 'if (false)' },
-      { id: 'renderer-name-rebase', path: 'apps/desktop/src/renderer/src/lib/desktop-spatial-state.ts',
+      { id: 'renderer-name-rebase', failure: 'local layout edits must not conflict with an acknowledged name',
+        path: 'apps/desktop/src/renderer/src/lib/spatial-merge.ts',
         old: "if (field === 'tabs' && current.has(id)) {", next: 'if (false) {' },
-      { id: 'post-replace-unknown-ack', path: 'packages/core/src/spatial-state.ts',
+      { id: 'post-replace-unknown-ack', failure: 'post-replace application must remain visible',
+        path: 'packages/core/src/spatial-state.ts',
         old: "if (!(error instanceof DurableWriteError) || error.path !== this.path || error.phase !== 'after-replace') throw error;", next: 'throw error;' },
-      { id: 'public-name-revision-envelope', path: 'packages/core/src/space-control-parser.ts',
+      { id: 'public-name-revision-envelope', failure: 'public rename must admit the exact name revision through the real envelope',
+        path: 'packages/core/src/space-control-parser.ts',
         old: "'tabId', 'name', 'expectedNameRevision', 'fromLocation'", next: "'tabId', 'name', 'fromLocation'" }
     ]
-    const hashes: Record<string, string> = {}, rows: { id: string; red: boolean; restored: boolean; green: boolean; loaded: string[]; bridge?: string }[] = []
+    const hashes: Record<string, string> = {}, rows: { id: string; red: boolean; restored: boolean; green: boolean; loaded: string[] }[] = []
     const hash = (value: string) => createHash('sha256').update(value).digest('hex')
     const harness = `import assert from 'node:assert/strict';import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {AgentMuxSpatialStateStore} from './packages/core/src/spatial-state.ts';
-import {reconcileSpatialGraphs} from './apps/desktop/src/renderer/src/lib/desktop-spatial-state.ts';
+import {reconcileSpatialGraphs} from './apps/desktop/src/renderer/src/lib/spatial-merge.ts';
+import fs from 'node:fs/promises';
+import {syncBuiltinESMExports} from 'node:module';
 import {AgentMuxControlServer} from './packages/core/src/public-rpc-server.ts';import {connectAgentMuxRpc} from './packages/core/src/public-rpc-client.ts';
 const dir=await mkdtemp(join(tmpdir(),'amux-name-mutant-'));const owner=new AgentMuxSpatialStateStore(join(dir,'state.json'));
 try {await owner.commit({expectedRevision:0,graph:${JSON.stringify(graph())}});
@@ -480,12 +496,29 @@ const named=await owner.mutateDisplayLabel({operationId:'tab-name',target:{kind:
 const forged=structuredClone(named.state.graph);forged.tabs[0].name='Full graph bypass';let refused=false;
 try {await owner.commit({expectedRevision:named.state.revision,graph:forged})} catch(e) {if(e.code==='NAME_AUTHORITY_CONFLICT')refused=true;else throw e}
 assert.equal(refused,true,'ordinary public graph owner must reject label bypass');
-let merged=null;try {merged=reconcileSpatialGraphs(before.graph,local,named.state.graph).graph} catch {}
+const {graph:merged,conflicts}=reconcileSpatialGraphs(before.graph,local,named.state.graph);
+assert.deepEqual(conflicts, [], 'local layout edits must not conflict with an acknowledged name');
 assert.equal(merged?.tabs[0]?.name,'Current choice','Renderer rebase must keep current remote label');
 assert.equal(merged?.resources['region:private-region']?.unsentDraft,'local thought');console.log('NAME_MUTATION_GREEN');
-globalThis.__NAME_FAIL_PATH=owner.path;let partial=null;try {partial=await owner.mutateDisplayLabel({operationId:'partial',target,value:'Applied unknown',source:'manual',expectedNameRevision:1},ctx)}catch{}
+// Fail only the parent sync following this actual replacement, not a backup or lock write.
+const open = fs.open
+fs.open = async (path, ...args) => {
+  const handle = await open(path, ...args)
+  if (path === dir && args[0] === 'r') {
+    const sync = handle.sync.bind(handle)
+    handle.sync = async () => {
+      const saved = JSON.parse(await fs.readFile(owner.path, 'utf8'))
+      if (saved.graph.resources[${JSON.stringify(AGENTMUX_DISPLAY_LABEL_RESOURCE)}]?.records.at(-1)?.id === 'partial')
+        throw new Error('Private directory ACK failed')
+      return sync()
+    }
+  }
+  return handle
+}
+syncBuiltinESMExports()
+let partial=null;try {partial=await owner.mutateDisplayLabel({operationId:'partial',target,value:'Applied unknown',source:'manual',expectedNameRevision:1},ctx)}catch{}
 assert.equal(partial?.applied,true,'post-replace application must remain visible');assert.equal(partial?.diskDurability,'unconfirmed','post-replace must not claim durable ACK');
-delete globalThis.__NAME_FAIL_PATH;await owner.confirmNameCommit('partial');assert.equal((await owner.queryNameChanges({target})).records.at(-1).actual,'Applied unknown');
+fs.open=open;syncBuiltinESMExports();await owner.confirmNameCommit('partial');assert.equal((await owner.queryNameChanges({target})).records.at(-1).actual,'Applied unknown');
 const server=new AgentMuxControlServer({spatialState:owner,socketPath:owner.path+'.sock'});await server.start();const rpc=await connectAgentMuxRpc({endpoint:{transport:'unix',path:server.path}});
 try {let report=null;try {report=await rpc.call('space.rename',{tabId:'private-tab',name:'Actual public choice',expectedNameRevision:1})}catch{}
 assert.equal(report?.override,'Actual public choice','public rename must admit the exact name revision through the real envelope');assert.equal(report.record.context.actor.kind,'device');}
@@ -498,11 +531,6 @@ finally{await rpc.dispose();await server.stop();}
         banner: { js: "import { createRequire as createNameProofRequire } from 'node:module'; const require = createNameProofRequire(import.meta.url);" },
         define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, plugins: [{ name: 'one-loaded-name-counterfactual', setup(plugin) {
           plugin.onLoad({ filter: /\.(?:ts|tsx)$/ }, async args => {
-            if (args.path === resolve(root, 'packages/core/src/durable-write.ts')) {
-              const source = await readFile(args.path, 'utf8'), anchor = 'await syncDirectory(dirname(path), options.requireDirectorySync === true)'
-              expect(source.split(anchor)).toHaveLength(2)
-              return { contents: source.replace(anchor, "if (globalThis.__NAME_FAIL_PATH === path) throw new Error('Private directory ACK failed'); " + anchor), loader: 'ts' }
-            }
             if (!mutation) return
             if (args.path !== resolve(root, mutation.path)) return
             const source = await readFile(args.path, 'utf8'); expect(source.split(mutation.old)).toHaveLength(2)
@@ -514,21 +542,14 @@ finally{await rpc.dispose();await server.stop();}
       const execution = spawnSync(process.execPath, [file], { cwd: root, encoding: 'utf8', timeout: 20000,
         env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_') && key !== 'NODE_OPTIONS')) })
       const log = execution.stdout + execution.stderr
-      await writeFile(join(output, id + '.log'), log); await writeFile(join(output, id + '-inputs.json'), JSON.stringify(bundle.metafile))
-      return { loaded, green: execution.status === 0 && log.includes('NAME_MUTATION_GREEN'), red: execution.status !== 0 && log.includes('AssertionError') }
+      if (execution.error) throw execution.error
+      const red = execution.status !== 0 && mutation !== undefined && log.includes('AssertionError [ERR_ASSERTION]: ' + mutation.failure)
+      if (execution.status !== 0 && !red) throw new Error(id + ': ' + log.slice(-1800))
+      return { loaded, green: execution.status === 0 && log.includes('NAME_MUTATION_GREEN'), red }
     }
-    const prior = await readFile(join(output, 'label-proof.json'), 'utf8').then(value => JSON.parse(value)).catch(() => null)
     expect((await run('loaded-baseline')).green).toBe(true)
     for (const item of cases) {
       const original = await readFile(resolve(root, item.path), 'utf8'); hashes[item.path] = hash(original)
-      const recorded = prior?.mutations?.find((row: typeof rows[number]) => row.id === item.id)
-      // Existing counterfactuals are reused only at their identical production
-      // bytes. The newly found public parser boundary always runs a fresh RED.
-      if (item.id !== 'public-name-revision-envelope' && recorded?.red && recorded.restored && recorded.green &&
-          recorded.loaded.includes(item.path) && prior.sourceHashes[item.path] === hashes[item.path]) {
-        rows.push({ ...recorded, bridge: 'Exact production bytes match the previously executed loaded RED/restore/GREEN.' })
-        continue
-      }
       const red = await run(item.id + '-red', item); expect(red.red, item.id).toBe(true)
       const restored = hash(await readFile(resolve(root, item.path), 'utf8')) === hashes[item.path]; expect(restored).toBe(true)
       const green = await run(item.id + '-green'); expect(green.green, item.id).toBe(true)
@@ -544,22 +565,23 @@ finally{await rpc.dispose();await server.stop();}
     for (const [path, anchor] of callers) {
       const source = await readFile(resolve(root, path!), 'utf8'); expect(source).toContain(anchor!); hashes[path!] = hash(source)
     }
-    expect(rows).toHaveLength(5); expect(callers.length).toBeGreaterThan(0)
-    await writeFile(join(output, 'label-proof.json'), JSON.stringify({ passed: true, sourceHashes: hashes, mutations: rows, callers,
+    expect(rows).toHaveLength(5)
+    await mkdir(proofDirectory, { recursive: true })
+    await writeFile(join(proofDirectory, 'label-proof.json'), JSON.stringify({ passed: true, sourceHashes: hashes, mutations: rows, callers,
       userRuntimeTouched: false, cleanup: { exactSourceUntouched: true, privateFixturesRemoved: true },
       scope: 'Loaded isolated source bundles exercise actual Spatial owner and Renderer rebase; compiled public/UI callers and process restart are independently covered by GUI receipt.' }, null, 2))
-  }, 60000)
+  }, 120000)
 })
 
 it.each(['launch', 'derived'] as const)('actual launch keeps %s name provenance for both Session and Tab', async source => {
   const { owner, launcher, directory } = await appFixture()
   vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => {
     const session: Extract<SessionSnapshot, { kind: 'agent' }> = { id: input.agentSessionId!, kind: 'agent', providerId: 'codex', executorId: 'private',
-      hostId: 'private-host', workspacePath: directory, label: 'Private', createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1), processState: 'running',
+      hostId: 'local', workspacePath: directory, label: 'Private', agentSessionUpdatedAt: _reshape_fixtureEpoch(0, 0, 1), createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1), processState: 'running',
       status: { state: 'running', source: 'run-process', observedAt: _reshape_fixtureEpoch(0, 0, 1) }, latestOutputBytes: 0,
       capabilities: { terminal: true, timeline: 'streaming', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
-      control: { kind: 'agent', hostId: 'private-host', agentSessionId: input.agentSessionId!, run: { runId: 'private-created-run' } } }
-    return { created: agentCreationFixture(session), projectionFailures: [], session, timeline: { agentSessionId: session.id, revision: 0, items: [] } }
+      control: { kind: 'agent', hostId: 'local', agentSessionId: input.agentSessionId!, run: { runId: 'private-created-run' } } }
+    return { created: projectDesktopRecoverySession(agentCreationFixture(session)), projectionFailures: [], session, timeline: { agentSessionId: session.id, revision: 0, items: [] } }
   })
   await useAppStore.getState().launchAgent('private', '', 'private-group', { tabId: launcher.id, regionId: launcher.layout.activeRegionId }, undefined,
     { agentName: 'Report recovery · PMO', tabName: 'Report recovery · PMO', ...(source === 'derived' ? { nameSource: source } : {}) })
@@ -574,24 +596,47 @@ it.each(['launch', 'derived'] as const)('actual launch keeps %s name provenance 
   await prepareRendererUpdate()
 })
 
-it('a failed PMO preparation retains a readable launcher name in the original durable name owner', async () => {
+it('retains the original Goal launcher name, draft and request identity across failed PMO retries', async () => {
   const { owner, directory } = await appFixture(), before = useAppStore.getState()
   const goal = { id: 'original-goal', title: 'Report recovery', description: 'Discuss the original outcome', status: 'backlog' as const,
     priority: 'normal' as const, projectId: null, projectName: null, sessionIds: [], createdAt: _tailRefreshFixtureEpoch(0, 0, 1), updatedAt: _tailRefreshFixtureEpoch(0, 0, 1), source: 'default-topic' as const }
-  const launch = vi.fn(), prepare = vi.spyOn(api.scratch, 'ensureTopic').mockRejectedValue(new Error('Private preparation unavailable'))
-  useAppStore.setState({ config: { ...before.config!, workspaces: [...before.config!.workspaces,
-    { id: SCRATCH_WORKSPACE_ID, name: 'Private Topics', path: join(directory, 'scratch'), hostId: 'private-host', kind: 'scratch' }] },
-    demands: { [goal.id]: goal }, demandPmoTabIds: {}, launchAgent: launch })
-  const tabId = await useAppStore.getState().requestDemandPmoTask(goal.id, 'grill')
-  await vi.waitFor(async () => expect(displayLabel((await owner.readForLayout())!.graph, { kind: 'tab', id: tabId }))
-    .toMatchObject({ value: 'Report recovery · PMO', source: 'derived', nameRevision: 1 }))
-  const state = useAppStore.getState(), tab = state.tabs[tabId]!
-  expect(tab.regions[tab.layout.activeRegionId]).toMatchObject({ kind: 'launcher' })
-  expect(tab.name).toBe('Report recovery · PMO')
-  expect(state.agentComposerDrafts[tab.layout.activeRegionId]).toBe('Clarify goal')
-  expect(state.agentComposerNotes[tab.layout.activeRegionId]).toContain('collect the original delegated reports')
-  expect(state.demands[goal.id]).toEqual(goal)
-  expect(prepare).toHaveBeenCalledTimes(1)
-  expect(launch).not.toHaveBeenCalled()
-  await prepareRendererUpdate()
+  const tabId = 'original-discussion', regionId = initialWorkbenchRegionId(tabId), name = 'Report recovery · PMO'
+  const tab = { ...createWorkbenchTab(tabId, { regionId, kind: 'launcher', workspaceId: SCRATCH_WORKSPACE_ID }), topicId: PMO_TEAMS_TOPIC_ID }
+  const launch = vi.fn(), key = goalDiscussionRequestKey(goal.id, 'grill'), note = 'Keep the original delegated reports'
+  const handoff = vi.spyOn(api.goals, 'handoffDiscussion').mockImplementation(input => contributeGoalDiscussionBinding({ spatial: owner, ...input }))
+  const execute = vi.spyOn(api.goals, 'execute').mockRejectedValue(new Error('Original Goal Host unavailable'))
+  try {
+    useAppStore.setState({ config: { ...before.config!, workspaces: [...before.config!.workspaces,
+      { id: SCRATCH_WORKSPACE_ID, name: 'Private Topics', path: join(directory, 'scratch'), hostId: 'local', kind: 'folder' }] },
+      tabs: { ...before.tabs, [tabId]: tab }, layouts: { ...before.layouts, [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('pmo-group', [tabId]) },
+      demands: { [goal.id]: goal }, demandPmoTabIds: {}, goalDiscussionRequests: {}, launchAgent: launch,
+      agentComposerNotes: { [regionId]: note } })
+    await useAppStore.getState().retryWorkbenchSave()
+    const target = { kind: 'tab', id: tabId }, operationId = 'original-discussion-name'
+    await owner.mutateDisplayLabel({ target, operationId, value: name, source: 'derived', expectedNameRevision: 0 }, { ...ui, source: 'derived' })
+    // Register the original workface before exposing its saved handoff to the discussion action.
+    useAppStore.setState({ demandPmoTabIds: { [goal.id]: tabId } })
+    let requestId: string | undefined
+    for (const draft of ['Clarify goal', 'Clarify goal with my latest edits']) {
+      useAppStore.getState().setAgentComposerDraft(regionId, draft)
+      await expect(useAppStore.getState().requestDemandPmoTask(goal.id, 'grill')).rejects.toThrow('Original Goal Host unavailable')
+      const state = useAppStore.getState(), held = state.goalDiscussionRequests[key]!
+      expect(held).toMatchObject({ goalId: goal.id, mode: 'grill', requestId: expect.stringMatching(/\S/) })
+      requestId ??= held.requestId
+      expect(held.requestId).toBe(requestId)
+      expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ operation: 'demand.discuss', demandId: goal.id, mode: 'grill', requestId }))
+      expect(state.tabs[tabId]?.name).toBe(name)
+      expect(state.tabs[tabId]?.regions[regionId]).toMatchObject({ kind: 'launcher' })
+      expect(state.demands[goal.id]).toEqual(goal)
+      expect(state.agentComposerDrafts[regionId]).toBe(draft)
+      expect(useAppStore.persist.getOptions().partialize!(state)).toMatchObject({ agentComposerDrafts: { [regionId]: draft },
+        agentComposerNotes: { [regionId]: note }, goalDiscussionRequests: { [key]: held } })
+      const saved = (await new AgentMuxSpatialStateStore(owner.path).read())!
+      expect(readGoalDiscussionBinding(saved.graph, goal.id)).toMatchObject({ tabId, regionId, recipient: { kind: 'launcher' } })
+      expect(displayLabel(saved.graph, target)).toMatchObject({ value: name, source: 'derived', nameRevision: 1, operationId })
+    }
+    expect(handoff).toHaveBeenCalledWith({ goalId: goal.id, binding: expect.objectContaining({ tabId, regionId, recipient: { kind: 'launcher' } }) })
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(launch).not.toHaveBeenCalled()
+  } finally { await prepareRendererUpdate() }
 })

@@ -44,7 +44,7 @@ class Records implements NameChangeRecordPort {
   }
 }
 function config(): AppConfig {
-  return { appearance: structuredClone(DEFAULT_CONFIG.appearance), executors: { worker: { label: 'Worker' } }, composerShortcuts: [{ id: 'prompt', label: 'Prompt' }],
+  return { appearance: structuredClone(DEFAULT_CONFIG.appearance), executors: { worker: { label: 'Worker' } }, composerShortcuts: [{ id: 'prompt', keyword: 'explain', label: 'Prompt', body: 'Explain the selection' }],
     hosts: [{ id: 'local', kind: 'local', label: 'Local' }], workspaces: [{ id: 'project', name: 'Project' }],
     toolkit: { tools: [{ id: 'script', name: 'Script', actions: [{ id: 'run', label: 'Run' }] }] } } as unknown as AppConfig
 }
@@ -59,7 +59,7 @@ describe('names owned by existing Desktop objects', () => {
       composerShortcuts: value.composerShortcuts!.map(prompt => ({ ...prompt, label: 'Renamed Prompt' })),
       hosts: value.hosts.map(host => ({ ...host, label: 'Renamed Host' })),
       workspaces: value.workspaces.map(workspace => ({ ...workspace, name: 'Renamed Project' })),
-      toolkit: { ...value.toolkit, tools: value.toolkit!.tools!.map(tool => ({ ...tool, name: 'Renamed Script',
+      toolkit: { ...value.toolkit, tools: value.toolkit!.tools!.map(tool => !('actions' in tool) ? tool : ({ ...tool, name: 'Renamed Script',
         actions: tool.actions!.map(action => ({ ...action, label: 'Renamed Action' })) })) }
     })))
     expect(records.rows.map(row => row.target.kind)).toEqual(['executor', 'prompt', 'host', 'workspace', 'toolkit', 'toolkit-action'])
@@ -194,7 +194,7 @@ describe('names owned by existing Desktop objects', () => {
   })
   it('uses the admitted Control identity across the Renderer relay, refuses another target and expires with the request', async () => {
     const bridge = new DesktopControlIpcBridge({ isAvailable: () => true, sendRequest: vi.fn(), sendCancellation: vi.fn() })
-    const request = { schemaVersion: 1, requestId: 'control-id', operation: 'demand.update', demandId: 'goal', patch: { title: 'Requested' } } as const
+    const request = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'control-id', operation: 'demand.update', demandId: 'goal', patch: { title: 'Requested' } } as const
     const result = nameChangeRequests.run({ context, operationId: request.requestId }, () => bridge.execute(request))
     const matches = (value: { operation: string; demandId?: string }) => value.operation === 'demand.update' && value.demandId === 'goal'
     expect(bridge.nameRequest(request.requestId, matches)).toEqual({ context, operationId: request.requestId })
