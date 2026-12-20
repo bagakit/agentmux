@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { bridge as preload, owningBridge } from './helpers/first-execution-ipc-bridge'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
