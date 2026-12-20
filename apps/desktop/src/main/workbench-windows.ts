@@ -67,6 +67,7 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
   private focusIssue: WorkbenchWindowDocument | null = null
   private windowFocus: WindowFocusObservation | null = null
   private quitting = false
+  private geometryRevision = 0
   private disposed = false
   private readonly windows = new Map<string, ManagedWindow>()
   private readonly byTarget = new Map<string, ManagedWindow>()
@@ -261,6 +262,9 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
     let geometrySave: ReturnType<typeof setTimeout> | undefined
     const resized = () => {
       if (window.isDestroyed()) return
+      // A debounced intermediate position may already have reached disk
+      // even if this move returns to the bounds captured at Quit.
+      this.geometryRevision++
       record.geometry = this.geometry(window)
       clearTimeout(geometrySave)
       geometrySave = setTimeout(() => { void this.persistWindows() }, 150)
@@ -349,17 +353,17 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
     return null
   }
 
-  private captureQuitGeometry(): Map<number, WindowGeometry> {
+  private captureQuitGeometry() {
     const captured = new Map<number, WindowGeometry>()
     for (const record of this.windows.values()) {
       if (!record.native || record.native.isDestroyed()) continue
       record.geometry = this.geometry(record.native)
       captured.set(record.native.id, record.geometry)
     }
-    return captured
+    return { bounds: captured, revision: this.geometryRevision }
   }
 
-  private async saveQuitArrangement(): Promise<Map<number, WindowGeometry>> {
+  private async saveQuitArrangement() {
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new AbortController()
     const save = async () => {
@@ -367,7 +371,7 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
       deadline.signal.throwIfAborted()
       const captured = this.captureQuitGeometry()
       // Unread original arrangement, with no new native window, is not permission to overwrite it.
-      if (this.storageWritable || captured.size) {
+      if (this.storageWritable || captured.bounds.size) {
         if (!await this.persistWindows()) throw new Error('The original window arrangement is not yet durable. Current windows are retained; retry saving before Quit.')
         for (const operation of this.operations.values()) {
           deadline.signal.throwIfAborted()
