@@ -82,6 +82,8 @@ export class ObjectCliProbe {
 export function objectCliSeedFixtures(input: string): Record<string, string[]> {
   const ids = { agent: 'SID', region: 'R', zone: 'Z', space: 'S', goal: 'G' }
   return {
+    'agent.spawn.mounted': ['--region', ids.region, '--runtime', 'receiver', '--executor', 'E', '--operation-id', 'OP'],
+    'agent.spawn.mounted.inspect': ['--region', ids.region, '--runtime', 'receiver', '--operation-id', 'OP'],
     'settings.executors.discover': ['--host', 'local'],
     'settings.executors.unregister': ['E', '--host', 'local', '--registration-revision', 'registration-original'],
     'settings.executors.register': ['E', '--host', 'local', '--input', input],
