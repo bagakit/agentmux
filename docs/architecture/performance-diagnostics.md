@@ -50,6 +50,8 @@ Focus 导航、菜单和讨论入口共用原位置解析。选定原 Tab 与 Re
 
 若样式阶段报告的元素很少而排版耗时较高，还要数同一线程上嵌套在 `Layout` 内的 `StyleResolver::ResolveStyle`。`Invalidation set invalidates subtree` 里的选择器可来自不同界面。用同一节点核对伪类、失效集合与受影响子树，在重新加载的页面上验证修改。无障碍序列化耗时和树中实际变化的节点数分别记录。
 
+窗口跨过宽高断点时，如果根节点出现 `PropertyRegistration` 并伴随整页重算，先对比断点两侧和同侧的等量缩放。Electron 的[桌面样式构建](../../apps/desktop/scripts/viewport-media.ts)在原声明位置用 `if(media(…): …; else: revert-rule)` 表达尺寸条件。这样 Chromium 可以按使用条件的元素更新，条件失效时恢复原有级联。只转换 Desktop Renderer 与 client-ui 的普通规则，媒体类型、嵌套规则、关键帧和第三方样式保留原文。升级 Electron 或调整样式构建时，运行[窗口断点回归](../../apps/desktop/scripts/verify-viewport-media.mjs)，对照同一份样式的计算值、资源加载与解析次数。
+
 Focus 的回归场景覆盖两种触发方式。等值改写分组的偏移、宽度和列数，核对网格几何与重算元素数。再勾选、取消同一张卡片，核对[工具条和末行空间](../design/presentation/focus-context.md)同步变化，且两次均不使看板整棵子树失效。
 
 显式 Renderer 时间线请求 Chromium 的 `devtools.timeline.stack`，在平台实际提供时保留脚本触发样式或布局的调用位置；它不是完整 CPU 采样，也不保证每个事件都有栈。节点级 invalidation tracking 不属于默认录制。回执的 `requestedCategories` 保存原 producer 当时请求的类别与顺序，不与当前 reader 的录制列表强制相等；读取旧原件不能补造当时没有的栈。调用栈中的名称和 URL 只随原显式材料导出，不写入普通安全诊断投影。
