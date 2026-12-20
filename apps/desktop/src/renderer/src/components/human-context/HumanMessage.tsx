@@ -17,6 +17,7 @@ import { type Message, preview, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
 import { MatchText, MessageContent, projectedText, quotedText, useCardReading } from './MessageContent'
 import { MessageReference, referenceText } from './MessageReference'
+import { CopyContextLink } from './CopyContextLink'
 import { ExpandedMessageGallery } from './MessageAttachments'
 
 const minute = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -255,7 +256,9 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
           onClick={e => showInChat(e.currentTarget)}>Show in chat<SemanticIcon name="navigation.forward" size={12} /></button>} metadata={null} details={null}
       renderBody={() => <ConversationMessageBody>
         {event.parentId && link}
-        {children ?? (!missing && <MessageText source={source} event={event} revision={revision} />)}
+        <CopyContextLink source={source} message={{ sequence: event.sequence, id: event.id }}>
+          {children ?? (!missing && <MessageText source={source} event={event} revision={revision} />)}
+        </CopyContextLink>
         {!!event.reactions?.length && <MessageReactions groups={event.reactions} />}
         <HookActivity event={event} />
         {!event.parentId && link}
