@@ -1,32 +1,41 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
-import { act, type ReactNode } from 'react'
+import { act, type ComponentProps, type ReactNode } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { beforeEach, afterEach, describe, it, expect, vi, type MockInstance } from 'vitest'
-import type { AgentSessionHistoryPage, AgentSessionUserMessage, AgentTimelineSnapshot } from '@agentmux/core'
+import type { AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
 import type { SessionSnapshot, AppConfig } from '../src/shared/contracts'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
-import type { DescribeSpeaker } from '@agentmux/client-ui/conversation-speaker'
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
+import { TerminalServiceNotices } from '../src/renderer/src/components/TerminalServiceNotices'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 
-// Caller qualification with controlled leaf props and history I/O. Store, hook and projector are real.
-// Shared body/axis rendering is covered by conversation-native-user-messages.integration.test.tsx;
-// this suite does not claim a Provider writer, physical geometry or a live Run.
-type ActivityBoundary = { conversationReading?: { reference: import('../src/shared/contracts').SessionHistoryReference; enabled: boolean; nativeSourceFacts?: import('../src/shared/agent-native-source').AgentNativeSourceFacts; opened?: boolean; onClose?: () => void }; sessionId?: string; userMessages?: readonly AgentSessionUserMessage[]; items?: readonly unknown[]; describeSpeaker?: DescribeSpeaker; readingNotice?: ReactNode; readingAction?: ReactNode; displayState?: string }
+// Keep the real terminal notice owner. The history-body case also mounts the actual
+// ActivityView and original Core reader. Other cases inspect SessionPane's boundaries.
+type ActivityBoundary = ComponentProps<typeof import('../src/renderer/src/components/ActivityView').ActivityView>
 const captured = vi.hoisted(() => ({ activities: [] as ActivityBoundary[], terminalSessions: [] as SessionSnapshot[] }))
-vi.mock('../src/renderer/src/components/ActivityView', () => ({ ActivityView: (props: ActivityBoundary) => {
-  captured.activities.push(props)
-  return <div data-leaf="activity" data-session={props.sessionId ?? 'absent'}>{props.readingNotice}{props.readingAction}{(props.items ?? []).map((item:any)=><p key={item.id}>{item.content}</p>)}{props.conversationReading?.opened ? <nav data-leaf="reading"><button type="button" onClick={props.conversationReading.onClose}>Return</button></nav> : null}{props.userMessages?.map(item => <span key={item.id} data-record-id={item.id}>{item.content}</span>)}</div>
-} }))
-vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({session}: {session: SessionSnapshot}) => { captured.terminalSessions.push(session);return <div data-leaf="terminal" /> } }))
+let reading: Awaited<ReturnType<typeof conversationPagePortFixture>> | undefined
+vi.mock('../src/renderer/src/components/ActivityView', async importOriginal => {
+  const { ActivityView } = await importOriginal<typeof import('../src/renderer/src/components/ActivityView')>()
+  return { ActivityView: (props: ActivityBoundary) => {
+    captured.activities.push(props)
+    return reading ? <ActivityView {...props} /> : <div data-leaf="activity">{props.readingNotice}{props.readingAction}</div>
+  } }
+})
+vi.mock('../src/renderer/src/components/TerminalView', () => ({
+  TerminalView: ({ session, visible, readOnly, resumeFeedback }: { session: SessionSnapshot; visible: boolean; readOnly: boolean; resumeFeedback?: ComponentProps<typeof TerminalServiceNotices>['resumeFeedback'] }) => {
+    captured.terminalSessions.push(session)
+    return <div data-leaf="terminal" data-readonly={readOnly}><TerminalServiceNotices scope={session.id} visible={visible}
+      {...(resumeFeedback ? { resumeFeedback } : {})} reveal={null} replayGeometry={null} viewportSync={null} continuation={null} /></div>
+  }
+}))
 
 vi.mock('../src/renderer/src/components/AgentSessionComposer', () => ({ AgentSessionComposer: ({sessionId,disabled=false}: {sessionId:string;disabled?:boolean}) => <div data-leaf="composer" data-session={sessionId} data-disabled={String(disabled)} /> }))
 vi.mock('../src/renderer/src/components/AgentRegionHeader', () => ({ AgentRegionHeader: ({sessionId,onHistory}: {sessionId:string;onHistory?:()=>void}) => <header data-leaf="header" data-session={sessionId}>{onHistory ? <button type="button" onClick={onHistory}>History</button> : null}</header> }))
 vi.mock('../src/renderer/src/components/SessionConnectingSurface', () => ({ SessionConnectingSurface: () => <div data-leaf="connecting" /> }))
 vi.mock('../src/renderer/src/components/SessionResultReview', () => ({ SessionResultReview: () => null }))
-vi.mock('../src/renderer/src/components/AgentLifecycleFeedback', () => ({ AgentLifecycleFeedback: () => null }))
 vi.mock('@agentmux/client-ui/components/AgentInteractionCard', () => ({ AgentInteractionCard: () => <div data-leaf="interaction" /> }))
 vi.mock('../src/renderer/src/components/OpenDestinationBar', () => ({ OpenDestinationPopover: () => null }))
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
@@ -43,7 +52,21 @@ async function render(node:ReactNode){await act(async()=>root.render(node));awai
 function seed(session:SessionSnapshot,mode:'activity'|'terminal'='activity'){useAppStore.setState({config,tabs:{tab:createWorkbenchTab('tab',{regionId:'region',workspaceId:'ws',kind:'agent',phase:'attached',sessionId:session.id})},sessions:[session],pendingAgentLaunches:{},recoveryCandidates:[],runtimeOwnershipWarnings:[],viewModes:{[session.id]:mode},timelines:{[session.id]:timeline(session.id)},agentNames:{},agentComposerDrafts:{[session.id]:'UNSENT_REAL_STORE_DRAFT'},agentSteerQueues:{}})}
 function currentActivity(){expect(captured.activities.length).toBeGreaterThan(0);const props=captured.activities.at(-1);expect(props).toBeDefined();return props!}
 beforeEach(()=>{vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);localStorage.clear();container=document.createElement('div');document.body.append(container);root=createRoot(container);captured.activities=[];captured.terminalSessions=[];read=vi.spyOn(api.sessions,'historyPage').mockImplementation(async control=>page(control.agentSessionId));seed(agent('a'))})
-afterEach(async()=>{try { await act(async()=>root.unmount()) } finally { container.remove();useAppStore.setState(initial,true);vi.restoreAllMocks();vi.unstubAllGlobals();localStorage.clear() }})
+afterEach(async () => {
+  try { await act(async () => root.unmount()) }
+  finally {
+    try { await reading?.close() }
+    finally {
+      reading = undefined
+      container.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear()
+    }
+  }
+})
+function guardSessionControl() {
+  const effects = (['recover', 'write', 'submitPrompt', 'launchAgent', 'stop'] as const).map(name =>
+    vi.spyOn(api.sessions, name).mockImplementation(() => { throw new Error('Unexpected Session control: ' + name) }))
+  return () => { for (const effect of effects) expect(effect).not.toHaveBeenCalled() }
+}
 
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -155,6 +178,7 @@ describe('actual SessionPane restoration presentation',()=>{
   const original=agent('a');original.terminalFrontend={run:original.control.run,frontendId:'original-frontend',state:'unknown',backendState:'unknown',source:'managed-process',observedAt:_historyFixtureEpoch(0, 0, 100),message:'Original frontend control observation unavailable'}
   seed(original,'terminal')
   const recover=vi.spyOn(useAppStore.getState(),'recoverSession').mockResolvedValue(undefined)
+  const noControl = guardSessionControl()
   const read=vi.spyOn(api.sessions,'refresh').mockResolvedValue(original)
   await render(pane('a'))
   const terminal=container.querySelector('[data-leaf="terminal"]')!;expect(terminal).not.toBeNull()
@@ -162,7 +186,9 @@ describe('actual SessionPane restoration presentation',()=>{
   // Actual xterm bytes and geometry are qualified by the private product fixture.
   const reader=document.createElement('textarea');reader.value='Original terminal reading selection';terminal.append(reader);reader.focus();reader.setSelectionRange(9,17)
   expect(container.querySelector('.terminal-recovery')).toBeNull()
-  expect(container.querySelector('.service-disclosure')?.textContent).toContain('Original frontend control observation unavailable')
+  expect(terminal.getAttribute('data-readonly')).toBe('false')
+  expect(terminal.querySelector('.service-disclosure__trigger')?.textContent).toContain('Terminal connection unconfirmed')
+  expect(terminal.querySelector('.service-disclosure__details')?.textContent).toContain('Original frontend control observation unavailable')
   expect([...container.querySelectorAll('button')].some(button=>button.textContent?.trim()==='Resume')).toBe(false)
   const refresh=()=>[...container.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.includes('Refresh observation'))!
   expect(refresh()).toBeDefined();await act(async()=>refresh().click());await flush()
@@ -176,6 +202,7 @@ describe('actual SessionPane restoration presentation',()=>{
   read.mockResolvedValue(attached);await act(async()=>refresh().click());await flush()
   expect(read).toHaveBeenCalledTimes(3);expect(recover).not.toHaveBeenCalled();expect(container.querySelector('.service-disclosure')).toBeNull()
   expect(container.querySelector('[data-leaf="terminal"]')).toBe(terminal);expect(reader.isConnected).toBe(true)
+  noControl()
   expect(reader.value).toBe('Original terminal reading selection');expect([reader.selectionStart,reader.selectionEnd]).toEqual([9,17])
   expect(useAppStore.getState().sessions[0]?.control).toEqual(original.control);expect(useAppStore.getState().agentComposerDrafts.a).toBe('UNSENT_REAL_STORE_DRAFT')
  })
@@ -192,9 +219,25 @@ describe('actual SessionPane restoration presentation',()=>{
   expect(container.querySelector('[data-leaf="terminal"]')).toBe(terminal);expect(useAppStore.getState().agentComposerDrafts.a).toBe('UNSENT_REAL_STORE_DRAFT')
  })
  it('shows exact automatic Core starting in both original stage and retained history without a local recovery request',async()=>{
-  const original=retained('starting','interrupted-working');seed(original);const recover=vi.spyOn(useAppStore.getState(),'recoverSession'),reopen=vi.spyOn(useAppStore.getState(),'reopenRetiredSession');await render(pane('a'))
+  const original = retained('starting', 'interrupted-working')
+  const native = page(original.id)
+  reading = await conversationPagePortFixture(original.control, native.source, async () => native)
+  const noControl = guardSessionControl()
+  seed(original)
+  const recover = vi.spyOn(useAppStore.getState(), 'recoverSession'), reopen = vi.spyOn(useAppStore.getState(), 'reopenRetiredSession')
+  await render(pane('a'))
   expect(stage().getAttribute('data-loading-phase')).toBe('recovering');expect(stage().textContent).toContain('Restoring your session');expect(stage().getAttribute('aria-busy')).toBe('true')
-  await history();expect(notice().querySelector('strong')?.textContent).toBe('Restoring your session');expect(container.querySelector('[data-leaf="activity"]')?.textContent).toContain(BODY)
+  await history()
+  const record = () => container.querySelector('[data-native-record-id="record-1"]')?.textContent
+  const deadline = Date.now() + 5000
+  while (!record()?.includes(BODY) && Date.now() < deadline) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  }
+  expect(record()).toContain(BODY)
+  expect(notice().querySelector('strong')?.textContent).toBe('Restoring your session')
+  expect(reading.nativeRead).toHaveBeenCalled()
+  for (const control of reading.controls) expect(control).not.toHaveBeenCalled()
+  noControl()
   expect(currentActivity().displayState).toBe('exited');expect(recover).not.toHaveBeenCalled();expect(reopen).not.toHaveBeenCalled();unchanged(original)
  })
  it('shows pending, then starting, then healthy at the same mounted Session without changing its draft or invoking recovery',async()=>{
@@ -205,12 +248,59 @@ describe('actual SessionPane restoration presentation',()=>{
   expect(container.querySelector('.activity-feed__read-notice')).toBeNull();expect(currentActivity().displayState).toBe('running');expect(recover).not.toHaveBeenCalled();unchanged(live)
  })
  it.each(['runtime-unverified','provider-unverified','operation-unconfirmed'].flatMap(reason=>['exited','error'].map(state=>({reason,state}))))('keeps $reason with $state status explicitly unknown instead of declaring a restore failure or process exit',async({reason,state})=>{
-  const original=retained('pending',reason);original.status={...original.status,state:state as 'exited'|'error'};seed(original);await render(pane('a'));expect(stage().textContent).toContain('Session state unconfirmed');expect(stage().getAttribute('data-loading-phase')).toBe('parked');expect(stage().textContent).not.toContain('Agent process exited')
-  await history();expect(notice().querySelector('strong')?.textContent).toBe('Session state unconfirmed');unchanged(original)
+  const original = retained('pending', reason)
+  original.status = { ...original.status, state: state as 'exited' | 'error' }
+  seed(original)
+  const noControl = guardSessionControl()
+  const recover = vi.spyOn(useAppStore.getState(), 'recoverSession').mockResolvedValue(undefined)
+  const resumePending = reason === 'operation-unconfirmed'
+  const title = resumePending ? 'Recovery is not confirmed' : 'Session state unconfirmed'
+  await render(pane('a'))
+  expect(stage().textContent).toContain(title)
+  expect(stage().getAttribute('data-loading-phase')).toBe('parked')
+  expect(stage().textContent).not.toContain('Agent process exited')
+  await history()
+  expect(notice().querySelector('strong')?.textContent).toBe(title)
+  expect(recover).not.toHaveBeenCalled()
+  const action = container.querySelector<HTMLButtonElement>('[data-leaf="activity"] .session-recovery-actions > button')
+  if (resumePending) {
+    expect(action?.textContent?.trim()).toBe('Continue original')
+    expect(action?.disabled).toBe(false)
+    await act(async () => action!.click())
+    expect(recover).toHaveBeenCalledExactlyOnceWith(original.id, undefined, { trigger: 'manual', inspectTerminal: false })
+  } else {
+    expect(action?.disabled).toBe(false)
+    expect(action?.textContent?.trim()).toBe('Restore original')
+  }
+  noControl()
+  unchanged(original)
  })
- it('keeps an unobserved placeholder unknown even when its local placeholder status is error/exited',async()=>{
-  const original={...retained(),continuity:undefined,runUnobserved:true as const,processState:'exited' as const,status:{state:'error' as const,source:'run-process' as const,observedAt:_historyFixtureEpoch(0, 0, 2),detail:'Original Host observation is unavailable.'}};seed(original);await render(pane('a'))
-  expect(stage().getAttribute('data-loading-phase')).toBe('parked');expect(stage().textContent).toContain('Session state unconfirmed');await history();expect(notice().textContent).toContain('Session state unconfirmed');unchanged(original)
+ it.each(['exited', 'interrupted'] as const)('keeps an unobserved %s placeholder unknown on recovery, history and retained output', async processState => {
+  const detail = 'Original Host observation is unavailable.'
+  const original = { ...retained(), continuity: undefined, runUnobserved: true as const, processState,
+    status: { state: 'error' as const, source: 'run-process' as const, observedAt: _historyFixtureEpoch(0, 0, 2), detail } }
+  seed(original)
+  const noControl = guardSessionControl()
+  const recover = vi.spyOn(useAppStore.getState(), 'recoverSession').mockResolvedValue(undefined)
+  await render(pane('a'))
+  expect(stage().getAttribute('data-loading-phase')).toBe('parked')
+  expect(stage().textContent).toContain('Session state unconfirmed')
+  expect(stage().textContent).toContain(detail)
+  await history()
+  expect(notice().textContent).toContain('Session state unconfirmed')
+  const output = [...container.querySelectorAll<HTMLButtonElement>('[data-leaf="activity"] button')].find(button => button.textContent === 'Read original output')
+  expect(output?.disabled).toBe(false)
+  await act(async () => output!.click())
+  const banner = container.querySelector('.terminal-recovery')
+  expect(banner?.textContent).toContain('Session state unconfirmed')
+  expect(banner?.classList.contains('status--disconnected')).toBe(true)
+  expect(banner?.textContent).toContain(detail)
+  expect(banner?.textContent).not.toContain('process exited')
+  expect(captured.terminalSessions.at(-1)?.control).toEqual(original.control)
+  expect(container.querySelector('[data-leaf="terminal"]')?.getAttribute('data-readonly')).toBe('true')
+  expect(recover).not.toHaveBeenCalled()
+  noControl()
+  unchanged(original)
  })
  it.each(['foreign-session','old-run','wrong-new-run'])('does not apply %s starting to this retained or healthy Run',async mode=>{
   const original=retained('starting','interrupted-working');original.continuity={...original.continuity!,...(mode==='foreign-session'?{agentSessionId:'foreign'}:mode==='old-run'?{previousRun:{runId:'old-run'}}:{newRun:{runId:'different-new-run'}})};seed(original);await render(pane('a'))
