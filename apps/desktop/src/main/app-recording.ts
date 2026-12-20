@@ -296,6 +296,7 @@ export class AppRecordingOwner {
       record.state = active.interrupted ? 'interrupted' : record.gaps.length ? 'partial' : 'completed'
       if (active.interrupted) record.issues.push('The Desktop recording owner ended after preserving this partial artifact.')
     } catch (error) {
+      active.sampling.abort()
       unconfirmed = error instanceof RecordingObservationEnded || active.abort.signal.aborted
       record.state = active.interrupted ? 'interrupted' : unconfirmed ? 'stopping' : 'failed'; record.issues.push(issue(error))
       // A lost source must not throw away frames already encoded by this operation.
