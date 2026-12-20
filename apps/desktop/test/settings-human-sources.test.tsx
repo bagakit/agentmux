@@ -381,6 +381,19 @@ it('keeps history queries bounded and opens only the requested saved item as tex
   expect(calls.at(-1)).toEqual(['context.history', { source, limit: 10 }])
 })
 
+it('uses confirmed text from the opened item and keeps its original without another read', async () => {
+  await render()
+  await click('History')
+  const client = vi.mocked(api.userContext.call)
+  client.mockResolvedValueOnce({ source, sequence: 12,
+    event: { ...event, text: '请 @_user_1 查收' },
+    parts: [{ kind: 'text', text: '请 @林晓 查收' }] })
+  await click('View message')
+  expect(dom.container.querySelector('.context-message')?.textContent).toContain('请 @林晓 查收')
+  expect(dom.container.querySelector('.context-history details')?.textContent).toContain('请 @_user_1 查收')
+  expect(client.mock.calls).toEqual([listSources, ['context.history', { source, limit: 10 }], ['context.item', { source, sequence: 12 }]])
+})
+
 it('retries the exact page without capability hints when the original Host rejects that field', async () => {
   const client = vi.mocked(api.userContext.call)
   const second = { ...source, channelId: 'CNEXT' }
