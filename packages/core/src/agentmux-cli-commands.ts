@@ -111,6 +111,7 @@ import { parseAgentForkSource } from './agent-fork.js'
 import { parseSettingsCommand } from './settings-cli.js'
 import { parseFileReadCommand, readFileWriteBase } from './agentmux-cli-files.js'
 import { parseGitParams, parseGitOpenParams } from './public-rpc-git.js'
+import { parseAppPermissionParams } from './app-permission.js'
 import { parseAppWindowParams } from './public-rpc-windows.js'
 import { parseConversationConsumerQuery } from './conversation-consumer-query.js'
 import { parseAgentInputSubmit } from './agent-input-submit.js'
@@ -2065,6 +2066,16 @@ The receipt identifies route=supervisor for new planning requests and route=disc
       if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => key !== 'conversation')) invalid('Client observation JSON requires only conversation.')
       return { conversation: parseConversationConsumerQuery((input as Record<string, unknown>).conversation) }
     }, 'Without --input, returns the original workbench observation. JSON {conversation:{hostId,agentSessionId,expectedRunId?,consumerId?,records?}} inspects only already-mounted readers. Use source-qualified record references. Accepted and held frames, coverage, watch and exact membership remain separate facts. Inspection never opens, reads, retries, follows, sends or changes a Session/Run; absent consumers do not prove the Agent is unavailable.'),
+  command('app.permission.grant', '--session ID --run ID --window ID --document-generation ID --surface SURFACE --allow focus|capture|focus,capture [--ttl-ms N] [--operation-id ID]',
+    'Allow a local Agent Run to open or capture a specific main page for a limited time.',
+    { '--session': 'data', '--run': 'data', '--window': 'data', '--document-generation': 'data', '--surface': 'value', '--allow': 'value', '--ttl-ms': 'value', ...OP },
+    f => parseAppPermissionParams('app.permission.grant', { ...operation(f), ...fields(f, { '--session': 'agentSessionId', '--run': 'runId',
+      '--window': 'windowId', '--document-generation': 'documentGeneration', '--surface': 'surface' }),
+      allow: value(f, '--allow', true)!.split(','), ...numbers(f, { '--ttl-ms': 'ttlMs' }) }),
+    'Only the original local user may grant access. Choose the main window (target null) in app window ls and an exact page such as human-context. Default 300000 ms, maximum 3600000 ms. Replaces prior grants for this Session and page. Repeat the same operation ID to check the original grant. Every screenshot requires a visible notification. No recording, Settings, message API or arbitrary input access.'),
+  empty('app.permission.ls', 'List unexpired page grants as the original local user. Run and document identity are checked again at use.'),
+  command('app.permission.revoke', '--grant ID', 'Revoke an exact page grant as the original local user.',
+    { '--grant': 'data' }, f => parseAppPermissionParams('app.permission.revoke', { grantId: id(f, '--grant', true) })),
   command('app.window.ls', '[--operation-id ID]', 'Observe native windows and optionally the exact original presentation operation.',
     { '--operation-id': 'data' }, f => parseAppWindowParams('app.window.ls', fields(f, { '--operation-id': 'operationId' })) as Record<string, unknown>,
     'Window and document identities belong to the client. A recorded operation describes its original action, not current focus, input readiness or Run status. Unknown and unavailable observations retain original workfaces.'),
@@ -2148,7 +2159,7 @@ All destinations: [--input preserve] [--operation-id ID]`, 'Select a main Surfac
   amux app focus --surface focus --host local --session session1
   amux app inspect
 
-Only the original local user can select Human Context. This opens the page without selecting a conversation or granting message access. Capture never navigates.
+Human Context requires the original local user or an exact app permission grant for focus. This opens the page without selecting a conversation or granting message access. Capture never navigates.
 Only hosts and network-node Settings pages accept --host. Use --thread only with a Space ID. A Mote URI already names the full target. Survey selects an existing saved page or research. Choose a complete occurrence when several presentations exist.`,
     '--surface survey with --browser BROWSER --region REGION selects that exact saved page; --zone ZONE selects an existing saved research. Optional --display-workspace, --group, --tab, --region name one complete original occurrence. Selection does not collect an unsaved target or change Work selection; it preserves input and reports the actual Survey choice, presentation and save independently. Read space survey-list and space ls --presentation first. --mote SPACE_ID opens the exact persistent Mote logical Main; --thread EVENT_ID opens its original linked work event. This never selects a member by title or starts another Agent. Mote navigation preserves input; URI and CLI use the same typed focus owner. --close-settings closes only the original Settings overlay, retaining its mounted editors and drafts without synthetic input focus. --settings-section ID opens the exact registered Settings page without changing the retained main Surface or workface. Read overlays.settingsPage.sectionIds and its actual selected sectionId/visible from app inspect; unknown pages leave the original page and drafts intact. Navigation does not save preferences or submit input. --host HOST --session SID reveals that exact original Agent in Focus list, preserving existing filters with one explained temporary reveal. Both identities are required; map view and input transfer are invalid. app inspect reports focus.agent with its actual card presentation, never just the selected Surface. --view is valid only with --surface focus. list shows execution contexts; map opens the same collaboration map. Omitting --view preserves the current Focus view. Space always presents the original workbench. app inspect reports selection.focusView separately from actual presentation and input; a retained Region selection does not prove its content is visible. Navigation preserves eligible conversation input; it never creates Agents, moves Regions, reads message bodies or transfers input to the map.'),
   { ...command('knowledge.memory', '--input FILE|-', 'Register an authorized lasting change, check for a missing draft, or verify scoped recall.',

@@ -130,6 +130,7 @@ import { inspectNotebook, isNotebookAddressId, notebookFingerprint, parseNoteboo
 import { isTopicMethod, parseTopicParams, parseTopicResult } from './public-rpc-topics.js'
 import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFileCreateParams, parseFileCreateResult, parseFileWriteParams, parseFileWriteResult, parseFileRestoreParams, parseFileRestoreResult, parseFileUndoParams, parseFileUndoResult, parseFileReadParams, parseFileReadResult, parseFileListParams, parseFileListResult } from './public-rpc-files.js'
 import { isGitMethod, parseGitParams, parseGitResult } from './public-rpc-git.js'
+import { isAppPermissionMethod, parseAppPermissionParams, parseAppPermissionResult } from './app-permission.js'
 import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult } from './app-capture.js'
 import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams } from './public-rpc-windows.js'
 import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult } from './public-rpc-schedules.js'
@@ -467,6 +468,7 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
     if (isMoteAvatarWriteMethod(method)) return parseMoteAvatarWriteResult(method, value, parseMoteAvatarWriteParams(method, params)) as unknown as Record<string, unknown>
     if (isMoteAvatarSeriesMethod(method)) return parseMoteAvatarSeriesResult(method, value, parseMoteAvatarSeriesParams(method, params)) as unknown as Record<string, unknown>
     if (isCaptureSequenceMethod(method)) return parseCaptureSequenceResult(value, parseCaptureSequenceParams(method, params)) as unknown as Record<string, unknown>
+    if (isAppPermissionMethod(method)) return parseAppPermissionResult(method, value, parseAppPermissionParams(method, params)) as unknown as Record<string, unknown>
     if (isAppCaptureMethod(method)) return parseAppCaptureResult(method, value, parseAppCaptureParams(method, params)) as unknown as Record<string, unknown>
     if (isAppWindowMethod(method)) return parseAppWindowPage(method, value, parseAppWindowParams(method, params)) as unknown as Record<string, unknown>
     if (isGitMethod(method)) return parseGitResult(method, value, parseGitParams(method, params)) as unknown as Record<string, unknown>
