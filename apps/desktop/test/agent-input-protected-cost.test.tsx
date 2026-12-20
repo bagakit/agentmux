@@ -46,7 +46,7 @@ function expectOriginalInputs(original: readonly HTMLElement[]) {
   expect(current).toHaveLength(original.length)
   original.forEach((node, index) => expect(current[index]).toBe(node))
 }
-async function openReading() {
+async function openReading(): Promise<AgentConversationReadPage> {
   await render(true)
   await waitForAgentCardReading(() => {
     expect(inputs()).toHaveLength(captured.length)
@@ -151,7 +151,7 @@ it('settles the original batch once, parks the accepted view and preserves DOM, 
     resolve({ ...reference, source, items: native().items, checkpoint, more: false })
     await pending
   })
-  const accepted = await pending
+  const accepted: AgentConversationReadPage = await pending
   expect(accepted.window.id).toBe(opening.window.id)
   expect(accepted.items.some(row => row.kind === 'item' && row.item.event.reference?.source.kind === 'native' &&
     row.item.event.reference.source.recordId === 'native-original')).toBe(true)
