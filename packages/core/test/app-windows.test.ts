@@ -14,7 +14,7 @@ import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { parseAppWindowPage, parseAppWindowParams, type AgentMuxRpcWindowsOwner,
   type AppWindowDescriptor, type AppWindowOperation, type AppWindowPage, type AppWindowTarget } from '../src/public-rpc-windows.js'
 
-const target: AppWindowTarget = { kind: 'region', displayWorkspaceId: 'original-display', groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' }
+const target = { kind: 'region', displayWorkspaceId: 'original-display', groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' } satisfies AppWindowTarget
 const actor = { kind: 'user', id: 'original-user' } as const
 const input = { operationId: 'open-original', target }
 const original: AppWindowDescriptor = { windowId: 'original-window', documentGeneration: 'original-document', target,
@@ -31,9 +31,13 @@ beforeAll(async () => {
     banner: { js: "import {createRequire as windowRequire} from 'node:module'; const require=windowRequire(import.meta.url);" }, logLevel: 'silent' })
 })
 afterAll(async () => { for (const server of servers) await server.stop(); if (directory) await rm(directory, { recursive: true, force: true }) })
-async function run(args: string[], endpoint: string) {
+async function run(args: string[], endpoint: string, credentials?: { agentSessionId: string; capability: string }) {
   const env: NodeJS.ProcessEnv = { ...process.env, AGENTMUX_RPC_ENDPOINT: endpoint }
   for (const key of ['AGENTMUX_AGENT_SESSION_ID', 'AGENTMUX_AGENT_CAPABILITY', 'AGENTMUX_CLI_CALLER']) delete env[key as keyof typeof env]
+  if (credentials) {
+    env.AGENTMUX_AGENT_SESSION_ID = credentials.agentSessionId
+    env.AGENTMUX_AGENT_CAPABILITY = credentials.capability
+  }
   return await new Promise<{ code: number; stdout: string; stderr: string }>((accept, reject) => {
     const child = spawn(process.execPath, [cli, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] }); let stdout = '', stderr = ''
     child.stdout.on('data', bytes => { stdout += bytes }); child.stderr.on('data', bytes => { stderr += bytes })
@@ -248,8 +252,23 @@ it('uses an isolated CLI, Host and Desktop to grant, narrow and revoke only the 
   const client = Object.assign(owner.client, { runtimeOwnerIdentity: () => ({ runtimeId: 'fixture-runtime', availability: 'connected' }) })
   const coreClients = () => [{ hostId: 'local', client: client as never }]
   const effects: unknown[] = []
+  let holdNext: (() => Promise<void>) | undefined
   const desktop = new AgentMuxControlServer({ socketPath: join(directory, 'desktop.sock'), coreClients,
-    windows: { call: async () => ({ recordedOperation: null, windows: [main] }) },
+    windows: { call: async () => {
+      const wait = holdNext
+      holdNext = undefined
+      await wait?.()
+      return { recordedOperation: null, windows: [main] }
+    } },
+    captures: {
+      call: async () => { throw new Error('No pixels requested by this navigation test') },
+      scroll: async (input, context) => {
+        await context.assertCurrent?.()
+        expect(context.authorizedPage).toMatchObject({ action: 'scroll', agentSessionId: 'managed' })
+        effects.push(input)
+        return { ...input, outcome: 'moved' }
+      }
+    },
     async execute(request, _names, context) {
       if (request.operation !== 'focus') throw new Error('Unexpected operation')
       context?.signal?.throwIfAborted()
@@ -299,7 +318,20 @@ it('uses an isolated CLI, Host and Desktop to grant, narrow and revoke only the 
     await expect(agent.call('app.focus', request)).rejects.toMatchObject(denied)
     expect((await run(['app', 'permission', ...args], 'unix:' + host.path)).code).not.toBe(0)
     expect(await command(['ls'])).toEqual({ grants: [] })
-    expect(effects).toEqual([request.target])
+    const revised = await command([...args.slice(0, -3), 'focus,scroll', '--operation-id', 'revised'])
+    const moved = await run(['app', 'scroll', '--window', original.windowId, '--document-generation', 'original-document',
+      '--surface', 'human-context', '--viewport', 'thread', '--direction', 'down'], 'unix:' + host.path, owner.credentials)
+    expect(moved.code, moved.stderr || moved.stdout).toBe(0)
+    const move = { windowId: original.windowId, documentGeneration: 'original-document', surface: 'human-context', viewport: 'thread', direction: 'down' }
+    expect(JSON.parse(moved.stdout)).toEqual({ ok: true, operation: 'app.scroll', result: { ...move, outcome: 'moved' } })
+    const started = Promise.withResolvers<void>(), allow = Promise.withResolvers<void>()
+    holdNext = async () => { started.resolve(); await allow.promise }
+    const opening = agent.call('app.focus', request)
+    await started.promise
+    try { expect(await command(['revoke', '--grant', revised.grant.grantId])).toMatchObject({ revoked: true }) }
+    finally { allow.resolve() }
+    await expect(opening).rejects.toMatchObject(denied)
+    expect(effects).toEqual([request.target, move])
   } finally {
     await agent.dispose(); await other.dispose(); await host.stop(); await desktop.stop(); await owner.close()
   }

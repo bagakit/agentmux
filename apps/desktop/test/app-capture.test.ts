@@ -57,12 +57,13 @@ async function fixture() {
     checkVisibility: () => true, closest: () => null,
     getBoundingClientRect: () => ({ left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1 }) }
   const document = { documentElement: root, querySelectorAll: () => [occurrence] }
+  const worldContext = { document, Event, innerWidth: 1, innerHeight: 1 }
   const pixel = { resize: () => ({ toBitmap: () => Buffer.alloc(4) }) }
   const capture = vi.fn(async () => pixel)
   const webContents = { id: 1, isDestroyed: () => false, capturePage: capture,
     executeJavaScriptInIsolatedWorld: async (world: number, scripts: { code: string }[]) => {
       expect(world).toBe(998)
-      return structuredClone(runInNewContext(scripts[0]!.code, { document, Event, innerWidth: 1, innerHeight: 1 }))
+      return structuredClone(runInNewContext(scripts[0]!.code, worldContext))
     } }
   const window = { webContents, contentView: { children: [] }, isDestroyed: () => false, getContentSize: () => [1, 1],
     isVisible: () => true, isMinimized: () => false, focus: vi.fn(), restore: vi.fn(), show: vi.fn() }
@@ -74,7 +75,7 @@ async function fixture() {
   const captures = createAppCapturePort(source, recordings)
   const rpc = new AgentMuxRpcService({ captures })
   cleanups.push(async () => { notifier.dispose(); await rpc.dispose(); await recordings.dispose(); await rm(directory, { recursive: true, force: true }) })
-  return { directory, root, present, capture, pixel, window, resolve, activate, rpc, captures, recordings,
+  return { directory, root, present, capture, pixel, window, resolve, activate, rpc, captures, recordings, worldContext,
     shot: (target: AppCaptureTarget, context: Parameters<typeof rpc.call>[2] = local) => rpc.call('app.capture', { target }, context) }
 }
 
@@ -291,7 +292,8 @@ it.each(['direct', 'forwarded'] as const)('continues after a %s device reader en
   cleanups.push(() => authority.flush())
   const publicKey = Buffer.alloc(32, 22).toString('base64'), original = await authority.authorizeKey(publicKey)
   const principal = { kind: 'device' as const, id: authority.hostId + ':' + original.deviceId }
-  const hostPath = join(directory, 'h'), desktopPath = join(directory, 'd')
+  // Private publication names are bounded by the basename. A one-byte name can collide with the other listener.
+  const hostPath = join(directory, 'host.sock'), desktopPath = join(directory, 'desktop.sock')
   const desktop = new AgentMuxControlServer({ socketPath: desktopPath, forwardingPeer: { authoritySocketPath: hostPath }, captures })
   const host = new AgentMuxControlServer({ socketPath: hostPath,
     http: { host: '127.0.0.1', port: 0, authorize: () => ({ principal, assertCurrent: () => authority.assertCurrentKey(original, publicKey) }) },
@@ -386,14 +388,14 @@ async function grantedFixture() {
       if (capability !== agent.caller.capability || !state.valid) throw new Error('capability ended')
       return session()
     },
-    statusAgent: async () => ({ session: session(), run: { runId: state.runId, state: state.running ? 'running' : 'exited' } })
+    statusAgent: async () => ({ session: session(), run: { kind: 'agent', agentSessionId: 'managed', runId: state.runId, state: state.running ? 'running' : 'exited' } })
   }
   const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: client as never }],
     windows: { call: async () => ({ recordedOperation: null, windows: [{ ...target, documentGeneration: state.documentGeneration,
       target: null, bounds: null, focused: false, presentation: 'visible' }] }) },
     captures: desktop.captures, execute: async () => { throw new Error('unexpected navigation') } })
   cleanups.push(() => service.dispose())
-  const approve = async (operationId = 'grant', allow: ('focus' | 'capture')[] = ['capture'], ttlMs = 60_000) =>
+  const approve = async (operationId = 'grant', allow: ('focus' | 'capture' | 'scroll')[] = ['capture'], ttlMs = 60_000) =>
     (await service.call('app.permission.grant', { ...human, operationId, allow, ttlMs, agentSessionId: 'managed', runId: 'run' }, local)).grant
   const revoke = (grantId: string) => service.call('app.permission.revoke', { grantId }, local)
   const capturePage = (requested: AppCaptureTarget = human) => service.call('app.capture', { target: requested }, agent)
@@ -492,4 +494,86 @@ it('discards a frame when its caller or permission changes during sampling or wh
   await revoke(replacement.grantId)
   await expect(retained[0]!.authorize()).rejects.toMatchObject(denied)
   expect(retained[0]!.check).toThrow()
+})
+
+async function scrollFixture() {
+  const f = await grantedFixture()
+  const area = (name: string, left: number) => ({
+    dataset: { appPageViewport: name }, isConnected: true, visible: true, closest: () => null,
+    clientHeight: 100, scrollHeight: 260, scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 0, left, width: 100, height: 100, bottom: 100, right: left + 100 }),
+    checkVisibility() { return this.visible },
+    contains(node: unknown) { return node === this },
+    scrollTo({ top, behavior }: { top: number; behavior: string }) { expect(behavior).toBe('instant'); this.scrollTop = top }
+  })
+  const main = area('main', 0), thread = area('thread', 100)
+  const areas = [main, thread]
+  const overlay = { present: false }
+  Object.assign(f.worldContext, { innerWidth: 200, innerHeight: 100, getComputedStyle: () => ({ overflowY: 'auto' }) })
+  Object.assign(f.worldContext.document, {
+    querySelectorAll: (selector: string) => {
+      expect(selector).toBe('[data-app-page-viewport]')
+      return areas
+    },
+    elementFromPoint: (x: number) => overlay.present ? {} : x < 100 ? main : thread
+  })
+  const request = { ...human, viewport: 'main', direction: 'down' } as const
+  return { ...f, request, main, thread, areas, overlay }
+}
+
+it('scrolls one page in the registered main or thread area under independent authority without navigating, reading pixels or returning text', async () => {
+  const { service, approve, request, agent, capturePage, main, thread, capture, window } = await scrollFixture()
+  await approve('no-scroll', ['focus', 'capture'])
+  await expect(service.call('app.scroll', request, agent)).rejects.toMatchObject(denied)
+  await expect(service.call('app.scroll', request, device)).rejects.toMatchObject(denied)
+  await expect(service.call('app.scroll', request, { ...local, transport: 'http' })).rejects.toMatchObject(denied)
+  expect(main.scrollTop).toBe(0)
+  await approve('scroll-only', ['scroll'])
+  await expect(capturePage()).rejects.toMatchObject(denied)
+  await expect(service.call('app.scroll', { ...request, documentGeneration: 'other' }, agent)).rejects.toMatchObject(denied)
+  expect(await service.call('app.scroll', request, agent)).toEqual({ ...request, outcome: 'moved' })
+  expect(main.scrollTop).toBe(100)
+  expect(thread.scrollTop).toBe(0)
+  const side = { ...request, viewport: 'thread' } as const
+  expect(await service.call('app.scroll', side, agent)).toEqual({ ...side, outcome: 'moved' })
+  expect(thread.scrollTop).toBe(100)
+  expect((await service.call('app.scroll', side, local)).outcome).toBe('moved')
+  expect(thread.scrollTop).toBe(160)
+  expect((await service.call('app.scroll', side, agent)).outcome).toBe('boundary')
+  expect((await service.call('app.scroll', { ...request, direction: 'up' }, local)).outcome).toBe('moved')
+  expect(main.scrollTop).toBe(0)
+  expect(thread.scrollTop).toBe(160)
+  expect(capture).not.toHaveBeenCalled()
+  expect(window.focus).not.toHaveBeenCalled()
+  expect(native.notices).toHaveLength(0)
+})
+
+it('leaves hidden, covered, ambiguous and re-painted reading areas unchanged for either authorized actor', async () => {
+  const { service, approve, request, agent, main, areas, overlay, root, present } = await scrollFixture()
+  await approve('scroll', ['scroll'])
+  for (const authority of [agent, local]) {
+    const scroll = () => service.call('app.scroll', request, authority)
+    main.visible = false
+    await expect(scroll()).rejects.toMatchObject({ code: 'APP_SCROLL_UNAVAILABLE' })
+    main.visible = true
+    overlay.present = true
+    await expect(scroll()).rejects.toMatchObject({ code: 'APP_SCROLL_UNAVAILABLE' })
+    overlay.present = false
+    areas.push(main)
+    await expect(scroll()).rejects.toMatchObject({ code: 'APP_SCROLL_UNAVAILABLE' })
+    areas.pop()
+    root.addEventListener('agentmux-capture-observe', () => {
+      root.addEventListener('agentmux-capture-observe', () => { present('space'); present('human-context') }, { once: true })
+    }, { once: true })
+    await expect(scroll()).rejects.toMatchObject({ code: 'APP_SCROLL_UNAVAILABLE' })
+    expect(main.scrollTop).toBe(0)
+  }
+})
+
+it('refuses to scroll when a grant is withdrawn while checking the currently presented page', async () => {
+  const { service, approve, revoke, request, agent, main, root } = await scrollFixture()
+  const grant = await approve('scroll', ['scroll'])
+  root.addEventListener('agentmux-capture-observe', () => { void revoke(grant.grantId) }, { once: true })
+  await expect(service.call('app.scroll', request, agent)).rejects.toMatchObject(denied)
+  expect(main.scrollTop).toBe(0)
 })

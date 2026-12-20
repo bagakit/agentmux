@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
-import { parseAppPermissionParams, type AppPageGrantRequest } from '../src/app-permission.js'
+import { parseAppScrollRequest, parseAppPermissionParams, type AppPageGrantRequest } from '../src/app-permission.js'
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 
 const input: AppPageGrantRequest = { agentSessionId: 'agent', runId: 'run', operationId: 'op', surface: 'human-context',
@@ -31,4 +31,18 @@ describe('page permission contract', () => {
     expect(() => parseRpcNativeResult('app.permission.ls', { grants: [grant, grant] }, {})).toThrow()
     expect(() => parseRpcNativeResult('app.permission.revoke', { grantId: 'other', revoked: true }, { grantId: 'grant' })).toThrow()
   })
+})
+
+it('exposes only a named reading area and one-page direction with an exact minimal receipt', async () => {
+  const args = ['app', 'scroll', '--window', 'window', '--document-generation', 'document', '--surface', 'human-context',
+    '--viewport', 'thread', '--direction', 'up']
+  const page = { windowId: 'window', documentGeneration: 'document', surface: 'human-context', viewport: 'thread', direction: 'up' } as const
+  expect(await parseAgentMuxCliInvocation(args)).toMatchObject({ command: { method: 'app.scroll' }, params: page })
+  for (const bad of [{ windowId: 'self' }, { direction: 'left' }, { viewport: '#any' }, { offset: 1 }, { script: 'run' }, { grant: 'self' }])
+    expect(() => parseAppScrollRequest({ ...page, ...bad })).toThrow()
+  expect(parseRpcNativeResult('app.scroll', { ...page, outcome: 'moved' }, page)).toEqual({ ...page, outcome: 'moved' })
+  for (const bad of [{ viewport: 'main' }, { direction: 'down' }, { outcome: 'pending' }, { text: 'private' }])
+    expect(() => parseRpcNativeResult('app.scroll', { ...page, outcome: 'boundary', ...bad }, page)).toThrow()
+  expect(parseAppPermissionParams('app.permission.grant', { ...input, allow: ['focus', 'capture', 'scroll'] }))
+    .toMatchObject({ allow: ['capture', 'focus', 'scroll'] })
 })
