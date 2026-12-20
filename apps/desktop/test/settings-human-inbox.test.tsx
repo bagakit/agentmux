@@ -172,9 +172,16 @@ it('restores message text only on explicit review of the exact source, dates and
   expect(rail()).toHaveLength(1)
   await act(async () => select(''))
   await act(async () => rail()[0]!.click())
-  expect(log()).toContain('1d · Earliest')
+  const datesInHeader = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+  expect(dom.container.querySelector('.hi-identity')?.textContent).toContain('Saved span · Saved ' +
+    datesInHeader.formatRange(limited.savedSpan.earliestAt, limited.savedSpan.latestAt))
   expect(log()).toContain('1 message loaded without saved text')
   await click('Choose dates to import')
+  const saved = dom.container.querySelector('[aria-label="Saved records"]')!
+  expect(saved.textContent).toContain('Saved span · 1d · Gaps possible')
+  expect([...saved.querySelectorAll('time')].map(time => time.parentElement?.textContent)).toEqual([
+    expect.stringMatching(/^Earliest .+/), expect.stringMatching(/^Latest .+/)
+  ])
   await click('Last 30 days')
   const range = () => Array.from(dom.container.querySelectorAll<HTMLInputElement>('.hi-import input')).map(field => field.value)
   const dates = range()
@@ -806,9 +813,11 @@ it.each([
   expect(directory.mock.calls.map(([query]) => query.rich)).toEqual([...attempts,rich])
   expect(directory).toHaveBeenLastCalledWith({ after:first, previews:true, order:'sent', rich, ...(attempts.length === 1 && { includeCapabilities:true }) })
   await act(async () => rail()[0]!.click())
-  expect(history.mock.calls[0]![0]).toMatchObject({ source:first,rich })
+  expect(history).toHaveBeenCalledExactlyOnceWith({ source: first, recent: true, order: 'sent', bodies: true, limit: 20, rich,
+    ...(rich === 'structured' && { reactions: true, presentation: true }) })
   await click('Show full message')
-  expect(api.userContext.call).toHaveBeenCalledWith('context.item', {source:first, sequence:latest.sequence, rich})
+  expect(api.userContext.call).toHaveBeenCalledWith('context.item', { source: first, sequence: latest.sequence, rich,
+    ...(rich === 'structured' && { presentation: true }) })
   expect(log()).toContain('Original body')
 })
 
@@ -1005,7 +1014,8 @@ it('refreshes late author photos and confirmed mentions on the open source even 
     notify({ kind: 'collection', source })
     await tick()
     expect(history).toHaveBeenCalledTimes(2)
-    expect(history).toHaveBeenLastCalledWith({ source, recent: true, order: 'sent', bodies: true, limit: 20, rich: 'structured' })
+    expect(history).toHaveBeenLastCalledWith({ source, recent: true, order: 'sent', bodies: true, limit: 20,
+      rich: 'structured', reactions: true, presentation: true })
     expect(body().textContent).toBe('请 @林晓 查收')
     expect(body().querySelector('[data-part-role="mention"]')?.textContent).toBe('@林晓')
     expect(dom.container.querySelector('.hi-sender-avatar img')?.getAttribute('src')).toBe(avatarDataUrl)
