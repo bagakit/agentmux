@@ -2,7 +2,7 @@ import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { FocusTimelineMatchContext } from './FocusTimelineFind'
 import { useMailEdges, useTrackMail } from './FocusTimelineMail'
 import { dequal } from 'dequal'
-import { memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useCommunicationTrace } from './FocusCommunicationTrace'
 import { FocusRelations } from './FocusCardRelations'
@@ -11,7 +11,7 @@ import { timePosition, type TimeWindow } from '../lib/timeline-scale'
 import type { RelationPoint } from '../lib/relation-curve'
 import { TIMELINE_MARKER_RADIUS, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { indexAnchors } from '../lib/focus-timeline-anchors'
-import { projectTimelineMessages } from '../lib/focus-timeline-messages'
+import { projectTimelineMessages, type TimelineMessage } from '../lib/focus-timeline-messages'
 import { timelineClipRouter, timelineObstacleIndex, timelineSeams, type TimelineObstacle, type TimelineCrossing } from '../lib/focus-timeline-route'
 
 // Work timestamps and displayed message positions already belong to the
@@ -70,10 +70,23 @@ type Visibility = { min: number; max: number; visible: boolean }
 // Only measure the related tracks. The shared ruler is the horizontal
 // origin, including for exponential scales and after a name-column resize.
 function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: HTMLElement, lanes: Map<Element, RelationPoint>,
-  order: HTMLElement[], watch: MutationObserver) {
+  order: HTMLElement[], watch: MutationObserver, selectedKey?: string) {
   const viewport = port.getBoundingClientRect(), scale = ruler.getBoundingClientRect()
   const offset = port.scrollTop, top = Math.max(viewport.top, scale.bottom)
   const checks: Visibility[] = []
+  // A verified input can sit on top of its receiving clip. Preserve its
+  // individual button even when the route is bundled with a reply.
+  const markers = new Map<TimelineMessage, HTMLElement>()
+  const inputMarkers = (link: FocusCardConnection) => {
+    if (!markers.size || link.kind !== 'communication') return
+    // Trace and search select one original, even on a bidirectional bundle.
+    const origin = link.origin?.message
+    if (!link.members || link.members.length === 1 || origin && origin.key === selectedKey) {
+      const marker = origin && markers.get(origin)
+      return marker && [marker]
+    }
+    return link.members.flatMap(({ message }) => markers.get(message) ?? [])
+  }
   const boxes = new Map<Element, DOMRect>()
   const measure = (node: Element) => {
     let box = boxes.get(node)
@@ -185,6 +198,9 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     const visible = offset >= min && offset <= max
     checks.push({ min, max, visible })
     if (!visible) return
+    if ('marker' in destination && destination.marker && edge.kind === 'communication' && edge.origin.message) {
+      markers.set(edge.origin.message, destination.marker)
+    }
     // The lane and ruler share their left edge. Reuse the measured row top
     // for passive hit testing in its empty seam, even while scrolling.
     // Index the hit surface itself. Its containing track can have an
@@ -193,7 +209,7 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     if (source) lanes.set(source, { x: scale.left - layer.left, y: from.top })
     if (targetLane) lanes.set(targetLane, { x: scale.left - layer.left, y: to.top })
     return { from: a, to: b, target, draw: (link: FocusCardConnection, nextGap?: number): Connection => ({
-      ...link, timelineAt: at, timelineToAt: target.at, clips: { from: a, to: b, height: Math.max(first.height, last.height) },
+      ...link, timelineAt: at, timelineToAt: target.at, clips: { from: a, to: b, height: Math.max(first.height, last.height), markers: inputMarkers(link) },
       ...between(from, to)(x - layer.left, start - layer.top, end - layer.top, link.kind === 'communication',
         b.dataset.directMessageId && !down ? 2 * to.center - to.top - 1 : undefined, nextGap, toX - layer.left, hasReturnArrow(link))
     }) }
@@ -216,6 +232,8 @@ function sameProjection(path: Connection, next: Connection) {
   if (path.badge?.x !== next.badge?.x || path.occlusion !== next.occlusion || path.path !== next.path || path.timelineToAt !== next.timelineToAt || !sameEndpoints(path, next) ||
       path.clips?.from !== next.clips?.from || path.clips?.to !== next.clips?.to || path.clips?.height !== next.clips?.height) return false
   if (path.kind !== 'communication' || next.kind !== 'communication') return true
+  const markers = path.clips?.markers, nextMarkers = next.clips?.markers
+  if (markers?.length !== nextMarkers?.length || markers?.some((node, i) => node !== nextMarkers?.[i])) return false
   const members = next.members
   return path.sent === next.sent && path.received === next.received && path.members?.length === members?.length &&
     (!path.members || path.members.every(({ message, target }, i) => {
@@ -263,7 +281,8 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
   })
   const match = useContext(FocusTimelineMatchContext)
   const recipient = match?.origin?.presentationReference
-  const mail = useTrackMail(recipient && focusContextIdentityKey(recipient.hostId, recipient.agentSessionId))
+  const recipientKey = recipient && focusContextIdentityKey(recipient.hostId, recipient.agentSessionId)
+  const mail = useTrackMail(recipientKey)
   const matchKey = useMemo(() => {
     if (!match?.current) return
     const arrivals = mail.filter(item => item.direction === 'received' && item.record === match.current)
@@ -272,6 +291,35 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
   const selectedKey = trace.selectedKey ?? matchKey
   const highlighted = matchKey && !trace.selectedKey
     ? paths.find(path => path.kind === 'communication' && path.origin?.message?.key === matchKey) : undefined
+  // A question identifies a time in one track, never a reply. Borrow only
+  // that interval's existing communication lines, without moving their tips.
+  const questionClip = useCallback((marker: HTMLElement) => {
+    const { messageAuthor, messageAt, messageThrough, messageRun, recordCount, recordKind } = marker.dataset
+    if (marker.dataset.messageQuery !== 'true' || messageAuthor !== 'human' || recordKind !== 'user-message' || recordCount !== '1' ||
+        marker.hasAttribute('data-direct-message-id') || !messageAt || messageAt !== messageThrough) return
+    const track = marker.closest<HTMLElement>('[data-focus-timeline-key]')
+    const key = track?.dataset.focusTimelineKey
+    const row = key && rowsRef.current.get(key)
+    if (!row || row.node !== track) return
+    const clip = row.anchors?.work(Number(messageAt))
+    if (clip && (!messageRun || clip.dataset.runId === messageRun)) return clip
+  }, [])
+  const [question, setQuestion] = useState<HTMLElement>()
+  const questionMarker = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const record = match?.current
+    const row = record?.author?.kind === 'human' && !selectedKey && recipientKey && rowsRef.current.get(recipientKey)
+    if (!row) {
+      if (questionMarker.current) { questionMarker.current = null; setQuestion(undefined) }
+      return
+    }
+    // Keep the current button across geometry-only zoom and scroll updates.
+    let marker = questionMarker.current
+    if (!marker || marker.dataset.timelineMatch !== 'current' || !row.node.contains(marker)) {
+      questionMarker.current = marker = row.node.querySelector<HTMLElement>('[data-timeline-match="current"]')
+    }
+    setQuestion(marker && marker.dataset.messageId === record?.id ? questionClip(marker) : undefined)
+  }, [match?.current, selectedKey, recipientKey, questionClip, paths])
   const selected = useRef(selectedKey)
   const currentRange = useRef(range)
   const refresh = useRef<(() => void) | undefined>(undefined)
@@ -301,7 +349,7 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
       const range = currentRange.current
       lanes.current.clear()
       crossings.disconnect()
-      const clips = clipPaths(range, origin, port, ruler, lanes.current, order, crossings)
+      const clips = clipPaths(range, origin, port, ruler, lanes.current, order, crossings, selected.current)
       const next = edges.flatMap(edge => {
         if (edge.kind === 'path') return []
         // The merged journal is in original send order. Reject the whole
@@ -400,7 +448,7 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
   }, [edges])
   return <>
     <TimelineDrawing timeline formatEventTime={formatEventTime} laneOrigins={lanes} svg={svg} paths={paths}
-      onTrace={trace.begin} pinned={trace.path} highlighted={highlighted} />
+      onTrace={trace.begin} pinned={trace.path} highlighted={highlighted} question={question} questionClip={questionClip} />
     {trace.panel}
   </>
 }

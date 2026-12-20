@@ -53,7 +53,7 @@ export function indexAnchors(track: HTMLElement) {
     }
     return { target: message.arrival ?? { at: message.at, kind: 'concurrent' as const } }
   }
-  function recipient(message: TimelineMessage): { node: HTMLElement; target: MessageTarget } | undefined {
+  function recipient(message: TimelineMessage): { node: HTMLElement; target: MessageTarget; marker?: HTMLElement } | undefined {
     const result = arrival(message)
     if (!result) return
     const { target, run, marker } = result
@@ -61,7 +61,7 @@ export function indexAnchors(track: HTMLElement) {
       const clip = work(target.at)
       if (clip === null || clip && clip.dataset.runId !== run) return
       const node = clip ?? marker
-      if (node) return { node, target }
+      if (node) return { node, target, ...(marker && clip && { marker }) }
       return
     }
     const node = work(target.at)

@@ -79,6 +79,15 @@ type Source = {
   messages: MessagePage; conversationRead: boolean; work: FocusTimelinePartition['work']
 }
 
+// Work observations are keyed by the displayed track. Two mounted
+// Runtimes can each have a different conversation at local / the same ID.
+export function focusQuestionSource(sources: readonly Source[], work: ReadonlyMap<string, FocusWorkFacts>, origin: PreviewOrigin) {
+  const { hostId, agentSessionId } = origin.presentationReference
+  const source = sources.find(page => page.conversationRead && page.scope === origin.scope && page.runtimeId === origin.runtimeId &&
+    page.reference.hostId === hostId && page.reference.agentSessionId === agentSessionId)
+  if (source) return { messages: source.messages, work: source.work ?? work.get(focusContextIdentityKey(hostId, agentSessionId)) }
+}
+
 export function focusPreviewOrigin(sources: readonly Source[], track: FocusTimelineTrack, message: ConversationRecord): PreviewOrigin | undefined {
   const hostId = track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId
   const source = sources.find(item => item.conversationRead && item.reference.hostId === hostId &&

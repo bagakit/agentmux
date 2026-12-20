@@ -25,7 +25,12 @@
   stroke-linejoin: round;
   stroke-width: 1.5px;
 }
-.recent-focus__connections[data-preview] .focus-creation-edge:not([data-preview]) { opacity: .38; }
+/* Quiet at rest. An endpoint can light several paths without starting an
+   animation on each one, or changing the transparent hit strokes. */
+@media (forced-colors: none) {
+  .recent-focus__connections:not([data-preview]) .focus-creation-edge { opacity: .76; }
+}
+.recent-focus__connections[data-preview] .focus-creation-edge:not([data-preview]) { opacity: .32; }
 .focus-creation-edge[data-preview] .recent-focus__connection-line { stroke-width: 2px; }
 
 /* Keep the contrast stroke behind a muted route from cutting through the
@@ -33,13 +38,15 @@
 .recent-focus__connections .focus-creation-underlay { stroke-width: 3px; opacity: .78; }
 .recent-focus__connections[data-preview] .focus-creation-underlay:not([data-preview]) { opacity: .16; }
 .recent-focus__connections [data-preview] .recent-focus__connection-source { r: 3px; }
-.recent-focus__working[data-link-preview] {
-  outline: 1px solid var(--focus-link-color);
+.recent-focus__working[data-link-preview]:not(:focus-visible) {
+  outline: 1px solid color-mix(in srgb, var(--focus-link-color) 76%, transparent);
   outline-offset: -1px;
+}
+.recent-focus__working[data-link-preview]:not(:hover, :focus-visible) {
   background-color: color-mix(in srgb, var(--focus-link-color) 17%, var(--surface-1));
 }
-.recent-focus__message[data-link-preview] {
-  outline: 1.5px solid var(--focus-link-color);
+.recent-focus__message[data-link-preview]:not([data-timeline-match], :focus-visible) {
+  outline: 1px solid var(--focus-link-color);
   outline-offset: 1px;
 }
 
@@ -53,7 +60,7 @@
   .recent-focus__connections [data-clip-link][data-preview] .focus-creation-pulse {
     stroke-width: 2.5px;
     stroke-dasharray: 12 101;
-    animation: focus-timeline-flow 1.2s linear infinite;
+    animation: focus-timeline-flow 1.2s linear both;
   }
 }
 @keyframes focus-timeline-flow {
@@ -64,13 +71,11 @@
 }
 @media (forced-colors: active) {
   .recent-focus__connections .focus-creation-pulse { display: none; animation: none; }
-  .recent-focus__tracks [data-link-preview] { outline-color: Highlight; }
+  .recent-focus__tracks :is(.recent-focus__working, .recent-focus__message)[data-link-preview] { outline-color: Highlight; }
 }
 
 .recent-focus__connection-count rect { fill: var(--surface-1); stroke: currentColor; }
 .recent-focus__connection-count text { fill: currentColor; font-size: var(--fs-micro); font-weight: 600; }
-
-.recent-focus__connections[data-preview] .focus-creation-edge:not([data-preview]) .recent-focus__connection-count { visibility: hidden; }
 
 /* Keep the time viewport intact when the stepper opens. The lower-left
    corner belongs to the floating workbench control. */

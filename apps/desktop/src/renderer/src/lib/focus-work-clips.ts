@@ -64,6 +64,14 @@ export function focusPeerExcerpt(record: AgentConversationRecord) {
   return capturedTimelineExcerpt(focusClipText(parseAgentMuxMessagePrefix(record.content)?.body ?? record.content))?.trim()
 }
 
+export function focusClipInput({ original, input }: AgentConversationRecord) {
+  const captured = original.kind === 'captured' ? original.item : undefined
+  const native = original.kind === 'native' ? original.item : undefined
+  const key = captured?.inputRef ?? native?.conversation?.adoptedInput?.key ?? input?.inputRef
+  const hints = captured && capturedClipHints(captured)
+  return { key, hints, runId: key?.expectedRun.runId ?? hints?.displayRunId }
+}
+
 /** The time proves coincidence, not causation. Only eligible records can
  * contribute a lazy resource reference. This projection never reads bytes. */
 export function focusClipCues(records: readonly AgentConversationRecord[], sessionId: string, framesFor?: FocusFrameSource): readonly FocusClipCue[] {
@@ -82,12 +90,11 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
       captured?.kind === 'assistant_message' && (!captured.turnOutcome || captured.turnOutcome.status === 'completed')
     if (!query && !reply && !observation) continue
     const native = original.kind === 'native' ? original.item : undefined
-    const hints = captured && capturedClipHints(captured)
+    const { key, hints, runId } = focusClipInput(record)
     if (captured?.contentEligibility === 'private' || captured?.contentEligibility === 'unconfirmed' ||
         hints?.displaySkipClip || captured?.a2aNotificationId || native?.conversation?.adoptedInput?.trigger ||
         (assistant && (captured && captured.status !== 'complete' || native?.messagePhase === 'progress'))) continue
     if (hasHiddenParts(record)) continue
-    const key = captured?.inputRef ?? native?.conversation?.adoptedInput?.key ?? input?.inputRef
     if (key && key.agentSessionId !== sessionId) continue
     const frames = observation ? undefined : framesFor?.(record)
     const image = !observation && !!(frames?.length || input?.inputImages?.length || hints?.displayHasImage ||
@@ -100,7 +107,7 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
     const excerpt = capturedTimelineExcerpt(focusClipText(body))?.trim()
     const normalized = excerpt?.replace(/\s+/gu, ' ')
     const text = excerpt?.includes('\n') && looksLikeMarkdown(excerpt) ? excerpt : normalized
-    if (text || image) cues.push({ recordId: record.id, at, runId: key?.expectedRun.runId ?? hints?.displayRunId, source: query ? 'Query' : reply ? 'Reply' : 'Observation',
+    if (text || image) cues.push({ recordId: record.id, at, runId, source: query ? 'Query' : reply ? 'Reply' : 'Observation',
       text: text || 'Image attachment', ...(normalized && normalized !== text && { groupText: normalized }),
       ...(!text && { attachmentOnly: true }), image, ...(frames?.length ? { frames } : {}) })
   }
@@ -185,7 +192,7 @@ type ClipSpan = Pick<FocusWorkInterval, 'startAt' | 'endAt' | 'end'> & { run: { 
 
 /** Sweep original, half-open work intervals once. An ambiguous overlap has
  * no owner unless the original input identifies a unique Run. */
-function groupClipEvents<T extends ClipSpan, C extends Pick<FocusClipCue, 'at' | 'runId'>>(
+export function groupClipEvents<T extends ClipSpan, C extends Pick<FocusClipCue, 'at' | 'runId'>>(
   spans: readonly T[], cues: readonly C[], now: number
 ) {
   const groups = new Map<T, C[]>()

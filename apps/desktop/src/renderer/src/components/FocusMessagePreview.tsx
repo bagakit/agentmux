@@ -1,6 +1,7 @@
 import { PointerRestGateContext } from '../lib/pointer-rest-gate'
 import { holdRevealedCard } from '../lib/focus-preview-transit'
 import { FocusRelationKey } from './FocusRelationMark'
+import type { QuestionTrail } from '../lib/focus-question-trail'
 import { focusMessageVoice } from '../lib/focus-message-markers'
 import { focusClipCues, focusPeerExcerpt } from '../lib/focus-work-clips'
 import { FocusMessageContext } from './FocusMessageContext'
@@ -69,7 +70,8 @@ function replacementMarker(header: HTMLElement, anchor: HTMLElement) {
 }
 
 /** One inspected recorded message. Current Context facts never become its historical author or Run. */
-export function FocusMessagePreview({ nearby, headerRef, initialBounds, active = true, autoFocus = true, message, originalSource, sender, recipient, recipientName, workspaceRoot, lane, hierarchy, interactive, anchor, reader, describeSpeaker, timeFormatters, onSelect, onReveal, onClose, onMouseEnter, onMouseLeave }: {
+export function FocusMessagePreview({ follow, nearby, headerRef, initialBounds, active = true, autoFocus = true, message, originalSource, sender, recipient, recipientName, workspaceRoot, lane, hierarchy, interactive, anchor, reader, describeSpeaker, timeFormatters, onSelect, onReveal, onClose, onMouseEnter, onMouseLeave }: {
+  follow?: { trail: QuestionTrail; begin: LocateRecords } | undefined
   nearby?: readonly FocusMessageLine[] | undefined
   headerRef?: RefObject<HTMLElement | null>
   initialBounds?: DOMRect | undefined
@@ -291,6 +293,12 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
       workspaceRoot={recipient?.workspacePath ?? workspaceRoot ?? ''} {...(!originalSource ? { readPastedImage } : {})} />{!conversationA2ANotificationId(message) && message.records && message.records.length > 1 ? <details><summary>Contributing source records</summary>{message.records.map(record => <pre key={record.id} data-original-contribution={record.id}>{JSON.stringify(record.original.item, null, 2)}</pre>)}</details> : null}</div>
     {expanded && <RecordLinks reader={reader} selected={message} describe={reader.selectionOnly ? describeSpeaker : reader.describeSpeaker} time={time} />}
     <footer className="recent-focus__navigation">
+    {follow && follow.trail.records.length > 1 && <button type="button" className="focus-follow"
+      title={follow.trail.kind === 'turn' ? 'Step through loaded messages in this recorded turn' :
+        'Messages in the same work segment. Timing alone does not establish a reply.'}
+      onClick={event => follow.begin(follow.trail.records, message.id, event.currentTarget, follow.trail.kind)}>
+      {follow.trail.kind === 'turn' ? 'Trace turn' : 'Trace segment'} · {follow.trail.records.length}
+    </button>}
     {agent ? <button type="button" className="recent-focus__sender-link" disabled={!sender} onClick={() => navigate(sender)}>View sender</button> : null}
     <button type="button" disabled={!recipient && !onReveal} onClick={() => { void reveal() }}>Return to Context</button>
     {navigationFeedback ? <p className={navigationFeedback.kind === 'pending' ? 'recent-focus__input-coverage' : 'recent-focus__input-error'} role="status">{navigationFeedback.message}</p> : null}</footer></div> : null}

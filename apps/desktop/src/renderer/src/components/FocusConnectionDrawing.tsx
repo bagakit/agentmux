@@ -17,7 +17,7 @@ export type { FocusMessageConnection }
 export type FocusCardConnection = FocusCreationEdge | FocusMessageConnection
 export type Connection = FocusCardConnection & Pick<FocusCardLink, 'path' | 'length' | 'terminals' | 'bounds'> & {
   outgoing: RingCenter; incoming: RingCenter; timelineAt?: number; timelineToAt?: number; badge?: RingCenter
-  clips?: { from: HTMLElement; to: HTMLElement; height: number }
+  clips?: { from: HTMLElement; to: HTMLElement; height: number; markers?: readonly HTMLElement[] | undefined }
   occlusion?: string
   hidden?: readonly { top: number; bottom: number }[]
 }
@@ -125,12 +125,48 @@ function CardConnectionHint({ edge, x, y, placement, formatEventTime }: Connecti
   return <><rect ref={anchor} x={anchorX} y={anchorY} width={anchorWidth} height={anchorHeight} fill="none" aria-hidden="true" />{tooltip.content}</>
 }
 
+type LinkKind = FocusCardConnection['kind']
+
+function clearLink(clip: HTMLElement) {
+  delete clip.dataset.linkPreview
+  clip.style.removeProperty('--focus-link-color')
+}
+
+// Several direct routes can share one button. Diff only the lit endpoints
+// so panning and zooming do not restyle an unchanged selection each frame.
+function useLinkedClips(active: Connection | null | undefined, related: ReadonlySet<Connection>) {
+  const painted = useRef(new Map<HTMLElement, LinkKind>())
+  useLayoutEffect(() => {
+    const previous = painted.current
+    if (!previous.size && !active?.clips && !related.size) return
+    const next = new Map<HTMLElement, LinkKind>()
+    for (const { clips, kind } of active ? [active] : related) {
+      if (!clips) continue
+      for (const node of [clips.from, clips.to, ...(clips.markers ?? [])]) {
+        if (!next.has(node) || kind === 'communication') next.set(node, kind)
+      }
+    }
+    for (const node of previous.keys()) if (!next.has(node)) clearLink(node)
+    for (const [node, kind] of next) if (previous.get(node) !== kind) {
+      node.dataset.linkPreview = kind
+      node.style.setProperty('--focus-link-color', focusRelationStyle(kind).color)
+    }
+    painted.current = next
+  }, [active, related])
+  useLayoutEffect(() => () => {
+    for (const node of painted.current.keys()) clearLink(node)
+    painted.current.clear()
+  }, [])
+}
+
 /** The owner supplies geometry. Cards and tracks share direction, color, hit
  * testing, keyboard inspection and the same original, scoped evidence. */
-export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigins, formatEventTime, onTrace, pinned, highlighted }: {
+export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigins, formatEventTime, onTrace, pinned, highlighted, question, questionClip }: {
   onTrace?: (edge: Connection) => void
   pinned?: Connection | undefined
   highlighted?: Connection | undefined
+  question?: HTMLElement | undefined
+  questionClip?: (marker: HTMLElement) => HTMLElement | undefined
   svg: RefObject<SVGSVGElement | null>
   paths: readonly Connection[]
   timeline?: boolean
@@ -140,10 +176,12 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
   const markerId = useId()
   const [pointer, setPointer] = useState<ConnectionPreview | null>(null)
   const [keyboard, setKeyboard] = useState<ConnectionPreview | null>(null)
+  const [hovered, setHovered] = useState<HTMLElement | null>(null)
+  const [focusedClip, setFocusedClip] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => {
     const layer = svg.current, port = layer?.parentElement
     setPointer(null)
-    if (!port || !layer || !paths.length) { setKeyboard(null); return }
+    if (!port || !layer || !paths.length) { setKeyboard(null); setHovered(null); setFocusedClip(null); return }
     // Zoom replaces paths every frame. Build the spatial index only if
     // a pointer actually uses this projection, then reuse it until it changes.
     const targets = () => Array.from(layer.querySelectorAll<SVGPathElement>('.focus-creation-hit'))
@@ -158,15 +196,31 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     // Routing can change without a new focus event. Read the focused edge in
     // this document and move its hint along the newly rendered curve.
     const focused = layer.ownerDocument.activeElement
-    const focusedIndex = focused && layer.contains(focused) ? targets().findIndex(path => path.parentElement === focused) : -1
+    const endpoint = (target: Element) => target.closest<HTMLElement>(
+      '.recent-focus__working, .recent-focus__message[data-direct-message-id], .recent-focus__message[data-message-query="true"]')
+    let pointedClip = hovered
+    const hover = (next: HTMLElement | null) => {
+      if (next === pointedClip) return
+      pointedClip = next
+      setHovered(next)
+    }
+    if (timeline) {
+      if (pointedClip && !port.contains(pointedClip)) hover(null)
+      setFocusedClip(focused && port.contains(focused) && focused.matches(':focus-visible') ? endpoint(focused) : null)
+    }
+    const focusedIndex = focused && layer.contains(focused) ? Number(focused.getAttribute('data-relation-index') ?? -1) : -1
     const focusedEdge = paths[focusedIndex]
     const focusedLine = focusedEdge && focused?.querySelector<SVGPathElement>('[data-relation-line]')
     setKeyboard(focusedEdge && focusedLine ? keyboardPreview(focusedEdge, focusedLine) : null)
     let pointed: Connection | undefined
-    const leave = () => {
+    const leaveLine = () => {
       if (!pointed) return
       pointed = undefined
       setPointer(null)
+    }
+    const leave = () => {
+      leaveLine()
+      if (timeline) hover(null)
     }
     const scroll = timeline ? port.closest('.recent-focus__viewport') : port
     const hitTest = (event: MouseEvent) => {
@@ -209,7 +263,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     const move = (event: PointerEvent) => {
       if ((event.target as Element).closest('.focus-goal__trigger')) setKeyboard(null)
       const found = event.pointerType !== 'touch' && !event.buttons ? hitTest(event) : undefined
-      if (!found) return leave()
+      if (!found) return leaveLine()
       const { hit, edge, point, x, y } = found
       if (pointed === edge) return
       pointed = edge
@@ -224,21 +278,37 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     let surface: HTMLElement | null = null
     const over = (event: PointerEvent) => {
       const target = event.target as HTMLElement
+      hover(event.pointerType !== 'touch' && !event.buttons ? endpoint(target) : null)
       const next = laneOrigins?.current.has(target)
         ? target : target.closest<HTMLElement>('.recent-focus__gutter')
       if (next === surface) return
       surface?.removeEventListener('pointermove', move)
       surface = next
       if (surface) surface.addEventListener('pointermove', move, { passive: true })
-      else leave()
+      else leaveLine()
     }
-    if (timeline) port.addEventListener('pointerover', over, { passive: true })
-    else port.addEventListener('pointermove', move, { passive: true })
+    const focus = (event: FocusEvent) => {
+      const target = event.target as Element
+      if (target.matches(':focus-visible')) {
+        leave()
+        setFocusedClip(endpoint(target))
+      }
+    }
+    const blur = () => setFocusedClip(null)
+    if (timeline) {
+      port.addEventListener('pointerover', over, { passive: true })
+      port.addEventListener('pointercancel', leave)
+      port.addEventListener('focusin', focus)
+      port.addEventListener('focusout', blur)
+    } else port.addEventListener('pointermove', move, { passive: true })
     if (onTrace) port.addEventListener('click', click)
     port.addEventListener('pointerleave', leave)
     scroll?.addEventListener('scroll', leave, { passive: true })
     return () => {
       port.removeEventListener('pointerover', over)
+      port.removeEventListener('pointercancel', leave)
+      port.removeEventListener('focusin', focus)
+      port.removeEventListener('focusout', blur)
       surface?.removeEventListener('pointermove', move)
       port.removeEventListener('pointermove', move)
       port.removeEventListener('click', click)
@@ -249,23 +319,9 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
 
   const preview = pinned ? null : pointer ?? keyboard
   const active = pinned ?? (preview && paths.find(edge => sameEndpoints(edge, preview.edge))) ?? highlighted
-  // During zoom the curve changes every frame, but the highlighted
-  // elements usually stay put. Only touch inline styles on a real change.
-  const fromClip = active?.clips?.from, toClip = active?.clips?.to, kind = active?.kind
-  useLayoutEffect(() => {
-    if (!fromClip || !toClip || !kind) return
-    const color = focusRelationStyle(kind).color
-    for (const clip of [fromClip, toClip]) {
-      clip.dataset.linkPreview = kind
-      clip.style.setProperty('--focus-link-color', color)
-    }
-    return () => {
-      for (const clip of [fromClip, toClip]) {
-        delete clip.dataset.linkPreview
-        clip.style.removeProperty('--focus-link-color')
-      }
-    }
-  }, [fromClip, toClip, kind])
+  const endpoint = active ? null : hovered ?? focusedClip
+  const prompt = active ? null : question ?? (endpoint && questionClip?.(endpoint))
+  const inspected = prompt ?? endpoint
   const rings = new Map<string, { card: string; direction: 'incoming' | 'outgoing'; center: RingCenter
     emphasized: boolean; kind: FocusCardConnection['kind'] | undefined }>()
   if (!timeline) for (const edge of paths) for (const [direction, card, center] of [
@@ -281,11 +337,17 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     rings.set(key, { card, direction, center, emphasized: active === edge, kind })
   }
   const masks = new Map<string, string>()
-  if (timeline) for (const { occlusion } of paths) {
+  const related = new Set<Connection>()
+  if (timeline) for (const edge of paths) {
+    const { occlusion, clips } = edge
     if (occlusion && !masks.has(occlusion)) masks.set(occlusion, `${markerId}-crossing-${masks.size}`)
+    if (inspected && clips && (!prompt || edge.kind === 'communication') &&
+        (clips.from === inspected || clips.to === inspected || clips.markers?.includes(inspected))) related.add(edge)
   }
+  useLinkedClips(active, related)
+  const lit = (edge: Connection) => active === edge || related.has(edge)
   const clip = (edge: Connection) => edge.occlusion ? `url(#${masks.get(edge.occlusion)})` : undefined
-  return <svg ref={svg} className={timeline ? 'recent-focus__connections' : 'focus-creation-connections'} data-preview={Boolean(active) || undefined}
+  return <svg ref={svg} className={timeline ? 'recent-focus__connections' : 'focus-creation-connections'} data-preview={Boolean(active || related.size) || undefined}
     aria-label={timeline ? 'Timeline relationships' : 'Agent relationships'} aria-hidden={paths.length ? undefined : true}>
     <defs>
       {(['creation', 'derivation', 'path', 'communication'] as const).map(kind => {
@@ -297,8 +359,8 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
       })}
       {[...masks].map(([d, id]) => <clipPath key={id} id={id} clipPathUnits="userSpaceOnUse"><path d={d} /></clipPath>)}
     </defs>
-    {paths.map(edge => <path key={relationKey(edge)} className="focus-creation-underlay" clipPath={clip(edge)} data-preview={timeline && active === edge || undefined} d={edge.path} aria-hidden="true" />)}
-    {paths.map(edge => {
+    {paths.map(edge => <path key={relationKey(edge)} className="focus-creation-underlay" clipPath={clip(edge)} data-preview={timeline && lit(edge) || undefined} d={edge.path} aria-hidden="true" />)}
+    {paths.map((edge, index) => {
       const { from, to, path } = edge
       const message = edge.kind === 'communication'
       const count = message && edge.members && edge.members.length > 1 ? edge.members.length : undefined
@@ -306,7 +368,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
       const arrow = `${markerId}-${edge.kind}`
       const usableLength = edge.length - (hasReturnArrow(edge) ? FOCUS_RELATION_ARROW_LENGTH + 2 : 0)
       const { stroke, strokeDasharray } = focusRelationStroke(edge.kind, usableLength)
-      return <g key={relationKey(edge)} className="focus-creation-edge" clipPath={clip(edge)} role={trace ? 'button' : 'img'} tabIndex={0}
+      return <g key={relationKey(edge)} className="focus-creation-edge" data-relation-index={index} clipPath={clip(edge)} role={trace ? 'button' : 'img'} tabIndex={0}
         aria-pressed={trace ? pinned === edge : undefined}
         onClick={trace ? () => trace(edge) : undefined}
         onKeyDown={trace ? event => {
@@ -316,7 +378,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
           trace(edge)
         } : undefined} data-clip-link={edge.timelineAt !== undefined || undefined}
         color={stroke} data-focus-message-edge={!timeline && message || undefined}
-        aria-label={connectionLabel(edge)} aria-description={trace && message ? 'Trace thread · ' + edge.coverage : message ? edge.coverage : undefined} data-preview={active === edge || undefined}
+        aria-label={connectionLabel(edge)} aria-description={trace && message ? 'Trace thread · ' + edge.coverage : message ? edge.coverage : undefined} data-preview={lit(edge) || undefined}
         onFocus={event => {
           const line = event.currentTarget.querySelector<SVGPathElement>('[data-relation-line]')!
           setKeyboard(keyboardPreview(edge, line))

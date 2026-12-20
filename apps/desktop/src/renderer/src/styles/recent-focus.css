@@ -1,4 +1,5 @@
 @import './recent-focus-timeline.css';
+@import './focus-clip-captions.css';
 @import './recent-focus-events.css';
 /* Only explicit reading opens a workspace. Hover stays near its source. */
 .recent-focus__message-preview { overscroll-behavior: contain; }
