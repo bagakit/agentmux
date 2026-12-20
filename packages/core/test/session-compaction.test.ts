@@ -1,8 +1,9 @@
 import { expect, it, vi, type TestContext } from 'vitest'
 import { mkdtemp, readFile, readlink, readdir, realpath, rm, stat, writeFile, open, unlink, symlink, rename, link } from 'node:fs/promises'
+import * as session from '../src/agent-session-database.js'
 import * as directoryWrite from '../src/directory-write.js'
 import * as snapshots from '../src/storage-snapshot.js'
-import { cloneNativeFile } from '../src/native-file-clone.js'
+import * as nativeFiles from '../src/native-file-clone.js'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -147,13 +148,19 @@ test('an APFS recovery clone prevents a losing rewrite until its final reference
   finally { db.close() }
   const original = await readFile(f.physical)
   const source = await open(f.physical, 'r')
-  try { await cloneNativeFile(source, f.root, 'held-recovery') }
+  try { await nativeFiles.cloneNativeFile(source, f.root, 'held-recovery') }
   finally { await source.close() }
   const writer = new DatabaseSync(f.physical)
   try { writer.exec('CREATE TABLE later(a)') } finally { writer.close() }
   const current = await readFile(f.physical)
   const shared = await compactSessionDatabase(f.root, true)
   expect(shared.status).toBe('shared')
+  if (!('payloadLowerBoundBytes' in shared)) throw new Error('Expected a measured APFS bound')
+  // A table total would process the entire MiB even after the first few
+  // pages prove that the candidate cannot fit in this file's private bytes.
+  expect(shared.privateBytes).toBeGreaterThan(0)
+  expect(shared.payloadLowerBoundBytes).toBeGreaterThanOrEqual(shared.privateBytes!)
+  expect(shared.payloadLowerBoundBytes! - shared.privateBytes!).toBeLessThan(4096)
   expect((await readFile(f.physical)).equals(current)).toBe(true)
   expect((await readFile(clone)).equals(original)).toBe(true)
   await unlink(clone)
@@ -183,10 +190,68 @@ test('inspection rejects an indirect marker and a WAL database without creating 
 test('a full disk and concurrent SQLite access report distinct retry causes and preserve the original', async t => {
   const f = await fixture(t)
   const space = vi.spyOn(snapshots, 'requireRecoverySpace')
+  const extents = vi.spyOn(nativeFiles, 'darwinPrivateBytes')
   try {
     space.mockRejectedValueOnce({ code: 'ENOSPC' }).mockRejectedValueOnce({ code: 'ERR_SQLITE_ERROR', errcode: 5 })
     await expect(compactSessionDatabase(f.root, true)).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
     await expect(compactSessionDatabase(f.root, true)).rejects.toMatchObject({ code: 'RUNTIME_OWNER_BUSY' })
     expect((await readFile(f.physical)).equals(f.before)).toBe(true)
-  } finally { space.mockRestore() }
+    expect(extents).not.toHaveBeenCalled()
+  } finally { space.mockRestore(); extents.mockRestore() }
+})
+
+test('a change in free space during accounting prevents even the first candidate write', async t => {
+  const f = await fixture(t)
+  const names = await readdir(f.root)
+  let beforeWrite: string[] | undefined
+  const extents = vi.spyOn(nativeFiles, 'darwinPrivateBytes')
+  const space = vi.spyOn(snapshots, 'requireRecoverySpace')
+    .mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
+      if (extents.mock.calls.length) beforeWrite = await readdir(f.root)
+      throw Object.assign(new Error('full'), { code: 'ENOSPC' })
+    })
+  try {
+    await expect(compactSessionDatabase(f.root, true)).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(beforeWrite?.sort()).toEqual(names.sort())
+    expect((await readFile(f.physical)).equals(f.before)).toBe(true)
+  } finally { space.mockRestore(); extents.mockRestore() }
+})
+
+test('the shared-file decision stops consuming SQLite pages once retained payload exceeds the private allocation', async t => {
+  const f = await fixture(t)
+  const read = session.readCurrentSessionDatabase
+  let visits = 0
+  // Count SQLite's actual evaluations. Materializing every row before the
+  // threshold loop must fail even if the reported bound stays the same.
+  const openDb = vi.spyOn(session, 'readCurrentSessionDatabase').mockImplementation(async (...args) => {
+    const db = await read(...args)
+    if (!db) throw new Error('Missing fixture database')
+    db.function('visit', value => { visits++; return value })
+    db.exec(`CREATE VIRTUAL TABLE temp.pages USING dbstat(main);
+      CREATE TEMP VIEW dbstat AS SELECT name, aggregate, visit(payload) AS payload FROM pages`)
+    return db
+  })
+  const allocation = vi.spyOn(nativeFiles, 'darwinPrivateBytes').mockReturnValue(48n * 1024n)
+  const observed = []
+  try {
+    for (const count of [64, 1024]) {
+      const writer = new DatabaseSync(f.physical)
+      try {
+        writer.exec(`CREATE TABLE IF NOT EXISTS payloads(data);
+          WITH RECURSIVE items(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM items WHERE i<${count})
+          INSERT INTO payloads SELECT zeroblob(3000) FROM items`)
+      } finally { writer.close() }
+      visits = 0
+      const result = await compactSessionDatabase(f.root, true)
+      expect(result.status).toBe('shared')
+      expect(visits).toBeGreaterThan(0)
+      observed.push(visits)
+    }
+    expect(observed[1]).toBeLessThanOrEqual(observed[0]! + 4)
+    Object.assign(t.task.meta, { payloadEvaluations: observed })
+    allocation.mockReturnValue(0n)
+    visits = 0
+    expect((await compactSessionDatabase(f.root, true)).status).toBe('shared')
+    expect(visits).toBe(0)
+  } finally { openDb.mockRestore(); allocation.mockRestore() }
 })
