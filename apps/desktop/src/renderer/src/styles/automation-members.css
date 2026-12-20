@@ -1,0 +1,43 @@
+.team-calendar__members {
+  --trigger-room: 124px; flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  border-top: 1px solid var(--aw-line); scrollbar-width: thin; overflow-wrap: anywhere;
+}
+.member-day__scale, .team-calendar__members section {
+  display: grid; grid-template-columns: clamp(140px, 22%, 230px) minmax(0, 1fr); align-items: center;
+  padding-inline: var(--aw-inset); gap: var(--sp-5); border-bottom: 1px solid var(--aw-line);
+}
+.member-day__scale {
+  position: sticky; top: 0; z-index: 1; padding-block: var(--sp-3); color: var(--aw-muted);
+  font-size: var(--aw-small); background: var(--surface-1);
+}
+.member-day__scale > div { position: relative; height: 1.5em; }
+.member-day__scale time { position: absolute; inset-inline-start: calc((100% - var(--trigger-room)) * var(--trigger) - 10px); }
+.team-calendar__members h4 {
+  display: grid; gap: var(--sp-1); padding-block: var(--sp-4); margin: 0; font-weight: 450; font-size: var(--fs-meta);
+}
+.team-calendar__members h4 strong { display: flex; align-items: center; gap: var(--sp-2); color: var(--target, var(--text)); }
+.member-day__lane { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding-block: var(--sp-3); }
+.member-day__lane::before {
+  content: ''; position: absolute; pointer-events: none; inset-block: 0; inset-inline-start: 3px;
+  width: calc(100% - var(--trigger-room)); border-inline-end: 1px solid var(--aw-line);
+  background: linear-gradient(to right, var(--aw-line) 1px, transparent 1px) 0 0 / calc(100% / var(--divisions)) 100%;
+}
+.aw-board .team-calendar__members .member-day__lane button {
+  position: relative;
+  justify-self: start; justify-content: start; flex-wrap: wrap; gap: 1px var(--sp-3);
+  margin-inline-start: calc((100% - var(--trigger-room)) * var(--trigger) - 6px); padding: var(--sp-2) 6px; color: var(--text);
+}
+.member-day__lane button time {
+  display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--target, var(--text-2)); font-weight: 600;
+}
+.member-day__lane button time::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.member-day__lane small { color: var(--aw-muted); }
+@container agenda (max-width: 699px) {
+  .member-day__scale, .member-day__lane::before { display: none; }
+  .team-calendar__members section { gap: var(--sp-3); grid-template-columns: minmax(0, 32%) minmax(0, 1fr); }
+  .aw-board .team-calendar__members .member-day__lane button { margin-inline-start: 0; }
+}
+@container agenda (max-width: 399px) {
+  .team-calendar__members section { display: block; }
+  .team-calendar__members h4 { padding-bottom: 0; }
+}
