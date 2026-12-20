@@ -5,7 +5,13 @@ import { join } from 'node:path'
 
 // Establish isolation before test modules import Core. A fixture's vi.unstubAllEnvs()
 // can only restore this private baseline, never the launching user's journal.
-const fixtureOverrides = Object.fromEntries(['AGENTMUX_TEST_FEATURE_TRACKER_SCRIPT', 'AGENTMUX_TEST_OBJECT_CLI', 'AGENTMUX_TEST_CODEX_BINARY', 'AGENTMUX_TEST_CODEX_VERSION', 'AGENTMUX_WORKBENCH_CLOSE_NATIVE']
+// A restart worker borrows the original fixture. Never pass a root to an
+// ordinary test, which creates and removes its own private directory.
+const worker = process.env.AGENTMUX_WORKBENCH_CLOSE_NATIVE === '1' &&
+  ['writer', 'reader'].includes(process.env.AGENTMUX_WORKBENCH_CLOSE_RESTART)
+const fixtureOverrides = Object.fromEntries(['AGENTMUX_TEST_FEATURE_TRACKER_SCRIPT', 'AGENTMUX_TEST_OBJECT_CLI', 'AGENTMUX_TEST_CODEX_BINARY', 'AGENTMUX_TEST_CODEX_VERSION', 'AGENTMUX_WORKBENCH_CLOSE_NATIVE',
+  ...worker ? ['AGENTMUX_WORKBENCH_CLOSE_RESTART', 'AGENTMUX_WORKBENCH_CLOSE_ROOT', 'AGENTMUX_WORKBENCH_CLOSE_UNPLACED',
+    'AGENTMUX_SOURCE_CLOSE_RESTART', 'AGENTMUX_SOURCE_CLOSE_READER', 'AGENTMUX_SOURCE_CLOSE_INTERRUPTED'] : []]
   .flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]))
 function selectPrivate(root) {
   for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/.test(key)) delete process.env[key]

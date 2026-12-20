@@ -1974,16 +1974,15 @@ it.runIf(Boolean(restartMode) && process.env.AGENTMUX_SOURCE_CLOSE_RESTART !== '
     expect(found.items.map(x => x.operationId).sort()).toEqual([placedOperation, 'restart-prepared', 'restart-unknown'])
     expect(found.items.every(x => x.diskDurability === 'unconfirmed')).toBe(true)
     await expectMovedWorkface(f)
-    expect((await f.rpc.call('space.close.inspect', { operationId: 'restart-prepared' })).operation).toMatchObject({ phase: 'prepared', diskDurability: 'unconfirmed' })
+    expect((await f.rpc.call('space.close.inspect', { operationId: 'restart-prepared' })).operation).toMatchObject({ phase: 'prepared', outcome: 'prepared', diskDurability: 'confirmed' })
     const path = join(f.user.path + '.close-operations', createHash('sha256').update('restart-unknown').digest('hex') + '.json')
     const beforeInspection = await readFile(path)
     const unknown = (await f.rpc.call('space.close.inspect', { operationId: 'restart-unknown' })).operation!
     expect(unknown.outcome).toBe('partial')
-    // The cold Main read above cannot borrow a previous writer ACK. An explicit
-    // original-child query may then persist new facts with its own current ACK
-    // (for example the reopened Core's unconfirmed journal observation).
+    // Listing makes no durability claim. Explicit inspection can sync the
+    // unchanged original receipt without confirming the child effect.
     const newlyWritten = !(await readFile(path)).equals(beforeInspection)
-    expect(unknown.diskDurability).toBe(newlyWritten ? 'confirmed' : 'unconfirmed')
+    expect(unknown.diskDurability).toBe('confirmed')
     if (newlyWritten) expect(unknown.resources[0]?.receipt).toMatchObject({ outcome: 'unknown', acknowledgement: null, diskDurability: 'unconfirmed' })
     expect((await f.apply(unknown)).code).toBe(1)
     expect(f.stops).not.toHaveBeenCalled()
@@ -2026,7 +2025,8 @@ it.runIf(!nativeBranch).each([false, true])('reopens Main, Host and Renderer in 
   try {
     for (const mode of ['writer', 'reader']) {
       const result = await new Promise<{ code: number | null; text: string }>((yes, no) => {
-        const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', 'apps/desktop/test/vitest.workbench-close.config.mts'], {
+        const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', 'apps/desktop/test/vitest.workbench-close.config.mts',
+          'apps/desktop/test/workbench-close-cli.test.ts', '-t', 'private restart worker restores', '--no-color', '--testTimeout=80000'], {
           cwd: resolve(import.meta.dirname, '../../..'), env: { ...process.env, AGENTMUX_WORKBENCH_CLOSE_NATIVE: '1', AGENTMUX_WORKBENCH_CLOSE_RESTART: mode, AGENTMUX_WORKBENCH_CLOSE_ROOT: root,
             AGENTMUX_WORKBENCH_CLOSE_UNPLACED: unplaced ? '1' : '0' }, stdio: ['ignore', 'pipe', 'pipe'] })
         let text = ''; const timer = setTimeout(() => { child.kill('SIGKILL'); no(Error('Private restart worker deadline.')) }, 90_000)
