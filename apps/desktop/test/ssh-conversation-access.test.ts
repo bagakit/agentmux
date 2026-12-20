@@ -171,4 +171,39 @@ it('never migrates an admitted view to a replaced configured Host', async () => 
   expect(replaced).not.toHaveBeenCalled()
   expect(f.open).toHaveBeenCalledTimes(1)
   expect(f.other).not.toHaveBeenCalled()
+  // Retiring the original Host clears only its loans. A new opening in the
+  // same document must not inherit a dead reader or the previous view.
+  await Promise.all(Array.from(original.historyObservationDisposers!, close => close()))
+  replaced.mockRejectedValue(new AgentMuxError('Unavailable', 'CONTROL_CONNECTION_FAILED'))
+  const next = await f.api.readAgentConversation(f.ref)
+  try {
+    expect(next.window.id).not.toBe(first.window.id)
+    expect(f.open).toHaveBeenCalledTimes(2)
+    await expect(f.api.releaseConversationView(pinned)).rejects.toThrow()
+    expect(f.release).not.toHaveBeenCalled()
+  } finally { await f.api.releaseConversationView({ ...f.ref, view: next.window.view! }) }
+})
+
+it('returns a late original view once after a document leaves during the read', async () => {
+  const f = await fixture()
+  const connect = f.open.getMockImplementation()!
+  const seen = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
+  f.open.mockImplementation(async () => {
+    const device = await connect(), call = device.call.bind(device)
+    device.call = async (method, params, context) => {
+      const result = await call(method, params, context)
+      if (method === 'agent.conversation.inspect') { seen.resolve(); await resume.promise }
+      return result
+    }
+    return device
+  })
+  const read = expect(f.api.readAgentConversation(f.ref)).rejects.toThrow()
+  try {
+    await seen.promise
+    f.desktop.sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+  } finally { resume.resolve() }
+  await read
+  await vi.waitFor(() => expect(f.release).toHaveBeenCalledTimes(1))
+  expect(f.open).toHaveBeenCalledTimes(1)
+  expect(f.other).not.toHaveBeenCalled()
 })
