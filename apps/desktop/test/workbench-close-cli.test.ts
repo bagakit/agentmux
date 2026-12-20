@@ -16,6 +16,7 @@ import { ObjectCliProbe, objectCliEnvironment, runCompiledObjectCli } from '../.
 import { providerCatalogReader, historySourcesReader } from './helpers/startup-observation-api-fixture.js'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts.js'
 import { monacoKeybindingConstants } from './helpers/editor-pane-store.js'
+import { deferred } from './helpers/deferred.js'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/private-unused' } }))
 const sourceEditor = vi.hoisted(() => ({ mount: null as ((editor: any, monaco: any) => void) | null }))
@@ -275,11 +276,50 @@ async function expectMovedWorkface(f: CloseFixture) {
   expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
 }
 
-async function closeFileTab(f: CloseFixture, placed: boolean, change: 'placement' | 'draft' | 'observation' | 'failure' | 'none') {
+async function delayFileSaveReply(f: CloseFixture, path: string) {
+  const { OrdinaryWorkspaceFiles, revisionFor } = await import('@agentmux/host/ordinary-files')
+  const workspace = f.store.getState().config!.workspaces[0]!, files = new OrdinaryWorkspaceFiles()
+  const baseline = Buffer.from('Saved before local edits')
+  await writeFile(join(f.root, path), baseline)
+  const written = deferred<void>(), release = deferred<void>()
+  let saving: Promise<void> | undefined, revision: string | undefined
+  cleanup.push(async () => { release.resolve(); await saving })
+  const writes = vi.spyOn(f.api.files, 'write').mockImplementation(async (workspaceId, input) => {
+    if (workspaceId !== workspace.id || input.path !== path) throw Error('Unexpected file save target')
+    const result = await files.write(workspace, input)
+    if (result.status === 'written') revision = result.revision
+    written.resolve()
+    await release.promise
+    return result
+  })
+  return {
+    baseline: revisionFor(baseline),
+    async start(tabId: string, regionId: string) {
+      saving = f.store.getState().saveDocument(tabId, regionId)
+      await Promise.race([written.promise, saving])
+    },
+    async receive(key: string) {
+      expect(writes).toHaveBeenCalledTimes(1)
+      expect(revision).toBeTruthy()
+      expect(await readFile(join(f.root, path), 'utf8')).toBe('Original unsaved draft')
+      expect(f.store.getState().savingDocuments[key]).toBe(true)
+      release.resolve()
+      await saving
+      const state = f.store.getState()
+      expect(state.savingDocuments[key]).not.toBe(true)
+      expect(state.documents[key]?.revision).toBe(revision)
+      expect(state.dirtyDocuments[key]).not.toBe(true)
+      expect(state.documentIssues[key]).toBeUndefined()
+    }
+  }
+}
+
+async function closeFileTab(f: CloseFixture, placed: boolean, change: 'placement' | 'draft' | 'observation' | 'saving' | 'failure' | 'none') {
   const { addWorkbenchRegion, createWorkbenchTab, documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
   const { reduceDocumentRead, reduceFileDocumentContent } = await import('../src/renderer/src/lib/file-workbench-state.js')
   const file = placed ? placedDraft : { ...placedDraft, regionId: 'unplaced-draft', path: 'unplaced-draft.txt' }
   const { path, regionId } = file, key = documentKey('W', path)
+  const saving = change === 'saving' ? await delayFileSaveReply(f, path) : null
   const target = placed ? placedClose : { kind: 'unplaced-tab' as const, workspaceId: 'W', tabId: 'healthy-tab' }
   const anchor = createWorkbenchTab('anchor', { kind: 'launcher', workspaceId: 'W', regionId: 'anchor-region' })
   f.store.setState(state => ({
@@ -287,7 +327,7 @@ async function closeFileTab(f: CloseFixture, placed: boolean, change: 'placement
       [target.tabId]: addWorkbenchRegion(state.tabs[target.tabId]!, 'healthy-region', 'right', file) },
     ...(placed ? { layouts: { W: moveTabToNewGroup(createWorkspaceLayout('G', ['target-tab', target.tabId, anchor.id]),
       anchor.id, 'G', 'G', 'right', 'G2') } } : {}),
-    documents: { ...state.documents, [key]: { path, content: 'Original unsaved draft', revision: 'draft-file' } },
+    documents: { ...state.documents, [key]: { path, content: 'Original unsaved draft', revision: saving?.baseline ?? 'draft-file' } },
     dirtyDocuments: { ...state.dirtyDocuments, [key]: true }
   }))
   await f.store.getState().retryWorkbenchSave()
@@ -315,7 +355,7 @@ async function closeFileTab(f: CloseFixture, placed: boolean, change: 'placement
         f.store.setState(state => reduceDocumentRead(state, 'W', path, {
           status: 'read', document: { path, revision: 'draft-file', content: 'Saved file before local edits' }
         }))
-      }
+      } else if (saving) await saving.start(target.tabId, regionId)
     }
     if (change === 'failure') throw Error('Private spatial owner disconnected')
     return write(input)
@@ -363,6 +403,14 @@ async function closeFileTab(f: CloseFixture, placed: boolean, change: 'placement
     return
   }
   commits.mockImplementation(write)
+  if (saving) {
+    expect(f.prepared(reply)).toMatchObject({ outcome: 'applied', clientProjection: {
+      applied: true, removedRegions: ['healthy-region', regionId], retainedRegions: [] } })
+    expect(f.store.getState().tabs[target.tabId]).toBeUndefined()
+    await saving.receive(key)
+    expect(unobserve).toHaveBeenCalledExactlyOnceWith('W', path)
+    return
+  }
   if (change === 'none') {
     expect(f.prepared(reply)).toMatchObject({ outcome: 'applied', diskDurability: 'confirmed',
       clientProjection: { applied: true, removedRegions: ['healthy-region', regionId], retainedRegions: [] } })
@@ -377,6 +425,7 @@ async function closeFileTab(f: CloseFixture, placed: boolean, change: 'placement
     return
   }
   if (change === 'draft' || change === 'observation') {
+    expect(unobserve).toHaveBeenCalledExactlyOnceWith('W', path)
     expect(f.prepared(reply)).toMatchObject({ outcome: 'applied', clientProjection: { applied: true, removedRegions: ['healthy-region', regionId] } })
     const state = f.store.getState()
     if (change === 'observation') {
@@ -412,8 +461,49 @@ it.runIf(business).each(['placement', 'draft'] as const)('retains a newer %s sav
   await closeFileTab(await fixture({ unplacedAgent: true }), false, change)
 })
 
-it.runIf(business).each(['placement', 'draft', 'observation', 'failure', 'none'] as const)('closes the last placed occurrence with concurrent change: %s', async change => {
+it.runIf(business).each(['placement', 'draft', 'observation', 'saving', 'failure', 'none'] as const)('closes the last placed occurrence with concurrent change: %s', async change => {
   await closeFileTab(await fixture(), true, change)
+})
+
+it.runIf(business)('a lost Region close reply leaves the draft intact and storage retry reads the committed split without replay', async () => {
+  const f = await fixture(), operationId = 'lost-file-region-reply'
+  const target = { kind: 'region', displayWorkspaceId: 'W', groupId: 'G', tabId: 'target-tab', regionId: 'file-region' }
+  const prepared = f.prepared(await f.cli('prepare', { operationId, target, keepAgentSessions: true }))
+  const commits = vi.mocked(f.api.spatial.commit), write = commits.getMockImplementation()!
+  const start = commits.mock.calls.length
+  commits.mockImplementationOnce(async input => {
+    await write(input)
+    throw Error('Private Region close reply lost')
+  })
+  expect((await f.apply(prepared)).code).toBe(1)
+  const inspect = async () => (await f.rpc.call('space.close.inspect', { operationId })).operation
+  expect(await inspect()).toMatchObject({
+    outcome: 'unknown', clientProjection: { applied: false, removedRegions: [], retainedRegions: [target.regionId] },
+    spatialContribution: { save: { diskDurability: 'unconfirmed', reason: expect.stringContaining('Private Region close reply lost') } }
+  })
+  const expectSavedSplit = async () => {
+    const state = f.store.getState(), graph = (await f.spatial.read())!.graph
+    expect(graph.tabs.find(tab => tab.tabId === target.tabId)?.regionIds).toEqual(['raw-region'])
+    expect(graph.regions.some(region => region.regionId === target.regionId)).toBe(false)
+    for (const owner of [state, JSON.parse((await f.user.read())!).state]) {
+      expect(owner.documents[f.key]).toMatchObject({ path: 'draft.txt', content: 'Original unsaved content', revision: 'original-file-revision' })
+      expect(owner.dirtyDocuments[f.key]).toBe(true)
+    }
+    expect(state.layouts.W!.groups[0]?.tabOrder).toEqual(['target-tab', 'healthy-tab'])
+    expect(state.tabs[target.tabId]?.regions['raw-region']).toMatchObject({ kind: 'terminal', phase: 'attached' })
+  }
+  await expectSavedSplit()
+  expect(f.store.getState().tabs[target.tabId]?.regions[target.regionId]).toMatchObject({ kind: 'file', path: 'draft.txt' })
+  await f.store.getState().retryWorkbenchSave()
+  await expectSavedSplit()
+  const state = f.store.getState(), tab = state.tabs[target.tabId]!
+  expect(state.workbenchSaveWarning).toBeNull()
+  expect(regionIds(tab.layout.root)).toEqual(['raw-region'])
+  expect(tab.regions[target.regionId]).toBeUndefined()
+  expect(commits.mock.calls.slice(start).filter(([input]) => input.allowEntityRemoval)).toHaveLength(1)
+  expect((await inspect())?.outcome).toBe('unknown')
+  expect(f.stops).not.toHaveBeenCalled()
+  expect((await f.native.client.status(f.run.runId)).state.type).toBe('running')
 })
 
 it.runIf(business)('CLI closes the saved unplaced Tab and rejects its earlier plan once another real occurrence appears', async () => {
