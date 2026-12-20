@@ -5,7 +5,7 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import type { MobileAgentCreateTarget } from './MobileAgentCreate'
 import { MobileAvatarNoticeOutlet, MobileNotice, MobileNoticeScope } from '../notices/MobileNotice'
 import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-format'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { TextInput } from '@agentmux/client-ui/input'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
@@ -50,14 +50,29 @@ export type MobileSpatialNavigationProps = { home: MobileHome; client: AgentMuxH
   openHttpLink?: OpenHttpLink; initialContext?: MobileSpatialContext; onContextChange?(context: MobileSpatialContext): void;
   onCreateAgent?(target: MobileAgentCreateTarget): void; onBackChange?(back: (() => void) | null): void
   /** The shell's needs-you facts; presentation only. */
-  needsYou?: readonly MobileNeedsYouItem[]; onPresentation?(client: AgentMuxHostedClient | null, rows: readonly MobileAgentPresentation[] | undefined, issue?: string | null): void }
+  needsYou?: readonly MobileNeedsYouItem[]; onAttentionRefresh?(): void; onPresentation?(client: AgentMuxHostedClient | null, rows: readonly MobileAgentPresentation[] | undefined, issue?: string | null): void }
 type Region = Catalog['regions'][number]
 /** A discovered SID is navigable even before the SDK has hydrated its metadata. */
 type SessionReference = Pick<AgentMuxAgentSession, 'agentSessionId'> & Partial<Pick<AgentMuxAgentSession, 'providerId'>> & { hostId?: string | null }
 type ContentTarget = { key: string; spaceId: string; spaceName: string; tabName: string; tabId: string; zoneId: string | null; region: Region; zone?: Catalog['zones'][number] }
 const EMPTY_CONTEXT: MobileSpatialContext = { spaceId: null, tabId: null, regionId: null }
 const contentKey = (spaceId: string, zoneId: string | null, region: Region) => JSON.stringify([spaceId, zoneId, region.tabId, region.regionId, region.kind, region.browserId ?? null, region.file ?? null])
-export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ home, wide = false, client, connected, sessions, openSession, openMainAgent, openProfile, openHttpLink, initialContext, onContextChange, onBackChange, onCreateAgent, recentMoteSpaceId, onSelectMote, onOpenGroups, needsYou = [], onPresentation, visible = true, focusTarget, moteDirectoryTarget, focusVisible, focusPreview, onFocusPreview, focusSelected, openFocusSession }: MobileSpatialNavigationProps) {
+
+// Keep the committed lists and their DOM while the pane is hidden. A new owner
+// cannot inherit the old rows. On reveal always render current facts and callbacks.
+const FocusSessions = memo(function FocusSessions({ active, children }: {
+  active: boolean; client: MobileSpatialNavigationProps['client']; runtimeId: string | undefined; children(): ReactNode
+}) {
+  return active ? children() : null
+}, (previous, next) => !next.active && previous.client === next.client && previous.runtimeId === next.runtimeId)
+
+// Project avatars must still stop their own observations when the list is retained.
+const FocusVisibility = createContext(false)
+function FocusProjectIdentity(props: ComponentProps<typeof MobileIdentity>) {
+  return <MobileIdentity {...props} visible={useContext(FocusVisibility)} />
+}
+
+export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ home, wide = false, client, connected, sessions, openSession, openMainAgent, openProfile, openHttpLink, initialContext, onContextChange, onBackChange, onCreateAgent, recentMoteSpaceId, onSelectMote, onOpenGroups, needsYou = [], onAttentionRefresh, onPresentation, visible = true, focusTarget, moteDirectoryTarget, focusVisible, focusPreview, onFocusPreview, focusSelected, openFocusSession }: MobileSpatialNavigationProps) {
   const observeCatalog = useMobileWebCatalogObservation()
   const [catalogObservation, setCatalogObservation] = useState<CatalogObservation | null>(null)
   const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
@@ -176,7 +191,10 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     document.addEventListener('visibilitychange', foreground)
     return () => { disposed = true; cancelPreview(); request?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', foreground) }
   }, [client, runtimeId, connected, catalogActive, presentation, revision, observeCatalog, onPresentation, onFocusPreview])
-  const answered = useCallback(() => refresh(value => value + 1), [])
+  const answered = useCallback(() => {
+    onAttentionRefresh?.()
+    refresh(value => value + 1)
+  }, [onAttentionRefresh])
   const retryDirectory = useCallback(() => {
     refresh(value => value + 1)
     if (client && connected && client.sessionObservation().state !== 'ready') {
@@ -393,7 +411,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       entry.values.push({ agentSessionId: row.agentSessionId, providerId: row.providerId, ...(row.hostId !== undefined ? { hostId: row.hostId } : {}) })
     }
     return groups
-  }, [focusReady, focusRows, sessionById])
+  }, [focusReady, focusRows])
   const presentationIssues = directory.issues.filter(owner => home === 'mote' ? owner.kind === 'mote' : home === 'space' ? owner.kind !== 'mote' : true)
   const tabs = directory.tabsByOwner.get(spaceId ?? '') ?? []
   const openContent = (owner: Catalog['spaces'][number], tab: Catalog['tabs'][number], region: Region) => {
@@ -484,9 +502,21 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     const object = row?.project !== undefined ? row : identity(session, undefined, row)
     return (object.name + ' ' + object.project + ' ' + session.providerId).toLocaleLowerCase().includes(search)
   })
-  const availableSessions = !focusConfirmed ? filteredSessions(metadata.sessions.filter(session => !focusRowById.get(session.agentSessionId, session.hostId))) : []
+  const renderSessions = () => {
+    const availableSessions = !focusConfirmed ? filteredSessions(metadata.sessions.filter(session => !focusRowById.get(session.agentSessionId, session.hostId))) : []
+    return <>
+      <div className="mobile-focus-projects">{[...projectRows].map(([key, { project, values }]) => {
+        const matchingValues = filteredSessions(values)
+        if (!matchingValues.length) return null
+        return <section className="mobile-focus-project" key={key} data-project-key={key} data-project-confirmed={Boolean(project)}><h2 className="mobile-spatial-subheading">{project?.spaceId && <FocusProjectIdentity appearanceRevision={revision} objectSpaceId={project.spaceId} appearance={directory.appearances.get(project.spaceId)} identity={{ name: project.name, project: project.name, ...(directory.owners.get(project.spaceId)?.kind === 'mote' ? { mote: moteIdentity(directory.owners.get(project.spaceId)!) } : {}) }} client={client} connected={connected} size={20} />}<strong>{project?.name ?? '其他'}</strong>{project?.hostId && project.hostId !== 'local' && <small>{project.hostId}</small>}<span>{matchingValues.length}</span></h2><ul className="mobile-session-list">{matchingValues.map(session => sessionRow(session, agentLocationKey(session.hostId ?? null, session.agentSessionId), undefined, undefined, undefined, session.hostId, true))}</ul></section>
+      })}</div>
+      {focusConfirmed && !rows.length && <p className="mobile-spatial-empty">暂无会话</p>}
+      {!focusConfirmed && !rows.length && metadata.pending && !metadata.sessions.length && <p className="mobile-spatial-empty" role="status">正在读取已有会话…</p>}
+      {availableSessions.length > 0 && <section className="mobile-focus-available" aria-label="已有会话"><h2 className="mobile-spatial-subheading">已有会话<span>项目与排序待确认</span></h2><ul className="mobile-session-list">{availableSessions.map(session => sessionRow(session, agentLocationKey(session.hostId ?? null, session.agentSessionId), undefined, undefined, undefined, session.hostId, true))}</ul></section>}
+    </>
+  }
   const focusIssues = [...(issue ? [{ source: '空间目录', message: issue }] : !focusConfirmed && !previewPending ? [{ source: 'Focus', message: connected ? '原 Focus 呈现资料尚未返回。' : '连接暂不可用。' }] : []), ...(metadata.issue ? [{ source: '会话目录', message: metadata.issue }] : []), ...directory.issues]
-  const updateLabel = previewPending ? '更新中' : !focusConfirmed && rows.length ? (connected ? '待核对' : '未连接') : null
+  const updateLabel = previewPending ? '更新中' : !connected && rows.length ? '未连接' : null
   const readStatus = !focusConfirmed && !previewPending && <div className="mobile-focus-read-status" role="status">
       <p>{!connected ? '连接暂不可用，Focus 资料尚未确认。' : pending && focusRows === undefined ? '正在核对项目与工作排序。' : rows.length ? '项目与工作排序尚未确认，当前显示上次读取的内容。' : metadata.sessions.length ? '项目与工作排序尚未确认，已有会话仍可打开。' : '项目与工作排序尚未确认，可重新读取。'}</p>
       <button type="button" className="mobile-text-button" onClick={retryDirectory}><SemanticIcon name="action.refresh" size={16} />重新读取 Focus</button>
@@ -494,7 +524,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
   const focusView = focusVisited.current ? <MobileNoticeScope owner={client} identity={['focus']}><section className="mobile-spatial-panel mobile-focus-facet">
     <div className="mobile-section-heading mobile-page-header"><MobileHeaderMenu /><div><h1>Focus{updateLabel && <span className="mobile-focus-updating" role="status">{updateLabel}</span>}</h1>
       <p>需要你处理的事项与最近执行</p></div>
-      <div className="mobile-section-actions">{focusActive && <MobileAvatarNoticeOutlet header />}<MobileDirectoryNotice issues={focusIssues} retry={retryDirectory} />{onCreateAgent && <IconButton className="mobile-icon-button" aria-label="新建 Agent" onClick={() => onCreateAgent({})}><SemanticIcon name="action.create-agent" size={18} /></IconButton>}{(!wide || !focusIssues.length) && <IconButton className="mobile-icon-button" aria-label="刷新空间目录" onClick={retryDirectory}><SemanticIcon name="action.refresh" size={18} animation={pending ? 'spin' : 'none'} /></IconButton>}</div></div>
+      <div className="mobile-section-actions">{focusActive && <MobileAvatarNoticeOutlet header />}<MobileDirectoryNotice issues={focusIssues} retry={retryDirectory} retainedFocus={connected && !focusConfirmed && !previewPending && rows.length > 0} />{onCreateAgent && <IconButton className="mobile-icon-button" aria-label="新建 Agent" onClick={() => onCreateAgent({})}><SemanticIcon name="action.create-agent" size={18} /></IconButton>}{(!wide || !focusIssues.length) && <IconButton className="mobile-icon-button" aria-label="刷新空间目录" onClick={retryDirectory}><SemanticIcon name="action.refresh" size={18} animation={pending ? 'spin' : 'none'} /></IconButton>}</div></div>
     <label className="mobile-spatial-search"><SemanticIcon name="action.search" size={16} /><TextInput value={focusQuery} onChange={event => setFocusQuery(event.target.value)} placeholder="查找 Agent 或工作空间" aria-label="查找" /></label>
     {!rows.length && readStatus}
 
@@ -516,14 +546,9 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
             heading={heading} onOpen={open} onAnswered={answered} /> : heading(() => open())}</li>
         })}</ul>
       </section>}
-      <div className="mobile-focus-projects">{[...projectRows].map(([key, { project, values }]) => {
-        const matchingValues = filteredSessions(values)
-        if (!matchingValues.length) return null
-        return <section className="mobile-focus-project" key={key} data-project-key={key} data-project-confirmed={Boolean(project)}><h2 className="mobile-spatial-subheading">{project?.spaceId && <MobileIdentity appearanceRevision={revision} objectSpaceId={project.spaceId} appearance={directory.appearances.get(project.spaceId)} identity={{ name: project.name, project: project.name, ...(directory.owners.get(project.spaceId)?.kind === 'mote' ? { mote: moteIdentity(directory.owners.get(project.spaceId)!) } : {}) }} client={client} connected={connected} visible={focusActive} size={20} />}<strong>{project?.name ?? '其他'}</strong>{project?.hostId && project.hostId !== 'local' && <small>{project.hostId}</small>}<span>{matchingValues.length}</span></h2><ul className="mobile-session-list">{matchingValues.map(session => sessionRow(session, agentLocationKey(session.hostId ?? null, session.agentSessionId), undefined, undefined, undefined, session.hostId, true))}</ul></section>
-      })}</div>
-      {focusConfirmed && !rows.length && <p className="mobile-spatial-empty">暂无会话</p>}
-      {!focusConfirmed && !rows.length && metadata.pending && !metadata.sessions.length && <p className="mobile-spatial-empty" role="status">正在读取已有会话…</p>}
-      {availableSessions.length > 0 && <section className="mobile-focus-available" aria-label="已有会话"><h2 className="mobile-spatial-subheading">已有会话<span>项目与排序待确认</span></h2><ul className="mobile-session-list">{availableSessions.map(session => sessionRow(session, agentLocationKey(session.hostId ?? null, session.agentSessionId), undefined, undefined, undefined, session.hostId, true))}</ul></section>}
+      <FocusVisibility.Provider value={focusActive}>
+        <FocusSessions active={focusActive} client={client} runtimeId={runtimeId}>{renderSessions}</FocusSessions>
+      </FocusVisibility.Provider>
       {rows.length > 0 && readStatus}
   </section></MobileNoticeScope> : null
   const directoryView = contentVisited.current && <MobileNoticeScope owner={client} identity={[home,spaceId,context.tabId,context.regionId]}><MobileWorkfaceFrame className="mobile-spatial-panel" presentation={panes} data-wide-space={wideSpace || undefined} hidden={home === 'focus'}>

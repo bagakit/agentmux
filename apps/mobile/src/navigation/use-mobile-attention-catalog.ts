@@ -22,19 +22,23 @@ const sameItems = (left: readonly MobileNeedsYouItem[], right: readonly MobileNe
 /**
  * The shell consumes needs-you membership and exact peer names from the same directory read.
  * Every visible directory publishes its root catalog and pauses this reader. Otherwise one bounded
- * read runs on entry, foreground and interval, independent of Session events. Failure retains the
+ * read runs on entry, foreground and interval. Leaving Focus continues the same polling window
+ * from its last confirmed publication instead of starting another root read. Failure retains the
  * last membership as unconfirmed, with the original cause and a read-only recovery action.
  */
-export function useMobileAttentionCatalog(client: AgentMuxHostedClient | null, active: boolean, paused: boolean) {
+export function useMobileAttentionCatalog(client: AgentMuxHostedClient | null, active: boolean, paused: boolean, focusShown = false) {
   const [state, setState] = useState<Observation>({ client: null, runtimeId: undefined, items: EMPTY_ITEMS, names: EMPTY_NAMES, confirmed: false, issue: null })
   const [revision, setRevision] = useState(0)
   const owner = useRef(client); owner.current = client
+  const wasFocusShown = useRef(false)
+  const nextPoll = useRef<{ client: AgentMuxHostedClient; runtimeId: string | undefined; at: number } | null>(null)
   // Reuse the exact catalog (including member routes) on entry to Focus. A status
   // poll with unchanged attention membership and names must not rerender the shell.
   const lastDirectory = useRef<{ client: AgentMuxHostedClient; runtimeId: string | undefined; catalog: AgentMuxSpaceCatalog } | null>(null)
   const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
   const publish = useCallback((source: AgentMuxHostedClient | null, rows: readonly MobileAgentPresentation[] | undefined, issue: string | null = null) => {
     if (source !== owner.current || source?.runtimeOwnerIdentity?.()?.runtimeId !== runtimeId || rows === undefined && issue === null) return
+    nextPoll.current = source && rows && issue === null ? { client: source, runtimeId, at: performance.now() + INTERVAL_MS } : null
     const replaced = lastDirectory.current && rows && rows !== lastDirectory.current.catalog.agentPresentation
     if (replaced) lastDirectory.current = null
     const items = rows === undefined ? undefined : mobileNeedsYou(rows)
@@ -55,9 +59,18 @@ export function useMobileAttentionCatalog(client: AgentMuxHostedClient | null, a
     lastDirectory.current = { client: source, runtimeId, catalog }
     publish(source, catalog.agentPresentation)
   }, [publish, runtimeId])
-  const refresh = useCallback(() => setRevision(value => value + 1), [])
+  const refresh = useCallback(() => {
+    // A ticket changed. Do not carry its previous count across a cancelled
+    // directory refresh, even if Focus is still responsible for the next read.
+    nextPoll.current = null
+    setState(previous => previous.confirmed ? { ...previous, confirmed: false } : previous)
+    setRevision(value => value + 1)
+  }, [])
   useEffect(() => {
+    const fromFocus = wasFocusShown.current
+    wasFocusShown.current = focusShown
     if (!active) {
+      nextPoll.current = null
       setState(previous => previous.client === client && previous.confirmed ? { ...previous, confirmed: false } : previous)
       return
     }
@@ -82,11 +95,18 @@ export function useMobileAttentionCatalog(client: AgentMuxHostedClient | null, a
       } finally { inFlight = false; if (request === controller) request = undefined }
     }
     const foreground = () => { if (document.visibilityState === 'visible') void read() }
-    const interval = setInterval(() => { void read() }, INTERVAL_MS)
+    const next = nextPoll.current
+    const remaining = fromFocus && next?.client === client && next.runtimeId === runtimeId ? next.at - performance.now() : 0
+    let interval: ReturnType<typeof setInterval> | undefined
+    const start = () => {
+      interval = setInterval(() => { void read() }, INTERVAL_MS)
+      void read()
+    }
     document.addEventListener('visibilitychange', foreground)
-    void read()
-    return () => { disposed = true; request?.abort(); clearInterval(interval); document.removeEventListener('visibilitychange', foreground) }
-  }, [client, runtimeId, active, paused, publish, publishStatus, revision])
+    const pending = remaining > 0 ? setTimeout(start, remaining) : undefined
+    if (pending === undefined) start()
+    return () => { disposed = true; request?.abort(); clearTimeout(pending); clearInterval(interval); document.removeEventListener('visibilitychange', foreground) }
+  }, [client, runtimeId, active, paused, focusShown, publish, publishStatus, revision])
   const current = state.client === client && state.runtimeId === runtimeId
   const previous = lastDirectory.current
   const focusPreview = active && previous?.client === client && previous.runtimeId === runtimeId ? previous.catalog : null

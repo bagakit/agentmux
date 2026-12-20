@@ -643,10 +643,31 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const directoryVisible = exposed && (spatialPresented || moteDirectoryShown)
   const sessionBack = useRef<HTMLButtonElement>(null)
   const keyboardOpen = useRef<{ id: string; trigger: HTMLButtonElement } | null>(null)
+  // During the switch back the browser can clamp a bottom-aligned list before
+  // the tab bar occupies its grid track. Restore only this narrow Focus visit.
+  const focusReturn = useRef<{ pane: HTMLElement; client: typeof client; runtimeId: string; sessionId: string; top: number } | null>(null)
+  const openListedSession = useCallback((id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest) => {
+    if (focusRoot && !wideShell && focusTarget) {
+      const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
+      if (runtimeId) focusReturn.current = { pane: focusTarget, client, runtimeId, sessionId: id, top: focusTarget.scrollTop }
+    }
+    openSession(id, identity, origin)
+  }, [focusRoot, wideShell, focusTarget, client, openSession])
+  useLayoutEffect(() => {
+    const saved = focusReturn.current
+    if (!saved) return
+    if (wideShell || primary !== 'focus' || saved.pane !== focusTarget || saved.client !== client ||
+      saved.sessionId !== workface.selectedSessionId || saved.runtimeId !== client?.runtimeOwnerIdentity?.()?.runtimeId) {
+      focusReturn.current = null
+    } else if (focusRoot) {
+      focusReturn.current = null
+      saved.pane.scrollTop = saved.top
+    }
+  }, [focusRoot, wideShell, primary, focusTarget, client, workface.selectedSessionId])
   const openFocusSession = useCallback((id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest, trigger?: HTMLButtonElement) => {
     keyboardOpen.current = trigger && trigger.ownerDocument.activeElement === trigger ? { id, trigger } : null
-    setHome('focus'); setSecondary(null); openSession(id, identity, origin)
-  }, [openSession])
+    setHome('focus'); setSecondary(null); openListedSession(id, identity, origin)
+  }, [openListedSession])
   useLayoutEffect(() => {
     const request = keyboardOpen.current
     keyboardOpen.current = null
@@ -657,7 +678,8 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     }
   }, [workface, exposed, focusShown])
   const focusSelected = useMemo(() => selected ? { hostId: selected.hostId, agentSessionId: selected.agentSessionId } : null, [selected?.hostId, selected?.agentSessionId])
-  const attention = useMobileAttentionCatalog(client, connected && workspaceVisible, directoryVisible || focusVisible || !exposed)
+  const attentionPaused = (directoryVisible || focusVisible || !exposed)
+  const attention = useMobileAttentionCatalog(client, connected && workspaceVisible, attentionPaused, focusShown)
   const needsYou = attention.items
   const needsYouElsewhere = mobileNeedsYouElsewhere(needsYou, current.session ? workface.selectedSessionId : null, selected?.hostId)
   const threadsVisible = current.threads
@@ -842,7 +864,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     <main ref={mainRef} aria-hidden={spatialRoot || undefined} className="mobile-main" tabIndex={-1} {...(screenMotion ? { 'data-motion': screenMotion.kind, 'data-motion-phase': screenMotion.key % 2 } : {})}>
       {!workspaceVisible && <MobileConnectPage {...(gatewayEndpoint ? { gatewayEndpoint } : {})} connection={connection} appIcon={hostAppearance.appIcon} panel={connectionPanel} onDetails={() => setSheet('connection')} />}
       {workspaceVisible && <>
-        <div className="mobile-spatial-host" hidden={!spatialPresented}><MobileSpatialNavigation wide={wideShell} loadingLabel={focusShown ? 'Focus' : home === 'mote' ? 'Mote' : 'Space'} loadWhen={spatialPresented || moteDirectoryShown || focusVisible} focusTarget={focusTarget} moteDirectoryTarget={moteDirectoryTarget} fallbackTarget={focusShown ? focusTarget : moteDirectoryShown ? moteDirectoryTarget : null} focusVisible={focusVisible} focusPreview={focusVisible ? attention.focusPreview : null} onFocusPreview={attention.publishStatus} focusSelected={focusSelected} openFocusSession={openFocusSession} onLoadReturn={returnToConversation} onCreateAgent={createAgent} visible={directoryVisible} home={home} client={client} connected={connected} openSession={openSession} onPresentation={attention.publish} needsYou={needsYou} openMainAgent={openMainAgent} openProfile={openProfile} onBackChange={registerSpatialBack}
+        <div className="mobile-spatial-host" hidden={!spatialPresented}><MobileSpatialNavigation wide={wideShell} loadingLabel={focusShown ? 'Focus' : home === 'mote' ? 'Mote' : 'Space'} loadWhen={spatialPresented || moteDirectoryShown || focusVisible} focusTarget={focusTarget} moteDirectoryTarget={moteDirectoryTarget} fallbackTarget={focusShown ? focusTarget : moteDirectoryShown ? moteDirectoryTarget : null} focusVisible={focusVisible} focusPreview={focusVisible ? attention.focusPreview : null} onFocusPreview={attention.publishStatus} focusSelected={focusSelected} openFocusSession={openFocusSession} onLoadReturn={returnToConversation} onCreateAgent={createAgent} visible={directoryVisible} home={home} client={client} connected={connected} openSession={openSession} onPresentation={attention.publish} onAttentionRefresh={attention.refresh} needsYou={needsYou} openMainAgent={openMainAgent} openProfile={openProfile} onBackChange={registerSpatialBack}
           recentMoteSpaceId={recentMoteSpaceId} onSelectMote={selectMote} onOpenGroups={openGroupDirectory}
           initialContext={spatialContext} onContextChange={updateSpatialContext} openHttpLink={openBrowserHttpLink} /></div>
         <MobileWorkfaceFrame className="mobile-topics-host" presentation={sourcePanes} data-source-active={topicSourceActive || undefined} hidden={!topicsPresented}><MobileWorkfacePane className="mobile-topics-directory-host" pane="navigation" presentation={sourcePanes.navigation}>
@@ -1051,7 +1073,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           {menuTarget.location && <MobileAgentLocations client={client} catalog={menuTarget.location.catalog} locations={menuTarget.location.group} agentSessionId={menuTarget.agentSessionId} name={menuTarget.identity.name} visible={sheet === 'agent'} open={positionOverlay} onOpenChange={setPositionOverlay}
             beforeChoose={() => validateMenuSource() && (menuTarget.location?.current?.() ?? false)} onChoose={choice => { menuTarget.location?.onChoose(choice); setSheet(null) }} />}
           <MobileAgentActions key={menuTarget.agentSessionId} client={menuMember.client} agentSessionId={menuTarget.agentSessionId} connected={connected} copyText={platform.copyText} beforeAction={validateMenuSource} statusSource={menuTarget} />
-          <button className="mobile-menu-row" onClick={() => { if (validateMenuSource()) { openSession(menuTarget.agentSessionId, menuTarget.identity); setSheet(null) } }}><ThemeObjectConversationIcon size={18} /><span>打开对话</span></button>
+          <button className="mobile-menu-row" onClick={() => { if (validateMenuSource()) { openListedSession(menuTarget.agentSessionId, menuTarget.identity); setSheet(null) } }}><ThemeObjectConversationIcon size={18} /><span>打开对话</span></button>
         </> : sheet === 'actions' ? <>
           {moteConversation && !moteDirectAgent && moteDialogue.page?.main.status === 'ready' && moteDialogue.page.main.current && <button type="button" className="mobile-menu-row" aria-label="新一轮" onClick={beginMoteRound}><ThemeObjectConversationIcon size={20} /><span>新一轮<small>旧对话保留，继续同一个 Mote</small></span></button>}
           <Dialog.Description id="mobile-sheet-description">{sessionTitle ?? 'Agent'} · {objectIdentity?.project ?? '项目未确认'}</Dialog.Description>

@@ -68,6 +68,8 @@
   .mobile-ticket-answer[data-phase='sending'] .mobile-ticket-answer__choices > button[aria-pressed='true'] { animation: none; }
 }
 .mobile-focus-updating { margin-inline-start: var(--sp-3); font-size: var(--fs-meta); font-weight: 400; color: var(--text-2); letter-spacing: normal; }
+.mobile-directory-notice:has(.mobile-focus-directory-label) { padding-inline: var(--sp-1); color: var(--text-2); }
+.mobile-focus-directory-label { white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
 .mobile-focus-read-status { color: var(--text-2); font-size: var(--fs-meta); margin-block: 4px 8px; }
 .mobile-focus-read-status p { margin: 0; line-height: 1.4; }
 .mobile-focus-read-status .mobile-text-button { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; background: transparent; }
