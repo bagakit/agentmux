@@ -888,9 +888,9 @@ export class AgentMuxStorageRecovery {
   }
   private async planRetention(entries: readonly RetentionEntry[], ordinaryGenerations: number, compactProviderCoverage: boolean,
     publishedId?: string, archives?: ArchiveCandidates, unbound?: ReadonlySet<string>, costs?: CaptureCosts): Promise<RetentionSelection> {
-    // On automatic publication, older unrelated references require a protected
-    // file of the declared size, not a cold read of every historical byte.
-    const automatic = automaticCapture.getStore() === true
+    // Cleanup after either manual or scheduled publication is automatic.
+    // Explicit retention preview and apply have no publication and verify all history.
+    const automatic = publishedId !== undefined
     const sizes = new Map<string, number>(), checked = new Set<string>()
     const verify = async (sourceId: string, member: RecoveryMember) => {
       if (checked.has(member.sha256)) return
