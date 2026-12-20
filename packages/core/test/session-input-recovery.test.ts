@@ -174,6 +174,7 @@ async function fixture() {
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
   const read = async (id: string) => (await rpc.call('agent.input.inspect', { key: key(id) })).input!
   return { ...h, get client() { return client }, original, nativeHandle, queue, key, input, wire, save, resumeFacts, resume, reopen, wake, settled, writes, beforeWrites, rpc, read, endpoint: server.path,
+    exitRun: () => { ended.add(currentRun) },
     loseReply: (error = new Error('The original Runtime reply was lost after applying its bytes')) => { lostReply = error },
     connect: () => { Reflect.set(client, 'connected', true) } }
 }
@@ -1173,6 +1174,55 @@ it.each(['reconnect', 'quiet recovery', 'stale on reconnect', 'unverified succes
     ] : [])
     if (action === 'stop') expect(status).toHaveBeenCalledTimes(checks)
   } finally { vi.useRealTimers() }
+})
+
+it.each(['resume', 'stop', 'revoke'] as const)('parks the original input after a confirmed Run exit until semantic recovery (%s)', async action => {
+  const h = await fixture(), id = 'confirmed-exit'
+  h.exitRun()
+  let revoked = false
+  const release = vi.fn(), assertCurrent = vi.fn(async () => {
+    if (revoked) throw new AgentMuxError('Original restriction changed', 'CONTROL_FORBIDDEN')
+  })
+  const saved = await h.client.submitAgentPrompt(h.input(id), {
+    retainAcceptedInputAuthority: async () => ({ assertCurrent, release })
+  }) as AgentInputSubmissionReceipt
+  await h.settled()
+  const waiting = { key: h.key(id), ref: saved.ref, status: 'waiting', observation: 'owned', admission: null,
+    control: { state: 'enabled', waiting: { reason: 'session-resume-needed', failure: { code: 'STALE_AGENT_SESSION' } } } }
+  const status = vi.mocked(h.inner.kernel.status as (id: string) => Promise<ReturnType<typeof h.run>>)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.wake()
+    expect(await h.read(id)).toMatchObject(waiting)
+    expect(status).toHaveBeenCalledOnce()
+    for (const delay of [500, 1_000, 2_000, 4_000, 8_000, 90_000]) {
+      await vi.advanceTimersByTimeAsync(delay)
+      await h.settled()
+    }
+  } finally { vi.useRealTimers() }
+  expect(await h.read(id)).toMatchObject(waiting)
+  expect(status).toHaveBeenCalledOnce()
+  expect(h.writes).not.toHaveBeenCalled()
+  expect(release).not.toHaveBeenCalled()
+
+  if (action === 'stop') await h.client.stopAgentInputWaiting({ ref: saved.ref, cancelOperationId: 'stop-before-recovery' })
+  revoked = action === 'revoke'
+  const current = await h.resumeFacts()
+  await h.wake()
+  const receipt = await h.read(id)
+  expect(receipt).toMatchObject({ ref: saved.ref, key: saved.key })
+  if (action === 'resume') {
+    expect(receipt).toMatchObject({ status: 'terminal-confirmed', admission: { run: current.run } })
+    expect(h.writes.mock.calls.map(([run, op]) => [run, op.data])).toEqual([
+      [current.run.runId, '\u001b[200~' + h.wire(id) + '\u001b[201~'], [current.run.runId, '\r']
+    ])
+  } else {
+    expect(receipt).toMatchObject(action === 'stop' ? { status: 'stopped' } : {
+      status: 'waiting', observation: 'rejoin-needed', control: { waiting: { phase: 'authorization' } }
+    })
+    expect(h.writes).not.toHaveBeenCalled()
+  }
+  expect(release).toHaveBeenCalledOnce()
 })
 
 it('returns the original wait to its owner when target rechecks make no progress', async () => {

@@ -68,6 +68,30 @@ it('keeps a Mote input reference unconfirmed for the original manual send and ch
   expect(f.submit).toHaveBeenCalledOnce()
 })
 
+it.each(['session-resume-needed', 'native-session-starting'] as const)('offers recovery only for the original saved input needing a resume (%s)', async reason => {
+  const f = fixture(), open = vi.fn(), recover = vi.fn()
+  f.client.ensureAgentContinuity = recover
+  f.submit.mockImplementation(async input => {
+    const receipt = waiting(await receiptFor(input))
+    return { ...receipt, observation: 'owned', control: { ...receipt.control, waiting: { phase: 'session', reason, wake: 'session-restored' } } }
+  })
+  const v = await mount(<MobileConversationSurface {...props(f)} onShowConversationActions={open} />)
+  await paste(v.element, body)
+  await click(button(v.element, 'Send'))
+  await settled(() => expect(button(v.element, '继续确认原投递').textContent).toBe('继续确认'))
+  const original = attempt().operationId
+  const details = await setDeliveryDisclosure(v.element, true)
+  if (reason === 'session-resume-needed') {
+    await click(button(details, '查看恢复选项'))
+    expect(open).toHaveBeenCalledOnce()
+  } else expect(details.textContent).not.toContain('查看恢复选项')
+  expect(recover).not.toHaveBeenCalled()
+  await paste(v.element, '另一条消息')
+  expect(button(v.element, 'Send').disabled).toBe(false)
+  expect(attempt().operationId).toBe(original)
+  expect(f.submit).toHaveBeenCalledOnce()
+})
+
 it('sends a new manual input without catalog or predecessor gates and keeps first-save waiting distinct from terminal confirmation', async () => {
   const f = fixture()
   const catalog = f.client.catalog

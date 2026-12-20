@@ -17,7 +17,7 @@ const variants: Record<string, { file: string; before: string; after: string }> 
   'unscoped-ticket-choice': { file: 'apps/mobile/src/navigation/MobileNeedsYouAnswer.tsx', before: 'chosen?.requestKey === requestKey && chosen?.choiceId === choice.id', after: 'chosen?.choiceId === choice.id' },
   'premature-attention-zero': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'unconfirmed: !active || !current || !state.confirmed', after: 'unconfirmed: !active || current && !state.confirmed' },
   'drop-unmounted-receipt': { file: 'apps/mobile/src/conversation/use-mobile-interaction-controller.ts', before: 'if (responses.current.get(originalKey) !== original) return', after: 'if (!mounted.current || responses.current.get(originalKey) !== original) return' },
-  'late-device-save': { file: 'apps/mobile/src/conversation/use-mobile-interaction-controller.ts', before: 'const retained = await local.save()', after: 'const retained = true' },
+  'late-device-save': { file: 'apps/mobile/src/conversation/use-mobile-interaction-controller.ts', before: "const retained = await local.save('durable')", after: 'const retained = true' },
   'repeat-confirmed-refresh': { file: 'apps/mobile/src/navigation/MobileNeedsYouAnswer.tsx', before: 'settled && requestKey && answeredRequest.current !== requestKey', after: 'settled && requestKey' },
   'ticket-full-event-stream': { file: 'apps/mobile/src/navigation/MobileNeedsYouAnswer.tsx', before: 'client.onStatusEvent(event =>', after: 'client.onEvent(event =>' },
   'stale-record-owner': { file: 'apps/mobile/src/conversation/local-drafts-owner.tsx', before: 'const local = useMemo(createLocalDrafts, [replacementRevision])', after: 'const local = useMemo(createLocalDrafts, [])' },

@@ -573,8 +573,13 @@ it('an authenticated Mobile response lost after the real Hook write survives rem
   const hostedRespond = vi.spyOn(transport.client, 'respondAgentInteraction').mockImplementation(async input => { await original(input); throw new Error('Original HTTP response lost') })
   const view = await mount(transport.surface())
   await vi.waitFor(() => expect(view.element.querySelector('[data-request-id="mobile-lost-hook"]')).not.toBeNull())
+  // Only the directory lookup is unavailable. Both the exact Session read and
+  // the original response/receipt still cross the authenticated Hosted service.
+  vi.spyOn(transport.client, 'agentSession').mockImplementation(() => { throw Error('Directory reader lost') })
+  const exact = vi.spyOn(transport.client, 'readAgentSession')
   await click(button(view.element, h.request.options.find(option => option.id === 'reject-once')!.label))
   await vi.waitFor(() => expect(hostedRespond).toHaveBeenCalledOnce())
+  expect(exact).toHaveBeenCalledWith(OPERATION_SESSION_ID)
   await act(async () => { await expect(hostedRespond.mock.results[0]!.value).rejects.toThrow('Original HTTP response lost') })
   await vi.waitFor(() => expect(saved().responses[0]?.[1].phase).toBe('unknown'))
   expect(await h.callback).toMatchObject({ hookSpecificOutput: { decision: { behavior: 'deny' } } })
@@ -692,7 +697,10 @@ it.each(['adapter', 'native-session', 'run', 'request'] as const)('the authentic
     await h.inner.registry.load('local')
     return await respond(input, context)
   })
+  const reply = vi.spyOn(transport.client, 'respondAgentInteraction')
   await click(button(view.element, 'Deny original ACP'))
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce())
+  await act(async () => { await expect(reply.mock.results[0]!.value).rejects.toBeDefined() })
   const phase = changed === 'request' ? 'rejected' : 'unknown'
   await vi.waitFor(() => expect(saved().responses[0]?.[1].phase).toBe(phase))
   expect(view.element.textContent).toMatch(/STALE_AGENT_SESSION|AGENT_INTERACTION_UNCONFIRMED|UNKNOWN_AGENT_INTERACTION|AGENT_INTERACTION_RESPONSE_CONFLICT/)
@@ -881,7 +889,7 @@ it('authenticated Mobile reads confirmed source labels from the original Core ev
   expect([...view.element.querySelectorAll<HTMLElement>('.conversation-input-details__body [data-conversation-source]')].map(n=>n.dataset.conversationSource).sort()).toEqual(['native','native-hook'])
   expect(view.element.textContent).toContain('原生对话');expect(view.element.textContent).not.toContain('Authenticated Terminal')
   expect([history.mock.calls.length,pageRead.mock.calls.length]).toEqual(counts)
-  expect(view.element.querySelector('[aria-label="Native asynchronous question"]')).not.toBeNull()
+  expect(view.element.querySelector('[aria-label="会话提问"]')).not.toBeNull()
   expect(f.writes).toHaveLength(0);expect(f.submit).not.toHaveBeenCalled();expect(f.reply).not.toHaveBeenCalled()
 })
 

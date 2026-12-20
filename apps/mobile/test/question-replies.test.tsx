@@ -8,7 +8,7 @@ import { questionReplyKey } from '@agentmux/client-ui/conversation-question-repl
 import { MobileApp } from '../src/MobileApp'
 import { MobileConversationSurface } from '../src/conversation/MobileConversationSurface'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
-import { reconcileMobileQuestionReplies, submitMobileQuestionReply } from '../src/conversation/question-replies'
+import { mobileQuestionKey, reconcileMobileQuestionReplies, submitMobileQuestionReply } from '../src/conversation/question-replies'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { DEVICE_WORKFACE_KEY, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { button, click, deferred, fixture, history, mount, mounted, waitForElement } from './conversation-fixture'
@@ -23,7 +23,7 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   getSelection() { return '' } scrollToLine() {} focus() {} onUserInput(listener: () => void) { this.user = listener; return { dispose() {} } } onData(listener: (value: string) => void) { this.data = listener; return { dispose() {} } } onBinary() { return { dispose() {} } }
 } }))
 vi.mock('../src/terminal/reader', () => ({ createMobileTerminalReader: () => ({ setVisible() {}, dispose: async () => {}, retry: async () => {} }) }))
-const sid = 'session-original', target = { source: history().source, turnId: 'original-turn', recordId: 'original-question' }, key = questionReplyKey(sid, target)
+const sid = 'session-original', target = { source: history().source, turnId: 'original-turn', recordId: 'original-question' }, key = mobileQuestionKey(sid, target, { hostId: 'host-original', runtimeId: 'original-runtime' })
 const page: AgentSessionHistoryPage = { ...history(), nextCursor: null, items: [{ id: target.recordId, turnId: target.turnId, kind: 'assistant-message', contentParts: [{ kind: 'text', text: '原始问题正文' }], questionRequest: { delivery: 'async', questions: [
   { id: 'first', prompt: '如何处理原工作面？', options: [{ id: 'keep', label: 'Keep original' }], acceptsText: true },
   { id: 'second', prompt: '补充说明', options: [], acceptsText: true }
@@ -33,7 +33,7 @@ const record = () => readDeviceWorkface().conversation
 const attempt = (replyKey = key) => record().questions?.find(([id]: [string]) => id === replyKey)?.[1]
 function questionFixture(historyPage = page) {
   const f = fixture(); f.setPage(historyPage)
-  const questionTarget = { ...target, source: historyPage.source }, replyKey = questionReplyKey(sid, questionTarget)
+  const questionTarget = { ...target, source: historyPage.source }, replyKey = mobileQuestionKey(sid, questionTarget, { hostId: 'host-original', runtimeId: 'original-runtime' })
   f.sessions.set(sid, { ...f.sessions.get(sid)!, nativeHandle: { kind: 'provider', providerId: historyPage.source.providerId, sessionId: historyPage.source.nativeSessionId } })
   const rpc = vi.fn(async (method: string) => {
     if (method === 'space.ls') return { catalog: { spaces: [], zones: [], tabs: [], regions: [], bindings: [], locations: [], agentPresentation: [] } }
@@ -74,10 +74,61 @@ function questionFixture(historyPage = page) {
     runtimeIdentity: () => ({ hostId: 'host-original', instanceId: 'original-runtime' }), runtimeOwnerIdentity: () => ({ runtimeId: 'original-runtime' }) })
   return { ...f, rpc, write, reply, questionTarget, replyKey }
 }
-async function type(element: HTMLElement, value: string) { const field = element.querySelector<HTMLTextAreaElement>('[aria-label="Your answer: 补充说明"]')!; expect(field.disabled).toBe(false); await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })) }) }
+async function type(element: HTMLElement, value: string) { const field = element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!; expect(field.disabled).toBe(false); await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })) }) }
 async function refresh(element: HTMLElement) { if (!element.querySelector('[aria-label="刷新对话"]')) await click(button(element, 'Show the message tool row')); await click(button(element, '刷新对话')) }
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 afterEach(async () => { for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() } vi.restoreAllMocks() })
+it('keeps the draft typed on the first frame while the exact Session read is pending', async () => {
+  const f = questionFixture(), read = deferred<AgentMuxAgentSession>(), session = f.sessions.get(sid)!
+  vi.spyOn(f.client, 'agentSession').mockImplementation(() => { throw Error('Directory reader lost') })
+  vi.mocked(f.client.readAgentSession).mockImplementation(() => read.promise)
+  const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} preferFirstPage
+    connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
+  await type(view.element, 'Before metadata')
+  expect(f.client.readAgentSession).toHaveBeenCalledWith(sid)
+  await act(async () => read.resolve(session))
+  await vi.waitFor(() => expect(button(view.element, '发送答案')).toBeDefined())
+  expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value).toBe('Before metadata')
+  expect(f.reply).not.toHaveBeenCalled()
+})
+it('isolates same-ID read-only member drafts even without a control channel', async () => {
+  const member = (memberRuntimeId: string) => Object.assign(questionFixture().client, {
+    memberRuntimeId, runtimeOwnerIdentity: () => null, replySessionQuestion: undefined
+  })
+  const a = member('member-A'), b = member('member-B'), platform = createBrowserPlatform()
+  const surface = (client: typeof a) => <MobileConversationSurface client={client} agentSessionId={sid}
+    connection={{ state: 'connected', message: 'connected' }} platform={platform} />
+  const view = await mount(surface(a))
+  await type(view.element, 'Only A')
+  await view.render(<div />)
+  await view.render(surface(b))
+  const answer = () => view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value
+  expect(answer()).toBe('')
+  await type(view.element, 'Only B')
+  await view.render(<div />)
+  await view.render(surface(a))
+  expect(answer()).toBe('Only A')
+})
+it.each(['host', 'runtime', 'unbound'] as const)('isolates same-ID question drafts and operations by execution owner (%s)', async mismatch => {
+  const f = questionFixture(), local = createLocalDrafts()
+  const other = { ...held, runtimeId: mismatch === 'runtime' ? 'foreign' : mismatch === 'unbound' ? null : held.runtimeId,
+    hostId: mismatch === 'host' ? 'foreign' : held.hostId }
+  const foreign = mismatch === 'unbound' ? questionReplyKey(sid, target) : mobileQuestionKey(sid, target, other)
+  const drafts = [{ questionId: 'second', answer: 'Private foreign draft' }]
+  local.questions.set(foreign, structuredClone(other))
+  local.questionDrafts.set(foreign, drafts)
+  await local.save('durable')
+  const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
+  expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value).toBe('')
+  expect(button(view.element, '发送答案').disabled).toBe(true)
+  await click(button(view.element, 'Keep original')); await type(view.element, 'Only here')
+  await click(button(view.element, '发送答案'))
+  expect(f.reply).toHaveBeenCalledOnce()
+  expect(f.reply.mock.calls[0]![0].answers).toEqual([{ questionId: 'first', answer: 'Keep original' }, { questionId: 'second', answer: 'Only here' }])
+  expect(attempt(foreign)).toEqual(other)
+  expect(record().questionDrafts).toContainEqual([foreign, drafts])
+  expect(attempt()?.phase).toBe('submitted')
+})
 it('the mounted mobile card persists exact answers before sending them through the public reply API', async () => {
   const f = questionFixture()
   f.reply.mockImplementationOnce(async input => {
@@ -94,8 +145,87 @@ it('the mounted mobile card persists exact answers before sending them through t
     afterSubmissionId: null, answers: [{ questionId: 'first', answer: 'Keep original' }, { questionId: 'second', answer: '  Exact second answer\nPreserve whitespace  ' }],
     agentSessionId: sid, authorHuman: true, sourceChannel: 'question-reply' })
   expect(f.reply.mock.calls[0]![0]).not.toHaveProperty('expectedTurnId')
-  expect(attempt().phase).toBe('submitted'); expect(view.element.textContent).toContain('Awaiting a recorded answer')
+  expect(attempt().phase).toBe('submitted'); expect(view.element.textContent).toContain('已提交，待记录')
   expect(f.write).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled()
+})
+it('uses the clicked native record and exact Session when directory observation is unavailable', async () => {
+  const f = questionFixture()
+  const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
+  await click(button(view.element, 'Keep original')); await type(view.element, 'Exact answer')
+  vi.spyOn(f.client, 'agentSession').mockImplementation(() => { throw Error('Directory reader lost') })
+  const read = vi.mocked(f.client.readAgentSession)
+  read.mockClear()
+  await click(button(view.element, '发送答案'))
+  expect(read).toHaveBeenCalledWith(sid)
+  expect(f.reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...target, agentSessionId: sid,
+    expectedRun: { runId: 'run-original' }, answers: [{ questionId: 'first', answer: 'Keep original' }, { questionId: 'second', answer: 'Exact answer' }] }))
+  expect(attempt().phase).toBe('submitted')
+})
+it('does not freeze a nonexistent send when the question method disappears after rendering', async () => {
+  const f = questionFixture()
+  const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
+  await click(button(view.element, 'Keep original')); await type(view.element, 'Still editable')
+  const send = button(view.element, '发送答案')
+  Object.assign(f.client, { replySessionQuestion: undefined })
+  await click(send)
+  expect(f.reply).not.toHaveBeenCalled()
+  expect(attempt()).toBeUndefined()
+  expect(record().questionDrafts[0][1]).toContainEqual({ questionId: 'second', answer: 'Still editable' })
+  expect(view.element.textContent).toContain('原目标尚未提供这项操作能力')
+})
+it('refuses changed targets at click time and keeps a frozen original independent of the new draft', async () => {
+  const f = questionFixture(), session = f.sessions.get(sid)!, local = createLocalDrafts()
+  const owner = { session, runtimeId: held.runtimeId }
+  const send = () => submitMobileQuestionReply(local, sid, f.client, { ...target, answers: [{ questionId: 'first', answer: 'Later draft' }] }, () => {}, owner)
+  for (const changed of [{ ...session, agentSessionId: 'foreign' }, { ...session, hostId: 'foreign' },
+    { ...session, run: { runId: 'foreign' } }, { ...session, nativeHandle: { kind: 'provider' as const, providerId: session.providerId, sessionId: 'foreign' } }]) {
+    f.sessions.set(sid, changed)
+    await expect(send()).rejects.toThrow('无法确认原问题')
+    expect(local.questions.has(key)).toBe(false)
+  }
+  f.sessions.set(sid, session)
+  local.questions.set(key, structuredClone(held))
+  const identity = vi.spyOn(f.client, 'runtimeOwnerIdentity').mockReturnValue(null)
+  await expect(send()).rejects.toThrow('无法确认原问题')
+  expect(local.questions.get(key)).toEqual(held)
+  identity.mockRestore()
+  expect(f.reply).not.toHaveBeenCalled()
+  await send()
+  expect(f.reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(held.input))
+})
+it('keeps an async failure on the original operation without sending the answer or exception to diagnostics', async () => {
+  const f = questionFixture(), local = createLocalDrafts(), report = vi.fn().mockRejectedValue(Error('No journal'))
+  const fence = { runtimeId: held.runtimeId, ownerInstanceId: 'instance-one' }
+  Object.assign(f.client, { forwardRpc: report, runtimeOwnerIdentity: () => fence })
+  local.questions.set(key, structuredClone(held))
+  const failure = Object.assign(Error('private body'), { code: 'private-code', detail: 'private detail' })
+  f.reply.mockRejectedValue(failure)
+  await expect(submitMobileQuestionReply(local, sid, f.client, { ...target, answers: held.input.answers }, () => {},
+    { session: f.sessions.get(sid), runtimeId: held.runtimeId })).rejects.toBe(failure)
+  await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith('message.delivery.report', { hostId: 'local',
+    record: expect.objectContaining({ agentSessionId: sid, hostId: held.hostId, operationId: held.input.operationId,
+      expectedRunId: 'run-original', stage: 'question.async.dispatch', promptDigest: null }) }, {}, fence))
+  const { record } = report.mock.calls[0]![1]
+  expect(JSON.stringify(record)).not.toMatch(/private|Original frozen answer|original-question|native-session-original|stack/)
+  expect(local.diagnostics.get(record.logId)).toMatchObject({ owner: 'runtime:original-runtime', localSaved: true })
+  expect(f.reply).toHaveBeenCalledTimes(1)
+  expect(local.questions.get(key)?.phase).toBe('unknown')
+})
+it.each(['member', 'changed'] as const)('does not forward async diagnostics through a %s connection', async kind => {
+  const f = questionFixture(), local = createLocalDrafts()
+  Object.assign(f.client, { questionOnlyInteractions: kind === 'member' })
+  f.reply.mockImplementation(async () => {
+    if (kind === 'changed') Object.assign(f.client, { runtimeOwnerIdentity: () => ({ runtimeId: 'other-runtime' }) })
+    throw Error('lost reply')
+  })
+  const failed = vi.spyOn(local.diagnostics, 'failed')
+  await expect(submitMobileQuestionReply(local, sid, f.client, { ...target, answers: held.input.answers }, () => {},
+    { session: f.sessions.get(sid), runtimeId: held.runtimeId })).rejects.toThrow('lost reply')
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1))
+  const log = local.diagnostics.get(failed.mock.calls[0]![0].logId)
+  expect(log).toMatchObject({ localSaved: true, owner: kind === 'member' ? null : 'runtime:original-runtime' })
+  expect(f.rpc).not.toHaveBeenCalled()
+  expect(f.reply).toHaveBeenCalledTimes(1)
 })
 it('explicit unknown retries reuse the original reply identity and answers while keeping later edits separate', async () => {
   const f = questionFixture(), local = createLocalDrafts(); local.questions.set(key, structuredClone(held)); await local.save()
@@ -123,7 +253,7 @@ it('a failed device write keeps the mounted answer editable and visible without 
   })
   await click(button(view.element, '发送答案'))
   expect(f.reply).not.toHaveBeenCalled(); expect(view.element.textContent).toContain('尚未持久保存')
-  expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="Your answer: 补充说明"]')!.value).toBe('Answer retained before dispatch')
+  expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value).toBe('Answer retained before dispatch')
   expect(button(view.element, '发送答案').disabled).toBe(false)
   const retained = JSON.parse(await getDeviceWorkface().exportCommittedBackup()).workface.conversation.questions
   expect(retained).toEqual([[key, expect.objectContaining({ phase: 'rejected', input: expect.objectContaining({
@@ -140,7 +270,8 @@ it('uses the original device owner persistence result even while another storage
   const storage = { getItem: () => raw, setItem: () => { throw new Error('Original device write unavailable') } }
   const local = createLocalDrafts(() => storage)
   expect(getDeviceWorkface().snapshot().issue).toBeNull()
-  await expect(submitMobileQuestionReply(local, sid, f.client, { ...target, answers: held.input.answers }, () => {})).rejects.toThrow('尚未持久保存')
+  await expect(submitMobileQuestionReply(local, sid, f.client, { ...target, answers: held.input.answers }, () => {},
+    { session: f.sessions.get(sid), runtimeId: held.runtimeId })).rejects.toThrow('尚未持久保存')
   expect(f.reply).not.toHaveBeenCalled(); expect(local.questions.get(key)).toMatchObject({ phase: 'rejected', input: { answers: held.input.answers } })
   expect(local.saveIssue).toContain('尚未持久保存'); expect(getDeviceWorkface().snapshot().issue).toBeNull()
 })
@@ -150,7 +281,7 @@ it('actual MobileApp edits two answers, copies a plain answer, opens the same or
   const platform = createBrowserPlatform(), copy = vi.spyOn(platform, 'copyText').mockResolvedValue(true)
   const view = await mount(<MobileApp client={f.client} connection={{ state: 'connected', message: '原连接' }} platform={platform}/>)
   await click(button(view.element, 'Keep original')); await type(view.element, '  第二题答案\n保留空白  ')
-  await click(button(view.element, 'Copy answer: 补充说明')); expect(copy.mock.calls[0]![0]).toBe('  第二题答案\n保留空白  ')
+  await click(button(view.element, '复制答案，补充说明')); expect(copy.mock.calls[0]![0]).toBe('  第二题答案\n保留空白  ')
   const draft = structuredClone(record().questionDrafts), frozen = structuredClone(attempt())
   await click(button(view.element, '打开原终端'))
   expect((await waitForElement(view.element, '.mobile-terminal')).getAttribute('data-control')).toBe('watch')
@@ -160,7 +291,7 @@ it('actual MobileApp edits two answers, copies a plain answer, opens the same or
   await click(button(view.element, '终端 Esc'))
   await vi.waitFor(() => expect(f.write).toHaveBeenCalledExactlyOnceWith({ agentSessionId: sid, expectedRun: { runId: 'run-original' }, data: '\u001b', source: 'user' }))
   await click(button(view.element, '返回对话'))
-  expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="Your answer: 补充说明"]')!.value).toBe('  第二题答案\n保留空白  ')
+  expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value).toBe('  第二题答案\n保留空白  ')
   expect(record().questionDrafts).toEqual(draft); expect(attempt()).toEqual(frozen)
   expect(view.element.querySelector('.agent-question__original')?.textContent).toContain('original-runtime')
 })
@@ -169,8 +300,8 @@ it('same-source native answers update the card while preserving complete unknown
   const platform = createBrowserPlatform(), view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={{ state: 'connected', message: 'connected' }} platform={platform} onShowTerminal={vi.fn()}/>)
   for (const answer of ['Original frozen answer', 'Different native answer']) {
     f.setPage({ ...page, items: [...page.items, { id: 'native-answer', kind: 'user-message', contentParts: [], questionAnswers: [{ questionId: 'first', answer }, { questionId: 'second', answer: 'Recorded second answer' }] }] })
-    await refresh(view.element); expect(view.element.textContent).toContain('Answered'); expect(attempt()).toEqual(held)
-    expect(view.element.textContent).toContain('original reply operation remains unconfirmed'); expect(view.element.textContent).toContain(held.diagnostic.message)
+    await refresh(view.element); expect(view.element.textContent).toContain('已记录答案'); expect(attempt()).toEqual(held)
+    expect(view.element.textContent).toContain('原答复是否送达仍待核对'); expect(view.element.textContent).toContain(held.diagnostic.message)
   }
   const confirmed = { ...held, phase: 'confirmed' as const }, owner = createLocalDrafts(); owner.questions.set(key, confirmed); await owner.save()
   expect(await reconcileMobileQuestionReplies(owner, sid)).toBe(false); expect(owner.questions.get(key)).toBe(confirmed)
@@ -186,14 +317,14 @@ it('only exact original whole-operation notApplied can release unknown; Host/Run
 it('keeps editing/terminal/clipboard failure available after device save failure and ignores clipboard callbacks after another SID/Host/Run/source', async () => {
   const f = questionFixture(), platform = createBrowserPlatform(), copy = vi.spyOn(platform, 'copyText').mockResolvedValue(false), showTerminal = vi.fn()
   const surface = (id = sid) => <MobileConversationSurface client={f.client} agentSessionId={id} connection={{ state: 'connected' as const, message: 'connected' }} platform={platform} onShowTerminal={showTerminal}/>
-  const view = await mount(surface()); await click(button(view.element, 'Keep original')); await type(view.element, 'Original answer'); await click(button(view.element, 'Copy answer: 补充说明')); expect(view.element.textContent).toContain('重新复制')
+  const view = await mount(surface()); await click(button(view.element, 'Keep original')); await type(view.element, 'Original answer'); await click(button(view.element, '复制答案，补充说明')); expect(view.element.textContent).toContain('重新复制')
   const set = localStorage.setItem.bind(localStorage); vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => { if (key === DEVICE_WORKFACE_KEY) throw new Error('Device save unavailable'); return set(key, value) })
   await type(view.element, 'Unsaved answer retained'); await vi.waitFor(() => expect(view.element.textContent).toContain('尚未持久保存'))
   expect(button(view.element, '发送答案').disabled).toBe(false)
   await click(button(view.element, '发送答案')); expect(f.reply).not.toHaveBeenCalled()
   expect(view.element.querySelector('.agent-interaction--async')?.textContent).toContain('尚未持久保存')
   await click(button(view.element, '打开原终端')); expect(showTerminal).toHaveBeenCalledOnce(); expect(f.write).not.toHaveBeenCalled()
-  const pending = deferred<boolean>(); copy.mockImplementationOnce(() => pending.promise); await click(button(view.element, 'Copy answer: 补充说明'))
+  const pending = deferred<boolean>(); copy.mockImplementationOnce(() => pending.promise); await click(button(view.element, '复制答案，补充说明'))
   const other = f.sessions.get('other')!; f.sessions.set('other', { ...other, hostId: 'other-host', run: { runId: 'other-run' } }); f.setPage({ ...page, agentSessionId: 'other', source: { ...page.source, nativeSessionId: 'other-source' } })
   await view.render(surface('other')); await act(async () => pending.resolve(true))
   expect(view.element.querySelector('.agent-interaction--async')?.textContent).not.toContain('Copied'); expect(f.write).not.toHaveBeenCalled()
@@ -208,8 +339,8 @@ it('actual mobile surface treats changed or unknown current native source as ret
     const next = nativeHandle ? { ...retained, nativeHandle } : retained
     await act(async () => { f.sessions.set(sid, next); f.emit({ type: 'agent-session', session: next }) })
     expect(button(view.element, '打开原终端')).toBeDefined(); expect(view.element.textContent).toContain('准确回复通道暂不可用')
-    expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="Your answer: 补充说明"]')!.disabled).toBe(false)
-    await click(button(view.element, 'Copy answer: 补充说明')); expect(copy.mock.lastCall?.[0]).toBe('Kept draft across source changes')
+    expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.disabled).toBe(false)
+    await click(button(view.element, '复制答案，补充说明')); expect(copy.mock.lastCall?.[0]).toBe('Kept draft across source changes')
   }
   await click(button(view.element, '打开原终端')); expect(show).toHaveBeenCalledOnce(); expect(f.write).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled()
 })
@@ -262,7 +393,7 @@ it('mounted mobile retains selected-target drafts and original operations when c
     await act(async () => f.emit({ type: 'agent-session', session: next }))
     expect(view.element.querySelector('[data-question-action="send"]')).toBeNull()
     expect(button(view.element, '打开原终端')).toBeDefined()
-    expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="Your answer: 补充说明"]')!.value).toBe('Preserved across unavailable sources')
+    expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value).toBe('Preserved across unavailable sources')
     expect(attempt()).toEqual(held)
     for (const action of [f.reply, f.write, f.submit, f.respond, show]) expect(action).not.toHaveBeenCalled()
   }

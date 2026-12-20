@@ -619,7 +619,8 @@
     "context-message-presentation": "packages/core/test/context-message-presentation.test.ts",
     "app-page-permission": "packages/core/test/app-permission-contract.test.ts",
     "app-page-forwarding": "packages/core/test/app-permission-forwarding.test.ts",
-    "app-page-navigation": "packages/core/test/app-windows.test.ts"
+    "app-page-navigation": "packages/core/test/app-windows.test.ts",
+    "member-question-authority": "packages/core/test/space-member-question.test.ts"
   },
   "coverage": {
     "performance": [
@@ -799,7 +800,8 @@
       "executor-creation-identity",
       "personal-surface-authority",
       "app-page-permission",
-      "app-page-navigation"
+      "app-page-navigation",
+      "member-question-authority"
     ],
     "disk": [
       "control-listener-recovery",
@@ -905,5 +907,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "6280caa88660f085addfe1f37766e290a7b67ba01c6a4a343d4bf72ac0ea0d84"
+  "revision": "c6f1c1e4ff88835a296b4391cbc19f9f9832de84c8b5a95b5e689f45866cd0e6"
 }

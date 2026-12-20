@@ -71,6 +71,7 @@ it.skipIf(process.env.MOBILE_MEMBER_REOPEN==='1')('the actual Native Skills and 
  await expect(member.client.readMessage!({messageId:'same-message',participantSessionId:sid,participantRuntimeId:f.b.owner.runtimeId})).rejects.toMatchObject({code:'SPACE_MEMBER_TARGET_MISMATCH'})
  const {expectedRun:_,...durableIdentity}=selection.target
  const durable=await connectMobileMember(source,{...selection,target:{...durableIdentity,kind:'conversation'}});cleanup.push(()=>durable.client.dispose())
+ expect(durable.client.memberRuntimeId).toBe(f.d.owner.runtimeId)
  await skills.render(<div />)
  const durableSkills=await mount(<ClientUiProvider platform={createBrowserPlatform()}><MobileSkillsPicker client={durable.client} session={null} agentSessionId={sid} scope="durable-D" connected visible onSelect={()=>{}} /></ClientUiProvider>)
  await click(await waitForElement(durableSkills.element,'button[aria-label="选择 Skill"]'))

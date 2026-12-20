@@ -4,7 +4,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentInputMoteSource } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
-import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
+import { mobileQuestionKey } from '../src/conversation/question-replies'
 import { MobileApp } from '../src/MobileApp'
 import { MobileConversationSurface } from '../src/conversation/MobileConversationSurface'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
@@ -34,7 +34,8 @@ it('the actual App sends and durably retains the original Mote Region before its
   const f = fixture()
   let durableAtDispatch: unknown
   await getDeviceWorkface().updatePresentation({ selectedSessionId: sid, hostUrl: '', panel: 'conversation' },
-    { primary: 'mote', showSession: true, showGoalWork: false, identity, profile: null })
+    { primary: 'mote', showSession: true, showGoalWork: false, identity, profile: null,
+      recentMoteSpaceId: source.spaceId, moteView: { spaceId: source.spaceId, section: 'threads', detail: true, directAgent: true } })
   f.client.forwardRpc = vi.fn().mockImplementation(async (method: string) => method === 'space.ls' || method === 'space.inspect'
     ? { catalog: { spaces: [], zones: [], tabs: [], regions: [], bindings: [], locations: [], agentPresentation: [] } }
     : { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] })
@@ -42,7 +43,7 @@ it('the actual App sends and durably retains the original Mote Region before its
     durableAtDispatch = structuredClone(prompt())
     return acceptedPrompt(input)
   })
-  const view = await mount(<MobileApp client={f.client} connection={connected} platform={platform} />)
+  const view = await mount(<MobileApp client={f.client} connection={connected} platform={platform} restoreWorkface />)
   await paste(view.element, 'Original Mote member decision')
   expect(f.submit).not.toHaveBeenCalled()
   await click(button(view.element, 'Send'))
@@ -90,7 +91,7 @@ it('a legacy unknown prompt never acquires a new navigation source when explicit
   expect(f.submit.mock.calls[0]![0]).not.toHaveProperty('agentMuxNote')
 })
 
-it('manual prompt retries keep their original source and operation after navigation', async () => {
+it('manual prompt checks keep their original source and operation after navigation without replaying unknown input', async () => {
   const f = fixture()
   f.submit.mockRejectedValueOnce(new Error('Original manual acknowledgement unavailable'))
   const view = await mount(surface(f, source))
@@ -100,9 +101,17 @@ it('manual prompt retries keep their original source and operation after navigat
   expect(original.moteSource).toEqual(source)
   expect(original.agentMuxNote).toBe(MOTE_INPUT_GUIDANCE)
   await view.render(surface(f, otherSource))
-  await click(button(view.element, '重试发送'))
-  expect(f.submit).toHaveBeenCalledTimes(2)
-  expect(f.submit.mock.calls[1]![0]).toEqual(original)
+  await act(async () => {
+    const details = view.element.querySelector<HTMLDetailsElement>('.mobile-delivery-details')!
+    details.open = true
+    details.dispatchEvent(new Event('toggle', { bubbles: true }))
+  })
+  await click(button(view.element, '核对原输入'))
+  expect(f.inspectInput).toHaveBeenCalledWith({ key: { kind: 'prompt', agentSessionId: sid,
+    expectedRun: original.expectedRun, submissionId: original.operationId } })
+  expect(prompt()).toMatchObject({ operationId: original.operationId, phase: 'unknown', moteSource: source })
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(f.rejoinInput).not.toHaveBeenCalled()
 })
 
 
@@ -174,7 +183,7 @@ it('native question answers persist the exact source before dispatch and retry t
       { id: 'choice', prompt: 'Original decision?', options: [{ id: 'keep', label: 'Keep original' }], acceptsText: false }
     ] } }] })
   f.sessions.set(sid, { ...session(), nativeHandle: { kind: 'provider', providerId: target.source.providerId, sessionId: target.source.nativeSessionId } })
-  const key = questionReplyKey(sid, target)
+  const key = mobileQuestionKey(sid, target, { hostId: 'host-original', runtimeId: 'original-runtime' })
   const durableAtDispatch: unknown[] = []
   const reply = vi.fn<AgentMuxHostedClient['replySessionQuestion']>().mockImplementation(async input => {
     durableAtDispatch.push(structuredClone(record().questions?.find(([id]) => id === key)?.[1]))

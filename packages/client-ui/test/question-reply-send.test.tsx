@@ -53,3 +53,14 @@ it('a concurrent click cannot create a second reply while the original save is i
   await Promise.all([first, second])
   expect(f.create).toHaveBeenCalledOnce(); expect(f.submit).toHaveBeenCalledOnce()
 })
+
+it.each(['fresh', 'unknown', 'unqualified', 'late'] as const)('requires typed proof of a refusal before dispatch (%s)', async kind => {
+  const f = fixture(kind === 'unknown' ? 'unknown' : undefined)
+  const refusal = Object.assign(Error('permission denied'), { code: 'CONTROL_PERMISSION_DENIED',
+    ...(kind === 'unqualified' ? {} : { detail: 'not_applied', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }) })
+  if (kind === 'late') f.retain.mockImplementationOnce(f.retain.getMockImplementation()!).mockRejectedValueOnce(refusal)
+  else f.submit.mockRejectedValueOnce(refusal)
+  await expect(f.send()).rejects.toBe(refusal)
+  expect(f.get()?.phase).toBe(kind === 'fresh' ? 'rejected' : 'unknown')
+  expect(f.submit).toHaveBeenCalledOnce()
+})

@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxAgentSession, AgentMuxInteractionOperationReceipt, AgentMuxInteractionRequest } from '@agentmux/core'
 import { MobileApp } from '../src/MobileApp'
 import { MobileSpatialNavigation } from '../src/navigation/MobileSpatialNavigation'
-import { mobileTicketChoices } from '../src/navigation/MobileNeedsYouAnswer'
+import { MobileNeedsYouAnswer, mobileTicketChoices } from '../src/navigation/MobileNeedsYouAnswer'
 import { MobileLocalDraftsOwner, useMobileLocalDrafts, type MobileLocalDrafts } from '../src/conversation/local-drafts-owner'
+import { createLocalDrafts } from '../src/conversation/local-drafts'
+import { MobileWebUpdateSafetyProvider, useMobileWebUpdateSafety } from '../src/mobile-web/update-safety'
 import { MobileConversationSurface } from '../src/conversation/MobileConversationSurface'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { mobileNeedsYou } from '../src/navigation/needs-you'
@@ -67,6 +69,122 @@ describe('which requests fit one tap', () => {
 })
 
 describe('the one-tap answer on a needs-you ticket', () => {
+  it('protects a pending question read across ticket remounts without restoring unsent work as unknown', async () => {
+    const f = fixture(), read = deferred<AgentMuxAgentSession>(), verify = vi.fn()
+    const target = waiting({ ...question(2), evidence: { ...evidence, source: 'native-rpc', run: { runId: 'run-waiting' } } })
+    f.sessions.set('waiting', target)
+    vi.mocked(f.client.readAgentSession).mockImplementationOnce(() => read.promise)
+    f.respond.mockImplementation(async input => receipt(input, 'bytes-accepted'))
+    let apply!: ReturnType<typeof useMobileWebUpdateSafety>['apply'], local!: MobileLocalDrafts
+    function Probe() { apply = useMobileWebUpdateSafety().apply; local = useMobileLocalDrafts(); return null }
+    const scene = (visible: boolean) => <MobileWebUpdateSafetyProvider verifyConnection={verify}>
+      <MobileLocalDraftsOwner><Probe />{visible && <MobileNeedsYouAnswer client={f.client} connected agentSessionId="waiting"
+        heading={() => null} onAnswered={vi.fn()} onOpen={vi.fn()} />}</MobileLocalDraftsOwner>
+    </MobileWebUpdateSafetyProvider>
+    const view = await mount(scene(true))
+    await act(async () => { button(view.element, '方案 1').click(); button(view.element, '方案 2').click() })
+    expect(f.client.readAgentSession).toHaveBeenCalledExactlyOnceWith('waiting')
+    expect(f.respond).not.toHaveBeenCalled()
+    // A concurrent draft save must not accidentally persist a preflight as sending.
+    local.drafts.set('unrelated', '原草稿')
+    await local.save()
+    const restored = createLocalDrafts()
+    expect(restored.responses.size).toBe(0)
+    expect(restored.drafts.get('unrelated')).toBe('原草稿')
+    await view.render(scene(false))
+    expect(await apply()).toMatchObject({ status: 'blocked', message: expect.stringContaining('答复') })
+    expect(verify).not.toHaveBeenCalled()
+    await view.render(scene(true))
+    expect(button(view.element, '方案 2').disabled).toBe(true)
+    await act(async () => read.resolve(target))
+    expect(f.respond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ response: expect.objectContaining({
+      answers: [{ questionId: 'q0', optionId: 'o0' }] }) }))
+    await vi.waitFor(() => expect(view.element.querySelector('[data-phase="confirmed"]')).not.toBeNull())
+  })
+
+  it.each(['this page', 'another page'])('does not dispatch a permission if %s replaced the device record during its read', async page => {
+    const f = await focus(permission()), read = deferred<AgentMuxAgentSession>()
+    vi.mocked(f.client.readAgentSession).mockImplementationOnce(() => read.promise)
+    await click(f.choice('允许本次'))
+    expect(f.local.responses.size).toBe(0)
+    const device = page === 'this page' ? getDeviceWorkface() : new DeviceWorkfaceStore(() => localStorage)
+    await act(async () => { await device.replaceBackup(emptyDeviceWorkface()) })
+    const replacement = device.snapshot().record
+    await act(async () => read.resolve(waiting(permission())))
+    expect(f.respond).not.toHaveBeenCalled()
+    expect(f.local.responses.size).toBe(0)
+    expect(device.snapshot().record).toEqual(replacement)
+  })
+
+  it('keeps a permission retryable when the device cannot durably save the checked answer', async () => {
+    const f = await focus(permission())
+    f.respond.mockImplementation(async input => receipt(input, 'hook-written'))
+    const fault = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw Error('device write unavailable') })
+    await click(f.choice('拒绝'))
+    expect(f.respond).not.toHaveBeenCalled()
+    const refused = [...f.local.responses.values()][0]!
+    expect(refused.phase).toBe('rejected')
+    expect(f.choice('拒绝').disabled).toBe(false)
+    fault.mockRestore()
+    await click(f.choice('拒绝'))
+    expect(f.respond).toHaveBeenCalledExactlyOnceWith(refused.original!.input)
+  })
+
+  it('reads and answers one addressable question without the directory reader', async () => {
+    const f = fixture()
+    const request = { ...question(2), evidence: { ...evidence, source: 'native-rpc' as const, run: { runId: 'run-waiting' } } }
+    f.sessions.set('waiting', waiting(request))
+    vi.spyOn(f.client, 'agentSession').mockImplementation(() => { throw Error('Directory reader lost') })
+    f.respond.mockImplementation(async input => receipt(input, 'bytes-accepted'))
+    const view = await mount(<MobileLocalDraftsOwner><MobileNeedsYouAnswer client={f.client} connected agentSessionId="waiting"
+      heading={() => null} onAnswered={vi.fn()} onOpen={vi.fn()} /></MobileLocalDraftsOwner>)
+    expect(f.client.readAgentSession).toHaveBeenCalledExactlyOnceWith('waiting')
+    await click(button(view.element, '方案 2'))
+    expect(f.client.readAgentSession).toHaveBeenCalledTimes(2)
+    expect(f.respond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: 'waiting',
+      expectedRequest: request, expectedRun: request.evidence.run,
+      response: { kind: 'question', requestId: request.id, outcome: 'answered', answers: [{ questionId: 'q0', optionId: 'o1' }] } }))
+    expect(view.element.querySelector('[data-phase="confirmed"]')).not.toBeNull()
+  })
+
+  it('records a lost Focus question reply without waiting for a report or repeating the answer', async () => {
+    const f = await focus({ ...question(2), evidence: { ...evidence, source: 'native-rpc', run: { runId: 'run-waiting' } } })
+    const report = vi.fn().mockReturnValue(new Promise(() => {}))
+    f.client.forwardRpc = report
+    f.respond.mockRejectedValueOnce(Object.assign(Error('private reply'), { detail: 'private detail' }))
+    await click(f.choice('方案 2'))
+    await vi.waitFor(() => expect(f.card.querySelector('[data-phase="unknown"]')).not.toBeNull())
+    const input = f.respond.mock.calls[0]![0]
+    expect(report).toHaveBeenCalledWith('message.delivery.report', { hostId: 'local',
+      record: expect.objectContaining({ agentSessionId: 'waiting', operationId: input.operationId, stage: 'question.sync.unknown',
+        expectedRunId: 'run-waiting', promptDigest: null }) }, {}, expect.objectContaining({ runtimeId: 'original-runtime' }))
+    const record = report.mock.calls.find(([method]) => method === 'message.delivery.report')![1].record
+    expect(JSON.stringify(record)).not.toMatch(/private|用哪种方案|方案 2|question-1|optionId|stack/)
+    expect(f.local.diagnostics.get(record.logId)?.localSaved).toBe(true)
+    expect(f.respond).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a refused preflight retryable without answering an unseen replacement or a permission over a question-only connection', async () => {
+    const f = await focus(permission())
+    f.respond.mockImplementation(async input => receipt(input, 'hook-written'))
+    const replacement = { ...permission(), permissionHook: { receiptId: 'replacement' } }
+    f.sessions.set('waiting', waiting(replacement))
+    await click(f.choice('允许本次'))
+    expect(f.respond).not.toHaveBeenCalled()
+    const original = [...f.local.responses.values()][0]!
+    expect(original.phase).toBe('rejected')
+    expect(f.choice('允许本次').disabled).toBe(false)
+    f.sessions.set('waiting', waiting(permission()))
+    Object.assign(f.client, { questionOnlyInteractions: true })
+    await click(f.choice('允许本次'))
+    expect(f.respond).not.toHaveBeenCalled()
+    expect(f.choice('允许本次').disabled).toBe(true)
+    Object.assign(f.client, { questionOnlyInteractions: false })
+    await act(async () => f.emit({ type: 'agent-session', session: waiting(permission()) }))
+    await click(f.choice('允许本次'))
+    expect(f.respond).toHaveBeenCalledExactlyOnceWith(original.original!.input)
+  })
+
   it.each(['before', 'after'] as const)('refreshes the original badge when a Focus answer settles %s opening another conversation', async timing => {
     const f = fixture(), pending = deferred<AgentMuxInteractionOperationReceipt>()
     f.sessions.set('waiting', waiting(permission()))

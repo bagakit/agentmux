@@ -40,7 +40,9 @@
     "mobile-interaction-cost": "apps/mobile/test/mobile-interaction-cost.test.tsx",
     "one-hand-navigation": "apps/mobile/test/mobile-one-hand.test.tsx",
     "session-startup": "apps/mobile/test/mobile-startup.test.tsx",
-    "relay-foreground-recovery": "apps/mobile/test/mobile-exact-first-read.test.tsx"
+    "relay-foreground-recovery": "apps/mobile/test/mobile-exact-first-read.test.tsx",
+    "question-reply-delivery": "apps/mobile/test/question-replies.test.tsx",
+    "question-retained-cost": "apps/mobile/test/question-observation-cost.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -55,7 +57,8 @@
       "mobile-interaction-cost",
       "session-startup",
       "relay-foreground-recovery",
-      "conversation-save-cost"
+      "conversation-save-cost",
+      "question-retained-cost"
     ],
     "fluency": {
       "gap": "缺少真实设备的帧与交互延迟对照。"
@@ -67,5 +70,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "b952949622970d89aa9de4a2c290169d5bc4069d89182cee9352e98265600b5c"
+  "revision": "2d249aff5a5a0cd4a908f92ec70b9cae65cba6577553ac620f071c1a5e4987fb"
 }

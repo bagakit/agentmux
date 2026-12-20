@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parseAgentMuxMessagePrefix } from '../../../packages/core/src/agent-message-render'
 import { AgentMuxClient } from '../../../packages/core/src/client'
 import { AgentProviderRegistry, defineAgentProvider } from '../../../packages/core/src/agent-provider'
 import { AgentMuxFileAgentSessionStore } from '../../../packages/core/src/agent-session-store'
@@ -151,6 +152,14 @@ async function hostedFixture(protocol: 'ordinary' | 'interrupt' | 'stale-adverti
   })
   return { core, client, input, writes, stop, submit, terminalConfirmation, calls, loseAck: () => { lostAck = true } }
 }
+function expectHumanInput(writes: string[], body: string, split = false) {
+  const wire = writes[0]?.replace(/\r$/, '') ?? ''
+  const messageId = parseAgentMuxMessagePrefix(wire)?.declaredHumanMessageId
+  expect(messageId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
+  const envelope = `<amux><msg h2a id="${messageId}">\n${body}\n</msg></amux>`
+  expect(writes).toEqual(split ? [envelope, '\r'] : [envelope + '\r'])
+}
+
 async function originalSurface(f: { client: Awaited<ReturnType<typeof hostedFixture>>['client'] }, id = 'original') {
   return await mount(<MobileConversationSurface client={f.client} agentSessionId={id} connection={connected} platform={platform()} />)
 }
@@ -178,7 +187,7 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     await settle(view, 'confirmed', f)
     expect(f.submit).toHaveBeenCalledOnce()
     expect(f.submit.mock.calls[0]![0]).toMatchObject({ agentSessionId: 'original', expectedRun: { runId: 'original-run' }, execution: 'immediate', admissionIntent: { kind: 'manual-actor' } })
-    expect(f.writes).toEqual(['ORDINARY_AUTHORIZED_MESSAGE\r'])
+    expectHumanInput(f.writes, 'ORDINARY_AUTHORIZED_MESSAGE')
     expect(f.core.agentSession('original').promptCompletionAdmission).toMatchObject({ acknowledged: true, intent: { execution: 'immediate', run: { runId: 'original-run' } } })
     await vi.waitFor(() => expect(editor(view.element).textContent).toBe(''))
     expect(f.stop).not.toHaveBeenCalled()
@@ -189,7 +198,7 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     await paste(view.element, 'IMMEDIATE_AUTHORIZED_MESSAGE'); await click(button(view.element, 'Send'))
     await settle(view, 'confirmed', f)
     expect(f.submit.mock.calls[0]![0]).toMatchObject({ execution: 'immediate', admissionIntent: { kind: 'manual-actor' } })
-    expect(f.writes).toEqual(['IMMEDIATE_AUTHORIZED_MESSAGE', '\r'])
+    expectHumanInput(f.writes, 'IMMEDIATE_AUTHORIZED_MESSAGE', true)
     expect(f.core.agentSession('original').terminalPromptSubmission).toMatchObject({ submit: { acknowledged: true } })
     await vi.waitFor(() => expect(editor(view.element).textContent).toBe(''))
     expect(f.stop).not.toHaveBeenCalled()
@@ -202,7 +211,7 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     await settle(view, 'confirmed', f)
     expect(f.submit.mock.calls[0]![0].execution).toBe('default')
     expect(f.submit.mock.calls[0]![0]).not.toHaveProperty('allowUncertainTurn')
-    expect(f.writes).toEqual(['ORDINARY_ENTER_MESSAGE', '\r'])
+    expectHumanInput(f.writes, 'ORDINARY_ENTER_MESSAGE', true)
     await vi.waitFor(() => expect(editor(view.element).textContent).toBe(''))
   })
 
@@ -212,6 +221,8 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     await settle(view, 'unknown', f)
     expect(view.element.querySelector('[data-phase="unknown"]')).not.toBeNull()
     expect(editor(view.element).textContent).toContain('UNAPPLIED_MESSAGE')
+    expect(button(view.element, '继续确认原投递').disabled).toBe(false)
+    await paste(view.element, 'NEW_MANUAL_BODY')
     expect(button(view.element, 'Send').disabled).toBe(false)
     expect(f.input).not.toHaveBeenCalled(); expect(f.submit).toHaveBeenCalledOnce()
     await act(async () => { await Promise.resolve() }); expect(f.submit).toHaveBeenCalledOnce()
@@ -224,7 +235,7 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     const view = await originalSurface(f)
     await paste(view.element, 'CATALOG_FAILURE_HEALTHY_MESSAGE'); await click(button(view.element, 'Send'))
     await settle(view, 'confirmed', f)
-    expect(f.writes).toEqual(['CATALOG_FAILURE_HEALTHY_MESSAGE\r'])
+    expectHumanInput(f.writes, 'CATALOG_FAILURE_HEALTHY_MESSAGE')
     await paste(view.element, 'NEXT_MANUAL_MESSAGE'); expect(button(view.element, 'Send').disabled).toBe(false)
     const onStatusChange = vi.fn()
     await view.render(<MobileConversationSurface onStatusChange={onStatusChange} client={f.client} agentSessionId="original" connection={{ state: 'disconnected', message: '原 Host 连接暂未确认' }} platform={platform()} />)
@@ -243,7 +254,7 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     vi.spyOn(f.client, 'catalog').mockReturnValue([{ ...catalog[0]!, id: 'unrelated', capabilities: { ...catalog[0]!.capabilities, promptExecution: { immediate: 'interrupt-before-input' } } }, ...catalog])
     const view = await originalSurface(f)
     await paste(view.element, 'EXACT_ORIGINAL_PROVIDER'); await click(button(view.element, 'Send'))
-    await settle(view, 'confirmed', f); expect(f.writes).toEqual(['EXACT_ORIGINAL_PROVIDER\r'])
+    await settle(view, 'confirmed', f); expectHumanInput(f.writes, 'EXACT_ORIGINAL_PROVIDER')
   })
 
   it('retains a real partial ordinary input and its original operation after a lost Hosted/Core receipt without automatic replay', async () => {
@@ -251,7 +262,7 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     f.loseAck()
     await paste(view.element, 'PARTIAL_ORIGINAL_MESSAGE'); await click(button(view.element, 'Send'))
     await settle(view, 'unknown', f)
-    await vi.waitFor(() => expect(f.writes).toEqual(['PARTIAL_ORIGINAL_MESSAGE\r']))
+    await vi.waitFor(() => expectHumanInput(f.writes, 'PARTIAL_ORIGINAL_MESSAGE'))
     expect(view.element.querySelector('[data-phase="unknown"]')).not.toBeNull()
     expect(editor(view.element).textContent).toContain('PARTIAL_ORIGINAL_MESSAGE')
     const operationId = f.submit.mock.calls[0]![0].operationId
@@ -259,7 +270,9 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     vi.spyOn(f.client, 'catalog').mockImplementation(() => { throw new Error('later capability failure') })
     await view.render(<MobileConversationSurface client={f.client} agentSessionId="original" connection={connected} platform={platform()} />)
     expect(f.submit).toHaveBeenCalledOnce(); expect(f.writes).toHaveLength(1)
+    await paste(view.element, 'NEW_AFTER_PARTIAL')
     expect(button(view.element, 'Send').disabled).toBe(false)
+    expect(f.submit).toHaveBeenCalledOnce(); expect(f.writes).toHaveLength(1)
   })
 
   it('retains the question capability service window when catalog throws and recovers on explicit recheck', async () => {
