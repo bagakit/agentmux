@@ -208,3 +208,22 @@ it('uses the block layout once while preserving structural line breaks in copy a
     expect(root.querySelector('.conversation-columns')?.nextSibling?.textContent).toBe('尾注')
   } finally { view.close() }
 })
+
+it('keeps adjacent aligned captions distinct and consumes just one leading disclosure break', () => {
+  const parts: ContextMessagePart[] = [
+    {kind:'text',text:'夏日放映',style:{role:'title',align:'center'}},
+    {kind:'text',text:'露天剧场',style:{role:'note',align:'center'}},
+    {kind:'text',text:'联络',style:{role:'title'},disclosure:{size:1,expanded:true}},
+    {kind:'text',text:'\n联系前台'}
+  ]
+  const reading = reader(parts)
+  const html = renderToStaticMarkup(<ConversationParts reading={reading} openLink={async () => {}} renderResource={() => null} />)
+  const view = new Window()
+  try {
+    const root = view.document.createElement('div')
+    root.innerHTML = html
+    expect(Array.from(root.querySelectorAll('[data-part-align="center"]'), item => item.textContent)).toEqual(['夏日放映','露天剧场'])
+    expect(root.querySelector('summary')?.nextSibling?.textContent).toBe('联系前台')
+    expect(reading.text).toContain('联络\n联系前台')
+  } finally { view.close() }
+})
