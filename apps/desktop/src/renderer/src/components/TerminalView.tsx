@@ -2693,6 +2693,10 @@ function TerminalViewOwner({
         throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {})
       }, terminal)
       if (JSON.stringify(record) !== JSON.stringify(savedReading)) {
+        // A write can land even when its reply is lost. Returning to the
+        // previous value must still reach the original Region's owner.
+        savedReading = undefined
+        confirmedIntent = undefined
         await api.ui.writeTerminalRegionReading(regionId, record)
         savedReading = record
       }
