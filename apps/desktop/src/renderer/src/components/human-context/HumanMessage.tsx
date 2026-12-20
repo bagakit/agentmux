@@ -15,7 +15,8 @@ import { useContextRead } from '../settings/context/useContextRead'
 import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
 import { type Message, preview, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
-import { MatchText, MessageContent, projectedText, quotedText } from './MessageContent'
+import { MatchText, MessageContent, projectedText, quotedText, useCardReading } from './MessageContent'
+import { MessageReference, referenceText } from './MessageReference'
 import { ExpandedMessageGallery } from './MessageAttachments'
 
 const minute = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -45,29 +46,39 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
   const [expanded, expand] = useState(false)
   const visible = useContext(ReadingVisible)
   const wantsFull = expanded && event.truncated
-  const { page, error, reload } = useContextRead(visible && wantsFull, 'context.item', { source, sequence: event.sequence, ...(event.rich && { rich: event.rich }) })
+  const { page, error, reload } = useContextRead(visible && wantsFull, 'context.item', {
+    source, sequence: event.sequence, ...(event.rich && { rich: event.rich }),
+    ...(event.rich === 'structured' && { presentation: true as const })
+  })
   const full = wantsFull ? page : undefined
   const item = full?.event ?? event
   const shortened = !full && event.truncated
   const parts = full ? full.parts : event.parts
   const references = item.resources?.filter(id => !parts?.some(part => 'resourceId' in part && part.resourceId === id))
   const original = isStructuredContextMessage(item)
-  const copy = !shortened && !item.deleted && !item.retained && item.kind !== 'document'
-    ? parts?.length ? projectedText(parts) : !original && item.text
-    : undefined
-  const content = <MessageContent key={JSON.stringify([revision, event.sequence])} source={source} sequence={event.sequence} text={preview(item)} parts={parts} />
+  const readable = !shortened && !item.deleted && !item.retained && item.kind !== 'document'
+  const presentation = readable ? (full ? full.presentation : event.presentation) : undefined
+  const reference = presentation && presentation.kind !== 'card' ? presentation : undefined
+  const cardReading = useCardReading(parts, presentation?.kind === 'card' ? presentation
+    : readable && !reference && item.kind === 'card' ? true : undefined)
+  const projected = !!parts?.length || !!reference
+  const copy = readable && (reference ? referenceText(reference) : cardReading ? cardReading.text
+    : parts?.length ? projectedText(parts) : !original && item.text)
+  const identity = JSON.stringify([revision, event.sequence])
+  const content = reference ? <MessageReference key={identity} item={reference} />
+    : <MessageContent key={identity} source={source} sequence={event.sequence} text={preview(item)} parts={parts} cardReading={cardReading} />
   return <>
-    {!original || parts?.length ? <ConversationMessageText dir="auto" data-withheld={!!item.deleted || !!item.retained}>
+    {!original || projected ? <ConversationMessageText dir="auto" data-withheld={!!item.deleted || !!item.retained}>
       {item.deleted || item.retained || item.kind === 'document' ? preview(item)
         : shortened ? <MatchText text={item.text + '…'} />
         : full ? <ExpandedMessageGallery source={source} sequence={event.sequence} parts={parts}>{content}</ExpandedMessageGallery>
         : content}
     </ConversationMessageText> : null}
     {copy && <ContentCopyButton className="hi-copy-text" label="Copy message" title="Copy message" text={copy} identity={item} />}
-    {original && <div className="hi-structured" data-projected={!!parts?.length}>
-      {!parts?.length && <strong>{item.kind}</strong>}
-      {!shortened && <details className={parts?.length ? 'hi-original' : undefined} open={!!full && !parts?.length}>
-        {parts?.length
+    {original && <div className="hi-structured" data-projected={projected}>
+      {!projected && <strong>{item.kind}</strong>}
+      {!shortened && <details className={projected ? 'hi-original' : undefined} open={!!full && !projected}>
+        {projected
           ? <summary aria-label="Original content" title="Original content"><SemanticIcon name="file.code" size={14} aria-hidden="true" /></summary>
           : <summary>Original content</summary>}
         <pre>{item.text}</pre>
@@ -98,7 +109,8 @@ function MessageReactions({ groups }: { groups: ContextReaction[] }) {
         role="img" aria-label={description} title={description}>{content}</span>
       const open = expanded === key
       const hint = description + (open ? ' · Hide names' : ' · View names')
-      return <button key={key} className="hi-reaction" data-self={self} type="button" title={hint}
+      return <button key={key} className="hi-reaction" data-self={self} type="button"
+        title={description + ' · ' + names.join(', ')}
         aria-label={hint} aria-expanded={open} aria-controls={open ? panel : undefined} onClick={() => show(open ? undefined : key)}>
         {content}<SemanticIcon name="navigation.down" size={11} aria-hidden="true" />
       </button>

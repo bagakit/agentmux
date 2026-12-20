@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo } from 'react'
-import type { ContextMessagePart, ContextSource } from '@agentmux/core'
+import type { ContextMessagePart, ContextMessagePresentation, ContextSource } from '@agentmux/core'
 import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
 import { ConversationParts, createConversationReader, highlightConversationText } from '@agentmux/client-ui/components/ConversationParts'
 import { api } from '../../lib/api'
@@ -46,9 +46,35 @@ export function quotedText(parts: readonly ContextMessagePart[], limit: number) 
   return fragments
 }
 
-export function MessageContent({ source, sequence, text, parts }: MessageRef & { text: string; parts: ContextMessagePart[] | undefined }) {
+type Card = Extract<ContextMessagePresentation, { kind: 'card' }>
+
+// Older hosts still provide semantic roles. Don't split compound blocks or
+// turn the title of a disclosure into a standalone card heading.
+function legacyCard(parts: ContextMessagePart[]): Card {
+  let headerSize = 0
+  const first = parts[0]
+  const tone = first && 'text' in first && first.style?.role === 'title' && first.style.tone
+  for (const [index, part] of parts.entries()) {
+    if (!('text' in part) || part.disclosure || part.kind === 'text' && part.format === 'code') break
+    const role = part.style?.role
+    if (role === 'title' || headerSize && (role === 'subtitle' || role === 'tag')) headerSize = index + 1
+    else if (!headerSize || part.text.trim()) break
+  }
+  return { kind: 'card', headerSize, ...(tone && { tone }) }
+}
+
+// Copy and display share this exact reading. Keep the independent plain
+// projection cached by parts for search, quote and archive consumers.
+export function useCardReading(parts: ContextMessagePart[] | undefined, card: Card | true | undefined) {
+  return useMemo(() => parts?.length && card ? readParts(parts, card === true ? legacyCard(parts) : card)
+    : undefined, [parts, card])
+}
+
+export function MessageContent({ source, sequence, text, parts, cardReading }: MessageRef & {
+  text: string; parts: ContextMessagePart[] | undefined; cardReading?: ReturnType<typeof useCardReading>
+}) {
   const term = useContext(MatchTerm)
-  const reading = useMemo(() => readParts(parts?.length ? parts : [{ kind: 'text', text }]), [text, parts])
+  const reading = useMemo(() => cardReading ?? readParts(parts?.length ? parts : [{ kind: 'text', text }]), [text, parts, cardReading])
   return <ConversationParts reading={reading} term={term} openLink={openLink} renderResource={(part, label) =>
     <MessageResource source={source} sequence={sequence} part={part}>{label}</MessageResource>
   } />

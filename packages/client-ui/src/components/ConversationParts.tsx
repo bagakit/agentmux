@@ -2,21 +2,22 @@ import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import type { ContextMessagePart } from '@agentmux/core'
 import { readConversationMarkdown } from '../lib/agent-markdown.js'
 import { messageAttachmentLabel, readConversationParts,
-  type ConversationReading, type MessageResource, type MessageSection, type MessageSegment } from '../lib/conversation-reading.js'
+  type ConversationReading, type MessageCard, type MessageResource, type MessageSection, type MessageSegment } from '../lib/conversation-reading.js'
 import { readingQuery } from '../lib/reading-find.js'
 import { ConversationFormattedText } from './AgentMarkdown.js'
-import { ConversationLink } from './ConversationProse.js'
+import { ConversationLink, conversationLinkTarget } from './ConversationProse.js'
+import { SemanticIcon } from '../theme/semantic-icon.js'
 import { ConversationWords, highlightWords, styledWords, withMessageRole } from './ConversationWords.js'
 
 export { highlightConversationText } from './ConversationWords.js'
 
 export function createConversationReader(httpLinkText?: (token: string) => string | null, resourceLabel?: (part: MessageResource) => string) {
   const cache = new WeakMap<readonly ContextMessagePart[], ConversationReading>()
-  return (parts: readonly ContextMessagePart[]): ConversationReading => {
-    const known = cache.get(parts)
+  return (parts: readonly ContextMessagePart[], card?: MessageCard): ConversationReading => {
+    const known = card ? undefined : cache.get(parts)
     if (known) return known
-    const reading = readConversationParts(parts, readConversationMarkdown, part => messageAttachmentLabel(part, resourceLabel), httpLinkText)
-    cache.set(parts, reading)
+    const reading = readConversationParts(parts, readConversationMarkdown, part => messageAttachmentLabel(part, resourceLabel), httpLinkText, card)
+    if (!card) cache.set(parts, reading)
     return reading
   }
 }
@@ -56,6 +57,17 @@ export function ConversationParts({ reading, term = '', openLink, renderResource
     return (part: MessageSection) => links[part.firstLink] !== links[part.afterLink] || pieces?.[part.firstPiece] !== pieces?.[part.afterPiece]
   }, [reading, term, highlighted])
   function render(part: MessageSegment, index: number): ReactNode {
+    if (part.kind === 'actions') return <div key={index} className="conversation-actions">
+      {part.items.map(({ part: item, appearance }, i) => {
+        const active = item.kind === 'link' && conversationLinkTarget(item.href)
+        return <div key={i} data-action-appearance={appearance}>
+          {active ? render(item, i) : <span className="conversation-action-label" aria-disabled="true" title="Read-only action">
+            <SemanticIcon name="status.locked" aria-hidden="true" size={12} />
+            {withMessageRole(styledWords(highlighted?.get(item) ?? item.text, item.style?.marks), item.style)}
+          </span>}
+        </div>
+      })}
+    </div>
     if (part.kind === 'columns') return <div className="conversation-columns" key={index}>
       {part.columns.map(({ weight, body }, column) =>
         <div className="conversation-column" key={column} style={{ flexGrow: weight }}>{body.map(render)}</div>)}
@@ -73,5 +85,10 @@ export function ConversationParts({ reading, term = '', openLink, renderResource
     }
     return <Fragment key={index + ':' + part.resource.resourceId}>{renderResource(part.resource, highlighted?.get(part) ?? part.text)}</Fragment>
   }
-  return reading.segments.map(render)
+  if (!reading.card) return reading.segments.map(render)
+  const { header, tone } = reading.card
+  return <div className="conversation-card">
+    {!!header.length && <div className="conversation-card-header" data-part-tone={tone}>{header.map(render)}</div>}
+    {!!reading.segments.length && <div className="conversation-card-body">{reading.segments.map(render)}</div>}
+  </div>
 }

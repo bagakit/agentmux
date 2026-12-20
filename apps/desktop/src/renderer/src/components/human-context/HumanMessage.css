@@ -1,10 +1,9 @@
 .hi-message.log-turn { position: relative; }
-.hi-message[data-kind='card'] .log-turn__text[data-withheld='false'] {
+.hi-message[data-kind='card'] .log-turn__text[data-withheld='false']:not(:has(.conversation-card)) {
   box-sizing: border-box; width: fit-content; max-width: min(100%, 72ch); margin-block: var(--sp-1);
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1);
   padding: var(--sp-3) var(--sp-5);
 }
-.hi-message[data-kind='card'] .log-turn__text:has(.conversation-columns) { width: 100%; }
 
 .hi-message .hi-copy-text,
 .hi-message .hi-original summary {
@@ -56,21 +55,61 @@
 .hi-profile-card code { user-select: text; }
 
 .hi-reactions {
-  display: flex; flex-wrap: wrap; align-items: start; gap: var(--sp-1) var(--sp-2); margin: var(--sp-1) 0;
+  display: flex; flex-wrap: wrap; align-items: start; gap: var(--sp-2); margin: var(--sp-2) 0;
 }
 .hi-reactions .hi-reaction {
-  display: flex; align-items: center; max-width: 100%; box-sizing: border-box; gap: var(--sp-1);
-  min-height: 22px; padding: 1px var(--sp-2); border-radius: var(--radius); font: inherit;
+  display: flex; align-items: center; max-width: 100%; box-sizing: border-box; gap: var(--sp-2);
+  min-height: 24px; padding: 1px var(--sp-3); border-radius: var(--radius-lg); font: inherit;
   border: 1px solid var(--line); background: var(--surface-1); color: var(--text-2);
   font-size: var(--fs-meta); line-height: 1.4; font-variant-numeric: tabular-nums;
 }
 .hi-reaction > bdi { min-width: 0; font-size: var(--fs-prose); overflow-wrap: anywhere; white-space: normal; }
+.hi-reaction > span { font-weight: 600; }
 .hi-reaction > :is(span, svg) { flex: none; white-space: nowrap; }
 .hi-reactions [data-self] { background: var(--green-bg); border-color: var(--green-line); color: var(--green-text); }
 .hi-reactions button { cursor: pointer; }
 .hi-reactions button:is(:hover, :focus-visible, [aria-expanded="true"]) { border-color: var(--green); }
 .hi-reactions button[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
 .hi-reaction-names {
-  flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-meta); color: var(--text-2);
+  flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-body); color: var(--text-2);
+  padding-inline-start: var(--sp-3); border-inline-start: 2px solid var(--green-line);
 }
 .hi-reaction-names bdi + bdi::before { content: ' · '; color: var(--hi-muted); }
+
+.hi-reference, .hi-forward {
+  box-sizing: border-box; inline-size: min(100%, 50ch); margin-block: var(--sp-1);
+  padding: var(--sp-5); border-radius: var(--radius-lg); border: 1px solid var(--line);
+  background: var(--surface-0); color: var(--text-2); overflow-wrap: anywhere; font-size: var(--fs-body);
+}
+.hi-reference strong, .hi-forward strong {
+  display: block; color: var(--text); font-size: var(--fs-prose); font-weight: 650;
+}
+.hi-reference {
+  display: grid; grid-template-columns: auto minmax(0,1fr); gap: var(--sp-4);
+}
+.hi-reference > span {
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-lg);
+  color: var(--blue); background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.hi-reference[data-reference='contact'] > span { color: var(--green-text); border-radius: 50%; }
+.hi-reference small { font-size: var(--fs-meta); }
+.hi-reference strong + div { margin-top: var(--sp-1); }
+.hi-forward { inline-size: min(100%, 58ch); padding-block-end: var(--sp-3); }
+.hi-forward ol { padding: 0; margin: var(--sp-3) 0; list-style-type: none; }
+.hi-forward li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-3);
+}
+.hi-forward li + li { margin-block-start: var(--sp-2); }
+.hi-forward li time { grid-area: 1 / 2; font-size: var(--fs-meta); color: var(--hi-muted); }
+.hi-forward li > div { grid-area: 1 / 1; }
+.hi-forward[data-collapsed='true'] li > div {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.hi-forward li bdi { font-weight: 550; color: var(--text); }
+.hi-forward-footer {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
+  margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line-soft);
+  font-size: var(--fs-meta);
+}
+.hi-forward-footer .hi-link { display: inline-flex; align-items: center; gap: var(--sp-1); margin-inline-start: auto; }
+.hi-forward-footer [aria-expanded="true"] > svg { transform: rotate(180deg); }

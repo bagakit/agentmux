@@ -44,9 +44,9 @@
 .hi-message[data-message-continuation='true'] .log-turn__identity { display: block; text-align: center; }
 .hi-message[data-message-continuation='true'] .log-turn__title { position: absolute; clip-path: inset(50%); }
 .hi-message[data-message-continuation='true'] .log-turn__body { grid-row: 1; }
-.human-inbox .hi-message[data-message-continuation='true'] time { font-size: var(--fs-micro); line-height: 20px; }
+.human-inbox .hi-message[data-message-continuation='true'] .log-turn__identity > time { font-size: var(--fs-micro); line-height: 20px; }
 @media (hover: hover) {
-  .hi-message[data-message-continuation='true']:not(:hover, :focus-within) time { opacity: 0; }
+  .hi-message[data-message-continuation='true']:not(:hover, :focus-within) .log-turn__identity > time { opacity: 0; }
 }
 .hi-message[data-missing='true'] .log-turn__body:empty { display: none; }
 .hi-kind { font-weight: 400; }

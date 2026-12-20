@@ -1,4 +1,4 @@
-import type { ContextMessagePart, ContextMessageStyle } from '@agentmux/core'
+import type { ContextMessagePart, ContextMessagePresentation, ContextMessageStyle } from '@agentmux/core'
 import type { readConversationMarkdown } from './agent-markdown.js'
 import { conversationLinkTarget } from './link-url.js'
 import { joinReading, type ReadingPiece, type ReadingText } from './markdown-reading.js'
@@ -16,8 +16,12 @@ export type MessageSection = {
 }
 type AttachmentLabel = { kind: 'attachment'; resource: MessageResource; text: string }
 type MessageColumns = { kind: 'columns'; columns: { weight: number; body: MessageSegment[] }[] }
-export type MessageSegment = Exclude<ContextMessagePart, MessageResource | { kind: 'columns' }> | MessageProse | MessageSection | MessageColumns | AttachmentLabel
-export type ConversationReading = ReadingText & { links: AuthoredLink[]; segments: MessageSegment[]; sectionPieces?: ReadingPiece[] }
+export type MessageCard = Extract<ContextMessagePresentation, { kind: 'card' }>
+type Action = NonNullable<MessageCard['actions']>[number]
+type MessageActions = { kind: 'actions'; items: { part: TextPart | AuthoredLink; appearance: Action['appearance'] }[] }
+export type MessageSegment = Exclude<ContextMessagePart, MessageResource | { kind: 'columns' }> | MessageProse | MessageSection | MessageColumns | MessageActions | AttachmentLabel
+export type ConversationReading = ReadingText & { links: AuthoredLink[]; segments: MessageSegment[]
+  sectionPieces?: ReadingPiece[]; card?: { header: MessageSegment[]; tone: MessageCard['tone'] } }
 
 export function messageAttachmentName(part: MessageResource) {
   return part.name?.split(/[\\/]/u).pop()?.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/^\.+/u, '') || part.kind
@@ -75,7 +79,9 @@ function readProse(parts: TextPart[], links: AuthoredLink[], pieces: ReadingPiec
 }
 
 export function readConversationParts(parts: readonly ContextMessagePart[], readMarkdown: typeof readConversationMarkdown,
-  resourceLabel: (part: MessageResource) => string | undefined, httpLinkText?: typeof terminalHttpLinkText): ConversationReading {
+  resourceLabel: (part: MessageResource) => string | undefined, httpLinkText?: typeof terminalHttpLinkText,
+  card?: MessageCard): ConversationReading {
+  const actions = card?.actions && new Map(card.actions.map(({ index, appearance }) => [index, appearance]))
   const links: AuthoredLink[] = []
   const pieces: ReadingPiece[] = []
   let hasSections = false
@@ -122,9 +128,10 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
       // Structural separators belong in copy/search. Block elements already
       // provide the visual line break, including the summary of a disclosure.
       if (part.kind === 'text' && !part.format && part.text.startsWith('\n') &&
-          ((role === 'details' && index === start) || (!prose.length && body.at(-1)?.kind === 'columns') ||
+          ((role === 'details' && index === start) || (index > 0 && index === card?.headerSize && part.style?.role !== 'divider') ||
+           (!prose.length && (body.at(-1)?.kind === 'columns' || body.at(-1)?.kind === 'actions')) ||
            (part.text === '\n' && (parts[index - 1]?.kind === 'table' || parts[index + 1]?.kind === 'table' ||
-                                 parts[index + 1]?.kind === 'columns')))) {
+                                 parts[index + 1]?.kind === 'columns' || actions?.has(index + 1))))) {
         flush()
         pieces.push('\n')
         if (part.text.length === 1) continue
@@ -148,7 +155,12 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
         pieces.push({ node: label, text })
         continue
       }
-      body.push(part)
+      const appearance = actions?.get(index)
+      if (appearance && 'text' in part && part.style?.role === 'action') {
+        const previous = body.at(-1)
+        if (previous?.kind === 'actions') previous.items.push({ part, appearance })
+        else body.push({ kind: 'actions', items: [{ part, appearance }] })
+      } else body.push(part)
       if (part.kind === 'table' || part.kind === 'text' && part.format === 'markdown') {
         const reading = readMarkdown(part)
         pieces.push(reading)
@@ -161,8 +173,10 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
     flush()
     return body
   }
-  const segments = group(0, parts.length)
+  const header = card && group(0, card.headerSize)
+  const segments = group(card?.headerSize ?? 0, parts.length)
   const reading: ConversationReading = { ...joinReading(pieces), links, segments }
+  if (card && header) reading.card = { header, tone: card.tone }
   if (hasSections) reading.sectionPieces = pieces
   return reading
 }

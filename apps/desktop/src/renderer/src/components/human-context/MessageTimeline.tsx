@@ -319,7 +319,8 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
         </button>}
         {!anchor && !folded && stream.jump && <ConversationLatestButton label={stream.jump} onClick={stream.latest} />}
       </MessageSearchBar>
-      <div className="hi-log" data-folded={folded} ref={stream.log} tabIndex={0} aria-label="Saved messages" role="region"
+      <div className="hi-log" data-folded={folded} data-app-page-viewport={hidden || folded ? undefined : 'main'}
+        ref={stream.log} tabIndex={0} aria-label="Saved messages" role="region"
         onScroll={({ currentTarget }) => { if (stream.scroll(currentTarget)) earlierAtTop(currentTarget) }}
         onWheel={({ currentTarget, deltaY }) => { if (deltaY < 0 && currentTarget.scrollTop <= 0) earlierAtTop(currentTarget) }}>
         <div>
@@ -363,7 +364,8 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
         <small>{threadCount(active)} loaded</small>
         {thread.jump && <ConversationLatestButton label={thread.jump === 'Latest' ? 'Latest reply' : thread.jump} onClick={thread.latest} />}
       </header>
-      <div className="hi-thread-log" tabIndex={0} role="region" aria-label="Thread messages" ref={thread.log}
+      <div className="hi-thread-log" data-app-page-viewport={hidden ? undefined : 'thread'}
+        tabIndex={0} role="region" aria-label="Thread messages" ref={thread.log}
         onScroll={({ currentTarget }) => thread.scroll(currentTarget)}>
         <div>
           {paused === 'thread' && <p className="hi-info" role="status">Reading position not found yet. Load earlier thread messages to continue.</p>}
