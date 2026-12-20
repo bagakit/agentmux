@@ -116,7 +116,7 @@ export function RuleDetail({
         <dl>
           <dt>{t('Trigger', '触发条件')}</dt>
           <dd>{row.ruleLabel}</dd>
-          <dt>{t('Next', '下次')}</dt>
+          <dt>{row.ref.kind === 'schedule' ? t('Next due', '下次到期') : t('Next check', '下次检查')}</dt>
           <dd>{next(row, now)}</dd>
           <dt>{t('Time zone', '显示时区')}</dt>
           <dd>{display.timeZone}</dd>

@@ -11,7 +11,7 @@ import { RuleButton, RuleDetail } from './Rule.js'
 import { Sheet } from './Sheet.js'
 import { Timeline, useDisplayTime } from './Timeline.js'
 import { repeatedTitles, ruleReference, hasTime, kindOf, rowKey, views, presentation } from './display.js'
-import type { AutomationWorkbenchProps, AutomationHostView } from './index.js'
+import type { AutomationWorkbenchProps, AutomationHostView, AutomationOccurrence } from './index.js'
 
 function incomplete(host: AutomationHostView) {
   return (
@@ -34,17 +34,21 @@ export function AutomationWorkbench({
   onManage,
   onInspect,
   renderTarget,
+  renderCalendar,
+  calendarTimeZone,
   renderDetail,
   onRefresh,
   onMore,
   locale,
   batch,
 }: AutomationWorkbenchProps) {
-  const display = useMemo(() => presentation(locale), [locale])
+  const [view, setView] = useState<View | 'calendar'>(renderCalendar ? 'calendar' : 'all')
+  const calendar = view === 'calendar' && !!renderCalendar
+  const zone = calendar ? calendarTimeZone : undefined
+  const display = useMemo(() => presentation(locale, zone), [locale, zone])
   const { t, types, tabs } = display
   const createLabel = t('Schedule message', '定时消息')
   const searchLabel = t('Search rules or targets', '搜索规则或目标')
-  const [view, setView] = useState<View>('all')
   const [query, setQuery] = useState('')
   const [hostId, setHostId] = useState('')
   const [kind, setKind] = useState('')
@@ -54,6 +58,7 @@ export function AutomationWorkbench({
   const target = recipient?.key ?? ''
   const [day, setDay] = useState('')
   const [selected, setSelected] = useState<string>()
+  const [occurrence, setOccurrence] = useState<AutomationOccurrence>()
   const [sheet, setSheet] = useState<BatchStart | 'coverage'>()
   const board = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -94,14 +99,19 @@ export function AutomationWorkbench({
       now
     )
   }, [directory, target, day, kind, query, now])
-  const plan = useMemo(() => agenda(groups.all, now, display), [groups, now, display])
-  const rows: readonly Row[] = view === 'all' ? plan.rows : groups[view]
+  const plan = useMemo(() => view === 'all' ? agenda(groups.all, now, display) : undefined, [view, groups, now, display])
+  const rows: readonly Row[] = view === 'calendar' ? groups.all : view === 'all' ? plan!.rows : groups[view]
   const current = selected && rows.find((row) => directory.selectionKey(row) === selected)
   const hostName = (row: Row) => names.get(row.ref.hostId) ?? row.ref.hostId
   const review = groups.attention.length
   const tabNames = Object.keys(tabs) as View[]
   const count = (key: View) => (key === 'attention' ? review : key === 'all' ? groups.all.length : undefined)
   const more = !!pages.length && !!onMore
+  const continuations = more && pages.map(h => (
+    <Button key={h.hostId} disabled={h.loading} onClick={() => onMore(h.hostId)}>
+      {t('Load more', '加载更多')} · {names.get(h.hostId)}
+    </Button>
+  ))
   const enableBack = !sheet && !!(current || filters)
 
   useLayoutEffect(() => {
@@ -116,7 +126,8 @@ export function AutomationWorkbench({
   }, [selected])
 
   const choose = useCallback(
-    (row: Row) => {
+    (row: Row, slot?: AutomationOccurrence) => {
+      setOccurrence(slot)
       opener.current = board.current?.ownerDocument.activeElement as HTMLElement | null
       setSelected(directory.selectionKey(row))
       onInspect?.(row)
@@ -131,7 +142,9 @@ export function AutomationWorkbench({
       else list.current?.querySelector('button')?.focus({ preventScroll: true })
     })
   }
-  const switchView = useCallback((next: View) => {
+  const switchView = useCallback((next: View | 'calendar') => {
+    setSelected(undefined)
+    if (next === 'calendar') setDay('')
     setView(next)
     if (list.current) list.current.scrollTop = 0
   }, [])
@@ -140,9 +153,9 @@ export function AutomationWorkbench({
       const owner = directory.index.targets.get(key)?.row.ref.hostId
       setRecipient((prior) => prior?.key === key ? prior : { key, owner })
       setSelected(undefined)
-      switchView('all')
+      if (!calendar) switchView('all')
     },
-    [directory.index, switchView]
+    [directory.index, switchView, calendar]
   )
   function clearFilters() {
     setDay('')
@@ -260,7 +273,7 @@ export function AutomationWorkbench({
           hosts={names}
         />
         <div className="aw-main">
-          {!compact && (
+          {!calendar && !compact && (
             <Timeline
               display={display}
               now={now}
@@ -275,9 +288,14 @@ export function AutomationWorkbench({
           )}
           <div className="aw-bar">
             <div className="aw-tabs" role="group" aria-label={t('View', '视图')}>
-              {tabNames.map((key) => (
-                <button key={key} type="button" aria-pressed={view === key} onClick={() => switchView(key)}>
-                  {tabs[key]}
+              {renderCalendar && (
+                <button type="button" aria-pressed={calendar} onClick={() => switchView('calendar')}>
+                  {t('Team calendar', '团队日历')}
+                </button>
+              )}
+              {tabNames.filter(key => !calendar || key === 'all' || key === 'attention').map((key) => (
+                <button key={key} type="button" data-view={key} aria-pressed={view === key} onClick={() => switchView(key)}>
+                  {key === 'all' && renderCalendar ? t('All rules', '全部规则') : tabs[key]}
                   {count(key) !== undefined && (
                     <small data-tone={key === 'attention' && review ? 'warn' : undefined}>{count(key)}</small>
                   )}
@@ -299,7 +317,7 @@ export function AutomationWorkbench({
               >
                 <Icon name="action.search" size={17} />
               </IconButton>
-              {batch && (
+              {!calendar && batch && (
                 <button
                   type="button"
                   className="aw-bulk"
@@ -312,13 +330,13 @@ export function AutomationWorkbench({
                   <span>{t('Batch actions', '批量管理')}</span>
                 </button>
               )}
-              <IconButton
+              {!calendar && <IconButton
                 aria-label={compact ? t('Show timeline', '展开时间区') : t('Hide timeline', '收起时间区')}
                 aria-expanded={!compact}
                 onClick={() => setCompact(!compact)}
               >
                 <Icon name={compact ? 'navigation.down' : 'navigation.up'} size={17} />
-              </IconButton>
+              </IconButton>}
             </div>
           </div>
           {filters && (
@@ -356,16 +374,16 @@ export function AutomationWorkbench({
                   </option>
                 ))}
               </select>
-              <label className="aw-date">
+              {!calendar && <label className="aw-date">
                 {t('Next check', '下次检查')}
                 <input type="date" value={day} onChange={(event) => setDay(event.currentTarget.value)} />
-              </label>
+              </label>}
               <button type="button" onClick={clearFilters} disabled={!filtered}>
                 {t('Clear', '清除筛选')}
               </button>
             </div>
           )}
-          <div className="aw-results" ref={list} aria-busy={loading}>
+          <div className="aw-results" data-calendar={calendar || undefined} ref={list} aria-busy={loading}>
             {filtered && !filters && (
               <button
                 type="button"
@@ -379,9 +397,17 @@ export function AutomationWorkbench({
                 <Icon name="action.close" size={14} />
               </button>
             )}
-            {rows.map((row) => (
+            {calendar ? renderCalendar({
+              rows, partial, loading, now, hostName, onChoose: choose,
+              missingCalendars: scope.filter(h => h.calendarUnavailable).map(h => h.hostId),
+              onViewRules: next => {
+                setKind(next ?? '')
+                switchView('all')
+                board.current?.querySelector<HTMLButtonElement>('.aw-tabs [data-view="all"]')?.focus()
+              }
+            }) : rows.map((row) => (
               <Fragment key={rowKey(row)}>
-                {view === 'all' && plan.headings.has(row) && <h3 className="aw-day">{plan.headings.get(row)}</h3>}
+                {plan?.headings.has(row) && <h3 className="aw-day">{plan.headings.get(row)}</h3>}
                 <RuleButton
                   row={row}
                   reference={directory.repeated.has(row.title) ? ruleReference(row) : undefined}
@@ -393,7 +419,7 @@ export function AutomationWorkbench({
                 />
               </Fragment>
             ))}
-            {!rows.length && (
+            {!calendar && !rows.length && (
               <div className="aw-empty">
                 <p>{empty}</p>
                 {(filtered || target || view !== 'all') && (
@@ -411,23 +437,18 @@ export function AutomationWorkbench({
                 )}
               </div>
             )}
-            {more &&
-              pages.map((h) => (
-                <Button key={h.hostId} disabled={h.loading} onClick={() => onMore(h.hostId)}>
-                  {t('Load more', '加载更多')} · {names.get(h.hostId)}
-                </Button>
-              ))}
+            {calendar && more ? <div className="aw-calendar-more">{continuations}</div> : continuations}
           </div>
           <div className="aw-footer">
             <span role="status">
               {rows.length}
-              {t(' shown', ' 项')}
+              {calendar ? t(' rules', ' 条规则') : t(' shown', ' 项')}
               {partial && ' · ' + t('Loaded range only', '仅已读取范围')}
               {loading ? ' · ' + t('Reading…', '读取中…') : more && ' · ' + t('More available', '还有更多')}
             </span>
-            <time dateTime={new Date(now).toISOString()} title={display.calendar.format(now)}>
+            {!calendar && <time dateTime={new Date(now).toISOString()} title={display.calendar.format(now)}>
               {display.clock.format(now)} · {display.timeZone}
-            </time>
+            </time>}
           </div>
         </div>
         {current && (
@@ -440,7 +461,7 @@ export function AutomationWorkbench({
             onBack={back}
             onManage={() => onManage(current)}
           >
-            {renderDetail?.(current)}
+            {renderDetail?.(current, occurrence)}
           </RuleDetail>
         )}
       </div>

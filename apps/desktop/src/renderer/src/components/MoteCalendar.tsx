@@ -3,7 +3,7 @@ import { scheduleDefinitionPrompt, type ScheduleHistoryEntry } from '@agentmux/c
 import { isMoteHeartbeatSchedule, motePresenceSourceId } from '@agentmux/core/mote-preferences'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { requestDesktopFocusWorkfaceReveal } from '../lib/desktop-presentation'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DateTime } from 'luxon'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
@@ -22,7 +22,8 @@ import { useCalendarReceipts } from '../lib/mote-calendar-receipts'
 import { threadLabels } from '../lib/mote-automation'
 import { ContextSyncStatus } from './ContextSyncStatus'
 import { calendarPreviewAt, useCalendarHooks, type CalendarPreviewLine } from '../lib/mote-calendar-hooks'
-import { calendarDayWindow, calendarHourWindows, dayStart } from '../lib/calendar-windows'
+import { calendarDayWindow, dayStart } from '../lib/calendar-windows'
+import { CalendarGrid, hourLabel, useCalendarRange, type CalendarGridMode, type CalendarViewport } from './CalendarGrid'
 import { calendarScheduleGroups } from '../lib/mote-calendar-range'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
 import { ScheduleArrangementRow, scheduleCalendarLabel, scheduleRuleLabel, scheduleStateLabel } from './ScheduleArrangementRow'
@@ -48,9 +49,7 @@ const Heartbeat = semanticIconComponent('object.heartbeat')
 const CalendarSources = semanticIconComponent('object.schedule')
 const automaticCare = { source: 'official', reference: { scheduleId: 'mote-heartbeat' } } as const
 const Close = semanticIconComponent('action.close')
-type CalendarMode = 'day' | 'three-days' | 'week' | 'month' | 'upcoming'
-const hourLabel = (hour: number) => String(hour).padStart(2, '0') + ':00'
-const hoursOfDay = Array.from({ length: 24 }, (_, hour) => hour)
+type CalendarMode = CalendarGridMode | 'upcoming'
 const formatCount = new Intl.NumberFormat()
 
 function toggleSource(previous: ReadonlySet<string>, key: string, show: boolean) {
@@ -137,8 +136,8 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const [showEnded, setShowEnded] = useState(false), [navigationIssue, setNavigationIssue] = useState<string>()
   const [createRequest, setCreateRequest] = useState<CalendarCreateSelection>()
   const createTrigger = useRef<HTMLButtonElement>(null)
-  const surface = useRef<HTMLDivElement>(null), grid = useRef<HTMLDivElement>(null), focusFrame = useRef<number | undefined>(undefined)
-  const weekScroll = useRef<HTMLDivElement>(null), weekViewport = useRef<{ period: number; top: number } | undefined>(undefined)
+  const surface = useRef<HTMLDivElement>(null), focusFrame = useRef<number | undefined>(undefined)
+  const weekViewport = useRef<CalendarViewport | undefined>(undefined)
   const visible = useRef(active); visible.current = active
   useEffect(() => () => { if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current) }, [])
   const labels = useAppStore(useMemo(() => {
@@ -219,19 +218,14 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const records = useMemo(() => visibleRecords.filter(record => record.status !== 'stopped'), [visibleRecords])
   const ended = visibleRecords.length - records.length
   const emptyFilter = filtering && source.complete && source.records.length > 0 && !visibleRecords.length
-  const periodDate = DateTime.fromISO(period, { zone: timezone })
-  const start = periodDate.startOf('month')
+  const range = useCalendarRange(mode === 'upcoming' ? 'month' : mode, DateTime.fromISO(period, { zone: timezone }))
+  const { timed, monthStart, gridStart, cellCount, windowFrom, windowTo, visibleDates, hourWindows } = range
   const selectedDate = DateTime.fromISO(selected, { zone: timezone })
-  const timed = mode !== 'month' && mode !== 'upcoming'
-  const gridStart = mode === 'week' ? periodDate.startOf('week') : timed ? periodDate : start.minus({ days: start.weekday - 1 })
-  const cellCount = mode === 'week' ? 7 : mode === 'three-days' ? 3 : mode === 'day' ? 1 : Math.ceil((start.weekday - 1 + start.daysInMonth!) / 7) * 7
-  const windowFrom = dayStart(gridStart), windowTo = dayStart(gridStart.plus({ days: cellCount }))
   const minute = Math.floor(now / 60000) * 60000
   const occurrences = useMemo(() => active && mode !== 'upcoming'
     ? projectScheduleOccurrences(visibleRecords, { from: windowFrom, to: windowTo }, minute)
       .filter(item => item.kind === 'last-accepted' || byId.get(item.scheduleId)?.record.status !== 'stopped') : [],
   [active, mode, visibleRecords, byId, windowFrom, windowTo, minute])
-  const visibleDates = useMemo(() => Array.from({ length: cellCount }, (_, index) => DateTime.fromMillis(windowFrom, { zone: timezone }).plus({ days: index }).startOf('day')), [windowFrom, cellCount, timezone])
   const days = useMemo(() => {
     return new Map(visibleDates.map(date => {
       const window = calendarDayWindow(date)
@@ -239,8 +233,6 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
       return [date.toISODate()!, { window, groups, planned: groups.reduce((sum, group) => sum + group.planned, 0) }]
     }))
   }, [visibleDates, occurrences, byId, minute])
-  const hourWindows = useMemo(() => new Map(timed ? visibleDates.flatMap(date => [...calendarHourWindows(date)].map(([hour, window]) =>
-    [date.toISODate()! + ':' + hour, window] as const)) : []), [timed, visibleDates])
   const hourly = useMemo(() => new Map(active ? [...hourWindows].map(([key, window]) => {
     const items = sliceScheduleOccurrences(occurrences, window)
     const groups = calendarScheduleGroups(items, byId, minute)
@@ -295,30 +287,20 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     const label = lineTitle(line) + ' · ' + lineText(line)
     return line.lastAt && line.lastAt !== line.at ? label + ' (' + localTime.format(line.at) + '–' + localTime.format(line.lastAt) + ')' : label
   }
-  function chooseDate(date: DateTime, focus = false, changePeriod = false) {
+  function chooseDate(date: DateTime, changePeriod = false) {
     const key = date.toISODate()!
     setSelected(key)
     if (changePeriod || mode !== 'three-days' || date.toMillis() < windowFrom || date.toMillis() >= windowTo) setPeriod(key)
-    if (focus) {
-      if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current)
-      focusFrame.current = requestAnimationFrame(() => { if (visible.current) grid.current?.querySelector<HTMLButtonElement>('[data-mote-date="' + key + '"]')?.focus() })
-    }
   }
   function changeMode(value: CalendarMode) {
     setDetailsOpen(false); setPeriod(selected); setMode(value)
   }
   function movePeriod(direction: 1 | -1) {
-    chooseDate(mode === 'month' ? start.plus({ months: direction }) : gridStart.plus({ days: direction * cellCount }), false, true)
+    chooseDate(mode === 'month' ? monthStart.plus({ months: direction }) : gridStart.plus({ days: direction * cellCount }), true)
   }
-  function prepare(anchor: HTMLElement, date = selectedDate, time = timed ? hourLabel(selectedHour) : undefined) {
+  function prepare(anchor: HTMLElement, date: DateTime = selectedDate, time = timed ? hourLabel(selectedHour) : undefined) {
     chooseDate(date)
     setCreateRequest(previous => ({ sequence: (previous?.sequence ?? 0) + 1, date: date.toISODate()!, timezone, anchor, ...(time ? { time } : {}) }))
-  }
-  function dateKey(event: KeyboardEvent<HTMLButtonElement>, date: DateTime) {
-    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key]
-    const next = delta !== undefined ? date.plus({ days: delta }) : event.key === 'Home' ? date.minus({ days: date.weekday - 1 })
-      : event.key === 'End' ? date.plus({ days: 7 - date.weekday }) : event.key === 'PageUp' ? date.minus({ months: 1 }) : event.key === 'PageDown' ? date.plus({ months: 1 }) : null
-    if (next) { event.preventDefault(); chooseDate(next, true) }
   }
   const row = (record: ContinuousProgressLoop) => <ScheduleArrangementRow
     key={record.loopId} schedule={record} calendarSummary heartbeat={isMoteHeartbeatSchedule(record, heartbeatSourceId)} timezone={timezone} now={now}
@@ -380,31 +362,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const selectedPlans = useMemo(() => selectedEvents.filter(item => item.kind !== 'last-accepted'), [selectedEvents])
   const ordered = useMemo(() => [...(showEnded || statusFilter === 'stopped' ? visibleRecords : records)]
     .sort((a, b) => a.nextCheckAt - b.nextCheckAt || a.loopId.localeCompare(b.loopId)), [showEnded, statusFilter, visibleRecords, records])
-  const previousRange = useRef(windowFrom)
-  useLayoutEffect(() => {
-    const direction = Math.sign(windowFrom - previousRange.current)
-    previousRange.current = windowFrom
-    const board = grid.current
-    if (!active || !board || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-    const animation = board.animate?.([{ opacity: .62, transform: `translateX(${direction * 12}px)` }, { opacity: 1, transform: 'translateX(0)' }],
-      { duration: 190, easing: 'cubic-bezier(.2,.72,.18,1)' })
-    // A new range or a hidden surface cancels this presentation-only transition.
-    void animation?.finished.catch(() => {})
-    return () => animation?.cancel()
-  }, [active, mode, windowFrom])
-  useLayoutEffect(() => {
-    if (!active || !timed || !source.observed || !weekScroll.current) return
-    const scroller = weekScroll.current, previous = weekViewport.current
-    if (previous?.period === windowFrom) scroller.scrollTop = previous.top
-    else {
-      const hours = scroller.querySelectorAll<HTMLElement>('.mote-calendar__hour')
-      scroller.scrollTop = (hours[Math.max(0, selectedHour - 2)]?.offsetTop ?? 0) - (hours[0]?.offsetTop ?? 0)
-    }
-    weekViewport.current = { period: windowFrom, top: scroller.scrollTop }
-  // Re-entry restores user scroll; countdown ticks and new records never move it.
-  }, [active, timed, mode, windowFrom, source.observed])
-  const title = mode === 'upcoming' ? 'Upcoming' : mode === 'month' ? start.toFormat('LLLL yyyy') : mode === 'day' ? gridStart.toFormat('ccc, LLL d')
-    : gridStart.toFormat('LLL d') + ' – ' + gridStart.plus({ days: cellCount - 1 }).toFormat('LLL d, yyyy')
+  const title = mode === 'upcoming' ? 'Upcoming' : range.title
   function focusArrangement(container: HTMLElement | null, scheduleId: string) {
     if (!visible.current) return
     const element = [...container?.querySelectorAll<HTMLElement>('[data-schedule-id]') ?? []].find(element => element.dataset.scheduleId === scheduleId)
@@ -424,22 +382,11 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     const saved = byId.get(scheduleId)
     if (saved) showSaved(saved.record)
   }
-  function selectHour(date: DateTime, hour: number, focus = false) {
-    chooseDate(date); setSelectedHour(hour)
-    if (focus) {
-      if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current)
-      const key = date.toISODate()! + ':' + hour
-      focusFrame.current = requestAnimationFrame(() => { if (visible.current) grid.current?.querySelector<HTMLButtonElement>(`[data-calendar-hour="${key}"]`)?.focus() })
-    }
-  }
-  function hourKey(event: KeyboardEvent<HTMLButtonElement>, date: DateTime, hour: number) {
-    const offset = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: 0, ArrowRight: 0 }[event.key]
-    if (offset === undefined) return
-    const nextDate = date.plus({ days: event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0 })
-    let nextHour = hour + offset
-    while (offset && nextHour >= 0 && nextHour < 24 && !hourly.has(nextDate.toISODate()! + ':' + nextHour)) nextHour += offset
-    if (!hourly.has(nextDate.toISODate()! + ':' + nextHour)) return
-    event.preventDefault(); selectHour(nextDate, nextHour, true)
+  function hourInfo(slotKey: string) {
+    const slot = hourly.get(slotKey)
+    const preview = slot && calendarPreviewAt(slot.window.from, history.cells, hooks.buckets)
+    const emptyFuture = !!slot && !preview?.count && slot.window.from > now
+    return { slot, preview, emptyFuture }
   }
   return <div ref={surface} className="mote-calendar calendar-schedules mote-details__content" role="tabpanel" aria-label="Mote calendar">
     <div className="mote-calendar__surface">
@@ -447,7 +394,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
       <div className="mote-calendar__navigation">{mode !== 'upcoming' ? <><button type="button" aria-label={'Previous ' + mode.replace('-', ' ')} onClick={() => movePeriod(-1)}><ChevronLeft size={16} aria-hidden /></button>
         <button type="button" aria-label={'Next ' + mode.replace('-', ' ')} onClick={() => movePeriod(1)}><ChevronRight size={16} aria-hidden /></button>
         </> : null}<div className="mote-calendar__date-heading"><h4>{title}</h4>
-          <span title={timezone} aria-label={'Calendar time zone ' + timezone}>{timezone.replace(/^.*\//u, '').replace(/_/g, ' ')}</span></div>{mode !== 'upcoming' ? <button type="button" className="mote-calendar__today" onClick={() => { const date = DateTime.fromMillis(now, { zone: timezone }); chooseDate(date, false, true); setSelectedHour(date.hour) }}>Today</button> : null}</div>
+          <span title={timezone} aria-label={'Calendar time zone ' + timezone}>{timezone.replace(/^.*\//u, '').replace(/_/g, ' ')}</span></div>{mode !== 'upcoming' ? <button type="button" className="mote-calendar__today" onClick={() => { const date = DateTime.fromMillis(now, { zone: timezone }); chooseDate(date, true); setSelectedHour(date.hour) }}>Today</button> : null}</div>
       <div className="mote-calendar__filter-tools">
         <button type="button" ref={searchTrigger} aria-label="Search and filter arrangements" title="Search and filter arrangements" aria-expanded={searchOpen} data-applied={Boolean(normalizedSearch || statusFilter !== 'all')}
           onClick={() => setSearchOpen(open => !open)}><Search size={15} aria-hidden /></button>
@@ -528,67 +475,56 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
           : <p className="continuous-progress-control__help">{source.error || !target ? 'Arrangements have not been confirmed.' : 'Reading arrangements…'}</p>}
       {ended && statusFilter !== 'stopped' ? <label className="mote-calendar__ended"><input type="checkbox" checked={showEnded} onChange={event => setShowEnded(event.target.checked)} />Show ended ({ended})</label> : null}
     </section> : <div className="mote-calendar__workspace" data-detail={detailsOpen}>
-      <div className="mote-calendar__canvas" ref={grid} data-days={timed ? cellCount : 7} style={{ '--mote-calendar-days': timed ? cellCount : 7 } as CSSProperties}>
-        {!timed ? <div className="mote-calendar__weekdays" aria-hidden="true">{visibleDates.slice(0, 7).map(date => <span key={date.weekday}>{date.toFormat('ccc')}</span>)}</div> : null}
-        <div className="mote-calendar__grid" role="group" aria-label={title + ' dates'} data-view={mode}>
-          {visibleDates.map(date => {
-            const key = date.toISODate()!, day = days.get(key)
-            const planned = day?.planned ?? 0
-            const preview = timed || !day ? undefined : calendarPreviewAt(day.window.from, history.cells, hooks.buckets)
-            const lines = preview?.lines ?? [], count = preview?.count ?? 0
-            return <div className="mote-calendar__cell" key={key} data-outside-month={mode === 'month' && date.month !== start.month} data-selected={selected === key} data-today={key === today}
-              onClick={event => { if (!(event.target as HTMLElement).closest('button')) prepare(event.currentTarget.querySelector('button') ?? event.currentTarget, date) }}>
-              <button type="button" className="mote-calendar__date" data-mote-date={key}
-                aria-label={date.toFormat('cccc, LLLL d, yyyy') + ', ' + (day?.groups.length ?? 0) + ' arrangements, ' + planned + ' planned'} aria-pressed={selected === key} tabIndex={selected === key ? 0 : -1}
-                onClick={event => { chooseDate(date); openPeriod(event.currentTarget) }} onKeyDown={event => dateKey(event, date)}><span>{date.day}</span>{timed ? <strong aria-hidden><span>{date.toFormat('ccc')}</span><abbr title={date.toFormat('cccc')}>{date.toFormat('ccccc')}</abbr></strong> : null}{planned ? <small>{formatCount.format(planned)}<span> planned</span></small> : null}</button>
-              {!timed ? <div className="mote-calendar__previews">{lines.map(line =>
-                <button key={line.record ? line.record.loopId + line.text : 'hook'} type="button" className="mote-calendar__point" data-calendar-schedule-id={line.record?.loopId} data-hook={!line.record || undefined} data-heartbeat={line.record && isMoteHeartbeatSchedule(line.record, heartbeatSourceId) || undefined} data-attention={line.attention}
-                  aria-label={describeLine(line)} title={describeLine(line)} tabIndex={selected === key ? 0 : -1}
-                  onClick={event => { chooseDate(date); openPeriod(event.currentTarget, { date: key, scheduleId: line.record?.loopId, at: line.record ? line.at : line.lastAt }) }}>
-                  {lineContent(line)}
-                </button>)}
-                {count > 3 ? <button type="button" className="mote-calendar__more" tabIndex={selected === key ? 0 : -1} onClick={event => { chooseDate(date); openPeriod(event.currentTarget) }}>+{count - 3} more</button> : null}</div> : null}
-            </div>
-          })}
-        </div>
-        {timed ? <div ref={weekScroll} className="mote-calendar__week-scroll" aria-label="Arrangement hours" onScroll={event => {
-          if (visible.current) weekViewport.current = { period: windowFrom, top: event.currentTarget.scrollTop }
-        }}><div className="mote-calendar__week-timeline">
-          {hoursOfDay.map(hour => <div className="mote-calendar__hour" key={hour}><time>{hourLabel(hour)}</time><div className="mote-calendar__hour-days">
-            {visibleDates.map(date => {
-              const key = date.toISODate()!, slotKey = key + ':' + hour, slot = hourly.get(slotKey)
-              const planned = slot?.planned ?? 0
-              const preview = slot && calendarPreviewAt(slot.window.from, history.cells, hooks.buckets)
-              const lines = preview?.lines ?? [], count = preview?.count ?? 0, recorded = preview?.recorded ?? 0
-              const emptyFuture = !!slot && !count && slot.window.from > now
-              return <div className="mote-calendar__hour-day" key={key}>
-                <button type="button" className="mote-calendar__bucket" data-calendar-hour={slotKey} data-calendar-planned={planned} disabled={!slot}
-                  aria-label={date.toFormat('cccc, LLLL d') + ' at ' + hourLabel(hour) + ', ' + formatCount.format(planned) + ' planned' + (recorded ? ', ' + recorded + ' recorded' : '') + (emptyFuture ? ', prepare arrangement' : '')}
-                  aria-description={lines.length ? lines.map(describeLine).join('; ') : undefined}
-                  aria-pressed={key === selected && hour === selectedHour} tabIndex={key === selected && hour === selectedHour ? 0 : -1}
-                  onClick={event => {
-                    selectHour(date, hour)
-                    if (emptyFuture) prepare(event.currentTarget, date, hourLabel(hour))
-                    else openPeriod(event.currentTarget)
-                  }} onKeyDown={event => hourKey(event, date, hour)}>
-                  {lines.map(line => <span key={line.record ? line.record.loopId + line.text : 'hook'} className="mote-calendar__rate" data-hook={!line.record || undefined} data-heartbeat={line.record && isMoteHeartbeatSchedule(line.record, heartbeatSourceId) || undefined} data-attention={line.attention}
-                    title={describeLine(line)}>
-                    {lineContent(line)}
-                  </span>)}
-                  {count > 3 ? <small className="mote-calendar__more">+{count - 3} more</small> : null}
-                  {!slot ? <small>Skipped hour</small> : null}
-                </button>
-                {slot ? <button type="button" className="mote-calendar__slot" tabIndex={-1} aria-label={'Prepare arrangement ' + date.toFormat('cccc, LLLL d') + ' at ' + hourLabel(hour)} aria-haspopup="dialog" onClick={event => { setSelectedHour(hour); prepare(event.currentTarget, date, hourLabel(hour)) }}><Plus size={12} aria-hidden /></button> : null}
-              </div>
-            })}
-          </div></div>)}
-        </div></div> : null}
+      <CalendarGrid prefix="mote-calendar" range={range} selected={selected} selectedHour={selectedHour} today={today}
+        active={active} hoursLabel="Arrangement hours" hoursReady={source.observed} viewport={weekViewport}
+        onSelect={(date, hour) => { chooseDate(date); if (hour !== undefined) setSelectedHour(hour) }}
+        onOpenDate={(_, button) => openPeriod(button)}
+        onEmptyDate={(date, anchor) => prepare(anchor, date)}
+        onOpenHour={(date, hour, button) => {
+          if (hourInfo(date.toISODate()! + ':' + hour).emptyFuture) prepare(button, date, hourLabel(hour))
+          else openPeriod(button)
+        }}
+        renderDay={({ date, key, selected: chosen }) => {
+          const day = days.get(key), planned = day?.planned ?? 0
+          const preview = timed || !day ? undefined : calendarPreviewAt(day.window.from, history.cells, hooks.buckets)
+          const lines = preview?.lines ?? [], count = preview?.count ?? 0
+          return {
+            attributes: { 'data-mote-date': key },
+            description: (day?.groups.length ?? 0) + ' arrangements, ' + planned + ' planned',
+            summary: planned ? <small>{formatCount.format(planned)}<span> planned</span></small> : null,
+            content: !timed && <div className="mote-calendar__previews">{lines.map(line =>
+              <button key={line.record ? line.record.loopId + line.text : 'hook'} type="button" className="mote-calendar__point" data-calendar-schedule-id={line.record?.loopId} data-hook={!line.record || undefined} data-heartbeat={line.record && isMoteHeartbeatSchedule(line.record, heartbeatSourceId) || undefined} data-attention={line.attention}
+                aria-label={describeLine(line)} title={describeLine(line)} tabIndex={chosen ? 0 : -1}
+                onClick={event => { chooseDate(date); openPeriod(event.currentTarget, { date: key, scheduleId: line.record?.loopId, at: line.record ? line.at : line.lastAt }) }}>
+                {lineContent(line)}
+              </button>)}
+              {count > 3 ? <button type="button" className="mote-calendar__more" tabIndex={chosen ? 0 : -1} onClick={event => { chooseDate(date); openPeriod(event.currentTarget) }}>+{count - 3} more</button> : null}</div>
+          }
+        }}
+        renderHour={({ date, hour, slotKey }) => {
+          const { slot, preview, emptyFuture } = hourInfo(slotKey)
+          const planned = slot?.planned ?? 0
+          const lines = preview?.lines ?? [], count = preview?.count ?? 0, recorded = preview?.recorded ?? 0
+          return {
+            attributes: { 'data-calendar-planned': planned },
+            description: formatCount.format(planned) + ' planned' + (recorded ? ', ' + recorded + ' recorded' : '') + (emptyFuture ? ', prepare arrangement' : ''),
+            details: lines.length ? lines.map(describeLine).join('; ') : undefined,
+            content: <>
+              {lines.map(line => <span key={line.record ? line.record.loopId + line.text : 'hook'} className="mote-calendar__rate" data-hook={!line.record || undefined} data-heartbeat={line.record && isMoteHeartbeatSchedule(line.record, heartbeatSourceId) || undefined} data-attention={line.attention}
+                title={describeLine(line)}>
+                {lineContent(line)}
+              </span>)}
+              {count > 3 ? <small className="mote-calendar__more">+{count - 3} more</small> : null}
+            </>,
+            action: slot ? <button type="button" className="mote-calendar__slot" tabIndex={-1} aria-label={'Prepare arrangement ' + date.toFormat('cccc, LLLL d') + ' at ' + hourLabel(hour)} aria-haspopup="dialog" onClick={event => { setSelectedHour(hour); prepare(event.currentTarget, date, hourLabel(hour)) }}><Plus size={12} aria-hidden /></button> : null
+          }
+        }}>
         <footer className="mote-calendar__legend"><span>{timed ? 'Events by hour' : 'Events by day'}</span>{history.partial ? <span role="status">Recorded events partially available <button type="button" onClick={history.retry}>Retry calendar</button></span> : history.busy ? <span role="status">Reading recorded events…</span> : null}
           {hooks.available && <ContextSyncStatus />}
           {hooks.failed ? <span role="status">Hook history unavailable <button type="button" onClick={hooks.retry}>Retry hooks</button></span>
             : hooks.available ? <button type="button" disabled={hooks.busy} onClick={() => refreshHooks(id => id + 1)}>Refresh hooks</button> : null}
         </footer>
-      </div>
+      </CalendarGrid>
       {detailsInvoker.current ? <section className="mote-calendar__day" hidden={!detailsOpen} inert={!detailsOpen}
         aria-label={detailsOpen ? 'Selected day arrangements' : undefined} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closePeriod() } }}>
         <header className="mote-calendar__period-heading">

@@ -1,7 +1,7 @@
 import { agentSessionPresentationIndex } from '../../lib/session-presentation'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { sameHostConnectionConfiguration, type HostConfig } from '@agentmux/host/host-configuration'
-import { AUTOMATION_PAGE_LIMIT, automationRuleKey, type Page, type Row } from '@agentmux/automation'
+import { AUTOMATION_PAGE_LIMIT, automationRuleKey, type Page, type Query, type Row } from '@agentmux/automation'
 import type { AutomationHostView, AutomationReceipt } from '@agentmux/client-ui/automation'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
@@ -52,7 +52,21 @@ export function mergeAutomationPage(hostId: string, page: Page, rows = new Map<s
 
 type Connection = { host: HostConfig; connected: boolean; runtimeId: string | undefined }
 
-export function useAutomationDirectory() {
+type CalendarWindow = NonNullable<Query['window']>
+// Cursor scope and occurrence scope travel with the exact page, including after a failed refresh.
+const windows = new WeakMap<Page, CalendarWindow>()
+export function calendarPageMatches(page: Page, range: CalendarWindow) {
+  const observed = windows.get(page)
+  return observed?.from === range.from && observed.to === range.to
+}
+
+function rejectedOwner(error: unknown) {
+  return error instanceof Error && 'code' in error &&
+    (error.code === 'CONTROL_PERMISSION_DENIED' || error.code === 'RUNTIME_OWNER_MISMATCH')
+}
+
+export function useAutomationDirectory(range?: CalendarWindow) {
+  const requested = useRef(range)
   const config = useAppStore(s => s.config?.hosts)
   const transports = useAppStore(s => s.hostTransports)
   const generation = useRef(0)
@@ -84,27 +98,43 @@ export function useAutomationDirectory() {
       let count = previous ? prior : 0
       let cursor = previous?.nextCursor
       const rows = new Map(previous && pageIndexes.get(previous))
+      const coverage = new Map(previous?.coverage.map(entry => [entry.source, entry]))
       let page: Page
+      let window = previous ? windows.get(previous) : requested.current
+      const read = (query: Query) => route ? api.automation.workspace(hostId, 'automation.list', query, route)
+        : api.automation.workspace(hostId, 'automation.list', query)
       do {
         const query = { scope: { kind: 'authorized' }, view: 'all', limit: AUTOMATION_PAGE_LIMIT, cursor } as const
-        const result = route ? await api.automation.workspace(hostId, 'automation.list', query, route)
-          : await api.automation.workspace(hostId, 'automation.list', query)
+        // A peer may still support only the rule inventory. Never replay a mutation,
+        // downgrade an owner check, or mix a window cursor into an unscoped request.
+        const result = window ? await read({ ...query, window }).catch(error => {
+          if (cursor || rejectedOwner(error) || requests.current.get(hostId) !== token) throw error
+          window = undefined
+          return read(query)
+        }) : await read(query)
         if (requests.current.get(hostId) !== token) return
         if (route && result.ownerRuntimeId) {
           route.runtimeId ??= result.ownerRuntimeId
           verified.current.set(hostId, route.runtimeId)
         }
         page = result
+        // A complete tail cannot certify an earlier page with missing evidence.
+        for (const entry of page.coverage) {
+          const priorStatus = coverage.get(entry.source)
+          if (!priorStatus || priorStatus.state === 'complete' || entry.state === 'unavailable')
+            coverage.set(entry.source, entry)
+        }
         mergeAutomationPage(hostId, page, rows, route)
         cursor = page.nextCursor
         count++
       } while (cursor && count < limit)
       depth.current.set(hostId, count)
-      const combined = { ...page, rows: [...rows.values()] }
+      const combined = { ...page, coverage: [...coverage.values()], rows: [...rows.values()] }
+      if (window) windows.set(combined, window)
       pageIndexes.set(combined, rows)
       patch({ page: combined, loading: false })
     } catch (error) {
-      const denied = error instanceof Error && 'code' in error && (error.code === 'CONTROL_PERMISSION_DENIED' || error.code === 'RUNTIME_OWNER_MISMATCH')
+      const denied = rejectedOwner(error)
       if (denied && requests.current.get(hostId) === token) {
         token.refresh = false
         depth.current.delete(hostId)
@@ -149,6 +179,12 @@ export function useAutomationDirectory() {
       connections.current.clear()
     }
   }, [refreshHost])
+
+  useLayoutEffect(() => {
+    const previous = requested.current
+    requested.current = range
+    if (previous?.from !== range?.from || previous?.to !== range?.to) refresh()
+  }, [range, refresh])
 
   // Invalidate only the original route that changed. A rename does not
   // invalidate a page, its outstanding request or its continuation depth.

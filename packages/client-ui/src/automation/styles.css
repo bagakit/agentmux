@@ -249,3 +249,8 @@
 @media (max-width:540px) {
   .aw-sheet {padding:15px;gap:10px}.aw-item {padding-inline:2px;gap:6px}
 }
+
+.aw-results[data-calendar=true] { display:flex; flex-direction:column; min-height:330px; padding-inline:0 }
+.aw-results[data-calendar=true] .aw-active-filter { align-self:start; margin-inline:var(--aw-inset) }
+.aw-calendar-more { display:flex; overflow:auto; flex:none; gap:6px; padding:4px var(--aw-inset) }
+.aw-calendar-more .agent-button { flex:none }

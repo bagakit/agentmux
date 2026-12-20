@@ -9,6 +9,7 @@ export interface AutomationHostView {
   connectionKey?: string | undefined
   label: string
   page?: Page | undefined
+  calendarUnavailable?: boolean
   loading?: boolean | undefined
   issue?: string | undefined
 }
@@ -38,6 +39,19 @@ export interface AutomationBatchController {
   receipts?: readonly AutomationReceipt[] | undefined
 }
 
+/** The client owns calendar layout. Selection and operations keep the original directory reference. */
+export type AutomationOccurrence = NonNullable<Row['occurrences']>[number]
+export interface AutomationCalendarProps {
+  rows: readonly Row[]
+  missingCalendars: readonly string[]
+  now: number
+  partial: boolean
+  loading: boolean
+  hostName(row: Row): string
+  onChoose(row: Row, occurrence?: AutomationOccurrence): void
+  onViewRules(kind?: 'event' | 'progress' | 'goal' | 'heartbeat'): void
+}
+
 export interface AutomationWorkbenchProps {
   /** ref.hostId must be the same stable connection key as hostId. */
   hosts: readonly AutomationHostView[]
@@ -50,7 +64,9 @@ export interface AutomationWorkbenchProps {
   onInspect?: ((row: Row) => void) | undefined
   /** Content of a single delivery target. The list owns selection, counts and keyboard navigation. */
   renderTarget?: ((row: Row) => ReactNode) | undefined
-  renderDetail?: ((row: Row) => ReactNode) | undefined
+  calendarTimeZone?: string
+  renderCalendar?: ((props: AutomationCalendarProps) => ReactNode) | undefined
+  renderDetail?: ((row: Row, occurrence?: AutomationOccurrence) => ReactNode) | undefined
   batch?: AutomationBatchController | undefined
   locale?: string | undefined
 }

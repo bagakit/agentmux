@@ -39,7 +39,7 @@ export const symbols: Record<Kind, SemanticIconId> = {
   schedule: 'object.schedule',
   progress: 'object.automation-continuous',
   goal: 'object.goal',
-  heartbeat: 'object.activity',
+  heartbeat: 'object.heartbeat',
   recording: 'object.activity',
   event: 'object.broadcast',
   legacy: 'object.automation',
@@ -65,17 +65,17 @@ export function views(rows: readonly Row[], now: number) {
   } satisfies Record<Query['view'], readonly Row[]>
 }
 
-export function presentation(locale = 'en') {
+export function presentation(locale = 'en', timeZone?: string) {
   const zh = /^zh\b/i.test(locale)
   const t = (en: string, cn: string) => (zh ? cn : en)
-  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, options)
+  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...options, timeZone })
   const clock = format({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const calendar = format({ month: 'short', day: 'numeric', weekday: 'short' })
   const date = format({ month: 'short', day: 'numeric' })
   const types: Record<Kind, string> = {
     schedule: t('Schedule', '定时安排'),
     progress: t('Continuous', '持续推进'),
-    goal: t('Goal', 'Goal 监督'),
+    goal: t('Goal loop', 'Goal 监督'),
     heartbeat: t('Heartbeat', '心跳'),
     recording: t('Recording', '仅记录'),
     event: t('Event', '事件规则'),
@@ -96,9 +96,11 @@ export function presentation(locale = 'en') {
     ['recorded', t('Recorded', '已记录')],
     ['blocked', t('Blocked', '受阻')],
   ])
+  const day = timeZone ? format({ year: 'numeric', month: 'numeric', day: 'numeric' }) : undefined
+  const dayKey = (at: number) => day ? day.format(at) : new Date(at).toDateString()
   function stamp(at: number, now: number) {
     return (
-      (new Date(at).toDateString() === new Date(now).toDateString() ? '' : date.format(at) + ' ') + clock.format(at)
+      (dayKey(at) === dayKey(now) ? '' : date.format(at) + ' ') + clock.format(at)
     )
   }
   return {

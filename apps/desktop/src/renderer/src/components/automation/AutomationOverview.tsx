@@ -15,7 +15,8 @@ import { useLocalMoteHomes } from '../settings/context/LocalMotePane'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
 import { AgentTarget, agentLabels, agentReference, useAutomationAgents } from './automation-agents'
 import { CreateArrangement } from './CreateArrangement'
-import { automationOrigin, automationSession, useAutomationDirectory } from './use-automation-directory'
+import { TeamCalendar, TeamRuleFacts, useTeamCalendar } from './TeamCalendar'
+import { automationOrigin, automationSession, calendarPageMatches, useAutomationDirectory } from './use-automation-directory'
 
 function matchesDestination(row: Row, record: ContinuousProgressLoop) {
   const hostId = record.hostId === 'local' ? row.ref.hostId : record.hostId
@@ -105,7 +106,9 @@ function Original({ row, homes, onOpenHooks, onExit }: {
 export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   onClose(): void; onBack: (() => void) | undefined; onOpenHooks(field: string): void
 }) {
-  const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory()
+  const calendar = useTeamCalendar()
+  const { window } = calendar
+  const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory(window)
   const [saved, showSaved] = useState('')
   const [destination, preselect] = useState<Row>()
   const [editor, open] = useState<Row | 'create'>()
@@ -115,13 +118,15 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   const identify = useAutomationAgents(references)
   const labelFor = useMemo(() => agentLabels(hosts, identify), [hosts, identify])
   const views = useMemo(() => {
-    return hosts.map(host => !host.page ? host : ({ ...host, page: { ...host.page,
+    return hosts.map(host => !host.page ? host : ({ ...host, calendarUnavailable: !calendarPageMatches(host.page, window), page: { ...host.page,
       rows: host.page.rows.map(row => {
         // An event's Home owns the subscription, not necessarily its destination.
+        // A previous range remains useful for managing rules, never for counting this period.
+        if (row.occurrences && !calendarPageMatches(host.page!, window)) row = { ...row, occurrences: undefined }
         const label = row.target.kind === 'mote' ? exactHome(homes, row)?.name : labelFor(row)?.label
         return label ? { ...row, target: { ...row.target, label } } : row
       }) } }))
-  }, [hosts, homes, labelFor])
+  }, [hosts, homes, labelFor, window])
   const renderTarget = useMemo(() => (row: Row) => {
     const target = labelFor(row)
     return target && <AgentTarget agent={target.agent} mark={target.mark} />
@@ -133,6 +138,8 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
     {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
     <AutomationWorkbench hosts={views} renderTarget={renderTarget} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
+      calendarTimeZone={calendar.zone} renderCalendar={props => <TeamCalendar {...props} calendar={calendar} />}
+      renderDetail={(row, slot) => <TeamRuleFacts row={row} slot={slot} zone={calendar.zone} />}
       onClose={onClose} onBack={onBack} onRefresh={refresh} onMore={more} />
     {editor && <Dialog.Root open onOpenChange={value => { if (!value) open(undefined) }}>
       <DocumentOverlayPortal component={Dialog.Portal}>
