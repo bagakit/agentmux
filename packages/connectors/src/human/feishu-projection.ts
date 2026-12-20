@@ -7,6 +7,7 @@ export type Alignment = NonNullable<FeishuStyle['align']>
 export type FeishuProjection = {
   rich: boolean | 'styled' | 'structured'
   collecting?: true
+  rawMentions?: true
   probe?: { mode: 'any' | 'text'; found(): void }
   readonly done?: boolean
   labels: ReadonlyMap<string, string>

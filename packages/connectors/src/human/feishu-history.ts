@@ -2,7 +2,8 @@ import { discoveryLimits } from '@agentmux/core/context-discovery'
 import { AgentMuxError, contextSystemSender, parseContextSignal, type ContextRange, type ContextSignal, type ContextSource } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
-import { feishuMentionLabels, feishuResources, feishuSenderName, knownOtherType } from './feishu-content.js'
+import { feishuMentionLabels } from './feishu-mentions.js'
+import { feishuResources, feishuSenderName, knownOtherType } from './feishu-content.js'
 import { historyWindow, topicHistory } from './history.js'
 
 export const chats = '/im/v1/chats'
@@ -47,6 +48,8 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
   if (row.deleted) return parseContextSignal({ ...event, deleted: true })
   const name = feishuSenderName(sender)
   if (name) event.senderName = name
+  const content = record(row.body).content
+  if (typeof content !== 'string') return invalid()
   let mentionLabels: ContextSignal['mentionLabels']
   if (row.mentions != null) {
     if (!Array.isArray(row.mentions)) return invalid()
@@ -61,11 +64,9 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
     if (native.length) {
       event.mentions = mentions
       if (row.msg_type === 'text' || row.msg_type === 'post' || row.msg_type === 'interactive')
-        mentionLabels = feishuMentionLabels(native)
+        mentionLabels = feishuMentionLabels(native, row.msg_type === 'text' ? undefined : content)
     }
   }
-  const content = record(row.body).content
-  if (typeof content !== 'string') return invalid()
   switch (row.msg_type) {
     case 'text': case 'post': case 'image': case 'file': case 'audio': case 'video': event.kind = row.msg_type; break
     case 'media': event.kind = 'video'; break
@@ -84,8 +85,11 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
   // Optional names can exceed the remaining record budget. The original
   // body, IDs, resource references and page must still pass full validation.
   if (mentionLabels?.length) {
-    const labeled = withResources({ ...event, mentionLabels }, body)
-    try { return parseContextSignal(labeled) } catch { /* Retry without display hints only. */ }
+    const placeholders = mentionLabels.filter(label => label.key.startsWith('@_'))
+    for (const labels of [mentionLabels, ...(placeholders.length && placeholders.length < mentionLabels.length ? [placeholders] : [])]) {
+      const labeled = withResources({ ...event, mentionLabels:labels }, body)
+      try { return parseContextSignal(labeled) } catch { /* Retry without display hints only. */ }
+    }
   }
   return parseContextSignal(withResources(event, body))
 }

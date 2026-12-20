@@ -1,6 +1,7 @@
 import { alignment, emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, styled,
   type FeishuNode as Node, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
 import { cardEntities, cardTone, projectFeishuMarkdown } from './feishu-markdown.js'
+import { projectMentionText } from './feishu-mentions.js'
 import { projectChart } from './feishu-chart.js'
 
 const array = (value: unknown): value is unknown[] => Array.isArray(value) && value.length > 0
@@ -148,7 +149,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     let value = ''
     const append = (text: string) => { value += text }
     visit(node, 0, {
-      rich:false, labels:target.labels, text:append, code:append, markdown:append,
+      rich:false, labels:target.labels, ...(target.rawMentions && {rawMentions:true}), text:append, code:append, markdown:append,
       link(_href, text) { append(text) },
       separate() { if (value && !value.endsWith('\n')) append('\n') },
       media() { return true }, table() {}
@@ -165,7 +166,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     const entry = object(people) && Object.hasOwn(people, key) && people[key]
     const extra = !out.probe || visibility !== primary
     return object(entry) && line(displayLabel(entry.content ?? (extra && (entry.name ?? entry.display_name ?? entry.en_us_name)))) ||
-      out.labels.get(key)
+      (key.startsWith('@_') ? out.labels.get(key) : undefined)
   }
   function visible(value: unknown, depth: number, markdown = false, mode: 'any' | 'text' = 'any'): value is Node | string | unknown[] {
     if (!object(value) && !array(value)) return readable(value)
@@ -179,7 +180,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
   function visit(value: unknown, depth: number, out: FeishuProjection, parent?: FeishuStyle, inline = false, markdown = false) {
     if (depth > 24 || out.done) return
     if (typeof value === 'string') {
-      if (out === target || readable(value)) out.text(value, parent)
+      if (out === target || readable(value)) projectMentionText(value, out, parent)
       return
     }
     if (out.probe && value && typeof value === 'object') {
@@ -251,7 +252,8 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       case 'at_all': case 'at': case 'person': case 'person_v1': {
         if (out.collecting) return
         const key = line(node.user_id ?? node.userID ?? (node.property ? undefined : node.id))
-        const name = line(node.user_name ?? node.name) || line(label(node)) || (key && listName({id:key}, out)) ||
+        const caption = line(node.user_name ?? node.name) || line(label(node))
+        const name = out.labels.get(caption) || caption || (key && listName({id:key}, out)) || out.labels.get(key) ||
           (tag === 'at_all' ? 'all' : key)
         const at = tag.startsWith('at')
         if (name) out.text(at && !name.startsWith('@') ? '@' + name : name, { ...style, role:structured && !at ? 'person' : 'mention' })
@@ -295,7 +297,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
         if (out.collecting) return
         const value = label(node)
         if (markdown) projectFeishuMarkdown(value, out, style, true)
-        else if (out === target || readable(value)) out.text(value, style)
+        else if (out === target || readable(value)) projectMentionText(value, out, style)
         return
       }
       case 'action':

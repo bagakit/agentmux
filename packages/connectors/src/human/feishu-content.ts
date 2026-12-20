@@ -1,32 +1,14 @@
 import { contextTableText, type ContextMessagePart, type ContextSignal } from '@agentmux/core'
+import { mention, mentionRuns, projectMentionText, validName } from './feishu-mentions.js'
 import { projectFeishuCard } from './feishu-card.js'
 import { cardEntities, projectFeishuMarkdown } from './feishu-markdown.js'
 import { resourceUnavailable } from './message-resource.js'
 import { emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, styled, webLink,
   type FeishuNode as Node, type FeishuProjection, type FeishuStyle, type MediaKind } from './feishu-projection.js'
 
-const validName = (value: unknown): value is string =>
-  nonblank(value) && value.length <= 256 && !/[\x00-\x1f\x7f]/u.test(value)
-
 export function feishuSenderName(sender: Node) {
   const name = sender.sender_name
   return (validName(name) ? name : localized(sender.sender_i18n_names, validName))?.trim()
-}
-
-// Only native keys can replace placeholders. An ambiguous key is not a
-// display hint, even when one of its occurrences has a readable name.
-export function feishuMentionLabels(mentions: Node[]) {
-  const names = new Map<string, string>()
-  for (const { key, name } of mentions) {
-    if (typeof key !== 'string' || key.length > 64 || !/^@_(?:user_\d+|all)$/u.test(key)) continue
-    const label = validName(name) ? name.trim() : key === '@_all' ? 'all' : ''
-    names.set(key, names.has(key) ? '' : label)
-  }
-  return Array.from(names, ([key, name]) => ({ key, name })).filter(label => label.name)
-}
-
-function mention(name: string) {
-  return name.startsWith('@') ? name : '@' + name
 }
 
 function displayLabels(labels: ContextSignal['mentionLabels']) {
@@ -94,11 +76,12 @@ function attachment(node: Node, kind: MediaKind, out: FeishuProjection) {
 
 function projectPostContent(content: unknown, out: FeishuProjection, supplemental = true) {
   function inline(value: unknown) {
-    if (typeof value === 'string') { out.text(value); return }
+    if (typeof value === 'string') return projectMentionText(value, out)
     if (!object(value)) return
-    const style = out.rich && !out.collecting && Array.isArray(value.style) ? postStyle(value.style) : undefined
+    const style = !out.collecting && Array.isArray(value.style) ? postStyle(value.style) : undefined
     const caption = typeof value.text === 'string' ? value.text : typeof value.content === 'string' ? value.content : ''
     switch (value.tag) {
+      case 'text': return projectMentionText(value.un_escape === true && !out.collecting ? cardEntities(caption) : caption, out, style)
       case 'table': return projectFeishuCard(value, out)
       case 'img': case 'image': return attachment(value, 'image', out)
       case 'media': case 'video': return attachment(value, 'video', out)
@@ -106,7 +89,8 @@ function projectPostContent(content: unknown, out: FeishuProjection, supplementa
       case 'a': return out.link(value.href ?? value.url, caption, style)
       case 'at': {
         const key = line(value.user_id ?? value.id)
-        const name = line(value.user_name ?? value.name) || out.labels.get(key) || key
+        const label = line(value.user_name ?? value.name)
+        const name = out.labels.get(label) || label || out.labels.get(key) || key
         if (name) out.text(mention(name), styled(out) ? { ...style, role: 'mention' } : undefined)
         return
       }
@@ -259,25 +243,15 @@ export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection[
   const labels = displayLabels(event.mentionLabels)
   if (event.kind === 'text') {
     if (!labels.size) return
-    const nativeMention = /@_(?:user_\d+|all)\b/gu
-    if (rich === 'structured') {
-      const parts: ContextMessagePart[] = []
-      let offset = 0
-      for (const match of event.text.matchAll(nativeMention)) {
-        const name = labels.get(match[0])
-        if (!name) continue
-        if (match.index > offset) parts.push({kind:'text',text:event.text.slice(offset,match.index)})
-        parts.push({kind:'text',text:name,style:{role:'mention'}})
-        offset = match.index + match[0].length
-        if (parts.length > 1024) break
-      }
-      if (!parts.length) return
-      if (offset < event.text.length) parts.push({kind:'text',text:event.text.slice(offset)})
-      const styled = boundedParts(parts)
-      if (styled) return styled
-    }
-    const value = event.text.replace(nativeMention, key => labels.get(key) ?? key)
-    return value === event.text ? undefined : boundedParts([{ kind: 'text', text: value }])
+    const runs: ContextMessagePart[] = []
+    let value = ''
+    mentionRuns(event.text, labels, (text, matched) => {
+      value += text
+      if (rich === 'structured' && runs.length <= 1024) runs.push(matched
+        ? {kind:'text', text, style:{role:'mention'}} : {kind:'text', text})
+    })
+    if (value === event.text) return
+    return boundedParts(runs) ?? boundedParts([{kind:'text', text:value}])
   }
   let body: unknown
   try { body = JSON.parse(event.text) } catch { return }
@@ -383,7 +357,7 @@ export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection[
     }
   }
   projectBody(event.kind, body, projection, event.nativeType)
-  const result = boundedParts(parts)
+  let result = boundedParts(parts)
   // Styling can split a long paragraph into more runs than the public page
   // admits. Its readable rich projection must remain available.
   if (!result && rich === 'structured') return feishuMessageParts(event, 'styled')
@@ -391,6 +365,16 @@ export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection[
     withStyles = false
     boundary = 0
     delete projection.beginDisclosure
+    parts.length = 0
+    projectBody(event.kind, body, projection, event.nativeType)
+    result = boundedParts(parts)
+  }
+  // A long name repeated throughout a post can exceed the readable-part
+  // limit even without styles. Preserve the old text and saved attachments.
+  if (!result && labels.size) {
+    projection.rawMentions = true
+    for (const key of labels.keys()) if (!key.startsWith('@_')) labels.delete(key)
+    boundary = 0
     parts.length = 0
     projectBody(event.kind, body, projection, event.nativeType)
     return boundedParts(parts)

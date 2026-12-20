@@ -18,7 +18,7 @@ function fileKind(name: string) {
   return /\.mp4$/iu.test(name) ? 'video' : 'file'
 }
 
-export function slackMessageParts(event: ContextSignal): ContextMessagePart[] | undefined {
+export function slackMessageParts(event: ContextSignal, rich: boolean | 'styled' | 'structured' = true): ContextMessagePart[] | undefined {
   if (event.deleted || event.retained) return
   const names = new Map<string,string>()
   let body = event.text
@@ -37,22 +37,46 @@ export function slackMessageParts(event: ContextSignal): ContextMessagePart[] | 
   const distinct = new Set(files)
   if (distinct.size === 1 && body === names.get(files[0]!)) body = ''
   const parts: ContextMessagePart[] = []
-  let offset = 0
-  for (const match of body.matchAll(/<(https?:\/\/[^\s|<>]{1,4096})(?:\|([^<>\n]*))?>/giu)) {
-    const href = entities(match[1]!)
-    const url = URL.parse(href)
-    if (!url || url.username || url.password || /[\p{Cc}]/u.test(href)) continue
-    if (match.index > offset) parts.push({kind:'text',text:entities(body.slice(offset,match.index))})
-    parts.push({kind:'link',href,text:match[2] ? entities(match[2]) : href})
+  let offset = 0, fence = 0
+  const styled = rich === 'styled' || rich === 'structured'
+  function append(text: string, mention = false) {
+    const last = parts.at(-1)
+    if (mention && styled) parts.push({kind:'text', text, style:{role:'mention'}})
+    else if (last?.kind === 'text' && !last.style) last.text += text
+    else parts.push({kind:'text', text})
+  }
+  // Tokenize before decoding escaped examples. Preserve code, file captions
+  // and link labels. This is display only, never a source of inbound events.
+  const token = /\x60+|<(https?:\/\/[^\s|<>]{1,4096})(?:\|([^<>\n]*))?>|<([@!][^<>\n]{1,512})>/giu
+  for (const match of body.matchAll(token)) {
+    if (match[0].startsWith('\x60')) {
+      if (!fence || fence === match[0].length) fence = fence ? 0 : match[0].length
+      continue
+    }
+    if (match[1]) {
+      const href = entities(match[1])
+      const url = URL.parse(href)
+      if (!url || url.username || url.password || /[\p{Cc}]/u.test(href)) continue
+      if (match.index > offset) append(entities(body.slice(offset,match.index)))
+      parts.push({kind:'link',href,text:match[2] ? entities(match[2]) : href})
+    } else {
+      if (fence) continue
+      const ref = /^(?:@([UW][A-Z0-9]+)(?:\|([^|\p{Cc}]{1,256}))?|!(here|channel|everyone))$/u.exec(match[3]!)
+      if (!ref) continue
+      const name = entities(ref[2]?.trim() || ref[1] || ref[3]!)
+      if (match.index > offset) append(entities(body.slice(offset,match.index)))
+      append(name.startsWith('@') ? name : '@' + name, true)
+    }
     offset = match.index + match[0].length
   }
   if (!parts.length && !files.length && !/&(lt|gt|amp);/u.test(body)) return
-  if (offset < body.length) parts.push({kind:'text',text:entities(body.slice(offset))})
+  if (offset < body.length) append(entities(body.slice(offset)))
   for (const resourceId of distinct) {
     const name = names.get(resourceId)
     parts.push({kind:fileKind(name ?? ''), resourceId, ...(name && {name})})
   }
-  return parts.length && parts.length <= 1024 && JSON.stringify(parts).length <= 262144 ? parts : undefined
+  if (parts.length && parts.length <= 1024 && JSON.stringify(parts).length <= 262144) return parts
+  if (styled) return slackMessageParts(event, false)
 }
 
 export function checkSlackResource(event: ContextSignal, id: string) {

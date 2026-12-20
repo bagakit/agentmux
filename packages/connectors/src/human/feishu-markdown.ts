@@ -2,6 +2,7 @@ import type { Nodes } from 'mdast'
 import { parseFragment } from 'parse5'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
+import { mentionRuns } from './feishu-mentions.js'
 import { line, styled, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
 
 const parser = unified().use(remarkParse)
@@ -40,7 +41,8 @@ export function cardEntities(value: string) {
 export function projectFeishuMarkdown(value: string, out: FeishuProjection, style?: FeishuStyle, run = false) {
   if (!value || out.collecting) return
   if (style?.marks?.includes('code')) return out.text(run ? cardEntities(value) : value, style)
-  if (!/[<&]/u.test(value) && (out.rich || run || !value.includes(']('))) {
+  const placeholders = !out.rawMentions && out.labels.size > 0 && value.includes('@_')
+  if (!placeholders && !/[<&]/u.test(value) && (out.rich || run || !value.includes(']('))) {
     if (run) out.text(value, style)
     else if (out.rich) out.markdown(value, style)
     else out.text(value, style)
@@ -53,7 +55,12 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
     else if (text) out.text(text, style)
   }
   function prose(text: string) {
-    emit(source ? text : cardEntities(text))
+    if (!placeholders) return emit(source ? text : cardEntities(text))
+    mentionRuns(text, out.labels, (part, matched) => {
+      if (!matched) emit(source ? part : cardEntities(part))
+      else if (source) markdown += escape(part)
+      else out.text(part, { ...style, role:'mention' })
+    })
   }
   function extensions(text: string) {
     let cursor = 0
@@ -73,7 +80,7 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
       if (node.tagName === 'at') {
         const id = attr('id') ?? attr('user_id') ?? ''
         if (!/^(?:[\w-]{1,128}|@_(?:user_\d{1,56}|all))$/u.test(id)) { prose(raw); continue }
-        const name = line(label) || out.labels.get(id) || id
+        const name = out.labels.get(line(label)) || line(label) || out.labels.get(id) || id
         const display = name.startsWith('@') ? name : '@' + name
         if (source) markdown += escape(display)
         else out.text(display, { ...style, role:'mention' })
@@ -95,7 +102,7 @@ export function projectFeishuMarkdown(value: string, out: FeishuProjection, styl
   // Use parser positions to protect spans, fenced and indented code and
   // Markdown destinations without splitting emphasis around a native tag.
   let cursor = 0
-  const styledTags = styled(out) && !run && /<(?:at|font)\s/iu.test(value)
+  const styledTags = styled(out) && !run && (placeholders || /<(?:at|font)\s/iu.test(value))
   if (styledTags || /[`~]|^(?: {4}|\t)|\]\(/mu.test(value)) {
     const visit = (node: Nodes) => {
       if (node.type === 'inlineCode' || node.type === 'code' || node.type === 'link' || node.type === 'image') {
