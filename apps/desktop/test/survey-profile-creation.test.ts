@@ -237,3 +237,37 @@ it('a missing ACK before the later Main update retains the original membership g
   expect(useAppStore.getState().surveyPageReferences).toEqual([])
   expect(switchProfile).toHaveBeenCalledTimes(1); expect(create).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
 })
+
+it.each(['original', 'owner', 'navigation', 'profile', 'occupied', 'missing'] as const)(
+  'Survey retry reconnects only its original Browser after an earlier Launcher acknowledgement (%s)', async outcome => {
+    const prepared = await prepare(a)
+    const state = useAppStore.getState(), { tabId, regionId } = prepared.reference, tab = state.tabs[tabId]!
+    const original = tab.regions[regionId]!
+    const launcher = { ...prepared.surface! }
+    useAppStore.setState({ tabs: { ...state.tabs, [tabId]: { ...tab, regions: { [regionId]: launcher } } } })
+    const restore = vi.spyOn(api.browser, 'restore').mockImplementation(async id => {
+      if (outcome === 'missing') throw Error('Original Browser unavailable')
+      if (outcome === 'occupied') useAppStore.setState({ tabs: { ...state.tabs, [tabId]: { ...tab, regions: {
+        [regionId]: { kind: 'launcher', regionId, workspaceId: 'resource', executorId: 'later-choice' }
+      } } } })
+      return { ...snapshot(id, outcome === 'profile' ? b : a),
+        ...(outcome === 'owner' ? { presentationOwnerId: 'later-owner' } : {}),
+        ...(outcome === 'navigation' ? { navigationId: 'later-navigation' } : {}) }
+    })
+    const retry = state.createSurveyBrowser({ workspaceId: 'resource', url: 'about:blank', profileId: b, preparation: prepared, onPrepared() {} })
+    if (outcome === 'original') {
+      await retry
+      expect(useAppStore.getState().tabs[tabId]?.regions[regionId]).toMatchObject({ kind: 'browser', profileId: a, browserId: regionId })
+      expect(useAppStore.getState().surveyPageReferences).toEqual([{ regionId, browserId: regionId }])
+    } else {
+      await expect(retry).rejects.toThrow()
+      const current = useAppStore.getState().tabs[tabId]?.regions[regionId]
+      if (outcome === 'occupied') expect(current).toMatchObject({ executorId: 'later-choice' })
+      else expect(current).toBe(launcher)
+    }
+    expect(original.kind).toBe('browser')
+    expect(restore).toHaveBeenCalledExactlyOnceWith(regionId, expect.objectContaining({ liveOnly: true, workspaceId: 'resource', profileId: a, mode: 'normal' }))
+    expect(create).toHaveBeenCalledOnce()
+    expect(close).not.toHaveBeenCalled()
+    expect(switchProfile).not.toHaveBeenCalled()
+  })

@@ -73,6 +73,47 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     const addresses = await Promise.all(bookmarks.map(file => readFile(join(directory, 'workspace', file), 'utf8')))
     for (const tab of ['one', 'three']) assert.ok(addresses.some(text => text.includes(pageUrl + '?tab=' + tab)))
     receipt.batchClosed = bookmarks.length
+    await evaluate('profileSurveyNative.loseNextSurveyAttachment()')
+    await evaluate(`document.querySelector('[aria-label="New webpage"]').click()`)
+    const recovered = () => evaluate(`(() => {
+      const { surveySelection: selected, tabs, surveyPageReferences: pages } = profileSurveyNative.read()
+      const surface = Object.values(tabs).map(tab => tab.regions[selected?.regionId]).find(Boolean)
+      return { selected, surface, pages, error: document.querySelector('.survey-error')?.textContent }
+    })()`)
+    const frame = async (scene: string) => {
+      await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+      const file = 'restart-' + scene + '.png', pixels = await window.capturePage()
+      await writeFile(join(directory, file), pixels.toPNG())
+      receipt.frames.push({ file, scene, size: pixels.getSize() })
+    }
+    const held = await until(async () => {
+      const value = await recovered()
+      return value.error && value.surface?.kind === 'launcher' && value
+    })
+    assert.ok(held, 'Fault must leave the exact selected page on its Launcher')
+    const { browserId, regionId } = held.selected
+    const snapshot = () => evaluate(`profileSurveyNative.api.browser.restore(${JSON.stringify(browserId)}, {liveOnly: true, workspaceId: ${JSON.stringify(held.surface.workspaceId)}, mode:'normal', profileId:null, viewport:'responsive'})`)
+    const originalPage = await snapshot()
+    assert.ok(originalPage.presentationOwnerId && originalPage.navigationId)
+    await frame('binding-failed')
+    await clickLabel('Show original page')
+    assert.ok(await until(async () => (await recovered()).surface?.kind === 'browser'))
+    assert.deepEqual((await recovered()).pages, [])
+    await frame('binding-shown')
+    await clickLabel('Add to Survey')
+    assert.ok(await until(async () => (await recovered()).pages.length === 1))
+    const finished = await recovered()
+    assert.deepEqual(finished.pages, [{ regionId, browserId }])
+    assert.deepEqual(finished.selected, held.selected)
+    assert.equal(finished.error, undefined)
+    for (const page of [finished.surface, await snapshot()]) {
+      assert.equal(page.id, browserId)
+      assert.equal(page.navigationId, originalPage.navigationId)
+      assert.equal(page.presentationOwnerId, originalPage.presentationOwnerId)
+      assert.equal(page.profileId, originalPage.profileId)
+    }
+    await frame('binding-saved')
+    receipt.reconnected = { browserId, regionId, navigationId: originalPage.navigationId }
     receipt.recoveredIdentity = identity
     receipt.cases.push({ kind: 'survey-drag', passed: true })
     return

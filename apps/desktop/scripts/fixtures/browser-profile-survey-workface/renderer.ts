@@ -23,6 +23,21 @@ Object.assign(window, { profileSurveyNative: {
      message: document.querySelector('.survey-error')?.textContent, status: document.querySelector('.survey-relation-notice')?.textContent,
      review: document.querySelector('.survey-batch-dialog')?.textContent, error: state.error }
  },
+ // One private fault: an older spatial observation restores the very same Launcher
+ // after Main has attached the native page. Leave production recovery and IPC intact.
+ loseNextSurveyAttachment() {
+   const { createSurveyBrowser } = useAppStore.getState()
+   useAppStore.setState({ createSurveyBrowser(input) {
+     useAppStore.setState({ createSurveyBrowser })
+     return createSurveyBrowser({ ...input, onPrepared(prepared) {
+       input.onPrepared(prepared)
+       if (!prepared.createdBrowser || !prepared.reference || prepared.admission) return
+       const { tabId, regionId } = prepared.reference
+       const { tabs } = useAppStore.getState(), tab = tabs[tabId]!
+       useAppStore.setState({ tabs: { ...tabs, [tabId]: { ...tab, regions: { [regionId]: { ...prepared.surface! } } } } })
+     } })
+   } })
+ },
  async prepareSurveyDrag(workspaceId: string, pageUrl: string) {
    await useAppStore.getState().selectWorkspace(workspaceId)
    const original = await useAppStore.getState().createSurveyBrowser({ workspaceId, url: pageUrl + '?tab=one', entry: 'research', preparation: null, onPrepared() {} })

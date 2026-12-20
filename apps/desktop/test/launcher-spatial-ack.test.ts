@@ -26,7 +26,7 @@ afterEach(async () => {
   }
 })
 
-async function startingAgent() {
+async function startWorkbench() {
   directory = await mkdtemp(join(tmpdir(), 'amx-launch-spatial-'))
   const spatial = new AgentMuxSpatialStateStore(join(directory, 'spatial.json'))
   const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Local' }],
@@ -48,6 +48,11 @@ async function startingAgent() {
     pendingAgentLaunches: {}, agentComposerDrafts: { 'original-region': 'Original request' } })
   dispose = await useAppStore.getState().initialize()
   await useAppStore.getState().retryWorkbenchSave()
+  return { spatial, tab }
+}
+
+async function startingAgent() {
+  const { spatial, tab } = await startWorkbench()
   let release!: (value: AgentLaunchResult) => void, reject!: (error: Error) => void, input!: AgentLaunchInput
   const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(request => {
     input = request
@@ -145,4 +150,41 @@ it.each(['unknown', 'not_applied'] as const)('retains the original %s outcome af
   expect(useAppStore.getState().agentComposerDrafts['original-region']).toBe('Original request')
   expect(work.launch).toHaveBeenCalledTimes(1)
   expect(work.stop).not.toHaveBeenCalled()
+})
+
+
+it('keeps the Survey Browser when the Launcher observation precedes its save reply and an unrelated Tab lacks layout', async () => {
+  const { spatial } = await startWorkbench()
+  const saved = (await spatial.readForLayout())!
+  const graph = structuredClone(saved.graph)
+  delete graph.tabLayouts['original-tab']
+  await spatial.commit({ expectedRevision: saved.revision, graph })
+  await checkpointSpatialWorkbench()
+  let releasePage!: () => void, releaseCommit!: () => void
+  const page = new Promise<void>(resolve => { releasePage = resolve })
+  const commit = new Promise<void>(resolve => { releaseCommit = resolve })
+  const open = vi.spyOn(api.browser, 'create').mockImplementation(async id => {
+    await page
+    return { id, url: 'about:blank', title: 'First page', mode: 'normal', profileId: '11111111-1111-4111-8111-111111111111',
+      navigationId: 'original-navigation', canGoBack: false, canGoForward: false, loading: false, viewport: 'responsive', error: null, driving: false, appLinkPrompt: null }
+  })
+  const close = vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
+  vi.mocked(api.spatial.commit).mockImplementationOnce(async input => {
+    const result = await spatial.commit(input)
+    releasePage()
+    await commit
+    return result
+  })
+  let selected: string | undefined
+  const opening = useAppStore.getState().createSurveyBrowser({ workspaceId: 'project', url: 'about:blank', preparation: null,
+    onPrepared(value) { if (value.createdBrowser) { selected = value.createdBrowser.id; releaseCommit() } } })
+  const original = await opening
+  const { regionId, tabId } = original.reference
+  expect(selected).toBe(regionId)
+  expect(useAppStore.getState().tabs[tabId]?.regions[regionId]).toMatchObject({ kind: 'browser', browserId: regionId })
+  const after = (await spatial.readForLayout())!.graph
+  expect(after.regions.find(region => region.regionId === regionId)).toMatchObject({ kind: 'browser', browserId: regionId, tabId })
+  expect(after.tabLayouts['original-tab']).toBeUndefined()
+  expect(open).toHaveBeenCalledOnce()
+  expect(close).not.toHaveBeenCalled()
 })

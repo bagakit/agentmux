@@ -943,6 +943,20 @@ function fakeWindow() {
 }
 
 describe('BrowserViewManager', () => {
+  it('reconnects only a live page without reopening a released address or changing its owner', async () => {
+    const f = fakeWindow(), manager = browserManager(f.window)
+    const page = await manager.create('held', 'https://example.invalid/held', 'workspace-a', 'work')
+    const request = { workspaceId: 'workspace-a', liveOnly: true as const }
+    await expect(manager.restore(page.id, request)).resolves.toMatchObject({
+      navigationId: page.navigationId, profileId: page.profileId, presentationOwnerId: page.presentationOwnerId })
+    await release(manager, page.id)
+    const count = f.children.length
+    await expect(manager.restore(page.id, request)).rejects.toThrow('no longer active')
+    expect(f.children).toHaveLength(count)
+    await expect(manager.restore(page.id, { workspaceId: request.workspaceId })).resolves.toMatchObject({ url: page.url })
+    await manager.close(page.id)
+  })
+
   it('private owner retains one session across release and ends only that incarnation on close', async () => {
     const f = fakeWindow(), manager = browserManager(f.window)
     const normal = await manager.create('normal-sibling', 'https://normal.example/', 'workspace-a', 'work')
