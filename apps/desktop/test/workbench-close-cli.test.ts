@@ -10,7 +10,7 @@ import { resolve, join } from 'node:path'
 import { webcrypto, createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { build } from '../../../packages/core/node_modules/esbuild/lib/main.js'
-import { createWorkspaceLayout } from '@agentmux/layout'
+import { createWorkspaceLayout, moveTabToNewGroup, regionIds } from '@agentmux/layout'
 import { activateRuntime } from '../../../packages/core/node_modules/@ctxmux/sdk/dist/index.js'
 import { ObjectCliProbe, objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { providerCatalogReader, historySourcesReader } from './helpers/startup-observation-api-fixture.js'
@@ -239,41 +239,162 @@ it.runIf(business).each(['close Main', 'close Source', 'discard removed Source']
   expect(release).toHaveBeenCalledTimes(2)
 }, 60_000)
 
-it.runIf(business).each(['placement', 'draft'] as const)('retains a newer %s saved after Renderer close reconciliation', async change => {
-  const f = await fixture({ unplacedAgent: true })
-  const { addWorkbenchRegion, documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
-  const path = 'unplaced-draft.txt', key = documentKey('W', path)
-  const target = { kind: 'unplaced-tab' as const, workspaceId: 'W', tabId: 'healthy-tab' }
+const placedClose = { kind: 'tab-occurrence', displayWorkspaceId: 'W', groupId: 'G', tabId: 'healthy-tab' } as const
+const placedDraft = { regionId: 'placed-draft', kind: 'file', workspaceId: 'W', path: 'placed-draft.txt' } as const
+const placedOperation = 'close-original-group'
+type CloseFixture = Awaited<ReturnType<typeof fixture>>
+
+async function expectMovedWorkface(f: CloseFixture) {
+  const { documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const key = documentKey('W', placedDraft.path), state = f.store.getState()
+  const graph = (await f.spatial.read())!.graph, tab = state.tabs[placedClose.tabId]!
+  for (const layout of [graph.layouts.W!, state.layouts.W!]) {
+    expect(layout.groups.find(g => g.id === 'G')?.tabOrder).toEqual(['target-tab'])
+    expect(layout.groups.find(g => g.id === 'G2')?.tabOrder).toEqual(['anchor', placedClose.tabId])
+  }
+  const retained = ['healthy-region', placedDraft.regionId]
+  expect(graph.tabs.find(t => t.tabId === placedClose.tabId)?.regionIds).toEqual(retained)
+  expect(graph.regions.find(r => r.regionId === 'healthy-region')).toMatchObject({
+    tabId: placedClose.tabId, kind: 'agent', agentSessionId: f.agent.agentSessionId, runId: f.other.runId
+  })
+  expect(regionIds(tab.layout.root)).toEqual(retained)
+  expect(tab.regions[placedDraft.regionId]).toMatchObject(placedDraft)
+  const session = state.sessions.find(s => s.control.kind === 'agent' && s.control.agentSessionId === f.agent.agentSessionId)
+  expect(session?.control.run.runId).toBe(f.other.runId)
+  expect(tab.regions['healthy-region']).toMatchObject({ kind: 'agent', sessionId: session!.id })
+  for (const owner of [state, JSON.parse((await f.user.read())!).state]) {
+    expect(owner.documents[key]).toMatchObject({ path: placedDraft.path, content: 'Original unsaved draft', revision: 'draft-file' })
+    expect(owner.dirtyDocuments[key]).toBe(true)
+  }
+  const receipt = (await f.rpc.call('space.close.inspect', { operationId: placedOperation })).operation
+  expect(receipt).toMatchObject({
+    outcome: 'partial', plan: { target: placedClose }, resources: [],
+    clientProjection: { applied: false, removedRegions: [], retainedRegions: retained, save: { layoutApplied: false, diskDurability: 'confirmed' } },
+    spatialContribution: { save: { layoutApplied: false, diskDurability: 'confirmed', reason: expect.stringContaining('A new position was saved') } }
+  })
+  expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
+}
+
+async function closeFileTab(f: CloseFixture, placed: boolean, change: 'placement' | 'draft' | 'observation' | 'failure' | 'none') {
+  const { addWorkbenchRegion, createWorkbenchTab, documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const { reduceDocumentRead, reduceFileDocumentContent } = await import('../src/renderer/src/lib/file-workbench-state.js')
+  const file = placed ? placedDraft : { ...placedDraft, regionId: 'unplaced-draft', path: 'unplaced-draft.txt' }
+  const { path, regionId } = file, key = documentKey('W', path)
+  const target = placed ? placedClose : { kind: 'unplaced-tab' as const, workspaceId: 'W', tabId: 'healthy-tab' }
+  const anchor = createWorkbenchTab('anchor', { kind: 'launcher', workspaceId: 'W', regionId: 'anchor-region' })
   f.store.setState(state => ({
-    tabs: { ...state.tabs, [target.tabId]: addWorkbenchRegion(state.tabs[target.tabId]!, 'healthy-region', 'right',
-      { regionId: 'unplaced-draft', kind: 'file', workspaceId: 'W', path })! },
+    tabs: { ...state.tabs, ...(placed ? { [anchor.id]: anchor } : {}),
+      [target.tabId]: addWorkbenchRegion(state.tabs[target.tabId]!, 'healthy-region', 'right', file) },
+    ...(placed ? { layouts: { W: moveTabToNewGroup(createWorkspaceLayout('G', ['target-tab', target.tabId, anchor.id]),
+      anchor.id, 'G', 'G', 'right', 'G2') } } : {}),
     documents: { ...state.documents, [key]: { path, content: 'Original unsaved draft', revision: 'draft-file' } },
     dirtyDocuments: { ...state.dirtyDocuments, [key]: true }
   }))
   await f.store.getState().retryWorkbenchSave()
-  const prepared = f.prepared(await f.cli('prepare', { operationId: 'race-placement-close', target, keepAgentSessions: true }))
-  expect(prepared.plan.projection.drafts).toMatchObject([{ document: { path }, regionIds: ['unplaced-draft'] }])
+  const operationId = placed ? placedOperation : 'race-placement-close'
+  const prepared = f.prepared(await f.cli('prepare', { operationId, target, keepAgentSessions: true }))
+  expect(prepared.plan.projection).toMatchObject({ closesView: true, otherOccurrences: [], resources: [],
+    drafts: [{ document: { path }, regionIds: [regionId] }] })
   const commits = vi.mocked(f.api.spatial.commit), write = commits.getMockImplementation()!
-  let bindingSaved = false
-  commits.mockImplementationOnce(async input => {
-    expect(input.graph.tabs.some(tab => tab.tabId === target.tabId)).toBe(false)
-    if (change === 'placement') {
-      const bound = await f.spatial.bind({ kind: 'tab-group', displayWorkspaceId: 'W', groupId: 'G', tabId: target.tabId }, false)
-      bindingSaved = bound.graph.layouts.W!.groups[0]!.tabOrder.includes(target.tabId)
-    } else f.store.setState(state => ({ documents: { ...state.documents, [key]: { ...state.documents[key]!, content: 'Later draft' } } }))
-    return await write(input)
+  const stops = f.stops.mock.calls.length
+  const before = f.store.getState()
+  const unobserve = vi.spyOn(f.api.files, 'unobserve').mockResolvedValue(undefined)
+  let attemptedRemoval = false, bindingSaved = false
+  commits.mockImplementation(async input => {
+    if (!attemptedRemoval && !input.graph.tabs.some(tab => tab.tabId === target.tabId)) {
+      attemptedRemoval = true
+      if (change === 'placement') {
+        const groupId = placed ? 'G2' : 'G'
+        const bound = await f.spatial.bind({ kind: 'tab-group', displayWorkspaceId: 'W', groupId, tabId: target.tabId }, false)
+        bindingSaved = bound.graph.layouts.W!.groups.find(g => g.id === groupId)!.tabOrder.includes(target.tabId)
+      } else if (change === 'draft') {
+        // The editor's original document can still receive input while the original spatial write is in flight.
+        f.store.setState(state => reduceFileDocumentContent(state, 'W', path, 'Later draft'))
+      } else if (change === 'observation') {
+        // Reading the unchanged disk revision advances only the observation of this dirty file.
+        f.store.setState(state => reduceDocumentRead(state, 'W', path, {
+          status: 'read', document: { path, revision: 'draft-file', content: 'Saved file before local edits' }
+        }))
+      }
+    }
+    if (change === 'failure') throw Error('Private spatial owner disconnected')
+    return write(input)
   })
   const reply = await f.apply(prepared)
-  if (change === 'draft') {
-    expect(f.prepared(reply)).toMatchObject({ outcome: 'applied', clientProjection: { applied: true, removedRegions: ['healthy-region', 'unplaced-draft'] } })
-    expect(f.store.getState().documents[key]?.content).toBe('Later draft')
-    expect(f.store.getState().dirtyDocuments[key]).toBe(true)
-    expect(JSON.parse((await f.user.read())!).state.documents[key]?.content).toBe('Later draft')
-    expect(f.stops).not.toHaveBeenCalled()
+  expect(attemptedRemoval).toBe(true)
+  expect(f.stops).toHaveBeenCalledTimes(stops)
+  expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
+  expect(f.store.getState().agentComposerDrafts['healthy-region']).toBe('Original unsent Agent draft')
+  if (change === 'failure') {
+    expect(reply.code).toBe(1)
+    expect((await f.rpc.call('space.close.inspect', { operationId })).operation).toMatchObject({
+      outcome: 'unknown', clientProjection: { applied: false, removedRegions: [], retainedRegions: ['healthy-region', regionId], save: { diskDurability: 'confirmed' } },
+      spatialContribution: { save: { diskDurability: 'unconfirmed', reason: expect.stringContaining('Private spatial owner disconnected') } }
+    })
+    const expectOriginalWorkface = async () => {
+      const state = f.store.getState(), graph = (await f.spatial.read())!.graph
+      for (const layout of [state.layouts.W!, graph.layouts.W!]) {
+        expect(layout.groups.find(g => g.id === 'G')?.tabOrder).toEqual(['target-tab', target.tabId])
+        expect(layout.groups.find(g => g.id === 'G2')?.tabOrder).toEqual(['anchor'])
+      }
+      const tab = state.tabs[target.tabId]
+      expect(tab?.layout).toEqual(before.tabs[target.tabId]!.layout)
+      expect(tab?.regions[regionId]).toMatchObject(file)
+      expect(tab?.regions['healthy-region']).toMatchObject(before.tabs[target.tabId]!.regions['healthy-region']!)
+      expect(graph.tabs.find(t => t.tabId === target.tabId)?.regionIds).toEqual(['healthy-region', regionId])
+      expect(graph.regions.find(r => r.regionId === 'healthy-region')).toMatchObject({
+        tabId: target.tabId, agentSessionId: f.agent.agentSessionId, runId: f.other.runId
+      })
+      for (const owner of [state, JSON.parse((await f.user.read())!).state]) {
+        expect(owner.documents[key]).toMatchObject({ path, content: 'Original unsaved draft', revision: 'draft-file' })
+        expect(owner.dirtyDocuments[key]).toBe(true)
+      }
+      expect(unobserve).not.toHaveBeenCalledWith('W', path)
+      expect(f.stops).toHaveBeenCalledTimes(stops)
+      expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
+    }
+    await expectOriginalWorkface()
+    // A request to retry storage does not authorize another close.
+    commits.mockImplementation(write)
+    await f.store.getState().retryWorkbenchSave()
+    expect(f.store.getState().workbenchSaveWarning).toBeNull()
+    await expectOriginalWorkface()
+    expect((await f.rpc.call('space.close.inspect', { operationId })).operation?.outcome).toBe('unknown')
+    return
+  }
+  commits.mockImplementation(write)
+  if (change === 'none') {
+    expect(f.prepared(reply)).toMatchObject({ outcome: 'applied', diskDurability: 'confirmed',
+      clientProjection: { applied: true, removedRegions: ['healthy-region', regionId], retainedRegions: [] } })
+    expect((await f.spatial.read())!.graph.tabs.some(tab => tab.tabId === target.tabId)).toBe(false)
+    expect(f.store.getState().tabs[target.tabId]).toBeUndefined()
+    for (const owner of [f.store.getState(), JSON.parse((await f.user.read())!).state]) {
+      expect(owner.documents[key]).toBeUndefined()
+      expect(owner.dirtyDocuments[key]).toBeUndefined()
+      expect(owner.documents[f.key]?.content).toBe('Original unsaved content')
+    }
+    expect(unobserve).toHaveBeenCalledExactlyOnceWith('W', path)
+    return
+  }
+  if (change === 'draft' || change === 'observation') {
+    expect(f.prepared(reply)).toMatchObject({ outcome: 'applied', clientProjection: { applied: true, removedRegions: ['healthy-region', regionId] } })
+    const state = f.store.getState()
+    if (change === 'observation') {
+      expect(state.documentObservationGenerations[key]).toBe((before.documentObservationGenerations[key] ?? 0) + 1)
+      expect(state.documentGenerations[key]).toBe(before.documentGenerations[key])
+      expect(state.documentIssues[key]).toEqual(before.documentIssues[key])
+      expect(state.documents[key]).toEqual(before.documents[key])
+    }
+    for (const owner of [state, JSON.parse((await f.user.read())!).state]) {
+      expect(owner.documents[key]?.content).toBe(change === 'draft' ? 'Later draft' : 'Original unsaved draft')
+      expect(owner.dirtyDocuments[key]).toBe(true)
+    }
     return
   }
   expect(reply.code).toBe(1)
   expect(bindingSaved).toBe(true)
+  expect(unobserve).not.toHaveBeenCalledWith('W', path)
+  if (placed) return expectMovedWorkface(f)
   const durable = await f.spatial.read()
   expect(durable?.graph.layouts.W?.groups[0]?.tabOrder).toEqual(['target-tab', target.tabId])
   expect(durable?.graph.tabs.find(tab => tab.tabId === target.tabId)?.regionIds).toEqual(['healthy-region', 'unplaced-draft'])
@@ -285,8 +406,14 @@ it.runIf(business).each(['placement', 'draft'] as const)('retains a newer %s sav
     outcome: 'partial', clientProjection: { applied: false, removedRegions: [], retainedRegions: ['healthy-region', 'unplaced-draft'] },
     spatialContribution: { save: { layoutApplied: false, reason: expect.stringContaining('A new position was saved') } }
   })
-  expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
-  expect(f.stops).not.toHaveBeenCalled()
+}
+
+it.runIf(business).each(['placement', 'draft'] as const)('retains a newer %s saved after Renderer close reconciliation', async change => {
+  await closeFileTab(await fixture({ unplacedAgent: true }), false, change)
+})
+
+it.runIf(business).each(['placement', 'draft', 'observation', 'failure', 'none'] as const)('closes the last placed occurrence with concurrent change: %s', async change => {
+  await closeFileTab(await fixture(), true, change)
 })
 
 it.runIf(business)('CLI closes the saved unplaced Tab and rejects its earlier plan once another real occurrence appears', async () => {
@@ -1826,6 +1953,7 @@ it.runIf(Boolean(restartMode) && process.env.AGENTMUX_SOURCE_CLOSE_RESTART !== '
     expect((await f.apply(unknown)).code).toBe(1)
     setNoteComposition(f.key, 'private-restart-file-input', false)
     expect(f.store.getState().tabs['target-tab']?.regions['file-region']).toBeDefined()
+    await closeFileTab(f, true, 'placement')
     const { prepareRendererUpdate } = await import('../src/renderer/src/store.js')
     f.store.getState().setAgentComposerDraft('healthy-region', 'Original draft across two OS processes')
     await prepareRendererUpdate('quit')
@@ -1843,8 +1971,9 @@ it.runIf(Boolean(restartMode) && process.env.AGENTMUX_SOURCE_CLOSE_RESTART !== '
     expect(f.store.getState().agentComposerDrafts['healthy-region']).toBe('Original draft across two OS processes')
     expect(f.store.getState().sessions.find(s => s.control.kind === 'agent' && s.control.agentSessionId === f.agent.agentSessionId)?.control.run.runId).toBe(original.agentRun)
     const found = await f.rpc.call('space.close.ls', {})
-    expect(found.items.map(x => x.operationId).sort()).toEqual(['restart-prepared', 'restart-unknown'])
+    expect(found.items.map(x => x.operationId).sort()).toEqual([placedOperation, 'restart-prepared', 'restart-unknown'])
     expect(found.items.every(x => x.diskDurability === 'unconfirmed')).toBe(true)
+    await expectMovedWorkface(f)
     expect((await f.rpc.call('space.close.inspect', { operationId: 'restart-prepared' })).operation).toMatchObject({ phase: 'prepared', diskDurability: 'unconfirmed' })
     const path = join(f.user.path + '.close-operations', createHash('sha256').update('restart-unknown').digest('hex') + '.json')
     const beforeInspection = await readFile(path)
@@ -1908,7 +2037,7 @@ it.runIf(!nativeBranch).each([false, true])('reopens Main, Host and Renderer in 
       expect(result.text).toMatch(/1 passed/)
     }
     expect(JSON.parse(await readFile(join(root, 'reader-proof.json'), 'utf8'))).toMatchObject({ restored: true, stopCalls: 0,
-      originalIds: expect.arrayContaining(unplaced ? ['restart-unplaced'] : ['restart-prepared', 'restart-unknown']) })
+      originalIds: expect.arrayContaining(unplaced ? ['restart-unplaced'] : [placedOperation, 'restart-prepared', 'restart-unknown']) })
   } finally {
     await native.dispose({ shutdown: true }); await rm(root, { recursive: true, force: true })
   }
