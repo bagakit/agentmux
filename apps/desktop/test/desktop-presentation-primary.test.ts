@@ -44,6 +44,25 @@ function addRegion(parent: HTMLElement, role: 'primary' | 'native' | 'secondary'
 }
 
 describe('exact primary presentation observation', () => {
+  it('observes one visible empty Zone by its original opaque ID within the main workbench', () => {
+    const zoneId = JSON.stringify([JSON.stringify(['local', 'project "A"']), 'workspace', 'empty'])
+    const empty: AgentMuxDesktopSelection = { ...selection, space: { workspaceId: 'empty', spaceId: 'space',
+      zoneId, groupId: null, tabId: null, regionId: null, topicId: null } }
+    const read = () => readDesktopPresentation(empty, {}).presentation.state
+    const zone = document.createElement('section')
+    zone.dataset.desktopZoneId = zoneId
+    panel.append(zone.cloneNode())
+    expect(read()).toBe('pending')
+    main.append(zone)
+    expect(read()).toBe('main-visible')
+    const duplicate = zone.cloneNode() as HTMLElement
+    main.append(duplicate)
+    expect(read()).toBe('pending')
+    duplicate.hidden = true
+    expect(read()).toBe('main-visible')
+    zone.dataset.desktopZoneId += '-other'
+    expect(read()).toBe('pending')
+  })
   it('observes only the original visible Recall surface document beside the main Focus map', () => {
     const frame = document.createElement('iframe')
     document.body.append(frame)
