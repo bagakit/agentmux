@@ -50,7 +50,7 @@
 .mobile-conversation__input-state { padding: 0 12px 2px; max-height: 25%; overflow: auto; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; overflow-wrap: anywhere; }
 .mobile-conversation__input-state[data-issue='true'] { color: var(--status-warning-text); }
 .mobile-conversation__input-state p { margin: 4px 0; }
-.mobile-app .mobile-conversation .log-turn[data-message-bubble='true'] { border: 0; box-shadow: none; font-size: var(--fs-body); border-radius: 10px; padding: 4px 8px; margin-block: 2px; }
+.mobile-app .mobile-conversation .log-turn[data-message-bubble='true'] { border: 0; box-shadow: none; font-size: var(--fs-body); }
 .mobile-app .mobile-conversation .agent-interaction__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer[data-agent-composer] { border: 0; background: var(--surface-2); background-image: none; margin: 0; padding: 2px 4px 0; box-shadow: none; border-radius: 12px; --composer-input-pad-top: 2px; --composer-input-pad-bottom: 2px; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) { display: grid; grid-template-columns: minmax(0,1fr) auto; min-height: 44px; }
@@ -221,7 +221,6 @@
 
 /* Retain the shared identities and full provenance in details; give the reading itself the room. */
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] { background: transparent; }
-.mobile-app .mobile-conversation .log-turn[data-message-phase='progress'] { padding-block: 2px; }
 .mobile-app .mobile-conversation .conversation-coverage { padding-inline: 12px; font-size: var(--fs-meta); color: var(--text-3); }
 .mobile-app .mobile-conversation .conversation-coverage > summary { min-height: 44px; display: flex; align-items: center; gap: 5px; }
 .mobile-app .mobile-conversation .conversation-coverage > summary::before { content: '›'; font-size: var(--fs-body); }

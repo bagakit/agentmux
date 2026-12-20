@@ -29,7 +29,7 @@ import { conversationInputReading, type InputHistoryRead } from '@agentmux/clien
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
-import { AgentInteractionCard } from '@agentmux/client-ui/components/AgentInteractionCard'
+import { AgentInteractionCard, PermissionOptionText } from '@agentmux/client-ui/components/AgentInteractionCard'
 import { NativeProcessObservation } from '@agentmux/client-ui/components/NativeProcessObservation'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import type { ConversationMessageProps } from '@agentmux/client-ui/components/ConversationMessage'
@@ -72,6 +72,19 @@ import { readAttachmentDraft } from '../recovery/device-workface'
 
 const inShellSlot = (target: HTMLElement | null | undefined, node: ReactNode) =>
   target === undefined ? node : target && node ? createPortal(node, target) : null
+
+function permissionAnswer(attempt?: ResponseAttempt) {
+  if (!attempt?.original || (attempt.phase !== 'unknown' && attempt.phase !== 'confirmed')) return null
+  const { expectedRequest, response } = attempt.original.input
+  if (expectedRequest.kind !== 'permission' || response.kind !== 'permission') return null
+  const { decision } = response
+  const option = decision.outcome === 'selected' ? expectedRequest.options.find(item => item.id === decision.optionId) : null
+  if (decision.outcome === 'selected' && !option) return null
+  return <div className="mobile-permission-answer">
+    <span>你的答复</span>
+    {option ? <PermissionOptionText option={option} labels={mobileInteractionLabels} /> : mobileInteractionLabels.cancel}
+  </div>
+}
 
 /** Touch has no hover. A completed click settles the active message's copy and details. */
 function revealMessageActions(reading: HTMLElement, target: EventTarget) {
@@ -769,6 +782,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
         <AgentInteractionCard key={requestKey} request={request} labels={mobileInteractionLabels} disabled={responseDisabled} questionMarker={<SemanticIcon name="action.confirm" size={12} />}
           getMoteSource={() => moteSource}
           responseUnavailableReason={responseUnavailableReason}
+          permissionAnswer={permissionAnswer(responseAttempt)}
           responseStatus={responseAttempt?.original ? responseStatus(responseEntry![0], responseAttempt, true) : undefined}
           observedResponse={responseAttempt?.original && responseAttempt.receipt
             ? { input: responseAttempt.original.input, receipt: responseAttempt.receipt } : undefined}

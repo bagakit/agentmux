@@ -575,7 +575,7 @@ export function ConversationMessage({
     </span> : null,
     feedback: copyState === 'failed' ? <span className="log-turn__copy-error" role="alert">{copyReadError ?? 'Copy failed'} · Retry Copy</span> : null,
     details: eventActions || referenceEvidence || isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || declaredChannel || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
-      ? <ConversationInputDetails messageId={messageId} revealSourceKey={revealDetailsSourceKey} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
+      ? <ConversationInputDetails language={language} messageId={messageId} revealSourceKey={revealDetailsSourceKey} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
         declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={Boolean(referenceEvidence) || recordedIdentity} protocolDetails={envelopeDetails && firstText !== undefined ? <ConversationA2AProtocolDetails prefix={envelopeDetails} raw={firstText} placement="message-details" declaredIdentity={unverifiedEnvelope ? senderIdentity : null} /> : null} floating={Boolean(envelopeDetails) || !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}>
         {readingSubmission && person ? <ConversationPersonIdentity avatar={avatar} name={person.name} identified={person.identified} sessionId={person.sessionId} /> : null}
         {recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
@@ -612,6 +612,8 @@ export function ConversationMessage({
       data-conversation-event-revision={conversationEvent?.revision}
       data-conversation-role={recordRole}
       data-conversation-author={conversationEvent ? JSON.stringify(conversationEvent.author) : undefined}
+      data-self-label={speaker?.role === 'human' && speaker.humanName == null && !declaredChannelSender &&
+        !automaticOrigin && !unverifiedEnvelope || undefined}
       data-message-phase={messagePhase}
       data-message-continuation={continuation || undefined}
       data-recorded-identity={recordedIdentity || undefined}

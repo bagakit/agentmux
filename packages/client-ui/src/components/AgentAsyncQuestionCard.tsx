@@ -68,6 +68,10 @@ export function AgentAsyncQuestionCard({ language, request, recordedAnswers, att
   const zh = language === 'zh'
   const remaining = unanswered.length - selectedAnswers().length
   const sendHint = zh ? remaining ? `还需回答 ${remaining} 题` : '答案草稿' : '完成各题后发送答案。'
+  // An unconfirmed attempt already discloses the original diagnostic beside its frozen answers.
+  const diagnosticInDetails = zh && attempt?.phase === 'unknown' && !renderNotice &&
+    attempt.diagnostic?.code === 'QUESTION_REPLY_UNCONFIRMED' && attempt.original?.diagnostic?.message === attempt.diagnostic.message
+  const retryHint = zh ? '继续发送会沿用上次答案，保留新草稿。' : '原发送结果未确认，继续发送沿用原操作与原答案；新草稿独立保留。'
   const recordedCount = request.questions.length - unanswered.length
   const status = () => {
     if (answered) return zh ? '已记录答案' : 'Answered'
@@ -110,14 +114,15 @@ export function AgentAsyncQuestionCard({ language, request, recordedAnswers, att
     })}
     {attempt?.phase === 'unknown' && <details className="agent-question__write"><summary>{zh ? '查看待核对的原答复' : 'Original reply awaiting confirmation'}</summary>
       {attempt.answers.map(answer => <p key={answer.questionId}>{answer.answer}</p>)}
+      {diagnosticInDetails ? <p className="agent-question__diagnostic">{attempt.diagnostic?.message}</p> : null}
       {attempt.original ? <pre className="agent-question__original">{JSON.stringify(attempt.original, null, 2)}</pre> : null}
     </details>}
     {attempt?.phase === 'unknown' && answered ? <p className="agent-interaction__error" role="status">{zh ? '已有答案记录，原答复是否送达仍待核对。' : 'A native answer is recorded. The original reply operation remains unconfirmed.'}</p> : null}
     {sendError && sendError !== attempt?.diagnostic?.message ? <p className="agent-interaction__error" role="status">{sendError}</p> : null}
     {draftNotice ? <p className="agent-interaction__error" role="status">{draftNotice}</p> : null}
-    {attempt?.diagnostic ? renderNotice ? renderNotice(attempt.diagnostic) : <p className="agent-interaction__error" role="status">{attempt.diagnostic.message}</p> : null}
+    {attempt?.diagnostic && !diagnosticInDetails ? renderNotice ? renderNotice(attempt.diagnostic) : <p className="agent-interaction__error" role="status">{attempt.diagnostic.message}</p> : null}
     {(!answered && (!zh || phase !== 'submitted') || attempt?.phase === 'unknown') ? <div className="agent-question__footer">
-      <span>{phase === 'unknown' ? '原发送结果未确认，继续发送沿用原操作与原答案；新草稿独立保留。' : phase === 'submitted' ? '答案已提交，等待原生记录确认。' : canSend ? sendHint : '准确回复通道暂不可用，草稿与原会话保持可用。'}</span>
+      <span>{phase === 'unknown' ? retryHint : phase === 'submitted' ? '答案已提交，等待原生记录确认。' : canSend ? sendHint : '准确回复通道暂不可用，草稿与原会话保持可用。'}</span>
       {canSend && (!answered && phase !== 'submitted' && phase !== 'confirmed' || phase === 'unknown') ? <button className="is-primary" type="button" data-question-action="send"
         disabled={sending || phase === 'sending' || phase !== 'unknown' && remaining > 0} onClick={() => { void send() }}>
         <SemanticIcon name="action.send" size={12} aria-hidden="true" />{sending || phase === 'sending' ? '发送中…' : phase === 'unknown' ? '继续原发送' : '发送答案'}

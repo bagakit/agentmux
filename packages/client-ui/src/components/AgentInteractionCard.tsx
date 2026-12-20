@@ -91,6 +91,7 @@ export function AgentInteractionCard({
   readOnly = false,
   responseUnavailableReason,
   responseStatus,
+  permissionAnswer,
   observedResponse,
   sourceNotice,
   questionDraft,
@@ -111,6 +112,8 @@ export function AgentInteractionCard({
   responseUnavailableReason?: string | undefined
   /** Presentation of a caller's retained original receipt; input ownership stays unchanged. */
   responseStatus?: ReactNode
+  /** Read-only answer in place of disabled permission choices. The original tool stays inspectable. */
+  permissionAnswer?: ReactNode
   /** Existing host-owned original intent and its live Core observation. */
   observedResponse?: { input: AgentMuxAgentInteractionInput; receipt: AgentMuxInteractionOperationReceipt } | undefined
   sourceNotice?: ReactNode
@@ -225,7 +228,7 @@ export function AgentInteractionCard({
       {activeReceipt && renderReceipt ? renderReceipt(activeReceipt) : null}
     </div>}
     {retainedReceipt === null && receiptUnconfirmed ? <p className="agent-interaction__error" role="status" aria-live="polite">{labels.receiptUnconfirmed ?? defaultRecoveryLabels.receiptUnconfirmed}</p> : null}
-    {failure ? <p className="agent-interaction__error" role="status" aria-live="polite">{failure}
+    {failure && permissionAnswer == null ? <p className="agent-interaction__error" role="status" aria-live="polite">{failure}
       {phase === 'idle' && retryHint ? <><br />{retryHint}</> : null}
     </p> : null}
     {needsInspection ? <div className="agent-interaction__actions">
@@ -250,6 +253,7 @@ export function AgentInteractionCard({
           <p>{reason}</p>
           {sourceNotice ? <p>{sourceNotice}</p> : null}
           {request.kind === 'permission' ? <>
+            {permissionAnswer}
             <PermissionToolSummary request={request} labels={labels} />
             {request.toolInput ? <pre>{request.toolInput}</pre> : null}
           </> : request.questions.map(question => (
@@ -287,6 +291,9 @@ export function AgentInteractionCard({
   // 按 request 自己的 kind 分派，让 TS 收窄出这一支独有的展示字段（title/toolName/toolInput）；
   // 取值仍然只有一处，就是下面这个 plan。
   if (request.kind === 'permission') {
+    if (unavailable && permissionAnswer != null) {
+      return card(<PermissionRequestContent request={request} labels={labels}>{permissionAnswer}</PermissionRequestContent>)
+    }
     // 分档由取值层算：两个以上肯定答复时它们升进竖排编号列，与 CLI 自己的提示列同形；
     // 否则塌回紧凑动作行。判据与「答的是什么」同住一处，不在这里重算。
     const { choices, allows, rejects, scoped, dismiss } = permissionPlan(request)

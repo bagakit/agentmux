@@ -7,7 +7,8 @@ import { useClientUiPlatform } from '../platform.js'
 import { describeConversationInputSource } from '../lib/conversation-input-source.js'
 
 /** Opening this disclosure never changes the message's author. */
-export function ConversationInputDetails({ messageId, source, publicContent, executionHostId, speaker, declaredAgentSessionId, sourceDeclaration, describeSpeaker, recordedIdentity = false, revealSourceKey, protocolDetails, floating = false, children }: {
+export function ConversationInputDetails({ language, messageId, source, publicContent, executionHostId, speaker, declaredAgentSessionId, sourceDeclaration, describeSpeaker, recordedIdentity = false, revealSourceKey, protocolDetails, floating = false, children }: {
+  language?: 'en' | 'zh' | undefined
   recordedIdentity?: boolean
   /** An exact original contribution was located inside this disclosure. */
   revealSourceKey?: string | undefined
@@ -25,6 +26,7 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
   sourceDeclaration?: string | undefined
   describeSpeaker?: DescribeSpeaker | undefined
 }) {
+  const zh = language === 'zh'
   const platform = useClientUiPlatform()
   const senderId = speaker?.role === 'agent' ? speaker.id : declaredAgentSessionId
   const declared = speaker?.role !== 'agent' && Boolean(senderId)
@@ -87,19 +89,19 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
       {floating && recordFacts ? <details className="conversation-input-details__records conversation-protocol-disclosure"><summary>
         <SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />来源与原始记录</summary>{recordFacts}</details> : null}
       {senderId ? <div className="conversation-input-details__sender">
-        <h4>{declared ? 'Current details from message header' : 'Current sender'}</h4>
+        <h4>{declared ? (zh ? '消息头中的当前资料' : 'Current details from message header') : (zh ? '当前发言人' : 'Current sender')}</h4>
         {details ? <>
           <div className="conversation-input-details__identity">
             {details.project ? platform.renderProjectIcon(details.project) : null}
-            <span><strong>{details.label}</strong>{details.project ? platform.renderProjectLabel(details.project) : <small>Project not recorded.</small>}</span>
+            <span><strong>{details.label}</strong>{details.project ? platform.renderProjectLabel(details.project) : <small>{zh ? '未记录项目' : 'Project not recorded.'}</small>}</span>
           </div>
-          <dl><dt>Session</dt><dd><code>{details.sessionId}</code></dd><dt>Provider</dt><dd>{details.providerId}</dd>
-            <dt>Lifecycle start</dt><dd>{Number.isFinite(details.createdAt) ? new Date(details.createdAt).toLocaleString() : 'Unknown'}</dd>
-            <dt>Lifecycle end</dt><dd>Not recorded</dd></dl>
-          {details.goals.length ? <div className="conversation-input-details__goals"><h4><SemanticIcon name="object.goal" size={11} aria-hidden="true" />Explicitly linked goals</h4>
-            <ul>{details.goals.map((goal) => <li key={goal.id}>{goal.title}</li>)}</ul></div> : <p>No linked goal recorded.</p>}
-          <p className="conversation-input-details__notice">Current metadata; title, project and goals at message time were not recorded.</p>
-        </> : <p>No current sender metadata for this exact session.</p>}
+          <dl><dt>{zh ? '会话' : 'Session'}</dt><dd><code>{details.sessionId}</code></dd><dt>{zh ? '提供方' : 'Provider'}</dt><dd>{details.providerId}</dd>
+            <dt>{zh ? '创建时间' : 'Lifecycle start'}</dt><dd>{Number.isFinite(details.createdAt) ? new Date(details.createdAt).toLocaleString() : zh ? '未知' : 'Unknown'}</dd>
+            <dt>{zh ? '结束时间' : 'Lifecycle end'}</dt><dd>{zh ? '未记录' : 'Not recorded'}</dd></dl>
+          {details.goals.length ? <div className="conversation-input-details__goals"><h4><SemanticIcon name="object.goal" size={11} aria-hidden="true" />{zh ? '已关联目标' : 'Explicitly linked goals'}</h4>
+            <ul>{details.goals.map((goal) => <li key={goal.id}>{goal.title}</li>)}</ul></div> : <p>{zh ? '没有已记录的关联目标' : 'No linked goal recorded.'}</p>}
+          <p className="conversation-input-details__notice">{zh ? '此处显示当前资料。发送时的名称、项目和目标未记录。' : 'Current metadata; title, project and goals at message time were not recorded.'}</p>
+        </> : <p>{zh ? '当前没有这条会话的发言人资料。' : 'No current sender metadata for this exact session.'}</p>}
         {declared ? <p className="conversation-input-details__notice">The message header is a source declaration. This lookup does not authenticate its author.</p> : null}
       </div> : null}
   </section> : null

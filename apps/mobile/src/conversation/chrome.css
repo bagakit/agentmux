@@ -95,11 +95,22 @@
 /* Decision card: a request is the one thing that needs the person, so it sits above the composer
  * with the needs-you accent, a grouped surface and full-width 48px answers. */
 .mobile-app .mobile-conversation__interaction { max-height: 45%; padding: 0 var(--sp-5) var(--sp-3); }
-.mobile-app .mobile-conversation__interaction .agent-interaction { margin: var(--sp-2) 0 0; padding: 14px var(--sp-6) var(--sp-6); border-radius: var(--mobile-radius-group);
+.mobile-app .mobile-conversation__interaction .agent-interaction { margin: var(--sp-2) 0 0; padding: var(--sp-4) var(--sp-5) var(--sp-2); border-radius: var(--mobile-radius-group);
   border: 0; background: var(--mobile-attention-wash); box-shadow: none; }
-.mobile-app .mobile-conversation__interaction .agent-interaction__heading { color: var(--mobile-attention); }
-.mobile-app .mobile-conversation__interaction .agent-interaction__heading strong { font-size: var(--fs-lead); font-weight: 650; }
-.mobile-app .mobile-conversation__interaction .agent-interaction__heading span { font-size: var(--fs-meta); }
+.mobile-app .mobile-conversation__interaction .agent-interaction__body { padding: 0; }
+.mobile-app .mobile-conversation__interaction .agent-interaction__summary-text {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-4);
+}
+.mobile-app .mobile-conversation__interaction .agent-interaction__summary .agent-interaction__status { margin: 0; }
+.mobile-app .mobile-conversation__interaction .agent-interaction__summary-text > .mobile-send-status { flex-basis: 100%; margin: 0; }
+.mobile-app .mobile-conversation__interaction .agent-interaction:has(.mobile-permission-answer),
+.mobile-app .mobile-conversation__interaction .agent-interaction[data-completed="true"] { background: var(--mobile-group); }
+.mobile-app .mobile-conversation__interaction .agent-interaction__details-toggle { min-height: 44px; }
+.mobile-permission-answer {
+  display: flex; align-items: baseline; gap: var(--sp-4); padding-block: var(--sp-1) var(--sp-3);
+  color: var(--text-2); font-size: var(--fs-meta);
+}
+.mobile-permission-answer > span:first-child { flex: none; color: var(--text-3); }
 .mobile-app .mobile-conversation__interaction .agent-interaction pre { max-height: 120px; border-radius: var(--mobile-radius); background: var(--mobile-page); font-size: var(--fs-meta); }
 .mobile-app .mobile-conversation__interaction .agent-interaction__parameters > summary { min-block-size: 44px; align-content: center; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__options { gap: var(--sp-3); }
@@ -108,7 +119,7 @@
 .mobile-app .mobile-conversation__interaction .agent-question__unanswered button { min-width: 44px; min-height: 44px; border-radius: var(--mobile-radius); }
 /* Verdicts share one row with the primary answer first; dismissing is not a verdict, so it is a
  * full-width text action on its own row below them. */
-.mobile-app .mobile-conversation__interaction .agent-interaction__actions { gap: var(--sp-3); }
+.mobile-app .mobile-conversation__interaction .agent-interaction__actions { margin-top: var(--sp-3); gap: var(--sp-1) var(--sp-3); }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions > button:not(.agent-interaction__dismiss) { flex: 1 1 0; justify-content: center; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions > button.is-primary { order: -1; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions > .agent-interaction__dismiss { order: 1; flex: 1 0 100%; margin: 0; color: var(--text-2); background: transparent; border: 0; box-shadow: none; }
@@ -125,13 +136,7 @@
   margin: 0; padding: var(--sp-4) var(--sp-5) var(--sp-2); background: var(--question-surface);
 }
 .mobile-conversation__interaction[data-kind="question"]:has([data-original-response]:is([data-phase="unknown"], [data-phase="confirmed"])) form > .agent-interaction__actions { display: none; }
-.mobile-conversation__interaction[data-kind="question"] .agent-interaction__summary-text {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-4);
-}
-.mobile-conversation__interaction[data-kind="question"] .agent-interaction__summary .agent-interaction__status {
-  margin: 0; color: var(--text-2);
-}
-.mobile-conversation__interaction[data-kind="question"] .agent-interaction__body { padding: 0; }
+.mobile-conversation__interaction[data-kind="question"] .agent-interaction__summary .agent-interaction__status { color: var(--text-2); }
 .mobile-conversation__interaction[data-kind="question"] .conversation-disclosure__clip { overflow: clip; }
 .mobile-conversation__interaction[data-kind="question"] .agent-question__field { margin-block-start: var(--sp-3); }
 .mobile-app .mobile-conversation__interaction[data-kind="question"] .agent-interaction__options { gap: var(--sp-2); margin-block-start: var(--sp-3); }
@@ -145,12 +150,24 @@
 .mobile-app .mobile-conversation__interaction[data-kind="question"] form > .agent-interaction__actions > .agent-interaction__dismiss {
   flex: 0 1 auto; min-width: 56px;
 }
+.mobile-conversation .agent-question__diagnostic { color: var(--text-2); overflow-wrap: anywhere; }
 .mobile-conversation .agent-question__custom textarea { font-size: 16px; }
 .mobile-conversation .agent-interaction--async .agent-interaction__options button {
   align-items: center; min-height: 44px; border-radius: var(--mobile-radius-sm); font-size: var(--fs-body);
 }
 .mobile-conversation .agent-question__write > summary { min-height: 44px; align-content: center; font-size: var(--fs-meta); }
-.mobile-conversation .agent-question__footer { margin-block-start: var(--sp-2); }
+/* Secondary actions wrap only when the answer editor needs its own line. */
+.mobile-conversation .agent-interaction--async .agent-question__field {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--sp-2); margin-block-start: var(--sp-2);
+}
+.mobile-conversation .agent-question__field > :is(.agent-interaction__options, .agent-question__custom, .agent-question__answer, .agent-question__write[open]) {
+  flex-basis: 100%; min-width: 0;
+}
+.mobile-conversation .agent-question__field > :is(.agent-question__write, .content-copy),
+.mobile-conversation .agent-interaction--async > .agent-question__write { margin-block-start: 0; }
+.mobile-conversation .agent-question__footer { margin-block-start: var(--sp-1); gap: var(--sp-2); }
+.mobile-conversation .agent-question__footer:has([data-question-action="terminal"]) > span { flex-basis: 100%; }
+.mobile-conversation .agent-question__footer [data-question-action="send"] { order: 1; margin-inline-start: auto; }
 .mobile-conversation .agent-question__footer > button { min-height: 44px; border-radius: var(--mobile-radius-sm); }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) button.composer-send[data-caption] {
   width: auto; min-width: 76px; color: var(--green-text); background: var(--surface-2); font-size: var(--fs-body);
@@ -178,7 +195,6 @@
 
 /* A kept reply status is one line on the reading gutter: what happened, then how to check it. */
 .mobile-app .mobile-send-status[data-original-response] { display: block; margin: 2px var(--mobile-gutter) 0; }
-.mobile-app .agent-interaction .mobile-send-status[data-original-response] { margin: 4px 0 0; }
 .mobile-app .mobile-send-status[data-original-response] > .mobile-notice { align-items: center; }
 .mobile-app .mobile-send-status[data-original-response] .mobile-notice__body { display: flex; align-items: center; gap: var(--sp-3); }
 .mobile-app .mobile-send-status__subject { display: grid; flex: 1 1 auto; min-width: 0; gap: var(--sp-1); overflow-wrap: anywhere; font-size: var(--fs-meta); }
@@ -210,15 +226,29 @@
 .mobile-app .mobile-conversation__reading > .mote-conversation { flex: 1 0 auto; display: flex; flex-direction: column; }
 .mobile-app .mobile-conversation__reading > .mote-conversation > :first-child { margin-top: auto; }
 .mobile-app .mobile-conversation .conversation-native-thread { padding: var(--sp-3) var(--mobile-gutter) var(--sp-4); }
-.mobile-app .mobile-conversation .log-turn[data-message-bubble='true'] { margin-block: var(--sp-2); padding: 0; border-radius: 0; }
+.mobile-app .mobile-conversation .log-turn[data-message-bubble='true'] { margin-block: var(--sp-1); padding: 0; border-radius: 0; }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] { width: 100%; margin-inline: 0; }
-.mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] > .log-turn__body { font-size: var(--fs-body); line-height: 1.6; }
+.mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] > .log-turn__body { margin-top: 0; font-size: var(--fs-body); line-height: 1.55; }
 /* The person's message is the one bubble: right-aligned, no avatar column, soft group surface. */
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']):where(:not(.conversation-submission-reader *)) {
   max-width: calc(100% - var(--sp-4)); margin-inline: auto 0; padding: var(--sp-2) var(--sp-4);
   border-radius: var(--mobile-radius-group) var(--mobile-radius-group) var(--mobile-radius-sm) var(--mobile-radius-group);
   background: color-mix(in srgb, var(--blue) var(--conversation-input-bubble-tint, 8%), var(--mobile-group)); box-shadow: none; }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']) > .log-turn__body { line-height: 1.55; }
+/* Let a short reply share a line with its author and actions. Rich records keep their own grid. */
+.mobile-conversation .log-turn[data-speaker-role='human'][data-message-layout='stacked'][data-person-identity]:where(:not(.conversation-submission-reader *)):has(> .log-turn__head:first-child + .log-turn__body:last-child) {
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--sp-4);
+  > .log-turn__head { order: 1; max-width: 100%; margin-inline-start: auto; }
+  > .log-turn__body { max-width: 100%; }
+}
+.mobile-conversation .log-turn[data-speaker-role='agent'][data-message-phase='progress'] {
+  padding: 0; margin-inline: 0;
+  > .log-turn__body { padding-block: 0; margin-top: 0; }
+}
+.mobile-app .mobile-conversation .log-turn[data-person-identity] > .log-turn__head[data-speech-heading] { column-gap: var(--sp-2); }
+@container conversation-reading (max-width: 440px) {
+  .mobile-conversation .log-turn__identity .log-turn__clock-seconds:where(:not(.conversation-submission-reader *)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 /* The identity profile carries the exact address when touch targets need the header width. */
 .mobile-app .mobile-conversation .log-turn__head[data-speech-heading] .conversation-person ~ .log-turn__sender-id { display: none; }
 /* Touch has no hover: copy and details leave the reading until the message is tapped, reached by
@@ -231,8 +261,12 @@
     position: absolute; width: 1px; min-width: 0; height: 1px; min-height: 0; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 }
 .mobile-app .mobile-conversation .log-turn__actions { color: var(--text-3); }
+.mobile-conversation .log-turn[data-self-label] > .log-turn__head .conversation-person .log-turn__who {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
 .mobile-app .mobile-conversation .log-turn__who { color: var(--text-2); font-size: var(--fs-meta); font-weight: 600; }
-.mobile-app button.conversation-person { min-height: var(--conversation-message-action-size, 44px); }
+.mobile-app button.conversation-person,
+.mobile-app .conversation-detail-popover__head > .conversation-input-details__toggle { min-width: 44px; min-height: 44px; }
 /* Composer tools stay legible: secondary ink at rest, full ink when pressed. */
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer-tool { color: var(--text-2); }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer-tool:active:not(:disabled) { color: var(--text); background: var(--mobile-group-press); }
