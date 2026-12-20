@@ -6,8 +6,8 @@ import { promisify } from 'node:util'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { FleetOutput, fleetMetric } from '../src/renderer/src/components/toolkit/FleetOutput'
-import { outputThroughput } from '@agentmux/core/output-throughput'
-import { AgentMuxControlServer, type AgentSessionHistoryReadPage } from '@agentmux/core'
+import { outputThroughput, parseMachineOutput } from '@agentmux/core/output-throughput'
+import { AgentMuxControlServer, createInputPerformanceRecorder, hostedCarrierPerformance, type AgentSessionHistoryReadPage } from '@agentmux/core'
 import { parseToolkitResultDocument, type ToolkitConfirmedResult, type ToolkitInlineToolConfiguration } from '@agentmux/core/control'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
 import { compileRendererProfileCli } from '../../../packages/core/test/helpers/renderer-profile-cli'
@@ -57,6 +57,8 @@ function snapshot() {
   sample.observation!.diagnostics = {
     state: 'available', lastSuccessAt: 1000, observedAt: 1000, reason: null,
     data: {
+      main: { processId: sample.observation!.scope.mainPid, observedAt: 1000,
+        input: createInputPerformanceRecorder().snapshot(), carrier: hostedCarrierPerformance.snapshot() },
       hosts: [], omittedHosts: 0, storage: { location: 'main-user-home-volume', totalBytes: 2 ** 40, availableBytes: 2 ** 36 },
       storageUnavailable: null, eventLoop: { resolutionMs: 20, generation: 1, count: 0, meanMs: null, maxMs: null },
       host: {
@@ -245,18 +247,23 @@ it('agent shows only native output and elapsed time joined on the same completed
 
 const nativeSession = (id: string, source = id) => ({ ...composerSession(id),
   nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: source } } as const)
+function currentTurn(totals: number[]) {
+  const turn = usageTurnFixture('current', 5000, 4000, totals)
+  if (!turn) throw new Error('Expected a current turn from the usage fixture.')
+  return turn
+}
 const usagePage = (id: string): AgentSessionHistoryReadPage => ({
   source: 'native', hostId: 'local', agentSessionId: id, availability: 'available',
   budgetBytes: 131072, revision: 'revision', order: 'chronological-page', nativeSource: { providerId: 'codex', nativeSessionId: id },
   nextCursor: null, items: [], kind: 'model-usage', modelUsage: { observedAt: 5100, truncated: false,
     responses: [{ model: 'small', outputTokens: 100, at: 1000 }, { model: 'large', outputTokens: 300, at: 5100 }],
-    turn: usageTurnFixture('current', 5000, 4000, [40, 200]) }
+    turn: currentTurn([40, 200]) }
 })
 
 it('agent shows the known output while only the baseline is available', async () => {
   const session = nativeSession('baseline')
   const page = usagePage(session.id)
-  const turn = usageTurnFixture('current', 5000, 4000, [200])
+  const turn = currentTurn([200])
   vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source: page.nativeSource!, dispose() {} })
   vi.spyOn(api.sessions, 'readHistory').mockResolvedValue({ ...page, modelUsage: { ...page.modelUsage!, turn } })
   useAppStore.setState(state => ({ sessions: [session], agentFocus: { ...state.agentFocus,
@@ -432,7 +439,7 @@ it('save-receipt confirms the first Toolkit save with an explicit Mobile device 
   const Pane = agentObservationSettingsModule.Pane
   function Settings() {
     const config = useAppStore(state => state.config)!
-    return <Pane active config={config} />
+    return <Pane active config={config} onClose={vi.fn()} onNavigate={vi.fn()} />
   }
 
   const server = new AgentMuxControlServer({ socketPath: join(directory, 'control.sock'), coreClients: () => [], toolkit,
@@ -478,6 +485,9 @@ it('save-receipt confirms the first Toolkit save with an explicit Mobile device 
       const fleet = await call('toolkit', 'inspect', AGENT_OBSERVATION_TOOL_ID)
       expect(fleet.result.snapshot).toMatchObject({ kind: 'throughput', observation: { windowMs: 300000, outputTokens: 1080, activeSessions: 1,
         input: { tokens: 2600 }, cache: { inputTokens: 2600, readTokens: 2200 } } })
+      expect(fleet.result.snapshot.observation.samples).toContainEqual(expect.objectContaining({
+        reports: 1, input: { tokens: 2600, reports: 1 }, outputTokens: 1080
+      }))
       expect(JSON.stringify(fleet)).not.toContain('rollout-observation')
     } finally { vi.unstubAllEnvs() }
     const first = await call('toolkit', 'inspect', MOBILE_CONNECTION_TOOL_ID)
@@ -692,6 +702,38 @@ it('separates rolling average, latest and peak output and inspects both series a
   await show(outputThroughput([], 300000, 0, [], true))
   expect(rates()).toEqual([])
   expect(document.querySelector('.fleet-output')?.textContent).toContain('Partial coverage')
+})
+
+it('shows aggregate coverage without drawing unknown buckets as zero reports or zero input', async () => {
+  const full = outputThroughput([{ at: 300000, source: 'one', outputTokens: 3000, inputTokens: 420 }], 300000, 1, ['fixture'], false)
+  let publish!: (samples: unknown[]) => void
+  vi.spyOn(api.toolkit, 'observe').mockImplementation((toolId, deliver) => {
+    expect(toolId).toBe(AGENT_OBSERVATION_TOOL_ID)
+    publish = samples => deliver({ schema: 'agentmux.toolkit.v1', kind: 'throughput', toolId: AGENT_OBSERVATION_TOOL_ID,
+      observation: parseMachineOutput({ ...full, samples }) })
+    return { dispose: vi.fn() }
+  })
+  useAppStore.setState({ config: composerConfig, sessions: [] })
+  await dom.render(footer)
+  await act(async () => publish(full.samples.map(({ at, outputTokens }) => ({ at, outputTokens }))))
+  await act(async () => document.querySelector<HTMLButtonElement>('button[data-toolkit-id="builtin:agent-observation"]')!.click())
+  const detail = () => document.querySelector('.fleet-output .performance-trend-detail')!.textContent
+  expect(metricIn(AGENT_OBSERVATION_TOOL_ID, 'throughput')?.textContent).toBe('Fleet10 tok/s')
+  expect(document.querySelector('.fleet-output__legend')?.textContent).toContain('Reports unavailable')
+  expect(document.querySelector('.usage-rates')?.textContent).toContain('1 / 1 report')
+  expect(document.querySelector('.performance-trend__bars')).toBeNull()
+  expect(document.querySelector('.performance-trend__reports')).toBeNull()
+  expect(document.querySelector('.performance-trend-scales b')).toBeNull()
+  expect(detail()).toContain('Output 300 tok/s · Input —')
+  expect(detail()).not.toContain('No reports')
+
+  await act(async () => publish(full.samples.map(({ reports: _, ...point }) => point)))
+  expect(detail()).toContain('Input ≥42 tok/s')
+  expect(document.querySelector('.performance-trend__reports')).toBeNull()
+  await act(async () => publish(full.samples))
+  expect(detail()).toContain('Input 42 tok/s')
+  expect(detail()).toContain('1 report')
+  expect(document.querySelectorAll('.performance-trend__reports rect')).toHaveLength(30)
 })
 
 it('pins the original interval across a manual refresh while the status bar keeps following new reports', async () => {
