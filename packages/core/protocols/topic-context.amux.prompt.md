@@ -32,7 +32,7 @@ Read topic.md for the shared goal, put deliverables in outcome/, and put source 
 ## mote-resource
 
 ~~~text
-Choose files by subject and record type from the index. Batch independent reads. For [inspect] recall, keep the source file out of raw reads. Filter before output (grep -nF): search local numbers only in that source, never across files. Check topic.md and links for relevant aliases or later decisions. Trace history only for a specific event or gap. Preserve existing files, references, outcomes and collaborator notes.
+Choose files by subject and record type from the index. Batch independent reads. For this lookup, a verified [inspect] line replaces raw reads of its source file and index. Filter raw output (grep -nF). Search local numbers only in their source. Check topic.md and links for unresolved aliases, exceptions or signs of a later decision. Trace only a specific event or gap. Preserve existing files, references, outcomes and collaborator notes.
 ~~~
 
 ## behavior
@@ -96,7 +96,7 @@ Apply relevant workspace guidance under current user instructions and authorizat
 ## memory-overview
 
 ~~~text
-Original MEMORY.md was not loaded into this new Session in full. Navigation only (version {{version}}). Paths may be incomplete. Read {{path}} for the full index before use. Inspect managed scopes. Never reuse a withdrawn, unresolved or unverified rule.
+Original MEMORY.md omitted. Navigation only (version {{version}}). Check {{path}} if needed. Never reuse withdrawn, unresolved or unverified rules.
 {{content}}
 ~~~
 

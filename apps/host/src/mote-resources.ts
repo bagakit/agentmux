@@ -1,4 +1,4 @@
-import { KNOWLEDGE_FILE_MAX_BYTES, parseAgentExecutorConfig, projectMemoryIndex } from '@agentmux/core'
+import { KNOWLEDGE_FILE_MAX_BYTES, parseAgentExecutorConfig, memoryIndexForLaunch } from '@agentmux/core'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { migrateTopicDirectories } from './mote-directory-maintenance.mjs'
 import { isObjectId, mintObjectId } from '@agentmux/core/object-id'
@@ -161,19 +161,12 @@ async function initialFileContext(directory: string, fileName: string): Promise<
       content = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))
     } finally { await handle.close() }
     const version = wikiVersion(content)
-    const projection = memory ? projectMemoryIndex(content) : undefined
-    const body = projection?.text ?? content
-    const compactText = projection && renderAmuxProtocol('topic-context', 'memory-overview', {
-      version, path: join(directory, fileName), content: projection.compact
-    })
-    // Avoid carrying an impossible full alternative in the frozen creation intent.
-    if (compactText && Buffer.byteLength(body) > AGENT_LAUNCH_CONTEXT_BUDGET_BYTES)
-      return optionalFileContext(directory, fileName, compactText)
-    const source = optionalFileContext(directory, fileName, renderAmuxProtocol('topic-context', 'original-file', {
-      file: fileName, version, content: body
-    }))
-    if (compactText && Buffer.byteLength(compactText) < Buffer.byteLength(source.text)) source.compactText = compactText
-    return source
+    const text = memory
+      ? renderAmuxProtocol('topic-context', 'memory-overview', {
+          version, path: join(directory, fileName), content: memoryIndexForLaunch(content)
+        })
+      : renderAmuxProtocol('topic-context', 'original-file', { file: fileName, version, content })
+    return optionalFileContext(directory, fileName, text)
   } catch (error) {
     const text = renderAmuxProtocol('topic-context', 'unavailable-file', {
       file: fileName, path: join(directory, fileName), diagnostic: error instanceof Error ? error.message : String(error)

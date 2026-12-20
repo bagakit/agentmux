@@ -17,8 +17,8 @@ examples:
 ## recall
 
 ~~~text
-Skip personal recall on self-contained tasks. Look up a requested record or a missing decision the task depends on. Match subject and decision. If needed, read a missing or stale index at the original home. Check the original and later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits.
-For [inspect], reuse the first MEMORY.md resource. Start with amux knowledge memory and includeContent:"entry" only for the relevant scope. A current line is the verified original.
+Skip personal recall on self-contained tasks. Look up a requested record or a missing decision the task depends on. Match subject and decision. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits.
+For [inspect], reuse the MEMORY.md resource or get it via amux file stat --input -. Use amux knowledge memory with includeContent:"entry" only for the relevant scope. Use the returned current line as the original.
 
 Would the next ordinary case change? Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve aliases and pronouns against the original first. If two subjects fit, ask before writing. For authorized lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
 ~~~
@@ -28,7 +28,7 @@ Would the next ordinary case change? Capture confirmed decisions, preferences, c
 ~~~text
 Check permission to read, disclose and save separately. Follow only links relevant to the requested lookup or an open decision. Check the current original before applying it, even after a handover. Match aliases by original ID, across speakers and handoffs. Check project, person, dates and exceptions. Names, copies and expired exceptions cannot change defaults.
 
-For [inspect] send {action:"inspect",scopeRef,index,includeContent:"entry"} to amux knowledge memory --input - within read authority. Use the exact scopeRef and the full resource from the first MEMORY.md file read as index. Require current and match entryRevision. The returned line is the original. For ENTRY_NOT_ISOLATED or unregistered notes check the original decision and exceptions by subject. Use includeContent:true only when necessary and authorized for the whole note. If navigation fails search only the relevant topic. Never substitute a superseded draft.
+For [inspect] send {action:"inspect",scopeRef,index,includeContent:"entry"} to amux knowledge memory --input - within read authority. Use the exact scopeRef. For index reuse the full MEMORY.md resource or get it via amux file stat --input - (zoneId, path, expectedResource, spaceId if needed). If unavailable, read the original index. Require current with content. Core already checked entryRevision and rechecked the index. For ENTRY_NOT_ISOLATED or unregistered notes check the original decision and exceptions by subject. Use includeContent:true only when necessary and authorized for the whole note. If navigation fails search only the relevant topic. Never substitute a superseded draft.
 
 Resolve conflicts by authority, scope and effective date. Ignore retrieval order. Keep unresolved claims out of the decision. Ask only for a missing fact that changes the answer.
 ~~~
@@ -39,7 +39,7 @@ Resolve conflicts by authority, scope and effective date. Ignore retrieval order
 Predict where alternatives differ. What could both miss? Check the smallest authorized record that could prove you wrong. Keep gaps open and continue unaffected work.
 Correct the relevant existing note or entry when future work changes. Keep source, date, scope and evidence links. Keep the condition that changes the decision and its exceptions.
 
-Change topic.md only when the goal, next action, decision or evidence path changes. On confirmed closure, replace the open item with its outcome or link. For a failure worth revisiting, link shareable originals there for the method version used, first delivery before reminders, failure evidence and verified outcome. Link a recurring log once.
+Change topic.md only when the goal, next action, decision or evidence path changes. On confirmed closure, replace the open item with its outcome or link. For failures worth revisiting or success that relied on a fix, rollback or workaround, link shareable originals there: method version, first delivery before reminders, what changed and the verified outcome. Link a recurring log once.
 ~~~
 
 ## extract
@@ -58,7 +58,7 @@ Compare only authorized originals. Check the closest entry and later corrections
 
 ~~~text
 What did the user choose, and what did the task require? Cite stated reasons. Treat inferred motives as hypotheses.
-Trace a verified failure to the first unsupported decision. Identify the version found and followed. Fix only the disproved condition and its consequences. Say what to check where it changes the action, what to do either way and how to tell if it helped. Leave one-off values at the source and uncertain causes open.
+What made it work? Trace a discrepancy to the first unsupported decision. Check which version was actually followed. Fix only the disproved condition and its consequences. Say what to check where it changes the action, what to do either way and how to tell if it helped. Leave one-off values at the source and uncertain causes open.
 ~~~
 
 ## integrate

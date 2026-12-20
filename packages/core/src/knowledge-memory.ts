@@ -114,8 +114,10 @@ export function projectMemoryIndex(text: string): { text: string; compact: strin
   for (const row of rows) {
     if (paths.size === 12) break
     if (row.includes(prefix)) continue
-    const link = /^\s*[-*+]\s+\[[^\]\n]*\]\(([\p{L}\p{N}_-][\p{L}\p{N}_.\/-]{0,115}\.md)\)/iu.exec(row)
-    if (link && !link[1]!.split('/').includes('..')) paths.add(link[1]!)
+    for (const link of row.matchAll(/(?<![!`])\[[^\[\]\n]{0,256}\]\((?:\.\/)?([\p{L}\p{N}_-][\p{L}\p{N}_.\/-]{0,115}\.md)(?:#[^\s)]{0,128})?\)/giu)) {
+      if (!link[1]!.split('/').includes('..')) paths.add(link[1]!)
+      if (paths.size === 12) break
+    }
   }
   const managed = statuses.join('\n')
   const compact = new TextEncoder().encode(managed).length <= 8192 ? managed :
@@ -124,7 +126,7 @@ export function projectMemoryIndex(text: string): { text: string; compact: strin
 }
 
 export function memoryIndexForLaunch(text: string): string {
-  return text.includes('<!-- amux-memory:') ? projectMemoryIndex(text).text : text
+  return projectMemoryIndex(text).compact
 }
 
 export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: string } {
