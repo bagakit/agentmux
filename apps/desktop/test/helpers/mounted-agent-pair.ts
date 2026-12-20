@@ -89,7 +89,7 @@ export async function mountedAgentPair(cleanup: Cleanup, a: Owner, b: Peer,
   const snapshot = await runtime.readMountedSpace(target)
   const { port, tab, region, projection } = mountedInboxPort(runtime, target, snapshot, cleanup)
   const reads = vi.spyOn(port, 'read')
-  const desktopPath = join(a.root, 'desktop.sock')
+  const desktopPath = join(a.root, 'control.sock.desktop')
   const host = new AgentMuxControlServer({ socketPath: join(a.root, 'host.sock'), coreClients: a.coreClients, hostedRuntime: () => sending,
     forwardSpatialMessages: true, forwardControl: async (method, params, context) => {
       if (!context.caller) throw Error('Missing managed caller at the local Desktop')
@@ -118,7 +118,8 @@ export async function mountedAgentPair(cleanup: Cleanup, a: Owner, b: Peer,
     } })
   cleanup.push(() => desktop.stop())
   await desktop.start()
-  const cli = (args: string[]) => runCompiledObjectCli(['--endpoint', 'unix://' + host.path, 'agent', ...args],
+  const cli = (args: string[], implicitDesktop = false) => runCompiledObjectCli([
+    ...(implicitDesktop ? [] : ['--endpoint', 'unix://' + host.path]), 'agent', ...args],
     objectCliEnvironment(a.root, { AGENTMUX_AGENT_SESSION_ID: a.credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: a.capability, NODE_NO_WARNINGS: '1' }))
   calls.length = 0
   return { cli, remote, local, calls, reads, tab, region, projection, snapshot }

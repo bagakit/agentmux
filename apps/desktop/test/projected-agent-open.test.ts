@@ -60,7 +60,7 @@ async function fixture() {
     cli(['spawn', 'mounted', '--region', target, '--runtime', runtime, '--executor', executorId,
       '--operation-id', op, ...(text === undefined ? [] : ['--prompt', text])])
   const inspect = (op: string) =>
-    cli(['spawn', 'mounted', 'inspect', '--region', region, '--runtime', runtimeId, '--operation-id', op])
+    cli(['spawn', 'mounted', 'inspect', '--region', region, '--runtime', runtimeId, '--operation-id', op], true)
   const assertUndisturbed = async () => {
     expect(await receiver.spatial.readForLayout()).toEqual(layout)
     expect(await receiver.store.readMetadata('unrelated')).toEqual(original)
