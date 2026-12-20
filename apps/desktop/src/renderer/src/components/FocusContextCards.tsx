@@ -1,7 +1,7 @@
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { workfaceClickTiming, type WorkfaceClickTiming } from '../lib/renderer-event-clock'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
-import { createContext, Fragment, memo, use, useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { createContext, Fragment, memo, use, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup, FocusLanePinEntry } from '../lib/focus-agent-pins'
@@ -361,6 +361,13 @@ const FocusCardSlot = memo(function FocusCardSlot({
     } : onSelect
   const shortcut = pinMode === 'both'
   const primary = !shortcut
+  // React reassigns native name/type on every input commit. Keep the control
+  // stable across card updates, but never dispatch a click against an old row.
+  const current = useRef(context)
+  useLayoutEffect(() => { current.current = context }, [context])
+  const toggleSelection = primary && context.kind === 'agent' && checked !== undefined ? onToggleDerive : undefined
+  const selectionInput = useMemo(() => toggleSelection && <input type="checkbox" aria-label={`Select ${context.name}`} checked={checked}
+    onChange={event => toggleSelection(current.current, (event.nativeEvent as MouseEvent).shiftKey)} />, [toggleSelection, context.name, checked])
   const [state, setState] = useState<CardState>('pending')
   const ref = useCallback((node: HTMLDivElement | null) => {
     if (node) return register({ key: cardKey, node, setState })
@@ -399,15 +406,14 @@ const FocusCardSlot = memo(function FocusCardSlot({
     data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
     data-focus-presentation-session={context.id} data-focus-agent-selected={primary && selected ? 'true' : undefined}
     data-focus-creation-related={related || undefined}>
-    {primary && context.kind === 'agent' && checked !== undefined && onToggleDerive ? <label className="focus-derive-selection"
+    {selectionInput ? <label className="focus-derive-selection"
       title="Shift-click to select a range in this group" onContextMenu={event => {
         event.preventDefault()
         event.stopPropagation()
         const button = reveal(event.currentTarget.parentElement as HTMLDivElement)
         button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: event.clientX, clientY: event.clientY }))
       }}>
-      <input type="checkbox" aria-label={`Select ${context.name}`} checked={checked}
-        onChange={event => onToggleDerive(context, (event.nativeEvent as MouseEvent).shiftKey)} />
+      {selectionInput}
       <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
     </label> : null}
     {full ? <FocusContextCardBody {...body} identity={identity} resolveIdentity={showPosition ? undefined : () => lookup(cardKey)} incoming={incoming} onSelect={select} pinControl={pinControl} compact={shortcut} summaryActive={active}
