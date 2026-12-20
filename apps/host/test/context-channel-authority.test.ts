@@ -314,3 +314,151 @@ it('publishes additional reader capabilities only when both the adapter and clie
     expect(page.sources[0]?.capabilities).toEqual(actual.capabilities)
   }
 })
+
+it('negotiates personal scheduled history independently of live subscriptions, automation and sending', async () => {
+  vi.useFakeTimers()
+  const adapter = channel([...manual, 'scheduled-history'])
+  const f = fixture(false, undefined, undefined, [adapter])
+  const { owner } = f.host
+  const original = await owner.call('context.source', settings, person)
+  for (const input of [{}, { acceptCapabilities: ['message-reactions'] }, { acceptCapabilities: ['scheduled-history'] }]) {
+    const listed = await owner.call('context.connectors', input, person)
+    const entry = listed.connectors.find(item => item.identity === 'human' && item.adapterId === adapter.adapterId)!
+    const page = await owner.call('context.sources', { source, includeCapabilities: true, ...input }, person)
+    const accepted = input.acceptCapabilities?.includes('scheduled-history')
+    expect(entry.capabilities).toEqual(['account', 'history', 'on-demand', ...(accepted ? ['scheduled-history'] : [])])
+    expect(page.sources[0]?.capabilities).toEqual(entry.capabilities)
+  }
+  await vi.advanceTimersByTimeAsync(65_000)
+  expect(adapter.collect).not.toHaveBeenCalled()
+  const enabled = await owner.call('context.source', { ...settings, continuous: true, expectedRevision: original.revision }, person)
+  expect(enabled).toMatchObject({ source, continuous: true, retention: settings.retention })
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(adapter.collect).toHaveBeenCalledOnce()
+  expect(adapter.collect.mock.calls[0]?.[0]).toEqual(source)
+  expect(adapter.collect.mock.calls[0]?.[4]).toBeUndefined()
+  expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ text: note.text }])
+  await expect(f.grant()).rejects.toMatchObject(denied)
+  await owner.call('context.subscribe', archive, person)
+  await expect(owner.call('context.approve', { source, subscriptionId: archive.subscriptionId,
+    operationId: 'out', text: 'Send' }, person)).rejects.toMatchObject(denied)
+  expect(owner.supportsAutomation(source.adapterId)).toBe(false)
+  expect(() => owner.automationChannel(source.adapterId)).toThrow()
+  expect(adapter.send).not.toHaveBeenCalled()
+  adapter.capabilities = ['account', 'on-demand', 'scheduled-history']
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(adapter.collect).toHaveBeenCalledOnce()
+  const unavailable = await owner.call('context.sources', { source, includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }, person)
+  expect(unavailable.sources[0]?.capabilities).not.toContain('scheduled-history')
+  expect(unavailable.sources[0]?.issue).toBeTruthy()
+  adapter.capabilities = ['account', 'history', 'on-demand', 'scheduled-history']
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(adapter.collect).toHaveBeenCalledTimes(2)
+  expect(adapter.collect.mock.calls[1]?.[1]).toBe('next')
+  expect((await owner.call('context.sources', { source }, person)).sources[0]?.issue).toBeNull()
+})
+
+it('protects a personal check against a late page after opting out, without postponing other checks', async () => {
+  vi.useFakeTimers()
+  const adapter = channel(['history', 'on-demand', 'scheduled-history'])
+  const first = Promise.withResolvers<Awaited<ReturnType<UserContextChannel['collect']>>>()
+  adapter.collect.mockImplementationOnce(() => first.promise)
+  const { owner } = fixture(false, undefined, undefined, [adapter]).host
+  const policy = { ...settings, continuous: true }
+  await owner.call('context.source', policy, person)
+  await vi.advanceTimersByTimeAsync(600)
+  const sibling = { ...source, channelId: 'sibling' }
+  await owner.call('context.source', { ...policy, source: sibling }, person)
+  await vi.advanceTimersByTimeAsync(400)
+  expect(adapter.collect).toHaveBeenCalledTimes(2)
+  const stopped = await owner.call('context.source', { ...policy, continuous: false }, person)
+  expect(stopped.continuous).toBeFalsy()
+  expect(adapter.collect.mock.calls[0]?.[3]?.aborted).toBe(true)
+  first.resolve({ cursor: 'late', events: [note], more: true })
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect((await owner.call('context.history', { source }, person)).events).toEqual([])
+  expect((await owner.call('context.history', { source: sibling }, person)).events).toMatchObject([{ text: note.text }])
+  expect(adapter.collect.mock.calls.map(([item]) => item.channelId)).toEqual([source.channelId, sibling.channelId, sibling.channelId])
+})
+
+it('releases a busy slot, retries the same cursor after timeout and never lets its late response replace the receipt', async () => {
+  vi.useFakeTimers()
+  const adapter = channel(['history', 'on-demand', 'scheduled-history'])
+  const slow = Promise.withResolvers<Awaited<ReturnType<UserContextChannel['collect']>>>()
+  adapter.collect.mockImplementationOnce(() => slow.promise)
+  const { owner } = fixture(false, undefined, undefined, [adapter]).host
+  for (let i = 0; i < 5; i++)
+    await owner.call('context.source', { ...settings, continuous: true, source: { ...source, channelId: 'slot-' + i } }, person)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(adapter.collect).toHaveBeenCalledTimes(4)
+  const delayed = adapter.collect.mock.calls[0]![0]
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(adapter.collect).toHaveBeenCalledTimes(5)
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(adapter.collect.mock.calls[0]?.[3]?.aborted).toBe(true)
+  expect((await owner.call('context.sources', { source: delayed }, person)).sources[0]?.issue).toBeTruthy()
+  await vi.advanceTimersByTimeAsync(31_000)
+  const attempts = adapter.collect.mock.calls.filter(([row]) => row.channelId === delayed.channelId)
+  expect(attempts.map(([, cursor]) => cursor)).toEqual([null, null])
+  slow.resolve({ cursor: 'late', events: [{ ...note, id: 'late' }], more: true })
+  await vi.advanceTimersByTimeAsync(1000)
+  const page = await owner.call('context.history', { source: delayed }, person)
+  expect(page.events.map(row => row.id)).toEqual([note.id])
+  expect((await owner.call('context.sources', { source: delayed }, person)).sources[0]?.issue).toBeNull()
+})
+
+it('never drains a backfill on a timer and respects a retry deadline across restart without dropping the incremental cursor', async () => {
+  vi.useFakeTimers()
+  const adapter = {
+    ...channel(['history', 'on-demand', 'scheduled-history', 'range']),
+    openWindow: () => 'window'
+  }
+  const f = fixture(false, undefined, undefined, [adapter])
+  const owner = f.host.owner
+  await owner.call('context.source', { ...settings, continuous: true }, person)
+  await vi.advanceTimersByTimeAsync(1000)
+  const range = { from: 1, to: 20 }
+  adapter.collect.mockResolvedValueOnce({ cursor: 'dated', more: true, events: [] })
+  const pending = await owner.call('context.collect', { source, range }, person)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(adapter.collect).toHaveBeenCalledTimes(2)
+  expect((await owner.call('context.sources', { source }, person)).sources[0]).toMatchObject({
+    range, more: true, revision: pending.revision, collectedAt: pending.collectedAt
+  })
+  adapter.collect.mockResolvedValueOnce({ cursor: 'finished', more: false, events: [] })
+  const done = await owner.call('context.collect', { source, expectedRevision: pending.revision }, person)
+  expect(adapter.collect.mock.calls[2]?.[1]).toBe('dated')
+  const retryAt = Date.now() + 150_000
+  adapter.collect.mockRejectedValueOnce(Object.assign(new Error('wait'), { retryAt }))
+  await vi.advanceTimersByTimeAsync(60_000)
+  const failed = (await owner.call('context.sources', { source }, person)).sources[0]!
+  expect(failed.collectedAt).toBe(done.collectedAt)
+  expect(failed.issue).toContain(new Date(retryAt).toISOString())
+  f.reopen()
+  await vi.advanceTimersByTimeAsync(89_999)
+  expect(adapter.collect).toHaveBeenCalledTimes(4)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual(['window', 'window', 'dated', 'next', 'next'])
+  expect((await f.host.owner.call('context.sources', { source }, person)).sources[0]?.issue).toBeNull()
+})
+
+it('continues an empty scheduled page after one second and returns to idle after its last receipt', async () => {
+  vi.useFakeTimers()
+  const adapter = channel(['history', 'on-demand', 'scheduled-history'])
+  const { owner } = fixture(false, undefined, undefined, [adapter]).host
+  adapter.collect.mockResolvedValueOnce({ cursor: 'resume', more: true, events: [] })
+  adapter.collect.mockResolvedValueOnce({ cursor: 'saved', more: false, events: [note] })
+  await owner.call('context.source', { ...settings, continuous: true }, person)
+  await vi.advanceTimersByTimeAsync(1999)
+  expect(adapter.collect).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(adapter.collect.mock.calls.map(([, cursor]) => cursor)).toEqual([null, 'resume'])
+  await vi.advanceTimersByTimeAsync(59_999)
+  expect(adapter.collect).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(adapter.collect.mock.calls[2]?.[1]).toBe('saved')
+  await owner.call('context.source', { ...settings, enabled: false }, person)
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(adapter.collect).toHaveBeenCalledTimes(3)
+  expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ text: note.text }])
+})

@@ -152,9 +152,13 @@ it('gates both styles on a declared implementation and a manual full page, leavi
   await context.host.owner.call('context.source', settings, person)
   const store = new ContextStore(context.path)
   try {
+    const reader = new HumanContext({ channel: () => channel, profile: async () => undefined }, store)
+    await expect(reader.personal({ source }, person, 'scheduled')).rejects.toThrow()
+    await context.host.owner.call('context.source', { ...settings, continuous: true }, person)
     next([item], [group(item.id)])
-    await new HumanContext({ channel: () => channel, profile: async () => undefined }, store).personal({ source }, person, 'scheduled')
+    await reader.personal({ source }, person, 'scheduled')
   } finally { store.close() }
+  await context.host.owner.call('context.source', { ...settings, continuous: false }, person)
   await context.grant()
   next([item], [group(item.id)])
   await context.sync()

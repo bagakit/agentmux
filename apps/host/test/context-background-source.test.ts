@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path'
-import { rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { UserContextChannel } from '@agentmux/core'
 import { createUserContextChannels } from '@agentmux/connectors'
@@ -137,3 +137,72 @@ else process.exit(1)
   expect((await owner.call('context.sharing', { source: background }, person)).items[0]?.latest?.execution)
     .toMatchObject({ status: 'accepted', count: 1 })
 }, 15000)
+
+it('resumes the same CLI chat after restart, rechecks identity on every page and retries a failed continuation', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const f = fixture(false, undefined, undefined, createUserContextChannels())
+  const directory = dirname(f.path)
+  vi.stubEnv('HOME', directory)
+  vi.stubEnv('PATH', directory)
+  vi.stubEnv('LARKSUITE_CLI_CONFIG_DIR', directory)
+  const fetch = vi.fn(async () => { throw Error('Unexpected network call') })
+  vi.stubGlobal('fetch', fetch)
+  const account = join(directory, 'config.json')
+  const calls = join(directory, 'reads')
+  writeFileSync(account, 'ou_person')
+  writeFileSync(calls, '')
+  writeFileSync(join(directory, 'lark-cli'), `#!${process.execPath}
+const fs = require('node:fs')
+const root = process.env.LARKSUITE_CLI_CONFIG_DIR
+const args = process.argv.slice(2)
+if (args[args.indexOf('--profile') + 1] !== 'work' || args[args.indexOf('--as') + 1] !== 'user') process.exit(1)
+const id = fs.readFileSync(root + '/config.json', 'utf8')
+const respond = data => console.log(JSON.stringify({ok:true,identity:'user',data}))
+if (args[0] === 'whoami') {
+  console.log(JSON.stringify({brand:'feishu',profile:'work',appId:'cli_demo',identity:'user',
+    identitySource:'flag',available:true,onBehalfOf:{openId:id}}))
+} else if (args[2] === '/open-apis/authen/v1/user_info') {
+  respond({open_id:id})
+} else if (args[2] === '/open-apis/im/v1/messages') {
+  const query = JSON.parse(fs.readFileSync(0, 'utf8'))
+  const first = !fs.readFileSync(root + '/reads', 'utf8')
+  fs.appendFileSync(root + '/reads', JSON.stringify(query) + '\\n')
+  const suffix = first ? 'first' : query.page_token ? 'next' : 'update'
+  respond({has_more:first,...(first && {page_token:'second'}),items:[{
+    chat_id:query.container_id,message_id:'om_' + suffix,create_time:String(query.end_time * 1000 - 500),
+    msg_type:'text',sender:{id:'ou_author',id_type:'open_id',sender_type:'user'},body:{content:JSON.stringify({text:suffix})}
+  }]})
+} else { fs.appendFileSync(root + '/unexpected', 'read'); process.exit(1) }
+`, { mode: 0o700 })
+  const reads = () => readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+  const saved = () => f.host.owner.call('context.sources', { source: origin }, person).then(page => page.sources[0]!)
+  const original = await f.host.owner.call('context.source', settings, person)
+  await vi.advanceTimersByTimeAsync(61_000)
+  expect(reads()).toEqual([])
+  await f.host.owner.call('context.source', { ...settings, expectedRevision: original.revision, continuous: true }, person)
+  await vi.advanceTimersByTimeAsync(1000)
+  await vi.waitFor(async () => expect(await saved()).toMatchObject({ continuous: true, more: true, issue: null }), { timeout: 8000 })
+  const first = reads()[0]
+  expect(first.container_id).toBe(origin.channelId)
+  expect(Number(first.end_time) - Number(first.start_time)).toBe(7 * 86400)
+  writeFileSync(account, 'ou_changed')
+  f.reopen()
+  await vi.advanceTimersByTimeAsync(1000)
+  await vi.waitFor(async () => expect((await saved()).issue).toBeTruthy(), { timeout: 8000 })
+  expect(reads()).toHaveLength(1)
+  writeFileSync(account, 'ou_person')
+  await vi.advanceTimersByTimeAsync(60_000)
+  await vi.waitFor(async () => expect(await saved()).toMatchObject({ more: false, issue: null }), { timeout: 8000 })
+  expect(reads()[1]).toEqual({ ...first, page_token: 'second' })
+  const through = (await saved()).collectedAt
+  await vi.advanceTimersByTimeAsync(60_000)
+  await vi.waitFor(async () => expect((await saved()).collectedAt).not.toBe(through), { timeout: 8000 })
+  expect(reads()[2]).toMatchObject({ container_id: origin.channelId, start_time: String(Number(first.end_time) - 1) })
+  expect(reads()[2]).not.toHaveProperty('page_token')
+  const history = await f.host.owner.call('context.history', { source: origin }, person)
+  expect(history.events.map(row => row.text)).toEqual(['first', 'next', 'update'])
+  expect((await f.host.owner.call('context.sources', {}, person)).sources.map(row => row.source)).toEqual([origin])
+  expect((await f.host.owner.call('context.sharing', { source: origin }, person)).items).toEqual([])
+  expect(fetch).not.toHaveBeenCalled()
+  expect(() => readFileSync(join(directory, 'unexpected'))).toThrow(/ENOENT/)
+}, 40_000)

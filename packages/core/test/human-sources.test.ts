@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { agentMuxCliGroupHelp, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 import { parseUserContextParams as params, parseUserContextResult as result, requiresLocalContextUser, type UserContextPort } from '../src/context/amux.js'
+import { contextCapabilitiesForReader, supportsPersonalChecks } from '../src/context/capabilities.js'
 import { parseContextSignal } from '../src/context/human.js'
 import { humanConversationMatcher } from '../src/context/discovery.js'
 import type { HumanSource, HumanSourceParamsMap, HumanSourceResultMap } from '../src/context/human-sources.js'
@@ -476,6 +477,29 @@ it('uses the exact sent timestamp and sequence together for conversation order',
   const earlier = { sources:[{ ...latest, latest:preview }], next:null }
   expect(() => result('context.sources', earlier, request)).toThrow()
   expect(result('context.sources', earlier, { source, previews:true })).toEqual(earlier)
+})
+
+it('negotiates scheduled personal history without granting an unknown or on-demand reader broader access', () => {
+  const capabilities = ['history', 'on-demand', 'scheduled-history'] as const
+  const acceptCapabilities = ['scheduled-history']
+  const directory = { connectors: [{ identity: 'human', adapterId: source.adapterId, capabilities }] }
+  const page = { sources: [{ ...status, capabilities }], next: null }
+  const read = { source, includeCapabilities: true, acceptCapabilities }
+  expect(parseRpcNativeResult('context.connectors', directory, { acceptCapabilities })).toEqual(directory)
+  expect(parseRpcNativeResult('context.sources', page, read)).toEqual(page)
+  for (const legacy of [{}, { acceptCapabilities: ['message-reactions'] }]) {
+    expect(() => parseRpcNativeResult('context.connectors', directory, legacy)).toThrow()
+    expect(() => parseRpcNativeResult('context.sources', page, { source, includeCapabilities: true, ...legacy })).toThrow()
+    const visible = contextCapabilitiesForReader(capabilities, legacy.acceptCapabilities)
+    expect(visible).toEqual(['history', 'on-demand'])
+    expect(supportsPersonalChecks(visible)).toBe(false)
+  }
+  expect(supportsPersonalChecks(undefined)).toBe(false)
+  expect(supportsPersonalChecks(['on-demand', 'scheduled-history'])).toBe(false)
+  expect(supportsPersonalChecks(capabilities)).toBe(true)
+  expect(supportsPersonalChecks(['history'])).toBe(true)
+  expect(supportsPersonalChecks(['document'])).toBe(true)
+  expect(() => params('context.source', { ...policy, continuous: true, acceptCapabilities })).toThrow()
 })
 
 it('confines channel capabilities to an explicitly requested directory projection', () => {

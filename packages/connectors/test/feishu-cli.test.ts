@@ -100,6 +100,9 @@ it('isolates the two transports and enumerates only available CLI users without 
   const channel = createUserContextChannels(dir).find(c => c.adapterId === source.adapterId)!
   expect(channel.send).toBeUndefined()
   expect(channel.openLiveWindow).toBeUndefined()
+  expect(channel.capabilities).toEqual(expect.arrayContaining(['history', 'on-demand', 'scheduled-history']))
+  expect(channel.capabilities).not.toContain('automation')
+  expect(channel.capabilities).not.toContain('send')
   expect(calls()).toEqual([])
   const overseas = { ...self, profile: 'intl', brand: 'lark' }
   const users = [self, { ...self, profile: 'expired', available: false }, { ...self, profile: 'bot', identity: 'bot' }, overseas]

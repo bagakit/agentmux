@@ -118,11 +118,13 @@ it('isolates malformed observations and ambiguous sender labels without hiding a
 
 it('never adds remote detail reads to a scheduled page, shared collection, metadata policy or a quota-limited save', async () => {
   const { context, next, query, channel, load } = await opened()
+  await context.host.owner.call('context.source', { ...settings, continuous: true }, person)
   const store = new ContextStore(context.path)
   try {
     next([original('a')])
     await new HumanContext({ channel:() => channel,profile:async () => undefined },store).personal({source},person,'scheduled')
   } finally { store.close() }
+  await context.host.owner.call('context.source', { ...settings, continuous: false }, person)
   await context.grant()
   next([original('b')])
   await context.sync()

@@ -586,13 +586,22 @@ else if (command==='im' && method==='+chat-search') {
   const source = { ...account,channelId:hit.conversations[0].channelId }
   const direct = { adapterId:'feishu',accountId:id,channelId:source.channelId }
   const policy = {source,enabled:true,retention:'full' as const}
-  await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  const acceptCapabilities = ['scheduled-history']
+  const supported = (await cli('connectors', { acceptCapabilities })).connectors
+  expect(supported).toContainEqual({ identity: 'human', adapterId: source.adapterId,
+    capabilities: expect.arrayContaining(['history', 'on-demand', 'scheduled-history']) })
+  await expect(owner.call('context.source',{...policy,continuous:true},agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(await cli('sources',{})).toEqual({sources:[],next:null})
   const originalPolicy = await cli('source',{...policy,createOnly:true,displayName:hit.conversations[0].name})
   expect(originalPolicy.backgroundSource).toEqual(direct)
   expect(originalPolicy.selfSenderId).toBe(id)
   expect(await cli('source',{...policy,createOnly:true,continuous:true})).toEqual({ ...originalPolicy, existing:true })
-  await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+  const described = await cli('sources', { source, includeCapabilities: true, acceptCapabilities })
+  expect(described.sources[0].capabilities).toContain('scheduled-history')
+  const optedIn = await cli('source',{...policy,continuous:true,expectedRevision:originalPolicy.revision})
+  expect(optedIn).toMatchObject({source,continuous:true,displayName:'陈',retention:'full'})
+  const paused = await owner.call('context.source',{...policy,continuous:false,expectedRevision:optedIn.revision},person)
+  expect(paused.continuous).toBeFalsy()
   expect(await cli('collect',{source,range})).toMatchObject({source,selfSenderId:id,issue:null,more:false,page:{received:1,written:1}})
   expect(fetch).not.toHaveBeenCalled()
   expect(f.authorize).not.toHaveBeenCalled()
