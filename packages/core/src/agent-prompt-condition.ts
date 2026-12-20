@@ -45,6 +45,22 @@ function inputRun(value: unknown): value is AgentMuxRunRef {
     Object.keys(value).every(key => key === 'runId') && inputIdentity((value as AgentMuxRunRef).runId))
 }
 
+/** An existence query across Runs, scoped to the named original producers. */
+export type AgentPromptClaimQuery = { hostId: string; agentSessionId: string } & (
+  { submissionId: string; messageId?: string } | { submissionId?: string; messageId: string }
+)
+
+export function validateAgentPromptClaimQuery(value: unknown): AgentPromptClaimQuery {
+  const query = value as AgentPromptClaimQuery | undefined
+  if (!query || !inputIdentity(query.hostId) || !inputIdentity(query.agentSessionId) || query.submissionId === undefined && query.messageId === undefined ||
+      query.submissionId !== undefined && !inputIdentity(query.submissionId) ||
+      query.messageId !== undefined && !inputIdentity(query.messageId) ||
+      Object.keys(query).some(k => !['hostId', 'agentSessionId', 'submissionId', 'messageId'].includes(k))) {
+    throw new AgentMuxError('The original input claim query is invalid.', 'INVALID_AGENT_PROMPT')
+  }
+  return structuredClone(query)
+}
+
 export function validateAgentPromptInputKey(value: unknown): AgentPromptInputKey {
   const v = value as AgentPromptInputKey | undefined
   if (!v || !['prompt', 'message'].includes(v.kind) || !inputIdentity(v.agentSessionId) || !inputRun(v.expectedRun) || !inputIdentity(agentPromptLogicalInputId(v)) ||

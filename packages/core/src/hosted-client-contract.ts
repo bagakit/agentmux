@@ -11,7 +11,7 @@ import type { AgentMuxHostEnvironmentSelector } from './host-environment.js'
 /** The finite SDK surface delegated by a Client to the single semantic Host. */
 export const AGENTMUX_HOSTED_METHODS = [
   'hostEnvironment',
-  'clientPerformanceDiagnostics', 'connectRuntime', 'readDeliveryAttempt', 'readReadingDiagnostic', 'findReadingDiagnostics', 'readAgentStartupDiagnostic', 'findAgentStartupDiagnostics', 'inspectAgentPromptSubmission', 'readAgentInputActivity', 'runtimeDiagnostics', 'runtimeResourceSnapshot', 'agentSessionResourceSnapshot', 'runningSavedAgentResourceSnapshot', 'observeRunStorage', 'probeAgent', 'probeExecutorAvailability',
+  'clientPerformanceDiagnostics', 'connectRuntime', 'readDeliveryAttempt', 'readReadingDiagnostic', 'findReadingDiagnostics', 'readAgentStartupDiagnostic', 'findAgentStartupDiagnostics', 'inspectAgentPromptSubmission', 'hasAgentPromptClaim', 'readAgentInputActivity', 'runtimeDiagnostics', 'runtimeResourceSnapshot', 'agentSessionResourceSnapshot', 'runningSavedAgentResourceSnapshot', 'observeRunStorage', 'probeAgent', 'probeExecutorAvailability',
   'inspectAgentInput', 'inspectMoteInput', 'readAgentInputResource', 'readAgentInputMailbox', 'readAgentInputChanges', 'readScheduledPromptHistory', 'stopAgentInputWaiting', 'rejoinAgentInputWaiting',
   'readAgentInputEpoch', 'listHostExecutors', 'maintainHostExecutorHooks', 'listHostProviderHooks', 'maintainHostProviderHooks', 'listNativeAgentSessions', 'listHostNativeAgentSessions', 'readNativeAgentHistory', 'readHostNativeAgentHistory',
   'readNativeAgentHistoryResource', 'readHostNativeAgentHistoryResource', 'configureHostExecutor', 'removeHostExecutor', 'createHostAgentWithDelivery',
@@ -43,6 +43,7 @@ export const AGENTMUX_HOSTED_PREPARATION = {
   readAgentStartupDiagnostic: 'owner',
   findAgentStartupDiagnostics: 'owner',
   inspectAgentPromptSubmission: 'owner',
+  hasAgentPromptClaim: 'owner',
   readAgentInputActivity: 'runtime',
   runtimeDiagnostics: 'owner',
   runtimeResourceSnapshot: 'owner',

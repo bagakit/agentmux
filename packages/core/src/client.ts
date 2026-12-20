@@ -209,7 +209,7 @@ import { observeMessageJournal } from './agent-message-observer.js'
 import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import { agentInputIdentity, type AgentInputIdentity } from './agent-input-identity.js'
 import { initialHumanMessageId, promptMessageId } from './agent-message-identity.js'
-import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
+import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, validateAgentPromptClaimQuery, type AgentPromptClaimQuery, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
 import { parseScheduledPromptHistoryRequest } from './scheduled-prompt-history.js'
 import type { ScheduledPromptHistoryRequest, ScheduledPromptHistory } from './scheduled-prompt-history-contract.js'
 import { agentTurnCompletionIdentity, agentTurnEndBoundary, restoredInputOrigin, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
@@ -9117,6 +9117,12 @@ export class AgentMuxClient {
         if (retryDelay) await delay(retryDelay)
       }
     }
+  }
+
+  /** Inspect original producer claims across all Runs without preparing or dispatching input. */
+  async hasAgentPromptClaim(value: AgentPromptClaimQuery): Promise<boolean> {
+    const query = validateAgentPromptClaimQuery(value)
+    return this.withSessionRecordRead(query.agentSessionId, () => this.store.hasPromptClaim(query))
   }
 
   /** Read the original Session owner's exact claim; this never prepares or dispatches input. */

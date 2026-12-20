@@ -31,7 +31,7 @@ import { mintObjectId } from './object-id.js'
 import { parseAgentExternalInteractionAuthor } from './external-author.js'
 import { parseAgentContinuityControlReceipts, type AgentMuxContinuityControlReceipt } from './agent-session-recovery/control-contract.js'
 import { normalizeAgentContinuityOperation, normalizeAgentContinuityLaunchInput, normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from './agent-session-recovery/continuity-contract.js'
-import { agentPromptInputId, validateAgentPromptInputKey, optionalInputEpoch, assertAgentInputEpoch } from './agent-prompt-condition.js'
+import { agentPromptInputId, validateAgentPromptInputKey, optionalInputEpoch, assertAgentInputEpoch, type AgentPromptClaimQuery } from './agent-prompt-condition.js'
 import { MAX_STORED_TEXT_BYTES, parsePromptSubmissionRecord, normalizePromptCompletionAdmission, terminalPromptSubmission, terminalPromptReadinessSource, mergePtyPromptRecord, assertTerminalReceiptOwner, sameTerminalOwner, type TerminalMetadataWrite } from './prompt-submission-record.js'
 export { parsePromptSubmissionRecord, normalizePromptCompletionAdmission } from './prompt-submission-record.js'
 import { normalizeOperationDevice } from './operation-device.js'
@@ -411,6 +411,8 @@ export type AgentMuxAgentSessionStore = {
   readContinuityControlReceipt(agentSessionId: string, operationId: string): Promise<ContinuityControlStoredResult | null>
   /** Exact original claim; history is never loaded into ordinary Session metadata. */
   readPromptAdmission(agentSessionId: string, run: AgentMuxRunRef, submissionId: string): Promise<AgentPromptSubmissionRecord | null>
+  /** Claim presence only. A positive answer is never a delivery receipt. */
+  hasPromptClaim(query: AgentPromptClaimQuery): Promise<boolean>
   readPromptMessageClaim(query: PromptMessageClaimQuery, signal?: AbortSignal): Promise<AgentPromptSubmissionRecord | null>
   /** Exact committed evidence; never read an absent claim from a rescued projection. */
   supersededScheduledInputWasUnclaimed(source: ScheduledInputRecoverySource, signal?: AbortSignal): Promise<boolean>
@@ -2308,6 +2310,24 @@ type MemoryCapturedHistory = { stream: AgentCapturedTimelinePage['stream'];
   heads: Map<string, Extract<AgentCapturedTimelinePage['records'][number], { item: AgentTimelineItem }>>;
   versions: AgentCapturedTimelinePage['records']; retirementAfterSequence?: number }
 
+function assertPromptClaimOwner(query: AgentPromptClaimQuery, sessionId: unknown, hostId: unknown): void {
+  if (sessionId === undefined) throw new AgentMuxError('The original input owner is unavailable.', 'UNKNOWN_AGENT_SESSION')
+  if (sessionId !== query.agentSessionId || hostId !== 'local' && hostId !== query.hostId)
+    throw new AgentMuxError('The original input belongs to another Session or Host.', 'STALE_AGENT_SESSION')
+}
+
+function promptClaimLocations(query: AgentPromptClaimQuery): string[] {
+  return [...new Set([query.submissionId, query.messageId])].flatMap(id => id === undefined ? [] :
+    [JSON.stringify(['submission', id]), JSON.stringify(['original-slot', id])])
+}
+
+function matchesPromptClaim(query: AgentPromptClaimQuery, record: AgentPromptSubmissionRecord): boolean {
+  const key = record.admission?.inputKey ?? record.launch?.key
+  // A legacy slot with no producer cannot prove absence for either producer.
+  if (!key) throw new AgentMuxError('The original input producer is unknown. Keep this operation.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+  return key.kind === 'prompt' ? key.submissionId === query.submissionId : key.messageId === query.messageId
+}
+
 type PromptMessageClaimQuery = { agentSessionId: string; messageId: string; wire: string; source: import('./types.js').AgentSessionHistorySource }
 
 function originalPromptMessageId(record: AgentPromptSubmissionRecord): string | undefined {
@@ -2407,6 +2427,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   private readonly promptSubmissions = new Set<string>()
   private readonly sessions = new Map<string, AgentMuxStoredAgentSession>()
   private readonly promptAdmissions = new Map<string, Map<string, AgentPromptSubmissionRecord>>()
+  private readonly promptAdmissionRuns = new Map<string, Set<string>>()
   private readonly promptMessageLocations = new Map<string, Map<string, Set<string>>>()
   private readonly reservations = new Map<string, AgentMuxLifecycleReservation>()
   private retiredRuns: AgentMuxRunRef[] = []
@@ -2426,6 +2447,9 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     let records = this.promptAdmissions.get(value.agentSessionId)
     if (!records) this.promptAdmissions.set(value.agentSessionId, records = new Map())
     const key = this.promptRecordKey(value)
+    let runs = this.promptAdmissionRuns.get(value.agentSessionId)
+    if (!runs) this.promptAdmissionRuns.set(value.agentSessionId, runs = new Set())
+    runs.add(value.run.runId)
     records.set(key, value)
     const messageId = originalPromptMessageId(value)
     if (messageId !== undefined) {
@@ -2466,6 +2490,19 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
 
   async readPromptAdmission(agentSessionId: string, run: AgentMuxRunRef, submissionId: string): Promise<AgentPromptSubmissionRecord | null> {
     return structuredClone(this.promptAdmission(agentSessionId, run, submissionId))
+  }
+
+  async hasPromptClaim(query: AgentPromptClaimQuery): Promise<boolean> {
+    const id = query.agentSessionId
+    this.assertMemoryRecordReadable(id)
+    const owner = this.sessions.get(id) ?? this.retiredAgentSessions.find(s => s.agentSessionId === id)
+    assertPromptClaimOwner(query, owner?.agentSessionId, owner?.hostId)
+    const records = this.promptAdmissions.get(id), locations = promptClaimLocations(query)
+    for (const runId of this.promptAdmissionRuns.get(id) ?? []) for (const location of locations) {
+      const original = records?.get(JSON.stringify([id, runId, location]))
+      if (original && matchesPromptClaim(query, original)) return true
+    }
+    return false
   }
 
   async readPromptMessageClaim(query: PromptMessageClaimQuery, signal?: AbortSignal): Promise<AgentPromptSubmissionRecord | null> {
@@ -2762,6 +2799,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     signal?.throwIfAborted()
     if (retainedHistory) this.timelines.set(expected.agentSessionId, retainedHistory)
     this.promptAdmissions.delete(expected.agentSessionId)
+    this.promptAdmissionRuns.delete(expected.agentSessionId)
     this.promptMessageLocations.delete(expected.agentSessionId)
     this.inputConversationCuts.delete(expected.agentSessionId)
     this.retiredAgentSessions[index] = stored
@@ -4086,6 +4124,39 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       return promptAdmissionRecords(document.sessions.find(s => s.agentSessionId === agentSessionId)).find(original => original.run.runId === run.runId &&
         [JSON.stringify(['submission', submissionId]), JSON.stringify(['original-slot', submissionId])].includes(promptRecordId(original))) ?? null
     }, undefined, true)
+  }
+
+  async hasPromptClaim(query: AgentPromptClaimQuery): Promise<boolean> {
+    const id = query.agentSessionId, locations = promptClaimLocations(query)
+    await this.sessionWriteTails.get(id)
+    return this.withReadDatabase(db => {
+      this.assertRecordReadable(db, id)
+      const owner = db.prepare(`SELECT json_extract(json,'$.agentSessionId') AS sid, json_extract(json,'$.hostId') AS host FROM sessions WHERE id=?
+        UNION ALL SELECT json_extract(json,'$.agentSessionId'), json_extract(json,'$.hostId') FROM retired_sessions WHERE id=?`).get(id, id)
+      assertPromptClaimOwner(query, owner?.sid, owner?.host)
+      // An older store's latest slot can prove a claim, never a missing history.
+      const latest = () => promptAdmissionRecords(this.sessionMetadata(db, id, 'observation')).some(original =>
+        locations.includes(promptRecordId(original)) && matchesPromptClaim(query, original))
+      if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='prompt_admissions'").get()) {
+        if (latest()) return true
+        throw new AgentMuxError('The original input history is unavailable.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+      }
+      // The existing primary key orders (Session, Run, record). Seek past each
+      // Run in one step, including Runs no longer exposed by retirement metadata.
+      const next = db.prepare('SELECT run_id FROM prompt_admissions WHERE session_id=? AND run_id>? ORDER BY run_id LIMIT 1')
+      const claims = db.prepare(`SELECT record_id,json FROM prompt_admissions WHERE session_id=? AND run_id=? AND record_id IN (${locations.map(() => '?').join(',')})`)
+      let after = ''
+      for (let row = next.get(id, after); row; row = next.get(id, after)) {
+        after = String(row.run_id)
+        for (const claim of claims.all(id, after, ...locations)) {
+          const original = parsePromptSubmissionRecord(JSON.parse(String(claim.json)))
+          if (original.agentSessionId !== id || original.run.runId !== after || promptRecordId(original) !== claim.record_id)
+            throw new AgentMuxError('The original input object does not match its stored location.', 'INVALID_AGENT_SESSION_STORE')
+          if (matchesPromptClaim(query, original)) return true
+        }
+      }
+      return latest()
+    }, () => { throw new AgentMuxError('The original input history is unavailable.', 'AGENT_PROMPT_INPUT_UNCONFIRMED') }, undefined, 'observation')
   }
 
   async readPromptMessageClaim(query: PromptMessageClaimQuery, signal?: AbortSignal): Promise<AgentPromptSubmissionRecord | null> {
