@@ -5,7 +5,7 @@ import { sameAutomaticInputSource } from '../automatic-input-source.js'
 import { ContinuityInputBeforeStart, type AgentSessionRunLifecycle } from './lifecycle.js'
 import { clearSettledInputAuthorizationError, type AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
-import { completedRecoveryOnRun, isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
+import { completedRecoveryOnRun, unchangedPausedExit, isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
 import { assertContinuityInputAuthor, bindContinuityLaunchInput, checkContinuityInputIntake, prepareContinuityLaunchInput, preservesScheduledRecovery, sameContinuityInput, type ContinuityAttemptAuthor } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -319,16 +319,34 @@ export async function performAgentContinuity(
         (retained.initializationRecovery || current.nativeActor?.initializationControl)) return await performAgentContinuity(context, { agentSessionId: input.agentSessionId,
       expectedRun: { ...input.expectedRun }, operationId: retained.operationId, trigger: retained.trigger, policy: retained.policy,
       ...optionalInputEpoch(retained.inputEpoch), ...(retained.timingOverride ? { timingOverride: retained.timingOverride } : {}), ...(retained.standingIntent ? { standingIntent: retained.standingIntent } : {}) }, retained.intentOperationId)
-    supervisor.observe(current, true)
+    const root = current.continuityOperations?.[retained.intentOperationId ?? retained.operationId]
+    // Only a passive check of an already paused exit can satisfy its own re-observation.
+    const checkingExit = lifecycleConfirmedClear && input.trigger !== 'manual' && input.trigger !== 'startup' &&
+      root?.supervision?.phase === 'paused' && root.supervision.reason === 'exit-outcome-unverified' ? root : undefined
+    if (!checkingExit) supervisor.observe(current, true)
+    let unchanged = false
     let run: AgentMuxRun | null = null
     let evidence: import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence = { kind: 'run-unknown', observedAt: Date.now(), message: 'Original recovery observation is pending.' }
     try {
       const observed = retainedRun ?? await status(current.run.runId); ports.runtime.assertAgentRun(current, observed); run = ports.events.projectRun(observed, current)
+      unchanged = !!checkingExit && unchangedPausedExit(current, checkingExit, retained, observed)
       evidence = run.state === 'running' ? { kind: 'run-running', observedAt: run.observedAt }
         : { kind: 'run-ended', state: run.state as 'exited' | 'interrupted', observedAt: run.observedAt }
     } catch (error) {
       if (error instanceof AgentMuxError && error.code === 'AGENT_SESSION_RUN_MISMATCH') throw error
       evidence = { kind: 'run-unknown', observedAt: Date.now(), message: error instanceof Error ? error.message : String(error) }
+    } finally {
+      if (checkingExit) {
+        // A concurrent refresh may have replaced the intent or retired this Session.
+        // Never overwrite its queued wakes with the pre-status snapshot.
+        let latest: AgentMuxStoredAgentSession | undefined
+        try { latest = ports.sessions.registry.get(input.agentSessionId) }
+        catch (error) { if (!(error instanceof AgentMuxError && error.code === 'UNKNOWN_AGENT_SESSION')) throw error }
+        if (latest && sameRun(latest.run, current.run) &&
+            latest.continuityOperations?.[checkingExit.operationId]?.supervision?.activeAttemptOperationId === retained.operationId) {
+          supervisor.observe(latest, true, unchanged ? checkingExit : undefined)
+        }
+      }
     }
     if (input.trigger === 'manual' && lifecycleConfirmedClear && run?.state === 'running' && run.pid &&
         ports.providers.providers.get(current.providerId).reconnectTerminalFrontend &&
@@ -337,7 +355,6 @@ export async function performAgentContinuity(
     }
     if (run?.state === 'running') return { kind: 'reattachable', session: ports.events.projectSession(current), previousRun: { ...input.expectedRun }, run,
       evidence: { kind: 'run-running', observedAt: run.observedAt }, continuity: structuredClone(retained) }
-    const root = current.continuityOperations?.[retained.intentOperationId ?? retained.operationId]
     return { kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun },
       reason: root?.supervision?.phase === 'cancelled' ? 'intent-cancelled' : 'recovery-supervised', evidence,
       continuity: structuredClone(retained) }

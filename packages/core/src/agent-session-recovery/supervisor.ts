@@ -87,6 +87,31 @@ export function completedRecoveryOnRun(operation: AgentMuxContinuityOperation, r
     sameRun(operation.previousRun, run)
 }
 
+function verifiedExitCode(run: CtxmuxAdapterRun): number | undefined {
+  if (run.state.type !== 'exited' || typeof run.state.code !== 'number' || run.state.signal !== null) return
+  return run.state.code
+}
+
+function observedProcess(run: CtxmuxAdapterRun, observedAt = Date.now()) {
+  return { run: { runId: run.runId }, state: run.state.type, observedAt,
+    ...(run.state.type === 'exited' ? { exitCode: run.state.code, exitSignal: run.state.signal } : {}) }
+}
+
+/** A passive observer can confirm this exact pause with its own verified status.
+ * Everything else retains the durable re-observation and retry path. */
+export function unchangedPausedExit(session: AgentMuxStoredAgentSession, root: AgentMuxContinuityOperation,
+  active: AgentMuxContinuityOperation, run: CtxmuxAdapterRun): boolean {
+  const supervision = root.supervision, previous = supervision?.process
+  return supervision?.phase === 'paused' && supervision.reason === 'exit-outcome-unverified' &&
+    !supervision.cancellation && !supervision.observationError && supervision.nextAttemptAt === undefined &&
+    root.rechecks === 0 && root.nextActionAt === undefined && supervision.activeAttemptOperationId === active.operationId &&
+    completedRecoveryOnRun(active, session.run) && !frontendOnly(root, session.run) &&
+    matchesProviderNativeSessionTarget(root.nativeTarget, active.nativeTarget) &&
+    matchesProviderNativeSessionTarget(active.nativeTarget, session.nativeHandle) &&
+    run.state.type !== 'running' && verifiedExitCode(run) === undefined && !!previous &&
+    isDeepStrictEqual(previous, observedProcess(run, previous.observedAt))
+}
+
 function frontendOnly(root: AgentMuxContinuityOperation, run: AgentMuxRunRef): boolean {
   return !root.newRun && sameRun(root.previousRun, run) &&
     (root.kind === 'reattachable' || !!root.frontendReconnect && !root.initializationRecovery)
@@ -418,7 +443,7 @@ export class AgentSessionContinuitySupervisor {
     }
   }
 
-  observe(session: AgentMuxStoredAgentSession, retryObservation = false): void {
+  observe(session: AgentMuxStoredAgentSession, retry = false, checkingExit?: AgentMuxContinuityOperation): void {
     if (this.disposed) return
     const id = session.agentSessionId, startup = pausedStartupObservation(session)
     const start = startupStartOperation(session)
@@ -432,6 +457,7 @@ export class AgentSessionContinuitySupervisor {
       dependency: startupObservationDependency(session, startup.reason), expedite: expediteStartup(session, startup) })
     else this.startupObservations.remove(id)
     const roots = Object.values(session.continuityOperations ?? {}).filter(op => {
+      const retryObservation = retry && (op !== checkingExit || this.watchErrors.has(id))
       const active = op.supervision && session.continuityOperations?.[op.supervision.activeAttemptOperationId]
       return op.operationId !== start?.operationId && !isPausedStartupObservation(op) && !op.action && op.supervision && active && (active.operationId === op.operationId || active.intentOperationId === op.operationId) &&
         (!terminal(op.supervision.phase) || op.supervision.phase === 'paused' && reobservableReasons.includes(op.supervision.reason) &&
@@ -440,12 +466,12 @@ export class AgentSessionContinuitySupervisor {
     const live = new Set(roots.map(op => op.operationId))
     for (const rootId of this.roots.get(session.agentSessionId) ?? []) if (!live.has(rootId)) this.clearTimer(session.agentSessionId, rootId)
     if (!roots.length) { this.release(session.agentSessionId); return }
-    if (retryObservation) for (const root of roots) if (root.supervision?.phase === 'paused') this.reobservations.add(JSON.stringify([session.agentSessionId, root.operationId]))
+    if (retry) for (const root of roots) if (root.supervision?.phase === 'paused') this.reobservations.add(JSON.stringify([session.agentSessionId, root.operationId]))
     this.roots.set(session.agentSessionId, new Set(roots.map(op => op.operationId)))
     const facts = JSON.stringify([session.run, session.nativeHandle, roots.map(op => [op.operationId, op.kind, op.newRun, op.nextActionAt,
       op.supervision?.phase, op.supervision?.activeAttemptOperationId, op.supervision?.nextAttemptAt, op.supervision?.contextEvidence, op.supervision?.cancellation,
       session.continuityOperations?.[op.supervision!.activeAttemptOperationId]?.kind, session.continuityOperations?.[op.supervision!.activeAttemptOperationId]?.newRun])])
-    if (!retryObservation && this.facts.get(session.agentSessionId) === facts) return
+    if (!retry && this.facts.get(session.agentSessionId) === facts) return
     this.facts.set(session.agentSessionId, facts); this.wake(session.agentSessionId)
   }
 
@@ -722,7 +748,11 @@ export class AgentSessionContinuitySupervisor {
     }
     const settle = async (phase: AgentMuxContinuitySupervision['phase'], reason: string, process?: AgentMuxContinuitySupervision['process']) => {
       const next = { ...supervision, phase, reason, ...(process ? { process } : {}), observedAt: Date.now() }; delete next.nextAttemptAt
-      await this.save(session, root, next, undefined, bindingChange ? { bindingChange } : undefined)
+      // Both original reads succeeded. Uncertainty about why the Run ended is
+      // independent of a previous failure to read its lifecycle or status.
+      const resolved = reason === 'exit-outcome-unverified' && supervision.observationError
+      if (resolved) delete next.observationError
+      await this.save(session, root, next, undefined, bindingChange ? { bindingChange } : resolved ? { observation: { rechecks: 0 } } : undefined)
       if (terminal(phase)) { this.clearTimer(id, rootId); this.roots.get(id)?.delete(rootId); if (!this.roots.get(id)?.size) this.release(id) }
     }
     if (bindingChange === 'host-changed') {
@@ -840,8 +870,7 @@ export class AgentSessionContinuitySupervisor {
       return await recheckObservation(error, 'runtime-unverified', { run: { ...session.run }, state: 'unknown', observedAt: Date.now() })
     }
     if (run.runId !== session.run.runId || run.workspacePath !== session.workspacePath) return await settle('paused', 'current-run-changed')
-    const process = { run: { ...session.run }, state: run.state.type, observedAt: Date.now(),
-      ...(run.state.type === 'exited' ? { exitCode: run.state.code, exitSignal: run.state.signal } : {}) }
+    const process = observedProcess(run)
     if (run.state.type === 'running') {
       // Reconcile this exact pending frontend only while its original backend
       // is alive; an ended frontend-only Run cannot turn into an automatic Start.
@@ -899,8 +928,9 @@ export class AgentSessionContinuitySupervisor {
     // A same-Run frontend observation admits no replacement backend. Existing
     // native-resume roots retain their separately authorized lifecycle policy.
     if (sameRunFrontend) return await settle('settled', 'frontend-backend-ended', process)
-    if (run.state.type !== 'exited' || typeof run.state.code !== 'number' || run.state.signal !== null) return await settle('paused', 'exit-outcome-unverified', process)
-    if (run.state.code === 0) return await settle('settled', 'normal-exit', process)
+    const code = verifiedExitCode(run)
+    if (code === undefined) return await settle('paused', 'exit-outcome-unverified', process)
+    if (code === 0) return await settle('settled', 'normal-exit', process)
     if (!root.policy.resumeAfterExit) return await settle('paused', 'resume-disabled', process)
     return await retryBackend('confirmed-nonzero-exit', process)
   }
