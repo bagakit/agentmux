@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { clickToolkitMenu } from './helpers/toolkit-menu'
 import { act, useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -78,11 +79,10 @@ it('the actual Performance popover closes before opening original Browser settin
   await act(async () => root!.render(<Fixture />))
   const click = async (selector: string) => act(async () => container!.querySelector<HTMLButtonElement>(selector)!.click())
   await click('.performance-trigger')
-  const byText = (text: string) => { const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === text); expect(button).toBeDefined(); return button! }
-  await act(async () => byText('Manage browsers').click())
+  await clickToolkitMenu('Manage browsers')
   expect(opened).toEqual(['browser']); expect(order).toEqual(['close', 'open:browser'])
   expect(document.querySelector('.performance-popover')).toBeNull()
-  await click('.performance-trigger'); await act(async () => byText('Configure').click())
-  expect(opened).toEqual(['browser', 'toolkit']); expect(order).toEqual(['close', 'open:browser', 'close', 'open:toolkit'])
+  await click('.performance-trigger'); await clickToolkitMenu('Configure')
+  expect(opened).toEqual(['browser', 'toolkit-performance']); expect(order).toEqual(['close', 'open:browser', 'close', 'open:toolkit-performance'])
   expect(document.querySelector('.performance-popover')).toBeNull(); expect(inspect).not.toHaveBeenCalled(); expect(capture).not.toHaveBeenCalled()
 })

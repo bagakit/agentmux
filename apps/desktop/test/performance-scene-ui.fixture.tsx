@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { clickToolkitMenu } from './helpers/toolkit-menu'
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { act, StrictMode, useState } from 'react'
 import type { Root } from 'react-dom/client'
@@ -139,7 +140,7 @@ it('keeps one pending inspection across a script round trip under StrictMode', a
   vi.spyOn(api.toolkit, 'script').mockRejectedValue(new Error('Script unavailable'))
   await act(async () => root.render(<StrictMode><Fixture /></StrictMode>))
   await open()
-  await click(button('View script'))
+  await clickToolkitMenu('View script')
   await click(document.querySelector<HTMLButtonElement>('[aria-label="Back to Performance"]')!)
   await selectTab('artifacts')
   expect(inspectPort).toHaveBeenCalledExactlyOnceWith({})
