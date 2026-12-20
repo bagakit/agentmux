@@ -9,6 +9,7 @@ import { readProtectedIdentityFile } from './immutable-identity-file.js'
 import { isObjectId, mintObjectId } from './object-id.js'
 import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
+import { archiveProbeLimit, type RecoveryOptimization } from './storage-optimization.js'
 import { archiveSizeLimit, compactRecoveryObject, isPrivateRecoveryArchive, type NativeOriginal } from './storage-recovery-compression.js'
 import { planRecoveryCoverage, coverageOrigin, validRetainedCoverage, type RetainedCoverageOrigin } from './storage-recovery-coverage.js'
 
@@ -17,6 +18,7 @@ import { absent, automaticCapture, dataGeneration, hashOpenFile, hashRecoveryFil
   type RecoveryCaptureIdentity, type RecoveryDigest, type RecoveryGap, type RecoveryInputCuts, type RecoveryMember,
   type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
 
+export type { RecoveryOptimization } from './storage-optimization.js'
 export type { RecoveryGap, RecoverySourceMember, RecoveryRestoreMember, RecoveryCaptureMember, RecoverySource,
   RecoveryRestoreContext, RecoveryInputCuts, RecoveryInputSelector, RecoveryPreparation, RecoveryMember } from './storage-snapshot.js'
 export { recoveryDigest, hashRecoveryFile, confirmRecoveryDirectory, snapshotRecoveryFile, requireRecoverySpace,
@@ -109,6 +111,42 @@ type RetentionSelection = {
   }
 }
 type RetentionEntry = RecoveryRetentionPoint & { manifest: RecoveryManifest; hash: string; revision: string }
+// Plan only from retained objects, even if the original Provider has since gone
+// away. Use the longest matching donor before trying to compress that donor.
+function nativeOptimizationPlan(entries: RetentionEntry[], revision: string | null) {
+  const longest = new Map<string, RecoveryMember>(), excluded = new Set<string>()
+  const key = (member: RecoveryMember) => JSON.stringify([member.id, member.target])
+  for (const { manifest } of entries) for (const source of manifest.sources) for (const member of source.members) {
+    if (source.id !== providerSource || member.kind !== 'file') excluded.add(member.sha256)
+    else if (member.bytes >= minimumArchiveBytes) {
+      const id = key(member)
+      if ((longest.get(id)?.bytes ?? 0) < member.bytes) longest.set(id, member)
+    }
+  }
+  const objects = new Map<string, NativeWork>()
+  for (const { manifest } of entries) for (const source of manifest.sources) {
+    if (source.id !== providerSource) continue
+    for (const member of source.members) {
+      if (member.bytes < minimumArchiveBytes || excluded.has(member.sha256)) continue
+      const donor = longest.get(key(member)), work = objects.get(member.sha256) ?? { bytes: member.bytes }
+      if (work.bytes !== member.bytes) invalid('Retained history sizes disagree.')
+      if (donor && donor.bytes > member.bytes) work.longer = { sha256: donor.sha256, bytes: donor.bytes }
+      objects.set(member.sha256, work)
+    }
+  }
+  // Store one traversal of distinct digests, never the manifests or original paths.
+  const catalog = recoveryDigest(JSON.stringify(entries.map(entry => entry.hash))), positions = new Map<string, number>()
+  const items = [...objects].sort(([a, l], [b, r]) => l.bytes - r.bytes || a.localeCompare(b)).map(([sha256, work], index) => {
+    const cursor = recoveryDigest(catalog + sha256)
+    const fallback = work.longer && work.bytes < archiveSizeLimit ? recoveryDigest(catalog + sha256 + ':compress') : null
+    positions.set(cursor, index)
+    if (fallback) positions.set(fallback, index)
+    return { sha256, work, cursor, fallback }
+  })
+  const manifests = entries.map(({ generationId, revision }) => ({ generationId, revision }))
+  return { revision, manifests, positions, items }
+}
+
 const retentionPoint = ({ generationId, createdAt }: RecoveryRetentionPoint): RecoveryRetentionPoint => ({ generationId, createdAt })
 function isOrdinaryGenerationCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
@@ -149,6 +187,7 @@ export class AgentMuxStorageRecovery {
   private optimizing: AbortController | undefined
   private maintaining: Promise<void> | undefined
   private unconfirmedObject: RecoveryDigest | undefined
+  private optimizationPlan: ReturnType<typeof nativeOptimizationPlan> | undefined
   constructor(readonly directory: string, readonly namespace: string, sources: readonly RecoverySource[], private readonly defaultRetention = defaultOrdinaryGenerations,
     readonly inputCuts?: RecoveryInputCuts) {
     if (!isAbsolute(directory) || !namespace || !isOrdinaryGenerationCount(defaultRetention)) invalid('Recovery requires its original namespace and a positive ordinary generation count.')
@@ -199,6 +238,7 @@ export class AgentMuxStorageRecovery {
   }
   async dispose(): Promise<void> {
     this.disposed = true
+    this.optimizationPlan = undefined
     this.stopAutomatic()
     await this.capturing?.catch(() => {})
     await this.maintaining
@@ -1007,6 +1047,7 @@ export class AgentMuxStorageRecovery {
   private scheduleNativeWork(bytes: number) {
     if (!this.nativeWork.size && !this.unconfirmedObject) return
     this.scheduler?.scheduleMaintenance(() => {
+      if (this.maintaining) return this.scheduleNativeWork(bytes)
       const cost: CaptureCost = { hashedBytes: 0, elapsedMs: 0 }
       this.maintaining = this.withOwnerLock('maintenance', () => automaticCapture.run(true, async () => {
         if (this.disposed || this.manualOnly) return
@@ -1022,60 +1063,127 @@ export class AgentMuxStorageRecovery {
       })
     }, bytes)
   }
+  /** One explicit, interruptible pass. No capture, subscription or background continuation. */
+  async optimizeNativeHistory(input: { cursor?: string } = {}, signal?: AbortSignal): Promise<RecoveryOptimization> {
+    signal?.throwIfAborted()
+    if (this.disposed || this.capturing || this.maintaining)
+      throw new AgentMuxError('Retry at the idle original recovery owner.', 'STORAGE_RECOVERY_BUSY')
+    if (process.platform !== 'darwin') return { outcome: 'unsupported', probed: 0, hashedBytes: 0, archiveReadBytes: 0, nextCursor: null }
+    const controller = this.optimizing = new AbortController()
+    const cancellation = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
+    const operation = this.withOwnerLock('maintenance', () => automaticCapture.run(true, () =>
+      this.optimizeRetainedArchives(input.cursor, cancellation)))
+    // Foreground writes abort and join maintenance. Its errors belong only to
+    // the explicit request and must never reject the waiting writer.
+    this.maintaining = operation.then(() => {}, () => {})
+    try { return await operation }
+    finally { this.optimizing = undefined; this.maintaining = undefined }
+  }
+  private async optimizeRetainedArchives(cursor: string | undefined, signal: AbortSignal): Promise<RecoveryOptimization> {
+    signal.throwIfAborted()
+    const directory = join(this.directory, 'generations')
+    const revision = await this.generationDirectoryStamp(directory)
+    const cached = cursor === undefined ? undefined : this.optimizationPlan
+    this.optimizationPlan = undefined
+    const traversal = cached ?? nativeOptimizationPlan(await this.retentionEntries(), revision)
+    const plan = traversal.items
+    let index = cursor === undefined ? 0 : traversal.positions.get(cursor) ?? -1
+    const stale = () => new AgentMuxError('The retained history changed. Restart without a cursor.', 'RECOVERY_OPTIMIZATION_CURSOR_STALE')
+    if (index < 0 || revision !== traversal.revision) throw stale()
+    try { await this.confirmManifestRevisions(traversal.manifests) }
+    catch (error) { if (cached) throw stale(); throw error }
+    if (revision !== await this.generationDirectoryStamp(directory)) throw stale()
+    signal.throwIfAborted()
+    const cost: CaptureCost = { elapsedMs: 0, hashedBytes: 0 }
+    let probed = 0
+    const receipt = (outcome: RecoveryOptimization['outcome'], nextCursor = plan[index]?.cursor ?? null) => {
+      if (nextCursor && !this.disposed) this.optimizationPlan = traversal
+      return { outcome, probed, hashedBytes: cost.hashedBytes, archiveReadBytes: cost.archiveReadBytes ?? 0, nextCursor }
+    }
+    if (this.unconfirmedObject) {
+      const member = this.unconfirmedObject
+      if (!plan.some(item => item.sha256 === member.sha256))
+        throw new AgentMuxError('Another replacement still needs confirmation.', 'RECOVERY_COMPACTION_UNCONFIRMED')
+      probed++
+      await this.confirmReplacement(member, cost)
+      return receipt('retry', cursor ?? plan[index]?.cursor ?? null)
+    }
+    while (index < plan.length && probed < archiveProbeLimit) {
+      signal.throwIfAborted()
+      const { sha256, work, fallback } = plan[index++]!
+      const attempt = cursor === fallback ? { bytes: work.bytes } : { ...work }
+      probed++
+      const result = await this.compactArchive(sha256, attempt, cost, signal)
+      if (result === 'prefix-miss' && fallback) return receipt(result, fallback)
+      if (result !== 'skipped' || cost.hashedBytes || cost.archiveReadBytes) return receipt(result)
+    }
+    return receipt('skipped')
+  }
+  private async confirmReplacement(member: RecoveryDigest, cost: CaptureCost) {
+    const confirmed = await this.verifyObject(member, true, cost)
+    await syncFile(this.blobPath(member.sha256))
+    if (await this.verifyObject(member, false, cost) === confirmed) {
+      confirmed.published = true
+      this.unconfirmedObject = undefined
+    }
+  }
+  private async compactArchive(sha256: string, work: NativeWork, cost: CaptureCost, signal: AbortSignal,
+    stage?: string): Promise<RecoveryOptimization['outcome']> {
+    const { bytes } = work
+    // Cold discovery only reads manifests. Probe allocation before hashing,
+    // including on explicit requests where cached physical versions can be old.
+    let checked = this.objectChecks.get(sha256)
+    if (!stage || !checked) {
+      if (!work.longer && !work.original && bytes >= archiveSizeLimit) return 'skipped'
+      if (!await isPrivateRecoveryArchive(this.blobPath(sha256), bytes, !!work.longer)) return 'skipped'
+      await requireRecoverySpace(stage ?? this.directory, work.longer || work.original ? 0n : BigInt(bytes))
+      signal.throwIfAborted()
+      checked = await this.verifyObject({ sha256, bytes }, false, cost)
+      signal.throwIfAborted()
+    }
+    if (work.longer && checked.prefixMiss === work.longer.sha256) delete work.longer
+    if (checked.storage === 'no-gain' && !work.longer && !work.original) return 'skipped'
+    const output = stage ?? join(await this.captureStagingDirectory(), mintObjectId())
+    if (!stage) await mkdir(output, { recursive: true, mode: 0o700 })
+    try {
+      const result = await compactRecoveryObject(this.blobPath(sha256), output, { sha256, bytes, stamp: checked.stamp },
+        work.original, cost, signal, work.longer && { path: this.blobPath(work.longer.sha256), bytes: work.longer.bytes },
+        checked.storage === 'no-gain')
+      if (typeof result === 'object') {
+        this.objectChecks.set(sha256, { bytes, stamp: result.stamp, published: true, ...(result.compressed ? { storage: 'compressed' as const } : {}) })
+        return result.compressed ? 'compressed' : 'shared'
+      }
+      if (result === 'prefix-miss' && work.longer) checked.prefixMiss = work.longer.sha256
+      if (result === 'compressed' || result === 'no-gain') checked.storage = result
+      return result === 'skip' || result === 'compressed' ? 'skipped' : result
+    } catch (error) {
+      if (issueCode(error) === 'RECOVERY_COMPACTION_UNCONFIRMED') {
+        this.objectChecks.delete(sha256)
+        this.unconfirmedObject = { sha256, bytes }
+      }
+      throw error
+    } finally { if (!stage) await this.releaseCaptureStage(output) }
+  }
   private async compactNativeHistory(stage: string, cost: CaptureCost) {
     if (this.disposed || this.manualOnly) return
     const controller = this.optimizing = new AbortController(), start = performance.now()
     try {
-      if (this.unconfirmedObject) {
-        const member = this.unconfirmedObject
-        const confirmed = await this.verifyObject(member, true, cost)
-        await syncFile(this.blobPath(member.sha256))
-        if (await this.verifyObject(member, false, cost) === confirmed) {
-          confirmed.published = true
-          this.unconfirmedObject = undefined
-        }
-        return
-      }
+      if (this.unconfirmedObject) return await this.confirmReplacement(this.unconfirmedObject, cost)
       // A skipped object may already have consumed a full verification read.
       // Only metadata probes can share this maintenance turn.
       const initialHashed = cost.hashedBytes
       let probes = 0
       for (const [sha256, work] of this.nativeWork) {
-        if (controller.signal.aborted || cost.hashedBytes !== initialHashed || ++probes > 16) return
+        if (controller.signal.aborted || cost.hashedBytes !== initialHashed || ++probes > archiveProbeLimit) return
         this.nativeWork.delete(sha256)
-        const { bytes } = work
         try {
-          // Cold discovery only reads the manifests. Never rehash shared history
-          // to discover that it is already ineligible for compression.
-          let checked = this.objectChecks.get(sha256)
-          if (!checked) {
-            if (!work.longer && !work.original && bytes >= archiveSizeLimit) continue
-            if (!await isPrivateRecoveryArchive(this.blobPath(sha256), bytes, !!work.longer)) continue
-            await requireRecoverySpace(stage, work.longer || work.original ? 0n : BigInt(bytes))
-            checked = await this.verifyObject({ sha256, bytes }, false, cost)
-            controller.signal.throwIfAborted()
-          }
-          const { stamp } = checked
-          const result = await compactRecoveryObject(this.blobPath(sha256), stage, { sha256, bytes, stamp },
-            work.original, cost, controller.signal, work.longer && { path: this.blobPath(work.longer.sha256), bytes: work.longer.bytes },
-            checked.storage === 'no-gain')
-          if (result === 'skip') continue
-          if (result === 'prefix-miss') {
-            if (work.longer) checked.prefixMiss = work.longer.sha256
-            // A rewrite is not an append. Give the ordinary compressor a
-            // separate bounded turn, never two full reads in the same turn.
-            if (checked.storage !== 'no-gain') this.nativeWork.set(sha256, { bytes })
-          } else if (result === 'compressed' || result === 'no-gain') {
-            checked.storage = result
-            if (result === 'compressed') continue
-          } else if (result === 'retry') {
-            if (!work.retry && !controller.signal.aborted) this.nativeWork.set(sha256, { ...work, retry: true })
-          } else this.objectChecks.set(sha256, { bytes, stamp: result.stamp, published: true, ...(result.compressed ? { storage: 'compressed' as const } : {}) })
+          const result = await this.compactArchive(sha256, work, cost, controller.signal, stage)
+          if (result === 'skipped') continue
+          if (result === 'prefix-miss' && this.objectChecks.get(sha256)?.storage !== 'no-gain')
+            this.nativeWork.set(sha256, { bytes: work.bytes })
+          if (result === 'retry' && !work.retry && !controller.signal.aborted) this.nativeWork.set(sha256, { ...work, retry: true })
         } catch (error) {
-          if (issueCode(error) === 'RECOVERY_COMPACTION_UNCONFIRMED') {
-            this.objectChecks.delete(sha256)
-            this.unconfirmedObject = { sha256, bytes }
-          } else if (!this.disposed && !this.manualOnly) {
+          if (issueCode(error) !== 'RECOVERY_COMPACTION_UNCONFIRMED' && !this.disposed && !this.manualOnly) {
             if (controller.signal.aborted) this.nativeWork.set(sha256, work)
             else if (!work.retry) this.nativeWork.set(sha256, { ...work, retry: true })
           }
