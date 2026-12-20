@@ -16,7 +16,11 @@ Only the original local user can read the inventory or manage batches. An Agent 
 inherit these rights from a plan. Existing single-target controls keep their own rules.
 
 1. Read `amux automation list --input FILE` with `{"scope":{"kind":"authorized"},"view":"all"}`.
-   Check coverage. Page by copying nextCursor to cursor with the same scope and filters.
+   Check coverage. Page by copying nextCursor to cursor with the same scope, filters and window.
+   For calendar times, add `window:{from,to}` in UTC Unix milliseconds, inclusive from
+   and exclusive to, up to 50 days. Only schedule rows supply `occurrences`.
+   A projected interval's `repeat.count` includes its first time. Keep `originalAt`
+   for moved slots. Exclude overdue or `forecastBlocked` deadlines from forecasts.
    For a Mote scope, use `{"kind":"mote","id":"<homeRef>"}` with the opaque homeRef
    returned by this Host. A path, Space ID or name cannot select a Home.
    For an Agent's schedule or progress rule, keep `agentSessionId` for history.

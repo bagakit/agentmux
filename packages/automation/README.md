@@ -17,6 +17,20 @@ const page = parseAutomationResult('automation.list', {
 An empty page with unavailable coverage leaves the source unknown. Copy
 `nextCursor` into the same query to continue. A row describes a rule and its
 last observed occurrence. The next eligible time cannot guarantee delivery.
+For a team calendar, include an optional `window` with `from` (inclusive)
+and `to` (exclusive) in UTC milliseconds, at most 50 days apart. Keep this
+window when following a cursor. The owner projects only schedules on the
+returned page. An empty `occurrences` array means no occurrence in range.
+A missing array on a schedule means its calendar is unavailable. Check
+coverage and remaining pages before interpreting totals. A `next-due`
+entry with `forecastBlocked` is not a confirmed future plan. A paused
+schedule with `inputUnconfirmed` keeps the original deadline available
+for receipt inspection. For direct and group `assignment` rows the target
+is the coordinating Mote. Only a matching `publishedAt` confirms publication
+to the conversation. It says nothing about member delivery. A compact
+`repeat.count` includes its first occurrence. Read `originalAt` for moved
+entries. The directory never includes the private instruction.
+
 Use `automationRuleKey(ref)` for comparisons and keep the original typed
 `ref` and opaque `basis` for operations. The execution destination can differ
 from the Host that owns the rule. Pass the original owner as the fourth

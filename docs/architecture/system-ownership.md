@@ -105,6 +105,8 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 
 [Host 目录](../../apps/host/src/automation-workspace.ts)只查订阅和规则所需的元数据，消息未读计算留给完整的 Context 查询。本页缺少会话标识的 Agent 事件按持久 Agent 去重读取原绑定，读不到仍返回原规则。[Desktop 身份投影](../../apps/desktop/src/renderer/src/components/automation/automation-agents.tsx)按原 Host 和会话标识匹配已加载的名称、首条输入标题或历史元数据。已知变更范围时只更新相关身份，工作区沿用 Focus 索引。名称和头像不参与投递、路由、授权和草稿键的计算。
 
+团队日历在原 `automation.list` 请求中传可选的半开日期区间。Host 先按原权限、条件和游标选出一页，再用 [Core 时间投影](../../packages/core/src/schedule-calendar.ts) 计算本页发生项。结果只增加公开时间、修订及预测资格，不随目录返回私有指令。旧请求保持原形。Desktop 按连接和原规则引用区分同名项，保留日期区间与游标的对应关系。[团队日历](../../apps/desktop/src/renderer/src/components/automation/TeamCalendar.tsx)与 Mote 共用[日期网格](../../apps/desktop/src/renderer/src/components/CalendarGrid.tsx)，按可见民用时间区间切分紧凑重复项。目录、计数和日期筛选不新增持久化状态或调度计时器。
+
 [共享展示组件](../../packages/client-ui/src/automation/index.ts)消费已授权的摘要、回调和批次控制器。全局目录与 Mote 的近期日程共用[日程行](../../packages/client-ui/src/components/ScheduleListItem.tsx)。调用方提供各自有权读取的标题、时间与操作。列表沿用目录分页，不按行请求正文，也不为各目标挂载日历。远端请求由 Main 核对原连接和 Runtime 身份，沿该 Runtime 的原实例调用。从列表查看单条远端日程时，和批次预览、提交、核对一样，均沿用原连接及 Runtime 身份。客户端不解释原触发策略。详见[全局和会话入口](../design/behavior/conversation-input.md#全局-automation-与会话安排)。
 
 **Automation 持有时间规则和事件规则，各自只存自己的执行事实。** [设置目录](../settings-catalog.md#automation)和 [Mote 日历](../design/behavior/motes-and-coordination.md#mote-安排日历)是控制与阅读入口。Messages 管理收发与对话偏好。需要提交输入的时间安排从 Host 进入 Core 的输入事务，界面是否打开不参与准入。
