@@ -1,20 +1,30 @@
 import { rpcRecord } from '../rpc-data.js'
 import { id, integer, invalid, protocol, type ContextSignal } from './human.js'
 
-export type ContextHistoryFormat = true | 'styled' | 'detailed'
+export type ContextHistoryFormat = true | 'styled' | 'detailed' | 'structured'
+
+export function isDetailedHistory(format: unknown) {
+  return format === 'detailed' || format === 'structured'
+}
 
 export function isStyledHistory(format: unknown) {
-  return format === 'styled' || format === 'detailed'
+  return format === 'styled' || isDetailedHistory(format)
 }
 
 const marks = ['bold', 'italic', 'underline', 'strike', 'code'] as const
 const roles = ['title', 'subtitle', 'action', 'note', 'quote', 'divider', 'mention'] as const
 const tones = ['info', 'success', 'warning', 'danger'] as const
+const structuredRoles = [...roles, 'tag', 'emoji', 'person'] as const
+const structuredTones = [...tones, 'neutral', 'purple', 'teal', 'pink', 'yellow', 'orange'] as const
+const alignments = ['left', 'center', 'right'] as const
+type Alignment = typeof alignments[number]
 
 /** Connectors choose authored emphasis and roles. No executable controls or CSS. */
 export type ContextMessageStyle = {
-  role?: typeof roles[number]
-  tone?: typeof tones[number]
+  role?: typeof structuredRoles[number]
+  tone?: typeof structuredTones[number]
+  align?: Alignment
+  level?: 1 | 2 | 3 | 4 | 5 | 6
   marks?: (typeof marks[number])[]
 }
 
@@ -22,8 +32,9 @@ type Disclosure = { size: number; expanded: boolean; titleSize?: number }
 
 /** A read-only rendering of one stored version. Binary references never carry a URL. */
 export type ContextMessagePart =
-  | { kind: 'text'; text: string; format?: 'markdown' | 'code' | 'literal'; style?: ContextMessageStyle; disclosure?: Disclosure }
-  | { kind: 'table'; header: string[]; rows: string[][]; markdownColumns?: number[] }
+  | { kind: 'text'; text: string; format?: 'markdown' | 'code' | 'literal'; style?: ContextMessageStyle; disclosure?: Disclosure; language?: string }
+  | { kind: 'table'; header: string[]; rows: string[][]; markdownColumns?: number[]; align?: (Alignment | null)[] }
+  | { kind: 'columns'; sizes: number[]; weights?: number[] }
   | { kind: 'link'; text: string; href: string; style?: ContextMessageStyle; disclosure?: Disclosure }
   | { kind: 'image' | 'file' | 'audio' | 'video'; resourceId: string; name?: string }
 
@@ -38,7 +49,7 @@ export function contextTableText({ header, rows }: Table) {
 
 /** Formatting belongs to an opted-in read. Never rewrite the stored message. */
 export function legacyContextParts(parts: ContextMessagePart[]): ContextMessagePart[] {
-  return parts.map(part => {
+  return parts.filter(part => part.kind !== 'columns').map(part => {
     if (part.kind === 'table') return { kind: 'text', text: contextTableText(part) }
     if (part.kind === 'text' && (part.format || part.style || part.disclosure)) return { kind: 'text', text: part.text }
     if (part.kind === 'link' && (part.style || part.disclosure)) return { kind: 'link', text: part.text, href: part.href }
@@ -47,9 +58,13 @@ export function legacyContextParts(parts: ContextMessagePart[]): ContextMessageP
 }
 
 function checkTable(value: unknown, format?: ContextHistoryFormat) {
-  const table = rpcRecord(value, ['kind','header','rows','markdownColumns'], protocol)
+  const table = rpcRecord(value, ['kind','header','rows','markdownColumns','align'], protocol)
   const {header, rows, markdownColumns} = table
   if (!Array.isArray(header) || !header.length || !Array.isArray(rows) || header.length * (rows.length + 1) > 2048) invalid()
+  if ('align' in table) {
+    if (format !== 'structured' || !Array.isArray(table.align) || table.align.length !== header.length) invalid()
+    for (const align of table.align) if (align !== null && !alignments.includes(align)) invalid()
+  }
   if ('markdownColumns' in table) {
     if (!isStyledHistory(format) || !Array.isArray(markdownColumns) || !markdownColumns.length) invalid()
     let previous = -1
@@ -66,11 +81,13 @@ function checkTable(value: unknown, format?: ContextHistoryFormat) {
   if (!text.trim() || text.length > 65536) invalid()
 }
 
-function checkStyle(value: unknown) {
-  const style = rpcRecord(value, ['role', 'tone', 'marks'], protocol)
+function checkStyle(value: unknown, structured: boolean) {
+  const style = rpcRecord(value, structured ? ['role', 'tone', 'marks', 'align', 'level'] : ['role', 'tone', 'marks'], protocol)
   if (!Object.keys(style).length) invalid()
-  if ('role' in style && !roles.some(role => role === style.role)) invalid()
-  if ('tone' in style && !tones.some(tone => tone === style.tone)) invalid()
+  if ('role' in style && !(structured ? structuredRoles : roles).some(role => role === style.role)) invalid()
+  if ('tone' in style && !(structured ? structuredTones : tones).some(tone => tone === style.tone)) invalid()
+  if ('align' in style && !alignments.some(align => align === style.align)) invalid()
+  if ('level' in style && (style.role !== 'title' || integer(style.level, protocol, 1) > 6)) invalid()
   if ('marks' in style) {
     const list = style.marks
     if (!Array.isArray(list) || !list.length || list.length > marks.length || new Set(list).size !== list.length ||
@@ -87,18 +104,38 @@ export function checkParts(parts: unknown, event: ContextSignal, format?: Contex
     while (index === boundaries.at(-1)) boundaries.pop()
     const { kind } = rpcRecord(value, undefined, protocol)
     if (index < titleEnd && kind !== 'text' && kind !== 'link') invalid()
-    if (kind === 'table') checkTable(value, format)
+    if (kind === 'columns') {
+      const row = rpcRecord(value, ['kind','sizes','weights'], protocol)
+      if (format !== 'structured' || !Array.isArray(row.sizes) || row.sizes.length < 2) invalid()
+      if ('weights' in row) {
+        if (!Array.isArray(row.weights) || row.weights.length !== row.sizes.length) invalid()
+        for (const weight of row.weights) if (integer(weight, protocol, 1) > 100) invalid()
+      }
+      // A nested section or row must end within its own column. Closing a
+      // column exposes the next boundary on the same stack as disclosures.
+      const limit = boundaries.at(-1)!
+      const ends = []
+      let end = index + 1
+      for (const size of row.sizes) {
+        end += integer(size, protocol, 1)
+        if (end > limit) invalid()
+        ends.push(end)
+      }
+      boundaries.push(...ends.reverse())
+    } else if (kind === 'table') checkTable(value, format)
     else if (kind === 'text' || kind === 'link') {
-      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href','style','disclosure'] : ['kind','text','format','style','disclosure'], protocol)
+      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href','style','disclosure'] : ['kind','text','format','style','disclosure','language'], protocol)
+      if ('language' in part && (format !== 'structured' || part.format !== 'code' ||
+          typeof part.language !== 'string' || !/^[a-zA-Z0-9_+#.-]{1,48}$/u.test(part.language))) invalid()
       if ('style' in part) {
         if (!isStyledHistory(format)) invalid()
-        checkStyle(part.style)
+        checkStyle(part.style, format === 'structured')
       }
       if ('format' in part && part.format !== 'markdown' && part.format !== 'code' && !(format && part.format === 'literal')) invalid()
       if (typeof part.text !== 'string' || !part.text || part.text.length > 65536) invalid()
       if ('disclosure' in part) {
         const disclosure = rpcRecord(part.disclosure, ['size','expanded','titleSize'], protocol)
-        if (format !== 'detailed' || index < titleEnd || (part.style as ContextMessageStyle | undefined)?.role !== 'title' ||
+        if (!isDetailedHistory(format) || index < titleEnd || (part.style as ContextMessageStyle | undefined)?.role !== 'title' ||
             part.format === 'code' || !part.text.trim() || typeof disclosure.expanded !== 'boolean') invalid()
         titleEnd = index + ('titleSize' in disclosure ? integer(disclosure.titleSize, protocol, 2) : 1)
         const end = titleEnd + integer(disclosure.size, protocol, 1)

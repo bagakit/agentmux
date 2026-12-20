@@ -1,4 +1,4 @@
-import { checkParts, checkResource, isStyledHistory, type ContextHistoryFormat, type ContextMessagePart } from './message-content.js'
+import { checkParts, checkResource, isDetailedHistory, isStyledHistory, type ContextHistoryFormat, type ContextMessagePart } from './message-content.js'
 import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
 import { parseSearch, parseSearchResult, searchVersion, type ContextSearch, type ContextSearchResult } from './search.js'
@@ -207,7 +207,8 @@ export function parseHumanSource(value: unknown, rich?: ContextHistoryFormat): H
   if ('displayName' in p && !isConversationName(p.displayName)) invalid()
   if ('selfSenderId' in p) id(p.selfSenderId)
   if ('canReadRichHistory' in p && p.canReadRichHistory !== true && !isStyledHistory(p.canReadRichHistory)) invalid()
-  if (p.canReadRichHistory === 'detailed' && rich !== 'detailed') invalid()
+  if (p.canReadRichHistory === 'structured' && rich !== 'structured') invalid()
+  if (p.canReadRichHistory === 'detailed' && !isDetailedHistory(rich)) invalid()
   for (const field of ['canCollectTopic', 'canPreviewImages']) if (field in p && p[field] !== true) invalid()
   if ('backgroundSource' in p) checkBackgroundSource(source, parseContextSource(p.backgroundSource))
   id(p.revision)
@@ -370,7 +371,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
           for (const field of ['alternateName','jobTitle']) {
             if (!(field in person)) continue
             const text = id(person[field])
-            if (request.rich !== 'detailed' || text.length > 256 || /\p{Cc}/u.test(text)) invalid()
+            if (!isDetailedHistory(request.rich) || text.length > 256 || /\p{Cc}/u.test(text)) invalid()
           }
           if ('avatarDataUrl' in person) {
             const image = person.avatarDataUrl

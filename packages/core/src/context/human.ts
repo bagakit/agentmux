@@ -34,7 +34,7 @@ export type UserContextChannel = {
   readonly capabilities?: readonly ContextCapability[]
   /** Omit for the standard chat events. */
   /** Decode stored content without making a network request. */
-  messageParts?(event: ContextSignal, rich?: boolean | 'styled'): import('./message-content.js').ContextMessagePart[] | undefined
+  messageParts?(event: ContextSignal, rich?: boolean | 'styled' | 'structured'): import('./message-content.js').ContextMessagePart[] | undefined
   resourceKeys?(original: Pick<ContextSignal, 'kind' | 'text' | 'mentionLabels'>): readonly string[] | undefined
   resource?(source: ContextSource, event: ContextSignal, resourceId: string, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<Uint8Array>
   readonly automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[]
