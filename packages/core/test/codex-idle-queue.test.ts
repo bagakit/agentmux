@@ -4,11 +4,11 @@ import { WebSocketServer } from 'ws'
 import { prepareCodexNativeInput } from '../src/providers/codex-native-input.js'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
 
-const locator = vi.hoisted(() => ({ endpoint: '' }))
+const locator = vi.hoisted(() => ({ endpoint: '', hold: undefined as Promise<void> | undefined }))
 vi.mock('../src/agent-native-process.js', () => ({ nativeProcessBirth: async (pid: number) => `original-birth-${pid}`,
-  nativeProcessTcpListeners: async () => [{ processId: 4321, endpoint: locator.endpoint }] }))
+  nativeProcessTcpListeners: async () => { await locator.hold; return [{ processId: 4321, endpoint: locator.endpoint }] } }))
 const closes: Array<() => Promise<unknown>> = []
-afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks() })
+afterEach(async () => { locator.hold = undefined; for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks() })
 const source = { providerId: 'codex', nativeSessionId: 'original-thread' }, prompt = 'Original frozen reference notification'
 const actor = { protocolId: 'codex-app-server-v2-0.163', actorId: 'original-actor', lifecycleOperationId: 'original-lifecycle', token: 'a'.repeat(64), launch: { command: 'codex', args: [] } }
 
@@ -44,14 +44,16 @@ async function fixture(options: { lostAck?: boolean; conflict?: 'client-id' | 'w
     })
   })
   closes.push(async () => { for (const socket of server.clients) socket.terminate(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) })
+  const costs: [number, number | undefined][] = []
   const prepare = async (idleOnly = true, expectedTurnId?: string) => {
-    const result = await prepareCodexNativeInput({ processId: 1234, nativeActor: actor, workspacePath: '.', signal: new AbortController().signal },
+    const result = await prepareCodexNativeInput({ processId: 1234, nativeActor: actor, workspacePath: '.', signal: new AbortController().signal,
+      onDispatchTiming: (check, request) => costs.push([check, request]) },
       { ...source, ...(idleOnly ? { idleOnly: true } : {}), ...(expectedTurnId ? { expectedTurnId } : {}) })
     closes.push(async () => result.dispose())
     return result
   }
   const correlation = createNativeInputCorrelation({ kind: 'prompt', agentSessionId: 'recipient', expectedRun: { runId: 'original-run' }, submissionId: 'original-notification' })
-  return { prepare, correlation, requests, authorization, queued, thread }
+  return { prepare, correlation, requests, authorization, queued, thread, costs }
 }
 
 it.each([false, true])('sends only the exact frozen native queue input even when active=%s; never starts another queue item', async active => {
@@ -117,4 +119,30 @@ it('retains input eligibility for an explicitly loaded system-error thread', asy
   const f = await fixture(); f.thread.status = { type: 'systemError' }
   const prepared = await f.prepare(false)
   await expect(prepared.send(prompt, { ...prepared.plan, clientCorrelation: f.correlation })).resolves.toMatchObject({ outcome: 'admitted' })
+})
+
+it.for([true, false])('overlaps independent dispatch checks on an authenticated socket without sending early (queue=%s)', async (idleOnly, { task }) => {
+  const f = await fixture(), prepared = await f.prepare(idleOnly)
+  const reads = () => f.requests.filter(r => r.method === 'thread/read').length
+  const mutations = () => f.requests.filter(r => r.method === 'turn/start' || r.method === 'thread/queue/add')
+  const initial = reads()
+  let release!: () => void
+  locator.hold = new Promise<void>(resolve => { release = resolve })
+  const sending = prepared.send(prompt, { ...prepared.plan, clientCorrelation: f.correlation })
+  try {
+    await vi.waitFor(() => expect(reads()).toBe(initial + 1), { timeout: 1500 })
+    expect(mutations()).toEqual([])
+  } finally { release(); await sending }
+  expect(mutations()).toHaveLength(1)
+  expect(f.costs).toEqual([[expect.any(Number), expect.any(Number)]])
+  Object.assign(task.meta, { benchmark: { readsOverlapped: reads() - initial, mutations: mutations().length } })
+})
+
+it('does not dispatch when the original listener changes during the loaded thread check', async () => {
+  const f = await fixture(), prepared = await f.prepare(false)
+  locator.endpoint = 'ws://127.0.0.1:1'
+  await expect(prepared.send(prompt, { ...prepared.plan, clientCorrelation: f.correlation }))
+    .rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
+  expect(f.requests.some(r => r.method.startsWith('turn/'))).toBe(false)
+  expect(f.costs).toEqual([[expect.any(Number), undefined]])
 })

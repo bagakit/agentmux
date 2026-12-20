@@ -395,6 +395,7 @@
     "session-metadata-cas": "packages/core/test/session-admission-write-cost.test.ts",
     "message-route-restoration": "packages/core/test/queue-restoration-publication.test.ts",
     "message-journal-contract": "packages/core/test/agent-global-message-queue.test.ts",
+    "native-dispatch-overlap": "packages/core/test/codex-idle-queue.test.ts",
     "prompt-lane-timing": "packages/core/test/input-lane-evidence.test.ts",
     "message-queue-pressure": "packages/core/test/agent-global-message-queue-pressure.test.ts",
     "derive-original-context": "packages/core/test/agent-context.test.ts",
@@ -633,6 +634,7 @@
       "routed-launch-authority",
       "session-metadata-cas",
       "derive-original-context",
+      "native-dispatch-overlap",
       "prompt-lane-timing",
       "message-queue-pressure",
       "exact-takeover-recipient-observation",
@@ -907,5 +909,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "f478fb3b271e515a14d67b85a52ed8f9101b8c2e5c6da1d8d4ed64a50a739260"
+  "revision": "94e1c991ca48118d7ffbb2fa99b2ea4a12b2e79d73521a220daa4d685861ad78"
 }

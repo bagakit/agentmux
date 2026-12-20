@@ -82,11 +82,15 @@ it.each(['same process', 'different process'] as const)('retains the original ru
   })
   const send = vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'turn' }))
   const prepare = vi.fn()
-  inner.providers.get('codex').prepareNativeInput = async () => {
+  inner.providers.get('codex').prepareNativeInput = async context => {
     prepare()
     entered.resolve(); await release.promise
     return { plan: { kind: 'native-rpc', protocolId: 'fixture-native', sourceId: JSON.stringify(['codex', 'thread']),
-      actorId: 'actor', threadId: 'thread', operation: 'start-or-steer' }, assertCurrent: async () => {}, send, dispose: () => {} }
+      actorId: 'actor', threadId: 'thread', operation: 'start-or-steer' }, assertCurrent: async () => {}, send: async () => {
+        ms += 8
+        context.onDispatchTiming?.(3, 5)
+        return send()
+      }, dispose: () => {} }
   }
   const hosted = await hostedTestClient(h.client)
   let owner: AgentMuxControlServer | undefined, publicClient: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
@@ -133,8 +137,9 @@ it.each(['same process', 'different process'] as const)('retains the original ru
         .toMatchObject({ failure: { code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' } })
       return
     }
-    expect(retried[0]).toMatchObject({ result: 'completed', serviceMs: 41, phases: {
-      operation: 41, 'submission-store': 41, 'input-authority': 17, 'input-receipt': 24
+    expect(retried[0]).toMatchObject({ result: 'completed', serviceMs: 49, phases: {
+      operation: 49, 'submission-store': 49, 'provider-send': 8, 'provider-send-check': 3, 'provider-request': 5,
+      'input-authority': 17, 'input-receipt': 24
     } })
     for (const phase of ['submission-store', 'session-state', 'input-authority', 'input-claim', 'provider-verify', 'provider-send', 'provider-cleanup', 'input-receipt'] as const) {
       expect(retried[0]!.phases[phase], phase + ' must be measured at its real consumer').not.toBeNull()
