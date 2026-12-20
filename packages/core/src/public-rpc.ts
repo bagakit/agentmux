@@ -245,7 +245,10 @@ export type AgentMuxRpcEndpoint =
   | { transport: 'unix'; path: string }
   | { transport: 'http'; url: string; token?: string }
   | AgentMuxRpcRemoteEndpoint
-export type AgentMuxRpcSessionTarget = AgentMuxAgentSessionLookup | { kind: 'self' }
+export type AgentMuxRpcSessionTarget =
+  | Exclude<AgentMuxAgentSessionLookup, { kind: 'agent-session' }>
+  | { kind: 'agent-session'; agentSessionId: string; hostId?: string }
+  | { kind: 'self' }
 export type AgentMuxRpcUnavailable = { code: string; message: string; recovery: string }
 export type AgentMuxRpcGoalFilters = {
   goalId?: string; projectId?: string; agentSessionId?: string; assigneeSessionId?: string; supervisorSessionId?: string;

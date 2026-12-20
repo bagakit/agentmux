@@ -769,7 +769,9 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         record(p, method === 'whoami' ? ['session', 'status', 'view', 'unavailable'] : ['routeHostId', 'session', 'status', 'displayName', 'unavailable', 'parent'])
         const session = parseRpcAgentSession(p.session), target = method === 'whoami' ? { kind: 'self' } : record(input.target)
         if (p.parent !== undefined && !isDeepStrictEqual(p.parent, agentCreationParent(session))) fail()
-        if (target.kind === 'agent-session' && !rpcSessionTargetMatches(target.agentSessionId, session.agentSessionId) ||
+        if (target.kind === 'agent-session' && (target.hostId === undefined
+          ? !rpcSessionTargetMatches(target.agentSessionId, session.agentSessionId)
+          : target.hostId !== p.routeHostId || target.agentSessionId !== session.agentSessionId) ||
           target.kind === 'self' && !rpcSessionTargetMatches('self', session.agentSessionId, credentials) ||
           target.kind === 'run' && runRef(target.run).runId !== session.run.runId) fail()
         if (target.kind === 'provider-native' || target.kind === 'acp-native') {

@@ -1211,7 +1211,7 @@ export class AgentMuxRpcService {
     if (exactOwners.length === 1) return { ...exactOwners[0]!, unavailable: exactIssues }
     if (exactIssues.length) throw new AgentMuxError('Exact Session metadata is unconfirmed. Keep its original identity; no prefix owner was guessed.',
       exactIssues.some(issue => issue.code === 'RUNTIME_UNAVAILABLE') ? 'RUNTIME_UNAVAILABLE' : 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
-    if (exactOnly) throw new AgentMuxError('The exact caller Session is not present on the observed Hosts. No inventory was scanned.', 'UNKNOWN_AGENT_SESSION')
+    if (exactOnly) throw new AgentMuxError('The exact Session is not present on the observed Hosts. No inventory was scanned.', 'UNKNOWN_AGENT_SESSION')
     // Only confirmed exact absence permits the original prefix inventory semantics.
     const observed = await Promise.allSettled(scopes.map(async scope => {
       const sessions = await this.ownedSessions(scope)
@@ -5103,20 +5103,31 @@ export class AgentMuxRpcService {
       }
       case 'agent.inspect': {
         const target = rpcRecord(p.target)
-        const allowed = target.kind === 'self' ? ['kind'] : target.kind === 'agent-session' ? ['kind', 'agentSessionId'] : target.kind === 'run' ? ['kind', 'run']
+        const allowed = target.kind === 'self' ? ['kind'] : target.kind === 'agent-session' ? ['kind', 'agentSessionId', 'hostId'] : target.kind === 'run' ? ['kind', 'run']
           : target.kind === 'provider-native' ? ['kind', 'providerId', 'sessionId'] : target.kind === 'acp-native' ? ['kind', 'adapterId', 'sessionId'] : []
         rpcRecord(target, allowed)
         if (!allowed.length) throw new AgentMuxError('Agent inspection target is invalid.', 'INVALID_CONTROL_REQUEST')
         if (target.kind === 'self') this.requireCaller(caller)
-        const clients = await this.clients()
         const sessions: Array<{ routeHostId: string; client: AgentMuxRpcCorePort; session: ReturnType<AgentMuxClient['agentSession']> }> = []
         const lookupIssues: AgentMuxRpcUnavailable[] = []
         let selected: Awaited<ReturnType<AgentMuxRpcService['owner']>> | null = target.kind === 'self' ? caller! : null
         if (target.kind === 'agent-session') {
           const id = rpcString(target.agentSessionId, 'Session ID')
-          try { selected = await this.owner(id) }
+          const hostId = target.hostId === undefined ? undefined : rpcString(target.hostId, 'Session route Host')
+          if (hostId !== undefined && (id === 'self' || hostId === 'self')) throw new AgentMuxError(
+            'A scoped inspection needs the complete Session ID and route Host.', 'INVALID_CONTROL_REQUEST')
+          const clients = await this.clients(hostId, { signal: context.signal })
+          const scopes = hostId === undefined ? clients : clients.filter(scope => scope.hostId === hostId)
+          // The default Host can publish Desktop routes through agent.ls. Delegate
+          // only an absent remote route, preserving its exact scope and caller.
+          if (hostId !== undefined && hostId !== 'local' && !scopes.length && this.ports.forwardControl)
+            return await this.ports.forwardControl(method, params, context)
+          if (hostId !== undefined && scopes.length !== 1) throw new AgentMuxError(
+            `Session route Host ${JSON.stringify(hostId)} is ${scopes.length ? 'ambiguous' : 'not configured'} on this endpoint.`,
+            scopes.length ? 'AMBIGUOUS_AGENT_SESSION' : 'UNKNOWN_HOST')
+          try { selected = await this.ownerIn(scopes, id, hostId !== undefined) }
           catch (error) {
-            if (!(error instanceof AgentMuxError) || error.code !== 'UNKNOWN_AGENT_SESSION' || !this.ports.forwardControl) throw error
+            if (hostId !== undefined || !(error instanceof AgentMuxError) || error.code !== 'UNKNOWN_AGENT_SESSION' || !this.ports.forwardControl) throw error
             return await this.ports.forwardControl(method, params, context)
           }
         }
@@ -5124,6 +5135,7 @@ export class AgentMuxRpcService {
         if (lookup.kind === 'run') rpcString(rpcRecord(lookup.run, ['runId']).runId, 'Run ID')
         else if (lookup.kind === 'provider-native') { rpcString(lookup.providerId, 'Provider ID'); rpcString(lookup.sessionId, 'Native Session ID') }
         else if (lookup.kind === 'acp-native') { rpcString(lookup.adapterId, 'Adapter ID'); rpcString(lookup.sessionId, 'Native Session ID') }
+        const clients = selected ? [] : await this.clients()
         const knownRun = lookup.kind === 'run' ? clients.filter(({ client }) => {
           if (this.endpointUnverified(client)) return false
           try { return client.agentSessions().some(session => session.run.runId === rpcRecord(lookup.run, ['runId']).runId) }

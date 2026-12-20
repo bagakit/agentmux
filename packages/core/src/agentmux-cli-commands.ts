@@ -382,6 +382,10 @@ const PLACEMENT_USAGE = `(${Object.keys(SPLIT_FLAG_DIRECTIONS).map(flag => flag 
 function inspectTarget(f: Flags): Record<string, unknown> {
   const selected = one(f, ['--session', '--run', '--provider-native', '--acp-native'], 'Agent inspect')
   if (f.values.has('--provider') !== (selected === '--provider-native') || f.values.has('--adapter') !== (selected === '--acp-native')) invalid('Native Session selectors require their matching Provider or adapter, and no unrelated qualifier.')
+  if (f.values.has('--host')) {
+    if (selected !== '--session') invalid('--host requires a complete --session ID.')
+    return { kind: 'agent-session', agentSessionId: id(f, selected, true), hostId: id(f, '--host', true) }
+  }
   const selectedId = id(f, selected)
   if (selected === '--session') return targetSession(selectedId)
   if (selected === '--run') return { kind: 'run', run: { runId: selectedId } }
@@ -758,9 +762,9 @@ No Session is created, Run started or Skill executed.`),
       const since = value(f, '--since-ms')
       return parseRecoveryActivityQuery({ hostId: id(f, '--host', true), ...(since === undefined ? {} : { since: /^\d+$/u.test(since) ? Number(since) : NaN }) })
     }, 'Requires an authenticated person or device. The retained coverage starts at this Core recovery observer or at the oldest retained event after truncation. Queue or Start slots do not prove native recovery. Use agent inspect with the event’s original Session for its full receipt. Reads never start, retry or send input.'),
-  command('agent.inspect', '(--session ID|--run ID|--provider-native ID --provider ID|--acp-native ID --adapter ID)', 'Inspect the service routeHostId, original Core identity and Desktop display facts separately.',
-    { '--session': 'data', '--run': 'data', '--provider-native': 'data', '--provider': 'data', '--acp-native': 'data', '--adapter': 'data' }, f => ({ target: inspectTarget(f) }),
-    'status.observation.semantic aggregates original main and child activity; mainSession and subagentSessions retain separate native observations. status.session.semanticStatus.failure carries code, message, recovery, nativeTurnId and available nativeCode/httpStatusCode. Failed turns retain their original healthy Run; observation errors are reported separately.'),
+  command('agent.inspect', '(--session ID [--host ID]|--run ID|--provider-native ID --provider ID|--acp-native ID --adapter ID)', 'Inspect the service routeHostId, original Core identity and Desktop display facts separately.',
+    { '--session': 'data', '--host': 'data', '--run': 'data', '--provider-native': 'data', '--provider': 'data', '--acp-native': 'data', '--adapter': 'data' }, f => ({ target: inspectTarget(f) }),
+    'With a complete Session ID use --host ROUTE_HOST_ID from agent ls on this endpoint to read only that route. Omit --host for self, prefix or cross-Host discovery. status.observation.semantic aggregates original main and child activity; mainSession and subagentSessions retain separate native observations. status.session.semanticStatus.failure carries code, message, recovery, nativeTurnId and available nativeCode/httpStatusCode. Failed turns retain their original healthy Run; observation errors are reported separately.'),
   command('agent.conversation.landmark.ls', '--host ID --session ID [--operation-id ID]', 'List user-named exact record references and the original metadata operation without reading bodies or operating a Run.',
     { '--host': 'data', '--session': 'data', ...OP }, f => ({ hostId: id(f, '--host', true), agentSessionId: id(f, '--session', true), ...(f.values.has('--operation-id') ? operation(f) : {}) }),
     'A saved point is a reference, not proof the record is currently available. Keep hostId, agentSessionId and the complete source identity. Use the original conversation reader to inspect records; an offline Host does not delete points.'),
