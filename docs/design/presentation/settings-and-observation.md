@@ -403,6 +403,8 @@ Result ready 与同类服务信息采用现代、轻量的状态表达：短文�
 
 ## Human Context 阅读器
 
+聊天标题下显示个人采集方式。Background 只说明已配置后台检查，不加成功标记。后台检查等待日期补采时显示 Waiting for backfill，常规检查有异常时显示 Check source。保留原错误和重试入口，按需和暂停状态仍分别显示 On demand 与 Collection off。
+
 聊天标题旁有 Copy conversation link。消息操作区提供独立的 Copy message link，和复制原文可区分。悬停与键盘聚焦都能找到操作，说明仅在原个人存档打开，成功和失败在原处反馈。通过链接打开时标记目标消息，保留 Back to chat。
 
 底栏工作面分会话列表、聊天与右侧话题。确认页只保留一个返回聊天入口。窄窗回到聊天后再返回会话列表。查找、取图与位置恢复见[阅读与查找](../behavior/settings-and-observation.md#human-context-阅读与查找)。
