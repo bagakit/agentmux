@@ -42,9 +42,15 @@ async function click(node: Element | null) { expect(node).not.toBeNull(); await 
 async function open(node: Element | null) { expect(node).not.toBeNull(); await act(async () => { (node as HTMLElement).focus(); node!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) }) }
 const item = (text: string) => [...document.querySelectorAll('[role="menuitem"], [role="menuitemradio"]')].find(node => node.textContent?.trim() === text) ?? null
 
-it('move-to-draft themes the real Outbox action and retains the exact original queued identity and body', async () => {
+it.each(['condition change', 'image wait'])('move-to-draft retains the original Outbox identity and body (%s)', async reason => {
   const move = vi.fn(async () => {}), select = vi.fn()
-  const entry = { id: 'same-operation', text: 'Original queued body', status: 'failed' as const, deliverable: false, errorCode: 'AGENT_PROMPT_CONDITION_CHANGED' }
+  const id = 'same-operation'
+  const imageWait = reason === 'image wait' ? {
+    key: { kind: 'prompt' as const, agentSessionId: 'agent-1', expectedRun: { runId: 'original-run' }, submissionId: id },
+    waitGeneration: 2
+  } : undefined
+  const entry = { id, text: 'Original queued body', status: 'failed' as const, deliverable: false,
+    ...(imageWait ? { imageWait } : { errorCode: 'AGENT_PROMPT_CONDITION_CHANGED' }) }
   await dom.render(<ComposerOutbox queued={[entry]} selectedId={null} onSelect={select} onMoveToDraft={move} />)
   const button = dom.container.querySelector('[aria-label="移至草稿"]')!
   drawing(button, 'action.move-to-draft')
@@ -53,7 +59,7 @@ it('move-to-draft themes the real Outbox action and retains the exact original q
   expect(dom.container.textContent).toContain(entry.text)
   expect(document.getElementById(semanticIconHref('action.move-to-folder').slice(1))?.querySelector('path')?.getAttribute('d')).not.toBe(customPath)
   await click(button)
-  expect(move).toHaveBeenCalledExactlyOnceWith(entry.id, entry.text)
+  expect(move).toHaveBeenCalledExactlyOnceWith(entry.id, entry.text, imageWait)
   expect(select).not.toHaveBeenCalled(); expect(dom.draft()).toBe('Keep my draft')
 })
 
@@ -73,31 +79,40 @@ it('controlled Browser and generic file marks retain their object identity and i
 })
 
 it('Desktop navigation consumes shared destination meanings and keeps original Store destinations', async () => {
-  const set = vi.fn(); useAppStore.setState({ setMainSurface: set })
+  const set = vi.fn(useAppStore.getState().setMainSurface)
+  useAppStore.setState({ mainSurface: 'recall', setMainSurface: set })
   await dom.render(<SurfaceSwitch />)
-  for (const [label, role, destination] of [
+  const destinations = [
     ['Space: show terminal and file workbench', 'navigation.space', 'workbench'],
     ['Focus: show execution contexts', 'navigation.focus', 'agents'],
     ['Goals: show goals and progress', 'navigation.goals', 'board'],
+    ['Human Context', 'object.human-context', 'human-context'],
     ['Survey: browse and explore', 'navigation.survey', 'survey'],
     ['Recall: keep and revisit knowledge', 'navigation.recall', 'recall']
-  ] as const) {
+  ] as const
+  for (const [label, role, destination] of destinations) {
     const button = dom.container.querySelector(`[aria-label^="${label}"]`)!
     drawing(button, role); expect(button.querySelector('[data-icon-animation]')).toBeNull()
     await override(role); expect(dom.container.querySelector(`[aria-label^="${label}"]`)).toBe(button)
     await click(button); expect(set).toHaveBeenLastCalledWith(destination)
+    expect(useAppStore.getState().mainSurface).toBe(destination)
+    expect(button.getAttribute('aria-current')).toBe('page')
+    expect(button.querySelector('[data-icon-animation="selection"]')).not.toBeNull()
+    expect(dom.container.querySelectorAll('[data-icon-animation]')).toHaveLength(1)
   }
-  expect(set).toHaveBeenCalledTimes(5)
+  expect(set).toHaveBeenCalledTimes(destinations.length)
 })
 
 it('history window keeps recorded-time selection independent of schedules and original records', async () => {
   const choose = vi.fn(), opened = vi.fn()
-  await dom.render(<ConversationRulerControls window="1h" onWindow={choose} untimed={[]} onSelect={vi.fn()} describe={() => ({ name: 'Original' }) as never} onOpen={opened} />)
-  const button = dom.container.querySelector('[aria-label="History window: 1h"]')!
+  await dom.render(<ConversationRulerControls window="6h" onWindow={choose} untimed={[]} onSelect={vi.fn()} describe={() => ({ name: 'Original' }) as never} onOpen={opened} />)
+  const button = dom.container.querySelector('[aria-label="History window: 6h"]')!
   drawing(button, 'conversation.history-window'); await override('conversation.history-window')
-  await open(button); await click(item('All · bounded reading'))
+  await open(button)
+  expect(item('6h reading window')?.getAttribute('aria-checked')).toBe('true')
+  await click(item('All · bounded reading'))
   expect(choose).toHaveBeenCalledExactlyOnceWith('all'); expect(opened).toHaveBeenCalled()
-  expect(dom.container.querySelector('[aria-label="History window: 1h"]')).toBe(button)
+  expect(dom.container.querySelector('[aria-label="History window: 6h"]')).toBe(button)
 })
 
 it('Notebook switcher identifies the collection and selects the exact original Notebook', async () => {
@@ -135,15 +150,26 @@ it('Create Worktree is the original filesystem action and no longer claims to fo
 })
 
 it('recorded native collaboration remains a read-only observation with original participants and record body', async () => {
-  const record = { id: 'same-record', contentParts: [], collaboration: { kind: 'operation', operation: 'send-input', status: 'running', sender: { providerId: 'protocol', nativeSessionId: 'source-native' }, receivers: [{ providerId: 'protocol', nativeSessionId: 'target-native' }], agentStates: [], prompt: 'Original recorded prompt' } } as unknown as AgentSessionHistoryItem
+  const record = { id: 'same-record', kind: 'activity',
+    contentParts: [{ kind: 'text', text: 'Original untouched native record' }],
+    collaboration: { kind: 'operation', operation: 'send-input', status: 'running', sender: { providerId: 'protocol', nativeSessionId: 'source-native' }, receivers: [{ providerId: 'protocol', nativeSessionId: 'target-native' }], agentStates: [], prompt: 'Original recorded prompt' } } satisfies AgentSessionHistoryItem
   const records = projectConversationRecords({ agentSessionId: 'original-session', historyPage: {
     agentSessionId: 'original-session', source: { providerId: 'protocol', nativeSessionId: 'source-native' }, nextCursor: null, items: [record] } })
-  await dom.render(<NativeProcessObservation id="same-group" records={records} entries={records.map(record => ({ kind: 'record', record }))} renderRecord={(original, wrap) => <div key={original.id}>{wrap?.(<p>Original untouched native record</p>)}</div>} />)
+  await dom.render(<NativeProcessObservation id="same-group" records={records} entries={records.map(record => ({ kind: 'record', record }))} renderRecord={(original, wrap) => {
+    const part = original.contentParts[0]
+    return <div key={original.id}>{wrap?.(<p>{part?.kind === 'text' ? part.text : null}</p>)}</div>
+  }} />)
   const row = dom.container.querySelector('[data-native-step-id="same-record"]')!
   drawing(row, 'object.collaboration'); expect(row.querySelector('[data-icon-animation]')).toBeNull()
   await override('object.collaboration'); await click(row.querySelector('button'))
   expect(row.textContent).toContain('source-native'); expect(row.textContent).toContain('target-native'); expect(row.textContent).toContain('Original recorded prompt')
-  expect(row.textContent).toContain('Original untouched native record'); expect(record.collaboration?.status).toBe('running')
+  const raw = row.querySelector<HTMLDetailsElement>('.wf-native-process__raw')!
+  expect(raw.open).toBe(false)
+  expect(row.textContent).not.toContain('Original untouched native record')
+  await click(raw.querySelector('summary'))
+  expect(raw.open).toBe(true)
+  expect(raw.textContent).toContain('Original untouched native record')
+  expect(record.collaboration.status).toBe('running')
 })
 
 it('Notebook graph entrance and cover retain original collection identity without borrowing Git branches or Note pages', async () => {
@@ -193,6 +219,7 @@ it('Topic knowledge header uses the Topic identity and reads only its exact orig
   const header = dom.container.querySelector('.topic-knowledge-scope')!
   drawing(header, 'object.topic'); await override('object.topic')
   expect(dom.container.querySelector('.topic-knowledge-scope')).toBe(header); expect(header.textContent).toBe(topic.title)
-  expect(read).toHaveBeenCalledWith('topic.inspect', { topicId: topic.id }); expect(read).toHaveBeenCalledWith('topic.knowledge.ls', { topicId: topic.id, limit: 100 })
+  expect(read).toHaveBeenCalledWith('topic.inspect', { topicId: topic.id })
+  expect(read).toHaveBeenCalledWith('topic.knowledge.ls', { topicId: topic.id, limit: 100, includeEntryResources: true })
   expect(read).toHaveBeenCalledTimes(2); expect(dom.draft()).toBe('Keep my draft')
 })
