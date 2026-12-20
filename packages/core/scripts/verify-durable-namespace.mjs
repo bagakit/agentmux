@@ -35,7 +35,7 @@ function sourceLoader() {
         if (variant === 'overwrite-conflict') replace("if (original === null || !isDeepStrictEqual(options.parse(original), value)) throw", "if (false) throw")
       }
       if (path === join(core, 'src/headless-runtime.ts') && variant === 'require-legacy-file')
-        replace('durableAddress = await store.initializeRuntimeAddress', "await lstat(join(stateDirectory, 'semantic-runtime.json')); durableAddress = await store.initializeRuntimeAddress")
+        replace('durableAddress = await store.initializeRuntimeAddress', "await (await import('node:fs/promises')).stat(join(stateDirectory, 'semantic-runtime.json')); durableAddress = await store.initializeRuntimeAddress")
       if (path === join(core, 'src/agent-session-database.ts') && variant === 'empty-reinitialize')
         replace('if (header === null) await assertNewDatabaseNamespace(path)', 'if (false) await assertNewDatabaseNamespace(path)')
       return { format: 'module', shortCircuit: true, source: ts.transpileModule(source, { fileName: path,
