@@ -1,6 +1,6 @@
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxRpcService } from '@agentmux/core'
 import { connectAgentMuxRpc, type ExecutionHost } from '@agentmux/core'
@@ -8,7 +8,7 @@ import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { addProjectTopic, projectCatalog, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { desktopBindingsFromSpatial, desktopSpatialGraph, DesktopSpatialPersistence } from '../src/renderer/src/lib/desktop-spatial-state'
-import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { SCRATCH_DIRECTORY_IDENTITY_PATH, ScratchTopics } from '@agentmux/host/mote-resources'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
@@ -27,12 +27,12 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 const CATEGORY = '11111111-1111-4111-8111-111111111111'
-async function fixture() {
+async function fixture(sharedState?: AgentMuxSpatialStateStore) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-topic-owner-'))); roots.push(root)
   const path = join(root, 'scratch'); await mkdir(path)
   const workspace: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', path, kind: 'folder' }
   const scratch = new ScratchTopics(), files = new WorkspaceFiles(() => ({ kind: 'local' } as ExecutionHost))
-  const state = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  const state = sharedState ?? new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
   const owner = new TopicKnowledgeOwner(scratch, files, () => workspace)
   const spatial = new TopicSpatialOwner({ state, workspace: () => workspace, topics: () => owner.listTopicSnapshots(),
     categories: () => owner.listCategories(), ensureDefaultCategory: () => owner.ensureDefaultCategoryContent() })
@@ -172,6 +172,108 @@ describe('Topic knowledge content owner uses original files and Core membership'
     } finally { await f.client.dispose() }
   })
 
+  it.each(['Home', 'legacy Topic Space'])('keeps the original managed Topic when its directory is unavailable (ID on %s)', async source => {
+    const f = await projectFixture(), topicId = mintObjectId(), saved = join(f.root, 'kept-outside-topic-storage')
+    const create = (title: string) => f.client.call('topic.create', { topicId, spaceId: 'local', title })
+    const cli = () => runCompiledObjectCli(['topic', 'create', '--topic', topicId, '--title', 'Retry'], f.env)
+    try {
+      const { topic } = await create('Original')
+      const { directoryPath, zoneId } = topic
+      const bytes = '# Authored findings\n\nOnly this directory holds the original text.\n'
+      await writeFile(join(directoryPath, 'topic.md'), bytes)
+      if (source === 'legacy Topic Space') {
+        const { graph, revision } = (await f.state.read())!
+        const origin = graph.resources['zone:' + zoneId] as { spaceId: string; topicId?: string }
+        delete origin.topicId
+        graph.spaces.push({ spaceId: origin.spaceId, hostId: 'local', kind: 'topic', name: 'Legacy', topicId, directoryPath, projectId: null })
+        graph.bindings.push({ zoneId, spaceId: origin.spaceId })
+        await f.state.commit({ graph, expectedRevision: revision })
+      }
+      const original = (await f.client.call('topic.inspect', { topicId })).topic!
+      expect(original).toMatchObject({ topicId, zoneId, directoryPath, title: 'Authored findings', ownerSpaceId: 'local', contentKind: 'topic' })
+      const coldRead = () => new AgentMuxSpatialStateStore(f.state.path).read()
+      const before = await coldRead()
+      await rename(directoryPath, saved)
+      const reads = vi.spyOn(f.state, 'read'), scans = vi.spyOn(f.scratch, 'list')
+      const unavailable = { code: 'TOPIC_CONTENT_UNAVAILABLE', message: expect.stringContaining(topicId) }
+      if (source === 'Home') await expect(create('Retry')).rejects.toMatchObject(unavailable)
+      else {
+        const failed = await cli()
+        expect(failed.code, failed.stdout).toBe(1)
+        expect(JSON.parse(failed.stderr).error).toMatchObject(unavailable)
+      }
+      expect(reads).toHaveBeenCalledTimes(1)
+      expect(scans).not.toHaveBeenCalled()
+      await expect(lstat(directoryPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readFile(join(saved, 'topic.md'), 'utf8')).toBe(bytes)
+      expect(await coldRead()).toEqual(before)
+      expect((await f.client.call('topic.category.ls', {})).categories).toEqual([])
+
+      await rename(saved, directoryPath)
+      const retry = await cli()
+      expect(retry.code, retry.stderr).toBe(0)
+      expect(JSON.parse(retry.stdout).result.topic).toEqual(original)
+      expect((await create('Retry')).topic).toEqual(original)
+      expect(await readFile(join(directoryPath, 'topic.md'), 'utf8')).toBe(bytes)
+      expect(await coldRead()).toEqual(before)
+    } finally { await f.client.dispose() }
+  })
+
+  it('requires the original topic.md for a confirmed retry while optional metadata remains independent', async () => {
+    const f = await projectFixture(), topicId = mintObjectId()
+    const create = (title: string) => f.client.call('topic.create', { topicId, title, spaceId: 'local' })
+    try {
+      const { topic } = await create('Original')
+      const file = join(topic.directoryPath, 'topic.md'), saved = join(f.root, 'authored.md')
+      const bytes = '# Original body\n\nRetain these findings.\n'
+      await writeFile(file, bytes)
+      const before = await f.state.read()
+      await rename(file, saved)
+      await expect(create('Retry')).rejects.toMatchObject({ code: 'TOPIC_CONTENT_UNAVAILABLE', message: expect.stringContaining(topicId) })
+      await expect(lstat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect((await f.client.call('topic.inspect', { topicId })).topic).toMatchObject({
+        topicId, zoneId: topic.zoneId, ownerSpaceId: 'local', readError: expect.any(String) })
+      expect((await f.client.call('topic.ls', {})).topics).toMatchObject([{ topicId, readError: expect.any(String) }])
+      await rename(saved, file)
+      const plaques = join(topic.directoryPath, '.agents')
+      await rename(plaques, join(f.root, 'plaques'))
+      expect(await create('Retry')).toMatchObject({ diskDurability: 'confirmed', topic: {
+        topicId, zoneId: topic.zoneId, title: 'Original body', ownerSpaceId: 'local', readError: expect.any(String) } })
+      await expect(lstat(plaques)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readFile(file, 'utf8')).toBe(bytes)
+      expect(await new AgentMuxSpatialStateStore(f.state.path).read()).toEqual(before)
+    } finally { await f.client.dispose() }
+  })
+
+  it.each(['missing alias', 'damaged identity'])('confirms the original Home and the physical Topic before acknowledging a retry · %s', async failure => {
+    const f = await projectFixture(), topicId = mintObjectId()
+    const create = (title: string) => f.client.call('topic.create', { topicId, title, spaceId: 'local' })
+    try {
+      const { topic } = await create('Original')
+      const original = topic.directoryPath, relocated = join(f.workspace.path, basename(original))
+      const identity = join(original, SCRATCH_DIRECTORY_IDENTITY_PATH)
+      const record = await readFile(identity)
+      const before = await f.state.read(), body = await readFile(join(original, 'topic.md'))
+      if (failure === 'missing alias') await rename(original, relocated)
+      else await writeFile(identity, '{}\n')
+      const physical = failure === 'missing alias' ? relocated : original
+      const observed = (await f.client.call('topic.inspect', { topicId })).topic!
+      expect(observed).toMatchObject({ zoneId: topic.zoneId, title: 'Original', directoryPath: physical })
+      if (failure === 'damaged identity') expect(observed.readError).toBeTruthy()
+      await expect(create('Retry')).rejects.toMatchObject({ code: 'TOPIC_IDENTITY_UNCONFIRMED', message: expect.stringContaining(topicId) })
+      expect(await readFile(join(physical, 'topic.md'))).toEqual(body)
+      if (failure === 'missing alias') {
+        await expect(lstat(original)).rejects.toMatchObject({ code: 'ENOENT' })
+        await symlink(relocated, original)
+      } else {
+        expect(await readFile(identity, 'utf8')).toBe('{}\n')
+        await writeFile(identity, record)
+      }
+      expect(await create('Retry')).toMatchObject({ diskDurability: 'confirmed', topic: { ...topic, directoryPath: physical } })
+      expect(await new AgentMuxSpatialStateStore(f.state.path).read()).toEqual(before)
+    } finally { await f.client.dispose() }
+  })
+
   it('checks the selected Project before creating files and again before binding retained content', async () => {
     const f = await projectFixture(), topicId = mintObjectId(), code = 'PROJECT_TOPIC_TARGET_CHANGED'
     const create = (spaceId: string) => f.client.call('topic.create', { topicId, title: 'Retained', spaceId })
@@ -288,6 +390,32 @@ describe('Topic knowledge content owner uses original files and Core membership'
       expect(await readFile(file, 'utf8')).toBe('# Keep this draft\n')
       expect(await f.state.read()).toEqual(before)
       expect((await f.client.call('project.ls', {})).topics).toMatchObject([{ topicId, source: 'directory' }])
+    } finally { await f.client.dispose() }
+  })
+
+  it('keeps the first managed Home when a competing registration wins after file preparation', async () => {
+    const f = await projectFixture(), peer = await fixture(f.state), topicId = mintObjectId()
+    const create = () => f.client.call('topic.create', { topicId, title: 'Retained', spaceId: 'local' })
+    const register = () => peer.owner.call('topic.create', { topicId, title: 'Winner', spaceId: 'local' })
+    try {
+      const ensure = f.scratch.ensure.bind(f.scratch)
+      vi.spyOn(f.scratch, 'ensure').mockImplementationOnce(async (...args) => {
+        const prepared = await ensure(...args)
+        await register()
+        return prepared
+      })
+      const occupied = { code: 'TOPIC_CONTENT_UNAVAILABLE', message: expect.stringContaining(topicId) }
+      await expect(create()).rejects.toMatchObject(occupied)
+      const { topic } = await register()
+      const saved = await f.state.read()
+      expect((await f.client.call('project.ls', {})).topics).toMatchObject([{ topicId, zoneId: topic.zoneId, source: 'managed' }])
+      const retained = (await f.scratch.read(f.workspace, topicId))!
+      const directory = scratchTopicPhysicalPath(f.workspace, retained)
+      expect(directory).not.toBe(topic.directoryPath)
+      await expect(create()).rejects.toMatchObject(occupied)
+      expect(await readFile(join(directory, 'topic.md'), 'utf8')).toContain('# Retained')
+      expect(await readFile(join(topic.directoryPath, 'topic.md'), 'utf8')).toContain('# Winner')
+      expect(await new AgentMuxSpatialStateStore(f.state.path).read()).toEqual(saved)
     } finally { await f.client.dispose() }
   })
 
