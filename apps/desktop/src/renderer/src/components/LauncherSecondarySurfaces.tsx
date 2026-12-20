@@ -136,13 +136,13 @@ export function LauncherSecondarySurfaces({ workspace, locationName, workspacePa
     if (materializeLauncher && !target) return
     return createBrowser(tabGroupId, target, submittedAddress.trim() || 'about:blank')
   }) }
-  function consumeNote(receipt: NoteCreationReceipt | undefined, transferred = false) {
+  function consumeNote(receipt: NoteCreationReceipt | undefined, transferred?: typeof draft) {
     if (receipt?.status !== 'written' || !receipt.revealed) return
     const current = useLauncherState.getState().drafts[launcherId]
     if (!current || current.note !== receipt.draft) return
-    // A Group copied into a new Region keeps its original object. In a Region
-    // only the submitted intent still owns the body, even after a restart.
-    if (transferred ? current === draft : current.noteDraftIntent === receipt.intentId) setDraft('note', '')
+    // The Group keeps the copy made at transfer. A Region keeps the exact
+    // submitted intent until the next edit, even across a restart.
+    if (current === transferred || current.noteDraftIntent === receipt.intentId) setDraft('note', '')
   }
   function openNote(content?: string) {
     void onRun('note', async () => {
@@ -151,8 +151,9 @@ export function LauncherSecondarySurfaces({ workspace, locationName, workspacePa
       const noteProjection = materializeLauncher ? undefined : projection
       const references = projection?.selection.filter(reference => reference.displayWorkspaceId === projection.displayWorkspaceId && reference.tabId === launcherRef?.tabId && reference.regionId === launcherRef.regionId)
       if (noteProjection && references?.length !== 1) throw new Error('The exact Note display Group is unconfirmed. Its original draft is retained.')
+      const transferred = materializeLauncher ? useLauncherState.getState().drafts[launcherId] : undefined
       const receipt = await createNote(noteProjection ? references![0]!.groupId : tabGroupId, target, content, noteProjection)
-      if (content !== undefined) consumeNote(receipt, Boolean(materializeLauncher))
+      if (content !== undefined) consumeNote(receipt, transferred)
     })
   }
   function recoverNote(retry: boolean) {
