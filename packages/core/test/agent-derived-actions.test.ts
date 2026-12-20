@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { agentTakeoverInput, type AgentTakeoverContextSource } from '../src/agent-takeover-context.js'
 import {
-  AGENT_MATERIAL_PRESETS, evaluateAgentDeriveCounts, evaluateAgentDeriveInputs, prepareAgentDeriveInputs, type AgentDeriveInput,
+  acceptsBrowserPages, AGENT_MATERIAL_PRESETS, evaluateAgentDeriveCounts, evaluateAgentDeriveInputs, prepareAgentDeriveInputs, type AgentDeriveInput,
   composeAgentDerivedAction, parseAgentDerivedActionFields, parseAgentDerivedActionId, parseAgentDerivedActionsConfig,
   agentDeriveDefinition, agentDeriveRoutes, agentDeriveHandoffChoices, resolveAgentDeriveCatalog, AGENT_TASK_PRESETS,
   agentDeriveTargets, resolveAgentDerivedActions, supportsAgentDerivedActionSources, AGENT_BUILT_IN_DERIVED_ACTIONS
@@ -203,6 +203,16 @@ const updated = { ...excerpt, revision: 'r2' }
 const other = { ...excerpt, source: { ...excerpt.source, runtimeId: 'second' } }
 const reference = { ...excerpt, kind: 'reference' as const }
 const evidenceTask = { label: 'Read evidence', base: 'new-agent', instruction: 'Report conflicts.', sourceCount: 'both' } as const
+
+it('requires explicit Browser support and applies input bounds to pages independently of Agent count', () => {
+  const inputConditions = { scope: 'excerpts' as const, browser: true, minItems: 2, maxItems: 3 }
+  const action = parseAgentDerivedActionFields({ ...evidenceTask, sourceCount: 'single', inputConditions })
+  expect(action.inputConditions).toEqual(inputConditions)
+  expect([1, 2, 3, 4].map(count => acceptsBrowserPages(action, count))).toEqual([false, true, true, false])
+  expect(acceptsBrowserPages(evidenceTask, 2)).toBe(false)
+  expect(acceptsBrowserPages({ ...action, base: 'fork' }, 2)).toBe(false)
+  expect(() => parseAgentDerivedActionFields({ ...evidenceTask, inputConditions: { ...inputConditions, browser: 'true' } })).toThrow()
+})
 
 it('checks conditions on write and explains invalid draft counts without treating them as unrestricted', () => {
   const inputConditions = { scope: 'excerpts' as const, minItems: 2, maxItems: 4, citations: true }

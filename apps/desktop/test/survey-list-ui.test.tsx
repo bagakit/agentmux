@@ -592,3 +592,21 @@ it('[survey-multiselect] moves expanded and folded list groups together, preserv
   expect(button('Cancel group selection')).toBeUndefined()
   unchanged(before)
 })
+
+it('[survey-batch] ungrouping two selected list groups preserves their independent researches and drafts', async () => {
+  const tree = groups()
+  tree.groups[1]!.collapsed = true
+  await write(tree)
+  const commit = vi.spyOn(useAppStore.getState(), 'setSurveyOrganization')
+  await render()
+  const before = protectedFacts()
+  const first = button('Collapse survey group: First group'), second = button('Expand survey group: Second group')
+  await act(async () => first.dispatchEvent(new MouseEvent('click', { metaKey: true, bubbles: true })))
+  await act(async () => second.dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true })))
+  await openMenu(button('Actions for selected groups'))
+  await menuItem('Remove from group')
+  await vi.waitFor(() => expect(organization().ungrouped).toEqual([fixture.zones[2], fixture.zones[0], fixture.zones[1]]))
+  expect(organization().groups.map(group => group.zoneIds)).toEqual([[], []])
+  expect(commit).toHaveBeenCalledOnce()
+  unchanged(before)
+})

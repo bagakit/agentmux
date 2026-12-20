@@ -17,6 +17,12 @@ Object.assign(window, { profileSurveyNative: {
  surveyBrowsingState() { const state = useAppStore.getState(); return { times: state.surveyPageAddedAt, selection: state.surveyZoneSelection } },
  surveyCode() { return rendererPerformance.snapshot().surfaceModules.survey },
  openSurveyUrl(url: string) { return useAppStore.getState().openUrlInSurvey(url) },
+ surveyDelivery(id: string) {
+   const state = useAppStore.getState()
+   return { agent: state.sessions.find(session => session.id === id)?.status, pending: state.agentSteerQueues[id]?.map(entry => ({ status: entry.status, error: entry.error, pages: (entry.text.match(/Website workface/g) ?? []).length, operationId: entry.operationId, receipt: entry.inputReceipt?.status, execution: entry.execution, reason: entry.inputReceipt?.control.waiting?.reason })),
+     message: document.querySelector('.survey-error')?.textContent, status: document.querySelector('.survey-relation-notice')?.textContent,
+     review: document.querySelector('.survey-batch-dialog')?.textContent, error: state.error }
+ },
  async prepareSurveyDrag(workspaceId: string, pageUrl: string) {
    await useAppStore.getState().selectWorkspace(workspaceId)
    const original = await useAppStore.getState().createSurveyBrowser({ workspaceId, url: pageUrl + '?tab=one', entry: 'research', preparation: null, onPrepared() {} })
@@ -37,12 +43,12 @@ Object.assign(window, { profileSurveyNative: {
    await checkpointSpatialWorkbench()
    return { workspaceId, groupId, zoneId: target.zoneId, tabs, regions, unrelated }
  },
- async prepareSurveyGroups() {
+ async prepareSurveyGroups(zoneIds: string[]) {
    const state = useAppStore.getState(), expected = state.surveyOrganization
    const groups = ['Reading', 'Research notes', 'Archive'].map((name, i) => ({
-     groupId: 'survey-collection-' + i, name, collapsed: i === 1, zoneIds: []
+     groupId: 'survey-collection-' + i, name, collapsed: i === 1, zoneIds: zoneIds.slice(i, i + 1)
    }))
-   return state.setSurveyOrganization({ ...expected, groups }, expected)
+   return state.setSurveyOrganization({ ...expected, ungrouped: expected.ungrouped.filter(id => !zoneIds.includes(id)), groups }, expected)
  },
  surveyGroups() { return useAppStore.getState().surveyOrganization.groups },
  checkpoint() { return prepareRendererUpdate('quit') },

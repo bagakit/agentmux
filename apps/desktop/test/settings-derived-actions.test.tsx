@@ -105,6 +105,18 @@ it('copies an excerpt preset with its original instruction, distinguishes same-a
   expect(open).not.toHaveBeenCalled()
 })
 
+it('saves Browser support explicitly and preserves it across input choices', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  await act(async () => button('Review this work').click())
+  const browser = () => pane().querySelector<HTMLInputElement>('.derive-inputs__browser input')!
+  expect(browser().checked).toBe(false)
+  await act(async () => browser().click())
+  await dom.click('[data-derived-editor] input[value="excerpts"]')
+  expect(browser().checked).toBe(true)
+  await save()
+  expect((await f.disk()).agentDerivedActions!.actions![0]!.inputConditions).toEqual({ scope: 'excerpts', browser: true })
+})
+
 it('edits mixed inputs, removes inactive citations and clears the range without overwriting the legacy shape', async () => {
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
   await act(async () => button('Review this work').click())

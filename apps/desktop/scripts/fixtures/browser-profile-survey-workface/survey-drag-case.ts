@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { WebContentsView, type BrowserWindow } from 'electron'
 
-export async function surveyDragCase({ phase, directory, window, evaluate, receipt, workspaceId, pageUrl }: {
-  phase: string; directory: string; window: BrowserWindow; evaluate(expression: string): Promise<any>; receipt: any; workspaceId: string; pageUrl: string
+export async function surveyDragCase({ offlineInputs, phase, directory, window, evaluate, receipt, workspaceId, pageUrl }: {
+  offlineInputs: string[] | null; phase: string; directory: string; window: BrowserWindow; evaluate(expression: string): Promise<any>; receipt: any; workspaceId: string; pageUrl: string
 }) {
-  const until = async <T>(observe: () => Promise<T> | T) => {
-    const deadline = Date.now() + 5000
+  const until = async <T>(observe: () => Promise<T> | T, timeout = 5000) => {
+    const deadline = Date.now() + timeout
     do {
       const current = await observe()
       if (current) return current
@@ -49,6 +49,30 @@ export async function surveyDragCase({ phase, directory, window, evaluate, recei
     assert.deepEqual(await composition(identity.pages), identity.composed, 'Original merged Tab, Region and Browser identities survive restart')
     assert.deepEqual((await state()).surveyPageReferences, [])
     assert.deepEqual(await evaluate('profileSurveyNative.surveyGroups()'), identity.groups)
+    // The two recovered background Browsers are disposable fixture resources.
+    // Verify both actual close receipts on the native client (preview has no durable disk ACK).
+    for (const id of [identity.tabs[0], identity.tabs[2]]) await evaluate(`document.querySelector(${JSON.stringify(selector(id))}).dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))`)
+    assert.ok(await until(() => evaluate('document.querySelectorAll(".survey-tab-cell input:checked").length === 2')))
+    await evaluate(`document.querySelector('[aria-label="Actions for selected content"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`)
+    const clickLabel = async (text: string) => {
+      assert.ok(await until(() => evaluate(`(() => { const node = [...document.querySelectorAll('button,[role=menuitem]')].find(n => n.textContent === ${JSON.stringify(text)}); if (!node) return false; node.click(); return true })()`)), text)
+    }
+    await clickLabel('Bookmark and close…')
+    await clickLabel('Bookmark and close')
+    for (const id of [identity.tabs[0], identity.tabs[2]]) {
+      const closed = await until(async () => {
+        if (!(await state()).tabs[id]) return true
+        await evaluate(`[...document.querySelectorAll('.confirmation-dialog button')].find(n => n.textContent === 'Close')?.click()`)
+        return false
+      })
+      assert.ok(closed, 'The selected Tab must close · ' + JSON.stringify([(await state()).error, await evaluate(`document.querySelector('.confirmation-dialog')?.textContent`)]))
+    }
+    assert.ok((await state()).tabs[identity.tabs[1]])
+    const bookmarks = (await readdir(join(directory, 'workspace'))).filter(name => name.endsWith('.webloc'))
+    assert.equal(bookmarks.length, 2)
+    const addresses = await Promise.all(bookmarks.map(file => readFile(join(directory, 'workspace', file), 'utf8')))
+    for (const tab of ['one', 'three']) assert.ok(addresses.some(text => text.includes(pageUrl + '?tab=' + tab)))
+    receipt.batchClosed = bookmarks.length
     receipt.recoveredIdentity = identity
     receipt.cases.push({ kind: 'survey-drag', passed: true })
     return
@@ -176,7 +200,7 @@ export async function surveyDragCase({ phase, directory, window, evaluate, recei
     const r = button.getBoundingClientRect()
     return {x: r.left + r.width / 2, y: r.top + r.height / 2}
   })()`)
-  for (const suffix of ['alpha', 'beta']) await evaluate(`profileSurveyNative.openSurveyUrl(${JSON.stringify(pageUrl + '?page=' + suffix)})`)
+  for (const suffix of ['alpha', 'beta']) await evaluate(`profileSurveyNative.openSurveyUrl(${JSON.stringify(pageUrl + '?page=' + suffix + (offlineInputs ? '&test=PRIVATE_QUEUE' : ''))})`)
   const page = '[data-survey-page-region-id] > .survey-item'
   const start = await until(() => center(page, 1)), dest = await center(page)
   assert.ok(start && dest, 'Both original saved pages must render')
@@ -218,6 +242,32 @@ export async function surveyDragCase({ phase, directory, window, evaluate, recei
   await key('Tab', 9)
   assert.equal(await checked(), 2)
   await capture('tab-selection-dark')
+  const batchMenu = async (action: string, theme: string) => {
+    await clickAt(await center('[aria-label="Actions for selected content"]'))
+    const position = await until(() => evaluate(`(() => {
+      const el = [...document.querySelectorAll('[role=menuitem]')].find(n => n.textContent === ${JSON.stringify(action)})
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return {x:r.left + r.width/2, y:r.top + r.height/2}
+    })()`))
+    assert.ok(position)
+    await capture('actions-' + theme)
+    await clickAt(position)
+    assert.ok(await until(() => center('.confirmation-dialog')))
+  }
+  await batchMenu('New list group…', 'new-group')
+  await capture('new-list-group-dark')
+  await key('Escape', 27)
+  assert.equal(await checked(), 2)
+  await batchMenu('Bookmark and close…', 'dark')
+  await capture('bookmark-dark')
+  await key('Escape', 27)
+  assert.equal(await checked(), 2)
+  const live = (await state()).tabs[identity.tabs[1]].regions[identity.regions[1]]
+  const read = (navigation: string) => evaluate(`profileSurveyNative.api.browser.readPageSummary(${JSON.stringify(live.browserId)}, ${JSON.stringify(navigation)}, ${JSON.stringify(live.url)})`)
+  assert.match(await read(live.navigationId), /Website workface/)
+  await assert.rejects(read('replaced-navigation'))
+  receipt.browserExcerpt = true
   window.setContentSize(1180, 800)
   await evaluate('profileSurveyNative.appearance("light")')
   await clickAt(await center(card + ' > .survey-item'), 4)
@@ -226,10 +276,53 @@ export async function surveyDragCase({ phase, directory, window, evaluate, recei
   await key('Tab', 9)
   assert.equal(await checked(), 4)
   await capture('research-selection-light')
+  await batchMenu('Derive with Agent…', 'light')
+  assert.ok(await until(() => evaluate(`document.querySelector('.survey-batch-list')?.textContent.includes('Website workface')`)), await evaluate(`document.querySelector('.survey-batch-dialog')?.textContent`))
+  await capture('derive-light')
+  await clickAt(await center('[aria-label="Existing Agent"]'))
+  const recipient = '[role="option"][data-value=' + JSON.stringify(JSON.stringify(['local', receipt.surveyRecipient])) + ']'
+  const chosenRecipient = await until(() => center(recipient))
+  assert.ok(chosenRecipient, await evaluate(`document.querySelector('.selection-field__menu')?.textContent`))
+  await clickAt(chosenRecipient)
+  await evaluate(`document.querySelector('.survey-batch-list').scrollTop = 99999`)
+  await mouse('mouseMoved', await center('.survey-batch-list'), false)
+  assert.ok(await evaluate(`[...document.querySelectorAll('.survey-batch-dialog button')].some(n => n.textContent === 'Send to Agent' && !n.disabled)`))
+  await capture('derive-ready-light')
+  // Only the isolated test Agent created by this case can be a recipient.
+  assert.ok(await evaluate(`document.querySelector('.existing-agent-field')?.textContent.includes(${JSON.stringify(receipt.surveyRecipient)})`))
+  await clickAt(await center('.survey-batch-dialog .confirmation-dialog__actions button', 1))
+  const delivery = () => evaluate(`profileSurveyNative.surveyDelivery(${JSON.stringify(receipt.surveyRecipient)})`)
+  if (offlineInputs) {
+    const messages = () => offlineInputs.filter(text => text.includes('?page=alpha') && text.includes('?page=beta') && text.includes('?tab='))
+    await until(() => messages().length, 20000)
+    receipt.surveyDelivery = await delivery()
+    receipt.offlineRequests = offlineInputs.length
+    assert.equal(messages().length, 1, 'Expected one Derive task at the private endpoint ' + JSON.stringify(receipt.surveyDelivery))
+    assert.equal(messages()[0]!.match(/Website workface/g)?.length, 4)
+    receipt.derivedPages = 4
+  } else {
+    // The repository fake has no native queue. It must retain one original
+    // four-page input at Core without silently falling back to a PTY write.
+    const held = await until(async () => {
+      const current = await delivery()
+      // An intermediate waiting receipt can precede the native queue observation.
+      const input = current.pending?.[0]
+      return input?.receipt === 'waiting' && input.reason === 'observation-failed' && current
+    }, 12000)
+    if (!held) receipt.surveyDelivery = await delivery()
+    assert.ok(held, JSON.stringify(receipt.surveyDelivery))
+    assert.equal(held.pending.length, 1)
+    assert.equal(held.pending[0].pages, 4)
+    assert.equal(held.pending[0].reason, 'observation-failed')
+    receipt.surveyDelivery = held
+    const record = await readFile(join(directory, 'native-records', 'rollout-' + receipt.surveyRecipient + '.jsonl'), 'utf8')
+    assert.ok(!record.includes('Website workface'))
+  }
+  assert.equal(await checked(), 4)
   await clickAt(await center('[aria-label="Cancel content selection"]'))
   assert.equal(await checked(), 0)
   assert.deepEqual((await state()).surveySelection, chosen)
-  await evaluate('profileSurveyNative.prepareSurveyGroups()')
+  await evaluate(`profileSurveyNative.prepareSurveyGroups(${JSON.stringify([identity.zoneId, composed.zoneId])})`)
   const heading = '.survey-list-group-toggle'
   const groupOrder = () => evaluate('profileSurveyNative.surveyGroups()')
   const original = await groupOrder()
@@ -241,6 +334,10 @@ export async function surveyDragCase({ phase, directory, window, evaluate, recei
   await mouse('mouseMoved', await center(heading, 2), false)
   await key('Tab', 9)
   await capture('group-selection-light')
+  await clickAt(await center('[aria-label="Actions for selected groups"]'))
+  assert.ok(await until(() => evaluate(`[...document.querySelectorAll('[role=menuitem]')].some(node => node.textContent === 'Remove from group')`)))
+  await capture('group-actions-light')
+  await key('Escape', 27)
   const grab = await center(heading, 1), last = await center(heading, 2)
   await mouse('mouseMoved', grab, false)
   await mouse('mousePressed', grab, true)
@@ -255,5 +352,19 @@ export async function surveyDragCase({ phase, directory, window, evaluate, recei
   await evaluate('profileSurveyNative.checkpoint()')
   receipt.savedIdentity = { ...identity, order, visibleOrder: expected, selection: chosen, pages, composed, groups }
   await writeFile(identityPath, JSON.stringify(receipt.savedIdentity))
+  await evaluate(`document.querySelector('[aria-label="Settings"]').click()`)
+  assert.ok(await until(() => center('[data-settings-target="derived-actions"]')))
+  await evaluate(`document.querySelector('[data-settings-target="derived-actions"]').click()`)
+  assert.ok(await until(() => evaluate(`(() => {
+    const add = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Add action')
+    if (!add) return false
+    add.click()
+    return true
+  })()`)))
+  assert.ok(await until(() => center('.derive-inputs__browser')))
+  await evaluate(`document.querySelector('.derive-inputs__browser').scrollIntoView({block:'center'})`)
+  await clickAt(await center('.derive-inputs__browser'))
+  assert.ok(await until(() => evaluate(`document.querySelector('.derive-inputs__browser input')?.checked`)))
+  await capture('settings-browser-light')
   receipt.cases.push({ kind: 'survey-drag', passed: true })
 }

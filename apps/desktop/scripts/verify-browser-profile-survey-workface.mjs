@@ -172,6 +172,11 @@ async function execute(phase) {
     AGENTMUX_RUNTIME_DIRECTORY: join(directory, 'runtime'), AGENTMUX_STATE_DIRECTORY: join(directory, 'state'),
     AGENTMUX_SPATIAL_STATE_STORE: join(directory, 'state/spatial-state.json'),
     AGENTMUX_AGENT_SESSION_STORE: join(directory, 'sessions.json'), AGENTMUX_MESSAGE_QUEUE_PATH: join(directory, 'messages.ndjson') })
+  if (selectedCase === 'survey-drag' && process.env.AGENTMUX_TEST_CODEX_BINARY) {
+    env.AGENTMUX_TEST_CODEX_BINARY = process.env.AGENTMUX_TEST_CODEX_BINARY
+    delete env.OPENAI_API_KEY
+    delete env.CODEX_API_KEY
+  }
   const result = await new Promise((resolveRun, reject) => {
     const child = spawn(require('electron'), [join(directory, 'bootstrap.cjs')], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
     receipt.launches.push({phase,pid:child.pid})
@@ -216,6 +221,12 @@ try {
   const terminalHeadless = createRequire(join(root, 'packages/terminal-semantics/package.json')).resolve('@xterm/headless')
   await bind(terminalHeadless)
   await copyFile(terminalHeadless, join(dist, 'xterm-headless.cjs'))
+  if (process.platform === 'darwin' && selectedCase === 'survey-drag') {
+    const source = join(root, 'packages/core/native/native-socket-peer.c'), helper = join(dist, 'native-socket-peer-darwin')
+    await bind(source)
+    execFileSync('cc', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-O2', source, '-o', helper])
+    receipt.nativeProcessHelper = hash(await readFile(helper))
+  }
   const options = { absWorkingDir: root, bundle: true, platform: 'node', format: 'esm', packages: 'external', external: ['electron'],
     metafile: true, logLevel: 'warning', banner: { js: "import{createRequire as __proofRequire}from'node:module';const require=__proofRequire(import.meta.url);" },
     plugins: [{ name: 'current-handoff-workspace-sources', setup(builder) {
@@ -238,6 +249,8 @@ try {
     if (source.endsWith('/main.ts')) for (const required of ['apps/desktop/src/main/ipc.ts', 'apps/desktop/src/main/browser-view-manager.ts',
       'apps/desktop/src/main/runtime-controller.ts', 'packages/core/src/public-rpc-service.ts']) assert.ok(compiled.metafile.inputs[required], 'Real owning module is consumed: ' + required)
   }
+  // Bundled Core resolves the managed launcher relative to main.mjs.
+  if (selectedCase === 'survey-drag') await copyFile(join(dist, 'providers/codex-managed-run.js'), join(dist, 'codex-managed-run.js'))
   const preload = await build({ absWorkingDir: root, bundle: true, platform: 'browser', format: 'cjs', conditions: ['module', 'browser', 'production'],
     mainFields: ['browser', 'module', 'main'], external: ['electron'], metafile: true, logLevel: 'warning',
     plugins: [{ name: 'current-preload-workspaces', setup(builder) { builder.onResolve({ filter: /^@agentmux\// }, async args => ({ path: await workspaceSource(args.path, true) })) } }],

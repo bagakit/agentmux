@@ -23,7 +23,7 @@ const actions: Record<string, AgentMuxControlSettingsResourceFields> = {
   retry: { label: 'Try another approach', base: 'fork', instruction: 'Try a different design.' },
   ask: { label: 'Explain', base: 'new-agent', instruction: 'Explain the work in plain words.' },
   quotes: { label: 'Quote', base: 'new-agent', instruction: 'Cite the answer.', executorId: 'codex', skipDerivePage: true,
-    inputConditions: { scope: 'excerpts', citations: true } },
+    inputConditions: { scope: 'excerpts', citations: true, browser: true } },
   minimum: { label: 'Compare', base: 'new-agent', instruction: 'Compare two inputs.', executorId: 'codex', sourceCount: 'both',
     inputConditions: { scope: 'references', minItems: 2 } },
   combine: { label: 'Combine results', base: 'new-agent', instruction: 'Combine the results.', executorId: 'codex', sourceCount: 'multiple' },
@@ -141,8 +141,11 @@ describe('agent open --derive', () => {
       expect(help.stdout).toContain('Use [] to clear handoffDefaults.')
       expect(help.stdout).toContain('Set sourceCount to single, multiple or both.')
       expect(help.stdout).toContain('inputConditions')
+      await expect(h.rpc.call('settings.derived-actions.inspect', { id: 'quotes' })).resolves.toMatchObject({
+        item: { value: { inputConditions: { scope: 'excerpts', browser: true } } }
+      })
       const quotes = await run('settings', 'derived-actions', 'inspect', 'quotes')
-      expect(JSON.parse(quotes.stdout)).toMatchObject({ ok: true, result: { item: { value: { inputConditions: { scope: 'excerpts', citations: true } } } } })
+      expect(JSON.parse(quotes.stdout)).toMatchObject({ ok: true, result: { item: { value: { inputConditions: { scope: 'excerpts', citations: true, browser: true } } } } })
       const blocked = await run('agent', 'open', '--derive', 'quotes', '--from-session', source.agentSessionId, ...destination).catch(error => error)
       expect(blocked.code).toBe(1)
       expect(JSON.parse(blocked.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_DERIVED_ACTION' } })

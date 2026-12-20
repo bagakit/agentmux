@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { offlineEndpoint } from '../../../../../packages/core/test/helpers/codex-offline-endpoint'
+import { privateCodexConfigArgs } from '../../../../../packages/core/test/helpers/private-codex-config'
 import { startAgentMuxHost } from '../../../../../apps/host/src/host'
 import { persistentTask } from './persistent-task'
 import { admissionGeometry } from './admission-geometry'
@@ -52,6 +54,8 @@ async function until<T>(read: () => Promise<T> | T, label: string, budget = 1500
 }
 let window: BrowserWindow | undefined, core: any, sdk: any, rpc: any, hosted: any, hostServer: any, runtime: RuntimeController | undefined,
   privateHost: Awaited<ReturnType<typeof startAgentMuxHost>> | undefined, releaseIpc: (() => Promise<void>) | undefined, windows: WorkbenchWindows | undefined, access: any
+let surveyEndpoint: Awaited<ReturnType<typeof offlineEndpoint>> | undefined
+const surveyInputs: string[] = []
 let releaseObservationFaults = () => {}
 async function cliEnvironment(actor?: string) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(AGENTMUX_|CTXMUX_)/u.test(key) && key !== 'ELECTRON_RUN_AS_NODE'))
@@ -96,6 +100,17 @@ async function run() {
  const store = new AgentMuxFileAgentSessionStore(join(directory,'sessions.json'))
  const configStore=new ConfigStore(join(directory,'config.json'))
  const initial={...structuredClone(DEFAULT_CONFIG),hosts:[{id:'local',kind:'local',label:'Private Profile Survey proof'}],workspaces:[{id:workspaceId,name:'Private mixed task',kind:'folder',hostId:'local',path:join(directory,'workspace')},{id:legacyWorkspaceId,name:'Original whole-Zone exploration',kind:'folder',hostId:'local',path:join(directory,'legacy-workspace')}],executors:{proof:{providerId:'codex',label:'Private synthetic Provider',command:join(source,'packages/core/test/fixtures/fake-codex-cli.mjs'),args:[],injectAgentMuxGuide:false,env:{AGENTMUX_FAKE_READY_MODE:'before',AGENTMUX_FAKE_NATIVE_RECORD:'1',AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY:join(directory,'native-records')}}},browser:{...DEFAULT_CONFIG.browser,agentAutomation:true},notifications:{mode:'off'}}
+ if (selectedCase === 'survey-drag' && process.env.AGENTMUX_TEST_CODEX_BINARY && phase === 'first') {
+  const home = join(directory, 'survey-native-home')
+  await mkdir(home, { recursive: true, mode: 0o700 })
+  surveyEndpoint = await offlineEndpoint(home, surveyInputs, join(directory, 'legacy-workspace'))
+  const path = join(home, 'config.toml')
+  await writeFile(path, privateCodexConfigArgs.filter(value => value !== '--config').join('\n') +
+   '\ncheck_for_update_on_startup=false\n' + await readFile(path, 'utf8'))
+  Object.assign(initial.executors.proof, { label: 'Private offline recipient', command: process.env.AGENTMUX_TEST_CODEX_BINARY,
+   args: ['--sandbox', 'read-only', '--ask-for-approval', 'never', '--model', 'private-queue'], env: { CODEX_HOME: home, HOME: home } })
+  receipt.boundary = 'Real local CLI and native input protocol with a private home and a loopback-only synthetic model endpoint.'
+ }
  if(selectedCase==='complete'||selectedCase==='workface-exit')(initial.executors.proof.env as Record<string,string>).AGENTMUX_FAKE_CAPABILITY_RECEIPT=join(directory,'workface-credential.json')
  if ((selectedCase === 'survey-opening-latency' || selectedCase === 'survey-drag') && phase === 'first') {
   const scratch = join(directory, 'scratch')
@@ -376,7 +391,14 @@ async function run() {
   receipt.businessPassed = true; receipt.passed = true; return
  }
  if (selectedCase === 'survey-drag') {
-  await surveyDragCase({ phase, directory, window, evaluate, receipt, workspaceId, pageUrl })
+  if (phase === 'first') {
+   const prepared = await evaluate(`profileSurveyNative.prepareTask(${JSON.stringify(legacyWorkspaceId)})`)
+   const target = await result(['agent', 'open', '--executor', 'proof', '--execution-workspace', legacyWorkspaceId,
+    '--zone', prepared.workbenchSpaceSelection.zoneId, '--new-tab',
+    ...(surveyEndpoint ? ['--prompt', 'PRIVATE_QUEUE_SURVEY_READY', '--operation-id', 'survey-initial'] : [])])
+   receipt.surveyRecipient = target.agent.agentSessionId
+  }
+  await surveyDragCase({ offlineInputs: surveyEndpoint ? surveyInputs : null, phase, directory, window, evaluate, receipt, workspaceId, pageUrl })
   receipt.businessPassed = true; receipt.passed = true; return
  }
  if (selectedCase === 'settings-layout') {
@@ -496,5 +518,9 @@ void run().catch(async error=>{receipt.failure={name:error.name,message:error.me
  const failures:string[]=[]
  releaseObservationFaults()
  for(const release of [async()=>{if(window&&!window.isDestroyed())await window.webContents.executeJavaScript('profileSurveyNative.checkpoint()')},async()=>{if((phase==='restart'||!receipt.passed)&&core)for(const session of core.agentSessions()){if(selectedCase==='complete'&&receipt.complete?.unstartedColdSessionIds?.includes(session.agentSessionId))continue;await core.stopAgent(session.agentSessionId,session.run)}},()=>releaseIpc?.(),()=>runtime?.dispose(),()=>access?.dispose(),()=>windows?.dispose(),()=>sdk?.dispose(),()=>rpc?.dispose(),()=>privateHost?.dispose(),()=>{if(window&&!window.isDestroyed())window.destroy()}])try{await release()}catch(error){failures.push(String(error))}
+ if (surveyEndpoint) {
+  for (const socket of surveyEndpoint.sockets) socket.destroy()
+  surveyEndpoint.endpoint.close()
+ }
  receipt.cleanupFailures=failures;await writeFile(join(directory,phase+'-receipt.json'),JSON.stringify(receipt,null,2));if(receipt.passed&&!failures.length)app.quit();else app.exit(1)
 })

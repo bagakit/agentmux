@@ -1538,8 +1538,12 @@ it('[detach] explicit selection of several researches cannot silently combine in
   expect(document.querySelector('.survey-composition-toolbar')?.textContent).toContain('3 selected')
   await menu('Actions for selected content')
   const groupAction = named('Move selected to list group')
-  expect(groupAction.getAttribute('aria-disabled')).toBe('true')
+  expect(groupAction.getAttribute('aria-disabled')).not.toBe('true')
   expect(named('Move selected to research…').getAttribute('aria-disabled')).not.toBe('true')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
+  await click(named('New list group'))
+  await vi.waitFor(() => expect(useAppStore.getState().surveyOrganization.groups.at(-1)!.zoneIds,document.querySelector('[role=alert]')?.textContent ?? document.body.textContent ?? '').toEqual([zones.source, zones.target]))
+  expect((await core.read())!.graph).toEqual(graph)
 })
 
 it('[detach] exact single-Tab selection has the same reachable list-group menu action', async () => {
@@ -2916,4 +2920,139 @@ it('[drag-composition] a single movement to an adjacent page both activates and 
   expect(targets).toHaveLength(2)
   expect(new Set(targets.map(tab => tab.zoneId))).toHaveLength(1)
   expect(api.spatial.commit).toHaveBeenCalledOnce()
+})
+
+async function batchPair() {
+  const { from, to } = await dragPagePair()
+  await modifiedClick(from, { metaKey: true })
+  await modifiedClick(to.querySelector<HTMLElement>('[data-survey-content-key]')!, { shiftKey: true })
+  await menu('Actions for selected content')
+}
+it('[survey-batch] links and readable excerpts use only selected original pages, in order, without activating them', async () => {
+  const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const read = vi.spyOn(api.browser, 'readPageSummary').mockResolvedValueOnce('First paragraph.').mockRejectedValueOnce(new Error('No readable page text'))
+  await batchPair()
+  const before = useAppStore.getState()
+  await click(named('Copy links'))
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith('https://source.example.test/\nhttps://target.example.test/')
+  expect(read).not.toHaveBeenCalled()
+  await menu('Actions for selected content'); await click(named('Copy page summaries'))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(clipboard.mock.calls[1]![0]).toContain('https://source.example.test/\nFirst paragraph.')
+  expect(clipboard.mock.calls[1]![0]).not.toContain('target.example.test')
+  expect(document.querySelector('.survey-error')?.textContent).toContain('No readable page text')
+  expect(useAppStore.getState().surveyZoneSelection).toBe(before.surveyZoneSelection)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+})
+
+it('[survey-batch] Browser Derive filters declarations, previews links and submits to the chosen original Agent once', async () => {
+  const action = { base: 'new-agent' as const, label: 'Compare pages', id: 'compare-pages', sourceCount: 'both' as const,
+    instruction: 'Compare the linked sources.', inputConditions: { scope: 'references' as const, browser: true, minItems: 2 } }
+  const send = vi.fn(() => true)
+  useAppStore.setState({ send, config: { ...config, agentDerivedActions: { actions: [action,
+    { ...action, id: 'wrong', label: 'Agent only', inputConditions: { scope: 'mixed' } },
+    { ...action, id: 'single', label: 'One page only', inputConditions: { scope: 'excerpts', browser: true, maxItems: 1 } }] } } })
+  vi.spyOn(api.browser, 'readPageSummary').mockResolvedValue('Original text')
+  await batchPair(); await click(named('Derive with Agent…'))
+  expect(document.querySelector('.survey-batch-dialog')?.textContent).toContain('Original text')
+  await menu('Derive action')
+  expect([...document.querySelectorAll<HTMLElement>('.selection-field__menu [role="option"]')].map(node => node.dataset.value))
+    .toEqual(['reply-summary', 'custom:compare-pages'])
+  await click(document.querySelector<HTMLElement>('[data-value="custom:compare-pages"]')!)
+  expect(document.querySelector('.survey-batch-dialog')?.textContent).not.toContain('Original text')
+  await chooseField(named('Existing Agent'), JSON.stringify(['local', session.id]))
+  expect(send).not.toHaveBeenCalled()
+  await click(named('Send to Agent'))
+  expect(send).toHaveBeenCalledTimes(1)
+  const [id, prompt] = (send.mock.calls as unknown as string[][])[0]!
+  expect(id).toBe(session.id)
+  expect(prompt).toContain(action.instruction)
+  expect(prompt).toContain('https://source.example.test/')
+  expect(prompt).toContain('https://target.example.test/')
+  expect(prompt).not.toContain('Original text')
+})
+
+it.each(['bookmark', 'changed', 'close'])('[survey-batch] %s keeps failed or changed pages and stops on unconfirmed durability', async mode => {
+  headerCloseOwner = await connectWorkbenchCloseApiOwner()
+  const close = vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
+  const save = vi.fn(async (_workspace: string, url: string) => {
+    if (url.includes('source') && mode === 'bookmark') throw new Error('Bookmark write unconfirmed')
+    if (url.includes('source') && mode === 'changed') {
+      const { tabs } = useAppStore.getState(), tab = source(), page = tab.regions['composition-page']!
+      useAppStore.setState({ tabs: { ...tabs, [tab.id]: { ...tab, regions: { ...tab.regions, 'composition-page': { ...page, navigationId: 'replacement' } as typeof page } } } })
+    }
+    return 'Saved.webloc'
+  })
+  useAppStore.setState({ saveBrowserBookmark: save })
+  await batchPair()
+  const original = source()
+  await click(named(mode === 'close' ? 'Close selected…' : 'Bookmark and close…'))
+  const position = document.querySelector<HTMLElement>('.survey-batch-dialog [aria-label^="Location for "]')!
+  await chooseField(position, JSON.stringify([resource.id, 'source-group']))
+  expect(save).not.toHaveBeenCalled()
+  expect(close).not.toHaveBeenCalled()
+  await click(named(mode === 'close' ? 'Close selected' : 'Bookmark and close'))
+  await act(async () => { await headerCloseOwner!.settle() })
+  for (let i = 0; i < 2 && named('Close'); i++) {
+    await click(named('Close')); await act(async () => { await headerCloseOwner!.settle() })
+  }
+  await vi.waitFor(() => expect(useAppStore.getState().error).toContain('Original close is unknown'))
+  expect(source().regions['composition-file']).toBe(original.regions['composition-file'])
+  expect(source().regions['composition-agent-region']).toBe(original.regions['composition-agent-region'])
+  if (mode === 'close') {
+    expect(save).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalledExactlyOnceWith('composition-page')
+    expect(useAppStore.getState().tabs['target-tab']!.regions['target-page']).toBeDefined()
+  } else {
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(close).toHaveBeenCalledExactlyOnceWith('target-page')
+    expect(source().regions['composition-page']).toBeDefined()
+    expect(document.querySelector('.survey-error')?.textContent).toContain(mode === 'bookmark' ? 'Bookmark write unconfirmed' : 'changed')
+  }
+})
+
+it('[survey-batch] detaching two Tabs creates independent research without touching their original contents', async () => {
+  const first = await prepareDetach()
+  const before = useAppStore.getState()
+  const second = document.querySelector<HTMLElement>('[data-survey-tab-id="detach-neighbor"]')!
+  await modifiedClick(first, { metaKey: true })
+  await modifiedClick(second, { metaKey: true })
+  await menu('Actions for selected content')
+  await click(named('Move out of research…'))
+  await menu(document.querySelector<HTMLElement>('.survey-batch-dialog [aria-label^="Location for "]')!.getAttribute('aria-label')!)
+  const option = [...document.querySelectorAll<HTMLElement>('[role=option][data-value]')].find(item => {
+    if (!item.dataset.value) return false
+    const [, , workspaceId, groupId] = JSON.parse(item.dataset.value)
+    return workspaceId === resource.id && groupId === 'source-group'
+  })!
+  await click(option)
+  await click(named('Move out'))
+  await vi.waitFor(() => {
+    const locations = [source().id, 'detach-neighbor'].map(id => catalog().tabs.find(tab => tab.tabId === id)!.zoneId)
+    expect(locations, document.querySelector('.survey-error')?.textContent ?? '').not.toContain(zones.source)
+    expect(new Set(locations).size).toBe(2)
+  })
+  expect(source().regions).toEqual(before.tabs[source().id]!.regions)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+})
+
+it('[survey-batch] two pages form one new research inside a new named list group after location review', async () => {
+  await batchPair()
+  const before = source()
+  await click(named('New list group…'))
+  expect(useAppStore.getState().surveyOrganization.groups).toHaveLength(0)
+  const list = await destinationList('Research location')
+  const item = [...list.querySelectorAll<HTMLElement>('[role="option"][data-value]')].find(item => {
+    if (!item.dataset.value) return false
+    const [, , workspaceId, groupId] = JSON.parse(item.dataset.value)
+    return workspaceId === resource.id && groupId === 'source-group'
+  })!
+  await click(item)
+  await click(named('Create group'))
+  await vi.waitFor(() => expect(useAppStore.getState().surveyOrganization.groups).toHaveLength(1))
+  const group = useAppStore.getState().surveyOrganization.groups[0]!
+  expect(group.zoneIds).toHaveLength(1)
+  expect(catalog().tabs.filter(tab => tab.zoneId === group.zoneIds[0])).toHaveLength(2)
+  expect(source().regions['composition-file']).toBe(before.regions['composition-file'])
+  expect(source().regions['composition-agent-region']).toBe(before.regions['composition-agent-region'])
 })
