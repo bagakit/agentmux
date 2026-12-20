@@ -292,6 +292,166 @@ async function physicalStorageFixture(bodies: Buffer[], shared = false, retentio
   return { owner, first, objects, attempts, automatic, publish, reopen, unchanged }
 }
 
+describe.runIf(process.platform === 'darwin')('explicit native optimization', () => {
+  const history = Buffer.alloc(2 * 1024 * 1024 + 37, '{"text":"kept"}\n')
+  function manualOwner(directory: string, sources: Parameters<typeof recoveryDirectorySource>[] = []) {
+    const owner = new AgentMuxStorageRecovery(directory, 'original-runtime', sources.map(args => recoveryDirectorySource(...args)), 3)
+    owner.start({ automatic: false })
+    cleanups.push(() => owner.dispose())
+    return owner
+  }
+  it('joins independent retained versions after retirement and honors a prepared restore across reopen', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-retained-')))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const input = join(root, 'input'), target = join(input, 'history'), directory = join(root, 'recovery')
+    const openOwner = () => manualOwner(directory, [['provider.native', input, { restoreInertFiles: true }]])
+    const original = randomBytes(history.length), longer = Buffer.concat([original, randomBytes(24576)])
+    await mkdir(input, { mode: 0o700 })
+    await writeFile(target, original, { mode: 0o600 })
+    const writer = openOwner(), first = await writer.capture()
+    await appendFile(target, longer.subarray(original.length))
+    const second = await writer.capture()
+    await unlink(target)
+    const third = await writer.capture()
+    expect([first.gaps, second.gaps, third.gaps]).toEqual([[], [], []])
+    const old = writer.blobPath(recoveryDigest(original)), donor = writer.blobPath(recoveryDigest(longer))
+    // Make the earlier archival copy independent of all clones.
+    await writeFile(old + '.private', original, { mode: 0o600 })
+    await rename(old + '.private', old)
+    const pin = { operationId: 'retained', generationId: first.generationId, manifestHash: first.manifestHash }
+    await expect(writer.restorePreflight(pin)).resolves.toMatchObject({ state: 'prepared', items: [{ state: 'missing' }] })
+    const before = await objectStorage(old), offsets = Array.from({ length: 512 }, (_, i) => BigInt(4096 * i))
+    const physical = await deviceOffsets(donor, offsets)
+    expect(new Set([...physical, ...await deviceOffsets(old, offsets)]).size).toBe(1024)
+    await writer.dispose()
+    const cold = openOwner()
+    const result = await cold.optimizeNativeHistory()
+    expect(result).toEqual({ outcome: 'shared', probed: 1, hashedBytes: 2 * original.length, archiveReadBytes: 0, nextCursor: expect.any(String) })
+    expect(await deviceOffsets(old, offsets)).toEqual(physical)
+    const after = await objectStorage(old)
+    expect(new Set([before.ino, after.ino, (await objectStorage(donor)).ino]).size).toBe(3)
+    expect(after.allocated).toBeLessThanOrEqual(before.allocated)
+    expect(after.mode).toBe(0o600)
+    expect(existsSync(target)).toBe(false)
+    expect(cold.status()).toMatchObject({ pending: false, issue: null })
+    await cold.dispose()
+    const reopened = openOwner()
+    const reads = vi.spyOn(await import('../src/storage-snapshot.js'), 'hashRecoveryFile')
+    try {
+      expect(await reopened.optimizeNativeHistory({ cursor: result.nextCursor! })).toEqual({
+        outcome: 'skipped', probed: 1, hashedBytes: 0, archiveReadBytes: 0, nextCursor: null })
+      expect(await reopened.optimizeNativeHistory()).toEqual({
+        outcome: 'skipped', probed: 2, hashedBytes: 0, archiveReadBytes: 0, nextCursor: null })
+      expect(reads).not.toHaveBeenCalled()
+    } finally { reads.mockRestore() }
+    for (const point of [first, second, third]) expect((await reopened.inspect(point.generationId)).manifestHash).toBe(point.manifestHash)
+    expect(await reopened.list()).toHaveLength(3)
+    await expect(reopened.restoreApply(pin.operationId)).resolves.toMatchObject({ state: 'complete', items: [{ state: 'restored' }] })
+    expect((await readFile(target)).equals(original)).toBe(true)
+    await writeFile(target, 'new original')
+    expect((await readFile(old)).equals(original)).toBe(true)
+    expect((await readFile(donor)).equals(longer)).toBe(true)
+  })
+
+  it('defers compression of a rewritten prefix to a separate cursor and never reuses stale progress', async () => {
+    const f = await physicalStorageFixture([history], false, 3)
+    f.owner.start({ automatic: false })
+    const { path, target, before } = f.objects[0]!
+    const changed = Buffer.concat([history, Buffer.from('later')])
+    changed[49152] = 1
+    await writeFile(target, changed)
+    await f.publish('manual')
+    const first = await f.owner.optimizeNativeHistory()
+    expect(first).toEqual({ outcome: 'prefix-miss', probed: 1, hashedBytes: history.length, archiveReadBytes: 0, nextCursor: expect.any(String) })
+    await f.unchanged()
+    expect(f.attempts).not.toHaveBeenCalled()
+    await f.owner.dispose()
+    const cold = manualOwner(f.owner.directory)
+    const second = await cold.optimizeNativeHistory({ cursor: first.nextCursor! })
+    expect(second).toEqual({ outcome: 'compressed', probed: 1, hashedBytes: history.length * 2,
+      archiveReadBytes: history.length, nextCursor: expect.any(String) })
+    expect(second.nextCursor).not.toBe(first.nextCursor)
+    expect(f.attempts).toHaveBeenCalledTimes(1)
+    const after = await objectStorage(path)
+    expect(after.allocated).toBeLessThan(before.allocated)
+    expect(fileFlags(path)).toContain('compressed')
+    expect((await readFile(target)).equals(changed)).toBe(true)
+    await cold.capture()
+    await expect(cold.optimizeNativeHistory({ cursor: second.nextCursor! })).rejects.toMatchObject({ code: 'RECOVERY_OPTIMIZATION_CURSOR_STALE' })
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(f.attempts).toHaveBeenCalledTimes(1)
+    expect(cold.status().pending).toBe(false)
+    await f.reopen()
+  })
+
+  it('bounds metadata probes, deduplicates repeated cuts and skips all shared bodies', async () => {
+    const f = await physicalStorageFixture(Array.from({ length: 17 }, (_, i) => Buffer.alloc(1024 * 1024, i + 1)), true)
+    await f.publish('manual')
+    await f.owner.dispose()
+    const cold = manualOwner(f.owner.directory)
+    await vi.waitFor(() => expect(cold.status().lastGeneration).not.toBeNull())
+    const reads = vi.spyOn(await import('../src/storage-snapshot.js'), 'hashRecoveryFile')
+    const files = vi.spyOn(await import('node:fs/promises'), 'readFile')
+    const manifests = () => files.mock.calls.filter(([file]) => String(file).includes('/generations/'))
+    try {
+      const first = await cold.optimizeNativeHistory()
+      expect(first).toEqual({ outcome: 'skipped', probed: 16, hashedBytes: 0, archiveReadBytes: 0, nextCursor: expect.any(String) })
+      expect(manifests()).toHaveLength(2)
+      files.mockClear()
+      expect(await cold.optimizeNativeHistory({ cursor: first.nextCursor! })).toEqual({
+        outcome: 'skipped', probed: 1, hashedBytes: 0, archiveReadBytes: 0, nextCursor: null })
+      expect(manifests()).toHaveLength(0)
+      const fresh = await cold.optimizeNativeHistory()
+      expect(manifests()).toHaveLength(2)
+      await appendFile(join(cold.directory, 'generations', f.first.generationId + '.json'), ' ')
+      await expect(cold.optimizeNativeHistory({ cursor: fresh.nextCursor! })).rejects.toMatchObject({ code: 'RECOVERY_OPTIMIZATION_CURSOR_STALE' })
+      expect(reads).not.toHaveBeenCalled()
+      expect(f.attempts).not.toHaveBeenCalled()
+    } finally { reads.mockRestore(); files.mockRestore() }
+    await f.unchanged()
+  })
+
+  it('yields before replacement to a full foreground capture and leaves no continuation', async () => {
+    const f = await physicalStorageFixture([history])
+    f.owner.start({ automatic: false })
+    const native = await import('../src/native-file-clone.js'), openCandidate = native.openDarwinFileAt
+    let foreground: ReturnType<typeof f.owner.capture> | undefined
+    const interrupt = vi.spyOn(native, 'openDarwinFileAt').mockImplementationOnce(async (...args) => {
+      foreground = f.owner.capture()
+      return openCandidate(...args)
+    })
+    try { await expect(f.owner.optimizeNativeHistory()).rejects.toMatchObject({ name: 'AbortError' }) }
+    finally { interrupt.mockRestore() }
+    expect(foreground).toBeDefined()
+    await expect(foreground).resolves.toMatchObject({ gaps: [] })
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(f.attempts).toHaveBeenCalledTimes(1)
+    expect(await readdir(join(f.owner.directory, 'pending'))).toEqual([])
+    await f.unchanged()
+    await f.reopen()
+  })
+
+  it('reconfirms an uncertain replacement in one explicit call without repeating the write', async () => {
+    const f = await physicalStorageFixture([history])
+    f.owner.start({ automatic: false })
+    const directory = await import('../src/directory-write.js'), sync = directory.syncDirectoryWriteParent
+    const lost = vi.spyOn(directory, 'syncDirectoryWriteParent').mockImplementation(async parent => {
+      if (parent.realpath === join(f.owner.directory, 'objects')) throw Object.assign(Error('lost directory ACK'), { code: 'EIO' })
+      await sync(parent)
+    })
+    try { await expect(f.owner.optimizeNativeHistory()).rejects.toMatchObject({ code: 'RECOVERY_COMPACTION_UNCONFIRMED' }) }
+    finally { lost.mockRestore() }
+    expect(f.owner.status().issue).toBe('RECOVERY_COMPACTION_UNCONFIRMED')
+    const current = await objectStorage(f.objects[0]!.path)
+    expect(current.allocated).toBeLessThan(f.objects[0]!.before.allocated)
+    expect(await f.owner.optimizeNativeHistory()).toMatchObject({ outcome: 'retry', hashedBytes: history.length, archiveReadBytes: 0 })
+    expect(f.owner.status().issue).toBeNull()
+    expect(await objectStorage(f.objects[0]!.path)).toEqual(current)
+    expect(f.attempts).toHaveBeenCalledTimes(1)
+    await f.reopen()
+  })
+})
+
 describe.runIf(process.platform === 'darwin')('automatic Provider storage', () => {
   const history = Buffer.alloc(2 * 1024 * 1024, '{"text":"kept"}\n')
   const offsets = [0n, 1024n * 1024n, BigInt(history.length - 4096)]
