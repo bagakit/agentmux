@@ -20,10 +20,26 @@ const resource = (value: unknown): SpatialJson => JSON.parse(JSON.stringify(valu
 const emptyGraph = (): AgentMuxSpatialGraph => ({ spaces: [], zones: [], bindings: [], tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {} })
 function error(message: string, code: string): never { throw new AgentMuxError(message, code) }
 
+/** Project discovery excludes Motes. Their Space or original Home still reserves the ID on this Host. */
+function registeredMoteIds(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord) {
+  const ids = new Set<string>()
+  for (const space of graph.spaces)
+    if (space.kind === 'mote' && space.hostId === workspace.hostId && space.topicId) ids.add(space.topicId)
+  for (const zone of graph.zones) {
+    if (zone.workspaceId !== workspace.id || zone.hostId !== null && zone.hostId !== workspace.hostId) continue
+    const origin = graph.resources['zone:' + zone.zoneId]
+    if (origin && typeof origin === 'object' && !Array.isArray(origin) && origin.contentKind === 'mote' && typeof origin.topicId === 'string')
+      ids.add(origin.topicId)
+  }
+  return ids
+}
+
 /** A registered Topic retains its product ID even when unbound or outside Host discovery. */
-function assertManagedTopicId(matches: ProjectTopicFact[], topicId: string, originalZoneId?: string): void {
+function assertManagedTopicId(matches: ProjectTopicFact[], topicId: string, registeredMote: boolean, originalZoneId?: string): void {
   // A previous version could already have registered both. Keep the original managed Zone usable.
   if (matches.some(topic => topic.source === 'managed' && topic.zoneId === originalZoneId)) return
+  if (registeredMote)
+    error(`ID ${topicId} belongs to a Mote. Restore its original directory or choose a fresh ID for a new Topic. Existing files and workfaces are kept.`, 'TOPIC_TARGET_IS_MOTE')
   if (matches.some(topic => topic.source === 'directory'))
     error('A directory Topic already holds this ID. Inspect the original Project or choose a fresh ID for a new Topic. Existing files and workfaces are kept.', 'SPACE_TARGET_CHANGED')
   // Readable originals return before creation preflight. Core resolves older IDs stored only on a Topic Space.
@@ -59,13 +75,14 @@ function membershipReader(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecor
   const { catalog, unclaimed } = projectTopicClaims(graph)
   const managed = new Map(catalog.topics.filter(topic => topic.source === 'managed').map(topic => [topic.zoneId, topic]))
   const registrations = groupByKey(catalog.topics, topic => topic.topicId)
+  const moteIds = registeredMoteIds(graph, workspace)
   const hosts = new Map([...categories, ...catalog.projects.filter(project => project.categoryId)].map(item => [item.spaceId, item.hostId]))
   const bindings = groupByKey(graph.bindings, binding => hosts.has(binding.spaceId) ? binding.zoneId : null)
   return (topic: ScratchTopicSnapshot, intent?: 'move') => {
     const zoneId = topicContentZoneId(workspace, topic), contentId = topicContentSpaceId(workspace, topic)
     assertKnowledgeTopicIdentity(graph.resources['zone:' + zoneId], spaces.get(contentId), contentId, workspace, topic)
     const previousCategorySpaceIds = (bindings.get(zoneId) ?? []).map(binding => binding.spaceId)
-    const original = { zoneId, previousCategorySpaceIds, matches: registrations.get(topic.id) ?? [] }
+    const original = { zoneId, previousCategorySpaceIds, matches: registrations.get(topic.id) ?? [], registeredMote: moteIds.has(topic.id) }
     const local = previousCategorySpaceIds.filter(id => hosts.get(id) === workspace.hostId)
     const explicit = hasExplicitOwner(graph, zoneId)
     if (!explicit && !local.length) return { ...original, ownerSpaceId: null }
@@ -84,7 +101,7 @@ export function registerKnowledgeTopic(graph: AgentMuxSpatialGraph, workspace: W
   topic: ScratchTopicSnapshot, project: TopicProject, membership = membershipReader(graph, workspace, [])(topic)): void {
   const contentId = topicContentSpaceId(workspace, topic), { zoneId, ownerSpaceId, matches } = membership
   // Files and spatial registration are separate transactions. Recheck the graph used for CAS.
-  assertManagedTopicId(matches, topic.id, zoneId)
+  assertManagedTopicId(matches, topic.id, membership.registeredMote, zoneId)
   if (project.hostId !== workspace.hostId)
     error('Choose a project on the original Topic Host. Existing bindings are kept.', 'TOPIC_CATEGORY_UNAVAILABLE')
   if ('categoryId' in project) {
@@ -304,8 +321,9 @@ export class TopicSpatialOwner implements TopicSpatialPort {
   }
   async assertNewTopicId(topicId: string, spaceId?: string): Promise<void> {
     const graph = (await this.ports.state.read())?.graph ?? emptyGraph()
-    assertManagedTopicId(projectCatalog(graph).topics.filter(topic => topic.topicId === topicId), topicId)
-    if (spaceId !== undefined) await this.confirmedProject(graph, this.ports.workspace(), spaceId)
+    const workspace = this.ports.workspace()
+    assertManagedTopicId(projectCatalog(graph).topics.filter(topic => topic.topicId === topicId), topicId, registeredMoteIds(graph, workspace).has(topicId))
+    if (spaceId !== undefined) await this.confirmedProject(graph, workspace, spaceId)
   }
   async assertInboxCreation(category: TopicCategory): Promise<void> {
     const current = await this.ports.state.read()
