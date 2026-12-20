@@ -130,6 +130,7 @@ node "$suite/review-progress.mjs" "$BASE" "$CANDIDATE"
 
 - 启动包给出 Mote 模块的准确入口、Main 绑定条件和记忆底线。新默认 AGENTS 只在缺少指引时引到 CLI 发现页。新建默认工作区只出现一次 `mote --skill`，不附完整手册。已有文件含重复句时要原样保留。关闭 Wiki、文件缺失和未知对象类型分别验证。
 - 按需检查 Mote 模块及其 Main、Team、Group、Direct、Watch、Matter、Presence、PMO 手册。查证、登记、整合与 Dreaming 沿 Knowledge 的原权限和回执执行。普通输入与心跳各自可独立送达，心跳只给一次团队手册入口，保留原始目标和监督回执。不能为去重而改写原输入、已冻结的重试或恢复中的上下文。
+- [手册测试](../../packages/core/test/agentmux-cli-module-skills.test.ts)核对 `mote --skill` 和 `topic --skill` 各含一次摘要维护规则。另给 Mote 和普通 Topic 相同的待办和日志链接。仅新增一期日志时 `topic.md` 应保持不变，证据换址时更新链接，结案未确认时保留待办，确认后换成结果或链接。核对原文件、写入回执和新会话接手时的判断。
 - 用重复入口、错误角色、跨文件同号、遗漏后续更正和错误恢复旧决定做反例。既看回执和原件，也核对实际输出。保留别名、撤回、相邻规则和低频事项的正例。
 
 ### 共用笔记能否只交付一条规则
