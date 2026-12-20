@@ -6,6 +6,7 @@ import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { beforeEach, afterEach, describe, it, expect, vi, type MockInstance } from 'vitest'
 import type { AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
 import type { SessionSnapshot, AppConfig } from '../src/shared/contracts'
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
@@ -79,13 +80,56 @@ function notice(){const node=container.querySelector('.activity-feed__read-notic
 function unchanged(session:SessionSnapshot){expect(useAppStore.getState().sessions).toEqual([session]);expect(useAppStore.getState().agentComposerDrafts.a).toBe('UNSENT_REAL_STORE_DRAFT')}
 
 describe('actual SessionPane restoration presentation',()=>{
- it('mounts ended terminal history on first display and retains the opened reader', async () => {
   const terminal = (id: string, processState: SessionSnapshot['processState']): SessionSnapshot => {
     const { hostId, workspacePath, createdAt, status, control: { run } } = agent(id)
     return { id, kind: 'terminal', hostId, workspacePath, label: id, createdAt, updatedAt: createdAt,
       processState, status: { ...status, state: processState === 'running' ? 'running' : 'exited' },
       latestOutputBytes: 4096, providerId: null, control: { kind: 'terminal', hostId, run, runId: run.runId } }
   }
+
+ it.each(['exited', 'interrupted'] as const)('checks the original unobserved %s Terminal before offering restart', async processState => {
+  const confirmed = { ...terminal('t', processState), ...(processState === 'interrupted' ? { interruptionReason: 'daemon_restart' } : {}) }
+  const original = { ...confirmed, runUnobserved: true as const }
+  useAppStore.setState({ sessions: [original] })
+  const noControl = guardSessionControl()
+  const recover = vi.spyOn(useAppStore.getState(), 'recoverSession').mockResolvedValue(undefined)
+  const refresh = vi.spyOn(useAppStore.getState(), 'refreshSession').mockResolvedValue(undefined)
+  await render(pane('t', { surfaceKind: 'terminal' }))
+  expect(recover).not.toHaveBeenCalled()
+  const banner = container.querySelector('.terminal-recovery')!
+  expect(banner.querySelector('strong')?.textContent).toBe('Terminal state unconfirmed')
+  expect(banner.textContent).not.toMatch(/process exited|Restart terminal/)
+  const check = banner.querySelector('button')!
+  expect(check.textContent).toContain('Check again')
+  await act(async () => check.click())
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(original.id)
+  expect(captured.terminalSessions.at(-1)?.control).toEqual(original.control)
+  expect(recover).not.toHaveBeenCalled()
+  await act(async () => useAppStore.setState({ sessions: [confirmed] }))
+  await flush()
+  if (processState === 'interrupted') {
+    expect(recover).toHaveBeenCalledExactlyOnceWith(original.id, undefined, { trigger: 'startup', inspectTerminal: false })
+  } else {
+    expect(recover).not.toHaveBeenCalled()
+    expect(container.querySelector('.terminal-recovery button')?.textContent).toContain('Restart terminal')
+  }
+  noControl()
+ })
+
+ it('directs a read-only pending recovery to its Project without advertising a missing action', async () => {
+  const original = retained('pending', 'operation-unconfirmed')
+  seed(original)
+  const noControl = guardSessionControl()
+  await render(pane('a', { readOnly: true }))
+  expect(stage().textContent).toContain('Recovery is not confirmed')
+  expect(stage().textContent).toContain('Open this Session in its Project')
+  expect(stage().textContent).not.toContain('Choose Continue original')
+  expect(stage().querySelector('.session-recovery-actions button')).toBeNull()
+  noControl()
+  unchanged(original)
+ })
+
+ it('mounts ended terminal history on first display and retains the opened reader', async () => {
   const ended = Array.from({ length: 24 }, (_, n) => terminal(`retained-terminal-${n}`, 'exited'))
   const running = terminal('running-terminal', 'running')
   const unobserved = { ...terminal('unobserved-terminal', 'interrupted'), runUnobserved: true as const }
@@ -124,7 +168,7 @@ describe('actual SessionPane restoration presentation',()=>{
   const f = await pendingResumeCause(), sid = f.decoded.session.agentSessionId
   const original = { ...agent(sid, f.decoded.session.run.runId), processState: 'interrupted' as const }
   seed(original)
-  useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: f.decoded.session } })
+  useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: projectDesktopRuntimeEvent({ type: 'agent-session', session: f.decoded.session }) })
   const recover = vi.spyOn(useAppStore.getState(), 'recoverSession').mockResolvedValue(undefined)
   await render(pane(sid))
   expect(container.textContent).toContain('Recovery is not confirmed')
@@ -228,8 +272,9 @@ describe('actual SessionPane restoration presentation',()=>{
   await render(pane('a'))
   expect(stage().getAttribute('data-loading-phase')).toBe('recovering');expect(stage().textContent).toContain('Restoring your session');expect(stage().getAttribute('aria-busy')).toBe('true')
   await history()
+  expect(currentActivity().conversationReading).toMatchObject({ enabled: true, opened: true, reference: original.control })
   const record = () => container.querySelector('[data-native-record-id="record-1"]')?.textContent
-  const deadline = Date.now() + 5000
+  const deadline = Date.now() + 3000
   while (!record()?.includes(BODY) && Date.now() < deadline) {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
   }
