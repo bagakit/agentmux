@@ -57,6 +57,22 @@ async function projectFixture() {
   return { ...f, client, createDirectory, env: objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + socketPath }) }
 }
 
+async function registerMote(f: Awaited<ReturnType<typeof fixture>>, topicId: string, identity: 'Home' | 'Space' | 'both' = 'both') {
+  const mote = await f.scratch.ensureMote(f.workspace, topicId)
+  const zoneId = topicContentZoneId(f.workspace, mote), spaceId = topicContentSpaceId(f.workspace, mote)
+  const directoryPath = scratchTopicPhysicalPath(f.workspace, mote)
+  const { graph, revision } = (await f.state.read())!
+  if (identity !== 'Home') {
+    graph.spaces.push({ spaceId, kind: 'mote', topicId, name: 'Private', hostId: 'local', directoryPath, projectId: null })
+    graph.bindings.push({ zoneId, spaceId })
+  }
+  graph.zones.push({ zoneId, workspaceId: f.workspace.id, kind: 'home', hostId: 'local', directoryPath, branch: null })
+  graph.bindings.push({ zoneId, spaceId: 'local' })
+  graph.resources['zone:' + zoneId] = { spaceId, ...(identity === 'Space' ? {} : { topicId }), contentKind: 'mote', workspaceId: f.workspace.id }
+  const state = await f.state.commit({ expectedRevision: revision, graph })
+  return { topicId, zoneId, directoryPath, state }
+}
+
 async function desktopProjectFixture() {
   const f = await fixture(), topicId = mintObjectId()
   const repo: WorkspaceRecord = { id: 'source', hostId: 'local', name: 'Code', kind: 'folder', path: join(f.root, 'repo') }
@@ -151,24 +167,61 @@ describe('Topic knowledge content owner uses original files and Core membership'
       const { promotion } = await f.client.call('topic.promote.apply', { topicId, operationId: mintObjectId() })
       expect(promotion).toMatchObject({ state: 'complete', topic: { topicId, zoneId: topic.zoneId, contentKind: 'mote',
         projectSpaceIds: ['local'], ownerSpaceId: null } })
-      const privateMote = await f.scratch.ensureMote(f.workspace, mintObjectId())
-      const zoneId = topicContentZoneId(f.workspace, privateMote), spaceId = topicContentSpaceId(f.workspace, privateMote)
-      const directoryPath = scratchTopicPhysicalPath(f.workspace, privateMote)
-      const { graph, revision } = (await f.state.read())!
-      graph.spaces.push({ spaceId, kind: 'mote', topicId: privateMote.id, name: 'Private', hostId: 'local', directoryPath, projectId: null })
-      graph.zones.push({ zoneId, workspaceId: f.workspace.id, kind: 'home', hostId: 'local', directoryPath, branch: null })
-      graph.bindings.push({ zoneId, spaceId }, { zoneId, spaceId: 'local' })
-      graph.resources['zone:' + zoneId] = { spaceId, topicId: privateMote.id, contentKind: 'mote', workspaceId: f.workspace.id }
-      await f.state.commit({ expectedRevision: revision, graph })
+      const { topicId: privateId, directoryPath } = await registerMote(f, mintObjectId())
       await mkdir(join(directoryPath, 'knowledge'))
       const { revision: _revision, ...stored } = entry
-      await writeFile(join(directoryPath, 'knowledge', entryId + '.json'), JSON.stringify({ ...stored, topicId: privateMote.id }))
+      await writeFile(join(directoryPath, 'knowledge', entryId + '.json'), JSON.stringify({ ...stored, topicId: privateId }))
       expect((await f.client.call('topic.knowledge.read', { topicId, entryId })).entry).toEqual(entry)
       const reads = vi.spyOn(f.state, 'read')
       const results = await f.owner.call('topic.knowledge.search', { query: 'Evidence', categorySpaceId: 'local' })
       expect(results.entries).toEqual([entry])
       expect(reads).toHaveBeenCalledTimes(1)
       expect((await f.client.call('topic.ls', {})).topics.map(value => value.topicId)).toEqual([topicId])
+    } finally { await f.client.dispose() }
+  })
+
+  it.each(['Home', 'Space'] as const)('keeps a Mote ID on its original %s when the short directory disappears', async identity => {
+    const f = await projectFixture(), topicId = mintObjectId(), saved = join(f.root, 'saved-mote')
+    try {
+      const { zoneId, directoryPath, state } = await registerMote(f, topicId, identity)
+      const file = join(directoryPath, 'topic.md'), bytes = await readFile(file)
+      const create = () => f.client.call('topic.create', { topicId, title: 'Replacement', spaceId: 'local' })
+      await rename(directoryPath, saved)
+      const occupied = { code: 'TOPIC_TARGET_IS_MOTE', message: expect.stringContaining(topicId) }
+      await expect(create()).rejects.toMatchObject(occupied)
+      const cli = await runCompiledObjectCli(['topic', 'create', '--topic', topicId, '--title', 'Replacement'], f.env)
+      expect(cli.code, cli.stdout).toBe(1)
+      expect(JSON.parse(cli.stderr).error).toMatchObject(occupied)
+      await expect(lstat(scratchTopicStorageRoots(f.workspace.path).topics)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await new AgentMuxSpatialStateStore(f.state.path).read()).toEqual(state)
+      await rename(saved, directoryPath)
+      expect((await f.client.call('topic.inspect', { topicId })).topic).toMatchObject({ topicId, zoneId, directoryPath })
+      await expect(create()).rejects.toMatchObject({ code: 'TOPIC_TARGET_IS_MOTE' })
+      expect(await readFile(file)).toEqual(bytes)
+      expect(await f.state.read()).toEqual(state)
+    } finally { await f.client.dispose() }
+  })
+
+  it('keeps both original directories when a Mote takes the ID after Topic file preparation', async () => {
+    const f = await projectFixture(), peer = await fixture(f.state), topicId = mintObjectId()
+    try {
+      const ensure = f.scratch.ensure.bind(f.scratch)
+      let winner: Awaited<ReturnType<typeof registerMote>>
+      vi.spyOn(f.scratch, 'ensure').mockImplementationOnce(async (...args) => {
+        const prepared = await ensure(...args)
+        winner = await registerMote(peer, topicId)
+        return prepared
+      })
+      const create = () => f.client.call('topic.create', { topicId, title: 'Retained', spaceId: 'local' })
+      const occupied = { code: 'TOPIC_TARGET_IS_MOTE', message: expect.stringContaining(topicId) }
+      await expect(create()).rejects.toMatchObject(occupied)
+      const retained = (await f.scratch.read(f.workspace, topicId))!
+      const file = join(scratchTopicPhysicalPath(f.workspace, retained), 'topic.md')
+      await writeFile(file, '# Keep this draft\n')
+      await expect(create()).rejects.toMatchObject(occupied)
+      expect(await readFile(file, 'utf8')).toBe('# Keep this draft\n')
+      expect((await peer.scratch.read(peer.workspace, topicId))?.kind).toBe('mote')
+      expect(await new AgentMuxSpatialStateStore(f.state.path).read()).toEqual(winner!.state)
     } finally { await f.client.dispose() }
   })
 
