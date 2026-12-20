@@ -52,12 +52,23 @@ it('Main reads only the requested remote SID with 1/16 unrelated active/retired/
   for (const size of [1, 16]) {
     const f = await fixture(size)
     expect((await f.main.sessionTimeline(f.control)).agentSessionId).toBe(f.control.agentSessionId)
-    const page = await f.main.sessionHistoryPage(f.control, { limit: 3 }, f.config)
+    const readPage = vi.spyOn(f.client, 'sessionHistoryPage')
+    const readResource = vi.spyOn(f.client, 'sessionHistoryResource')
+    const observe = vi.spyOn(f.client, 'observeSessionHistory')
+    const untrusted = { commandOverride: _hygiene_fixturePath('untrusted/executor'), args: ['renderer'], env: { RENDERER_SECRET: 'never-forward' } }
+    const page = await f.main.sessionHistoryPage(f.control, { limit: 3, ...untrusted }, f.config)
     expect(page.items.map(item => item.id)).toEqual(['original-record'])
-    const result = await f.main.sessionHistoryResource(f.control, f.resource, f.config)
-    expect(result).toMatchObject({ agentSessionId: f.control.agentSessionId, recordId: 'original-record', reference: image, result: { status: 'unavailable', code: 'AGENT_SESSION_HISTORY_RECORD_UNSUPPORTED' } })
+    const result = await f.main.sessionHistoryResource(f.control, { ...f.resource, ...untrusted }, f.config)
+    expect(result).toMatchObject({ agentSessionId: f.control.agentSessionId, source: f.resource.source, recordId: 'original-record',
+      partIndex: 1, reference: image, result: { status: 'read', mimeType: 'image/png', dataBase64: image.split(',')[1],
+        byteLength: 68, width: 1, height: 1 } })
     const watch = await f.main.observeSessionHistory(f.control, () => {}, f.config, new AbortController().signal)
     expect(watch.source.nativeSessionId).toBe('native-main'); watch.dispose()
+    // Only the original Core can resolve the remote Executor. Neither the matching
+    // Desktop template nor Renderer input may supply its command or credentials.
+    expect(readPage).toHaveBeenCalledExactlyOnceWith(f.control.agentSessionId, { limit: 3 })
+    expect(readResource).toHaveBeenCalledExactlyOnceWith(f.control.agentSessionId, f.resource)
+    expect(observe).toHaveBeenCalledExactlyOnceWith(f.control.agentSessionId, expect.any(Function), { signal: expect.any(AbortSignal) })
     counts.push(f.exact.mock.calls.length)
     expect(f.exact).toHaveBeenCalled()
     expect(new Set(f.exact.mock.calls.map(([id]) => id))).toEqual(new Set([f.control.agentSessionId]))
@@ -68,7 +79,9 @@ it('Main reads only the requested remote SID with 1/16 unrelated active/retired/
 })
 it('two actual Desktop history Consumers share the Core Provider watch and independently leave', async () => {
   const f = await fixture(), first = new AbortController(), second = new AbortController()
-  const watch = vi.spyOn(f.client.providers.get('claude'), 'observeSessionHistory')
+  const provider = f.client.providers.get('claude')
+  if (!provider.observeSessionHistory) throw new Error('The original Provider must support observation')
+  const watch = vi.spyOn(provider as Required<Pick<typeof provider, 'observeSessionHistory'>>, 'observeSessionHistory')
   const [a, b] = await Promise.all([
     f.main.observeSessionHistory(f.control, () => {}, f.config, first.signal),
     f.main.observeSessionHistory(f.control, () => {}, f.config, second.signal)

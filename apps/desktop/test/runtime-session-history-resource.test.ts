@@ -1,78 +1,68 @@
-import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
-const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => await import("../../../test/fixture-values.mjs"))
-const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
-import { testAppDocumentSources } from "./helpers/app-document-fixture"
+import { bridge as preload, owningBridge } from './helpers/first-execution-ipc-bridge'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { fixturePath as _hygiene_fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { fixtureEpoch as _reshape_fixtureEpoch } from '../../../test/fixture-values.mjs'
+import { DEFAULT_CONFIG } from '../src/main/config-store'
+import type { AgentSessionControl, AppConfig } from '../src/shared/contracts'
+import { createHash } from 'node:crypto'
+import { AgentMuxMemoryAgentSessionStore, loadSessionHistorySources, type AgentMuxClient } from '@agentmux/core'
+import { readSessionHistoryTextResource } from '@agentmux/core/session-history-content'
 import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
-import {EventEmitter} from 'node:events'
-import {createHash} from 'node:crypto'
-import {rm} from 'node:fs/promises'
-import {afterAll,afterEach,expect,it,vi} from 'vitest'
-import {AgentMuxMemoryAgentSessionStore,type AgentMuxClient,type AgentSessionHistoryPage,type AgentSessionHistoryObservationHandle} from '@agentmux/core'
-import {readSessionHistoryTextResource} from '@agentmux/core/session-history-content'
-import type {BrowserWindow,IpcMainInvokeEvent} from 'electron'
-import type {AgentMuxPreloadApi,AgentSessionControl,AppConfig} from '../src/shared/contracts'
-import {SESSION_HISTORY_OBSERVATION_CHANNEL} from '../src/shared/contracts'
-import type {ConfigStore} from '../src/main/config-store'
-import type {ScratchTopics} from '../src/main/scratch-topics'
-import type {WorkspaceFiles} from '../src/main/workspace-files'
-import {RuntimeController} from '../src/main/runtime-controller'
-const preload=await vi.hoisted(async()=>({api:null as AgentMuxPreloadApi|null,invoke:vi.fn(),handlers:new Map<string,Function>(),receivers:new Map<string,Function>(),directory:await(await import('node:fs/promises')).mkdtemp(_hygiene_fixturePath("tmp/amx-resource-main-review-"))}))
-afterAll(async()=>{await rm(preload.directory,{recursive:true,force:true})})
-vi.mock('electron',()=>({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn() },
- contextBridge:{exposeInMainWorld:(_name:string,api:AgentMuxPreloadApi)=>{preload.api=api}},
- ipcRenderer:{invoke:preload.invoke,on:(channel:string,listener:Function)=>preload.receivers.set(channel,listener),removeListener:(channel:string,listener:Function)=>{if(preload.receivers.get(channel)===listener)preload.receivers.delete(channel)},off:vi.fn(),send:vi.fn()},webFrame:{getZoomFactor:()=>1},
- app:{getPath:()=>preload.directory,getAppPath:()=>new URL('../',import.meta.url).pathname,isPackaged:false},
- ipcMain:{handle:(channel:string,handler:Function)=>preload.handlers.set(channel,handler),removeHandler:(channel:string)=>preload.handlers.delete(channel),on:vi.fn(),removeListener:vi.fn()},
- clipboard:{},dialog:{},nativeImage:{},shell:{}
-}))
-vi.mock('@agentmux/core',async(importOriginal)=>({...await importOriginal<typeof import('@agentmux/core')>(),
- AgentMuxControlServer:class{async start(){} async stop(){}}
-}))
-vi.mock('@agentmux/demand',()=>({openDemandStore:()=>({})}))
-vi.mock('../src/main/browser-profile-manager',()=>({BrowserProfileManager:class{async initialize(){} async dispose(){}}}))
-vi.mock('../../../packages/browser/src/browser-operation-journal.ts',()=>({BROWSER_OPERATION_JOURNAL_FILE:'isolated-journal.json',BrowserOperationFileStore:class{},BrowserOperationJournal:class{async ready(){}}}))
-vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts',()=>({BrowserRefLedgerStore:class{}}))
-vi.mock('../src/main/browser-view-manager',()=>({BrowserViewManager:class{dispose(){}}}))
-vi.mock('../src/main/agent-notifier',()=>({createAgentNotifier:()=>({dispose(){}})}))
-import '../src/preload/index'
-import {registerIpc} from '../src/main/ipc'
-import {DEFAULT_CONFIG} from '../src/main/config-store'
-const controllers:RuntimeController[]=[]
-afterEach(async()=>{await Promise.all(controllers.splice(0).map(controller=>controller.dispose()))})
+import { RuntimeController } from '../src/main/runtime-controller'
+
+const cleanup: Array<() => Promise<void>> = []
+afterEach(async () => {
+  try { for (const dispose of cleanup.splice(0).reverse()) await dispose() }
+  finally { vi.unstubAllEnvs(); vi.restoreAllMocks(); preload.invoke.mockClear() }
+})
 const control:AgentSessionControl={kind:'agent',hostId:'local',agentSessionId:'synthetic-session',run:{runId:'healthy-run'}}
-const page:AgentSessionHistoryPage={agentSessionId:control.agentSessionId,source:{providerId:'codex',nativeSessionId:'native-main'},items:[{id:'persisted-item',kind:'user-message',contentParts:[{kind:'text',text:'original  \n'},{kind:'resource',resourceType:'image',reference:_hygiene_fixturePath("synthetic/screenshot.png")}]}],nextCursor:'opaque'}
-async function owner(){
+const source = { providerId: 'codex' as const, nativeSessionId: 'native-main' }
+async function fixture(){
  const store=new AgentMuxMemoryAgentSessionStore()
  await store.compareAndSwap(null,{kind:'agent',agentSessionId:control.agentSessionId,providerId:'codex',executorId:'specific-codex',hostId:control.hostId,
  workspacePath:_hygiene_fixturePath("synthetic"),run:control.run,retiredRuns:[],hookBindingId:'private-binding',hookToken:'private-token',createdAt:_reshape_fixtureEpoch(0, 0, 1),updatedAt:_reshape_fixtureEpoch(0, 0, 1),
  nativeHandle:{kind:'provider',providerId:'codex',sessionId:'native-main'}})
- const controller=new RuntimeController(store, localRuntimeConnector);controllers.push(controller)
- const client={observeSessionHistory:vi.fn(),sessionHistoryPage:vi.fn().mockResolvedValue(page),sessionHistorySources:vi.fn().mockResolvedValue([{agentSessionId:control.agentSessionId,history:{providerId:'codex',executorId:'specific-codex',workspacePath:_hygiene_fixturePath("synthetic"),createdAt:_reshape_fixtureEpoch(0, 0, 1)}}]),sessionHistoryResource:vi.fn(),writeAgent:vi.fn().mockResolvedValue(undefined),connect:vi.fn().mockResolvedValue(undefined),connectRuntime:vi.fn().mockResolvedValue(undefined),onEvent:vi.fn().mockReturnValue(vi.fn()),dispose:vi.fn().mockResolvedValue(undefined)}
- controller.commit({hosts:[{id:control.hostId,config:{id:'local',kind:'local',label:'Local'},client:client as unknown as AgentMuxClient,executionHost:{kind:'local',dispose:vi.fn()} as never}],removedHostIds:[],reservedHostIds:[],hostSignatures:new Map()})
+ const client = {
+   sessionHistorySources: vi.fn(async (options?: Parameters<typeof loadSessionHistorySources>[1]) => loadSessionHistorySources(store, options)),
+   sessionHistoryResource: vi.fn(), writeAgent: vi.fn().mockResolvedValue(undefined),
+   connect: vi.fn().mockResolvedValue(undefined), connectRuntime: vi.fn().mockResolvedValue(undefined),
+   onEvent: vi.fn().mockReturnValue(vi.fn()), dispose: vi.fn().mockResolvedValue(undefined)
+ }
  const config:AppConfig={...structuredClone(DEFAULT_CONFIG),executors:{
  'specific-codex':{providerId:'codex',label:'Specific Codex',command:_hygiene_fixturePath("synthetic/specific-codex"),args:['--config','model="specific"'],env:{CODEX_HOME:_hygiene_fixturePath("synthetic/specific-home")},injectAgentMuxGuide:false},
  'other-codex':{providerId:'codex',label:'Other Codex',command:_hygiene_fixturePath("synthetic/other-codex"),args:[],env:{CODEX_HOME:_hygiene_fixturePath("synthetic/other-home")},injectAgentMuxGuide:false}
  }}
- return{controller,client,config,store}
+ return {client,config,store}
 }
 
-const resourceRequest={source:page.source,turnId:'original-turn',recordId:'persisted-item',partIndex:1,expectedReference:_hygiene_fixturePath("synthetic/screenshot.png")}
-const resourceResponse={agentSessionId:control.agentSessionId,source:page.source,turnId:'original-turn',recordId:'persisted-item',partIndex:1,reference:_hygiene_fixturePath("synthetic/screenshot.png"),result:{status:'unavailable',code:'MISSING',message:'The original file is absent.'}}
+async function owner() {
+  const current = await fixture()
+  const controller = new RuntimeController(current.store, localRuntimeConnector)
+  cleanup.push(() => controller.dispose())
+  controller.commit({hosts:[{id:control.hostId,config:{id:'local',kind:'local',label:'Local'},
+    client:current.client as unknown as AgentMuxClient,executionHost:{kind:'local',dispose:vi.fn()} as never}],
+    removedHostIds:[],reservedHostIds:[],hostSignatures:new Map()})
+  return { ...current, controller }
+}
+
+const resourceRequest={source,turnId:'original-turn',recordId:'persisted-item',partIndex:1,expectedReference:_hygiene_fixturePath("synthetic/screenshot.png")}
+const resourceResponse={agentSessionId:control.agentSessionId,source,turnId:'original-turn',recordId:'persisted-item',partIndex:1,reference:_hygiene_fixturePath("synthetic/screenshot.png"),result:{status:'unavailable',code:'MISSING',message:'The original file is absent.'}}
 it('resource IPC/preload keeps the recorded target and trusted Executor on its original Host without connecting Runtime',async()=>{
- vi.stubEnv('AGENTMUX_STATE_DIRECTORY',preload.directory)
- const {controller,client,config}=await owner();client.sessionHistoryResource.mockResolvedValue(resourceResponse)
- vi.spyOn(controller,'prepare').mockResolvedValue({hosts:[],removedHostIds:[],reservedHostIds:[],hostSignatures:new Map()})
- const sender=Object.assign(new EventEmitter(),{id:777,isDestroyed:()=>false,send:vi.fn()})
- let dispose:(()=>Promise<void>)|undefined
- try {
-  dispose=await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config,window:{ setBackgroundColor: vi.fn(),webContents:sender,isDestroyed:()=>false} as unknown as BrowserWindow,runtime:controller,progressLoops:{subscribe:()=>()=>{}} as never,
-  configStore:{get:async()=>config,validate:(next:AppConfig)=>next,save:async(next:AppConfig)=>next} as unknown as ConfigStore,scratchTopics:{setNameAudit:vi.fn()} as unknown as ScratchTopics,workspaceFiles:{read:vi.fn(),listFiles:vi.fn(),dispose:async()=>{}} as unknown as WorkspaceFiles})
-  const handler=preload.handlers.get('sessions:historyResource');expect(handler).toBeTypeOf('function')
-  preload.invoke.mockImplementation((channel:string,subject,request)=>{expect(channel).toBe('sessions:historyResource');return handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'),sender} as unknown as IpcMainInvokeEvent,subject,request)})
-  await expect(preload.api!.sessions.historyResource(control,resourceRequest)).resolves.toBe(resourceResponse)
+  const { client, config, store } = await fixture()
+  client.sessionHistoryResource.mockResolvedValue(resourceResponse)
+  const root = await mkdtemp(_hygiene_fixturePath('tmp/amux-resource-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const channel = await owningBridge({ client: Object.assign(client, {
+    agentMessageQueuePath: () => join(root, 'messages.ndjson')
+  }) as unknown as AgentMuxClient, config, store })
+  cleanup.push(channel.dispose)
+  await expect(preload.api!.sessions.historyResource(control,resourceRequest)).resolves.toStrictEqual(resourceResponse)
+  expect(preload.invoke).toHaveBeenCalledExactlyOnceWith('sessions:historyResource',control,resourceRequest)
+  expect(client.sessionHistorySources).toHaveBeenCalledExactlyOnceWith({ agentSessionId: control.agentSessionId })
   expect(client.sessionHistoryResource).toHaveBeenCalledExactlyOnceWith(control.agentSessionId,{...resourceRequest,commandOverride:_hygiene_fixturePath("synthetic/specific-codex"),args:['--config','model="specific"'],env:{CODEX_HOME:_hygiene_fixturePath("synthetic/specific-home")}})
   expect(client.connect).not.toHaveBeenCalled();expect(client.connectRuntime).not.toHaveBeenCalled();expect(client.writeAgent).not.toHaveBeenCalled()
- } finally {await dispose?.();vi.unstubAllEnvs()}
 })
 it('resource reads strip Renderer invocation and reject another exact response target without disturbing healthy input',async()=>{
  const {controller,client,config}=await owner();client.sessionHistoryResource.mockResolvedValue(resourceResponse)
