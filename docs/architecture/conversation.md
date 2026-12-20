@@ -118,7 +118,7 @@ Core 经 [`SessionHistoryObservationPool`](../../packages/core/src/session-histo
 
 ### captured 记录的存储与版本退休
 
-captured 历史由 Session Store 持有，当前或近期窗口只是查询，不是保留上限。Session 的 SQLite 数据库保存 captured 流身份、版本头与最新记录／顺序指针，原生历史不复制进来（[captured-history.ts](../../packages/core/src/captured-history.ts)）：
+[Session Store](../../packages/core/src/captured-history.ts) 在同一 SQLite 库中保存 captured 流身份、版本头、正文和顺序索引。近期窗口只限定查询范围。原生历史不复制进该流。库内压缩帧仍随原库保存，尚未实现[会话分级设计](../design/behavior/persistence.md#会话主干过程与原件)中的独立冷段。
 
 - 一个 Session 只有一条 captured 流。新建的版本索引按 Session、记录 ID 和序号定位，精确版本索引还包含 revision。两者都从原行核对 epoch。排序树按 Session 清理时，节点号直接使用 SQLite 索引已有的 rowid。旧库沿用原索引，打开或写入时不重建整库。
 - [排序树](../../packages/core/src/captured-order-tree.ts)为每个已覆盖的历史切点保留原根。顺序追加时，旋转可能重新组成早先的子树。左右子节点已落盘时，可按后序写入顺序用右子节点的下一个编号试查一次。只有 Session、epoch、排序键、记录 ID、记录时间、左右子节点和高度全部相同才复用。未命中照常写新节点，已发布的根和节点保持不变。
