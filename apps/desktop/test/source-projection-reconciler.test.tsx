@@ -3,9 +3,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkbenchViewLayout, createWorkspaceLayout, splitWorkbenchRegion } from '@agentmux/layout'
 import { sourceFolderFixture } from '../../../packages/core/test/helpers/space-folder-directory-fixture'
 import { readSpaceSnapshot } from '../../../packages/core/src/space-authority-stream'
+import { resolveProjectedMessage } from '../../../packages/core/src/agent-message-projection'
 import { folderDirectoryResourceKey } from '@agentmux/core/space-folder-resources'
 import { useAppStore, restorePersistedUiState } from '../src/renderer/src/store'
 import { initialMountedSpaceView, mountedSpaceInput } from '../src/renderer/src/lib/space-mount-view'
+import { observeMessageProjection } from '../src/renderer/src/lib/mounted-space-observation'
 import { spaceMountKey } from '../src/shared/space-mount'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { installDesktopPresentationOwner } from '../src/renderer/src/lib/desktop-presentation'
@@ -152,6 +154,42 @@ it('keeps an attached Terminal distinct from Launcher and unavailable Browser Re
   expect(wrongKind.sourceTabProjections, 'A wrong original kind cannot confirm this Source Tab').toEqual([])
   expect(wrongKind.tabs).toEqual(confirmed.tabs)
   expect(useAppStore.getState().sessions).toBe(sessions)
+})
+
+it('keeps an attached Agent addressable after another Zone in the same Space becomes the navigation target', async () => {
+  const f = await sourceFolderFixture(cleanup)
+  const reference = { runtimeId: f.source.runtimeId, spaceId: 'project' }
+  const targets = ['primary', 'sibling'].map(zoneId => ({ hostId: 'carrier', reference, zoneId, workspaceId: 'workspace-' + zoneId }))
+  const execution = { hostId: 'local', runtimeId: reference.runtimeId, cwd: f.directory }
+  await f.spatial.commit({ expectedRevision: 0, graph: {
+    spaces: [{ spaceId: reference.spaceId, hostId: 'local', directoryPath: f.directory, projectId: null, name: 'Project', kind: 'folder' }],
+    zones: targets.map(({ zoneId, workspaceId }) => ({ zoneId, workspaceId, hostId: 'local', directoryPath: f.directory, branch: null, kind: 'home' })),
+    bindings: targets.map(({ zoneId }) => ({ spaceId: reference.spaceId, zoneId })),
+    tabs: targets.map(({ zoneId, workspaceId }) => ({ zoneId, workspaceId, tabId: 'tab-' + zoneId, name: null, regionIds: ['region-' + zoneId] })),
+    regions: targets.map(({ zoneId }) => ({ tabId: 'tab-' + zoneId, regionId: 'region-' + zoneId, kind: 'agent',
+      agentSessionId: 'session-' + zoneId, runId: 'run-' + zoneId, execution })),
+    resources: {}, layouts: {}, tabLayouts: {}
+  } })
+  const snapshot = await readSpaceSnapshot(f.rpc, reference)
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [] }, mountedSpaceInputs: {}, mountedSpaceObservations: {},
+    tabs: {}, layouts: {}, activeWorkspaceId: null, workbenchSpaceSelection: null, spaceZoneBindings: {} })
+  for (const target of targets) {
+    useAppStore.getState().mountSpace(target, false)
+    useAppStore.getState().observeSpaceMount(target, { snapshot, reading: false })
+  }
+  const confirmed = await inspectSourceWorkbench(), state = useAppStore.getState()
+  expect(mountedSpaceInput(state.mountedSpaceInputs, spaceMountKey(reference))?.target).toEqual(targets[1])
+  expect(confirmed.sourceTabProjections).toHaveLength(2)
+  for (const { tabId, regions, source } of confirmed.sourceTabProjections!) {
+    for (const target of [{ kind: 'region', regionId: regions[0]!.regionId }, { kind: 'tab', tabId }] as const) {
+      const projection = observeMessageProjection(state, target)
+      expect(projection).toMatchObject({ hostId: 'carrier', zoneId: source.zoneId, workspaceId: source.workspaceId, tabId: source.tabId })
+      const resolved = await resolveProjectedMessage({ read: async () => projection!, connect: async () => ({ rpc: f.rpc, fence: f.source }) },
+        target.kind, projection!)
+      expect(resolved).toMatchObject({ runtimeId: reference.runtimeId, agentSessionId: 'session-' + source.zoneId, expectedRun: { runId: 'run-' + source.zoneId } })
+      expect(observeMessageProjection({ ...state, mountedSpaceInputs: {} }, target)).toBeNull()
+    }
+  }
 })
 
 it('Source active identity remains qualified through UI restore', () => {
