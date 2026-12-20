@@ -32,6 +32,9 @@ and display locations. Choose one enrichment when needed.
   lets an authorized user or device read one Space’s appearance without Agent
   status or history. Managed Agents cannot request this read. Missing artwork
   on an unsupported or unreachable device remains unconfirmed.
+- `space ls --presentation-titles` (`presentation: "titles"`) previews original names and
+  positions without reading Run status, conversations or Mote preferences. Empty
+  or missing rows do not confirm absence. Use status for attention and activity.
 - `--presentation-status` (`presentation: "status"`) adds names, appearance and current
   status for ordinary directories and needs-you checks. It skips timeline, history,
   recap and conversation-derived result classification.
