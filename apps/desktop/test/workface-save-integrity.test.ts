@@ -541,6 +541,22 @@ describe('a merge never hides a Tab or produces a graph Core rejects', () => {
     expect(warnings).toContainEqual(expect.objectContaining({ code: 'SPATIAL_ENTITY_CONFLICT' }))
   })
 
+  it.each([16, 256])('reads a concurrent display Group once per pass when closing %i Tabs', count => {
+    const ids = Array.from({ length: count }, (_, index) => 'tab-' + index)
+    const base = derive(['a', ...ids]), remote = structuredClone(base)
+    const layout = createWorkspaceLayout('group', ids)
+    let reads = 0
+    const order = layout.groups[0]!.tabOrder
+    Object.defineProperty(layout.groups[0]!, 'tabOrder', { get: () => { reads++; return order } })
+    remote.layouts.another = layout
+    const merged = reconcileSpatialGraphs(base, derive(['a']), remote)
+    expect(merged.graph.layouts.another!.groups[0]!.tabOrder).toEqual(ids)
+    expect(merged.graph.tabs).toHaveLength(count + 1)
+    expect(merged.conflicts).toHaveLength(count)
+    // Clone the confirmed graph and index the new occurrences, independent of the number of removals.
+    expect(reads).toBeLessThanOrEqual(2)
+  })
+
   it('preserves a split Region the confirmed new placement still uses, even when the original Group stays', () => {
     const base = original(), remote = structuredClone(base)
     remote.layouts.project = addTabOccurrence(remote.layouts.project!, 'side', 'b')!

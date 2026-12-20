@@ -186,7 +186,7 @@ it('keeps a successor buffered during reconnect outside the early Stop receipt',
   await vi.waitFor(() => expect(useAppStore.getState().sessions.find(s => s.id === closed.id)?.control.run.runId).toBe('successor'))
 })
 
-it.each(['tab-occurrence', 'region'] as const)('keeps the original draft and reports the retained %s when another Group acquires the Tab during save', async kind => {
+async function openDirtySplit() {
   const key = documentKey('workspace', 'retained.md')
   useAppStore.setState(state => ({
     layouts: { workspace: moveTabToNewGroup(state.layouts.workspace!, originalTab.id, 'group', 'group', 'right', 'other') },
@@ -194,6 +194,15 @@ it.each(['tab-occurrence', 'region'] as const)('keeps the original draft and rep
     dirtyDocuments: { ...state.dirtyDocuments, [key]: true }
   }))
   await useAppStore.getState().retryWorkbenchSave()
+  return key
+}
+async function savedDraft(key: string) {
+  const raw = __AGENTMUX_WEB_PREVIEW__ ? localStorage.getItem(WORKBENCH_USER_STATE_KEY) : await api.ui.readWorkbenchState()
+  return JSON.parse(raw!).state.documents[key]?.content
+}
+
+it.each(['tab-occurrence', 'region'] as const)('keeps the original draft and reports the retained %s when another Group acquires the Tab during save', async kind => {
+  const key = await openDirtySplit()
   const closeOwner = await connectWorkbenchCloseApiOwner()
   try {
     const state = useAppStore.getState()
@@ -215,12 +224,38 @@ it.each(['tab-occurrence', 'region'] as const)('keeps the original draft and rep
     expect(useAppStore.getState().tabs[survivor.id]?.regions['file-region']?.kind).toBe('file')
     expect(useAppStore.getState().documents[key]?.content).toBe('Original unsaved draft')
     expect(useAppStore.getState().dirtyDocuments[key]).toBe(true)
-    const raw = __AGENTMUX_WEB_PREVIEW__ ? localStorage.getItem(WORKBENCH_USER_STATE_KEY) : await api.ui.readWorkbenchState()
-    expect(JSON.parse(raw!).state.documents[key]?.content).toBe('Original unsaved draft')
+    expect(await savedDraft(key)).toBe('Original unsaved draft')
     expect(applied).toBe(false)
     const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: prepared.operationId })
     expect(operation?.clientProjection).toMatchObject({ applied: false, removedRegions: [], retainedRegions: expect.arrayContaining(['file-region']) })
     expect(operation?.spatialContribution.save).toMatchObject({ layoutApplied: false, diskDurability: 'confirmed' })
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  } finally { await closeOwner.dispose() }
+})
+
+it.each(['confirmed', 'newer edit', 'unconfirmed'])('discards only the draft covered by a confirmed close (%s)', async mode => {
+  const key = await openDirtySplit()
+  const closeOwner = await connectWorkbenchCloseApiOwner()
+  try {
+    const state = useAppStore.getState()
+    const prepared = await state.prepareWorkbenchClose({
+      target: { kind: 'tab-occurrence', displayWorkspaceId: 'workspace', groupId: 'group', tabId: survivor.id },
+      keepAgentSessions: true
+    })
+    if (mode === 'newer edit') vi.mocked(api.spatial.commit).mockImplementationOnce(input => {
+      useAppStore.setState(s => ({ documents: { ...s.documents, [key]: { ...s.documents[key]!, content: 'Later draft' } } }))
+      return owner.commit(input)
+    })
+    if (mode === 'unconfirmed') vi.mocked(api.spatial.commit).mockRejectedValue(new Error('Spatial save unavailable'))
+    await state.applyWorkbenchClose(prepared)
+    const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: prepared.operationId })
+    const confirmed = mode !== 'unconfirmed'
+    expect(operation?.spatialContribution.save?.diskDurability).toBe(confirmed ? 'confirmed' : 'unconfirmed')
+    expect(operation?.clientProjection.save?.clientStateWritten).toBe(true)
+    expect((await owner.readForLayout())!.graph.tabs.some(tab => tab.tabId === survivor.id)).toBe(!confirmed)
+    const draft = mode === 'confirmed' ? undefined : mode === 'newer edit' ? 'Later draft' : 'Original unsaved draft'
+    expect(useAppStore.getState().documents[key]?.content).toBe(draft)
+    expect(await savedDraft(key)).toBe(draft)
     expect(api.sessions.stop).not.toHaveBeenCalled()
   } finally { await closeOwner.dispose() }
 })
