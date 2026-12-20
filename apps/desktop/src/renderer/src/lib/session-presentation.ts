@@ -196,6 +196,7 @@ export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, n
   // configuration, input authority and receipts remain live in every view.
   if (!sameFieldsExcept(previous, next, key =>
     key === 'updatedAt' || key === 'agentSessionUpdatedAt' || key === 'status' || key === 'semanticStatus' ||
+    (workingDisplayContinues && key === 'retainedTaskActivityAt') ||
     key === 'turnUsage' || key === 'contextWindowUsage' || key === 'nativeInformation' || key === 'nativeTurnModel' ||
     key === 'nativeBinding' || key === 'currentActivity' || key === 'mainSessionActivity')) return false
   if (!activityChanged && previous.status === next.status && before === after) return true
