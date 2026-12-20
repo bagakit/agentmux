@@ -34,6 +34,8 @@ it('exposes each management method once with local-user authority and inspection
     expect(help).toContain('amux ' + method.replaceAll('.', ' '))
   }
   expect(agentMuxCliGroupHelp('automation')).toContain('automation list')
+  expect(agentMuxCommandHelp('automation.list', 'full')).toContain('window:{from,to}')
+  expect(agentMuxModuleSkill('automation')).toContain('forecastBlocked')
   expect(agentMuxCliGroupHelp('automation.batch')).toContain('automation batch inspect')
   expect(agentMuxModuleSkill('automation')).toContain('Null leaves')
 })
@@ -50,6 +52,7 @@ it('rejects untrusted callers and revoked authority before invoking a Host capab
   for (const actor of forged) {
     const code = actor.routeDelegation ? 'HOST_ROUTE_AUTHORITY_INVALID' : 'CONTROL_PERMISSION_DENIED'
     await expect(rpc.call('automation.list', query, actor)).rejects.toMatchObject({ code })
+    await expect(rpc.call('automation.list', { ...query, window: { from: 0, to: 1 } }, actor)).rejects.toMatchObject({ code })
     await expect(rpc.call('automation.batch.apply', apply, actor)).rejects.toMatchObject({ code })
   }
   await expect(rpc.call('automation.batch.apply', apply, { ...user, assertCurrent() { throw new Error('revoked') } })).rejects.toThrow('revoked')

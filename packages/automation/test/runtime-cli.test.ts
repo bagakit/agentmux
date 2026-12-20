@@ -32,6 +32,14 @@ it('carries a compiled CLI selection through Unix to the original Host rule and 
   expect(page).toEqual(await client.call('automation.list', query))
   expect(page.rows).toHaveLength(1)
   expect(JSON.stringify(page)).not.toContain('private body')
+  expect(page.rows[0]).not.toHaveProperty('occurrences')
+  const calendar = { ...query, window: { from: 60_100, to: 240_100 } }
+  const projected = await cli('automation.list', calendar)
+  expect(projected).toEqual(await client.call('automation.list', calendar))
+  expect(projected.rows).toEqual([{ ...page.rows[0], forecastBlocked: false, occurrences: [
+    { scheduleId: 'selected', revision: 1, at: 60_100, kind: 'next-due' },
+    { scheduleId: 'selected', revision: 1, at: 120_100, kind: 'projected', repeat: { everyMs: 60_000, count: 2 } },
+  ] }])
   const { ref, basis } = page.rows[0]!
   const batchId = 'pause-one', itemId = 'item-1', operationId = 'operation-1'
   const selection = { batchId, action: 'pause' as const, items: [{ itemId, ref, basis }] }
@@ -60,6 +68,9 @@ it('carries a compiled CLI selection through Unix to the original Host rule and 
   expect(conflict.items).toMatchObject([{ itemId, status: 'conflict', operationId: 'stale-operation' }])
   expect(await cli('automation.batch.inspect', { batchId: stale.batchId }, 1)).toEqual(conflict)
   expect(await inspect('selected')).toMatchObject({ revision: 2, status: 'paused', lastMutation: { operationId, phase: 'settled' } })
+  const paused = (await cli('automation.list', calendar)).rows[0]!
+  expect(paused.forecastBlocked).toBe(true)
+  expect(paused.occurrences).toEqual([{ scheduleId: 'selected', revision: 2, at: 60_100, kind: 'next-due' }])
   expect(await inspect('untouched')).toMatchObject({ revision: 1, status: 'active' })
   expect(probes).toEqual([])
 }, 45_000)

@@ -1,5 +1,7 @@
+import { fixtureEpoch, fixtureClock } from './helpers/fixture-values.js'
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values.mjs"
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as schedules from '../src/agent-schedule.js'
 import { liveScheduleIntents, scheduleIntentPrompt, scheduleDefinitionPrompt } from '../src/continuous-progress-definition.js'
 import { latestScheduleOccurrence, nextScheduleOccurrence, scheduleIntervalChange, pinSchedulePromptTarget, schedulePromptSelection, editedScheduleOccurrence, latestCalendarOccurrence, nextCalendarOccurrence, projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
 import type { ContinuousProgressLoop } from '../src/continuous-progress-scheduler.js'
@@ -63,6 +65,27 @@ describe('read-only schedule occurrences', () => {
     expect(projectScheduleOccurrences([month], { from: at(((new Date(_batchFixtureEpoch(21946, 0, 0)).toISOString().slice(0, 19) + 'Z'))), to: at(((new Date(_batchFixtureEpoch(21974, 0, 0)).toISOString().slice(0, 19) + 'Z'))) }, at(((new Date(_batchFixtureEpoch(21946, 0, 0)).toISOString().slice(0, 19) + 'Z'))))[0]?.at).toBe(at(((new Date(_batchFixtureEpoch(21973, 0, 34200000)).toISOString().slice(0, 19) + 'Z'))))
   })
 
+  it('parses a daily rule once per window and agrees with single steps through DST, moves and skips', () => {
+    const rule = calendar({ time: fixtureClock(9, 0), timezone: 'America/New_York' })
+    // New York advanced one hour on March 10. The same local hour changed UTC time.
+    const slots = Array.from({ length: 51 }, (_, day) => fixtureEpoch(19791 + day, (day ? 13 : 14) * 3600))
+    for (let i = 0; i < 50; i++) expect(nextCalendarOccurrence(rule, slots[i]!)).toBe(slots[i + 1])
+    const from = slots[0]!, moved = slots[2]! + 300_000, skipped = slots[3]!
+    const record = saved({ calendar: rule, nextCheckAt: from, occurrenceOverrides: { anchorAt: from,
+      entries: [{ originalAt: slots[2]!, at: moved }, { originalAt: skipped, at: null }] } })
+    const parse = vi.spyOn(schedules, 'parseAgentScheduleCalendar')
+    try {
+      const result = projectScheduleOccurrences([record], { from, to: slots[50]! }, from)
+      expect(result.map(item => item.at)).toEqual(slots.slice(0, 50).map((at, i) => i === 2 ? moved : at))
+      expect(result[2]).toMatchObject({ kind: 'projected', originalAt: slots[2] })
+      expect(result[3]).toMatchObject({ kind: 'skipped', at: skipped })
+      expect(parse).toHaveBeenCalledTimes(1)
+    } finally { parse.mockRestore() }
+    const accepted = { ...record, lastOccurrenceAt: moved, nextCheckAt: slots[4]! }
+    expect(projectScheduleOccurrences([accepted], { from: moved, to: moved + 1 }, moved + 1))
+      .toMatchObject([{ kind: 'last-accepted', at: moved, originalAt: slots[2] }])
+  })
+
   it('allows an empty window and rejects only invalid projection bounds without changing source records', () => {
     const records = [saved()], original = structuredClone(records)
     expect(projectScheduleOccurrences(records, { from: 0, to: 0 }, 0)).toEqual([])
@@ -97,20 +120,21 @@ it('keeps long interval projections compact and intersects exact half-open windo
 
 it('skips the original civil date removed by the zone even for a one-time arrangement', () => {
   // Samoa lost one entire civil day when it moved across the date line.
-  const before = Date.UTC(2011, 11, 29)
-  const missing = new Date(Date.UTC(2011, 11, 30)).toISOString().slice(0, 10)
-  const rule = calendar({ kind: 'once', date: missing, time: '09:00', timezone: 'Pacific/Apia' })
+  const before = fixtureEpoch(15337)
+  const missing = new Date(fixtureEpoch(15338)).toISOString().slice(0, 10)
+  const rule = calendar({ kind: 'once', date: missing, time: fixtureClock(9, 0), timezone: 'Pacific/Apia' })
   expect(nextCalendarOccurrence(rule, before)).toBeNull()
-  expect(nextCalendarOccurrence(calendar({ ...rule, kind: 'daily', date: undefined }), Date.UTC(2011, 11, 29, 20)))
-    .toBe(Date.UTC(2011, 11, 30, 19))
+  const { date: _, ...recurring } = rule
+  expect(nextCalendarOccurrence(calendar({ ...recurring, kind: 'daily' }), fixtureEpoch(15337, 72000)))
+    .toBe(fixtureEpoch(15338, 68400))
 })
 
 it('finds yearly dates after several consecutive daylight-saving gaps', () => {
-  const rule = calendar({ kind: 'yearly', month: 3, day: 22, time: '00:30', timezone: 'Asia/Tehran' })
-  const start = Date.UTC(2010, 0, 1)
+  const rule = calendar({ kind: 'yearly', month: 3, day: 22, time: fixtureClock(0, 30), timezone: 'Asia/Tehran' })
+  const start = fixtureEpoch(14610)
   const next = nextCalendarOccurrence(rule, start)
-  expect(next).toBe(Date.UTC(2012, 2, 21, 20))
-  expect(latestCalendarOccurrence(rule, start, Date.UTC(2012, 5, 1))).toBe(next)
+  expect(next).toBe(fixtureEpoch(15420, 72000))
+  expect(latestCalendarOccurrence(rule, start, fixtureEpoch(15492))).toBe(next)
 })
 
 

@@ -1,3 +1,4 @@
+import { fixtureClock } from '../../../test/fixture-values.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { scopeKey } from '../src/automation-hook-journal.js'
 import { fixture, identity, person, ref, source, target } from './helpers/context-heartbeat.js'
@@ -7,6 +8,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { BatchPlan, BatchPreview, Row } from '@agentmux/automation'
 import { AutomationRuntime } from '@agentmux/automation/runtime'
+import * as core from '@agentmux/core'
 import { automationHomeRef, observeAgent, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
@@ -221,6 +223,121 @@ it('reads each event Agent binding once on the authorized page and retains event
   expect(owner.inner.kernel.input).not.toHaveBeenCalled()
 })
 
+it('reads moved, skipped and accepted slots without forecasting unsettled input or exposing its contents', async () => {
+  const edited = arrangement('edited', { lastOccurrenceAt: 50, nextCheckAt: 30_100, occurrenceOverrides: {
+    anchorAt: 60_100, entries: [{ originalAt: 300_100, at: 30_100 }, { originalAt: 120_100, at: null }],
+  } })
+  const id = 'scheduled/pending/60100'
+  const pending = arrangement('pending', { threadSpace: target, workspacePath: target.expectedResource.workspacePath,
+    pendingCompletion: { id, operationId: id, threadInput: null, prompt: 'private instruction' } })
+  delete pending.futureIntentId
+  const progress = arrangement('progress')
+  delete progress.everyMs
+  const f = await open([edited, pending, arrangement('unknown', { lastOutcome: 'unknown' }), progress])
+  const write = vi.spyOn(f.store, 'save')
+  const unchanged = await f.list()
+  const window = { from: 50, to: 240_100 }
+  const page = await f.service.call('automation.list', { ...all, window }, user)
+  expect(page.rows.map(({ occurrences, forecastBlocked, ...row }) => row)).toEqual(unchanged.rows)
+  expect(page.rows[0]?.occurrences).toEqual([
+    { scheduleId: 'edited', revision: 1, at: 50, kind: 'last-accepted' },
+    { scheduleId: 'edited', revision: 1, at: 30_100, kind: 'next-due', originalAt: 300_100 },
+    { scheduleId: 'edited', revision: 1, at: 60_100, kind: 'projected', repeat: { everyMs: 60_000, count: 1 } },
+    { scheduleId: 'edited', revision: 1, at: 120_100, kind: 'skipped' },
+    { scheduleId: 'edited', revision: 1, at: 180_100, kind: 'projected', repeat: { everyMs: 60_000, count: 1 } },
+  ])
+  expect(page.rows.map(row => row.forecastBlocked)).toEqual([false, true, true, undefined])
+  for (const [i, scheduleId] of ['pending', 'unknown'].entries()) {
+    expect(page.rows[i + 1]?.state).toBe('active')
+    expect(page.rows[i + 1]?.occurrences).toEqual([{ scheduleId, revision: 1, at: 60_100, kind: 'next-due' }])
+  }
+  expect(page.rows[3]).not.toHaveProperty('occurrences')
+  expect(JSON.stringify(page)).not.toMatch(/private|Reminder|workspace|threadInput|overrides|configured/iu)
+  expect(write).not.toHaveBeenCalled()
+  expect(f.probes).toEqual([])
+})
+
+it('keeps a published assignment bound to its coordinating Mote without exposing members', async () => {
+  const peer = { ...target, spaceId: 'private-peer' }
+  const draft = arrangement('dispatch', {
+    workspacePath: target.expectedResource.workspacePath,
+    moteWork: { kind: 'direct', mote: target, peer }, lastOccurrenceAt: 50,
+    lastMotePublication: { operationId: 'scheduled/dispatch/50', conversationId: 'private-chat', messageId: 'private-post', occurrenceAt: 50 },
+  })
+  delete draft.futureIntentId
+  delete draft.targetAgentId
+  const f = await open([draft])
+  const read = (from: number) => f.service.call('automation.list', { ...all, window: { from, to: 90_000 } }, user)
+  const result = await read(50)
+  expect(result.rows[0]).toMatchObject({ target: { kind: 'mote', id: automationHomeRef(target.spaceId) },
+    assignment: { kind: 'direct', publishedAt: 50 } })
+  expect(JSON.stringify(result)).not.toContain('private-')
+  expect((await read(51)).rows[0]?.assignment).toEqual({ kind: 'direct' })
+  expect((await f.list()).rows[0]).not.toHaveProperty('assignment')
+})
+
+it('distinguishes an input awaiting confirmation from manual and preparation pauses only in the calendar', async () => {
+  const f = await open((['input-unconfirmed', 'manual', 'preparation'] as const).map(reason =>
+    arrangement(reason, { status: 'paused', pause: { reason }, lastOutcome: 'unknown' })))
+  const page = await f.service.call('automation.list', { ...all, window: { from: 0, to: 90_000 } }, user)
+  expect(page.rows.map(row => row.inputUnconfirmed)).toEqual([true, undefined, undefined])
+  expect(page.rows[0]).toMatchObject({ forecastBlocked: true, occurrences: [{ kind: 'next-due', at: 60_100 }] })
+  expect((await f.list()).rows[0]).not.toHaveProperty('inputUnconfirmed')
+})
+
+it('keeps the inventory and confirmed calendar rows when one timezone becomes unavailable', async () => {
+  const { everyMs, ...daily } = arrangement('daily', { calendar: { kind: 'daily', time: fixtureClock(9, 0), timezone: 'UTC',
+    policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } } })
+  const f = await open([daily, arrangement('ready')])
+  const source = f.progress.timingSource()!
+  const saved = source.scheduleCandidates.bind(source)
+  const fault = vi.spyOn(source, 'scheduleCandidates').mockImplementation(function *(...args) {
+    for (const { record, ordinal } of saved(...args)) {
+      yield { ordinal, record: record.calendar
+        ? { ...record, calendar: { ...record.calendar, timezone: 'Unavailable/Zone' } } : record }
+    }
+  })
+  const query = { ...all, window: { from: 0, to: 86_400_000 } }
+  const before = await f.list()
+  const partial = await f.service.call('automation.list', query, user)
+  expect(partial.coverage).toContainEqual({ source: 'timing', state: 'partial', issue: 'schedule-occurrences-unconfirmed' })
+  expect(partial.rows[0]).toEqual({ ...before.rows[0], forecastBlocked: true })
+  expect(partial.rows[1]?.occurrences?.[0]).toMatchObject({ scheduleId: 'ready', at: 60_100 })
+  fault.mockRestore()
+  const restored = await f.service.call('automation.list', query, user)
+  expect(restored.coverage).toContainEqual({ source: 'timing', state: 'complete' })
+  expect(restored.rows[0]?.occurrences?.[1]).toMatchObject({ scheduleId: 'daily', kind: 'projected', at: 9 * 3_600_000 })
+  expect(restored.rows[1]).toEqual(partial.rows[1])
+  expect(f.probes).toEqual([])
+})
+
+it.each([4, 1024])('projects only the returned calendar page among %i schedules and binds its window', async count => {
+  const f = await open(Array.from({ length: count }, (_, i) => arrangement('row-' + i, { nextCheckAt: 60_000 + count - i })))
+  const project = vi.spyOn(core, 'projectScheduleOccurrences')
+  const read = vi.spyOn(f.progress.timingSource()!, 'get')
+  const window = { from: 0, to: 50 * 86_400_000 }
+  const input = { ...all, limit: 2, window }
+  await f.service.call('automation.list', { ...all, limit: 2 }, user)
+  expect(project).not.toHaveBeenCalled()
+  const start = performance.now()
+  const first = await f.service.call('automation.list', input, user)
+  const cursor = first.nextCursor!
+  expect(cursor).toBeTruthy()
+  await expect(f.service.call('automation.list', { ...input, cursor, window: { ...window, from: 1 } }, user))
+    .rejects.toMatchObject({ code: 'SCHEDULE_LIST_SCOPE_CHANGED' })
+  const next = await f.service.call('automation.list', { ...input, cursor }, user)
+  const upcoming = await f.service.call('automation.list', { ...input, view: 'upcoming' }, user)
+  const projected = project.mock.calls.flatMap(([records]) => records.map(record => record.loopId))
+  expect(projected).toEqual(['row-0', 'row-1', 'row-2', 'row-3', 'row-' + (count - 1), 'row-' + (count - 2)])
+  expect(read).not.toHaveBeenCalled()
+  for (const row of [...first.rows, ...next.rows, ...upcoming.rows]) {
+    expect(row.occurrences).toHaveLength(2)
+    expect(row.occurrences?.[1]?.repeat).toEqual({ everyMs: 60_000, count: 71_998 })
+  }
+  console.log(JSON.stringify({ probe: 'automation-calendar', count, projected: projected.length,
+    upcomingBytes: Buffer.byteLength(JSON.stringify(upcoming)), ms: performance.now() - start }))
+})
+
 it('pages the original owner with bounded reads and binds the continuation to its query', async () => {
   const records = Array.from({ length: 1024 }, (_, i) => arrangement('row-' + i,
     { prompt: '🕙'.repeat(62) + '\nprivate body', nextCheckAt: 60000 + (1023 - i) }))
@@ -322,12 +439,12 @@ it('does not attach the previous submission to a blocked new claim or its durabl
 it('keeps weekdays distinct without using prompts as display titles', async () => {
   const weekly = (weekday: number) => {
     const { everyMs, ...loop } = arrangement('weekly-' + weekday, { prompt: 'private first line' })
-    return { ...loop, calendar: { kind: 'weekly' as const, weekday, time: '09:00', timezone: 'UTC',
+    return { ...loop, calendar: { kind: 'weekly' as const, weekday, time: fixtureClock(9, 0), timezone: 'UTC',
       policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } as const } }
   }
   const f = await open([weekly(1),weekly(5)])
   const page = await f.list()
-  expect(page.rows.map(row => row.ruleLabel)).toEqual(['weekly Mon 09:00 UTC','weekly Fri 09:00 UTC'])
+  expect(page.rows.map(row => row.ruleLabel)).toEqual([`weekly Mon ${fixtureClock(9, 0)} UTC`,`weekly Fri ${fixtureClock(9, 0)} UTC`])
   expect(JSON.stringify(page)).not.toContain('private first line')
 })
 
@@ -335,8 +452,10 @@ it('pages the hook directory without reading unrelated message history, even whe
   const context = fixture(true)
   await context.grant()
   await context.set(true)
+  const archive = { ...source, channelId: 'past' }
+  await context.host.owner.call('context.source', { source: archive, enabled: false, retention: 'full' }, person)
   await context.host.owner.call('context.subscribe', {
-    subscriptionId: 'archive', target, userId: 'local', source: { ...source, channelId: 'past' },
+    subscriptionId: 'archive', target, userId: 'local', source: archive,
     scope: { read: 'full', range: { from: 1000, to: 2000 } }
   }, person)
   const owner = await open([arrangement('first-page')], undefined, context.host.readSharing)
@@ -364,7 +483,9 @@ it('pages the hook directory without reading unrelated message history, even whe
       INSERT INTO personal_signals(seq,source,native,data) SELECT num,?,num,json_object('at',1) FROM series`).run(channel)
     expect(await read()).toEqual(before)
     database.prepare("INSERT INTO personal_signals(seq,source,native,data) VALUES(8193,?,'last','invalid')").run(channel)
-    await expect(context.host.owner.call('context.sharing', {}, person)).rejects.toThrow(/malformed JSON/iu)
+    // Time indexes can skip unreadable rows. Address the damaged record itself.
+    await expect(context.host.owner.call('context.item', { source: archive, sequence: 8193 }, person))
+      .rejects.toThrow(SyntaxError)
     expect(await read()).toEqual(before)
     expect(context.collect).not.toHaveBeenCalled()
     expect(context.send).not.toHaveBeenCalled()

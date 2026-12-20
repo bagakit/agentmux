@@ -13,6 +13,7 @@ import { arrangement } from './automation-workspace-fixture.js'
 
 const user: AgentMuxRpcCallContext = { transport: 'unix', principal: { kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'current') } }
 const all = { scope: { kind: 'authorized' }, view: 'all' } as const
+const activeAgent = { agentId: 'agent-original', retired: false, run: { runId: 'original-run' } } as const
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const dispose of cleanup.splice(0).reverse()) await dispose() })
 
@@ -36,7 +37,7 @@ async function open(records: ContinuousProgressLoop[], options: {
   const manager = new ContinuousProgressLoopManager(store, deliver, now, options.observe ?? deliver, future)
   const owner: ReturnType<typeof createAutomationAgentOwner> = options.owner ?? {
     async readScope(target) { return { target, agentId: 'agent-original' } },
-    async resolve() { return { target: progressLoop('original'), agentId: 'agent-original' } },
+    async resolve() { return { ...activeAgent, target: progressLoop('original') } },
     async readIdentity() { throw new Error('No identity lookup') }
   }
   manager.setAutomationAgentOwner(owner)
@@ -71,7 +72,7 @@ it.each(['abort', 'revoke', 'succession'] as const)('refuses new progress when b
     if (mode === 'abort') abort.abort()
     else if (mode === 'revoke') revoked = true
     else vi.spyOn(f.owner, 'readScope').mockResolvedValue(undefined)
-    return { target, agentId: 'agent-original' }
+    return { ...activeAgent, target }
   })
   const assertCurrent = async () => { if (revoked) throw new AgentMuxError('Revoked', 'CONTROL_PERMISSION_DENIED') }
   const refusal = { abort: { name: 'AbortError' }, revoke: { code: 'CONTROL_PERMISSION_DENIED' }, succession: { code: 'AGENT_IDENTITY_UNCONFIRMED' } }
@@ -86,11 +87,12 @@ async function scheduleCreation() {
   const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: f.root }
   const space = { spaceId: 'space', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } }
   f.manager.setOriginalScheduleSpaceReader(async () => space)
-  const resolve = vi.spyOn(f.owner, 'resolve').mockResolvedValue({ target, agentId: 'agent-original' })
+  const resolve = vi.spyOn(f.owner, 'resolve').mockResolvedValue({ ...activeAgent, target })
   const { createMoteScheduleThreads } = await import('../src/mote-schedule-threads.js')
   const resource = vi.fn(async () => ({ path: f.root, executors: () => [] }))
-  f.manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), resource,
-    client: () => { throw new Error('No client') }, launch: async () => { throw new Error('No launch') } }))
+  const threads = createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), resource,
+    client: () => { throw new Error('No client') }, launch: async () => { throw new Error('No launch') } })
+  f.manager.setMoteScheduleThreads({ ...threads, readInputEpoch: async () => undefined })
   return { ...f, target, space, resolve, resource }
 }
 
@@ -115,8 +117,9 @@ it.each(['schedule.create', 'schedule.subscribe', 'mote'] as const)('refuses %s 
 
 it('rejects a predecessor Session after succession while preparing its Thread', async () => {
   const f = await scheduleCreation()
-  f.resolve.mockImplementation(async () => ({ agentId: 'agent-original', target: f.resource.mock.calls.length
-    ? { ...f.target, agentSessionId: 'successor' } : f.target }))
+  f.resolve.mockImplementation(async () => f.resource.mock.calls.length
+    ? { ...activeAgent, target: { ...f.target, agentSessionId: 'successor' }, run: { runId: 'successor-run' } }
+    : { ...activeAgent, target: f.target })
   const request = { operationId: 'predecessor', target: f.target, prompt: 'Original task', everyMs: 60_000 }
   await expect(f.service.call('schedule.create', request, user)).rejects.toMatchObject({ code: 'AGENT_IDENTITY_UNCONFIRMED' })
   expect(f.manager.list()).toEqual([])

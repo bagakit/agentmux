@@ -33,6 +33,44 @@ it('recognizes only the four inventory operations and rejects malformed requests
   expect(() => parseAutomationParams('automation.batch.inspect', { batchId: 'batch', planId: 'plan' })).toThrow()
 })
 
+it('accepts a 50-day calendar window and rejects malformed or larger windows', () => {
+  const maximum = 50 * 86_400_000
+  const parse = (window: unknown) => parseAutomationParams('automation.list', { ...query, window })
+  expect(parse({ from: 0, to: maximum }).window).toEqual({ from: 0, to: maximum })
+  for (const window of [
+    null, { from: 1 }, { from: -1, to: 1 }, { from: 1, to: 1 }, { from: 2, to: 1 },
+    { from: '0', to: 1 }, { from: 0, to: 1.5 }, { from: 0, to: maximum + 1 },
+    { from: 0, to: 1, timezone: 'UTC' }, { from: 8_640_000_000_000_000, to: 8_640_000_000_000_001 },
+  ]) expect(() => parse(window)).toThrow()
+})
+
+it('binds compact occurrence references to the requested schedule and half-open window', () => {
+  const input = { ...query, window: { from: 10, to: 130010 } }
+  const ref = { hostId, kind: 'schedule', scheduleId: 's' } as const
+  const occurrence = { scheduleId: 's', at: 10, revision: 1, kind: 'projected' }
+  const repeat = { everyMs: 60_000, count: 3 }
+  const read = (value: unknown, request: Query = input) => list({ ...page, rows: [value] }, request)
+  const valid = { ...row, ref, forecastBlocked: false, occurrences: [{ ...occurrence, repeat }] }
+  expect(read(valid).rows).toEqual([valid])
+  expect(read({ ...valid, occurrences: [{ ...occurrence, originalAt: 150000 }] }).rows[0]?.occurrences?.[0]?.originalAt).toBe(150000)
+  const due = { ...occurrence, kind: 'next-due' }
+  expect(() => read({ ...valid, forecastBlocked: undefined })).toThrow()
+  expect(() => read({ ...valid, nextEligibleAt: 10, occurrences: [due, due] })).toThrow()
+  expect(() => read({ ...valid, nextEligibleAt: 11, occurrences: [due] })).toThrow()
+  expect(() => read({ ...valid, inputUnconfirmed: true })).toThrow()
+  expect(() => read({ ...valid, assignment: { kind: 'direct', publishedAt: 10 } })).toThrow()
+  expect(() => read(valid, query)).toThrow()
+  expect(() => read({ ...valid, ref: event })).toThrow()
+  expect(() => read({ ...valid, state: 'paused' })).toThrow()
+  expect(() => read({ ...valid, forecastBlocked: true })).toThrow()
+  for (const invalid of [
+    { scheduleId: 'another' }, { at: 9 }, { at: input.window.to }, { revision: -1 },
+    { kind: 'sent' }, { repeat, kind: 'next-due' }, { repeat: { ...repeat, everyMs: 0 } },
+    { repeat: { ...repeat, count: 0 } }, { repeat: { ...repeat, everyMs: 65000 } },
+    { prompt: 'private' }, { calendar: {} }, { repeat: { ...repeat, instruction: 'private' } },
+  ]) expect(() => read({ ...valid, occurrences: [{ ...occurrence, ...invalid }] })).toThrow()
+})
+
 it('keeps the original Host and every identity component distinct across all five rule kinds', () => {
   const refs: RuleRef[] = [
     { kind: 'schedule', hostId, scheduleId: 'shared' },
