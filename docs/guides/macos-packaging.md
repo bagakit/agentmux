@@ -212,7 +212,14 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 | `connectionFailure` | 精确 Host 和配置的 Runtime 相符，传输已断开，owner 不可用且诊断明确返回连接失败或超时。按关联区域计数，Host 单独列出 |
 | `unknown` | 其余证据不足或冲突，包括能确认原位置却没有运行证据的投影。辅助查询错误另见 `unavailable` |
 
-本次统计按区域出现次数计，`projections` 是其中属于原空间投影的数量，不能和四个分组相加。报告不替代更新前的原始回执，也不执行重连修复、清理、停止或恢复。
+`unknownReasons` 只细分 `unknown`，逐项原因见 `--details` 下的 `unknownReason`。
+
+- `localCatalogMiss` 表示原位置和本机执行身份匹配，完整翻页后本机当前和退役目录均未列出该会话。保留原身份，不能据此认定已退役或永久丢失。
+- `missingExecution` 表示图中同一位置和会话的执行信息为空。不能据此指定执行主机。
+- `projectionWithoutConfiguredHost` 表示已观察到外部原位置，主机清单没有绑定该 Runtime 的条目。原空间仍可能经 Mesh 等路径可读，位置回执不能证明 Run 状态。
+- `other` 保留其余证据不足或冲突的情况。分页中断或涉及目标的本机目录错误都不能证明会话缺失。
+
+统计按区域出现次数计，`projections` 是其中属于原空间投影的数量，不能和四个分组相加。报告不替代更新前的原始回执，也不执行重连修复、清理、停止或恢复。
 
 ## 必要核对与触发式补查
 
