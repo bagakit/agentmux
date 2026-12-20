@@ -156,7 +156,8 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     const store = await owner()
     const original = split(['a', 'b', 'anchor'])
     await store.commit({ expectedRevision: 0, graph: original })
-    const closer = client(store)
+    const warnings: unknown[] = []
+    const closer = client(store, warnings)
     await closer.read()
     const workspace = mode === 'other workspace' ? 'mirror' : 'project'
     const group = mode === 'other workspace' ? 'group' : 'side'
@@ -173,13 +174,16 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     expect(saved.tabs.find(tab => tab.tabId === 'b')).toEqual(original.tabs.find(tab => tab.tabId === 'b'))
     expect(saved.tabLayouts.b).toEqual(original.tabLayouts.b)
     expect(desktopWorkbenchFromSpatial(saved).tabs.b!.regions['b-region']).toMatchObject({ kind: 'file', path: 'b.md' })
+    expect(warnings.at(-1)).toMatchObject({ code: 'SPATIAL_ENTITY_CONFLICT' })
+    expect(saved.resources['region:b-region']).toEqual(original.resources['region:b-region'])
     expect(closer.conflicts).toContainEqual({ key: 'tabs:b:new-placement' })
   })
 
   it('does not resurrect a confirmed close or leave a dangling reference when the stale writer adds a placement', async () => {
     const store = await owner()
     await store.commit({ expectedRevision: 0, graph: split(['a', 'b', 'anchor']) })
-    const writer = client(store)
+    const warnings: unknown[] = []
+    const writer = client(store, warnings)
     await writer.read()
     await store.commit({ expectedRevision: 1, graph: split(['a', 'anchor']), allowEntityRemoval: true })
     const local = split(['a', 'b', 'anchor', 'another'])
@@ -190,6 +194,8 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     expect(saved.tabs.map(tab => tab.tabId)).toEqual(['a', 'anchor', 'another'])
     expect(saved.layouts.project!.groups.flatMap(group => group.tabOrder)).not.toContain('b')
     expect(saved.regions.some(region => region.tabId === 'b')).toBe(false)
+    expect(saved.resources).not.toHaveProperty('region:b-region')
+    expect(warnings.at(-1)).toMatchObject({ code: 'SPATIAL_ENTITY_CONFLICT' })
     expect(writer.conflicts).toContainEqual({ key: 'tabs:b:removed' })
   })
 
@@ -294,6 +300,54 @@ describe('an occurrence belongs to its exact display Workspace and Group', () =>
     }
     return { original, project, work, promote }
   }
+
+  it('keeps a new split only at the surviving mirror after a stale close', async () => {
+    const store = await owner()
+    await store.commit({ expectedRevision: 0, graph: derive(['a']) })
+    const closer = client(store)
+    await closer.read()
+    const { project, work } = promotion()
+    const remote = project(work)
+    remote.layouts.mirror = createWorkspaceLayout('group', ['a'])
+    await store.commit({ expectedRevision: 1, graph: remote })
+    closer.removeEntity('a')
+    closer.stage(derive([]))
+    await closer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).read())!.graph
+    expect(saved.layouts.project!.groups[0]!.tabOrder).toEqual([])
+    expect(saved.layouts.mirror!.groups[0]!.tabOrder).toEqual(['a'])
+    expect(desktopWorkbenchFromSpatial(saved).tabs.a!.regions.notes).toMatchObject({ path: 'notes.md' })
+    expect(closer.conflicts).toContainEqual({ key: 'tabs:a:new-region' })
+  })
+
+  it('recovers a late split without reopening its already closed parent', async () => {
+    const store = await owner()
+    await store.commit({ expectedRevision: 0, graph: derive(['a']) })
+    const warnings: unknown[] = []
+    const writer = client(store, warnings)
+    await writer.read()
+    await store.commit({ expectedRevision: 1, graph: derive([]), allowEntityRemoval: true })
+    const { project, work } = promotion()
+    const proposed = project({ ...work, tabs: { ...work.tabs, b: fileTab('b') },
+      layouts: { project: createWorkspaceLayout('group', ['a', 'b']) } })
+    writer.stage(proposed)
+    await writer.flush()
+    const saved = (await new AgentMuxSpatialStateStore(store.path).read())!.graph
+    const rescued = saved.regions.find(region => region.regionId === 'notes')!.tabId
+    expect(rescued).not.toBe('a')
+    expect(saved.tabs.map(tab => tab.tabId).sort()).toEqual(['b', rescued].sort())
+    expect(saved.regions.map(region => region.regionId).sort()).toEqual(['b-region', 'notes'])
+    expect(saved.tabLayouts).not.toHaveProperty('a')
+    expect(saved.layouts.project!.groups[0]!.tabOrder).toContain(rescued)
+    const restored = desktopWorkbenchFromSpatial(saved)
+    expect(restored.tabs.b!.regions['b-region']).toMatchObject({ path: 'b.md' })
+    expect(restored.tabs[rescued]).toMatchObject({ titleRegionId: 'notes', regions: { notes: { path: 'notes.md' } } })
+    const retry = reconcileSpatialGraphs(derive(['a']), proposed, saved)
+    expect(retry.graph.tabs).toEqual(saved.tabs)
+    expect(retry.graph.regions).toEqual(saved.regions)
+    expect(writer.conflicts).toContainEqual({ key: 'tabs:a:removed' })
+    expect(warnings.at(-1)).toMatchObject({ code: 'SPATIAL_ENTITY_CONFLICT' })
+  })
 
   it('shares a new split with a concurrent mirror without rolling back the original edit', () => {
     const { project, work } = promotion()
