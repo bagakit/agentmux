@@ -54,7 +54,7 @@ export interface TopicSpatialPort {
   inspect(topic: TopicSpatialIdentity): Promise<TopicSpatialInspection>
   readInspection(topics: readonly TopicSpatialIdentity[], workspace?: WorkspaceRecord): Promise<(topic: TopicSpatialIdentity) => TopicSpatialInspection>
   promoteTopic(topic: ScratchTopicSnapshot, source: { zoneId: string; contentIdentity: string }): Promise<TopicSpatialInspection>
-  assertNewTopicId(topicId: string, spaceId?: string, verifiedContentId?: string): Promise<void>
+  assertNewTopicId(topicId: string, spaceId?: string, original?: ScratchTopicSnapshot): Promise<void>
   assertInboxCreation(category: TopicCategory): Promise<void>
   ensureCategory(category: TopicCategory, intent?: 'rename'): Promise<unknown>
   ensureTopic(topic: ScratchTopicSnapshot, destination?: TopicDestination): Promise<TopicSpatialInspection>
@@ -685,7 +685,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
             throw new AgentMuxError('The original Topic content is unconfirmed. Repair its original metadata and retry creation with the same ID; its files and work remain available.', 'TOPIC_SCOPE_UNCONFIRMED')
         }
         const spaceId = p.spaceId as string | undefined
-        await this.spatialPort().assertNewTopicId(p.topicId as string, spaceId, topic ? knownTopicContentSpaceId(this.scope(), topic) ?? undefined : undefined)
+        await this.spatialPort().assertNewTopicId(p.topicId as string, spaceId, topic ?? undefined)
         let destination: TopicDestination
         if (spaceId !== undefined) destination = { spaceId }
         else {

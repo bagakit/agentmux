@@ -24,19 +24,25 @@ function error(message: string, code: string): never { throw new AgentMuxError(m
  * Index them once per graph, including a batch of registrations, on the original Host. */
 function reservedContent(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord) {
   const motes = new Set<string>()
+  const homes = new Map<string, string>()
   const topics = groupByKey(graph.spaces, space => space.kind === 'topic' && space.hostId === workspace.hostId ? space.topicId ?? null : null)
   for (const space of graph.spaces)
     if (space.kind === 'mote' && space.hostId === workspace.hostId && space.topicId) motes.add(space.topicId)
   for (const zone of graph.zones) {
     if (zone.workspaceId !== workspace.id || zone.hostId !== null && zone.hostId !== workspace.hostId) continue
+    if (zone.kind === 'home' && zone.directoryPath) homes.set(zone.zoneId, zone.directoryPath)
     const origin = graph.resources['zone:' + zone.zoneId]
     if (origin && typeof origin === 'object' && !Array.isArray(origin) && origin.contentKind === 'mote' && typeof origin.topicId === 'string')
       motes.add(origin.topicId)
   }
-  return (topicId: string, verifiedContentId?: string) => ({
-    mote: motes.has(topicId),
-    otherTopic: topics.get(topicId)?.some(space => space.spaceId !== verifiedContentId) ?? false
-  })
+  return (topicId: string, original?: ScratchTopicSnapshot) => {
+    const held = topics.get(topicId)
+    if (!held) return { mote: motes.has(topicId), otherTopic: false }
+    const verified = original && topicContentSpaceId(workspace, original)
+    const path = original && homes.get(topicContentZoneId(workspace, original))
+    const moved = original && path && path !== scratchTopicPhysicalPath(workspace, original) && !original.confirmedDirectoryPaths?.includes(path)
+    return { mote: motes.has(topicId), otherTopic: Boolean(moved) || held.some(space => space.spaceId !== verified) }
+  }
 }
 
 /** A registered Topic retains its product ID even when unbound or outside Host discovery. */
@@ -87,7 +93,7 @@ function membershipReader(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecor
     const zoneId = topicContentZoneId(workspace, topic), contentId = topicContentSpaceId(workspace, topic)
     assertKnowledgeTopicIdentity(graph.resources['zone:' + zoneId], spaces.get(contentId), contentId, workspace, topic)
     const previousCategorySpaceIds = (bindings.get(zoneId) ?? []).map(binding => binding.spaceId)
-    const original = { zoneId, previousCategorySpaceIds, matches: registrations.get(topic.id) ?? [], reserved: reserved(topic.id, contentId) }
+    const original = { zoneId, previousCategorySpaceIds, matches: registrations.get(topic.id) ?? [], reserved: reserved(topic.id, topic) }
     const local = previousCategorySpaceIds.filter(id => hosts.get(id) === workspace.hostId)
     const explicit = hasExplicitOwner(graph, zoneId)
     if (!explicit && !local.length) return { ...original, ownerSpaceId: null }
@@ -324,10 +330,10 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     confirmInboxDescription(graph, original)
     return original
   }
-  async assertNewTopicId(topicId: string, spaceId?: string, verifiedContentId?: string): Promise<void> {
+  async assertNewTopicId(topicId: string, spaceId?: string, original?: ScratchTopicSnapshot): Promise<void> {
     const graph = (await this.ports.state.read())?.graph ?? emptyGraph()
     const workspace = this.ports.workspace()
-    assertManagedTopicId(projectCatalog(graph).topics.filter(topic => topic.topicId === topicId), topicId, reservedContent(graph, workspace)(topicId, verifiedContentId))
+    assertManagedTopicId(projectCatalog(graph).topics.filter(topic => topic.topicId === topicId), topicId, reservedContent(graph, workspace)(topicId, original))
     if (spaceId !== undefined) await this.confirmedProject(graph, workspace, spaceId)
   }
   async assertInboxCreation(category: TopicCategory): Promise<void> {
