@@ -748,8 +748,13 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     await act(async () => useAppStore.getState().openLauncher({ workspaceId: 'target', tabGroupId: 'target-group', reveal: true })); await settle()
     expect(useAppStore.getState().workbenchNavigationInputPolicy).toBeNull()
     expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: space, zoneId: zone, workspaceId: 'target', groupId: 'target-group' })
-    expect(useAppStore.getState().layouts.target!.groups[0]!.tabOrder).toHaveLength(2)
-    expect(prewarm).toHaveBeenCalledWith('target', expect.any(String))
+    const { layouts, tabs } = useAppStore.getState()
+    const group = layouts.target!.groups[0]!
+    expect(group.tabOrder).toHaveLength(2)
+    const launcher = tabs[group.activeTabId!]!
+    const regionId = launcher.layout.activeRegionId
+    expect(launcher.regions[regionId]).toMatchObject({ kind: 'launcher', workspaceId: 'target' })
+    expect(prewarm).toHaveBeenCalledWith('target', `region:${regionId}`, _hygiene_fixturePath("target"))
     expect(container.querySelector('.launch-surface')).not.toBeNull()
   })
   it('returns typed multi-Zone candidates and rejects mismatched parents without changing the durable workface', async () => {
@@ -1262,7 +1267,10 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(notice!.textContent).toContain('Selected View is in Mote')
     expect(notice!.textContent).toContain('This Tab is selected here. Its original View remains in the floating window.')
     expect(notice!.textContent).toContain('Close Mote to return this View to Space.')
-    expect(notice!.querySelector('button, input, textarea, [contenteditable]')).toBeNull()
+    const buttons = notice!.querySelectorAll('button')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]!.getAttribute('aria-label')).toBe('Copy diagnostics')
+    expect(notice!.querySelector('input, textarea, select, [contenteditable], [role="textbox"], a[href], [tabindex]:not(button)')).toBeNull()
     const secondary = home!.querySelector<HTMLElement>('[data-workbench-region-id="mote-region"] [role="textbox"]')
     expect(secondary).toBeTruthy()
     expect(secondary!.closest('[data-workbench-primary-tab-id]')).toBeNull()
