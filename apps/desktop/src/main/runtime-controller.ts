@@ -204,6 +204,20 @@ function isSshHostedClient(client: AgentMuxClient): client is AgentMuxSshHostedC
   return 'setRemoteCommand' in client && typeof client.setRemoteCommand === 'function'
 }
 
+// An owner reply (including a refusal) is final for this request. A lost
+// carrier is not. Across IPC the error may retain only its structured code.
+function originalReadInterrupted(error: unknown) {
+  if (!error || typeof error !== 'object' || !('code' in error)) return false
+  switch (error.code) {
+    case 'CONTROL_UNAVAILABLE': case 'CONTROL_TIMEOUT': case 'CONTROL_CONNECTION_FAILED':
+    case 'RUNTIME_UNAVAILABLE': case 'RUNTIME_OWNER_UNCONFIRMED':
+    case 'ECONNRESET': case 'ETIMEDOUT': case 'ECONNREFUSED': case 'EHOSTUNREACH':
+    case 'ENETDOWN': case 'ENETUNREACH': case 'EAI_AGAIN': case 'EPIPE':
+      return true
+    default: return false
+  }
+}
+
 function endpointWarning(hostId: string, step: string, error: unknown): RuntimeEndpointWarning {
   return {
     hostId, step, availability: 'unverified',
@@ -1703,32 +1717,47 @@ export class RuntimeController {
     }))
   }
 
-  async readSessionHistory(control: SessionHistoryReference,
-    options: Omit<import('@agentmux/core').AgentSessionHistoryReadInput, 'hostId' | 'agentSessionId'>,
-    signal?: AbortSignal): Promise<import('@agentmux/core').AgentSessionHistoryReadPage> {
+  /** A retained Session can outlive its Run or the Host's observation stream.
+   * Keep the original Hosted read intact. Only a saved, bound device uses
+   * public RPC, under its own device principal and original owner fence. */
+  private async readSessionRecord<M extends 'agent.history' | 'agent.history.usage' | 'agent.history.resource'>(
+    control: SessionHistoryReference, method: M, input: AgentMuxRpcParams<M>, signal: AbortSignal | undefined,
+    primary: (client: AgentMuxClient, signal?: AbortSignal) => Promise<AgentMuxRpcResult<M>>
+  ): Promise<AgentMuxRpcResult<M>> {
     const host = this.hosts.get(control.hostId)
     if (!host) throw new Error(`History host is not configured: ${control.hostId}`)
     signal?.throwIfAborted()
-    // This method delegates to the original semantic Host, not its Runtime or a Renderer filter.
-    const result = await host.client.readAgentSessionHistory({ ...options, hostId: 'local', agentSessionId: control.agentSessionId },
-      signal ? { signal } : undefined)
+    const check = (result: AgentMuxRpcResult<M>) => {
+      if (this.hosts.get(control.hostId) !== host) throw new Error('History host configuration changed while reading. Reopen conversation history.')
+      if (result.hostId !== 'local' || result.agentSessionId !== control.agentSessionId)
+        throw new AgentMuxError('The read belongs to another original Session.', 'CONTROL_PROTOCOL_ERROR')
+      if ('expectedReference' in input && (!('reference' in result) ||
+        result.source.providerId !== input.source.providerId || result.source.nativeSessionId !== input.source.nativeSessionId ||
+        result.recordId !== input.recordId || result.turnId !== input.turnId || result.partIndex !== input.partIndex ||
+        result.reference !== input.expectedReference)) throw new Error('History resource response belongs to another recorded target.')
+      return result
+    }
+    const result = await this.selectHostRead(control.hostId, undefined, signal,
+      async attempt => check(await primary(host.client, attempt)),
+      async ({ rpc }, attempt) => check(await rpc.call(method, input, { signal: attempt })))
     signal?.throwIfAborted()
-    if (this.hosts.get(control.hostId) !== host) throw new Error('History host changed while reading. Existing results are kept.')
-    if (result.hostId !== 'local' || result.agentSessionId !== control.agentSessionId) throw new Error('History response belongs to another Agent.')
     return { ...result, hostId: control.hostId }
+  }
+
+  async readSessionHistory(control: SessionHistoryReference,
+    options: Omit<import('@agentmux/core').AgentSessionHistoryReadInput, 'hostId' | 'agentSessionId'>,
+    signal?: AbortSignal): Promise<import('@agentmux/core').AgentSessionHistoryReadPage> {
+    const input = { ...options, hostId: 'local', agentSessionId: control.agentSessionId }
+    return this.readSessionRecord(control, 'agent.history', input, signal,
+      (client, attempt) => client.readAgentSessionHistory(input, attempt ? { signal: attempt } : undefined))
   }
 
   async readSessionUsage(control: SessionHistoryReference,
     options: Pick<import('@agentmux/core').AgentSessionUsageInput, 'cursor' | 'limit'>,
     signal?: AbortSignal): Promise<import('@agentmux/core').AgentSessionUsagePage> {
-    const host = this.hosts.get(control.hostId)
-    if (!host) throw new Error(`History Host is not configured: ${control.hostId}`)
-    signal?.throwIfAborted()
-    const result = await host.client.readAgentSessionUsage({ ...options, hostId: 'local', agentSessionId: control.agentSessionId }, signal ? { signal } : {})
-    signal?.throwIfAborted()
-    if (this.hosts.get(control.hostId) !== host) throw new Error('History Host changed while inspecting. Original results are kept.')
-    if (result.hostId !== 'local' || result.agentSessionId !== control.agentSessionId) throw new Error('Usage belongs to another original Session.')
-    return { ...result, hostId: control.hostId }
+    const input = { ...options, hostId: 'local', agentSessionId: control.agentSessionId }
+    return this.readSessionRecord(control, 'agent.history.usage', input, signal,
+      (client, attempt) => client.readAgentSessionUsage(input, attempt ? { signal: attempt } : {}))
   }
 
   /** Core owns remote and frozen invocations. Only older local control needs a Desktop template. */
@@ -1802,20 +1831,18 @@ export class RuntimeController {
       executor = this.sessionHistoryExecutorOptions(control.hostId, host.client, config, descriptor.history)
     }
     // Renderer supplies a recorded locator, never an invocation or an arbitrary file read.
-    const result = await host.client.sessionHistoryResource(control.agentSessionId, {
+    if (this.hosts.get(control.hostId) !== host) throw new Error('History host configuration changed while reading. Reopen conversation history.')
+    const request = {
       source: input.source, recordId: input.recordId, partIndex: input.partIndex, expectedReference: input.expectedReference,
       ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
       ...(input.offsetBytes === undefined ? {} : { offsetBytes: input.offsetBytes }),
       ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes }),
-      ...(input.representation === undefined ? {} : { representation: input.representation }),
-      ...executor
-    })
-    if (this.hosts.get(control.hostId) !== host) throw new Error('History host configuration changed while reading. Reopen conversation history.')
-    if (result.agentSessionId !== control.agentSessionId || result.source.providerId !== input.source.providerId ||
-      result.source.nativeSessionId !== input.source.nativeSessionId || result.recordId !== input.recordId ||
-      result.turnId !== input.turnId || result.partIndex !== input.partIndex || result.reference !== input.expectedReference) {
-      throw new Error('History resource response belongs to another recorded target.')
+      ...(input.representation === undefined ? {} : { representation: input.representation })
     }
+    const { hostId: _hostId, ...result } = await this.readSessionRecord(control, 'agent.history.resource',
+      { ...request, hostId: 'local', agentSessionId: control.agentSessionId }, undefined,
+      async (client, attempt) => ({ hostId: 'local', ...await client.sessionHistoryResource(control.agentSessionId,
+        { ...request, ...executor, ...(attempt ? { signal: attempt } : {}) }) }))
     return result
   }
 
@@ -3308,13 +3335,25 @@ export class RuntimeController {
     read: (carrier: ReturnType<RuntimeController['spaceMountHost']>, signal?: AbortSignal) => Promise<T>,
     onReplaced?: (error: AgentMuxError) => void) {
     const original = this.spaceMountHost(hostId, onReplaced)
-    const config = this.hosts.get(hostId)?.config
+    return this.selectHostRead(hostId, expected, signal, attempt => read(original, attempt), read, original)
+  }
+
+  private async selectHostRead<T>(hostId: string, expected: string | undefined, signal: AbortSignal | undefined,
+    primary: (signal?: AbortSignal) => Promise<T>,
+    alternate: (carrier: ReturnType<MeshSpaceConnections['transport']>, signal: AbortSignal) => Promise<T>,
+    original?: ReturnType<RuntimeController['spaceMountHost']>) {
+    const host = this.hosts.get(hostId), config = host?.config
     const runtimeId = config?.kind === 'ssh' && config.runtimeId
     const routes = this.savedDeviceRoutes
-    if (!runtimeId || !routes || expected && expected !== runtimeId) return read(original, signal)
-    return selectRuntimeRead<SavedDeviceRoute | undefined, T>(undefined, () => routes(runtimeId),
-      (link, attempt) => link ? this.meshSpace.readSaved({ ...link, runtimeId }, attempt, original, read)
-        : read(original, attempt), signal)
+    if (!runtimeId || !routes || expected && expected !== runtimeId) return primary(signal)
+    return selectRuntimeRead<SavedDeviceRoute | undefined, T>(undefined, () => routes(runtimeId), async (link, attempt) => {
+      if (!link) return primary(attempt)
+      if (this.hosts.get(hostId) !== host) throw new AgentMuxError('The original Host changed during discovery.', 'RUNTIME_OWNER_MISMATCH')
+      const binding = original ?? this.spaceMountHost(hostId)
+      return this.meshSpace.readSaved({ ...link, runtimeId }, attempt, binding, alternate)
+    }, signal, error => originalReadInterrupted(error) ||
+      // Existing mounts can also encounter an untyped transport close.
+      Boolean(original && error instanceof Error && !('code' in error)))
   }
 
   /** Select a port before handing off an intent. No effect, attachment, reader

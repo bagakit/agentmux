@@ -34,9 +34,11 @@ export async function firstAvailableRead<A, T>(addresses: readonly A[], limit: n
 
 /** Race only reversible observations. Failed or superseded readers receive their
  * own cancellation. The selected reader keeps the caller's original lifetime.
- * A slow/missing candidate directory never gates the primary. */
+ * A slow/missing candidate directory never gates the primary. A caller can
+ * end discovery on an authoritative refusal, including during a slow opening. */
 export async function selectRuntimeRead<A, T>(primary: A, alternatives: () => Promise<readonly A[]>,
-  read: (candidate: A, signal: AbortSignal) => Promise<T>, signal?: AbortSignal) {
+  read: (candidate: A, signal: AbortSignal) => Promise<T>, signal?: AbortSignal,
+  continueAfterFailure?: (error: unknown) => boolean) {
   signal?.throwIfAborted()
   const pending = new Set<AbortController>()
   const discovery = new AbortController()
@@ -65,7 +67,14 @@ export async function selectRuntimeRead<A, T>(primary: A, alternatives: () => Pr
   const ready = new Promise<void>(resolve => { start = resolve })
   const timer = setTimeout(start, 350)
   try {
-    const original = attempt(primary).catch(error => { start(); throw error })
+    const original = attempt(primary).catch(error => {
+      if (!winner && continueAfterFailure && !continueAfterFailure(error)) {
+        discovery.abort(error)
+        for (const other of pending) other.abort(error)
+      }
+      start()
+      throw error
+    })
     const backup = ready.then(async () => {
       lifetime.throwIfAborted()
       return firstAvailableRead(await observeRead(alternatives(), lifetime), 2, lifetime, attempt)
