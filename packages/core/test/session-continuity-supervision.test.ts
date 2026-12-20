@@ -12,7 +12,7 @@ import { createContinuityInputDelivery } from '../src/agent-session-recovery/inp
 import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import type { AgentMuxContinuityOperation, AgentMuxContinuityPolicy } from '../src/agent-session-recovery/continuity-contract.js'
 import type { AgentMuxAgentResumeInput } from '../src/agent-session-recovery.js'
-import type { AgentMuxAgentSession, AgentMuxStoredAgentSession } from '../src/types.js'
+import type { AgentMuxAgentSession, AgentMuxClientEvent, AgentMuxStoredAgentSession } from '../src/types.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 const core: typeof Source & Record<string, any> = process.env.AGENTMUX_TEST_CONTINUITY_SUPERVISION_ENTRY
@@ -53,14 +53,19 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
   await mkdir(runtime); await mkdir(state)
   vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', runtime); vi.stubEnv('AGENTMUX_STATE_DIRECTORY', state)
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
-  const daemon = spawn(resolve(import.meta.dirname, '../vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd'),
+  const spawnDaemon = () => spawn(resolve(import.meta.dirname, '../vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd'),
     ['--socket', join(runtime, 'ctxmux.sock'), '--state-dir', join(state, 'ctxmux'), '--readiness-fd', '3'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] })
-  let daemonError = ''; daemon.stderr!.on('data', bytes => { daemonError += String(bytes) })
-  cleanups.push(async () => {
+  let daemon = spawnDaemon()
+  const stopDaemon = async () => {
     if (daemon.exitCode === null && daemon.signalCode === null) { const exited = once(daemon, 'exit'); daemon.kill('SIGTERM'); await exited }
-    await rm(root, { recursive: true, force: true })
-  })
-  await Promise.race([once(daemon.stdio[3]!, 'data'), once(daemon, 'exit').then(() => { throw new Error(daemonError) })])
+  }
+  const ready = async () => {
+    let daemonError = ''; daemon.stderr!.on('data', bytes => { daemonError += String(bytes) })
+    await Promise.race([once(daemon.stdio[3]!, 'data'), once(daemon, 'exit').then(() => { throw new Error(daemonError) })])
+  }
+  cleanups.push(async () => { await stopDaemon(); await rm(root, { recursive: true, force: true }) })
+  await ready()
+  const restartDaemon = async () => { await stopDaemon(); daemon = spawnDaemon(); await ready() }
   const terminate = options.signal ? `process.kill(process.pid,'${options.signal}')` : exitMode === 'immediate'
     ? 'process.exit(' + (options.code ?? 7) + ')' : 'setImmediate(()=>{process.exitCode=' + (options.code ?? 23) + '})'
   const fail = options.delayMs ? 'setTimeout(()=>{' + terminate + '},' + options.delayMs + ')' : terminate
@@ -143,7 +148,7 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
     const client = await core.connectHostedAgentMux({ rpc }); cleanups.push(() => client.dispose())
     return { client, rpc }
   }
-  return { ...original, root, previous, request, provider, reader, resume, replay, write, noReplacement, correlation, recover, hostedReader, program, storePath, clients }
+  return { ...original, root, previous, request, provider, reader, restartDaemon, resume, replay, write, noReplacement, correlation, recover, hostedReader, program, storePath, clients }
 }
 
 it.each(['immediate', 'deferred'] as const)('supervises the original automatic intent with %s exit after a confirmed nonzero recovery exit without replaying its input', async mode => {
@@ -387,6 +392,190 @@ it('keeps signal-only termination unknown rather than inferring a nonzero crash'
   const run = await f.inner.kernel.status(f.client.agentSession(f.previous.agentSessionId).run.runId)
   expect(run.state.type).toBe('exited'); expect(run.state.signal).not.toBeNull()
 })
+async function pausedExit(cause: 'signal' | 'interrupted', { standing = true, retryMaxAttempts = 3 } = {}) {
+  const interrupted = cause === 'interrupted'
+  const f = await fixture('immediate', { signal: 'SIGTERM', delayMs: 50, alwaysFail: retryMaxAttempts === 0 })
+  if (interrupted) await writeFile(join(f.root, 'attempted'), 'yes')
+  const { agentSessionId } = f.previous
+  const continuitySource = { sourceId: 'original-arrangement', revision: 'original-binding' }
+  const definition = { agentSessionId, intentId: 'original-intent', operationId: 'original-source',
+    prompt: 'The pending work stays with its original owner.', continuitySource }
+  if (standing) await f.client.saveAgentFuturePromptIntent({ ...definition, active: true })
+  const request = { agentSessionId, trigger: 'standing-maintenance', policy: { continuationEnabled: false, recheckMaxAttempts: 1, retryMaxAttempts },
+    ...(standing ? { standingIntent: { ...continuitySource, intentId: definition.intentId, operationId: definition.operationId } } : {}) }
+  const first = await f.client.ensureAgentContinuity({ ...request, expectedRun: f.previous.run, operationId: 'automatic-root' })
+  assert(first.kind === 'resumed')
+  let owner = f
+  if (interrupted) {
+    await f.client.dispose()
+    await f.restartDaemon()
+    owner = { ...f, ...await f.reader() }
+    expect((await owner.kernel.status(first.run.runId)).state).toMatchObject({ type: 'interrupted', reason: 'daemon_restart' })
+  }
+  const root = await phase(owner, 'paused')
+  expect(root.supervision).toMatchObject({ reason: 'exit-outcome-unverified', attemptCount: 1,
+    process: { state: interrupted ? 'interrupted' : 'exited', run: first.run } })
+  const check = { ...request, expectedRun: first.run, operationId: 'next-observation' }
+  const drain = () => owner.inner.recovery.continuitySupervisor.serialize(agentSessionId, async () => {})
+  await drain()
+  return { ...owner, check, drain }
+}
+
+it.each(['signal', 'interrupted'] as const)('observes the same paused exit (%s) without rewriting the Session or renewing the original budget', async cause => {
+  const f = await pausedExit(cause, { standing: cause === 'interrupted' })
+  const { agentSessionId, expectedRun } = f.check
+  const status = vi.spyOn(f.kernel, 'status'), writes = vi.spyOn(f.store, 'compareAndSwapMetadata')
+  const lifecycle = vi.spyOn(f.store, 'readLifecycleReservation')
+  const phases: string[] = []
+  f.client.onEvent((event: AgentMuxClientEvent) => {
+    if (event.type === 'agent-session' && event.session.agentSessionId === agentSessionId) phases.push(rootOf(event.session).supervision!.phase)
+  })
+  const before = await f.store.readMetadata(agentSessionId)
+  for (let n = 0; n < 4; n++) {
+    expect(await f.client.ensureAgentContinuity(f.check)).toMatchObject({ kind: 'pending', reason: 'recovery-supervised',
+      evidence: { kind: 'run-ended', state: cause === 'interrupted' ? 'interrupted' : 'exited' }, continuity: { operationId: 'automatic-root' } })
+    await f.drain()
+  }
+  expect({ writes: writes.mock.calls.length, phases }).toEqual({ writes: 0, phases: [] })
+  expect(status.mock.calls.map(([id]) => id)).toEqual(Array(4).fill(expectedRun.runId))
+  expect(lifecycle).toHaveBeenCalledTimes(4)
+  expect(await f.store.readMetadata(agentSessionId)).toEqual(before)
+  // A different verified outcome must still reach the same durable owner and its subscribers.
+  const ended = await f.kernel.status(expectedRun.runId)
+  status.mockResolvedValue({ ...ended, state: { type: 'exited', code: 0, signal: null } })
+  await f.client.ensureAgentContinuity(f.check)
+  await f.drain()
+  expect(rootOf((await f.store.readMetadata(agentSessionId))!).supervision).toMatchObject({
+    phase: 'settled', reason: 'normal-exit', attemptCount: 1, process: { run: expectedRun, exitCode: 0 } })
+  expect(phases).toContain('settled')
+  f.noReplacement()
+})
+
+it('the original standing intent cannot renew a zero retry budget on successive signals', async () => {
+  const f = await pausedExit('signal', { retryMaxAttempts: 0 })
+  const { agentSessionId } = f.check
+  const writes = vi.spyOn(f.store, 'compareAndSwapMetadata')
+  const old = rootOf((await f.store.readMetadata(agentSessionId))!)
+  expect(old.supervision).toMatchObject({ attemptCount: 1, attemptLimit: 1 })
+  for (let n = 0; n < 3; n++) {
+    const { run } = await f.client.observeAgentRun(agentSessionId)
+    await f.client.ensureAgentContinuity({ ...f.check, expectedRun: run, operationId: 'check-' + run.runId })
+    await f.drain()
+    await phase(f, 'paused')
+  }
+  f.noReplacement()
+  expect(writes.mock.calls.length).toBe(0)
+  expect(rootOf((await f.store.readMetadata(agentSessionId))!)).toEqual(old)
+})
+
+it.each(['cancel', 'stop'])('a fresh standing request respects %s on the original attempt', async cause => {
+  const f = await pausedExit('interrupted')
+  const { agentSessionId, expectedRun } = f.check
+  if (cause === 'cancel') await f.client.controlAgentContinuity({ agentSessionId, expectedRun, action: 'cancel',
+    intentOperationId: 'automatic-root', operationId: 'cancel-original' })
+  if (cause === 'stop') vi.spyOn(f.store, 'readLifecycleReservation').mockResolvedValue({
+    kind: 'stop', expectedRun, agentSessionId, operationId: 'original-stop' } as any)
+  const result = await f.client.ensureAgentContinuity(f.check)
+  expect(result).toMatchObject({ kind: 'pending', reason: cause === 'cancel' ? 'intent-cancelled' : 'recovery-supervised' })
+  await f.drain()
+  const saved = (await f.store.readMetadata(agentSessionId))!
+  expect(saved.continuityOperations![f.check.operationId]).toBeUndefined()
+  expect(rootOf(saved).supervision).toMatchObject({ attemptCount: 1, attemptLimit: 4,
+    phase: 'cancelled', reason: cause === 'stop' ? 'user-stop' : 'explicit-control' })
+  f.noReplacement()
+})
+
+it.each(['lifecycle', 'runtime'])('a verified exit clears the resolved %s error and repeated observations stay read-only', async source => {
+  const f = await pausedExit('signal')
+  const { agentSessionId } = f.check
+  const failure = source === 'lifecycle' ? vi.spyOn(f.store, 'readLifecycleReservation') : vi.spyOn(f.kernel, 'status')
+  failure.mockRejectedValue(new Error('read gap'))
+  await f.client.ensureAgentContinuity(f.check)
+  await f.drain()
+  expect((await phase(f, 'paused')).supervision?.observationError?.message).toBe('read gap')
+  failure.mockRestore()
+  await f.client.ensureAgentContinuity(f.check)
+  await f.drain()
+  const recovered = await phase(f, 'paused')
+  expect(recovered.supervision).toMatchObject({ reason: 'exit-outcome-unverified', attemptCount: 1 })
+  expect(recovered.supervision?.observationError).toBeUndefined()
+  expect(recovered.rechecks).toBe(0)
+  const writes = vi.spyOn(f.store, 'compareAndSwapMetadata')
+  for (let n = 0; n < 3; n++) await f.client.ensureAgentContinuity(f.check)
+  await f.drain()
+  expect(writes.mock.calls.length).toBe(0)
+  expect(rootOf((await f.store.readMetadata(agentSessionId))!)).toEqual(recovered)
+  f.noReplacement()
+})
+
+it('checks the original backend exit through the active front-end attempt without rewriting unrelated receipts', async () => {
+  const f = await pausedExit('interrupted')
+  const { agentSessionId, expectedRun } = f.check
+  const before = (await f.store.readMetadata(agentSessionId))!, root = rootOf(before)
+  const child: AgentMuxContinuityOperation = { operationId: 'reconnect', agentSessionId, intentOperationId: root.operationId,
+    kind: 'reattachable', reason: 'frontend-reconnected', previousRun: expectedRun, nativeTarget: root.nativeTarget!,
+    trigger: root.trigger, policy: root.policy, standingIntent: root.standingIntent!, rechecks: 0,
+    admittedAt: root.observedAt, observedAt: root.observedAt, evidence: { kind: 'run-running', observedAt: root.observedAt },
+    frontendReconnect: { previousFrontendId: 'previous', frontendId: 'current', outputAfterByte: 0 } }
+  const operations = { ...before.continuityOperations, [child.operationId]: child,
+    [root.operationId]: { ...root, supervision: { ...root.supervision!, activeAttemptOperationId: child.operationId, attemptCount: 2 } } }
+  for (let i = 0; i < 128; i++) {
+    const operationId = 'past-' + i
+    operations[operationId] = { operationId, agentSessionId, previousRun: root.previousRun, trigger: 'automatic', policy: root.policy,
+      kind: 'unavailable', reason: 'provider-unavailable', evidence: root.evidence, admittedAt: root.admittedAt, observedAt: root.observedAt, rechecks: 0 }
+  }
+  await f.store.compareAndSwapMetadata(before, { ...before, continuity: child, continuityOperations: operations, updatedAt: before.updatedAt + 1 })
+  const writes = vi.spyOn(f.store, 'compareAndSwapMetadata')
+  expect(await f.client.ensureAgentContinuity(f.check)).toMatchObject({ kind: 'pending', continuity: { operationId: child.operationId } })
+  await f.drain()
+  expect(writes.mock.calls.length).toBe(0)
+  expect((await f.store.readMetadata(agentSessionId))!.continuityOperations).toEqual(operations)
+  f.noReplacement()
+})
+
+it('a passive exit check preserves an exact refresh queued on the same Session', async () => {
+  const f = await pausedExit('signal')
+  const { agentSessionId, expectedRun } = f.check
+  const original = await f.kernel.status(expectedRun.runId)
+  const read = f.store.readLifecycleReservation.bind(f.store)
+  vi.spyOn(f.store, 'readLifecycleReservation').mockImplementationOnce(async id => {
+    await f.client.refreshAgentSession(agentSessionId)
+    return await read(id)
+  })
+  const status = vi.spyOn(f.kernel, 'status').mockResolvedValueOnce(original)
+    .mockResolvedValue({ ...original, state: { type: 'exited', code: 0, signal: null } })
+  await f.client.ensureAgentContinuity(f.check)
+  await f.drain()
+  expect(status).toHaveBeenCalledTimes(2)
+  expect(rootOf((await f.store.readMetadata(agentSessionId))!).supervision).toMatchObject({ phase: 'settled', reason: 'normal-exit' })
+  f.noReplacement()
+})
+
+it('a failed passive exit check preserves a new root queued by a concurrent refresh', async () => {
+  const f = await pausedExit('signal'), writer = await f.reader()
+  const { agentSessionId, expectedRun } = f.check
+  await writer.inner.recovery.continuitySupervisor.serialize(agentSessionId, async () => {})
+  const original = rootOf((await f.store.readMetadata(agentSessionId))!), operationId = 'later-root'
+  const run = await f.kernel.status(expectedRun.runId)
+  vi.spyOn(f.kernel, 'status').mockImplementationOnce(async () => {
+    await writer.client.controlAgentContinuity({ agentSessionId, expectedRun, action: 'cancel',
+      intentOperationId: original.operationId, operationId: 'cancel-during-check' })
+    const current = (await writer.store.readMetadata(agentSessionId))!
+    const next = { ...original, operationId, supervision: { ...original.supervision!, activeAttemptOperationId: operationId } }
+    await writer.store.compareAndSwapMetadata(current, { ...current, continuity: next,
+      continuityOperations: { ...current.continuityOperations, [operationId]: next }, updatedAt: current.updatedAt + 1 })
+    await f.client.refreshAgentSession(agentSessionId)
+    throw new Error('stale observation')
+  }).mockResolvedValue({ ...run, state: { type: 'exited', code: 0, signal: null } })
+  await expect(f.client.ensureAgentContinuity(f.check)).resolves.toMatchObject({ kind: 'pending',
+    evidence: { kind: 'run-unknown', message: 'stale observation' } })
+  await f.drain()
+  const saved = (await f.store.readMetadata(agentSessionId))!
+  expect(rootOf(saved).supervision?.phase).toBe('cancelled')
+  expect(saved.continuityOperations![operationId]!.supervision).toMatchObject({ phase: 'settled', reason: 'normal-exit' })
+  f.noReplacement()
+})
+
 it('restores the original managed Session on explicit Resume after a signal, across an owner reopen and concurrent requests', async () => {
   const f = await fixture('immediate', { signal: 'SIGKILL', delayMs: 100, unconfirmedFrontend: true })
   expect((await f.recover()).kind).toBe('resumed')
