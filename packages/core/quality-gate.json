@@ -423,6 +423,7 @@
     "conversation-opening-under-load": "packages/core/test/conversation-independent-opening.test.ts",
     "signing-owner-continuity": "packages/core/test/agent-signing-recovery.test.ts",
     "original-runtime-access": "apps/desktop/test/runtime-access.test.ts",
+    "projected-inbox-send": "apps/desktop/test/projected-inbox-send.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "cold-startup-predecessor-recheck": "packages/core/test/startup-recovery-start-capacity.test.ts",
     "goal-decision": "packages/core/test/goal-decision-rpc.test.ts",
@@ -653,6 +654,7 @@
       "independent-live-conversation",
       "conversation-opening-under-load",
       "original-runtime-access",
+      "projected-inbox-send",
       "native-mesh-space-directory",
       "cold-startup-predecessor-recheck",
       "reconnect-observation",
@@ -812,6 +814,7 @@
       "member-question-authority"
     ],
     "disk": [
+      "projected-inbox-send",
       "control-listener-recovery",
       "retained-task-directory",
       "message-journal-contract",
@@ -919,5 +922,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "ee3e49975d46841172c2eca5256d0f30396e29fef39491d1a2abbd54d2a29511"
+  "revision": "12b99b9306307deaeafb7f1e3daaa8650adb49c5a438112d4d57f1beed302b96"
 }
