@@ -64,6 +64,24 @@ function sampleGroupPlacement() {
   return { cards: grid.childElementCount, columns, before, after }
 }
 
+async function sampleSelection() {
+  const main = document.querySelector('.global-focus-main')
+  const rows = main.querySelector('.focus-project-lanes__rows')
+  const input = rows.querySelector('.focus-derive-selection input')
+  const state = () => ({ selected: input.checked, bar: !!main.querySelector('.focus-batch'), padding: getComputedStyle(rows).paddingBottom })
+  const before = state()
+  const toggle = async () => {
+    input.click()
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return state()
+  }
+  performance.mark('style-start')
+  const selected = await toggle()
+  const cleared = await toggle()
+  performance.mark('style-end')
+  return { before, selected, cleared }
+}
+
 function sampleReader() {
   const host = document.createElement('div')
   host.style.cssText = 'position:fixed;visibility:hidden'
@@ -101,7 +119,11 @@ async function measure(win, read, sample = samplePens) {
     const frames = renderer.filter(e => e.tid === start.tid && e.ts >= start.ts && e.ts < end.ts)
     const updates = frames.filter(e => e.name === 'UpdateLayoutTree' && e.ph === 'X')
     const invalidations = frames.filter(e => e.name === 'StyleRecalcInvalidationTracking' && e.args.data.reason === 'Animation')
+    const invalidated = frames.filter(e => e.name === 'StyleInvalidatorInvalidationTracking')
     return { ...scene, elements: updates.map(e => e.args.elementCount), styleUs: updates.reduce((total, e) => total + e.dur, 0),
+      invalidated: invalidated.length,
+      boardInvalidations: invalidated.filter(e => e.args.data.nodeName?.includes('global-focus-main') &&
+        e.args.data.reason === 'Invalidation set invalidates subtree').length,
       penInvalidations: invalidations.filter(e => e.args.data.nodeName?.includes('semantic-icon-work-pen')).length,
       layouts: frames.filter(e => e.name === 'Layout').length }
   } finally { debug.off('message', listener) }
@@ -163,6 +185,14 @@ exports.verifyWorkingIcon = async function ({ win, read, until, stable, shot, re
   assert.equal(group.layouts, 0)
   assert.ok(group.elements.length && group.elements.every(Number.isFinite))
   assert.ok(group.elements.reduce((sum, n) => sum + n, 0) < group.cards, 'Equivalent placement must not restyle every card')
+  const selection = await measure(win, read, sampleSelection)
+  result.selection = selection
+  assert.ok(!selection.before.selected && !selection.before.bar)
+  assert.ok(selection.selected.selected && selection.selected.bar)
+  assert.ok(parseFloat(selection.selected.padding) > parseFloat(selection.before.padding))
+  assert.deepEqual(selection.cleared, selection.before)
+  assert.ok(selection.elements.length && selection.styleUs > 0 && selection.invalidated > 0)
+  assert.equal(selection.boardInvalidations, 0, 'Showing or clearing the selection bar must not invalidate the whole board')
   assert.deepEqual(result.overlay[650], result.overlay[count], 'Moving a sibling must not restyle retained cards')
   assert.deepEqual(result.readers[650], result.readers[count], 'Mounting a reader must not restyle retained cards')
   await shot('working.png', 'Visible Working cards during motion')
