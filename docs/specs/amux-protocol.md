@@ -206,6 +206,8 @@ Mote 的新公开 wire 为 `amux://mote/LINK_ID?runtime=RUNTIME`。LINK_ID 是�
 
 已保存的 `amux://mote/ID` 与 `amux://mote/ID/thread/EVENT` 是需要保全的原输入：无 query 时，ID 仍按原 literal `spaceId`、EVENT 按该 Mote 内原 eventId 解码，不按长度、Base58 外形、JSON 形状或路径判断改释为新定位符。旧输入和新地址解析后共用同一原目标与导航 owner，不重写历史 URI、原实体 ID 或工作面；新复制只发行上述不透明 wire。地址关系或原 Runtime 未确认时保留原引用并如实报告，不按同名对象、当前成员、裸 topicId 或其他 Runtime 猜目标。定位符及 URI 不携带访问或输入权限，不建立连接或批准信任；发行、只读解析、原身份保全与导航行为沿[对象地址、分享与方向](../design/behavior/public-control.md#对象地址分享与方向)。
 
+个人会话使用 `amux://context/human/chat/CHAT_ID`，消息在其后追加 `/message/MESSAGE_ID`。两个 ID 均为原个人存档分配的 12 字符 Base58 对象 ID。拒绝其他路径、查询、片段和非规范编码。使用[个人存档入口](connection-protocol.md#个人会话和消息链接)核对地址。地址不含原生标识、内容或凭据。
+
 Recall 笔记使用 `amux://recall/NOTE_ID?library=LIBRARY_ID`，其中的块使用 `amux://recall/NOTE_ID/block/BLOCK_ID?library=LIBRARY_ID`。各 ID 按 `encodeURIComponent` 编码，唯一 query 为 `library`。`LIBRARY_ID` 取原 Notes 库的持久根身份。库、Note 和块的唯一性范围及搬迁合同归 [Note Markdown](note-markdown.md#正文和身份)。
 
 Desktop 与 `amux app focus --recall URI` 共用原导航入口。先确认当前接入的 Notes owner 提供准确的库，再读原 Note 和可选块。`notebook ls --with-library` 输出当前 `libraryId`，`notebook inspect --library ID --note NOTE_ID --content` 可限定原库读取。普通目录和本库正文查询沿原回执，支持集群中使用旧客户端。地址不选择 Host、连接设备、同步数据或授予访问权限。原库不在当前访问范围时，到已经接入该库的设备或已授权的原 Host 打开。

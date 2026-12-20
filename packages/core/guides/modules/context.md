@@ -37,6 +37,8 @@ subscription. Agent Sessions cannot perform them, even for a subscribed channel.
 <!-- amux:generated command:context.source -->
 <!-- amux:generated command:context.background-source -->
 <!-- amux:generated command:context.collect -->
+<!-- amux:generated command:context.link -->
+<!-- amux:generated command:context.resolve-link -->
 <!-- amux:generated command:context.history -->
 <!-- amux:generated command:context.item -->
 <!-- amux:generated command:context.resource -->
@@ -223,6 +225,15 @@ the original account, call resource with the source, sequence and resourceId
 of a current message. Use purpose:"preview" for an image thumbnail when
 supported. Omit purpose for the original file (up to 8 MiB). The result
 contains mimeType and base64. Reading a link does not open its destination.
+
+## Link to a saved chat or message
+
+As the local user, pass the original source to `amux context link`. For a
+message include its exact `message` with `id` and `sequence` from history.
+Use `amux context resolve-link` with the returned `url` to check the
+current original. To show it, use `amux app focus --human-chat URI`.
+Only the original personal archive can resolve the link. Copying a link
+does not share access or start collection.
 
 ## Verify a user account
 

@@ -38,6 +38,12 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 `conversations` 保留原生顺序、会话 ID 和可用的名称，不含联系人详情。部分异常或重复时保留已确认项并标 `partial:true`，可原条件重试。整页结构、身份、游标不可信或异常页没有可确认项时返回错误。发现不创建会话、来源或授权。
 
+### 个人会话和消息链接
+
+本人通过原 Host 的本地用户入口调用 `context.link`。输入原 `source`，定位消息时另传 `message:{sequence,id}`，取自同一页 `context.history`。成功返回 `{url}`。`context.resolve-link` 接收 `{url}`，向本人返回精确的 `{source,message?}`。编辑后使用同一消息的当前序号。两者均无需连接平台。地址未知、消息已撤回或原件无法确认时拒绝本次操作。
+
+`app.focus` 以 `{kind:"human-chat",chatId,messageId?}` 定位，保留输入。Agent 仍需原 Session、Run 和窗口文档下的 Human Context 页面定位授权。成功回执须在 Human Context 主页面确认 `presentation.humanChat` 的同一地址。导航只确认位置，不返回聊天内容或平台标识。CLI 对应 `amux context link`、`amux context resolve-link` 和 `amux app focus --human-chat URI`。
+
 ### 保存个人来源
 
 `source` 由 `adapterId, accountId, channelId` 共同定位。名称、头像和识别本人用的 `selfSenderId` 不参与授权或合并。连接器标识及[文档来源](../architecture/context/connectors/human.md#飞书文档)沿各自协议。`on-demand` 允许本人手动采集和分享指定日期的本机存档，禁止实时订阅、Hook 和代发。仅在同时支持 `history` 和 `scheduled-history` 时，本人还可开启定时检查。读端在 `context.connectors` 或带 `includeCapabilities:true` 的 `context.sources` 中用 `acceptCapabilities` 明确接收新增能力。原本支持后台历史读取的连接器保留原能力。
