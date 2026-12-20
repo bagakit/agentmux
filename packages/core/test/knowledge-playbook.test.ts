@@ -67,6 +67,8 @@ it('discovers only the requested knowledge procedure and returns its exact order
     expect(document.includes('Copy the exact list lines to sibling HISTORY.md')).toBe(name === 'consolidate')
     if (name === 'dream') {
       expect(document).toContain('first delivery')
+      expect(document).toContain('its verified outcome')
+      expect(document).toContain('a method proposal, never a user decision or ticket')
       expect(document).toContain('a nearby exception and a later correction under both methods')
       expect(document).toContain('finish without a draft')
       expect(document).toContain('Never invent a ticket')

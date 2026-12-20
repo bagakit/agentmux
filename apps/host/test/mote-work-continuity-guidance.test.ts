@@ -120,7 +120,8 @@ it('the public Mote guide carries the follow-through into user-requested task re
   const procedure = agentMuxPlaybook('actions/mote-team').document
   concreteWorkGuidance(procedure)
   expect(JSON.parse(team.stdout).result.document).toBe(procedure)
-  expect(guide.stdout).toContain('Record only what future work can use')
+  expect(guide.stdout).toContain('Check the smallest authorized record that could prove you wrong')
+  expect(guide.stdout).toContain('Correct the relevant existing note or entry when future work changes')
   expect(guide.stdout).toContain('For work the user asks you to do later, include the outcome they need')
   expect(guide.stdout).toContain('improve the method and save useful memory once the task is done')
   expect(f.writes).toEqual([])
