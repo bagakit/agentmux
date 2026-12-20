@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path')
 const { app, BrowserWindow } = require('electron')
+const { fixtureEpoch } = require('../../../../../test/fixture-values.mjs')
 const [html, privateRoot, evidence, variant = 'baseline'] = process.argv.slice(2)
 for (const key of ['userData', 'sessionData']) { const dir = path.join(privateRoot, key); fs.mkdirSync(dir, { recursive: true }); app.setPath(key, dir) }
 const result = { passed: false, images: [], checks: [] }; let win
@@ -39,23 +40,33 @@ app.whenReady().then(async () => { try {
   await until('document.querySelector(".settings-profile .settings-save-feedback").textContent.includes("Changes saved")'); result.checks.push('Original profile draft, navigation, save pending, failure and retry')
   await open('mobile'); await until('!!document.querySelector("[data-device-record]")')
   await scale('[data-device-action="scan"]', 'Phone primary'); await scale('[data-device-action="copy"]', 'Phone secondary')
-  await click('[data-device-records] > summary'); await click('[data-device-record] > summary')
-  const copy = '[data-device-record] button[title="Copy key fingerprint"]'
+  const phone = '[data-device-record="preview-phone"]', revoke = phone + ' .danger-button'
+  await click('[data-device-records] > summary'); await click(phone + ' > summary')
+  const copy = phone + ' button[title="Copy key fingerprint"]'
   assert.equal((await style(copy)).height, 28, 'Fingerprint copy uses shared icon scale'); await click(copy)
-  assert.equal(await read('buttonsScene.calls.filter(x=>x.method==="clipboard").at(-1).text'), 'preview-key-fingerprint')
+  assert.equal(await read('buttonsScene.calls.filter(x=>x.method==="clipboard").at(-1).text'), 'sha256:' + 'a1'.repeat(32))
   await read('buttonsScene.theme("dark")'); await capture('mobile-dark-compact'); win.setContentSize(332, 900); await capture('mobile-dark-phone-width')
   await read('document.querySelector(".settings-search input").focus()')
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab', modifiers: ['shift'] }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab', modifiers: ['shift'] })
-  await until('document.activeElement===document.querySelector("[data-device-record] .danger-button")')
+  await until(`document.activeElement===document.querySelector(${JSON.stringify(revoke)})`)
   // Electron's injected Tab changes focus without establishing Chromium's human input modality.
   // Inspect the real focus-visible CSS state explicitly; this is not proof of native input modality.
   win.webContents.debugger.attach('1.3'); await win.webContents.debugger.sendCommand('DOM.enable'); await win.webContents.debugger.sendCommand('CSS.enable')
   const { root } = await win.webContents.debugger.sendCommand('DOM.getDocument')
-  const { nodeId } = await win.webContents.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-device-record] .danger-button' })
+  const { nodeId } = await win.webContents.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: revoke })
   await win.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['focus-visible'] })
   result.checks.push('Actual Shift-Tab target and Chromium focus-visible CSS state; injected input modality is not qualified')
-  assert.equal((await style('[data-device-record] .danger-button')).outlineWidth, '2px', 'Keyboard action focus remains visible'); assert.equal((await style('[data-device-record] .danger-button')).outlineOffset, '2px', 'Settings action focus spacing'); await capture('mobile-dark-focus'); await win.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] }); win.webContents.debugger.detach()
-  await click('[data-device-record] .danger-button'); await until('!document.querySelector("[data-device-record]")'); assert.equal(await read('buttonsScene.calls.find(x=>x.method==="device.revoke").input.deviceId'), 'preview-phone'); result.checks.push('Real device record copy and exact-device revoke handlers')
+  assert.equal((await style(revoke)).outlineWidth, '2px', 'Keyboard action focus remains visible'); assert.equal((await style(revoke)).outlineOffset, '2px', 'Settings action focus spacing'); await capture('mobile-dark-focus'); await win.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] }); win.webContents.debugger.detach()
+  await click(revoke); await until('!!document.querySelector("[role=dialog] [data-confirm-label]")')
+  assert.equal(await read('buttonsScene.calls.some(x=>x.method==="device.revoke")'), false)
+  assert.ok((await read('document.querySelector(".confirmation-dialog__subject").textContent')).includes('sha256:' + 'a1'.repeat(32)))
+  await capture('mobile-dark-revoke'); await click('[role=dialog] [data-confirm-label="Revoke access"]')
+  await until(`!document.querySelector(${JSON.stringify(phone)})`)
+  assert.ok(await read(`!!document.querySelector('[data-device-record="other-phone"]')`))
+  assert.deepEqual(await read('buttonsScene.calls.filter(x=>x.method==="device.revoke").map(x=>x.input)'), [
+    { deviceId: 'preview-phone', expected: { hostId: 'local', createdAt: fixtureEpoch(1), keyFingerprint: 'sha256:' + 'a1'.repeat(32) } }
+  ])
+  result.checks.push('Real device record copy, confirmation and exact-device revoke with a second identically named phone')
   await open('appearance'); await click('.settings-theme-choice input[value="custom.action-study"]')
   await read('Array.from(document.querySelectorAll(".theme-library-actions button")).find(x=>x.textContent==="Remove custom theme").click()')
   await until('!!document.querySelector(".theme-library__review .danger-button")')

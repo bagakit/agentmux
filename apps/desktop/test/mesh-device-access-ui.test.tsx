@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { createHash } from 'node:crypto'
 import { act } from 'react'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import type { MeshNetworkInspection, MeshNetworkParams, MeshNetworkSettings } from '@agentmux/core/mesh-network'
@@ -204,7 +205,7 @@ it('requires a fresh verified candidate after the Core refuses a stale approval'
 
 it('revokes only the confirmed inbound key for one of two identically named devices', async () => {
   const otherKeys = [candidate.clientPublicKey, 'independent-device-key']
-  let state = { ...saved, domain: networkId, configuration: { ...saved.configuration, endpointAccess: { allowedClientKeys: [...otherKeys, sameName.clientPublicKey] } } }
+  let state: MeshNetworkSettings = { ...saved, domain: networkId, configuration: { ...saved.configuration, endpointAccess: { allowedClientKeys: [...otherKeys, sameName.clientPublicKey] } } }
   let current = observation()
   const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
     if (method === 'mesh.networks') return { owner, originalDomain: 'other-mesh', networks: [] } as never
@@ -247,7 +248,7 @@ it('revokes only the confirmed inbound key for one of two identically named devi
 it('checks the original revocation after losing its reply and keeps the manual edit without restoring the revoked key', async () => {
   const savedWithDevice = { ...saved, configuration: { ...saved.configuration,
     endpointAccess: { allowedClientKeys: ['already-approved-key', candidate.clientPublicKey] } } }
-  let settings = savedWithDevice
+  let settings: MeshNetworkSettings = savedWithDevice
   let pending: Configure | undefined
   const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
     if (method === 'mesh.inspect') return observation({ candidates: 'deviceAccess' in params && params.deviceAccess === true }) as never
@@ -315,4 +316,90 @@ it.each([false, true])('keeps concurrent access changes when retaining the advan
   expect(writes).toHaveLength(2)
   expect(writes[1]).toMatchObject({ expectedRevision: 'saved-1', configuration: {
     listen: { host: 'edited' }, endpointAccess: { allowedClientKeys: manual ? ['new-device', 'manual-key'] : ['kept-key', 'new-device'] } } })
+})
+
+const phoneKey = btoa('x'.repeat(32))
+const oldKey = btoa('x'.repeat(16) + 'y' + 'x'.repeat(15))
+const unknownKey = btoa('z'.repeat(32))
+const fingerprint = (key: string) => 'sha256:' + createHash('sha256').update(key).digest('hex')
+
+function manualGrants() {
+  const { group: _group, ...configuration } = saved.configuration
+  let state: MeshNetworkSettings = { ...saved, domain: networkId, configuration: { ...configuration, endpointAccess: { allowedClientKeys: [phoneKey, oldKey, unknownKey] } } }
+  const records = vi.spyOn(api.deviceManagement, 'ls').mockResolvedValue({ hostId: 'receiver-work',
+    mobileAccess: { state: 'connected', message: '' }, devices: [
+      { deviceId: 'old', createdAt: 1, name: 'iPhone', keyFingerprint: fingerprint(oldKey), revokedAt: 8000 },
+      { deviceId: 'current', createdAt: 1, name: 'iPhone', keyFingerprint: fingerprint(phoneKey), online: true }
+    ] })
+  const calls = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.networks') return { owner, networks: [] } as never
+    if (method === 'mesh.inspect') return observation({ revision: state.revision, activeRevision: 'r1' }) as never
+    if (method === 'settings.mesh.configure') {
+      state = { ...state, revision: 'r3', configuration: (params as Configure).configuration }
+      return { settings: state, diskDurability: 'confirmed' } as never
+    }
+    return state as never
+  })
+  return { records, writes: () => calls.mock.calls.filter(entry => entry[0] === 'settings.mesh.configure'),
+    replace: () => { state = { ...state, revision: 'r2' } } }
+}
+const openManual = () => dom.render(<Editor active operatorRequest={{ section: 'network-node', field: meshDomainSettingsField(networkId) }} />)
+const savedRows = () => [...dom.container.querySelectorAll<HTMLElement>('.mesh-saved-keys li')]
+
+it('matches full fingerprints on demand and confirms only one saved key on the original manual network', async () => {
+  const { records, writes } = manualGrants()
+  const revoke = vi.spyOn(api.deviceManagement, 'revoke')
+  await openManual()
+  expect(records).not.toHaveBeenCalled()
+  await openDeviceSection()
+  expect(records).toHaveBeenCalledTimes(1)
+  const [phone, old, unknown] = savedRows()
+  expect(phone?.textContent).toContain('Connected to this Mac')
+  expect(old?.textContent).toContain('Revoked on this Mac')
+  expect(unknown?.textContent).toContain('No matching device record')
+  expect(writes()).toHaveLength(0)
+  await editField('Find a saved access key', oldKey)
+  expect(savedRows()).toHaveLength(1)
+  await click('Remove key…', savedRows()[0]!)
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog.textContent).toContain(fingerprint(oldKey))
+  expect(dialog.textContent).toContain(oldKey)
+  expect(dialog.textContent).not.toContain(phoneKey)
+  expect(writes()).toHaveLength(0)
+  await click('Remove key', dialog)
+  expect(writes()).toEqual([['settings.mesh.configure', { domain: networkId, expectedRevision: 'r1', operationId: expect.any(String),
+    configuration: expect.objectContaining({ endpointAccess: { allowedClientKeys: [phoneKey, unknownKey] } }) }, expect.objectContaining({ expectedOwner: owner })]])
+  expect(revoke).not.toHaveBeenCalled()
+  expect(dom.container.textContent).toContain('Removal saved. Activation unconfirmed.')
+  expect(draft(networkId)?.pending).toBeUndefined()
+})
+
+it('never borrows records from another Host or removes a key from a later revision', async () => {
+  const { records, writes, replace } = manualGrants()
+  records.mockResolvedValue({ hostId: 'other', mobileAccess: { state: 'connected', message: '' },
+    devices: [{ deviceId: 'other', createdAt: 1, keyFingerprint: fingerprint(phoneKey), name: 'Unrelated phone' }] })
+  await openManual(); await openDeviceSection()
+  expect(dom.container.textContent).toContain('Device activity unavailable')
+  expect(dom.container.textContent).not.toContain('Unrelated phone')
+  expect(dom.container.textContent).not.toContain('No matching device record')
+  await click('Remove key…', savedRows()[0]!)
+  replace()
+  await click('Remove key', document.querySelector<HTMLElement>('[role="dialog"]')!)
+  expect(writes()).toHaveLength(0)
+  expect(savedRows()).toHaveLength(3)
+})
+
+it('does not write through an unconfirmed save even from the signed-device list', async () => {
+  const settings = { ...saved, configuration: { ...saved.configuration, endpointAccess: { allowedClientKeys: [candidate.clientPublicKey] } } }
+  const calls = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.inspect') return observation({ candidates: true }) as never
+    if (method === 'settings.mesh.inspect' && 'observationOnly' in params && params.observationOnly)
+      return { ...settings, operation: { status: 'unknown', operationId: 'other', expectedRevision: 'r0', revision: 'r1', updatedAt: 3 } } as never
+    return settings as never
+  })
+  await dom.render(<Editor active />); await openDeviceSection()
+  await click('Revoke access for Studio', candidateRow(candidate.peerId))
+  await click('Revoke access', document.querySelector<HTMLElement>('[role="dialog"]')!)
+  expect(calls.mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
+  expect(dom.container.textContent).toContain('unconfirmed')
 })

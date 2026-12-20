@@ -342,6 +342,7 @@
     "startup-input-adoption": "packages/core/test/launch-input-reading.test.ts",
     "mesh-domain-independent-reads": "packages/core/test/mesh-network.test.ts",
     "mesh-domain-adoption-and-recovery": "packages/core/test/headless-mesh-group.integration.test.ts",
+    "device-registration-revocation": "packages/core/test/device-revocation.test.ts",
     "mesh-mobile-publisher": "packages/core/test/mesh-mobile-links.test.ts",
     "independent-live-conversation": "packages/core/test/conversation-source-isolation.test.ts",
     "conversation-opening-under-load": "packages/core/test/conversation-independent-opening.test.ts",
@@ -658,6 +659,7 @@
       "exact-frontstage-response",
       "local-input-reader-isolation",
       "mesh-domain-adoption-and-recovery",
+      "device-registration-revocation",
       "mesh-mobile-publisher",
       "independent-live-conversation",
       "conversation-opening-under-load",
@@ -815,5 +817,5 @@
       "context-reactions"
     ]
   },
-  "revision": "a25ddcb2fe84509144fc7609b3366e51496618ddefc0d28e60252e8cb9f9a9d2"
+  "revision": "b5822e1a6354a39cf7da597a0aad337bf760210ed586e88455b48a0d7671ca9f"
 }

@@ -37,8 +37,16 @@ api.ui.writeClipboardText = async text => { calls.push({ method: 'clipboard', te
 api.toolkit.get = async () => ({ schema: 'agentmux.toolkit.v1', kind: 'script', toolId: tool.id, definition: tool, state: 'idle', reason: null, consumerCount: 0, sequence: 1, latestConfirmed: null, admission: null })
 api.toolkit.observe = (_id, listener) => { void api.toolkit.get(tool.id).then(listener); return { dispose() {} } }
 let revoked = false
-api.deviceManagement.ls = async () => ({ hostId: 'local', devices: revoked ? [] : [{ deviceId: 'preview-phone', name: 'Personal phone', createdAt: fixtureEpoch(1), keyFingerprint: 'preview-key-fingerprint', online: false }], mobileAccess: { state: 'connected', message: 'Private controlled service' } })
-api.deviceManagement.revoke = async input => { calls.push({ method: 'device.revoke', input }); revoked = true; return { hostId: 'local', device: { deviceId: input.deviceId, name: 'Personal phone', createdAt: fixtureEpoch(1), revokedAt: fixtureEpoch(2) } } }
+const phone = { deviceId: 'preview-phone', name: 'iPhone', createdAt: fixtureEpoch(1), lastSeenAt: fixtureEpoch(1, 30), keyFingerprint: 'sha256:' + 'a1'.repeat(32), online: false }
+const otherPhone = { ...phone, deviceId: 'other-phone', lastSeenAt: fixtureEpoch(1, 90), keyFingerprint: 'sha256:' + 'b2'.repeat(32), online: true }
+api.deviceManagement.ls = async () => ({ hostId: 'local', devices: revoked ? [otherPhone] : [otherPhone, phone], mobileAccess: { state: 'connected', message: 'Private controlled service' } })
+api.deviceManagement.revoke = async input => {
+  calls.push({ method: 'device.revoke', input })
+  if (input.deviceId !== phone.deviceId || input.expected?.hostId !== 'local' ||
+      input.expected.createdAt !== phone.createdAt || input.expected.keyFingerprint !== phone.keyFingerprint) throw new Error('Wrong device selected')
+  revoked = true
+  return { hostId: 'local', device: { ...phone, revokedAt: fixtureEpoch(2) } }
+}
 api.connections.hostingTarget = async () => ({ hostId: 'local', runtimeId: 'preview-runtime' })
 api.connections.call = async method => { calls.push({ method }); throw new Error('Private preview transport is unavailable. Existing configuration is kept.') }
 await useAppStore.getState().initialize()

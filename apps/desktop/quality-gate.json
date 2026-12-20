@@ -730,6 +730,7 @@
     "browser-task-handoff": "apps/desktop/test/browser-run-script-wiring.test.ts",
     "browser-control": "apps/desktop/test/browser-operation-surface.test.tsx",
     "phone-network": "apps/desktop/test/settings-direct-actions.test.tsx",
+    "phone-device-identity": "apps/desktop/test/device-records-ui.test.tsx",
     "phone-gateway-choice": "apps/desktop/test/mobile-connection-toolkit.test.tsx",
     "remote-application-receipts": "apps/desktop/test/remote-application-access.test.tsx",
     "scheduled-backup-notice": "apps/desktop/test/storage-recovery-notice.test.ts",
@@ -1472,6 +1473,7 @@
       "recovery-input",
       "launcher-creation-target",
       "phone-network",
+      "phone-device-identity",
       "phone-gateway-choice",
       "browser-task-handoff",
       "browser-window-return",
@@ -1865,5 +1867,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "6a04fe02b6a92d601dc83977a6615e6e57dac93f2d93de08f7fb0ea565852e59"
+  "revision": "8883b18883a1f031025918c12711828bf8e395a0b0298846e566ec7ca4ddf96c"
 }
