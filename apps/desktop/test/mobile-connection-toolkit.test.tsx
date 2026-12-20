@@ -1,5 +1,7 @@
 import { fixtureEpoch as _reshape_fixtureEpoch } from "../../../test/fixture-values.mjs"
 // @vitest-environment happy-dom
+import type { MeshNetworkInspection } from '@agentmux/core/mesh-network'
+import { parseConnectionOfferUrl } from '@agentmux/relay/offer'
 import { act } from 'react'
 import { fixturePath as hygieneFixturePath } from '../scripts/lib/fixture-values.mjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,7 +9,7 @@ import type { ToolkitAdmission, ToolkitConfirmedResult, ToolkitScriptSnapshot, T
 import { MobileConnectionResult } from '../src/renderer/src/components/toolkit/MobileConnectionResult'
 import { ToolkitStatusBar } from '../src/renderer/src/components/toolkit/ToolkitStatusBar'
 import { UserToolkitResult } from '../src/renderer/src/components/toolkit/UserToolkitResult'
-import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
+import { meshDomainSettingsTarget, SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { MOBILE_CONNECTION_TOOL_ID } from '../src/shared/toolkit-preferences'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -45,10 +47,16 @@ function fixture(change: Partial<ToolkitScriptSnapshot> = {}) {
     async publish(change: Partial<ToolkitScriptSnapshot>) { current = { ...current, ...change, sequence: current.sequence + 1 }; await act(async () => listener(current)) },
     complete(url: string) { current = { ...current, display: { state: 'succeeded', reason: null, admission: null, latestConfirmed: result('display-refreshed', url), sequence: current.display!.sequence + 1 }, sequence: current.sequence + 1 }; listener(current); return current } }
 }
+function navigation() {
+  return { open: vi.fn(), openToolkit: vi.fn(), openHost: vi.fn(), openChannel: vi.fn(), channelEntries: [],
+    channelPresentation: () => null, openMoteConnection: vi.fn(), chooseAgent: vi.fn() }
+}
 async function render(generic = false, extra: { copyOnRun?: boolean; primaryActionId?: string } = {}) {
-  await dom.render(<SettingsNavigation.Provider value={{ open: vi.fn(), openToolkit: vi.fn() }}>
+  const settings = navigation()
+  await dom.render(<SettingsNavigation.Provider value={settings}>
     {generic ? <UserToolkitResult definition={definition} active close={() => {}} {...extra} /> : <MobileConnectionResult active close={() => {}} />}
   </SettingsNavigation.Provider>)
+  return settings
 }
 function button(label: string) {
   const node = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label || node.getAttribute('aria-label') === label)
@@ -114,7 +122,7 @@ describe('phone Toolkit consumes the independent display program', () => {
   it('opens the production status bar entry with display evaluation opt-in and no ordinary action or clipboard change', async () => {
     const f = fixture()
     useAppStore.setState({ config: { ...composerConfig, toolkit: { tools: [], performance: { enabled: false }, mobileConnection: { enabled: true } } } })
-    await dom.render(<SettingsNavigation.Provider value={{ open: vi.fn(), openToolkit: vi.fn() }}><div className="window-status-bar"><ToolkitStatusBar /></div></SettingsNavigation.Provider>)
+    await dom.render(<SettingsNavigation.Provider value={navigation()}><div className="window-status-bar"><ToolkitStatusBar /></div></SettingsNavigation.Provider>)
     const entry = dom.container.querySelector<HTMLButtonElement>('[data-toolkit-id="builtin:mobile-connection"]')!
     expect(entry).not.toBeNull(); await act(async () => entry.click())
     expect(document.querySelector('[role="dialog"][aria-label="Phone connection"]')).not.toBeNull()
@@ -284,4 +292,129 @@ it('replaces a previous refresh failure with the exact successful fresh-copy obs
   expect(dom.container.textContent).not.toContain('Current connection details are unavailable')
   expect(dom.container.textContent).not.toContain('Previous original refresh failed')
   expect(dom.container.textContent).not.toContain('Saved code · current details not confirmed')
+})
+
+const networkId = 'phone-test'
+const owner = { runtimeId: 'runtime', ownerInstanceId: 'instance' }
+const identity = { peerId: 'a'.repeat(64), publicKey: btoa('p'.repeat(32)), epoch: 1 }
+const serverId = 'original-phone-host'
+const gateway = 'b'.repeat(64)
+function phoneNetwork(sites: string[]): MeshNetworkInspection {
+  return {
+    owner, domain: networkId, identity, source: 'managed', observedAt: 5000, activeRevision: 'r1', desiredRevision: 'r1',
+    apply: { state: 'active' }, gateway: { state: 'disabled' }, coverage: { configuredOrigins: 2, observedOrigins: 2, complete: true },
+    endpoint: { state: 'available', offer: { v: 2, serverId, daemonPublicKeyB64: btoa('k'.repeat(32)), relay: { endpoint: '127.0.0.1:8900', useTls: false } } },
+    network: { protocol: 1, networkId, state: 'active', identity, circuits: [],
+      peers: [{ peerId: gateway, state: 'connected', connectionId: 'live', rttMs: 5 }],
+      routes: [{ serverId, originPeerId: identity.peerId, publisherGeneration: 'local', path: [identity.peerId], hops: 0, rttMs: 0, advertisedIngress: [] }],
+      records: [{ version: 1, networkId, originPeerId: gateway, epoch: 2, revision: 1, publishers: [], signature: 'fixture',
+        neighbors: [{ peerId: identity.peerId, peerEpoch: 1, connectionId: 'live', rttMs: 5 }],
+        advertisedIngress: sites.map(endpoint => ({ endpoint, useTls: true })) }] }
+  }
+}
+
+function gateways(read: () => MeshNetworkInspection | Promise<MeshNetworkInspection>) {
+  return vi.spyOn(api.mesh, 'call').mockImplementation(async (method, input, options) => {
+    if (method === 'mesh.networks') return { owner, networks: [{ domain: networkId, role: 'participant', mode: 'manual', apply: { state: 'active' } }] } as never
+    expect(method).toBe('mesh.inspect')
+    expect(input).toEqual({ domain: networkId })
+    expect(options?.expectedOwner).toEqual(owner)
+    return await read() as never
+  })
+}
+async function chooseSite(name: string) {
+  const select = dom.container.querySelector<HTMLSelectElement>('select[aria-label="HTTPS gateway"]')!
+  const option = [...select.options].find(entry => entry.textContent?.includes(name))!
+  await act(async () => { select.value = option.value; select.dispatchEvent(new Event('change', { bubbles: true })) })
+}
+const shown = () => dom.container.querySelector('textarea')?.value
+
+describe('phone connection routes', () => {
+  it('reads Mesh on demand and copies the selected complete offer without a new Toolkit execution', async () => {
+    const f = fixture()
+    const calls = gateways(() => phoneNetwork(['relay.example:8444', 'phone.example']))
+    await render()
+    expect(calls).not.toHaveBeenCalled()
+    await click('Gateway')
+    expect(shown()).toBeUndefined()
+    await chooseSite('phone.example')
+    const url = shown()!
+    expect(new URL(url).origin).toBe('https://phone.example')
+    expect(parseConnectionOfferUrl(url)).toMatchObject({ serverId, originPeerId: identity.peerId, daemonPublicKeyB64: btoa('k'.repeat(32)), relay: { endpoint: 'phone.example', useTls: true } })
+    expect(dom.container.querySelector('svg[role=img]')).not.toBeNull()
+    await click('Copy link')
+    expect(f.clipboard).toHaveBeenCalledExactlyOnceWith(url)
+    await chooseSite('relay.example')
+    expect(new URL(shown()!).host).toBe('relay.example:8444')
+    await click('Local network')
+    expect(shown()).toBe(currentURL)
+    expect(f.evaluate).not.toHaveBeenCalled()
+    expect(calls).toHaveBeenCalledTimes(2)
+  })
+  it('keeps the explicit gateway across a LAN round trip and rechecks it without copying', async () => {
+    const f = fixture()
+    const calls = gateways(() => phoneNetwork(['a.example', 'b.example']))
+    await render(); await click('Gateway'); await chooseSite('b.example')
+    const chosen = shown()
+    await click('Local network')
+    expect(shown()).toBe(currentURL)
+    await click('Gateway')
+    expect(calls).toHaveBeenCalledTimes(4)
+    expect(shown()).toBe(chosen)
+    expect(f.clipboard).not.toHaveBeenCalled()
+  })
+  it('takes the selected network to its own permission settings without granting access', async () => {
+    fixture()
+    const calls = gateways(() => phoneNetwork(['a.example']))
+    const settings = await render()
+    await click('Gateway'); await chooseSite('a.example'); await click('Mesh settings')
+    expect(settings.open).toHaveBeenCalledExactlyOnceWith('network-node', undefined, expect.any(String))
+    expect(meshDomainSettingsTarget(settings.open.mock.calls[0]![2])).toEqual({ domain: networkId })
+    expect(calls.mock.calls.map(([method]) => method)).toEqual(['mesh.networks', 'mesh.inspect'])
+  })
+  it('retains a missing choice and its time until the user explicitly selects another site', async () => {
+    const f = fixture()
+    let sites = ['a.example', 'b.example']
+    let observedAt = 5000
+    gateways(() => ({ ...phoneNetwork(sites), observedAt }))
+    await render(); await click('Gateway'); await chooseSite('b.example')
+    const before = shown()
+    sites = ['a.example']
+    observedAt = 9000
+    await click('Refresh gateways')
+    expect(shown()).toBe(before)
+    expect(dom.container.querySelector('.phone-connection__updated time')?.getAttribute('datetime')).toBe(new Date(5000).toISOString())
+    expect(dom.container.querySelector('.phone-link-card')?.getAttribute('data-state')).toBe('saved')
+    expect(f.clipboard).not.toHaveBeenCalled()
+    expect(dom.container.textContent).not.toContain('Scan with your phone')
+    await click('Copy saved link')
+    expect(f.clipboard).toHaveBeenCalledExactlyOnceWith(before)
+    expect(dom.container.textContent).toContain('Saved link copied.')
+    await chooseSite('a.example')
+    expect(new URL(shown()!).host).toBe('a.example')
+  })
+  it('drops an outstanding LAN auto-copy on switching, and never substitutes a delayed gateway response for LAN', async () => {
+    const f = fixture()
+    f.evaluate.mockImplementation(async (_id, input) => beginFresh(f, input!))
+    let release!: (value: MeshNetworkInspection) => void
+    const calls = gateways(() => new Promise(resolve => { release = resolve }))
+    await render(); await click('Refresh & copy link'); await click('Gateway')
+    await finishFresh(f, freshResult(f.evaluate.mock.calls[0]![1]!))
+    expect(f.clipboard).not.toHaveBeenCalled()
+    expect(shown()).toBeUndefined()
+    await click('Local network')
+    expect(calls.mock.calls[1]?.[2]?.signal?.aborted).toBe(true)
+    await act(async () => release(phoneNetwork(['a.example'])))
+    expect(shown()).toBe(originalURL)
+    expect(f.clipboard).not.toHaveBeenCalled()
+  })
+  it('isolates an unreadable Mesh from the working LAN link', async () => {
+    const f = fixture()
+    gateways(() => { throw Error('Network unavailable') })
+    await render(); await click('Gateway')
+    expect(shown()).toBeUndefined()
+    expect(dom.container.textContent).toContain('Network unavailable')
+    await click('Local network'); await click('Copy shown link')
+    expect(f.clipboard).toHaveBeenCalledExactlyOnceWith(currentURL)
+  })
 })
