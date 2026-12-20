@@ -20,6 +20,22 @@ These commands require the original local Unix user, with no managed Agent calle
 or delegated route. They accept no filesystem path, backup body or replacement
 identity. A missing owner is unavailable; another endpoint is not a substitute.
 
+On macOS, run `amux storage backup optimize` to reduce the space used by
+existing native history while keeping every recovery point. Each call checks
+up to 16 objects and processes at most one file. Pass the returned
+`nextCursor` to `amux storage backup optimize --cursor HEX` until it is null.
+Start again without a cursor if the inventory changes. This works even with
+automatic backups off. It leaves the original files alone and creates no new
+recovery point. Other platforms return `unsupported`. The byte counts report
+work performed. Check free space on the volume to measure savings.
+
+A batch can finish without optimizing its object. For `unavailable`, inspect the
+retained backups for missing or damaged data. For `insufficient-space`, free
+space first. For `retry`, try another pass later. In each case, you can continue
+to the next object with the returned cursor. A `confirmed` result finishes
+checking a previous replacement and leaves the current position for the next
+call. If replacement is unconfirmed, repeat the same request before advancing.
+
 Use `amux storage retention inspect` to read this device's saved ordinary
 recovery point window and the built-in default. `amux storage retention preview
 --keep N` gives the exact recovery points the change would remove, those kept
