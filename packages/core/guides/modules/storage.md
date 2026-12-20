@@ -28,10 +28,13 @@ Inspection reports allocation and whole free pages. A page may also have gaps.
 
 Only after all owners, clients and backup readers have exited, add
 `--apply-offline` to rebuild the original file for incremental reclamation.
-The free space check requires the source file size plus 64 MiB on the same
-volume. Shared APFS blocks can
-make replacement cost more than it saves. A `shared` or `no-gain` result
-leaves the original in place. The command preserves history, cold segments
+The command checks for the source file size plus 64 MiB of free space
+on the same volume before measuring APFS allocation and before writing.
+A `shared` result means the retained payload already accounts for at least
+the space the old file alone could release. The check stops at that point.
+`payloadLowerBoundBytes` counts only the payload examined. A `no-gain`
+result means the candidate failed the size or allocation check.
+Both results leave the original in place. The command preserves history, cold segments
 and existing backups. If publication is uncertain, keep the owner offline,
 inspect the original path and retry to confirm the file and directory sync.
 Compare `allocationReductionBytes` with `volumeAvailableDeltaBytes` after
