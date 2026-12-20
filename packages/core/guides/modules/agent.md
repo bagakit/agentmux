@@ -12,7 +12,11 @@ when: "Inspect, open, communicate with or recover an Agent"
 Use `amux agent ls` to discover the full Session ID and `routeHostId`. On the same
 endpoint, `amux agent inspect --host ROUTE_HOST_ID --session SID` reads just that
 route. Without a known route use `amux agent inspect --session SID` to check for
-duplicates across Hosts. Keep the current Run and original receipts. Core owns the durable
+duplicates across Hosts. After the first exact match, this read-only inspection
+waits up to 500 ms more for remote duplicate checks. A confirmed duplicate still
+fails. A Host in `unavailable` is unresolved. Check that exact route explicitly
+before relying on uniqueness. No write uses this observation deadline.
+Keep the current Run and original receipts. Core owns the durable
 Session, Provider semantics, input permission and recovery. ctxmux owns Run,
 process and bytes. Executor and display Region are separate identities. A failed
 observation never authorizes stopping a healthy Run.

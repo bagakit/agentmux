@@ -243,6 +243,8 @@ Context 某个来源暂不可读不表示已经读完：保留该来源的原位
 
 已知路由与完整 Session ID 时，用 `agent inspect --host ROUTE_HOST_ID --session SID`，对应 `agent.inspect` 的 `target: {kind: "agent-session", hostId, agentSessionId}`。只在指定 Host 点读。若默认入口由 Client 聚合发布远端路由，入口未配置该路由时按原身份与限定条件委托同一聚合入口。路由未知、重名、目标不存在或读取失败时保留原错误，不扩展为前缀查找或转投其他端点。省略 Host 时继续检查跨 Host 重名和未确认来源。`self`、Run 与原生会话选择器不接受该限定。
 
+未限定 Host 的只读详情并发核对各来源。确认第一个准确 Session 后，再给其他远端 500 ms 核对重名。已确认重名仍拒绝。到期只释放本次剩余的远端读者，在 `unavailable` 标明未确认来源。返回的详情只代表已查到的路由，不能据此认定全局唯一。可用原 Host 和完整 ID 复查。未找到首个准确对象、前缀解析、指定 Host、授权和写入不适用该时限。
+
 默认 Host 入口的 `agent ls` 消费其已连接 Client 的多 Host 聚合，不能因本地清单非空而遗漏远端。聚合连接不可用时仍返回可用的本地事实，并在 `errors` 明示聚合观察缺失；Client 已明确返回的业务拒绝不改为本地成功。准确 Session 的 `agent inspect` 与 `agent output` 优先读取本 Core 已知 owner；只有本地明确查无目标时，才沿既有 Client 聚合通路继续定位。来源认证与请求校验先于委托，歧义、存储未确认或读取中故障不冒充查无目标。输出委托保持原 opening response、ordered bytes、Gap 与 reader 取消，开始观察后不自动换源或重订阅；已知本地 Session 的读取不以 Client 可用为前提。
 
 ### 传输、业务回执与持续读取
