@@ -16,18 +16,20 @@ export type MobileTerminalCanvas = {
   readonly buffer: { active: { type: 'normal' | 'alternate'; length: number; baseY: number; viewportY: number }; normal: { length: number } }
 }
 export type MobileTerminalReading = { phase: 'pending' | 'reading' | 'paused' | 'unavailable'; message: string; notice: string | null; historyBoundary: string | null }
-type ReaderClient = Pick<AgentMuxHostedClient, 'agentSession' | 'onEvent' | 'reattachAgent' | 'readRunReplay' | 'releaseRunAttachment'>
+type ReaderClient = Pick<AgentMuxHostedClient, 'onEvent' | 'reattachAgent' | 'releaseRunAttachment'> &
+  Partial<Pick<AgentMuxHostedClient, 'agentSession' | 'readAgentSession' | 'readRunReplay'>>
 const DEADLINE_MS = 6_000
 const sameRun = (left: AgentMuxRunRef, right: AgentMuxRunRef) => left.runId === right.runId
 
 /** One passive parser and one consumer's observation. No process, Input or PTY-size methods exist on this port. */
-export function createMobileTerminalReader({ client, agentSessionId, canvas, report, scrollback = 10_000 }: {
+export function createMobileTerminalReader({ client, agentSessionId, canvas, report, sameSource = () => true, scrollback = 10_000 }: {
   client: ReaderClient; agentSessionId: string; canvas: MobileTerminalCanvas
-  report(reading: MobileTerminalReading): void; scrollback?: number
+  report(reading: MobileTerminalReading): void; sameSource?(): boolean; scrollback?: number
 }) {
   let queue = new TerminalLiveOutputQueue()
   let visible = false, closed = false, ready = false
-  let visibilityRevision = 0
+  let visibilityRevision = 0, freshParser = true
+  let cancelLookup: (() => void) | undefined
   let cursor = 0, resizeRevision = 0
   let expected: AgentMuxRunRef | null = null, acquired: AgentMuxRunRef | null = null
   let noticeRun: AgentMuxRunRef | null = null
@@ -45,6 +47,9 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
   const boundary = () => publish({ historyBoundary: terminalHistoryBoundary(canvas.buffer.active, canvas.rows, canvas.options.scrollback ?? scrollback) })
   const write = (bytes: Uint8Array) => new Promise<void>(resolve => {
     if (closed || bytes.byteLength === 0) return resolve()
+    // If an unavailable checkpoint kept the old screen intact, clear it only
+    // once there are verified live bytes for the new parser.
+    if (freshParser) { canvas.reset(); freshParser = false }
     const settled = () => { writes.delete(settled); resolve() }
     writes.add(settled)
     canvas.write(bytes, settled)
@@ -63,6 +68,9 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
     const preserve = historyPolicy?.status === 'unavailable' && geometryKnown && snapshot.terminal.type === 'basic-vt' &&
       snapshot.terminal.checkpoint.throughByte <= cursor && !steps.some(step => step.type === 'resized' &&
         step.resizeRevision > resizeRevision && step.throughByte < cursor)
+    // A new SDK can reuse this canvas but starts its parser cursor at zero.
+    // Keep the retained screen through validation. Raw replay has no restore
+    // step of its own to replace the previous parser.
     if (historyPolicy?.status === 'unavailable' && !preserve) {
       cursor = Math.max(cursor, snapshot.run.latestOutputBytes)
       resizeRevision = snapshot.resizeRevision
@@ -72,6 +80,8 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
     }
     const distance = canvas.buffer.active.baseY - canvas.buffer.active.viewportY
     const known = snapshot.terminal.type === 'basic-vt'
+    if (freshParser && !known) canvas.reset()
+    freshParser = false
     if (!known) geometryKnown = false
     if (!known && snapshot.gap) {
       omitted = true
@@ -136,6 +146,10 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
 
   async function recover(throughByte: number): Promise<boolean> {
     if (!expected || pendingRead) return false
+    if (!client.readRunReplay) {
+      problem('保留输出读取', new Error('原连接尚未提供历史回放，当前输出仍可继续阅读。'))
+      return false
+    }
     const run = { ...expected }
     const operation = client.readRunReplay(run, cursor, 'terminal')
     pendingRead = operation
@@ -234,40 +248,77 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
   }
   const unlisten = client.onEvent(accept)
 
-  function reconcile(): Promise<void> {
+  async function currentRun() {
+    let session
+    try { session = client.agentSession?.(agentSessionId) }
+    catch (error) {
+      // The Hosted directory can still be opening while exact reads are available.
+      if (!client.readAgentSession) throw error
+    }
+    if (!session && client.readAgentSession) {
+      // A point read holds no watch to release. The SDK has no cancellation
+      // parameter here. End our wait when hidden, without touching an open watch.
+      const lookupRevision = visibilityRevision
+      const cancelled = new Promise<null>(resolve => { cancelLookup = () => resolve(null) })
+      try { session = await Promise.race([client.readAgentSession(agentSessionId), cancelled]) }
+      finally { cancelLookup = undefined }
+      if (closed || lookupRevision !== visibilityRevision) return null
+    }
+    if (!session || session.agentSessionId !== agentSessionId) throw new Error('还没确认原对话的运行，请重新读取输出。')
+    return { ...session.run }
+  }
+
+  function releaseOriginal(run: AgentMuxRunRef) {
+    // This SDK can only release by Run ID. A rebound Runtime may already own
+    // another observation with the same spelling.
+    if (sameSource()) return client.releaseRunAttachment(run)
+  }
+
+  function reconcile(replace = false): Promise<void> {
     if (transition) return transition
     const revision = visibilityRevision
     const operation = (async () => {
-      if (acquired && (!visible || closed)) {
+      if (acquired && (!visible || closed || replace)) {
         const release = acquired; acquired = null; ready = false
-        await client.releaseRunAttachment(release)
+        await releaseOriginal(release)
       }
       if (closed || !visible || acquired) return
       await activeDrain
       if (closed || !visible) return
-      const next = client.agentSession(agentSessionId).run
-      if (expected && !sameRun(expected, next)) {
-        // Core confirmed a different Run on this same Session. Finish the sole in-flight
-        // parser write before resetting; queued bytes and cursors belong only to the old Run.
-        ready = false
-        queue = new TerminalLiveOutputQueue()
-        pendingRead = null
-        cursor = resizeRevision = 0; geometryKnown = omitted = false
-        canvas.reset()
-      }
-      expected = { ...client.agentSession(agentSessionId).run }
       publish({ phase: 'pending', message: '正在读取终端输出…' })
       const timer = setTimeout(() => {
         const message = '终端输出还没返回，当前画面保留，终端状态未知。'
         publish({ message, notice: message })
       }, DEADLINE_MS)
       try {
+        const next = await currentRun()
+        if (!next || closed || !visible || !sameSource()) return
+        if (expected && !sameRun(expected, next)) {
+          // Core confirmed a different Run on this same Session. Finish the sole in-flight
+          // parser write before resetting; queued bytes and cursors belong only to the old Run.
+          ready = false
+          queue = new TerminalLiveOutputQueue()
+          pendingRead = null
+          cursor = resizeRevision = 0; geometryKnown = omitted = false
+          freshParser = true
+        }
+        expected = next
         const result = await client.reattachAgent(agentSessionId, cursor, 'terminal')
-        if (result.session.agentSessionId !== agentSessionId || !sameRun(result.attachment.run, expected)) throw new Error('返回了另一个对话或另一次运行的输出。')
+        if (!sameSource()) return
+        const returned = result.attachment.run
+        if (result.session.agentSessionId !== agentSessionId || returned.agentSessionId !== agentSessionId || !sameRun(returned, result.session.run)) {
+          throw new Error('返回的输出与原对话不匹配。')
+        }
+        if (!sameRun(returned, expected)) {
+          // The SDK acquired the current Run for this Session. Its bytes cannot
+          // continue our old cursor, but its exact watch is still ours to close.
+          await releaseOriginal({ runId: returned.runId })
+          throw new Error('终端已切换运行，请重新读取输出。')
+        }
         acquired = { ...expected }
         if (!visible || closed) {
           const release = acquired; acquired = null
-          await client.releaseRunAttachment(release)
+          await releaseOriginal(release)
           return
         }
         await applySnapshot(result.attachment)
@@ -286,33 +337,35 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
       if (visible === value) return
       visibilityRevision += 1
       visible = value
-      if (!value) publish({ phase: 'paused', message: '终端阅读已暂停。' })
+      if (!value) {
+        cancelLookup?.()
+        publish({ phase: 'paused', message: '终端阅读已暂停。' })
+      }
       void reconcile()
     },
     async retry() {
       if (closed || !visible) return
       try {
-        const replacingRun = pendingRead && acquired && !sameRun(client.agentSession(agentSessionId).run, acquired)
-        if (transition || (pendingRead && !replacingRun)) {
+        const previous = acquired
+        if (cancelLookup) return
+        const next = !transition && previous ? await currentRun() : previous
+        if (closed || !visible || previous !== acquired || previous && !next) return
+        const replacing = previous && next && !sameRun(next, previous)
+        if (transition || pendingRead && !replacing) {
           const message = '仍在等待原终端的输出回执，当前画面保留。'
           publish({ message, notice: message })
           return
         }
         await activeDrain
-        if (closed || transition || !visible) return
-        if (acquired && !sameRun(client.agentSession(agentSessionId).run, acquired)) {
-          const previous = acquired
-          await client.releaseRunAttachment(previous)
-          acquired = null; ready = false
-        }
-        if (!acquired) await reconcile()
+        if (closed || transition || !visible || previous !== acquired) return
+        if (!acquired || replacing) await reconcile(Boolean(replacing))
         else await runDrain(true)
       } catch (error) { problem('重新读取输出', error) }
     },
     facts: () => ({ cursor, resizeRevision, queuedItems: queue.length, acquired: acquired ? { ...acquired } : null }),
     async dispose() {
       if (closed) { await transition; return }
-      closed = true; visible = false; unlisten(); clearTimeout(scheduled ?? undefined)
+      closed = true; visible = false; cancelLookup?.(); unlisten(); clearTimeout(scheduled ?? undefined)
       for (const settle of writes) settle()
       await transition
       await reconcile()

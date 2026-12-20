@@ -12,11 +12,25 @@ export type MobileConversationClient = Pick<AgentMuxHostedClient, 'dispose' | 'r
   'inspectAgentPosture' | 'setAgentPosture' | 'signalAgent' | 'ensureAgentContinuity' |
   'runtimeIdentity' | 'reattachAgent' | 'readRunReplay' | 'releaseRunAttachment' | 'writeAgent' | 'resizeAgent'>>
 
-export type MobileTerminalClient = Pick<AgentMuxHostedClient, 'runtimeIdentity' | 'agentSession' | 'onEvent' |
-  'reattachAgent' | 'readRunReplay' | 'releaseRunAttachment' | 'writeAgent' | 'resizeAgent'>
-export function hasMobileTerminal(client: MobileConversationClient | null): client is MobileConversationClient & MobileTerminalClient {
-  return !!client && (['runtimeIdentity', 'agentSession', 'onEvent', 'reattachAgent', 'readRunReplay',
-    'releaseRunAttachment', 'writeAgent', 'resizeAgent'] as const).every(method => typeof client[method] === 'function')
+export type MobileTerminalClient = Partial<Pick<AgentMuxHostedClient, 'runtimeOwnerIdentity' | 'runtimeIdentity' |
+  'agentSession' | 'readAgentSession' | 'onEvent' | 'reattachAgent' | 'readRunReplay' | 'releaseRunAttachment' | 'writeAgent' | 'resizeAgent'>>
+
+export function hasMobileTerminalReader(client: MobileTerminalClient): client is MobileTerminalClient &
+  Pick<AgentMuxHostedClient, 'onEvent' | 'reattachAgent' | 'releaseRunAttachment'> {
+  return (typeof client.agentSession === 'function' || typeof client.readAgentSession === 'function') &&
+    typeof client.onEvent === 'function' && typeof client.reattachAgent === 'function' && typeof client.releaseRunAttachment === 'function'
+}
+
+export function mobileTerminalActions(client: MobileTerminalClient | null) {
+  const identified = typeof client?.runtimeIdentity === 'function' &&
+    (typeof client.agentSession === 'function' || typeof client.readAgentSession === 'function')
+  return { write: identified && typeof client?.writeAgent === 'function', resize: identified && typeof client?.resizeAgent === 'function' }
+}
+
+export function hasMobileTerminal(client: MobileConversationClient | null): boolean {
+  if (!client) return false
+  const actions = mobileTerminalActions(client)
+  return hasMobileTerminalReader(client) || actions.write || actions.resize
 }
 
 export function mobileCapability<K extends keyof MobileConversationClient>(client: MobileConversationClient | null | undefined,

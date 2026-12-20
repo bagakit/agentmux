@@ -967,7 +967,9 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         </MobileMoteComposer>}
         </MobileConversation>
       </section><section className="mobile-terminal-panel" hidden={!workspaceVisible || !current.terminal}>
-        <MobileTerminalViewer loadWhen={workspaceVisible && current.terminal} onLoadReturn={returnToConversation} terminalPalette={hostAppearance.terminalPalette} client={hasMobileTerminal(conversationClient) ? conversationClient : null} agentSessionId={workface.selectedSessionId} connection={connection} platform={platform} {...(sessionTitle ? { displayName: sessionTitle } : {})} inputActive={exposed} visible={workspaceVisible && current.terminal} />
+        <MobileTerminalViewer
+          targetRuntimeId={memberSelection ? memberSelection.target?.runtimeId ?? null : undefined}
+          loadWhen={workspaceVisible && current.terminal} onLoadReturn={returnToConversation} terminalPalette={hostAppearance.terminalPalette} client={hasMobileTerminal(conversationClient) ? conversationClient : null} agentSessionId={workface.selectedSessionId} connection={connection} platform={platform} {...(sessionTitle ? { displayName: sessionTitle } : {})} inputActive={exposed} visible={workspaceVisible && current.terminal} />
         {memberSelection && !hasMobileTerminal(conversationClient) && current.terminal && <p role="status">原成员的终端能力尚未确认；原对话和草稿仍保留。</p>}
       </section>
     </main>
