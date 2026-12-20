@@ -117,7 +117,7 @@ async function fixture(options: { originalSource?: boolean; unplacedAgent?: bool
   vi.spyOn(api.sessions, 'refresh').mockImplementation(async control => sessions.find(s => s.control.kind === control.kind && (control.kind === 'agent' ? s.control.kind === 'agent' && s.control.agentSessionId === control.agentSessionId : s.control.kind === 'terminal' && s.control.runId === control.runId))!)
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.readForLayout())
-  vi.spyOn(api.spatial, 'commit').mockImplementation(value => spatial.commit(value))
+  vi.spyOn(api.spatial, 'commit').mockImplementation(value => spatial.commitLayout(value))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => spatial.subscribe(listener))
   vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => spatial.retainDisplayLabels(values))
   const arranged = store.getState(), dispose = await store.getState().initialize(); cleanup.push(async () => dispose())
@@ -149,11 +149,24 @@ async function fixture(options: { originalSource?: boolean; unplacedAgent?: bool
     apply: (record: Core.SpaceCloseReceipt) => cli('apply', { operationId: record.operationId, expectedPlanDigest: record.planDigest, decisions: core.spaceCloseDecisions(record.plan) }) }
 }
 
+async function fileObservationFixture(f: CloseFixture) {
+  const { FileObservationRegistry } = await import('../src/main/file-observation-registry.js')
+  const { documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const observations = new FileObservationRegistry()
+  cleanup.push(() => observations.dispose())
+  const release = vi.fn(async () => {}), start = vi.fn(async () => release)
+  const observe = vi.spyOn(f.api.files, 'observe').mockImplementation((workspaceId, path, reportUnsupported) =>
+    observations.observe(documentKey(workspaceId, path), start, reportUnsupported))
+  const unobserve = vi.spyOn(f.api.files, 'unobserve').mockImplementation((workspaceId, path) =>
+    observations.unobserve(documentKey(workspaceId, path)))
+  return { observe, unobserve, start, release }
+}
+
 it.runIf(business).each(['close Main', 'close Source', 'discard removed Source'] as const)('releases native file observation only with its final consumer after %s', async action => {
   const sourceFirst = action !== 'close Main'
   const f = await fixture()
-  const [{ createWorkbenchTab, documentKey, fileDocumentKey }, { FileObservationRegistry }, { fileSourceWorkspaceId }] = await Promise.all([
-    import('../src/renderer/src/lib/workbench-tabs.js'), import('../src/main/file-observation-registry.js'),
+  const [{ createWorkbenchTab, documentKey, fileDocumentKey }, { fileSourceWorkspaceId }] = await Promise.all([
+    import('../src/renderer/src/lib/workbench-tabs.js'),
     import('../src/renderer/src/lib/file-source-workspace.js')
   ])
   const workspace = f.store.getState().config!.workspaces[0]!, path = 'same-name.txt'
@@ -173,13 +186,7 @@ it.runIf(business).each(['close Main', 'close Source', 'discard removed Source']
     documents: { ...state.documents, [sourceKey]: sourceDocument }
   }))
   await writeFile(join(f.root, path), 'Original Main file')
-  const observations = new FileObservationRegistry()
-  cleanup.push(() => observations.dispose())
-  const release = vi.fn(async () => {})
-  const observe = vi.spyOn(f.api.files, 'observe').mockImplementation((workspaceId, path, reportUnsupported) =>
-    observations.observe(documentKey(workspaceId, path), async () => release, reportUnsupported))
-  const unobserve = vi.spyOn(f.api.files, 'unobserve').mockImplementation((workspaceId, path) =>
-    observations.unobserve(documentKey(workspaceId, path)))
+  const { observe, unobserve, release } = await fileObservationFixture(f)
   vi.spyOn(f.api.files, 'read').mockImplementation(async (_workspaceId, filePath) => ({
     status: 'read', document: { path: filePath, content: await readFile(join(f.root, filePath), 'utf8'), revision: 'main-revision' }
   }))
@@ -338,7 +345,8 @@ async function closeFileTab(f: CloseFixture, placed: boolean, change: 'placement
   const commits = vi.mocked(f.api.spatial.commit), write = commits.getMockImplementation()!
   const stops = f.stops.mock.calls.length
   const before = f.store.getState()
-  const unobserve = vi.spyOn(f.api.files, 'unobserve').mockResolvedValue(undefined)
+  const { observe, unobserve, start, release } = await fileObservationFixture(f)
+  if (placed && change === 'draft') await f.api.files.observe('W', path, true)
   let attemptedRemoval = false, bindingSaved = false
   commits.mockImplementation(async input => {
     if (!attemptedRemoval && !input.graph.tabs.some(tab => tab.tabId === target.tabId)) {
@@ -438,6 +446,23 @@ async function closeFileTab(f: CloseFixture, placed: boolean, change: 'placement
       expect(owner.documents[key]?.content).toBe(change === 'draft' ? 'Later draft' : 'Original unsaved draft')
       expect(owner.dirtyDocuments[key]).toBe(true)
     }
+    if (placed && change === 'draft') {
+      expect(release).toHaveBeenCalledTimes(1)
+      expect(state.tabs[target.tabId]).toBeUndefined()
+      vi.spyOn(f.api.files, 'read').mockResolvedValue({ status: 'read',
+        document: { path, revision: 'draft-file', content: 'Saved file before local edits' } })
+      expect(await state.openFile(path, 'G', undefined, 'W')).toBe(true)
+      const reopened = f.store.getState()
+      const view = Object.values(reopened.tabs).find(tab => Object.values(tab.regions).some(
+        surface => surface.kind === 'file' && surface.workspaceId === 'W' && surface.path === path))
+      expect(reopened.layouts.W!.groups.find(group => group.id === 'G')?.tabOrder).toContain(view?.id)
+      expect(reopened.documents[key]).toMatchObject({ path, revision: 'draft-file', content: 'Later draft' })
+      expect(reopened.dirtyDocuments[key]).toBe(true)
+      expect(observe.mock.calls.map(([workspace, file]) => [workspace, file])).toEqual([['W', path], ['W', path]])
+      expect(start).toHaveBeenCalledTimes(2)
+      expect(release).toHaveBeenCalledTimes(1)
+      expect(unobserve).toHaveBeenCalledExactlyOnceWith('W', path)
+    }
     return
   }
   expect(reply.code).toBe(1)
@@ -467,6 +492,8 @@ it.runIf(business).each(['placement', 'draft', 'observation', 'saving', 'failure
 
 it.runIf(business)('a lost Region close reply leaves the draft intact and storage retry reads the committed split without replay', async () => {
   const f = await fixture(), operationId = 'lost-file-region-reply'
+  const { unobserve, release } = await fileObservationFixture(f)
+  await f.api.files.observe('W', 'draft.txt', true)
   const target = { kind: 'region', displayWorkspaceId: 'W', groupId: 'G', tabId: 'target-tab', regionId: 'file-region' }
   const prepared = f.prepared(await f.cli('prepare', { operationId, target, keepAgentSessions: true }))
   const commits = vi.mocked(f.api.spatial.commit), write = commits.getMockImplementation()!
@@ -494,12 +521,16 @@ it.runIf(business)('a lost Region close reply leaves the draft intact and storag
   }
   await expectSavedSplit()
   expect(f.store.getState().tabs[target.tabId]?.regions[target.regionId]).toMatchObject({ kind: 'file', path: 'draft.txt' })
+  expect(unobserve).not.toHaveBeenCalled()
+  expect(release).not.toHaveBeenCalled()
   await f.store.getState().retryWorkbenchSave()
   await expectSavedSplit()
   const state = f.store.getState(), tab = state.tabs[target.tabId]!
   expect(state.workbenchSaveWarning).toBeNull()
   expect(regionIds(tab.layout.root)).toEqual(['raw-region'])
   expect(tab.regions[target.regionId]).toBeUndefined()
+  expect(unobserve).toHaveBeenCalledExactlyOnceWith('W', 'draft.txt')
+  expect(release).toHaveBeenCalledTimes(1)
   expect(commits.mock.calls.slice(start).filter(([input]) => input.allowEntityRemoval)).toHaveLength(1)
   expect((await inspect())?.outcome).toBe('unknown')
   expect(f.stops).not.toHaveBeenCalled()
@@ -1425,7 +1456,7 @@ it.runIf(business)('prepared and unknown IDs are discoverable after owner reopen
   const next = list.nextCursor ? await f.rpc.call('space.close.ls', { limit: 10, cursor: list.nextCursor }) : list
   expect([...list.items, ...next.items].map(o => o.operationId)).toContain('prepared-original')
   const inspection = await f.rpc.call('space.close.inspect', { operationId: prepared.operationId })
-  expect(inspection.operation).toMatchObject({ outcome: 'partial', diskDurability: 'unconfirmed' })
+  expect(inspection.operation).toMatchObject({ outcome: 'partial', diskDurability: 'confirmed', resources: [{ outcome: 'unknown' }] })
   expect(originalCalls.mock.calls.some(([, method]) => method === 'terminal.operation.inspect')).toBe(true)
   expect(originalCalls.mock.calls.filter(([, method]) => method === 'terminal.stop')).toHaveLength(0)
   expect((await f.apply(prepared)).code).toBe(1); expect(f.stops).toHaveBeenCalledTimes(1)
