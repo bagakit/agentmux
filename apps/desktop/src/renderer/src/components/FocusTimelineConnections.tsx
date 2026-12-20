@@ -1,4 +1,5 @@
-import { memo, useContext, useLayoutEffect, useRef, useState } from 'react'
+import { dequal } from 'dequal'
+import { memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useCommunicationTrace } from './FocusCommunicationTrace'
 import { FocusRelations } from './FocusCardRelations'
@@ -220,7 +221,13 @@ function sameProjection(path: Connection, next: Connection) {
     }))
 }
 
-function TrackLinks({ edges, range, formatEventTime, onFrame, onRecipients }: TimelineScope & { edges: readonly FocusCardConnection[] }) {
+function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecipients }: TimelineScope & { edges: readonly FocusCardConnection[] }) {
+  // A fresh Session clock can rebuild the same visible relationships. Retain
+  // the drawing and its observers only when every message and origin still
+  // matches. Range, selection and DOM changes invalidate geometry separately.
+  const committed = useRef(projected)
+  const edges = useMemo(() => dequal(committed.current, projected) ? committed.current : projected, [projected])
+  useLayoutEffect(() => { committed.current = edges }, [edges])
   const svg = useRef<SVGSVGElement>(null)
   const lanes = useRef(new Map<Element, RelationPoint>())
   const [paths, setPaths] = useState<readonly Connection[]>([])
