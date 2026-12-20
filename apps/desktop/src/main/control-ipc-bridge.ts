@@ -1,3 +1,4 @@
+import { mintObjectId } from '@agentmux/core/object-id'
 import { agentMuxControlTimeoutMs, type MetricsRendererRequest, type MetricsRendererResult } from '@agentmux/core/control'
 import type {
   AgentMuxControlError,
@@ -16,6 +17,7 @@ import type { SystemWebFileRequest, SystemWebFileResult } from '../shared/system
 import { nameChangeRequests } from './name-change-audit.js'
 
 type PendingControl = {
+  admission?: { ticket: string; authorize: () => Promise<void> }
   request: DesktopControlRequest
   nameRequest: ReturnType<typeof nameChangeRequests.getStore>
   resolve(value: DesktopControlResult): void
@@ -25,7 +27,7 @@ type PendingControl = {
 
 type DesktopControlTransport = {
   isAvailable(): boolean
-  sendRequest(request: DesktopControlRequest): void
+  sendRequest(request: DesktopControlRequest, ticket?: string): void
   sendCancellation(cancellation: DesktopControlCancellation): void
 }
 
@@ -60,13 +62,13 @@ export class DesktopControlIpcBridge {
 
   constructor(private readonly transport: DesktopControlTransport) {}
 
-  execute(request: AgentMuxControlRequest, signal?: AbortSignal): Promise<AgentMuxControlResult>
+  execute(request: AgentMuxControlRequest, signal?: AbortSignal, authorizePageFocus?: () => Promise<void>): Promise<AgentMuxControlResult>
   execute(request: MetricsRendererRequest, signal?: AbortSignal): Promise<MetricsRendererResult>
   execute(request: SystemWebUrlRequest, signal?: AbortSignal): Promise<SystemWebUrlResult>
   execute(request: SystemWebFileRequest, signal?: AbortSignal): Promise<SystemWebFileResult>
   execute(request: Extract<DesktopControlRequest, { operation: 'worktree.closeout.prepare' }>, signal?: AbortSignal): Promise<Extract<DesktopControlResult, { operation: 'worktree.closeout.prepare' }>>
   execute(request: import('../shared/workbench-close-control.js').WorkbenchCloseRendererRequest, signal?: AbortSignal): Promise<import('../shared/workbench-close-control.js').WorkbenchCloseRendererResult>
-  async execute(request: DesktopControlRequest, signal?: AbortSignal): Promise<DesktopControlResult> {
+  async execute(request: DesktopControlRequest, signal?: AbortSignal, authorizePageFocus?: () => Promise<void>): Promise<DesktopControlResult> {
     if (!this.transport.isAvailable()) {
       throw bridgeError('CONTROL_UNAVAILABLE', 'Desktop Control owner is unavailable.')
     }
@@ -90,11 +92,13 @@ export class DesktopControlIpcBridge {
           bridgeError('CONTROL_TIMEOUT', 'Desktop Control request timed out.')
         )
       }, agentMuxControlTimeoutMs(request.operation === 'workbench.close.capture' || request.operation === 'workbench.close.reserve' || request.operation === 'workbench.close.validate' || request.operation === 'workbench.close.release' || request.operation === 'workbench.close.commit' || request.operation === 'worktree.closeout.prepare' ? 'space.mv' : request.operation === 'metrics.renderer' ? 'metrics.get' : request.operation === 'browser.openFromSystem' || request.operation === 'browser.openFileFromSystem' ? 'open.browser' : request.operation))
-      this.pending.set(request.requestId, { request: structuredClone(request),
+      const admission = authorizePageFocus && { ticket: mintObjectId(), authorize: authorizePageFocus }
+      this.pending.set(request.requestId, { request: structuredClone(request), ...(admission && { admission }),
         nameRequest: nameChangeRequests.getStore(), resolve, reject, timeout })
       signal?.addEventListener('abort', abort, { once: true })
       try {
-        this.transport.sendRequest(request)
+        if (admission) this.transport.sendRequest(request, admission.ticket)
+        else this.transport.sendRequest(request)
       } catch (error) {
         this.pending.delete(request.requestId)
         if (timeout) clearTimeout(timeout)
@@ -104,6 +108,25 @@ export class DesktopControlIpcBridge {
         ))
       }
     }) } finally { signal?.removeEventListener('abort', abort) }
+  }
+
+  /** Renderer readiness can arrive after expiry or cancellation. A reused
+   * request ID must never satisfy a former document's admission. */
+  async admitPageFocus(requestId: string, ticket: string): Promise<boolean> {
+    const pending = this.pending.get(requestId)
+    if (!pending?.admission || pending.admission.ticket !== ticket || pending.request.operation !== 'focus') return false
+    const { authorize } = pending.admission
+    delete pending.admission
+    try {
+      await authorize()
+      return this.pending.get(requestId) === pending
+    } catch (error) {
+      if (this.pending.get(requestId) === pending) {
+        this.pending.delete(requestId)
+        pending.reject(error instanceof Error ? error : new Error('Page permission could not be confirmed.'))
+      }
+      return false
+    }
   }
 
   /** An IPC relay may refer to an admitted host request, but cannot supply its actor. */

@@ -15,6 +15,7 @@ export class AppPermissionOwner {
   // Retain only operation IDs for retired grants. Eviction during the document lifetime
   // would turn a late retry into new authority. Fresh documents have different identities.
   private readonly issued = new Set<string>()
+  private readonly pending = new Map<string, symbol>()
   private disposed = false
 
   private retire(entry: Entry) {
@@ -22,6 +23,7 @@ export class AppPermissionOwner {
     const key = slot(grant.agentSessionId, grant.surface)
     if (this.current.get(key) !== entry) return
     this.current.delete(key)
+    this.pending.delete(key)
     clearTimeout(entry.timer)
     entry.controller.abort(new AgentMuxError('Page access ended. Check app permission ls before retrying.', 'CONTROL_PERMISSION_DENIED'))
   }
@@ -31,20 +33,33 @@ export class AppPermissionOwner {
     return !this.disposed && !entry.controller.signal.aborted
   }
 
-  async grant(input: AppPageGrantRequest, confirm: () => Promise<string>): Promise<AppPageGrant> {
-    const request = { ...input, ttlMs: input.ttlMs ?? 300_000 }
-    const key = slot(request.agentSessionId, request.surface), original = this.current.get(key)
-    const runtimeId = await confirm()
+  async grant(input: AppPageGrantRequest, confirm: () => Promise<string>,
+    approve: (intent: Required<AppPageGrantRequest>) => Promise<boolean>): Promise<AppPageGrant> {
+    const request = { ...structuredClone(input), ttlMs: input.ttlMs ?? 300_000 }
+    const key = slot(request.agentSessionId, request.surface)
     if (this.disposed) denyPageAccess()
-    const previous = this.current.get(key)
     if (this.issued.has(request.operationId)) {
+      const runtimeId = await confirm()
+      const previous = this.current.get(key)
       if (!previous || !this.active(previous)) denyPageAccess()
       const { grantId, grantedAt, expiresAt, ...intent } = previous.grant
       if (JSON.stringify(intent) !== JSON.stringify({ ...request, runtimeId })) denyPageAccess()
       return structuredClone(previous.grant)
     }
-    // A newer intent or a concurrent revoke took effect while resolving the original authorities.
-    if (previous !== original) denyPageAccess()
+    // A newer decision, even a grant followed by a revoke back to an empty
+    // slot, invalidates this exact intent throughout the native prompt.
+    const attempt = Symbol()
+    this.pending.set(key, attempt)
+    const current = () => !this.disposed && this.pending.get(key) === attempt && !this.issued.has(request.operationId)
+    let runtimeId: string
+    try {
+      runtimeId = await confirm()
+      if (!current() || !await approve(structuredClone(request)) || !current()) denyPageAccess()
+      if (await confirm() !== runtimeId || !current()) denyPageAccess()
+    } finally {
+      if (this.pending.get(key) === attempt) this.pending.delete(key)
+    }
+    const previous = this.current.get(key)
     const grantedAt = Date.now()
     const grant = { ...request, runtimeId, grantId: mintObjectId(), grantedAt, expiresAt: grantedAt + request.ttlMs }
     const entry: Entry = { grant, deadline: performance.now() + grant.ttlMs, controller: new AbortController(),
@@ -88,5 +103,6 @@ export class AppPermissionOwner {
     this.disposed = true
     for (const entry of this.current.values()) this.retire(entry)
     this.issued.clear()
+    this.pending.clear()
   }
 }

@@ -33,6 +33,7 @@ import { AppCaptureSource } from './app-capture.js'
 import { WorkspaceFileSources } from './workspace-file-sources.js'
 import { WorkspaceCbrArchives } from './workspace-cbr-archives.js'
 import { AppRecordingOwner } from './app-recording.js'
+import { confirmAppPageGrant } from './app-page-approval.js'
 import { createAppCapturePort } from './app-capture-owner.js'
 import { isTerminalMouseReportPayload } from '@agentmux/core'
 import { bindAppBrandIcon } from './app-brand-icon.js'
@@ -859,7 +860,7 @@ export async function registerIpc(args: {
   let acceptingControl = true
   const controlBridge = new DesktopControlIpcBridge({
     isAvailable: () => acceptingControl && !args.window.isDestroyed() && !contents.isDestroyed(),
-    sendRequest: (request) => contents.send(CONTROL_REQUEST_CHANNEL, request),
+    sendRequest: (request, ticket) => contents.send(CONTROL_REQUEST_CHANNEL, request, ticket),
     sendCancellation: (cancellation) => contents.send(CONTROL_CANCEL_CHANNEL, cancellation)
   })
   args.resourceProbeTerminalReader?.(async (regionId, signal) => {
@@ -988,7 +989,7 @@ export async function registerIpc(args: {
     return await externalBrowsers.stopOperationById(operationId) ?? await browsers.stopOperationById(operationId)
   }
   const executeControlOwner = async (
-    request: AgentMuxControlRequest, signal?: AbortSignal
+    request: AgentMuxControlRequest, signal?: AbortSignal, authorizePageFocus?: () => Promise<void>
   ): Promise<AgentMuxControlResult> => {
     if (request.operation === 'browser.targets') return { operation: request.operation, ...await readBrowserTargets(request.workspaceId) }
     if (request.operation === 'browser.history') return projectBrowserControlResult({ operation: request.operation,
@@ -1064,7 +1065,7 @@ export async function registerIpc(args: {
     if (request.operation === 'settings.resource.list' || request.operation === 'settings.resource.get' ||
         request.operation === 'settings.resource.add' || request.operation === 'settings.resource.update' ||
         request.operation === 'settings.resource.remove') return await executeSettingsResourcesControl(request, configOwner)
-    const result = projectBrowserControlResult(await controlBridge.execute(request, signal))
+    const result = projectBrowserControlResult(await controlBridge.execute(request, signal, authorizePageFocus))
     if (request.operation === 'focus' && request.inputPolicy === 'target' && result.operation === 'focus' && result.presentation.state === 'window' && result.presentation.windowId && result.presentation.documentGeneration) {
       try {
         if (!args.workbenchWindows.focusDocument({ windowId: result.presentation.windowId, documentGeneration: result.presentation.documentGeneration })) {
@@ -1075,9 +1076,9 @@ export async function registerIpc(args: {
     }
     return result
   }
-  const executeControl = (request: AgentMuxControlRequest, context?: AgentMuxNameContext, signal?: AbortSignal): Promise<AgentMuxControlResult> =>
+  const executeControl = (request: AgentMuxControlRequest, context?: AgentMuxNameContext, signal?: AbortSignal, authorizePageFocus?: () => Promise<void>): Promise<AgentMuxControlResult> =>
     nameChangeRequests.run({ context: context ?? unknownNameContext(request.operation), operationId: request.requestId },
-      () => executeControlOwner(request, signal))
+      () => executeControlOwner(request, signal, authorizePageFocus))
   ipcMain.on(CONTROL_RESPONSE_CHANNEL, acceptControl)
   const handle = <TArgs extends unknown[], TResult>(
     channel: string,
@@ -1104,6 +1105,7 @@ export async function registerIpc(args: {
       }, () => listener(event, ...values))
     })
   }
+  handle('control:admitPageFocus', (requestId: string, ticket: string) => controlBridge.admitPageFocus(requestId, ticket))
   handleWithEvent('clientIncidents:open', event => {
     return incidentIpc?.open(event) ?? null
   })
@@ -3199,11 +3201,12 @@ export async function registerIpc(args: {
     storageRecoveryExports,
     sequences: captureSequences,
     captures: createAppCapturePort(appCaptureSource, appRecordings),
+    approvePageGrant: (intent, signal) => confirmAppPageGrant(args.workbenchWindows, intent, signal),
     deliveryAttempts,
     ...(args.clientIncidents ? { clientIncidents: () => args.clientIncidents! } : {}),
     clientNotifications: clientNotificationsPort(deliveryAttempts.hostId, (request, signal) => executeControl(request, undefined, signal)),
     moteContext: moteContextEvidencePort(deliveryAttempts.hostId, request => executeControl(request)),
-    execute: (request, nameContext, originalContext) => executeControl(request, nameContext, originalContext?.signal),
+    execute: (request, nameContext, originalContext) => executeControl(request, nameContext, originalContext?.signal, originalContext?.authorizePageFocus),
     nameHistory: query => args.runtime.callOriginalCore('local', 'name.history', query, { principal: { kind: 'user', id: `local-user:${process.getuid?.() ?? 'current'}` } }),
     spatialState,
     spatialPresentation: async ({ target, presentation = true }, context) => {

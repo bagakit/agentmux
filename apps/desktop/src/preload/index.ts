@@ -695,11 +695,19 @@ const api: AgentMuxPreloadApi = {
   },
   control: {
     onRequest(listener) {
-      const wrapped = (_event: Electron.IpcRendererEvent, request: DesktopControlRequest): void => {
-        listener(request)
+      let active = true
+      const wrapped = (_event: Electron.IpcRendererEvent, request: DesktopControlRequest, ticket?: string): void => {
+        if (ticket === undefined) return listener(request)
+        const fail = () => ipcRenderer.send(CONTROL_RESPONSE_CHANNEL, { requestId: request.requestId, ok: false,
+          error: { code: 'CONTROL_UNAVAILABLE', message: 'The original page could not confirm navigation. No navigation was applied.' } })
+        void ipcRenderer.invoke('control:admitPageFocus', request.requestId, ticket).then(allowed => {
+          if (allowed !== true) return
+          if (active) listener(request)
+          else fail()
+        }, fail)
       }
       ipcRenderer.on(CONTROL_REQUEST_CHANNEL, wrapped)
-      return () => ipcRenderer.off(CONTROL_REQUEST_CHANNEL, wrapped)
+      return () => { active = false; ipcRenderer.off(CONTROL_REQUEST_CHANNEL, wrapped) }
     },
     onCancellation(listener) {
       const cancel = (

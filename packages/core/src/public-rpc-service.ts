@@ -318,6 +318,8 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   windows?: AgentMuxRpcWindowsOwner
   sequences?: CaptureSequencePort
   captures?: AppCapturePort
+  /** A first-party approval from the exact Desktop document, never a caller-supplied flag. */
+  approvePageGrant?(request: Required<AppPageGrantRequest>, signal?: AbortSignal): Promise<boolean>
   moteDialogue?: MoteDialoguePort
   automation?: AutomationPort
   automationHooks?: AutomationHookPort
@@ -446,6 +448,10 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
     handlers: AgentMuxRpcSubscriptionOptions<M>, context: AgentMuxRpcCallContext): Promise<AgentMuxRpcSubscription>
 }
 export type AgentMuxRpcCallContext = {
+  /** Receiving transport only. Never decoded from request parameters. */
+  batchSize?: number
+  /** Original local Desktop only. Recheck at the point of applying delegated navigation. */
+  authorizePageFocus?: () => Promise<void>
   /** Original Core-qualified Takeover preparation; never accepted in RPC parameters. */
   agentTakeover?: { requestId: string; requestDigest: string; preparation: AgentTakeoverPreparation; prompt: string; agentMuxNote: string };
   routeDelegation?: VerifiedHostRouteDelegation; caller?: AgentMuxRpcCredentials; signal?: AbortSignal; principal?: AgentMuxRpcPrincipal;
@@ -1377,7 +1383,10 @@ export class AgentMuxRpcService {
       if (request.allow.includes('capture') && !this.ports.captures || request.allow.includes('focus') && !this.ports.execute ||
           request.allow.includes('scroll') && !this.ports.captures?.scroll)
         throw new AgentMuxError('The requested page operation is unavailable on this Desktop.', 'CONTROL_UNAVAILABLE')
-      const grant = await this.pagePermissions.grant(request, () => this.confirmPageGrant(request, context))
+      const approve = this.ports.approvePageGrant
+      if (!approve) denyPageAccess()
+      const grant = await this.pagePermissions.grant(request, () => this.confirmPageGrant(request, context),
+        intent => approve(intent, context.signal))
       return parseAppPermissionResult(method, { grant }, input)
     }
     if (method === 'app.permission.revoke') {
@@ -3667,6 +3676,9 @@ export class AgentMuxRpcService {
       if (restricted && (method !== 'app.capture' || !caller || caller.hostId !== 'local' || !isLocalUnixPrincipal(context) ||
           !this.ports.captures && !this.ports.forwardPagePermissions)) denyPageAccess()
       if (!this.ports.captures) {
+        // A forwarding Host cannot hold a live Desktop grant through a slow batch sibling.
+        if (restricted && (context.batchSize ?? 1) > 1) throw new AgentMuxError(
+          'Request this delegated screenshot separately so the Desktop can verify permission at delivery.', 'CONTROL_PERMISSION_DENIED')
         if (!this.ports.forwardControl) throw new AgentMuxError('The Desktop capture owner is unavailable. Original work remains available.', 'CONTROL_UNAVAILABLE')
         return parseAppCaptureResult(method, await this.ports.forwardControl<AppCaptureMethod>(method, input, context), input, actor) as AgentMuxRpcResult<M>
       }
@@ -4560,7 +4572,7 @@ export class AgentMuxRpcService {
           return this.confirmPageGrant(grant, context)
         }, context.signal)
         await guard.authorize()
-        operationContext = { ...context, signal: guard.signal, assertCurrent: guard.authorize }
+        operationContext = { ...context, signal: guard.signal, assertCurrent: guard.authorize, authorizePageFocus: guard.authorize }
       }
       result = request.operation.startsWith('toolkit.') ? await this.toolkit(request, context.signal, nameContext)
         : request.operation === 'metrics.allocations.capture' ? { operation: 'metrics.allocations.capture', capture: await this.captureAllocations({ target: request.target, durationMs: request.durationMs }, context.signal) }

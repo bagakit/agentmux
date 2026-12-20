@@ -22,7 +22,7 @@ export type AppPermissionResultMap = {
   'app.permission.revoke': { grantId: string; revoked: boolean }
 }
 export type AppPermissionMethod = keyof AppPermissionParamsMap
-export const APP_PERMISSION_METHODS = { 'app.permission.grant': 'short', 'app.permission.ls': 'short', 'app.permission.revoke': 'short' } as const
+export const APP_PERMISSION_METHODS = { 'app.permission.grant': 'long', 'app.permission.ls': 'short', 'app.permission.revoke': 'short' } as const
 export function isAppPermissionMethod(method: unknown): method is AppPermissionMethod {
   return typeof method === 'string' && Object.hasOwn(APP_PERMISSION_METHODS, method)
 }
