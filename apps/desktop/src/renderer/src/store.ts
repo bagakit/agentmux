@@ -211,6 +211,7 @@ import type { WorkbenchProjectionSelection } from './lib/workbench-projection'
 import type { WorkbenchPresentation } from './lib/workbench-presentation'
 import { mainRegionReference, desktopMainSurface, desktopSelection, desktopSpaceSelectionAfterClose, resolveDesktopSpaceSelection, resolveDesktopMoteSelection, resolveWorkbenchOccurrenceSelection, reconcileWorkbenchSpaceSelection, workbenchSelectionCatalog, sessionWorkbenchReferences, type SessionLocationReference, projectWorkbenchSpaceSelection, workbenchObjectLayout, restoreWorkbenchSpaceSelection, DesktopFocusFailure } from './lib/desktop-focus-navigation'
 import type { FocusAgentReveal, FocusAgentTarget } from './lib/focus-agent-navigation'
+import { locateHumanLink, openHumanLink, releaseHumanLink, humanLinkVisible, type HumanLinkReading } from './lib/human-context-links'
 import { locateRecallLink, openLocatedRecallLink } from './lib/recall-object-links'
 import { presentKnowledgeSurface } from './lib/knowledge-surface-navigation'
 import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readRecallLinkPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved, desktopSpaceInputReceived, observeLaterDesktopInput } from './lib/desktop-presentation'
@@ -10911,6 +10912,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return result
     }
     if (request.operation === 'focus') {
+      const humanTarget = request.target.kind === 'human-chat' ? request.target : undefined
+      let humanPage: HumanLinkReading | undefined
       const recallTarget = request.target.kind === 'recall' ? request.target : undefined
       const recallContext = recallTarget ? 'recall' as const : undefined
       const originalNavigation = fileNavigationSelection(get(), recallContext)
@@ -10951,6 +10954,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           }
           sourceGoal = demand
         } catch (error) { sourceFailure = error }
+        if (humanTarget) try { humanPage = await locateHumanLink(humanTarget, signal) } catch {
+          sourceFailure = new DesktopFocusFailure({ step: 'target', code: 'HUMAN_CHAT_UNAVAILABLE',
+            message: 'The original saved chat or message could not be verified.',
+            recovery: 'Open the link on the original Host with access to the personal archive.' })
+        }
         if (recallTarget) try { recallPage = await locateRecallLink(recallTarget, signal) } catch (error) { sourceFailure = error }
         if (groupTarget) try {
           const { group } = await api.moteGroup.call('space.mote.group.inspect',
@@ -11019,6 +11027,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             workbenchSpaceSelection: resolved, regionCaretFocus: null, workbenchNavigationInputPolicy: request.inputPolicy,
             moteDiscussionEntry: { workspaceId: resolved.workspaceId, topicId: resolved.topicId!, token: moteEntryToken,
               ...(request.target.eventId === undefined ? {} : { eventId: request.target.eventId }) } })
+        } else if (request.target.kind === 'human-chat') {
+          if (!humanPage) throw Error('The personal archive could not confirm the original chat.')
+          get().setMainSurface('human-context')
+          openHumanLink(humanPage)
         } else if (recallTarget && recallPage) {
           await openLocatedRecallLink(recallTarget, recallPage, signal)
           set({ workbenchNavigationInputPolicy: request.inputPolicy })
@@ -11067,7 +11079,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       let caretIntentNonce: number | undefined
       const revealRequestId = request.target.kind === 'focus-agent' ? get().focusAgentReveal?.requestId : undefined
-      if (navigationState !== 'rejected' && request.target.kind !== 'focus-agent' && request.target.kind !== 'settings' && !groupTarget && (!recallTarget || previouslyShownRecall) && JSON.stringify(expected) === JSON.stringify(beforeSelection)) navigationState = 'unchanged'
+      if (navigationState !== 'rejected' && request.target.kind !== 'focus-agent' && request.target.kind !== 'settings' && !groupTarget && !humanTarget && (!recallTarget || previouslyShownRecall) && JSON.stringify(expected) === JSON.stringify(beforeSelection)) navigationState = 'unchanged'
       if (navigationState !== 'rejected' && request.inputPolicy === 'target' && expected.space?.tabId && expected.space.regionId) {
         const observed = readDesktopPresentation(expected, get().tabs, independent)
         if (observed.overlays.provenance === 'observed' && !observed.presentation.blockers.length) {
@@ -11106,6 +11118,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           if (goalPresentationTarget && requiresGoalPresentation) return (goalSection !== undefined && get().goalReadingEntry?.token !== goalReadingToken) ||
             Boolean(readGoalReadingPresentation(goalPresentationTarget))
           const observed = readDesktopPresentation(actual, get().tabs, independent)
+          if (humanPage) return observed.presentation.state === 'covered' ||
+            observed.presentation.state === 'main-visible' && humanLinkVisible(humanPage)
           if (recallTarget) return recallSelection !== fileNavigationSelection(get(), recallContext) || observed.presentation.state === 'covered' ||
             ((observed.presentation.state === 'main-visible' || observed.presentation.state === 'window') && Boolean(readRecall()))
           if (request.target.kind === 'settings') return request.target.sectionId === null ? observed.overlays.settings === false :
@@ -11119,6 +11133,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           return desktopSpaceInputReceived(captureDesktopInput(state.tabs), expected.space, observed.presentation, state.tabs)
         }, signal)
       } finally {
+        if (humanPage) releaseHumanLink(humanPage)
         releaseLaterInput?.()
         signal?.removeEventListener('abort', cancelCaret)
         cancelCaret()
@@ -11146,6 +11161,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         navigationState = 'unconfirmed'
         issues.push({ step: 'presentation', code: 'SURFACE_WINDOW_CHANGED', message: 'The original surface window changed during this navigation.',
           recovery: 'Inspect the current window and the saved selection before navigating again.' })
+      }
+      if (humanTarget && navigationState !== 'rejected') {
+        if (humanPage && selection.surface === 'human-context' && observed.presentation.state === 'main-visible' && humanLinkVisible(humanPage)) {
+          const { chatId, messageId } = humanTarget
+          observed.presentation = { ...observed.presentation, humanChat: { chatId, ...(messageId && { messageId }) } }
+        } else {
+          navigationState = 'unconfirmed'
+          issues.push({ step: 'presentation', code: 'HUMAN_CHAT_UNCONFIRMED', message: 'The exact saved conversation or message is not visibly confirmed.',
+            recovery: 'Keep the original link. Check the personal archive and retry when Human Context is visible.' })
+        }
       }
       if (recallTarget && navigationState !== 'rejected') {
         const shown = readRecall()

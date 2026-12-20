@@ -15,7 +15,9 @@ import { ConversationAvatar } from './ConversationAvatar'
 import { FindConversation, type OpenConversation } from './FindConversation'
 import { useConversationCollection } from './useConversationCollection'
 import { useEarlierPages } from './earlierPages'
-import { createReadingMemory, MessageTimeline } from './MessageTimeline'
+import { bindHumanLinkRoom, receiveHumanLinks, type HumanLinkReading } from '../../lib/human-context-links'
+import { CopyContextLink } from './CopyContextLink'
+import { createReadingMemory, MessageTimeline, LocatedMessages } from './MessageTimeline'
 import { MessageMediaSession } from './MessageContent'
 import { SavedChatSearch } from './SavedChatSearch'
 import { preview, readConversation, readSources, shortDate, useInboxPages, type Conversation } from './inboxPages'
@@ -74,6 +76,9 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const list = useInboxPages(readSources, hidden)
   const [filter, search] = useState('')
   const [selected, choose] = useState<Conversation>()
+  const [link, setLink] = useState<HumanLinkReading>()
+  const room = useRef<HTMLElement>(null)
+  const [linkVersion, reopen] = useState(0)
   const key = selected && sourceKey(selected.source)
   const [manage, settings] = useState<string>()
   const [across, searchChats] = useState<{ query: string; origin: HTMLElement }>()
@@ -254,7 +259,26 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     event.preventDefault()
   }
 
+  useLayoutEffect(() => {
+    if (!active) return
+    return receiveHumanLinks(reading => {
+      search('')
+      filterBy('')
+      settings(undefined)
+      searchChats(undefined)
+      discover(false)
+      choose(reading.item)
+      setLink(reading)
+      reopen(n => n + 1)
+    })
+  }, [active])
+  const linked = link && key === sourceKey(link.item.source) ? link : undefined
+  useLayoutEffect(() => {
+    if (active && linked && room.current && !across && !find && !manage) return bindHumanLinkRoom(linked, room.current)
+  }, [active, linked, across, find, manage])
+
   function openSource(item: HumanSource, action: OpenConversation) {
+    setLink(undefined)
     const id = sourceKey(item.source)
     search('')
     filterBy('')
@@ -297,6 +321,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           disambiguate={(titleCounts.get(conversationTitle(row)) ?? 0) > 1} selected={!across && key === sourceKey(row.source)}
           collecting={receipts.get(sourceKey(row.source))?.state === 'collecting'}
           choose={() => {
+            setLink(undefined)
             searchChats(undefined)
             if (key !== sourceKey(row.source)) { settings(undefined); choose(row) }
           }} />)}
@@ -332,7 +357,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         returnTo.current = across.origin
         searchChats(undefined)
       }} />}
-    {current && key ? <section className="hi-room" aria-label="Conversation" hidden={!!across} onKeyDown={event => {
+    {current && key ? <section ref={room} className="hi-room" aria-label="Conversation" hidden={!!across} onKeyDown={event => {
       if (manage === key && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) settings(undefined)
     }}>
       <div className="hi-tools hi-room-head">
@@ -341,6 +366,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
             if (manage === key) return settings(undefined)
             const inbox = event.currentTarget.closest('.human-inbox')
             returnTo.current = inbox?.querySelector<HTMLElement>('.hi-row[aria-current]') ?? inbox?.querySelector('input') ?? null
+            setLink(undefined)
             choose(undefined)
           }}>
           <SemanticIcon name="navigation.back" size={16} aria-hidden="true" />{manage === key ? 'Back to chat' : 'Conversations'}
@@ -348,7 +374,10 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         <div className="hi-room-heading">
           <ConversationMark row={current} />
           <div className="hi-room-title">
-            <h3 title={current.displayName || current.source.channelId}><bdi>{conversationTitle(current)}</bdi></h3>
+            <div className="hi-room-name">
+              <h3 title={current.displayName || current.source.channelId}><bdi>{conversationTitle(current)}</bdi></h3>
+              <CopyContextLink source={current.source} />
+            </div>
             <button className="hi-identity" aria-label="Conversation information and collection settings" title={[humanConnectorName(current.source.adapterId), current.source.accountId, current.source.channelId, current.collectedAt !== null &&
                 'Checked ' + new Date(current.collectedAt).toLocaleString()].filter(Boolean).join(' · ')} aria-expanded={manage === key}
               onClick={() => settings(manage === key ? undefined : key)}>
@@ -411,11 +440,15 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           })
         }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
-        <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} liveKey={liveKey} readingRevision={readingRevision}
-          hidden={hidden || !!across || manage === key}
-          searchAll={(query, origin) => searchChats({ query, origin })}
-          collected={collected} collecting={collecting}
-          onImport={canImport ? () => settings(key) : undefined} />
+        {linked?.location ? <LocatedMessages key={linkVersion}
+            item={current} anchor={linked.location.anchor} initial={linked.location.initial} linked
+            back={() => setLink(undefined)} refreshKey={refreshKey} liveKey={liveKey}
+            hidden={hidden || !!across || manage === key} collected={collected} collecting={collecting} />
+          : <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} liveKey={liveKey} readingRevision={readingRevision}
+            hidden={hidden || !!across || manage === key}
+            searchAll={(query, origin) => searchChats({ query, origin })}
+            collected={collected} collecting={collecting}
+            onImport={canImport ? () => settings(key) : undefined} />}
       </div>
     </section> : <div className="hi-welcome" hidden={!!across}>
       <img src={reader} alt="" draggable={false} />

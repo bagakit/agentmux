@@ -5,7 +5,7 @@ import { AgentMuxError } from './errors.js'
 import { rpcTransportError as transportError } from './rpc-transport-error.js'
 import { isAppCaptureMethod } from './app-capture.js'
 import { isDesktopSurface } from './desktop-focus-control.js'
-import { isAppPermissionMethod, requiresAppPagePermission } from './app-permission.js'
+import { appFocusPage, isAppPermissionMethod, requiresAppPagePermission } from './app-permission.js'
 import { isAgentMuxRpcDeviceMethod } from './public-rpc-device.js'
 import { AgentMuxRpcLines, parseRpcRequest, rpcFailure, rpcEncode } from './public-rpc-frame.js'
 
@@ -43,8 +43,9 @@ export function createAgentMuxRpcFrameStream(consume: (value: unknown, raw: Buff
 
 function localPageOperation({ method, params }: ReturnType<typeof parseRpcRequest>): boolean {
   if (isAppPermissionMethod(method) || method === 'app.scroll') return true
-  const surface = (params as { target?: { surface?: unknown } } | undefined)?.target?.surface
-  if (method === 'app.focus' || method === 'space.focus') return requiresAppPagePermission(surface)
+  const target = (params as { target?: { surface?: unknown } } | undefined)?.target
+  if (method === 'app.focus' || method === 'space.focus') return requiresAppPagePermission(appFocusPage(target))
+  const surface = target?.surface
   if (!isAppCaptureMethod(method)) return false
   if (requiresAppPagePermission(surface)) return true
   // A managed caller keeps its exact identity at the receiver. Without one,

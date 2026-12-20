@@ -242,6 +242,7 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
 }) {
   const link = topic && <ThreadLink {...topic} event={event} account={self} parent={parent} />
   const missing = missingBody(event)
+  const body = children ?? (!missing && <MessageText source={source} event={event} revision={revision} />)
   return <ConversationMessageSurface data-compact="true" data-message-continuation={continuation}
     data-missing={missing} data-kind={event.kind} className="hi-message" role="article">
     <ConversationSpeechCard
@@ -256,9 +257,9 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
           onClick={e => showInChat(e.currentTarget)}>Show in chat<SemanticIcon name="navigation.forward" size={12} /></button>} metadata={null} details={null}
       renderBody={() => <ConversationMessageBody>
         {event.parentId && link}
-        <CopyContextLink source={source} message={{ sequence: event.sequence, id: event.id }}>
-          {children ?? (!missing && <MessageText source={source} event={event} revision={revision} />)}
-        </CopyContextLink>
+        {event.deleted ? body : <CopyContextLink source={source} message={{ sequence: event.sequence, id: event.id }}>
+          {body}
+        </CopyContextLink>}
         {!!event.reactions?.length && <MessageReactions groups={event.reactions} />}
         <HookActivity event={event} />
         {!event.parentId && link}

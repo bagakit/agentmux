@@ -116,15 +116,15 @@ export function MessageTimeline(props: TimelineProps) {
 type LocatedPage = Awaited<ReturnType<typeof readMessages>>
 type LocationOptions = { initial?: LocatedPage; expectedVersion?: string; hitTerm?: string; onExpired?(): void }
 
-export function LocatedMessages({ back, latest, heading, anchor, ...props }: TimelineProps & LocationOptions & {
-  anchor: Location | 'unavailable'; back(): void; latest?(): void; heading?: React.ReactNode
+export function LocatedMessages({ back, latest, heading, anchor, linked, ...props }: TimelineProps & LocationOptions & {
+  anchor: Location | 'unavailable'; linked?: boolean; back(): void; latest?(): void; heading?: React.ReactNode
 }) {
   return <div className="hi-reader hi-context-reader" onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) { event.stopPropagation(); back() }
   }}>
     <div className="hi-search-summary">
-      <button className="hi-link" autoFocus onClick={back}>
-        <SemanticIcon name="navigation.back" size={14}/>{anchor === 'unavailable' ? 'Refresh saved results' : 'Back to saved results'}
+      <button className="hi-link" autoFocus={!linked} onClick={back}>
+        <SemanticIcon name="navigation.back" size={14}/>{linked ? 'Back to chat' : anchor === 'unavailable' ? 'Refresh saved results' : 'Back to saved results'}
       </button>
       {heading}
       {latest && <button className="hi-link" onClick={latest}>Latest</button>}
@@ -185,7 +185,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   // Archive results may be metadata-only. A cross-chat hit is tied to
   // verified saved content, including its copy in the opened thread.
   const expired = !!anchor && (page.invalid || page.items.length > 0 && original?.sequence !== anchor.sequence ||
-    !!initial && (!!original?.deleted || !!original?.retained || selected === anchor.id && !!savedTopic.references?.invalid))
+    !!initial && (!!original?.deleted || !!expectedVersion && !!original?.retained || selected === anchor.id && !!savedTopic.references?.invalid))
   useLayoutEffect(() => {
     if (expired) onExpired?.()
   }, [expired, onExpired])
@@ -283,7 +283,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
     else if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
   }, [selected])
 
-  if (expired) return null
+  if (expired) return onExpired ? null : <p className="hi-info" role="alert">This saved message changed or is unavailable. Open the original link again.</p>
   const earlier = page.busy || page.error ? <p className="hi-info" role={page.error ? 'alert' : 'status'}>
     {page.error || 'Reading saved messages…'} <Button onClick={page.retry}>Retry</Button>
   </p> : page.next !== null && <>

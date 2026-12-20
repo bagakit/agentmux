@@ -2116,14 +2116,22 @@ Known sources remain when another source is unavailable. Check unavailable befor
               | --surface focus [--view list|map]
               | --surface focus --host HOST --session SID [--view list]
               | --surface survey [--browser ID --region ID [--display-workspace ID --group ID --tab ID] | --zone ID [--display-workspace ID --group ID --tab ID --region ID]]
-              | --mote SPACE_ID [--thread EVENT_ID] | --mote URI | --mote-group GROUP_ID_OR_URI | --recall URI
+              | --mote SPACE_ID [--thread EVENT_ID] | --mote URI | --mote-group GROUP_ID_OR_URI | --recall URI | --human-chat URI
               | --settings-section ID [--host HOST] | --close-settings
-All destinations: [--input preserve] [--operation-id ID]`, 'Select a main Surface or an exact existing Recall, Survey, Settings or Focus target without stealing eligible input.', { '--surface': 'value', '--mote': 'data', '--mote-group': 'data', '--recall': 'data', '--thread': 'data', '--settings-section': 'data', '--close-settings': 'boolean', '--view': 'value', '--host': 'data', '--session': 'data', '--input': 'value', '--browser': 'data', '--region': 'data', '--zone': 'data', '--display-workspace': 'data', '--group': 'data', '--tab': 'data', ...OP }, f => {
+All destinations: [--input preserve] [--operation-id ID]`, 'Select a main Surface or an exact existing Recall, Survey, Settings or Focus target without stealing eligible input.', { '--surface': 'value', '--mote': 'data', '--mote-group': 'data', '--recall': 'data', '--human-chat': 'data', '--thread': 'data', '--settings-section': 'data', '--close-settings': 'boolean', '--view': 'value', '--host': 'data', '--session': 'data', '--input': 'value', '--browser': 'data', '--region': 'data', '--zone': 'data', '--display-workspace': 'data', '--group': 'data', '--tab': 'data', ...OP }, f => {
     const surface = value(f, '--surface'), sectionId = value(f, '--settings-section'), hostId = value(f, '--host'), agentSessionId = value(f, '--session'), view = value(f, '--view')
     const mote = value(f, '--mote'), eventId = value(f, '--thread'), moteGroup = value(f, '--mote-group')
     const browserId = value(f, '--browser'), zoneId = value(f, '--zone'), regionId = value(f, '--region')
     const occurrence = ['--display-workspace', '--group', '--tab'].some(flag => f.values.has(flag))
     const recall = value(f, '--recall')
+    const chat = value(f, '--human-chat')
+    if (chat !== undefined) {
+      if ([surface, sectionId, hostId, agentSessionId, view, mote, eventId, moteGroup, browserId, zoneId, regionId, recall].some(item => item !== undefined) ||
+          occurrence || f.booleans.has('--close-settings')) invalid('Use --human-chat with one saved conversation or message URI and no other target.')
+      const target = parseAmuxObjectLink(chat)
+      if (target.kind !== 'human-chat') return invalid('Use the exact URI copied from a saved chat or message.')
+      return { ...operation(f), target, inputPolicy: value(f, '--input') ?? 'preserve' }
+    }
     if (recall !== undefined) {
       if ([surface, sectionId, hostId, agentSessionId, view, mote, eventId, moteGroup, browserId, zoneId, regionId].some(value => value !== undefined) ||
           occurrence || f.booleans.has('--close-settings')) invalid('Use --recall with one exact Note or block URI and no other navigation target.')
@@ -2170,7 +2178,7 @@ All destinations: [--input preserve] [--operation-id ID]`, 'Select a main Surfac
   amux app focus --surface focus --host local --session session1
   amux app inspect
 
-Human Context requires the original local user or an exact app permission grant for focus. This opens the page without selecting a conversation or granting message access. Capture never navigates.
+Human Context requires the original local user or an exact app permission grant for focus. Use --surface human-context to open the page or --human-chat URI for a saved conversation or message. Neither grants message access. Capture never navigates.
 Only hosts and network-node Settings pages accept --host. Use --thread only with a Space ID. A Mote URI already names the full target. Survey selects an existing saved page or research. Choose a complete occurrence when several presentations exist.`,
     '--surface survey with --browser BROWSER --region REGION selects that exact saved page; --zone ZONE selects an existing saved research. Optional --display-workspace, --group, --tab, --region name one complete original occurrence. Selection does not collect an unsaved target or change Work selection; it preserves input and reports the actual Survey choice, presentation and save independently. Read space survey-list and space ls --presentation first. --mote SPACE_ID opens the exact persistent Mote logical Main; --thread EVENT_ID opens its original linked work event. This never selects a member by title or starts another Agent. Mote navigation preserves input; URI and CLI use the same typed focus owner. --close-settings closes only the original Settings overlay, retaining its mounted editors and drafts without synthetic input focus. --settings-section ID opens the exact registered Settings page without changing the retained main Surface or workface. Read overlays.settingsPage.sectionIds and its actual selected sectionId/visible from app inspect; unknown pages leave the original page and drafts intact. Navigation does not save preferences or submit input. --host HOST --session SID reveals that exact original Agent in Focus list, preserving existing filters with one explained temporary reveal. Both identities are required; map view and input transfer are invalid. app inspect reports focus.agent with its actual card presentation, never just the selected Surface. --view is valid only with --surface focus. list shows execution contexts; map opens the same collaboration map. Omitting --view preserves the current Focus view. Space always presents the original workbench. app inspect reports selection.focusView separately from actual presentation and input; a retained Region selection does not prove its content is visible. Navigation preserves eligible conversation input; it never creates Agents, moves Regions, reads message bodies or transfers input to the map.'),
   { ...command('knowledge.memory', '--input FILE|-', 'Register an authorized lasting change, check for a missing draft, or verify scoped recall.',

@@ -32,6 +32,13 @@ export function requiresAppPagePermission(surface: unknown): surface is AgentMux
   return surface === 'human-context'
 }
 
+/** A saved reading position belongs to the same page as its generic surface. */
+export function appFocusPage(target: unknown) {
+  if (!target || typeof target !== 'object') return undefined
+  if ('kind' in target && target.kind === 'human-chat') return 'human-context'
+  return 'surface' in target ? target.surface : undefined
+}
+
 const grantFields = ['operationId', 'agentSessionId', 'runId', 'windowId', 'documentGeneration', 'surface', 'allow', 'ttlMs']
 const protocol = 'CONTROL_PROTOCOL_ERROR'
 function invalid(code: string): never {

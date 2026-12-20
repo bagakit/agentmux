@@ -42,6 +42,7 @@ export type AmuxObjectLinkTarget =
   | ({ kind: 'host' } & AmuxHostAddress)
   | ({ kind: 'goal' } & AmuxGoalLinkTarget)
   | { kind: 'agent'; agentSessionId: string }
+  | { kind: 'human-chat'; chatId: string; messageId?: string }
   | AmuxRecallLinkTarget
   | { kind: 'region'; regionId: string }
   | { kind: 'tab'; tabId: string }
@@ -127,6 +128,11 @@ function protocolLink(target: string): string {
 }
 
 export function formatAmuxObjectLink(target: AmuxObjectLinkTarget): string {
+  if (target.kind === 'human-chat') {
+    if (!isObjectId(target.chatId) || target.messageId !== undefined && !isObjectId(target.messageId))
+      throw new TypeError('Use the exact chat and message IDs from the original personal archive.')
+    return protocolLink(`context/human/chat/${target.chatId}${target.messageId ? `/message/${target.messageId}` : ''}`)
+  }
   if (target.kind === 'mote' && target.address) return formatSpaceLink(target.address)
   if (target.kind === 'recall') {
     if (!hasRecallLinkLibrary(target)) throw new TypeError(RECALL_LINK_LIBRARY_REQUIRED)
@@ -171,6 +177,12 @@ export function formatAmuxObjectLink(target: AmuxObjectLinkTarget): string {
 /** A Mote thread carries its original event within that exact Mote's stable Space. */
 export function parseAmuxObjectLink(raw: string): AmuxObjectLinkTarget {
   if (typeof raw !== 'string') throw new TypeError('An object link must be text.')
+  const chat = /^amux:\/\/context\/human\/chat\/([^/]+)(?:\/message\/([^/]+))?$/u.exec(raw)
+  if (chat) {
+    const target = { kind: 'human-chat' as const, chatId: chat[1]!, ...(chat[2] === undefined ? {} : { messageId: chat[2] }) }
+    if (formatAmuxObjectLink(target) !== raw) throw new TypeError('Invalid personal archive link.')
+    return target
+  }
   const scopedRecall = /^amux:\/\/recall\/([^/?#]+)(?:\/block\/([^/?#]+))?\?library=([^&#?]+)$/u.exec(raw)
   const recall = /^amux:\/\/recall\/([^/?#]+)(?:\/block\/([^/?#]+))?$/u.exec(raw)
   const oldNote = /^amux:\/\/recall\/note\/([^/?#]+)$/u.exec(raw)

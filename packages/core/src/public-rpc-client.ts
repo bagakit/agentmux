@@ -637,7 +637,10 @@ class RpcClient implements AgentMuxRpcClient {
     const body = rpcRecord(params)
     if (isAgentMuxRpcStream(method, body)) throw new AgentMuxError('This method returns a subscription; use subscribe().', 'INVALID_CONTROL_REQUEST')
     if (method === 'goal.decision') rpcControlRequest('goal.decision', body)
-    if (method === 'app.focus' && rpcRecord(body.target).kind === 'recall') rpcControlRequest('app.focus', body)
+    if (method === 'app.focus') {
+      const { kind } = rpcRecord(body.target)
+      if (kind === 'recall' || kind === 'human-chat') rpcControlRequest('app.focus', body)
+    }
     // Pin the target through both the offer and any legacy read.
     if (method === 'toolkit.inspect' && body.toolId === AGENT_OBSERVATION_TOOL_ID) params = { ...params }
     // An older owner treats a missing scope as a series write. Normalize before transport.

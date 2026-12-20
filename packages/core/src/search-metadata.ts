@@ -20,7 +20,7 @@ const fileBasename = (path: string | undefined) => {
   const index = clean.lastIndexOf('/')
   return index >= 0 ? clean.slice(index + 1) : clean
 }
-const targetId = (target: Exclude<AmuxObjectLinkTarget, { kind: 'host' | 'mote-group' | 'recall' }>) => target.kind === 'goal' ? JSON.stringify([target.runtimeId, target.namespace, target.goalId]) : target.kind === 'agent' ? target.agentSessionId : target.kind === 'region' ? target.regionId : target.kind === 'tab' ? target.tabId : target.kind === 'space' || target.kind === 'mote' ? target.spaceId ?? '' : target.kind === 'zone' ? target.zoneId : target.capsuleId
+const targetId = (target: Exclude<AmuxObjectLinkTarget, { kind: 'host' | 'mote-group' | 'recall' | 'human-chat' }>) => target.kind === 'goal' ? JSON.stringify([target.runtimeId, target.namespace, target.goalId]) : target.kind === 'agent' ? target.agentSessionId : target.kind === 'region' ? target.regionId : target.kind === 'tab' ? target.tabId : target.kind === 'space' || target.kind === 'mote' ? target.spaceId ?? '' : target.kind === 'zone' ? target.zoneId : target.capsuleId
 export const agentMuxSearchSessionKey = (hostId: string, sessionId: string, kind: 'agent' | 'terminal' = 'agent') => JSON.stringify([hostId, kind, sessionId])
 export type AgentMuxSearchMatchField = 'title' | 'activity' | 'identity' | 'context'
 /** Read-only relevance tier and matched-field cue; never grants control or alters identity boundaries. */
@@ -69,11 +69,12 @@ export function searchAgentMuxMetadata(query: string, input: AgentMuxSearchMetad
     for (const source of input.sources) sessions.set(JSON.stringify([source.hostId, 'agent', source.agentSessionId]), { hostId: source.hostId, kind: 'agent', agentSessionId: source.agentSessionId })
     return { sessions: [...sessions.values()], sessionMatches: {} as Record<string, AgentMuxSearchMatch>, projects: input.projects.map(({hostId, projectId}) => ({hostId, projectId})), locations: [] as AgentMuxSearchLocation[], objects: [...input.objects ?? []], objectMatches: new Map<AgentMuxSearchObject, AgentMuxSearchMatch>(), unplaced: [] as { kind: 'space' | 'zone' | 'tab' | 'region'; id: string; name: string }[], issue: null as string | null }
   }
-  let target: Exclude<AmuxObjectLinkTarget, { kind: 'host' | 'mote-group' | 'recall' }> | undefined, issue: string | null = null
+  let target: Exclude<AmuxObjectLinkTarget, { kind: 'host' | 'mote-group' | 'recall' | 'human-chat' }> | undefined, issue: string | null = null
   if (/^amux:/iu.test(raw)) {
     try {
       const parsed = parseAmuxObjectLink(raw)
       if (parsed.kind === 'host') issue = 'Resolve this published Node through node locate; local metadata cannot establish an alias or Runtime source.'
+      else if (parsed.kind === 'human-chat') issue = 'Open the exact link in Human Context on the original Host. Personal chats are outside metadata search.'
       else if (parsed.kind === 'recall') issue = 'Read the original Note with notebook inspect --note ID --content, or open the exact link with app focus --recall.'
       else if (parsed.kind === 'mote-group') issue = 'Read the local Group directory or open the exact link in Desktop.'
       else if (parsed.kind === 'mote' && parsed.address) issue = 'Resolve this exact public Mote address through space link resolve at its original Runtime; a token is not a Space ID.'

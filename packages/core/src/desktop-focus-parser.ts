@@ -1,3 +1,4 @@
+import { isObjectId } from '@agentmux/identity'
 import { isGoalTicketHash } from '@agentmux/demand/goal-plan'
 import { parseSpaceLinkAddress, parseSpaceLinkTarget } from './space-link.js'
 import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, type AgentMuxControlFocusRequest, type AgentMuxControlSuccessReceipt } from './control.js'
@@ -56,6 +57,13 @@ function budget(value: unknown, code: Code): void {
   if (Buffer.byteLength(JSON.stringify(value)) > AGENTMUX_CONTROL_MAX_MESSAGE_BYTES) fail('Desktop Control exceeds its byte budget.', code)
 }
 
+function humanChatAddress(source: Record<string, unknown>, code: Code) {
+  const { chatId, messageId } = source
+  if (!isObjectId(chatId) || messageId !== undefined && !isObjectId(messageId))
+    return fail('Use the original personal archive address.', code)
+  return { chatId, ...(messageId === undefined ? {} : { messageId }) }
+}
+
 function recallAddress(source: Record<string, unknown>, code: Code) {
   const { libraryId, noteId, blockId } = source
   if (libraryId === undefined) return fail(RECALL_LINK_LIBRARY_REQUIRED, code)
@@ -65,7 +73,7 @@ function recallAddress(source: Record<string, unknown>, code: Code) {
 }
 
 function parseDesktopFocusTarget(value: unknown, code: Code): AgentMuxDesktopFocusTarget {
-  const source = fields(value, ['kind', 'spaceId', 'zoneId', 'tabId', 'regionId', 'displayWorkspaceId', 'groupId', 'goalId', 'surface', 'view', 'hostId', 'agentSessionId', 'sectionId', 'eventId', 'runtimeId', 'namespace', 'section', 'nodeId', 'bound', 'selection', 'reference', 'address', 'libraryId', 'noteId', 'blockId'], code)
+  const source = fields(value, ['kind', 'spaceId', 'zoneId', 'tabId', 'regionId', 'displayWorkspaceId', 'groupId', 'goalId', 'surface', 'view', 'hostId', 'agentSessionId', 'sectionId', 'eventId', 'runtimeId', 'namespace', 'section', 'nodeId', 'bound', 'selection', 'reference', 'address', 'chatId', 'messageId', 'libraryId', 'noteId', 'blockId'], code)
   if (source.kind === 'survey') {
     fields(source, ['kind', 'selection', 'reference'], code)
     const selection = parseSurveyPinReference(source.selection, code)
@@ -100,6 +108,10 @@ function parseDesktopFocusTarget(value: unknown, code: Code): AgentMuxDesktopFoc
     if (source.hostId !== undefined && sectionId !== 'hosts' && sectionId !== 'network-node') fail('A Host selection requires the original Hosts or Node page.', code)
     return { kind: 'settings', sectionId,
       ...(source.hostId === undefined ? {} : { hostId: spaceControlId(source.hostId, 'Settings Host ID', code) }) }
+  }
+  if (source.kind === 'human-chat') {
+    fields(source, ['kind', 'chatId', 'messageId'], code)
+    return { kind: 'human-chat', ...humanChatAddress(source, code) }
   }
   if (source.kind === 'recall') {
     fields(source, ['kind', 'libraryId', 'noteId', 'blockId'], code)
@@ -192,7 +204,7 @@ function input(value: unknown, code: Code): AgentMuxDesktopInput {
     connected: nullableBoolean(source.connected, 'Input connected', code), visible: nullableBoolean(source.visible, 'Input visible', code), inert: nullableBoolean(source.inert, 'Input inert', code) }
 }
 function presentation(value: unknown, code: Code): AgentMuxDesktopPresentation {
-  const source = fields(value, ['provenance', 'state', 'tabId', 'regionId', 'blockers', 'windowId', 'documentGeneration', 'surface', 'mote', 'moteGroup', 'recall', 'goal'], code)
+  const source = fields(value, ['provenance', 'state', 'tabId', 'regionId', 'blockers', 'windowId', 'documentGeneration', 'surface', 'mote', 'moteGroup', 'recall', 'humanChat', 'goal'], code)
   const surface = source.surface === undefined ? undefined : member(source.surface, ['survey', 'recall'] as const, 'Independent surface', code)
   const mote = Object.hasOwn(source, 'mote') ? (() => {
     const value = fields(source.mote, ['spaceId', 'page', 'eventId'], code)
@@ -213,7 +225,8 @@ function presentation(value: unknown, code: Code): AgentMuxDesktopPresentation {
     groupId: spaceControlId(fields(source.moteGroup, ['groupId'], code).groupId, 'Presented Mote Group', code, true)
   }
   const recall = source.recall === undefined ? undefined : recallAddress(fields(source.recall, ['libraryId', 'noteId', 'blockId'], code), code)
-  const result = { ...(recall ? { recall } : {}), ...(moteGroup ? { moteGroup } : {}), ...(goal ? { goal } : {}), ...(mote ? { mote } : {}), provenance: provenance(source.provenance, code), state: member(source.state, ['main-visible', 'floating', 'window', 'covered', 'pending', 'unknown'], 'Presentation', code),
+  const humanChat = source.humanChat === undefined ? undefined : humanChatAddress(fields(source.humanChat, ['chatId', 'messageId'], code), code)
+  const result = { ...(humanChat ? { humanChat } : {}), ...(recall ? { recall } : {}), ...(moteGroup ? { moteGroup } : {}), ...(goal ? { goal } : {}), ...(mote ? { mote } : {}), provenance: provenance(source.provenance, code), state: member(source.state, ['main-visible', 'floating', 'window', 'covered', 'pending', 'unknown'], 'Presentation', code),
     ...documentIdentity(source, source.state === 'window' || surface !== undefined, code), ...(surface ? { surface } : {}),
     tabId: nullableId(source.tabId, 'Presented Tab', code), regionId: nullableId(source.regionId, 'Presented Region', code),
     blockers: list(source.blockers, value => member(value, ['settings', 'quick-switcher'] as const, 'Overlay blocker', code), code) }
@@ -333,6 +346,11 @@ export function parseDesktopFocusSuccessReceipt(value: unknown): AgentMuxControl
       }
     }
   }
+  const shownChat = result.presentation.humanChat, requestedChat = navigation.requested
+  if (shownChat && (requestedChat.kind !== 'human-chat' || shownChat.chatId !== requestedChat.chatId ||
+    shownChat.messageId !== requestedChat.messageId || result.presentation.state !== 'main-visible' || presentedSurface !== 'human-context') ||
+    requestedChat.kind === 'human-chat' && (navigation.state === 'applied' || navigation.state === 'unchanged') && !shownChat)
+    fail('The original saved conversation or message was not confirmed.', code)
   const shownRecall = result.presentation.recall, requestedRecall = navigation.requested
   if (shownRecall && (requestedRecall.kind !== 'recall' || shownRecall.libraryId !== requestedRecall.libraryId || shownRecall.noteId !== requestedRecall.noteId ||
     shownRecall.blockId !== requestedRecall.blockId || !['main-visible', 'window'].includes(result.presentation.state)))

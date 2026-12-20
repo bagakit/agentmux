@@ -179,7 +179,7 @@ import { isTopicMethod, parseTopicParams, parseTopicResult, type AgentMuxRpcTopi
 import { SURVEY_SITE_NOTES_KEY } from './survey-site-notes.js'
 import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFileCreateParams, parseFileCreateResult, parseFileWriteParams, parseFileWriteResult, parseFileRestoreParams, parseFileRestoreResult, parseFileUndoParams, parseFileUndoResult, parseFileReadParams, parseFileReadResult, parseFileListParams, parseFileListResult, type AgentMuxRpcFilesOwner, type FileWriteResult } from './public-rpc-files.js'
 import { isGitMethod, parseGitParams, parseGitResult, type AgentMuxRpcGitOwner, type GitMethod } from './public-rpc-git.js'
-import { parseAppScrollRequest, parseAppScrollResult, isAppPermissionMethod, parseAppPermissionParams, parseAppPermissionResult, requiresAppPagePermission,
+import { appFocusPage, parseAppScrollRequest, parseAppScrollResult, isAppPermissionMethod, parseAppPermissionParams, parseAppPermissionResult, requiresAppPagePermission,
   type AppPageGrantRequest, type AppPermissionMethod, type AppPermissionParamsMap } from './app-permission.js'
 import { AppPermissionOwner, denyPageAccess } from './app-permission-owner.js'
 import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCaptureContext, type AppCapturePort, type AppCaptureMethod } from './app-capture.js'
@@ -4338,9 +4338,10 @@ export class AgentMuxRpcService {
       const internalCaller: AgentMuxControlCaller | undefined = caller
         ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined
       const originalControlOperation = AGENTMUX_RPC_CONTROL_METHODS[method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS]
-      const focusSurface = originalControlOperation === 'focus' && method !== 'goal.focus' ? rpcRecord(p.target).surface : undefined
+      const focusTarget = originalControlOperation === 'focus' && method !== 'goal.focus' ? rpcRecord(p.target) : undefined
+      const focusSurface = appFocusPage(focusTarget)
       const restrictedFocus = requiresAppPagePermission(focusSurface) && !isOriginalLocalUser(context)
-      if (restrictedFocus && (method !== 'app.focus' || rpcRecord(p.target).kind !== 'surface' || p.inputPolicy !== 'preserve' ||
+      if (restrictedFocus && (method !== 'app.focus' || focusTarget?.kind !== 'surface' && focusTarget?.kind !== 'human-chat' || p.inputPolicy !== 'preserve' ||
           !caller || caller.hostId !== 'local' || !isLocalUnixPrincipal(context) ||
           this.ports.forwardControl && !this.ports.forwardPagePermissions)) denyPageAccess()
       // Ordinary Tab/Region inspection resolves a managed caller's self view at its presentation owner.
@@ -4482,11 +4483,12 @@ export class AgentMuxRpcService {
         return rpcControlResult('agent.stop', { operation: 'stop', agentSessionId: selected.agentSessionId, receipt }) as AgentMuxRpcResult<M>
       }
       if (this.ports.forwardControl && !independentResume && !(this.ports.spatialAgentControl && independentSpatial) && !(this.ports.goalControl && method.startsWith('goal.') && method !== 'goal.focus')) {
-        const recallFocus = method === 'app.focus' && rpcRecord(p.target).kind === 'recall'
-        if (recallFocus) rpcControlRequest('app.focus', p)
+        const focusKind = method === 'app.focus' && rpcRecord(p.target).kind
+        const validateFocus = focusKind === 'recall' || focusKind === 'human-chat'
+        if (validateFocus) rpcControlRequest('app.focus', p)
         const forwarded = await this.ports.forwardControl(method, params, context)
         if (originalGoalDecision) return parseRpcControlResult('goal.decision', forwarded, p) as AgentMuxRpcResult<M>
-        return recallFocus ? parseRpcControlResult('app.focus', forwarded, p) as AgentMuxRpcResult<M> : forwarded
+        return validateFocus ? parseRpcControlResult('app.focus', forwarded, p) as AgentMuxRpcResult<M> : forwarded
       }
       let body = p
       if (method === 'space.inspect') {
@@ -4621,9 +4623,9 @@ export class AgentMuxRpcService {
       }
       if (requestedMoteAddress) await operationContext.assertCurrent?.()
       if (restrictedFocus && caller) {
-        if (request.operation !== 'focus' || request.target.kind !== 'surface' || request.target.surface !== focusSurface ||
+        if (request.operation !== 'focus' || appFocusPage(request.target) !== focusSurface ||
             request.inputPolicy !== 'preserve') denyPageAccess()
-        const guard = this.pagePermissions.borrow(caller.agentSessionId, request.target.surface, 'focus', async grant => {
+        const guard = this.pagePermissions.borrow(caller.agentSessionId, focusSurface, 'focus', async grant => {
           if (grant.runId !== caller.session.run.runId) denyPageAccess()
           return this.confirmPageGrant(grant, context)
         }, context.signal)
