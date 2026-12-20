@@ -372,3 +372,124 @@ it('drops a late device check after a source timeout while the partial encoder i
     finish.resolve(bytes)
   }
 }, 6000)
+
+async function grantedFixture() {
+  const desktop = await fixture()
+  desktop.present('human-context')
+  const state = { runtimeId: 'runtime', runId: 'run', documentGeneration: target.documentGeneration, running: true, valid: true }
+  const session = () => ({ agentSessionId: 'managed', hostId: 'local', run: { runId: state.runId } })
+  const agent = { ...local, caller: { agentSessionId: 'managed', capability: 'fixture-only' } }
+  const client = {
+    runtimeOwnerIdentity: () => ({ runtimeId: state.runtimeId, availability: 'connected' }),
+    readAgentSession: async () => session(),
+    authorizeRetainedAgentCaller: async (capability: string) => {
+      if (capability !== agent.caller.capability || !state.valid) throw new Error('capability ended')
+      return session()
+    },
+    statusAgent: async () => ({ session: session(), run: { runId: state.runId, state: state.running ? 'running' : 'exited' } })
+  }
+  const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: client as never }],
+    windows: { call: async () => ({ recordedOperation: null, windows: [{ ...target, documentGeneration: state.documentGeneration,
+      target: null, bounds: null, focused: false, presentation: 'visible' }] }) },
+    captures: desktop.captures, execute: async () => { throw new Error('unexpected navigation') } })
+  cleanups.push(() => service.dispose())
+  const approve = async (operationId = 'grant', allow: ('focus' | 'capture')[] = ['capture'], ttlMs = 60_000) =>
+    (await service.call('app.permission.grant', { ...human, operationId, allow, ttlMs, agentSessionId: 'managed', runId: 'run' }, local)).grant
+  const revoke = (grantId: string) => service.call('app.permission.revoke', { grantId }, local)
+  const capturePage = (requested: AppCaptureTarget = human) => service.call('app.capture', { target: requested }, agent)
+  return { ...desktop, service, state, agent, approve, revoke, capturePage }
+}
+
+it('limits each delegated shot to its named surface, document, identity and shown notification', async () => {
+  const { approve, service, capturePage, agent, capture, window, present, root } = await grantedFixture()
+  await expect(capturePage()).rejects.toMatchObject(denied)
+  await approve('focus-only', ['focus'])
+  await expect(capturePage()).rejects.toMatchObject(denied)
+  await approve()
+  await expect(capturePage(target)).rejects.toMatchObject(denied)
+  await expect(capturePage({ ...target, region })).rejects.toMatchObject(denied)
+  await expect(capturePage({ ...human, windowId: 'other' })).rejects.toMatchObject(denied)
+  await expect(capturePage({ ...human, documentGeneration: 'other' })).rejects.toMatchObject(denied)
+  await expect(service.call('app.capture', { target: human }, { ...agent, transport: 'http' })).rejects.toMatchObject(denied)
+  await expect(service.call('app.capture', { target: human }, device)).rejects.toMatchObject(denied)
+  await expect(service.call('app.record.start', { operationId: 'record', target: human, durationMs: 100, fps: 1 }, agent)).rejects.toMatchObject(denied)
+  await expect(service.call('app.permission.grant', { ...human, operationId: 'self', allow: ['capture'], agentSessionId: 'managed', runId: 'run' }, agent)).rejects.toMatchObject(denied)
+  expect(native.notices).toHaveLength(0)
+  expect(capture).not.toHaveBeenCalled()
+  for (let count = 1; count <= 2; count++) {
+    expect((await capturePage()).target).toEqual(human)
+    expect(native.notices).toHaveLength(count)
+    expect(native.notices.at(-1)!.options).toMatchObject({ body: expect.stringContaining(agent.caller.agentSessionId) })
+    expect(capture).toHaveBeenCalledTimes(count)
+  }
+  expect(window.focus).not.toHaveBeenCalled()
+  native.deliver = notice => { notice.emit('failed') }
+  await expect(capturePage()).rejects.toMatchObject({ code: 'APP_CAPTURE_NOTIFICATION_UNCONFIRMED' })
+  expect(capture).toHaveBeenCalledTimes(2)
+  present('human-context', false, true)
+  publishCaptureSettings(root, { group: 'human-context' }, 'context-sources')
+  await expect(capturePage()).rejects.toThrow()
+  expect(native.notices).toHaveLength(3)
+})
+
+it('rechecks grants at revoke, replacement, expiry and changes of Runtime, Run, document or page', async () => {
+  const { approve, service, state, capturePage, capture, revoke, present } = await grantedFixture()
+  const grant = await approve()
+  expect(await approve()).toEqual(grant)
+  await expect(approve('grant', ['focus'])).rejects.toMatchObject(denied)
+  for (const change of [{ runtimeId: 'other' }, { runId: 'other' }, { running: false }, { documentGeneration: 'other' }]) {
+    const original = { ...state }
+    Object.assign(state, change)
+    await expect(capturePage()).rejects.toMatchObject(denied)
+    Object.assign(state, original)
+  }
+  present('space')
+  await expect(capturePage()).rejects.toMatchObject({ code: 'APP_CAPTURE_UNAVAILABLE' })
+  present('human-context')
+  expect(await revoke(grant.grantId)).toEqual({ grantId: grant.grantId, revoked: true })
+  await expect(approve()).rejects.toMatchObject(denied)
+  await expect(capturePage()).rejects.toMatchObject(denied)
+  vi.useFakeTimers()
+  await approve('temporary', ['capture'], 100)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(await service.call('app.permission.ls', {}, local)).toEqual({ grants: [] })
+  await expect(approve('temporary', ['capture'], 100)).rejects.toMatchObject(denied)
+  await expect(capturePage()).rejects.toMatchObject(denied)
+  expect(native.notices).toHaveLength(0)
+  expect(capture).not.toHaveBeenCalled()
+  vi.useRealTimers()
+  present('space')
+  expect((await capturePage({ ...target, surface: 'space' })).target.surface).toBe('space')
+})
+
+it('discards a revoked observation even if a fresh grant replaces it while the banner is pending', async () => {
+  const { approve, capturePage, revoke, capture } = await grantedFixture()
+  const grant = await approve()
+  native.deliver = () => {}
+  const pending = capturePage()
+  await vi.waitFor(() => expect(native.notices).toHaveLength(1))
+  await revoke(grant.grantId)
+  await approve('replacement')
+  native.notices.at(-1)!.emit('show')
+  await expect(pending).rejects.toMatchObject(denied)
+  expect(capture).not.toHaveBeenCalled()
+  native.deliver = notice => { notice.emit('show') }
+  expect((await capturePage()).target).toEqual(human)
+})
+
+it('discards a frame when its caller or permission changes during sampling or while a batch awaits delivery', async () => {
+  const { approve, capturePage, revoke, capture, pixel, service, agent, state } = await grantedFixture()
+  const grant = await approve()
+  capture.mockImplementationOnce(async () => { state.valid = false; return pixel })
+  await expect(capturePage()).rejects.toThrow('capability ended')
+  state.valid = true
+  capture.mockImplementationOnce(async () => { await revoke(grant.grantId); return pixel })
+  await expect(capturePage()).rejects.toMatchObject(denied)
+  const replacement = await approve('replacement')
+  const retained: import('../../../packages/core/src/context/amux.js').ContextReplyCheck[] = []
+  await service.call('app.capture', { target: human }, { ...agent, beforeReply: check => { retained.push(check) } })
+  expect(retained).toHaveLength(1)
+  await revoke(replacement.grantId)
+  await expect(retained[0]!.authorize()).rejects.toMatchObject(denied)
+  expect(retained[0]!.check).toThrow()
+})

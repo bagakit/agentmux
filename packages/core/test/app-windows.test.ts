@@ -8,6 +8,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { parseDesktopFocusSuccessReceipt } from '../src/desktop-focus-parser.js'
+import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { focusFacts } from './fixtures/desktop-focus-facts.js'
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { parseAppWindowPage, parseAppWindowParams, type AgentMuxRpcWindowsOwner,
@@ -239,4 +240,67 @@ describe('original desktop document facts', () => {
     receipt.result.input.after = { ...receipt.result.input.after, documentGeneration: 'another-native-document' }
     expect(() => parseDesktopFocusSuccessReceipt(receipt)).toThrow('confirmation is inconsistent')
   })
+})
+
+it('uses an isolated CLI, Host and Desktop to grant, narrow and revoke only the original local Agent page navigation', async () => {
+  const owner = await rpcOwnerFixture(['managed', 'other'])
+  const main = { ...original, target: null }
+  const client = Object.assign(owner.client, { runtimeOwnerIdentity: () => ({ runtimeId: 'fixture-runtime', availability: 'connected' }) })
+  const coreClients = () => [{ hostId: 'local', client: client as never }]
+  const effects: unknown[] = []
+  const desktop = new AgentMuxControlServer({ socketPath: join(directory, 'desktop.sock'), coreClients,
+    windows: { call: async () => ({ recordedOperation: null, windows: [main] }) },
+    async execute(request, _names, context) {
+      if (request.operation !== 'focus') throw new Error('Unexpected operation')
+      context?.signal?.throwIfAborted()
+      effects.push(request.target)
+      return focusFacts(request)
+    } })
+  const forwarded: string[] = []
+  const host = new AgentMuxControlServer({ socketPath: join(directory, 'host.sock'), coreClients, forwardPagePermissions: true,
+    forwardControl: async (method, params, context) => {
+      forwarded.push(method)
+      const peer = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: desktop.path },
+        ...(context.caller ? { credentials: context.caller } : {}) })
+      try { return await peer.call(method, params) } finally { await peer.dispose() }
+    } })
+  await desktop.start(); await host.start()
+  const endpoint = { transport: 'unix' as const, path: host.path }
+  const agent = await connectAgentMuxRpc({ endpoint, credentials: owner.credentials })
+  const other = await connectAgentMuxRpc({ endpoint, credentials: { ...owner.credentials, agentSessionId: 'other' } })
+  const command = async (args: string[]) => {
+    const receipt = await run(['app', 'permission', ...args], 'unix:' + host.path)
+    expect(receipt.code, receipt.stderr || receipt.stdout).toBe(0)
+    return JSON.parse(receipt.stdout).result
+  }
+  const request = { target: { kind: 'surface', surface: 'human-context' }, inputPolicy: 'preserve' } as const
+  const args = ['grant', '--session', 'managed', '--run', 'run-managed', '--window', original.windowId, '--document-generation',
+    'original-document', '--surface', 'human-context', '--allow', 'focus', '--operation-id', 'approval']
+  const denied = { code: 'CONTROL_PERMISSION_DENIED' }
+  try {
+    await expect(agent.call('app.permission.ls', {})).rejects.toMatchObject(denied)
+    for (const transport of ['http', 'relay'] as const)
+      await expect(host.callRpc('app.permission.ls', {}, { transport, principal: { kind: 'user', id: 'local-user:' + process.getuid?.() } })).rejects.toMatchObject(denied)
+    expect(forwarded).toEqual([])
+    await expect(agent.call('app.focus', request)).rejects.toMatchObject(denied)
+    const { grant } = await command(args)
+    expect(grant).toMatchObject({ runtimeId: 'fixture-runtime', runId: 'run-managed', surface: 'human-context', allow: ['focus'] })
+    expect(await command(args)).toEqual({ grant })
+    expect(await command(['ls'])).toEqual({ grants: [grant] })
+    await expect(agent.call('app.permission.revoke', { grantId: grant.grantId })).rejects.toMatchObject(denied)
+    await expect(other.call('app.focus', request)).rejects.toMatchObject(denied)
+    await expect(agent.call('space.focus', request)).rejects.toMatchObject(denied)
+    await expect(agent.call('app.focus', { ...request, inputPolicy: 'target' })).rejects.toMatchObject(denied)
+    await expect(agent.call('app.focus', request)).resolves.toMatchObject({ navigation: { state: 'applied', selection: { surface: 'human-context' } } })
+    main.documentGeneration = 'changed'
+    await expect(agent.call('app.focus', request)).rejects.toMatchObject(denied)
+    expect(await command(['revoke', '--grant', grant.grantId])).toEqual({ grantId: grant.grantId, revoked: true })
+    main.documentGeneration = 'original-document'
+    await expect(agent.call('app.focus', request)).rejects.toMatchObject(denied)
+    expect((await run(['app', 'permission', ...args], 'unix:' + host.path)).code).not.toBe(0)
+    expect(await command(['ls'])).toEqual({ grants: [] })
+    expect(effects).toEqual([request.target])
+  } finally {
+    await agent.dispose(); await other.dispose(); await host.stop(); await desktop.stop(); await owner.close()
+  }
 })
