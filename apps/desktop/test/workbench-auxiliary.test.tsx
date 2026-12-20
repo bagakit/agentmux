@@ -354,6 +354,49 @@ it('Launcher keeps conflicting original fields in Drafts after an early edit, la
   expect(surface.textContent).toBe('New prompt')
 })
 
+it.each(['free', 'occupied', 'occupied without later typing'])('Launcher reconciles a Mote send held before readback (slot %s)', async slot => {
+  const occupied = slot !== 'free'
+  const f = await coldLauncher(), owner = f.launcher.useLauncherState, key = 'mote-main-start:reading'
+  const { useMoteHeldEntryInput } = await import('../src/renderer/src/lib/mote-entry-hold')
+  const { focusPrompts } = await import('../src/renderer/src/lib/focus-launch-input')
+  const { inputHistoryFeed } = await import('../src/renderer/src/input-history/input-history-feed')
+  const stale = { operationId: 'original-hold', holder: 'closed-view', prompt: 'Held by previous view' }
+  const first = '  Message while reading\nKeep these spaces  '
+  const next = slot === 'occupied without later typing' ? '' : 'Newer unsent edit'
+  await f.seed({ [key]: { browser: '', note: '', prompt: '', ...(occupied && { heldPrompt: stale }) } })
+  const loading = f.launcher.initializeLauncherState()
+  await f.entered
+  let entry!: ReturnType<typeof useMoteHeldEntryInput>
+  function Reading() { entry = useMoteHeldEntryInput(key, true); return null }
+  await render(h(Reading))
+  await act(async () => { owner.getState().setDraft(key, 'prompt', first); entry.hold() })
+  const sent = entry.held!
+  expect(sent.prompt).toBe(first)
+  if (next) await act(async () => { owner.getState().setDraft(key, 'prompt', next) })
+  await act(async () => { f.release(); await loading })
+  await f.launcher.checkpointLauncherState()
+  const raw = await new WorkbenchUserStateStore(f.path).read()
+  const drafts = JSON.parse(JSON.parse(raw!).desktopFragments.launcher).state.drafts
+  const history = inputHistoryFeed(focusPrompts(drafts), [], [])
+  if (occupied) {
+    expect(entry.held).toBeNull()
+    expect(drafts[key].heldPrompt).toBeUndefined()
+    expect(drafts[key].prompt).toBe(next ? stale.prompt + '\n\n' + next : stale.prompt)
+    const send = vi.fn(() => true)
+    entry.submit(sent.operationId, send)
+    entry.submit(stale.operationId, send)
+    expect(send).not.toHaveBeenCalled()
+    expect(history.map(item => item.originalText)).toEqual([first])
+    expect(history[0]?.route).toBeUndefined()
+    expect(history[0]?.draftKey).toBeUndefined()
+    expect(drafts[history[0]!.local!.key]).toEqual({ browser: '', note: '', prompt: first })
+  } else {
+    expect(entry.held).toEqual(sent)
+    expect(drafts[key]).toMatchObject({ heldPrompt: sent, prompt: next })
+    expect(history).toEqual([])
+  }
+})
+
 it.each([0, 128])('Launcher retains one original for repeated edits alongside %i untouched drafts', async siblings => {
   const f = await coldLauncher(), key = 'group:edited'
   const { focusPrompts } = await import('../src/renderer/src/lib/focus-launch-input')

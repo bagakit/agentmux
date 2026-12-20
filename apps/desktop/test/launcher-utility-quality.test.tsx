@@ -97,25 +97,33 @@ describe('Launcher utility intent and local focus', () => {
     await act(async () => finish({ status: 'written', revision: 'saved' }))
     expect(useLauncherState.getState().drafts['region:input']!.note).toBe(next)
   })
-  it.each([false, true])('settles only the submitted Group Note after creating its Region (retyped %s)', async retyped => {
+  it.each(['neither', 'group', 'region', 'both'])('settles only the submitted Group Note and its Region copy (retyped in %s)', async retyped => {
     const key = 'group:group', note = 'A Group note'
+    let regionKey!: string
     useLauncherState.getState().setDraft(key, 'note', note)
     const write = vi.spyOn(api.files, 'write').mockImplementation(async () => {
-      if (retyped) {
-        useLauncherState.getState().setDraft(key, 'note', '')
-        useLauncherState.getState().setDraft(key, 'note', note)
+      for (const [side, id] of [['group', key], ['region', regionKey]] as const) {
+        if (retyped !== 'both' && retyped !== side) continue
+        useLauncherState.getState().setDraft(id, 'note', '')
+        useLauncherState.getState().setDraft(id, 'note', note)
       }
       return { status: 'written', revision: 'saved' }
     })
     await dom.render(<Utility materialize={() => {
       const tabId = useAppStore.getState().openLauncher({ workspaceId: 'workspace', tabGroupId: 'group', reveal: false,
         initialInputs: { sourceLauncherId: key, prompt: '', names: { agentName: '', tabName: '' }, optionsByProvider: {} } })!
-      return { tabId, regionId: useAppStore.getState().tabs[tabId]!.layout.activeRegionId }
+      const regionId = useAppStore.getState().tabs[tabId]!.layout.activeRegionId
+      regionKey = 'region:' + regionId
+      return { tabId, regionId }
     }} />)
     await saveBody()
     expect(write).toHaveBeenCalledOnce()
     expect(useAppStore.getState().openFile).toHaveBeenCalledOnce()
-    expect(useLauncherState.getState().drafts[key]?.note).toBe(retyped ? note : '')
+    await act(async () => { await useLauncherState.persist.rehydrate() })
+    const { drafts } = useLauncherState.getState()
+    expect(drafts[key]?.note).toBe(retyped === 'group' || retyped === 'both' ? note : '')
+    expect(drafts[regionKey]?.noteCreation).toMatchObject({ revealed: true, status: 'written', draft: note })
+    expect(drafts[regionKey]?.note).toBe(retyped === 'region' || retyped === 'both' ? note : '')
   })
   it('retries only the original Note after remount and leaves a retyped identical draft editable', async () => {
     const write = vi.spyOn(api.files, 'write').mockResolvedValueOnce({ status: 'error', code: 'IO', message: 'Try later' })
