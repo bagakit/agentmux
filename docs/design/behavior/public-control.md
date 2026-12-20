@@ -119,6 +119,8 @@ Agent 能用本产品既有 CLI 打开文件／Editor、切换 Region 展示模�
 
 ### 完整业务链与公共扩展
 
+每次调用 `amux` 都会启动新进程。读取本地帮助和发起普通 RPC 时，命令应只加载客户端所需的代码，文件读取次数不随服务端模块数增长。目标不可用时仍返回原操作的结构化错误，不在本地另起服务。
+
 CLI 的完整性以用户或 Agent 能完成的原业务为单位：从原对象与能力发现，取得准确参数和预期修订，经唯一 owner 执行，再读原结果或当前事实。公共方法有命令名、help 非空或 GUI 已可用，都不代签这条链已接通；需要逐层核实际 Host／Desktop composition 与真实消费者。
 
 扩展沿现有业务对象和 typed 公共合同，不提供任意 SDK invoke、shell trampoline 或配置 JSON path setter。GUI 与 CLI 消费同一 owner，必要协调在原边界提炼，不复制状态、Provider 输入规则或文件系统实现。Core 仍无 UI 依赖，ctxmux 仍持有 Run／PTY／bytes；已存在的成熟 Git／GitHub 工具继续承担通用资源操作，AgentMux 持有自己的资源身份、工作面与 Runtime 事实。
