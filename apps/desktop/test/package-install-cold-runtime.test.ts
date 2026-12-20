@@ -15,6 +15,7 @@ const boundary = vi.hoisted(() => ({
 }))
 const roots: string[] = [], servers: Server[] = []
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+vi.mock('../scripts/package-toolkit-readers.mjs', () => ({ prepareToolkitReaders: async () => ({ report: { candidate: 'ready' }, confirmInstalled: async () => {} }) }))
 vi.mock('../scripts/package-process-scope.mjs', async original => ({
   ...await original<typeof import('../scripts/package-process-scope.mjs')>(),
   observeApplicationProcesses: async () => ({ serving: [], processes: [] })

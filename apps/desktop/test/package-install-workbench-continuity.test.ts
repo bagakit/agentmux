@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseDesktopClientObservation, parseDesktopClientObservationForInstall, type DesktopClientObservation } from '../src/shared/client-observation'
 
-// Only external OS/RPC inputs are controlled. Real installer qualification,
+// External OS, RPC and packaged reader inputs are controlled. Real installer qualification,
 // polling, directory cutover, transaction receipt and process-ownership checks run.
 const io = vi.hoisted(() => ({
   app: '', candidate: '', pid: 201, cutovers: 0, reads: 0,
@@ -23,6 +23,7 @@ const io = vi.hoisted(() => ({
   cleanupProbeUnavailable: '' as '' | 'source' | 'stage'
 }))
 const roots: string[] = []
+vi.mock('../scripts/package-toolkit-readers.mjs', () => ({ prepareToolkitReaders: async () => ({ report: { candidate: 'ready' }, confirmInstalled: async () => {} }) }))
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual, rm: async (...args: Parameters<typeof actual.rm>) => {

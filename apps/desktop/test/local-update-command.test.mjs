@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import ts from 'typescript'
 
@@ -15,6 +16,48 @@ const entry = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8')).scr
 const installed = { shell: 'original', ctxmux: 'native' }
 const changedShell = { shell: 'new', ctxmux: 'native' }
 const changedNative = { shell: 'original', ctxmux: 'new' }
+
+suite.test('reader preflight distinguishes the outgoing decoder and rejects silent watch coverage loss', async () => {
+  const { prepareToolkitReaders } = await import('../scripts/package-toolkit-readers.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'amux-reader-'))
+  const current = join(root, 'current'), next = join(root, 'next'), broken = join(root, 'broken')
+  const dist = app => join(app, 'Contents/Resources/app/node_modules/@agentmux/core/dist')
+  const compiled = join(repo, 'packages/core/dist')
+  try {
+    await mkdir(dist(current), { recursive: true })
+    await mkdir(dist(broken), { recursive: true })
+    await mkdir(dirname(dist(next)), { recursive: true })
+    await symlink(compiled, dist(next))
+    await writeFile(join(dist(current), 'toolkit.js'), `
+      export function parseToolkitSnapshot({ observation }) {
+        if (observation.input?.tokens && observation.samples.every(bucket => !bucket.input))
+          throw Object.assign(Error('missing input buckets'), { code: 'CONTROL_PROTOCOL_ERROR' })
+      }`)
+    await writeFile(join(dist(broken), 'public-rpc-client.js'), `
+      import { connectAgentMuxRpc as connect } from ${JSON.stringify(pathToFileURL(join(compiled, 'public-rpc-client.js')).href)}
+      export async function connectAgentMuxRpc(options) {
+        const rpc = await connect(options)
+        const subscribe = rpc.subscribe.bind(rpc)
+        rpc.subscribe = (method, params, handlers) => subscribe(method, params, { ...handlers,
+          onEvent(event) {
+            for (const bucket of event.data.observation.samples) delete bucket.reports
+            handlers.onEvent(event)
+          }
+        })
+        return rpc
+      }`)
+    await assert.rejects(prepareToolkitReaders(current, broken), /toolkit.watch lost negotiated coverage/)
+    const readers = await prepareToolkitReaders(current, next)
+    await readers.confirmInstalled(next)
+    await assert.rejects(readers.confirmInstalled(broken), /differs from the preflighted candidate/)
+    assert.deepEqual(readers.report,
+      { outgoing: 'requires-upgrade', candidate: 'ready', externalReaders: 'unverified' })
+    assert.equal((await prepareToolkitReaders(next, next)).report.outgoing, 'accepts-default')
+    assert.equal((await prepareToolkitReaders(null, next)).report.outgoing, 'absent')
+    assert.equal((await prepareToolkitReaders(join(root, 'missing'), next)).report.outgoing, 'unknown')
+    await assert.rejects(prepareToolkitReaders(next, join(root, 'missing')), { code: 'ENOENT' })
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
 
 // Execute the command, route, source fence, build and installation dispatch together.
 // Only external build, signing, bundle assembly and live installation use private stand-ins.

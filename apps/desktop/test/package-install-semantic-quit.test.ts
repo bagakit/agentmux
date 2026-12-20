@@ -5,6 +5,7 @@ import { access, appendFile, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { pathToFileURL } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 
 type Row = { uid: number; pid: number; ppid: number; birth: string; command: string }
@@ -17,6 +18,7 @@ type Scope = {
   omitSystemAncestor?: boolean
   events: string[]; signals: [number, string][]; cutover: boolean
   beforeQuit?: () => Promise<void>
+  prepareReaders?: (current: string, next: string) => Promise<unknown>
   quitCheckpointFails?: boolean
   appLaunchOffsets?: (number | null)[]
   afterGuiQuit?: () => void
@@ -27,9 +29,13 @@ type Scope = {
 const boundary = vi.hoisted(() => ({ scope: undefined as Scope | undefined }))
 const roots: string[] = []
 
-// Only OS and unrelated UI/SDK observation boundaries are controlled. The full
+// Control OS, UI/SDK and unrelated reader observations. The full
 // installer, default quit, process classifier and semantic fences are real.
 // No operation can escape the private filesystem/OS snapshot below.
+vi.mock('../scripts/package-toolkit-readers.mjs', () => ({
+  prepareToolkitReaders: (current: string, next: string) =>
+    boundary.scope?.prepareReaders?.(current, next) ?? { report: { candidate: 'ready' }, confirmInstalled: async () => {} }
+}))
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>()
   const execute = async (command: string, args: string[]) => {
@@ -258,6 +264,39 @@ async function install(f: Scope, intent = 'full') {
       transaction: (error as { transaction?: unknown }).transaction,
       native: (error as { transaction?: { native?: { status: string } } }).transaction?.native }))
 }
+
+it('keeps both owners live on reader refusal, then publishes the qualified stage before launch', async () => {
+  const f = await fixture()
+  const { prepareToolkitReaders } = await vi.importActual<typeof import('../scripts/package-toolkit-readers.mjs')>(
+    '../scripts/package-toolkit-readers.mjs')
+  f.prepareReaders = async (current, next) => {
+    expect([current, next]).toEqual([f.app, f.stage])
+    const readers = await prepareToolkitReaders(current, next)
+    f.events.push('readers-ready')
+    return {
+      report: readers.report,
+      async confirmInstalled(app: string) {
+        expect(app).toBe(f.app)
+        await readers.confirmInstalled(app)
+        f.events.push('readers-published')
+      }
+    }
+  }
+  const refused = await install(f)
+  expect(refused.error).toContain('public-rpc-client.js')
+  expect(refused.transaction).toMatchObject({ ui: { status: 'not-started' }, native: { status: 'unchanged' } })
+  expect([f.gui?.pid, f.host?.pid, f.cutover, f.signals]).toEqual([201, 211, false, []])
+
+  f.completeActivation = true
+  const client = pathToFileURL(join(import.meta.dirname, '../../../packages/core/dist/public-rpc-client.js'))
+  await writeFile(join(f.candidate, 'Contents/Resources/app/node_modules/@agentmux/core/dist/public-rpc-client.js'),
+    `export { connectAgentMuxRpc } from ${JSON.stringify(client.href)}`)
+  const result = await install(f)
+  expect(result.error).toBeNull()
+  expect(f.events.filter(event => event !== 'public-owner')).toEqual([
+    'readers-ready', 'normal-gui-quit', 'semantic-host-shutdown', 'cutover', 'readers-published', 'candidate-launched'
+  ])
+})
 
 it.each(['mode-unconfirmed', 'ancestry-unconfirmed'] as const)(
   'the installer returns the exact semantic-stop ownership refusal (%s)', async gap => {

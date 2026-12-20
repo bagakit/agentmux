@@ -32,8 +32,9 @@ const originalLaunchFailure = 'Private original App relaunch failed.'
 const draftDigest = 'd'.repeat(64)
 
 // The Native owners, socket identity, signature checks, package staging, state
-// locks and swaps all run for real. Only the private GUI/semantic observations
+// locks and swaps all run for real. Only the private GUI, reader and semantic observations
 // are substituted, since this test qualifies the installer/Native transaction.
+vi.mock('../scripts/package-toolkit-readers.mjs', () => ({ prepareToolkitReaders: async () => ({ report: { candidate: 'ready' }, confirmInstalled: async () => {} }) }))
 vi.mock('../scripts/package-process-scope.mjs', async original => ({
   ...await original<typeof import('../scripts/package-process-scope.mjs')>(),
   observeApplicationProcesses: async () => {

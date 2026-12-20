@@ -14,6 +14,7 @@ import { parseDesktopClientObservationForInstall } from '../src/shared/client-ob
 
 const hooks = vi.hoisted(() => ({ exec: vi.fn(), spawn: vi.fn(), live: vi.fn(), closeFailure: undefined as Error | undefined,
   openDrift: false, gui: null as { pid: number; observation: unknown } | null }))
+vi.mock('../scripts/package-toolkit-readers.mjs', () => ({ prepareToolkitReaders: async () => ({ report: { candidate: 'ready' }, confirmInstalled: async () => {} }) }))
 vi.mock('node:child_process', () => {
   const execFile = Object.assign(() => {}, { [Symbol.for('nodejs.util.promisify.custom')]: (...args: unknown[]) => {
     const pending = hooks.exec(...args)
