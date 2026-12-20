@@ -1125,7 +1125,8 @@
     "workface-note": "apps/desktop/test/note-create-store.test.ts",
     "launcher-original-draft": "apps/desktop/test/launcher-utility-quality.test.tsx",
     "workface-reconnect": "apps/desktop/test/startup-recovery-progress.test.ts",
-    "workface-capture-veto": "apps/desktop/test/workbench-quit-capture.test.ts"
+    "workface-capture-veto": "apps/desktop/test/workbench-quit-capture.test.ts",
+    "context-channel-policy": "apps/desktop/test/settings-context-boundary.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1775,7 +1776,8 @@
       "workface-note",
       "launcher-original-draft",
       "workface-reconnect",
-      "workface-capture-veto"
+      "workface-capture-veto",
+      "context-channel-policy"
     ],
     "disk": {
       "gap": "focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1845,5 +1847,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "58de16130b885c53ea84fa117df26ac3bb5ac0bd54c9dab95f45df5c8b958f45"
+  "revision": "b3cfc5c6b9ed14292ec6f961d706fdeff33d7b512992dc68059208f5cc6cee9f"
 }

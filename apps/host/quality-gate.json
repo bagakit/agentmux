@@ -84,7 +84,8 @@
     "saved-message-search": "apps/host/test/context-search.test.ts",
     "subscription-context": "apps/host/test/context-resolve.test.ts",
     "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
-    "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts"
+    "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
+    "context-channel-authority": "apps/host/test/context-channel-authority.test.ts"
   },
   "coverage": {
     "performance": [
@@ -159,5 +160,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "228417b40b6869ece8c8f5a2c211408a270632f936ab05fcad4442435d434ad5"
+  "revision": "f0cdc96ef24582f346669b9936a6790c375490950dfc4908a04cc5cae84d6863"
 }
