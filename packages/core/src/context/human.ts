@@ -21,6 +21,8 @@ export type ContextSignal = {
   parentId?: string; threadId?: string; mentions?: string[]; resources?: string[]
   /** Personal full-text display only. Native placeholders are never identities or automation evidence. */
   mentionLabels?: { key: string; name: string }[]
+  /** Adapter discriminator for personal display of an otherwise untyped original. */
+  nativeType?: string
 }
 export type ContextSenderProfile = {
   senderId: string
@@ -32,7 +34,8 @@ export type ContextSenderProfile = {
 export type UserContextChannel = {
   adapterId: string
   readonly capabilities?: readonly ContextCapability[]
-  /** Omit for the standard chat events. */
+  /** Only opted-in adapters receive the structured projection request. */
+  structuredParts?: true
   /** Decode stored content without making a network request. */
   messageParts?(event: ContextSignal, rich?: boolean | 'styled' | 'structured'): import('./message-content.js').ContextMessagePart[] | undefined
   resourceKeys?(original: Pick<ContextSignal, 'kind' | 'text' | 'mentionLabels'>): readonly string[] | undefined
@@ -105,8 +108,10 @@ export function parseContextRange(value: unknown, code: Code = protocol): Contex
 }
 export const sameSource = (a: ContextSource, b: ContextSource) => a.adapterId === b.adapterId && a.channelId === b.channelId && a.accountId === b.accountId
 export function parseContextSignal(value: unknown): ContextSignal {
-  const p = rpcRecord(value, ['id','kind','senderId','senderName','at','text','updatedAt','updatedAtUs','edited','deleted','retained','parentId','threadId','mentions','mentionLabels','resources','automationEvent'], protocol)
+  const p = rpcRecord(value, ['id','kind','senderId','senderName','at','text','updatedAt','updatedAtUs','edited','deleted','retained','parentId','threadId','mentions','mentionLabels','nativeType','resources','automationEvent'], protocol)
   if (!kinds.includes(p.kind as ContextSignal['kind']) || typeof p.text !== 'string' || p.text.length > 65536) invalid()
+  if ('nativeType' in p && (p.kind !== 'other' || p.deleted || p.retained || typeof p.nativeType !== 'string' ||
+      !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/u.test(p.nativeType))) invalid()
   id(p.id); id(p.senderId); integer(p.at)
   if ('senderName' in p && (id(p.senderName).length > 256 || p.deleted || p.retained || p.kind === 'document')) invalid()
   if ('edited' in p && p.edited !== true) invalid()
