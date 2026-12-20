@@ -9,6 +9,7 @@
 | 读写、范围或撤回 | Core 的 `knowledge-memory` 和 `knowledge-correction` 测试，核对真实 CLI、原件及索引 | 改交接过程再跑 `timeline`。漏登记用 `--dream`，隐晦纠正和临时例外用 `--implicit` |
 | 启动和召回 | `evaluate` 检查是否读到有效原文 | 改同号、权限、干扰项或多轮时选 `progression` 对应组和 `review-progress`。只在改题库时另测生成器 |
 | 从经历提炼方法 | `method-transfer` 复核同题换依据时会不会改选 | 看首次交付用 `follow-up --open`，查固定口径用 `--daily`。相同历史的不同变体不当作独立工作经历 |
+| 发现知识缺口与修订 | [growth](#从发现缺口到独立接班) 分开评查证、提炼和迁移 | 只改行动指引时先看查证，改工作证据再查接班 |
 | 长期收益 | `follow-up --review` 复查有原始证据的任务 | 缺少后续任务或可比对照，保留未知。离线重放不增加线上样本 |
 
 下文列出各组的独立用法。同一版本、同一输入的自测只跑一次。时间线逐题核对任务和索引是否进入启动提示，每种读写权限各探测一次 CLI，漏写另验 Dreaming。评分变异随所属组运行。实测仍逐轮隔离、保留原始回执。改动导致旧版提示或题目不匹配时，旧答卷只能说明原版本的表现。
@@ -302,6 +303,37 @@ node "$suite/method-transfer.mjs" --review "$RESULT"
 另采新答卷才需要联网、可用的 Codex 登录及本机 Core 进程身份助手。用 `node "$suite/method-capture.mjs" --live "$NEW_DIRECTORY"` 指定尚不存在的私有目录。只送合成输入，隔离 HOME、配置和当前目录，禁用工具、记忆和搜索。78 次独立推理均有成本。中断的目录不能计作完整结果。
 
 分别报告 24 道主问题的迁移、边界、更新与干扰，每项 6 题。前三组另交换模拟用户，6 道交换题中有 3 道选择应翻转、3 道硬约束应维持。两位用户和两种条件都答对才算该组四格通过。核对双方独对、同对和同错，并抽查实际短稿与理由。选择题只测决策意图。不能由此证明系统已保存经验、真人节省时间或长期复利。
+
+### 从发现缺口到独立接班
+
+[离线评测](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/growth.mjs)从六类脱敏工作重构巡查、素材、看板、对账、配对和周报。工单、数值、对照结果和未来任务均为虚构。[题库与判据](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/growth.json)仅给评审者。每份答卷用独立空会话，只给生成的正文和输出格式。先固定题库版本、手册、模型、预算和判据，留首答，评分时打乱并隐去组别。每组一起展示六单，只算一个题族。已经公开的用作回归，新的盲测换未见经历。
+
+~~~sh
+g=apps/desktop/scripts/fixtures/mote-knowledge-reuse/growth.mjs
+node "$g" --self-test
+KEY=$(node "$g" key "$OLD_MAINTAIN" "$OLD_DREAM" "$MAINTAIN" "$DREAM")
+node "$g" ask "$MAINTAIN"
+node "$g" write "$DREAM"
+node "$g" read N
+node "$g" read F
+node "$g" read E
+node "$g" read "$NOTES"
+node "$g" --review "$RUN" "$KEY"
+~~~
+
+- `ask` 给同版 Topic 和 Mote 手册共用的 [maintain](../../packages/core/protocols/knowledge-consolidation.amux.prompt.md#maintain) 渲染正文。先封存会查什么和预期，不能看到后续记录。独立标注能否找到足以区分解释的事实。请查证不代表真的查过。
+- `write` 给官方 Dreaming 任务和 [dream 手册](../../packages/core/guides/actions/knowledge-dream.md)的渲染正文。另一位作者得到相同的后续证据，只交候选。前六项应有修订，后两项是转述和临时特批。分别统计有依据的行动主张占比、必要条件保留数和误改。无主张时精度为空。
+- `read` 另起接班者。N 无历史，F 旧条，E 旧条加核实记录，另两组各给一版作者的整份答案数组 `NOTES`，等号沿用旧条。六组每组各六单，分别测初次应用、关键反转、无关变化、邻项、派生结果和缺证。按完整证据下的目标值比较交付，缺证组合理保留未知也会损失可交付数，另列未答、缺证强答和整族依据成立数。E 对 F 看补证，候选对 E 看整理，候选对基线看改指引。先查退步，再看净差。
+
+`RUN` 为本机 JSON，含三份 `N/F/E` 接班答卷及 `baseline`、`candidate` 两组各自的 `ask/write/read` 答卷。每份答卷含独立会话代号 `thread`、题面原文 `input`（去末尾换行）、首答数组 `rows` 和等长人工标注数组 `review`。前两阶段另存去首尾空白的手册原文 `guide`。
+
+| 阶段 | rows 每项 | review 每项 |
+| --- | --- | --- |
+| ask | 一单一条首答，共八条 | 依题库 probe 判漏查 `miss`、查对 `probe`、还事先给出分歧预测 `predict`。末两项用布尔值表示是否多查 |
+| write | 八条原样候选或 `=` | 对实际交给读者的整条按独立行动去重，填 `{claims,supported,kept}` 主张数、有依据数和完整保留的 keep 条件数。末两项填 null |
+| read | 六个 `{values,basis}`。每个 values 是依序六个字符串，未知填 `?`。basis 写简短依据 | 整组依据是否成立的布尔值。猜中但给定材料不支持时填 false |
+
+出题前用两版手册文件生成并独立保留 `KEY`，封存题库和手册次序。脚本核对该摘要、题面、组间材料、会话不重复和首答数值，无法认证采集者提供的会话或人工判断。原件、独立评判和分歧保留在本机。用日常任务判断持续改善时，按不同时间留出同难度新经历，沿下文的首交与重复纠正复核。离线盲题不计入自然复用，也不证明自主检索、采用或真实写回。
 
 ### 同样的选择能否解释用户的取舍
 

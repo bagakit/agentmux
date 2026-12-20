@@ -178,6 +178,7 @@ useful changed. Do not ask users to fill out a checklist.
 
 [Maintain current knowledge](../../protocols/knowledge-consolidation.amux.prompt.md#maintain "amux:include")
 
+For reusable methods see [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code").
 Distinguish facts, decisions, inferences, proposals and pending work. When a decision changes,
 mark superseded conclusions clearly and refresh stale links. Preserve original evidence and
 unrelated user material. Notes cannot grant authority or establish live Project/Goal/Session/Run state.

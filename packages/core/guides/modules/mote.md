@@ -52,7 +52,7 @@ Fix the current task first. With permission record a confirmed preference for it
 
 Use [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") unless a specific stage applies. Follow that stage and its narrower authority. For lasting changes use amux knowledge memory --help. Use the original revision. Check the saved version in the receipt or read back manual edits. On conflict preserve the draft and inspect the receipt before retrying.
 
-Use counterexamples to narrow, correct or withdraw that same method. Correct disproved inferences while retaining observations and unrelated evidence. Maintenance cannot change identity, settings, behavior, user instructions, global installed skills or permissions. Add no Agents, model rounds, timers or per-turn reflection.
+Use counterexamples to narrow, correct or withdraw that same method. Preserve observations. Maintenance cannot change identity, settings, behavior, user instructions, global installed skills or permissions. Add no Agents, model rounds, timers or per-turn reflection.
 
 On forget, remove scoped text from original and index. Retain at most a source-only withdrawal marker. Require fresh explicit authority to restore it. New discussions read current files and existing discussions keep their earlier context. Saving neither erases Provider history nor restarts a Session. Verify delivery, use and improvement separately.
 
