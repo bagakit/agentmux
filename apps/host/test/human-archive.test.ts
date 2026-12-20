@@ -401,3 +401,50 @@ it.each([owner,{source,subscriptionId:'live'}])('never labels a contradictory na
     expect(page.events[0]).not.toHaveProperty('mentionLabels')
   } finally { db.close() }
 })
+
+it.each([false,true])('extends only an exact subset of personal mention labels on the original revision (shared %s)', shared => {
+  const db = archive()
+  try {
+    const live = {source,subscriptionId:'live'}
+    const prior = {...labeled,mentions:['contact','other'],updatedAt:50}
+    const extra = {key:'contact',name:'Private contact'}
+    const richer = {...prior,mentionLabels:[extra,label]}
+    const current = () => historyPage(db,'here',undefined,5,undefined,read).events[0]!
+    appendSignals(db,'here',owner,[prior])
+    if (shared) {
+      const {senderName:_,mentionLabels:__,...publicItem} = prior
+      appendSignals(db,'here',live,[publicItem])
+      expect(appendSignals(db,'here',live,[richer])).toBe(0)
+    }
+    const sequence = shared ? 2 : 1
+    expect(current()).toMatchObject({sequence,mentionLabels:[label]})
+    for (const change of [{mentions:['other','contact']},{updatedAt:49},{text:'changed'},
+      {mentionLabels:[{...label,name:'Changed'},extra]},{mentionLabels:[{key:'unrelated',name:'Other'},extra]}])
+      expect(appendSignals(db,'here',owner,[{...richer,...change}])).toBe(0)
+    expect(appendSignals(db,'here',{...owner,retention:'metadata'},[richer])).toBe(0)
+    expect(current()).toMatchObject({sequence,mentionLabels:[label]})
+    expect(appendSignals(db,'here',owner,[richer])).toBe(1)
+    expect(current()).toMatchObject({sequence,mentionLabels:[extra,label]})
+    expect(appendSignals(db,'here',owner,[prior,richer])).toBe(0)
+    expect(current()).toMatchObject({sequence,mentionLabels:[extra,label]})
+    const preview = historyPage(db,'here',0,5,{read:'full',range:{from:1,to:99}})
+    expect(JSON.stringify(preview)).not.toMatch(/Private contact|mentionLabels/u)
+    if (shared) expect(db.prepare('SELECT data FROM signals').get()!.data).not.toMatch(/Private|mentionLabels/u)
+  } finally { db.close() }
+})
+
+it('keeps the saved label and author when combining two valid personal observations would exceed the record limit', () => {
+  const db = archive()
+  try {
+    const prior = {...labeled,senderName:'A'.repeat(256),mentions:Array.from({length:31},(_,i)=>String(i).padEnd(4096,'x')),text:''}
+    prior.text = 'x'.repeat(131000 - JSON.stringify(prior).length)
+    const {senderName:_, ...partial} = prior
+    const richer = {...partial,mentionLabels:[label,{key:'contact',name:'B'.repeat(200)}]}
+    expect(JSON.stringify(richer).length).toBeLessThan(131072)
+    expect(JSON.stringify({...prior,...richer}).length).toBeGreaterThan(131072)
+    appendSignals(db,'here',owner,[prior])
+    expect(appendSignals(db,'here',owner,[richer])).toBe(0)
+    const row = db.prepare('SELECT data FROM personal_signals').get()!
+    expect(JSON.parse(String(row.data))).toEqual(prior)
+  } finally { db.close() }
+})
