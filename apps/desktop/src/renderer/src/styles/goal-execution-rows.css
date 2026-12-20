@@ -78,6 +78,7 @@
 .goal-execution-time__axis-label small { font-size: var(--fs-meta); font-weight: 450; font-variant-numeric: tabular-nums; }
 .goal-execution-time__axis-label small span + span::before { content: ' · '; }
 .goal-execution-time__ticks .timeline-band { bottom: 1px; width: 100%; left: 0; }
+.goal-execution-time__ticks [data-band='planned'] { stroke: var(--blue); stroke-dasharray: 2 2; }
 .goal-execution-time__ticks [data-band='receipt'] { stroke: var(--text-3); }
 .goal-execution-time__ticks [data-band='pass'] { stroke: var(--green); }
 .goal-execution-time__ticks [data-band='changes'] { stroke: var(--amber); }

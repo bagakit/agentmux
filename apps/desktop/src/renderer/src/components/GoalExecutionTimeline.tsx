@@ -32,7 +32,7 @@ import { TimelineBand, TimelineGrid, TimelineRuler, type TimelineTick } from './
 export type GoalTimelineOriginal = { kind: 'start' | 'delegation'; operationId: string }
   | { kind: 'confirmation'; revision: number; at: number }
   | { kind: 'coordination'; key: string }
-type TimelineEventKind = 'pass' | 'changes' | 'report' | 'confirmation' | 'receipt'
+type TimelineEventKind = 'planned' | 'pass' | 'changes' | 'report' | 'confirmation' | 'receipt'
 type TimelineEvent = {
   id: string; at: number; label: string; compact?: string; result: string; kind?: TimelineEventKind; actor?: string; participant?: 'user' | 'device'
   reference?: string; note?: string; original?: GoalTimelineOriginal; reviewOperationId?: string
@@ -376,7 +376,8 @@ function TimelineEventGroup({ row, point, onOpen }: { row: Row; point: EventPoin
   const [open, setOpen] = useState(false)
   const { events, position, event } = point
   const first = events[0]!.at, last = events.at(-1)!.at
-  const label = `${events.length} events · ${eventTime.format(first)}${last === first ? '' : ' – ' + eventTime.format(last)}`
+  const count = `${events.length} ${event.kind === 'planned' ? 'planned dates' : 'events'}`
+  const label = `${count} · ${eventTime.format(first)}${last === first ? '' : ' – ' + eventTime.format(last)}`
   return <Menu.Root open={open} onOpenChange={setOpen}>
     <Menu.Trigger ref={trigger} className="goal-execution-time__point goal-execution-time__group" type="button"
       style={{ left: `${position}%` }} aria-label={label} data-timeline-at={event.at}
@@ -392,7 +393,7 @@ function TimelineEventGroup({ row, point, onOpen }: { row: Row; point: EventPoin
         <Menu.Label className="goal-time-menu-heading">
           <strong>{row.title}</strong>
           <span>{row.assignee && <TimelineAssigneeName assignee={row.assignee} />}{row.number && <span>Attempt {row.number}</span>}
-            <span>{events.length} events</span></span>
+            <span>{count}</span></span>
         </Menu.Label>
         {events.map(item => <Menu.Item className="tab-context-menu__item" key={item.id} textValue={item.label}
           data-goal-time-event={item.label} data-goal-time-event-id={item.id} data-kind={item.kind ?? 'receipt'}
@@ -413,6 +414,7 @@ function TimelineEventGroup({ row, point, onOpen }: { row: Row; point: EventPoin
 }
 
 function timelineRowOutcome(events: readonly TimelineEvent[]): TimelineEventKind | 'recorded' {
+  if (events[0]?.kind === 'planned') return 'planned'
   if (events.some(event => event.kind === 'pass')) return 'pass'
   if (events.some(event => event.kind === 'changes')) return 'changes'
   if (events.some(event => event.kind === 'report')) return 'report'
@@ -439,21 +441,22 @@ function formatTimelineSpan(ms: number): string {
 function timelineTracks(recorded: Row[], wholeGoal: GoalPlanNodeView | undefined, plannedStartAt: DemandRecord['plannedStartAt'], targetAt: DemandRecord['targetAt']) {
   const rows: Row[] = wholeGoal && !recorded.length ? [{ id: `node:${wholeGoal.node.id}`, title: wholeGoal.node.title,
     target: { nodeId: wholeGoal.node.id, wholeGoal: true }, events: [] }] : [...recorded]
-  if (plannedStartAt != null || targetAt != null) {
+  const hasPlanned = plannedStartAt != null || targetAt != null
+  if (hasPlanned) {
     const schedule: Row = { id: 'goal-schedule', title: 'Goal schedule', events: [] }
     if (plannedStartAt != null && targetAt != null && plannedStartAt <= targetAt) schedule.planned = { from: plannedStartAt, to: targetAt }
     else {
-      if (plannedStartAt != null) schedule.events.push({ id: 'planned-start', at: plannedStartAt, label: 'Planned start', result: 'Saved planned start' })
-      if (targetAt != null) schedule.events.push({ id: 'planned-finish', at: targetAt, label: 'Target date', result: 'Saved target date' })
+      if (plannedStartAt != null) schedule.events.push({ id: 'planned-start', kind: 'planned', at: plannedStartAt, label: 'Planned start', result: 'Saved planned start' })
+      if (targetAt != null) schedule.events.push({ id: 'planned-finish', kind: 'planned', at: targetAt, label: 'Target date', result: 'Saved target date' })
     }
     rows.unshift(schedule)
   }
   const ordered = new Map<Row, TimelineEvent[]>()
   let start = Infinity, end = -Infinity, eventCount = 0, hasParticipant = false
   for (const row of rows) {
-    eventCount += row.events.length
     let previous = -Infinity, chronological = true
     for (const event of row.events) {
+      if (event.kind !== 'planned') eventCount++
       if (event.at < previous) chronological = false
       previous = event.at
       start = Math.min(start, event.at)
@@ -466,12 +469,8 @@ function timelineTracks(recorded: Row[], wholeGoal: GoalPlanNodeView | undefined
   }
   const hasTimes = Number.isFinite(start), span = end - start
   const hasObserved = rows.some(row => Boolean(row.active))
-  const hasPlanned = rows.some(row => Boolean(row.planned))
-  const receiptOnly = Boolean(
-    wholeGoal && rows.length > 0 && rows.every(row => row.events.length > 0 && !row.target && !row.active && !row.planned) && (
-      (rows.length === 1 && rows[0]!.id !== 'goal-participation') || !hasTimes || span === 0
-    )
-  )
+  const receiptOnly = Boolean(wholeGoal && !hasPlanned && span === 0 &&
+    rows.every(row => row.events.length > 0 && !row.target && !row.active))
   return { rows, ordered, start, end, hasTimes, span, eventCount, hasParticipant, hasObserved, hasPlanned, receiptOnly }
 }
 
@@ -554,7 +553,7 @@ function attemptGroups(rows: Row[], byId: ReadonlyMap<string, GoalPlanNodeView>)
 /** Only observed work makes a continuous stroke. Even a long chain of
  * acknowledgements stays discrete, with review outcomes on their own level. */
 const GoalOverview = memo(function GoalOverview({ rows, offset }: { rows: readonly Row[]; offset: (at: number) => number }) {
-  const marks = { receipt: '', report: '', pass: '', changes: '', confirmation: '', observed: '' }
+  const marks = { planned: '', receipt: '', report: '', pass: '', changes: '', confirmation: '', observed: '' }
   for (const row of rows) {
     if (row.active) marks.observed += `M${offset(row.active.from)} 13H${offset(row.active.to)}`
     for (const event of row.events) {
@@ -622,7 +621,15 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   const detailsId = useId()
   const [openEvent, setOpenEvent] = useState<OpenEvent | null>(null)
   const [sourceUnavailable, setSourceUnavailable] = useState(false)
-  const [zoom, setZoom] = useState(0)
+  const keyframes = useKeyframes(goalKeyframeOwner(demand))
+  const recorded = useMemo(() => goalExecutionRows(demand, keyframes), [keyframes, demand.id, demand.alignment, demand.plan, demand.delegations, demand.dispatches, demand.patrols, demand.responsibility, demand.approvalObservations])
+  const wholeGoal = nodes.find(item => item.wholeGoal)
+  const { plannedStartAt, targetAt } = demand
+  const { rows, ordered, start, end, hasTimes, span, eventCount, hasParticipant, hasObserved, hasPlanned, receiptOnly } = useMemo(
+    () => timelineTracks(recorded, wholeGoal, plannedStartAt, targetAt), [recorded, wholeGoal, plannedStartAt, targetAt])
+  const zoomable = hasTimes && span >= 1000
+  const [requestedZoom, setZoom] = useState(0)
+  const zoom = zoomable ? requestedZoom : 0
   const [compression, setCompression] = useTimelineCompression('goal')
   const [fullscreen, setFullscreen] = useState(false)
   const [inlineHeight, setInlineHeight] = useState(0)
@@ -810,15 +817,9 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     if (openEvent) restoreEvent(openEvent)
     setOpenEvent(null)
   }
-  const keyframes = useKeyframes(goalKeyframeOwner(demand))
-  const recorded = useMemo(() => goalExecutionRows(demand, keyframes), [keyframes, demand.id, demand.alignment, demand.plan, demand.delegations, demand.dispatches, demand.patrols, demand.responsibility, demand.approvalObservations])
-  const wholeGoal = nodes.find(item => item.wholeGoal)
-  const { plannedStartAt, targetAt } = demand
-  const { rows, ordered, start, end, hasTimes, span, eventCount, hasParticipant, hasObserved, hasPlanned, receiptOnly } = useMemo(
-    () => timelineTracks(recorded, wholeGoal, plannedStartAt, targetAt), [recorded, wholeGoal, plannedStartAt, targetAt])
   const byId = useMemo(() => new Map(nodes.map(item => [item.node.id, item])), [nodes])
   const groups = useMemo(() => attemptGroups(rows, byId), [rows, byId])
-  const window = useMemo(() => ({ start, end, compression: span >= 1000 ? compression : 1 }), [start, end, span, compression])
+  const window = useMemo(() => ({ start, end, compression: zoomable ? compression : 1 }), [start, end, zoomable, compression])
   const offset = useCallback((at: number) => timePosition(at, window), [window])
   const currentRow = openEvent ? rows.find(row => timelineRowKey(row) === timelineRowKey(openEvent.row)) : undefined
   const currentEvent = currentRow?.events.find(event => event.id === openEvent?.event.id)
@@ -905,7 +906,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         {hasPlanned ? <span className="goal-execution-time__key goal-execution-time__key--planned">Planned</span> : null}
         {hasParticipant ? <span className="goal-execution-time__participation-key">User or device</span> : null}
       </div> : null}
-      {fullscreen || hasTimes ? toolbar(hasTimes && span >= 1000) : null}
+      {fullscreen || hasTimes ? toolbar(zoomable) : null}
     </header>
     {demand.approvalObservationIssue ? <p className="goals-service" role="status">{demand.approvalObservationIssue}</p> : null}
     <div ref={scroller} className="goal-execution-time__scroll" tabIndex={0} role="region" aria-label="Timeline tracks">
@@ -995,7 +996,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     </>
     const ticks = points.flatMap(point => point.events.length > 1 ? point.events.filter(event => event.at !== point.event.at) : [])
     const first = points[0]?.events[0]
-    const spanWidth = first && last ? offset(last.at) - offset(first.at) : 0
+    const spanWidth = first && first.kind !== 'planned' && last ? offset(last.at) - offset(first.at) : 0
     const title = [`Read ${row.title}`, state, attempt, assignee && [assignee.role, assignee.agentSessionId, assignee.hostId].filter(Boolean).join(' · '), activityDetails].filter(Boolean).join(' · ')
     function selectRow(trigger: HTMLButtonElement) {
       if (target) readTarget({ target, trigger })

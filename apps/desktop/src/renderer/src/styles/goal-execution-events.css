@@ -45,6 +45,10 @@
 }
 .goal-execution-time__point:not([data-goal-time-kind='receipt'])::after,
 .goal-execution-time__point[data-goal-time-participant]::after { border: 0; }
+.goal-execution-time__point[data-goal-time-kind='planned']::after {
+  border: 1px dashed var(--blue);
+  border-radius: 2px;
+}
 .goal-execution-time__point[data-goal-time-kind='pass']::after {
   width: 9px;
   height: 9px;

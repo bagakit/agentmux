@@ -143,14 +143,21 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     const layer = svg.current, port = layer?.parentElement
     setPointer(null)
     if (!port || !layer || !paths.length) { setKeyboard(null); return }
-    // Observe the gutters through the scrollport. The SVG never intercepts card input.
-    const targets = Array.from(layer.querySelectorAll<SVGPathElement>('.focus-creation-hit'))
-    const strokes = timeline && paths.length > 1 ? layer.querySelectorAll<SVGPathElement>('.focus-creation-underlay') : null
-    const hitIndex = new CollaborationBoundsIndex(paths.map((edge, order) => ({ ...edge.bounds, order, edge, path: targets[order]! })))
+    // Zoom replaces paths every frame. Build the spatial index only if
+    // a pointer actually uses this projection, then reuse it until it changes.
+    const targets = () => Array.from(layer.querySelectorAll<SVGPathElement>('.focus-creation-hit'))
+    const buildHits = () => {
+      const lines = targets()
+      return {
+        index: new CollaborationBoundsIndex(paths.map((edge, order) => ({ ...edge.bounds, order, edge, path: lines[order]! }))),
+        strokes: timeline && paths.length > 1 ? layer.querySelectorAll<SVGPathElement>('.focus-creation-underlay') : null,
+      }
+    }
+    let hits: ReturnType<typeof buildHits> | undefined
     // Routing can change without a new focus event. Read the focused edge in
     // this document and move its hint along the newly rendered curve.
     const focused = layer.ownerDocument.activeElement
-    const focusedIndex = targets.findIndex(path => path.parentElement === focused)
+    const focusedIndex = focused && layer.contains(focused) ? targets().findIndex(path => path.parentElement === focused) : -1
     const focusedEdge = paths[focusedIndex]
     const focusedLine = focusedEdge && focused?.querySelector<SVGPathElement>('[data-relation-line]')
     setKeyboard(focusedEdge && focusedLine ? keyboardPreview(focusedEdge, focusedLine) : null)
@@ -174,7 +181,8 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         x = event.clientX - origin.left
         y = event.clientY - origin.top
       }
-      const candidates = hitIndex.query({ x: x - .5, y: y - .5, width: 1, height: 1 })
+      const { index, strokes } = hits ??= buildHits()
+      const candidates = index.query({ x: x - .5, y: y - .5, width: 1, height: 1 })
       if (!candidates.length) return
       // isPointInStroke ignores SVG clipping. Leave covered parts of a
       // crossing to the row, including captions with pointer-events: none.
