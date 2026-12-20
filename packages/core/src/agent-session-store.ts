@@ -3435,6 +3435,7 @@ type SessionWriteRow = {
   original: AgentMuxStoredAgentSession | null
   current: AgentMuxStoredAgentSession | null
   futurePresent: number
+  creationOperationBytes: Uint8Array | null | undefined
 }
 
 // Only Darwin's fclonefileat clones an open file with a verifiable data
@@ -5611,13 +5612,19 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   // One SQLite row under the current transaction. Keep the original fields for
   // admission preservation even when the read codec projects a different shape.
   private sessionWriteRow(db: DatabaseSync, id: string): SessionWriteRow {
-    const row = db.prepare('SELECT json, future_present FROM sessions WHERE id=?').get(id)
-    if (!row) return { original: null, current: null, futurePresent: 0 }
+    // node:sqlite can truncate TEXT at a NUL. Compare the stored key as bytes,
+    // keeping SQL NULL distinct from a malformed non-text value that needs repair.
+    const row = db.prepare(`SELECT json, future_present,
+      CASE typeof(creation_operation) WHEN 'text' THEN CAST(creation_operation AS BLOB)
+        WHEN 'null' THEN NULL ELSE 0 END AS creation_operation FROM sessions WHERE id=?`).get(id)
+    if (!row) return { original: null, current: null, futurePresent: 0, creationOperationBytes: undefined }
     const original = JSON.parse(String(row.json)) as AgentMuxStoredAgentSession
     if (original?.agentSessionId !== id) throw new AgentMuxError(
       'The original Session does not match its stored location. Restore its original binding and retry the same operation.',
       'INVALID_AGENT_SESSION_STORE')
-    return { original, current: normalizeStoredAgentSession(original), futurePresent: Number(row.future_present) }
+    return { original, current: normalizeStoredAgentSession(original), futurePresent: Number(row.future_present),
+      creationOperationBytes: row.creation_operation === null || row.creation_operation instanceof Uint8Array
+        ? row.creation_operation : undefined }
   }
   private completeSession(db: DatabaseSync, id: string, row?: SessionWriteRow): AgentMuxStoredAgentSession | null {
     const metadata = row ? row.current : this.sessionMetadata(db, id)
@@ -5741,8 +5748,16 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     for (const original of promptAdmissionRecords(session, captureNewInput && newPromptClaim(previous, session))) {
       this.savePromptAdmission(db, original, !!receipt, receipt)
     }
-    db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET json=excluded.json,future_present=excluded.future_present,creation_operation=excluded.creation_operation')
-      .run(id, JSON.stringify(metadata), present, session.creation?.createOperationId ?? null)
+    // SQLite maintains indexes for every column named by SET, even for equal keys.
+    // Only the physical column on this transaction's row can rule out a repair.
+    const creation = session.creation?.createOperationId ?? null
+    const storedKey = row.creationOperationBytes
+    const sameCreation = creation === null ? storedKey === null : storedKey != null && Buffer.from(creation).equals(storedKey)
+    const upsert = 'INSERT INTO sessions VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET json=excluded.json,future_present=excluded.future_present'
+    db.prepare(sameCreation
+      ? upsert + ' WHERE json IS NOT excluded.json OR future_present IS NOT excluded.future_present'
+      : upsert + ',creation_operation=excluded.creation_operation')
+      .run(id, JSON.stringify(metadata), present, creation)
     if (staleRuns.size) {
       const removeRun = db.prepare('DELETE FROM run_bindings WHERE run_id IS ? AND session_id=?')
       for (const runId of staleRuns) removeRun.run(runId, id)
