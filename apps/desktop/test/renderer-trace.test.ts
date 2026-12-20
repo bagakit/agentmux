@@ -19,6 +19,7 @@ import { RENDERER_TRACE_CATEGORIES, RENDERER_ALLOCATOR_TRACE_CATEGORIES, RENDERE
   parseRendererTraceResult, type RendererTraceResult } from '../../../packages/core/src/renderer-trace'
 import { writeRendererTrace } from '../../../packages/core/src/renderer-trace-cli'
 import { writeRendererV8Profile } from '../../../packages/core/src/renderer-v8-profile-cli'
+import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { compileRendererProfileCli } from '../../../packages/core/test/helpers/renderer-profile-cli'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
@@ -119,6 +120,32 @@ it.each(['attached', 'devtools'] as const)('refuses a pre-existing %s owner with
   await expect(f.tracer.capture(input())).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   expect(f.debuggerClient.attach).not.toHaveBeenCalled(); expect(f.debuggerClient.detach).not.toHaveBeenCalled()
   expect(f.state[kind]).toBe(true)
+})
+it('binds style invalidations to one explicit CLI and RPC capture, never an allocator or a later timeline', async () => {
+  const args = ['system', 'metrics', 'trace', 'capture', '--window-id', '1', '--web-contents-id', '2', '--generation', '3', '--pid', '4', '--creation-time', '1000', '--duration-ms', '1000', '--style-invalidations']
+  const invocation = await parseAgentMuxCliInvocation(args)
+  const requested = { ...input(), purpose: 'style-invalidations' } as const
+  expect(invocation.params).toEqual(requested)
+  expect(rpcControlRequest('system.metrics.trace.capture', invocation.params)).toMatchObject(requested)
+  await expect(parseAgentMuxCliInvocation([...args, '--memory-allocators'])).rejects.toThrow()
+  expect(() => parseRendererTraceInput({ ...requested, includedCategories: ['*'] })).toThrow()
+  vi.useFakeTimers()
+  const f = fixture()
+  const pending = f.tracer.capture(requested)
+  await vi.advanceTimersByTimeAsync(1000)
+  const capture = await pending
+  expect(capture).toMatchObject({ purpose: 'style-invalidations', status: 'completed', scope: 'chromium-target-related-timeline' })
+  expect(capture.requestedCategories).toEqual([...RENDERER_TRACE_CATEGORIES,
+    'disabled-by-default-devtools.timeline.invalidationTracking', 'disabled-by-default-blink.debug.display_lock', 'accessibility'])
+  expect(f.debuggerClient.sendCommand.mock.calls[0]![1]).toMatchObject({ traceConfig: { includedCategories: capture.requestedCategories } })
+  expect(capture).not.toHaveProperty('memoryDump')
+  expect(methods(f)).not.toContain('Tracing.requestMemoryDump')
+  expect(() => parseRendererTraceResult(capture, input())).toThrow()
+  expect(() => parseRendererTraceResult({ ...capture, memoryDump: {} })).toThrow()
+  expect(() => parseRendererTraceResult({ ...capture, purpose: 'custom' })).toThrow()
+  const standard = await finish(f)
+  expect(standard.requestedCategories).toEqual([...RENDERER_TRACE_CATEGORIES])
+  expect(() => parseRendererTraceResult(standard, requested)).toThrow()
 })
 it('requests native triggering stacks while retained category facts remain independent of the current producer', async () => {
   vi.useFakeTimers()
@@ -364,7 +391,10 @@ it('retains the original V8 writer contract after extracting its atomic publishi
   await expect(writeRendererV8Profile(path, { capture })).rejects.toMatchObject({ code: 'EEXIST' })
 })
 it('delivers a raw trace larger than the old 8 MiB limit through actual tracer, metrics, Unix and compiled public CLI exactly once per request', async () => {
-  const root = resolve(import.meta.dirname, '../../..'), directory = join(process.env.PROFILE_UNIT_OUTPUT!, 'port-cli')
+  const root = resolve(import.meta.dirname, '../../..')
+  const sandbox = await mkdtemp(join(tmpdir(), 'amux-trace-'))
+  disposers.push(() => rm(sandbox, { recursive: true, force: true }))
+  const directory = join(process.env.PROFILE_UNIT_OUTPUT ?? sandbox, 'port-cli')
   await mkdir(directory, { recursive: true })
   const frozen = process.env.AGENTMUX_PERFORMANCE_SOURCES ? JSON.parse(readFileSync(process.env.AGENTMUX_PERFORMANCE_SOURCES, 'utf8')) : {}
   const executable = await compileRendererProfileCli(root, directory, frozen, process.env.AGENTMUX_PERFORMANCE_LOADED)
@@ -384,12 +414,13 @@ it('delivers a raw trace larger than the old 8 MiB limit through actual tracer, 
   expect(parseRpcControlResult('system.metrics.trace.capture', body, parsed.params)).toEqual(body)
   expect(rpcControlRequest('system.metrics.trace.capture', parsed.params)).toMatchObject({ operation: 'metrics.trace.capture', ...input() })
   expect(() => parseRpcControlResult('system.metrics.trace.capture', body, { ...parsed.params, target: { ...target, generation: 4 } })).toThrow()
-  const socketPath = join(process.env.PROFILE_NAMESPACE!, 'trace.sock'), server = new AgentMuxControlServer({ coreClients: () => [], metrics: port }, socketPath)
+  const socketPath = join(process.env.PROFILE_NAMESPACE ?? sandbox, 'trace.sock'), server = new AgentMuxControlServer({ coreClients: () => [], metrics: port }, socketPath)
   await server.start(); disposers.push(() => server.stop())
+  const preload = process.env.PROFILE_PRE_IMPORT_MODULE ? ['--import', process.env.PROFILE_PRE_IMPORT_MODULE] : []
   async function cli(extra: string[]) {
     return await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn(process.execPath, ['--import', process.env.PROFILE_PRE_IMPORT_MODULE!, executable, '--endpoint', 'unix://' + socketPath, ...args, ...extra], {
-        env: { ...process.env, PROFILE_PRE_IMPORT: join(directory, 'cli-pre-import-' + captureTrace.mock.calls.length + '.json') }, stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(process.execPath, [...preload, executable, '--endpoint', 'unix://' + socketPath, ...args, ...extra], {
+        env: objectCliEnvironment(sandbox, { PROFILE_PRE_IMPORT: join(directory, 'cli-pre-import-' + captureTrace.mock.calls.length + '.json') }), stdio: ['ignore', 'pipe', 'pipe'] })
       let stdout = '', stderr = ''; child.stdout.on('data', data => { stdout += data }); child.stderr.on('data', data => { stderr += data })
       child.once('error', reject); child.once('exit', code => resolve({ code, stdout, stderr }))
     })
@@ -408,10 +439,11 @@ it('delivers a raw trace larger than the old 8 MiB limit through actual tracer, 
   expect(original.trace!.bytes).toBe(gzipSync(f.state.raw).length); expect(original.trace!.sha256).toBe(sha(gzipSync(f.state.raw)))
   expect(Buffer.byteLength(first.stdout)).toBeLessThan(RENDERER_TRACE_MAX_BYTES)
   expect(Buffer.compare(await readFile(output), f.state.raw)).toBe(0)
-  const failed = await cli(['--output', output])
+  const failed = await cli(['--style-invalidations', '--output', output])
   await writeFile(join(directory, 'existing-output-cli.json'), JSON.stringify(failed))
   expect(failed.code, 'Raw public CLI reply: existing-output-cli.json; stderr: ' + failed.stderr.slice(0, 2048)).toBe(1)
   const second = await captureTrace.mock.results[before + 1]!.value
+  expect(second.purpose).toBe('style-invalidations')
   expect(JSON.parse(failed.stdout)).toMatchObject({ ok: false, result: { capture: second }, outputError: { code: 'EEXIST' } })
   expect(captureTrace.mock.calls.length - before).toBe(2)
   expect(methods(f).filter(method => method === 'Tracing.start')).toHaveLength(before + 2)
@@ -500,7 +532,7 @@ it('allocator purpose follows actual Core Unix RPC and source CLI into original 
   const f = fixture(); f.state.raw = allocatorJSON()
   const port = createResourceMetricsPort({ sampler: {} as never, currentWindow: () => target, tracer: f.tracer })
   // Darwin Unix sockets need a short path even when the task's TMPDIR is long.
-  const namespace = await mkdtemp('/tmp/amux-alloc-'), server = new AgentMuxControlServer({ coreClients: () => [], metrics: port }, join(namespace, 'c.sock'))
+  const namespace = await mkdtemp(join(tmpdir(), 'amux-alloc-')), server = new AgentMuxControlServer({ coreClients: () => [], metrics: port }, join(namespace, 'c.sock'))
   await server.start(); disposers.push(async () => { await server.stop(); port.dispose(); await rm(namespace, { recursive: true, force: true }) })
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(AGENTMUX_|CTXMUX_|CODEX_|ELECTRON_|NODE_OPTIONS$)/u.test(key)))
   for (const [key, name] of Object.entries({ HOME: 'home', CODEX_HOME: 'codex', AGENTMUX_RUNTIME_DIRECTORY: 'runtime',
