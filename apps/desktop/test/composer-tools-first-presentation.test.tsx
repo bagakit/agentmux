@@ -58,9 +58,12 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
   await act(async()=>root.render(<WorkspaceWorkbench workspaceId="workspace" visible/>))
   await act(async()=>useAppStore.getState().applyEvent(questionRefusalEvent(b,'original-question-op')))
   const initialCosts={allTools:host.querySelectorAll('.composer-tools').length,agentTools:['a','b','c'].filter(id=>region(id).querySelector('.composer-tools')).length,
-   launcherTools:region('launcher').querySelectorAll('.composer-tools').length,svg:host.querySelectorAll('svg').length,dom:host.querySelectorAll('*').length,
+   launcherTools:host.querySelectorAll('[data-workbench-region-id="region-launcher"] .composer-tools').length,svg:host.querySelectorAll('svg').length,dom:host.querySelectorAll('*').length,
    agentBodies:host.querySelectorAll('.agent-surface').length,richEditors:host.querySelectorAll('[contenteditable="true"]').length,
    mailbox:host.querySelectorAll('.composer-mailbox').length,contextChips:host.querySelectorAll('.composer__context').length,contextCards:host.querySelectorAll('.composer__context-card').length}
+  expect(useAppStore.getState().tabs.launcher?.regions['region-launcher']?.kind).toBe('launcher')
+  expect(region('launcher'), 'An unvisited Launcher-only Tab has no mounted Region').toBeNull()
+  expect(initialCosts.launcherTools).toBe(0)
   expect(initialCosts.contextChips,'Actual hidden Composers must not prebuild context chips').toBe(1)
   expect(initialCosts.contextCards,'Actual hidden Composers must not prebuild context cards').toBe(1)
   expect(useAppStore.getState().questionReplies.b?.[key]?.phase,'Original hidden background reply reconciliation must still execute').toBe('rejected')
@@ -144,9 +147,9 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
   expect(region('b').querySelector('[data-native-port="b"]')?.getAttribute('data-run')).toBe(b.control.run.runId)
   expect(port.mounts.b).toBe(1);expect(send).not.toHaveBeenCalled()
   expect(port.retires).toEqual({})
-  expect(initialCosts.launcherTools,'The Workbench mounts the Launcher on its first presentation').toBe(0)
   await activate('launcher')
   const launcher = region('launcher')
+  expect(launcher, 'First presentation mounts the original Launcher').not.toBeNull()
   const expandAgents = launcher.querySelector<HTMLButtonElement>('[aria-label="Expand Agents"]')
   if (expandAgents) await click(expandAgents)
   const launcherTools = launcher.querySelector<HTMLElement>('.composer-tools')!
@@ -170,6 +173,8 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
   // The editor schedules a focus request on the next frame when its tab returns.
   await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) })
   const retained = document.querySelector<HTMLInputElement>('[aria-label="Find commands"]')
+  expect(region('launcher')).toBe(launcher)
+  expect(launcher.querySelector('[aria-label="Agent prompt"]')).toBe(launcherEditor)
   expect(retained, 'Returning to the same Launcher restores the open command query').not.toBeNull()
   expect(retained!.value).toBe('status')
   expect(document.activeElement).not.toBe(retained)
@@ -193,7 +198,7 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
    resumedSearch.focus()
    resumedSearch.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))
   })
-  await vi.waitFor(() => expect(document.activeElement).toBe(launcherCommand))
+  await act(async () => { await vi.waitFor(() => expect(document.activeElement).toBe(launcherCommand)) })
   await activate('a'); await activate('launcher')
   await vi.waitFor(() => expect(document.activeElement).toBe(launcherEditor))
   expect(useAppStore.getState().agentComposerDrafts.b).toBe(editedDraft)
