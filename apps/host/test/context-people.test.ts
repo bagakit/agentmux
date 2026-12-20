@@ -583,3 +583,67 @@ it('never fills a dated, continued backfill or topic from unrelated recent autho
   await owner.call('context.collect', { source }, caller)
   expect(senderProfiles).toHaveBeenCalledTimes(1)
 })
+
+it('publishes one late profile refresh for the original source after commit, reusable on reopen', async () => {
+  const { owner, senderProfiles, open, close } = fixture([message(1,'a'),message(2,'b')])
+  const delayed = Promise.withResolvers<void>()
+  senderProfiles.mockImplementationOnce(async (_, ids, current) => {
+    await delayed.promise
+    await current()
+    return ids.map(senderId => ({senderId,avatarDataUrl,name:'Confirmed'}))
+  })
+  const receipt = await owner.call('context.collect',{source},caller)
+  const before = await owner.call('context.history',read,caller)
+  expect(before.people?.every(row => !row.avatarDataUrl)).toBe(true)
+  const changed = vi.fn()
+  const dispose = owner.watch(changed, () => {}, new AbortController().signal)
+  delayed.resolve()
+  await nextTurn()
+  expect(changed.mock.calls).toEqual([[{kind:'collection',source}]])
+  dispose()
+  expect((await owner.call('context.sources',{source},caller)).sources[0]?.revision).toBe(receipt.revision)
+  const after = await owner.call('context.history',read,caller)
+  expect(after.events).toEqual(before.events)
+  expect(after.people?.map(row => row.avatarDataUrl)).toEqual([avatarDataUrl,avatarDataUrl])
+  close()
+  expect(await open().owner.call('context.history',read,caller)).toEqual(after)
+  expect(senderProfiles).toHaveBeenCalledOnce()
+})
+
+it.each(['invalid','revoked'])('ignores a late %s profile response without publishing a second collection', async mode => {
+  const { owner, senderProfiles, store } = fixture([message(1)])
+  const delayed = Promise.withResolvers<void>()
+  senderProfiles.mockImplementationOnce(async () => {
+    await delayed.promise
+    return [{senderId:'same', avatarDataUrl: mode === 'invalid' ? 'https://external.invalid/picture' : avatarDataUrl}]
+  })
+  await owner.call('context.collect',{source},caller)
+  if (mode === 'revoked') {
+    store.sources.configure({source,enabled:false,retention:'full'})
+    store.sources.configure({source,enabled:true,retention:'full'})
+  }
+  const changed = vi.fn()
+  const dispose = owner.watch(changed, () => {}, new AbortController().signal)
+  delayed.resolve()
+  await nextTurn()
+  dispose()
+  expect(senderProfiles).toHaveBeenCalledOnce()
+  expect(changed).not.toHaveBeenCalled()
+  expect((await owner.call('context.history',read,caller)).people?.[0]).not.toHaveProperty('avatarDataUrl')
+})
+
+it('looks up the confirmed author of a shared original on a personal reread without querying changed identities', async () => {
+  const events = [message(1,'first'),message(2,'second')]
+  const { owner, store, senderProfiles } = fixture(events)
+  const target = {spaceId:'space',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'motes',workspacePath:'/homes'}}
+  const grant = {subscriptionId:'shared',source,target,userId:'local'} as const
+  store.grant(grant,'identity')
+  store.append(store.get(grant.subscriptionId).subscription,null,{events,cursor:'live',more:false})
+  events[1] = message(2,'different')
+  await owner.call('context.collect',{source},caller)
+  await nextTurn()
+  expect(senderProfiles.mock.calls.map(args=>args[1])).toEqual([['first']])
+  const page = await owner.call('context.history',read,caller)
+  expect(page.people?.find(row=>row.senderId==='first')).toMatchObject({ avatarDataUrl })
+  expect(page.people?.find(row=>row.senderId==='second')).not.toHaveProperty('avatarDataUrl')
+})
