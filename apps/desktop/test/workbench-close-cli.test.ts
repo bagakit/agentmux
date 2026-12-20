@@ -492,7 +492,8 @@ it.runIf(business).each(['placement', 'draft', 'observation', 'saving', 'failure
 
 it.runIf(business)('a lost Region close reply leaves the draft intact and storage retry reads the committed split without replay', async () => {
   const f = await fixture(), operationId = 'lost-file-region-reply'
-  const { unobserve, release } = await fileObservationFixture(f)
+  const { observe, start: startObservation, unobserve, release } = await fileObservationFixture(f)
+  const original = (await f.spatial.readForLayout())!.graph
   await f.api.files.observe('W', 'draft.txt', true)
   const target = { kind: 'region', displayWorkspaceId: 'W', groupId: 'G', tabId: 'target-tab', regionId: 'file-region' }
   const prepared = f.prepared(await f.cli('prepare', { operationId, target, keepAgentSessions: true }))
@@ -531,6 +532,32 @@ it.runIf(business)('a lost Region close reply leaves the draft intact and storag
   expect(tab.regions[target.regionId]).toBeUndefined()
   expect(unobserve).toHaveBeenCalledExactlyOnceWith('W', 'draft.txt')
   expect(release).toHaveBeenCalledTimes(1)
+  // Another writer restores the split through Core. No local openFile call can resume its watcher.
+  const { OrdinaryWorkspaceFiles, revisionFor } = await import('@agentmux/host/ordinary-files')
+  const workspace = state.config!.workspaces[0]!, files = new OrdinaryWorkspaceFiles()
+  const content = 'Changed while the file had no visible Region'
+  await writeFile(join(f.root, 'draft.txt'), content)
+  const read = vi.spyOn(f.api.files, 'read').mockImplementation((workspaceId, path) => {
+    if (workspaceId !== workspace.id || path !== 'draft.txt') throw Error('Unexpected file read target')
+    return files.read(workspace, path)
+  })
+  // Let the recovered Renderer finish staging its selection before the independent edit.
+  await (await import('../src/renderer/src/store.js')).checkpointSpatialWorkbench()
+  const saved = (await f.spatial.readForLayout())!
+  expect(saved.graph.regions.some(region => region.regionId === target.regionId)).toBe(false)
+  await f.spatial.commitLayout({ expectedRevision: saved.revision, graph: original })
+  await vi.waitFor(() => {
+    const reopened = f.store.getState()
+    expect(reopened.tabs[target.tabId]?.regions[target.regionId]).toMatchObject({ kind: 'file', path: 'draft.txt' })
+    expect(startObservation).toHaveBeenCalledTimes(2)
+    expect(reopened.documentIssues[f.key]).toMatchObject({ kind: 'changed',
+      observed: { path: 'draft.txt', content, revision: revisionFor(Buffer.from(content)) } })
+  }, { timeout: 5_000 })
+  expect(observe.mock.calls.map(([workspace, path]) => [workspace, path])).toEqual([['W', 'draft.txt'], ['W', 'draft.txt']])
+  expect(read).toHaveBeenCalledExactlyOnceWith('W', 'draft.txt')
+  expect(release).toHaveBeenCalledTimes(1)
+  expect(f.store.getState().documents[f.key]).toMatchObject({ content: 'Original unsaved content', revision: 'original-file-revision' })
+  expect(f.store.getState().dirtyDocuments[f.key]).toBe(true)
   expect(commits.mock.calls.slice(start).filter(([input]) => input.allowEntityRemoval)).toHaveLength(1)
   expect((await inspect())?.outcome).toBe('unknown')
   expect(f.stops).not.toHaveBeenCalled()
