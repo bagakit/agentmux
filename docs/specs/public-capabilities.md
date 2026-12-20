@@ -203,6 +203,8 @@ Hosted consumer 可为 `runtime.bootstrap` 与 `runtime.events` 选择 `sessions
 
 JSON-lines 单帧编解码和字节上限由 [public-rpc-frame.ts](../../packages/core/src/public-rpc-frame.ts) 持有；官方 [Performance 脚本](../../apps/desktop/resources/toolkit/performance.mjs) 复用该实现，并顺序等待 stdout drain。CLI 的同步订阅回调由 [agentmux.ts](../../packages/core/src/agentmux.ts) 限制实际待发送的字节：正常的 highWaterMark 回压仍接纳合法帧，积压超限才报告并释放这个读取者。显式取消或积压失败时，释放订阅后丢弃自身待发送的输出；正常结束时完整 flush。
 
+`builtin:agent-observation` 的 `toolkit.inspect`（内部 `toolkit.get`）和 `toolkit.watch` 共用 `agentmux.toolkit.v1`。[服务端](../../packages/core/src/public-rpc-wire.ts)默认只发 `at` 和 `outputTokens` 两个桶字段，保留整窗统计。原始 JSON-RPC 读者可在 `params` 声明 `acceptThroughputBuckets: true`，接收来源提供的逐桶 `reports` 和可选 `input`。该选项仅适用于这两项只读请求。[Core 客户端](../../packages/core/src/public-rpc-client.ts)和 CLI 自动协商。旧服务在建立读取前以 `-32602` 和 `INVALID_CONTROL_REQUEST` 拒绝参数且无操作失败回执时，客户端沿原目标去掉该选项重试一次。无效结果、权限拒绝与订阅建立后的错误不触发重试。[分桶校验](../../packages/core/src/output-throughput.ts)保留[来源未提供的覆盖缺口](../design/behavior/settings-and-observation.md#原生用量与输出速度)。
+
 typed Metrics 由 [metrics.ts](../../packages/core/src/metrics.ts) 校验，Settings 的不透明叶子由 [settings-resource-json.ts](../../packages/core/src/settings-resource-json.ts) 校验；[control-codec.ts](../../packages/core/src/control-codec.ts) 对 Host Test／list 与 Executor Refresh 的外层不再按整个回执限制深度。行为边界见 [Toolkit 与官方 Performance](../design/behavior/settings-and-observation.md#toolkit-与官方-performance-工具)；实际脚本、公开 CLI／Unix 往返及变异验证的入口为 [verify-performance-protocol-boundaries.mjs](../../apps/desktop/scripts/verify-performance-protocol-boundaries.mjs)。
 
 ### 设备与移动连接
