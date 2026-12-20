@@ -1,5 +1,33 @@
 {
   "benchmarks": {
+    "agent-inspection-cost": {
+      "config": "packages/core/test/vitest.cli-cost.config.mts",
+      "scenario": "Inspect exact Session IDs with and without a known route Host through the public service.",
+      "invariant": "Known routes read no unrelated Host. Repeated name reads avoid copying the full layout.",
+      "adversary": "Grow duplicate owners and unrelated spatial resources, then replace the backing source.",
+      "samples": {
+        "route-1": [
+          "unscopedReads",
+          "scopedReads",
+          "directories"
+        ],
+        "route-32": [
+          "unscopedReads",
+          "scopedReads",
+          "directories"
+        ],
+        "labels-1": [
+          "graphDecodes",
+          "layoutReads",
+          "verifiedReplies"
+        ],
+        "labels-1000": [
+          "graphDecodes",
+          "layoutReads",
+          "verifiedReplies"
+        ]
+      }
+    },
     "cli-imports": {
       "config": "packages/core/test/vitest.cli-cost.config.mts",
       "scenario": "Launch fresh CLI processes for help and a real Unix RPC to a missing endpoint.",
@@ -360,6 +388,7 @@
     "amux-catalog": "packages/core/test/amux-protocol-catalog.test.ts",
     "permission-owner": "packages/core/test/permission-hook-core.test.ts",
     "pending-interaction-metadata": "packages/core/test/persistent-metadata-amplification.test.ts",
+    "agent-inspection-cost": "packages/core/test/cli-remote-semantics.test.ts",
     "cli-imports": "packages/core/test/cli-module-graph.test.ts",
     "cold-cli-history": "packages/core/test/cli-native-history-import-boundary.test.ts",
     "conversation-background-admission": "packages/core/test/conversation-background-reading.test.ts",
@@ -573,6 +602,7 @@
       "backup-session-witness",
       "native-capture-isolation",
       "pending-interaction-metadata",
+      "agent-inspection-cost",
       "cli-imports",
       "conversation-background-admission",
       "a2a-idle-retry",
@@ -817,5 +847,5 @@
       "context-reactions"
     ]
   },
-  "revision": "b5822e1a6354a39cf7da597a0aad337bf760210ed586e88455b48a0d7671ca9f"
+  "revision": "95f14c533f5c26955e537e78e2ed5d5745ae6a3120ca6cc718969999ab1b4433"
 }
