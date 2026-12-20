@@ -262,6 +262,8 @@ export function settleWorkbenchClose(original: AppState, current: AppState, reco
   const previous = original.tabs[tabId]
   const removed = new Set(proposal.projection.removedRegions)
   if (graph) {
+    // Placement can precede the Region record, including in a newly promoted Tab.
+    for (const tab of graph.tabs) for (const id of tab.regionIds) removed.delete(id)
     for (const region of graph.regions) removed.delete(region.regionId)
     for (const tab of Object.values(current.tabs)) for (const id of Object.keys(tab.regions)) removed.delete(id)
   }
