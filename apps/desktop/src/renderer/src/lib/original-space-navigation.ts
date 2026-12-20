@@ -9,6 +9,8 @@ import { createWorkbenchViewLayout, closeWorkbenchRegion, regionIds, splitWorkbe
   type WorkspaceLayout, type WorkbenchViewLayout } from '@agentmux/layout'
 import type { AppConfig, WorkspaceRecord, FileDocument } from '../../../shared/contracts'
 import type { SourceAgentLocation, SpaceMountRecord, SpaceMountView } from '../../../shared/space-mount'
+import { originalSourceGroupProjectionId, originalSourceRegionProjectionId, originalSourceSessionId,
+  originalSourceTabProjectionId, originalSourceWorkspaceId, sourceSessionPrefix, sourceWorkspacePrefix } from '../../../shared/original-source-address'
 import { originalFolderSpaces, spaceMountKey } from '../../../shared/space-mount'
 import { mountedSpaceInput, mountedSpaceInputs, mountedSpaceRegions, mountedRegionKey, acceptsMountedSnapshot, mountedSpaceTarget, editMountedSpaceInput, type MountedSpaceInput } from './space-mount-view'
 import { documentKey, sourceRegionProjectionReference, type WorkbenchTab, type WorkbenchNavigationTab, type FileWorkbenchSurface, fileDocumentKey } from './workbench-tabs'
@@ -38,16 +40,7 @@ export type OriginalSpaceSelectionState = {
 }
 export type OriginalSourceEntry = { key: string; target: SpaceMountRecord; input: MountedSpaceInput | undefined; issue?: string | undefined }
 
-const sourceWorkspacePrefix = 'original-source-workspace:'
-const sourceTabPrefix = 'original-source-tab:'
-const sourceRegionPrefix = 'original-source-region:'
-const sourceGroupPrefix = 'original-source-group:'
-type SourceProjectionLocation = Pick<SpaceMountRecord, 'reference' | 'zoneId' | 'workspaceId'> & Partial<Pick<SpaceMountRecord, 'hostId'>>
-const qualified = (prefix: string, target: SourceProjectionLocation, id: string) => prefix + JSON.stringify([target.reference.runtimeId, target.reference.spaceId, target.zoneId, id])
-export const originalSourceWorkspaceId = (target: SourceProjectionLocation) => qualified(sourceWorkspacePrefix, target, target.workspaceId)
-export const originalSourceTabProjectionId = (target: SourceProjectionLocation, tabId: string) => qualified(sourceTabPrefix, target, tabId)
-export const originalSourceRegionProjectionId = (target: SourceProjectionLocation, regionId: string) => qualified(sourceRegionPrefix, target, regionId)
-export const originalSourceGroupProjectionId = (target: SpaceMountRecord, groupId: string) => qualified(sourceGroupPrefix, target, groupId)
+export { originalSourceWorkspaceId, originalSourceTabProjectionId, originalSourceRegionProjectionId, originalSourceGroupProjectionId, originalSourceSessionId }
 export const originalSourceDisplayGroup = (position: NonNullable<SourceAgentLocation['position']>) => JSON.stringify([position.displayWorkspaceId, position.groupId])
 export const isOriginalSourceWorkspaceProjection = (workspaceId: string) => workspaceId.startsWith(sourceWorkspacePrefix)
 /** A projected Workspace is a private display address. Its local catalog deliberately has no original Zone. */
@@ -451,16 +444,12 @@ export function originalSourceLauncherExecution(state: OriginalSpaceSelectionSta
     agentTarget: { hostId: resource.hostId, runtimeId: entry.target.reference.runtimeId } }
 }
 
-const sourceSessionPrefix = 'original-source-member:'
 export function isOriginalSourceSession(id: string | null): id is `${typeof sourceSessionPrefix}${string}` {
   return id?.startsWith(sourceSessionPrefix) ?? false
 }
 /** Canonical draft/queue owner: execution identity, never a movable Space/Tab/Region presentation address. */
 export function originalSourceInputOwnerKey(runtimeId: string, agentSessionId: string): string {
   return JSON.stringify([runtimeId, agentSessionId])
-}
-export function originalSourceSessionId(target: SpaceMountRecord, tabId: string, regionId: string, agentSessionId: string): string {
-  return sourceSessionPrefix + JSON.stringify([target.reference.runtimeId, target.reference.spaceId, tabId, regionId, agentSessionId])
 }
 type OriginalSourceSnapshot = Pick<SpaceSnapshot, 'reference' | 'scope'>
 function sourceObservation(state: OriginalSpaceSelectionState, key: string): SpaceSnapshot | undefined {

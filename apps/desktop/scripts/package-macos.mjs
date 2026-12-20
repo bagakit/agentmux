@@ -1,5 +1,6 @@
 import { publishPackageArtifact } from '../../../scripts/package-artifact-publisher.mjs'
 import { privatePackageSmokeEnvironment, preservePackageSmokeFailure } from './package-smoke-context.mjs'
+import { bindingDiagnostics, bindingSummary } from './package-binding-diagnostics.mjs'
 import { updateRoute } from '../src/shared/update-policy.ts'
 import { hashRuntimeArtifact } from './update-identity.mjs'
 import { spawn } from 'node:child_process'
@@ -961,7 +962,7 @@ export async function installApplication(appPath, { intent = installIntent, home
   coldRuntime = coldRuntimeRequested, reviewedRuntime, confirmRestart, installationPath = canonicalInstallPath(homeDirectory), runtimeEnvironment } = {}) {
   const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
     requestRuntimeRestart, stopAndPrepareRestart, waitForColdListener, notifyRestartIssue,
-    prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion, unconfirmedRunRegions } = await import('./package-runtime-upgrade.mjs')
+    prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
   assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
@@ -1381,14 +1382,14 @@ export async function installApplication(appPath, { intent = installIntent, home
         unconfirmed.push('Complete Survey continuity is unconfirmed because an original or restored stored preference observation is unavailable.')
       else if (observed.workbench.survey.pageReferences === undefined || before && before.workbench.survey.pageReferences === undefined)
         unconfirmed.push('Survey Page reference continuity is unconfirmed because an original or restored stored Page reference observation is unavailable.')
-      const unboundRegions = before ? unconfirmedRunRegions(before.workbench) : []
-      if (unboundRegions.length > 0)
-        unconfirmed.push(`Run continuity is unconfirmed for Regions that had no confirmed Run before the update: ${unboundRegions.join(', ')}.`)
+      const bindings = before && bindingDiagnostics(before.workbench)
+      if (bindings) unconfirmed.push(bindingSummary(bindings))
       if (workbenchContinuity?.sourceProjections.unconfirmedTabIds.length)
         unconfirmed.push('The original workbench was restored; the original Core source of one or more appended Tabs is unconfirmed.')
       if (unconfirmed.length > 0) return { intent, ui: {
         status: 'unknown', path: destination, observation: observed, terminalRebindings,
         reason: `The candidate GUI is active. ${unconfirmed.join(' ')}`,
+        ...(bindings && { unconfirmedBindings: bindings }),
         continuity: { before, after: observed },
         ...(workbenchContinuity ? { workbenchContinuity } : {}) }, native }
       return { intent, ui: { status: 'committed', main: observed.main, path: destination, observation: observed,
@@ -1461,6 +1462,7 @@ export function reportInstallTransaction(result) {
   const output = result.ui.continuityBaseline === 'outgoing-preflight'
     ? { ...result, ui: { ...result.ui, continuity: undefined } } : result
   process.stdout.write(`install_transaction=${JSON.stringify(output)}\n`)
+  if (result.ui.unconfirmedBindings) process.stdout.write(bindingSummary(result.ui.unconfirmedBindings) + '\n')
   if (result.native.status === 'deferred') process.stdout.write(`Native update deferred: ${result.native.reason} The existing Runtime and Runs were not replaced.\n`)
 }
 

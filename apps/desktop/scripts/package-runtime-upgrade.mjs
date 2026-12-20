@@ -1,3 +1,4 @@
+import { unconfirmedRunRegions } from './package-binding-diagnostics.mjs'
 import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES } from '@agentmux/core/control'
 import { parseDesktopClientObservationForInstall as parseDesktopClientObservation } from '../src/shared/client-observation.ts'
 import { execFile, spawn } from 'node:child_process'
@@ -843,15 +844,7 @@ export async function observeUiClient(appPath) {
   return parseDesktopClientObservation(JSON.parse(stdout))
 }
 
-export function unconfirmedRunRegions(workbench) {
-  return workbench.tabs.flatMap(tab => tab.regions.filter(region => {
-    // An attached Agent can outlive the Session observation. Its SID alone cannot identify a Run.
-    if (region.kind === 'agent' && region.phase === 'attached')
-      return region.control?.kind !== 'agent' || region.control.agentSessionId !== region.sessionId
-    return (region.kind === 'agent' || region.kind === 'terminal') && region.processState === 'running' && !region.control
-  })
-    .map(region => region.regionId))
-}
+export { unconfirmedRunRegions }
 
 function localWorkbenchRunIds(observation, includeRawBindings = false) {
   const ids = new Set()
