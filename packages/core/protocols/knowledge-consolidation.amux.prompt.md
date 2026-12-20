@@ -36,8 +36,8 @@ Resolve conflicts by authority, scope and effective date. Ignore retrieval order
 ## maintain
 
 ~~~text
-If plausible explanations change the action, predict what would differ. Check the smallest authorized record that could prove you wrong. Keep gaps open and continue unaffected work.
-Correct the relevant existing note or entry when future work changes. Keep source, date, scope and evidence links. Keep the condition that changes the decision and its exceptions.
+Predict where alternatives differ. What could both miss? Check the smallest authorized record that could prove you wrong. Keep gaps open and continue unaffected work.
+Correct the relevant existing note or entry when future work changes. Keep source, date, scope and evidence links from first failure to verified outcome. Keep the condition that changes the decision and its exceptions.
 
 Change topic.md only when the goal, next action, decision or evidence path changes. On confirmed closure, replace the open item with its outcome or link. Link a recurring log once.
 ~~~
@@ -58,7 +58,7 @@ Compare only authorized originals. Check the closest entry and later corrections
 
 ~~~text
 What did the user choose, and what did the task require? Cite stated reasons. Treat inferred motives as hypotheses.
-If a verified result contradicts the method, check which version was found and followed. Check competing predictions against a distinguishing case in the authorized evidence. Leave unsupported causes open. Revise only the disproved condition and its direct consequences. Say when to change action, when it could backfire and how to tell if it helped.
+Trace a verified failure to the first unsupported decision. Identify the version found and followed. Fix only the disproved condition and its consequences. Say what to check where it changes the action, what to do either way and how to tell if it helped. Leave one-off values at the source and uncertain causes open.
 ~~~
 
 ## integrate
