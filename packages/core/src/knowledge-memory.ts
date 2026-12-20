@@ -1,6 +1,9 @@
+import type { Root, RootContent } from 'mdast'
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
 import { AgentMuxError } from './errors.js'
-import { observeKnowledgeFile, reconcile, uniqueWholeLines, parseKnowledgeCorrection, publishKnowledgeFile, sameKnowledgeZone,
-  type KnowledgeEdit, type KnowledgeObservation } from './knowledge-correction.js'
+import { observeKnowledgeFile, reconcile, withinMemoryScope, isolatedMemoryEntry, parseKnowledgeCorrection, publishKnowledgeFile, sameKnowledgeZone,
+  type KnowledgeEdit, type KnowledgeObservation, type MemoryNeighbor } from './knowledge-correction.js'
 import { isNoteMarkdownPath } from './note-format-metadata.js'
 import { fileUploadRevision, parseFileReadResource, type FileReadResource } from './public-rpc-files.js'
 import type { AgentMuxRpcClient } from './public-rpc-client.js'
@@ -9,12 +12,11 @@ import { rpcRecord, rpcString } from './rpc-data.js'
 type Client = Pick<AgentMuxRpcClient, 'call'>
 type Kind = 'replace' | 'withdraw' | 'reinstate'
 type SubjectScope = { kind: 'project' | 'mote' | 'topic' | 'session'; id: string; key: string }
-type Neighbor = { scopeRef: string; text?: string }
 type Address = { index: FileReadResource; scopeRef: string | SubjectScope; spaceId?: string }
 export type MemoryRequest = Address & (
   | { action: 'inspect'; includeContent?: boolean | 'entry' }
   | { action: 'begin'; kind: Kind; sourceRef: string; path: string; indexRevision: string; previousLine: string | null; previousTicket?: string; keepLines?: string[] }
-  | { action: 'finish'; ticket: string; draft: KnowledgeEdit | null; preserve?: Neighbor[] }
+  | { action: 'finish'; ticket: string; draft: KnowledgeEdit | null; preserve?: MemoryNeighbor[] }
 )
 export type MemoryResult = {
   scopeRef: string; ticket?: string; kind?: Kind; path?: string; indexRevision?: string
@@ -141,7 +143,7 @@ export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: 
   if (action === 'begin') {
     const path = pathOf(p.path)
     const previousLine = p.previousLine === null ? null : rpcString(p.previousLine, 'Exact old index line')
-    if (previousLine !== null && (!previousLine.trim() || previousLine.includes('<!-- amux-memory:') || !previousLine.includes(path))) fail('Use one exact line containing the path, or previousTicket for a managed line.')
+    if (previousLine !== null && (!previousLine.trim() || previousLine.includes('<!-- amux-memory:') || !previousLine.includes(path))) fail('Use one exact line pointing to the path, or previousTicket for a managed line.')
     if (p.keepLines !== undefined && (!Array.isArray(p.keepLines) || p.previousTicket !== undefined))
       return fail('Only first registration can distinguish ordinary sibling navigation.')
     const keepLines = (p.keepLines as unknown[] | undefined)?.map(item => rpcString(item, 'Exact neighboring line'))
@@ -162,44 +164,36 @@ export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: 
   return { ...base, action, ticket, draft, preserve }
 }
 
-// Only explicit, standalone tags define boundaries. Never infer them from prose.
-function taggedRows(body: string) {
-  return [...body.matchAll(/^- `memory:([^`\r\n]+)`[^\r\n]*/gmu)]
-}
-function isolated(rows: ReturnType<typeof taggedRows>, key: string) {
-  const hits = rows.filter(row => row[1] === key)
-  if (!hits.length) return undefined
-  const tag = '- `memory:' + key + '` '
-  const row = hits[0]!
-  return hits.length === 1 && row[0].startsWith(tag) && row[0].slice(tag.length).trim() ? row : null
-}
-
-function withinScope(previous: Marker, edit: KnowledgeEdit, preserve: Neighbor[],
-  original: string, candidate: string) {
-  const before = taggedRows(original), after = taggedRows(candidate)
-  const key = previous.scope
-  const from = isolated(before, key), to = isolated(after, key)
-  if (from === null || to === null) return false
-  if (from) {
-    // A tagged rule can change in place or be withdrawn as a whole, including on retry.
-    const replacement = previous.kind === 'withdraw' ? edit.after.trim() : to?.[0]
-    if (!replacement?.includes(edit.after.trim())) return false
-    if (original.slice(0, from.index) + replacement + original.slice(from.index + from[0].length) !== candidate) return false
-  } else {
-    // Legacy prose or first registration cannot borrow a match from another rule.
-    const others = (rows: typeof before) => rows.filter(row => row[1] !== key).map(row => row[0])
-    const neighbors = others(after)
-    if (others(before).join('\n') !== neighbors.join('\n')) return false
-    if (original === candidate && neighbors.some(row => row.includes(edit.after.trim()))) return false
-  }
-  return preserve.every(({ scopeRef, text }) => {
-    const row = isolated(before, scopeRef)
-    if (row !== undefined) return row !== null && (text === undefined || text === row[0])
-    return !!text?.trim() && !taggedRows(text).length && uniqueWholeLines(original, text) && uniqueWholeLines(candidate, text)
-  })
-}
-
 const address = (request: Address) => ({ path: 'MEMORY.md', expectedResource: request.index })
+
+// Parse only the row about to be replaced. Labels and titles are not destinations.
+function routesTo(row: string, path: string) {
+  if (row.indexOf('](') !== row.lastIndexOf('](')) return false
+  const links: string[] = [], code: string[] = [], prose: string[] = []
+  const visit = (node: Root | RootContent): void => {
+    if (node.type === 'link' || node.type === 'image') links.push(node.url)
+    else if (node.type === 'inlineCode') code.push(node.value)
+    else if (node.type === 'text') prose.push(node.value)
+    else if ('children' in node) node.children.forEach(visit)
+  }
+  visit(unified().use(remarkParse).parse(row.trimStart()))
+  const exact = (target: string) => {
+    const relative = target.replace(/^\.\//u, '')
+    return relative === path || relative.startsWith(path + '#')
+  }
+  if (links.length || row.includes('](')) return links.length === 1 && exact(links[0]!)
+  // Older indexes use bare or quoted paths. A quoted filename can contain spaces.
+  for (const text of prose) {
+    const bare = text.replace(/"([^"]*)"|'([^']*)'/gu, (_, double, single) => { code.push(double ?? single); return ' ' })
+    for (let i = bare.indexOf(path); i >= 0; i = bare.indexOf(path, i + path.length)) {
+      const start = i >= 2 && bare.startsWith('./', i - 2) ? i - 2 : i
+      if ((!start || /[\s(<:（：]/u.test(bare[start - 1]!)) &&
+          /^(?:$|[\s)>#,:;，。；）：]|\.(?:\s|$))/u.test(bare.slice(i + path.length))) return true
+    }
+  }
+  return code.some(exact)
+}
+
 function editLine(body: string, previous: string | null, replacement: string, neighbors: Map<string, string>): string | null {
   if (previous === null) {
     const newline = body.includes('\r\n') ? '\r\n' : '\n'
@@ -253,7 +247,7 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
         const siblings = new Set(q.keepLines)
         // Replacing a whole row must not erase another inline link on it.
         const selected = q.previousLine
-        if (selected !== null && (siblings.has(selected) || selected.indexOf('](') !== selected.lastIndexOf('](')))
+        if (selected !== null && (siblings.has(selected) || !routesTo(selected, q.path)))
           return conflict('AMBIGUOUS_NAVIGATION')
         let hits = 0
         for (const row of rows) {
@@ -283,9 +277,9 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
         return { ...result, status: 'stale', code: 'INDEX_CHANGED' }
       const current: MemoryResult = { ...result, status: 'current', recall: 'current', entryRevision: doc.revision }
       if (q.includeContent === 'entry') {
-        const row = isolated(taggedRows(doc.content), q.scopeRef)
+        const row = isolatedMemoryEntry(doc.content, q.scopeRef)
         if (!row) return { ...current, code: 'ENTRY_NOT_ISOLATED' }
-        return { ...current, content: row[0] }
+        return { ...current, content: row }
       }
       return q.includeContent ? { ...current, content: doc.content } : current
     }
@@ -317,7 +311,7 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     }
     const change = await reconcile(client, {
       mode: 'apply', sourceRef: previous.ticket, scopeRef: q.scopeRef, ...(q.spaceId ? { spaceId: q.spaceId } : {}), entry
-    }, entry, (body, candidate) => withinScope(previous, entry, q.preserve ?? [], body, candidate))
+    }, entry, (body, candidate) => withinMemoryScope(previous.scope, previous.kind, entry, body, candidate, q.preserve))
     result.entry = change
     const revision = change.status === 'verified' ? change.savedRevision :
       change.status === 'current' ? change.observedRevision : null

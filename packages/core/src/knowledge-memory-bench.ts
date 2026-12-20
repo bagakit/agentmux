@@ -1,7 +1,7 @@
 import type { AgentMuxRpcClient } from './public-rpc-client.js'
 import { fileUploadRevision, type FileReadParams, type FileReadResource, type FileWriteParams } from './public-rpc-files.js'
 import { rpcRecord } from './rpc-data.js'
-import { correctKnowledge, parseKnowledgeCorrection, sameKnowledgeZone, type KnowledgeEdit } from './knowledge-correction.js'
+import { correctKnowledge, parseKnowledgeCorrection, reconcile, sameKnowledgeZone, withinMemoryScope, type KnowledgeEdit } from './knowledge-correction.js'
 import { manageKnowledgeMemory, memoryIndexForLaunch, parseMemoryRequest, type MemoryRequest } from './knowledge-memory.js'
 
 export type MemoryReview = Pick<MemoryRequest, 'scopeRef' | 'spaceId' | 'index'> & {
@@ -106,8 +106,9 @@ export async function reviewKnowledgeMemory(client: Pick<AgentMuxRpcClient, 'cal
           !line.startsWith(tag) || !line.slice(tag.length).trim() || /[\r\n]/u.test(line)))
         return { ...base, status: 'inconclusive' as const }
     }
-    const { entry: preview } = await correctKnowledge(client, { ...unregistered, mode: 'check',
-      scopeRef: request.scopeRef, ...(address.spaceId ? { spaceId: address.spaceId } : {}) })
+    const preview = await reconcile(client, {
+      ...unregistered, mode: 'check', scopeRef: request.scopeRef, ...(address.spaceId ? { spaceId: address.spaceId } : {})
+    }, entry, (body, candidate) => withinMemoryScope(request.scopeRef, 'review', entry, body, candidate))
     if (preview.observedRevision !== entry.expectedRevision || !['current', 'different'].includes(preview.status))
       return { ...base, status: 'inconclusive' as const }
     const current = await inspect()

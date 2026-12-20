@@ -5,6 +5,7 @@ import type { ScratchTopics } from './mote-resources.js'
 import type { WorkspaceRecord } from './content-types.js'
 import type { ScratchTopicSnapshot } from './mote-topic-model.js'
 import { scratchTopicPhysicalPath } from './mote-topic-model.js'
+import { directoryVolumeUuid } from './mote-directory-identity.mjs'
 import { resolveScratchTopicDirectory } from './mote-directories.js'
 import { topicContentSpaceId, topicContentZoneId } from './topic-categories.js'
 import type { TopicSpatialInspection, TopicSpatialPort } from './topic-knowledge.js'
@@ -13,7 +14,7 @@ const RECORD = '.agentmux/topic-promotion.json'
 type Stage = TopicPromotionReceipt['stage']
 type PromotionRecord = {
   version: 1; operationId: string; topicId: string; contentIdentity: string; zoneId: string;
-  device: string; inode: string; stage: Stage
+  device: string; inode: string; volumeUuid?: string; birthtimeNs?: string; stage: Stage
 }
 type Resources = Pick<ScratchTopics, 'read' | 'prepareMotePromotion' | 'promoteMoteDirectory'>
 const ongoing = new Map<string, Promise<unknown>>()
@@ -57,7 +58,9 @@ export class TopicPromotionOwner {
       const record = JSON.parse(await handle.readFile('utf8')) as PromotionRecord
       if (record.version !== 1 || record.topicId !== topicId || typeof record.operationId !== 'string' || !record.operationId ||
         typeof record.contentIdentity !== 'string' || typeof record.zoneId !== 'string' || !stages.includes(record.stage) ||
-        typeof record.device !== 'string' || typeof record.inode !== 'string')
+        typeof record.device !== 'string' || typeof record.inode !== 'string' ||
+        ((record.volumeUuid !== undefined || record.birthtimeNs !== undefined) &&
+          (typeof record.volumeUuid !== 'string' || !record.volumeUuid || typeof record.birthtimeNs !== 'string' || !record.birthtimeNs)))
         throw failure('The original promotion record is unconfirmed. Preserve it and its original Topic.', 'TOPIC_PROMOTION_RECORD_UNCONFIRMED')
       if (discovery) await this.assertOriginal(record, { directory, topic: discovery })
       else {
@@ -81,7 +84,11 @@ export class TopicPromotionOwner {
     if (!directory) throw failure('The original Topic directory is unavailable; its promotion is retained.', 'TOPIC_NOT_FOUND')
     const info = await lstat(directory, { bigint: true })
     const topic = observed?.topic ?? await this.resources.read(this.workspace(), record.topicId)
-    if (!info.isDirectory() || info.isSymbolicLink() || info.dev.toString() !== record.device || info.ino.toString() !== record.inode || !topic ||
+    const sameDevice = info.dev.toString() === record.device
+    const volume = record.volumeUuid && await directoryVolumeUuid(directory, info)
+    const sameVolume = volume ? volume === record.volumeUuid : sameDevice
+    if (!info.isDirectory() || info.isSymbolicLink() || !sameVolume || info.ino.toString() !== record.inode ||
+      (record.birthtimeNs !== undefined && info.birthtimeNs.toString() !== record.birthtimeNs) || !topic ||
       topicContentSpaceId(this.workspace(), topic) !== record.contentIdentity || topicContentZoneId(this.workspace(), topic) !== record.zoneId)
       throw failure('The original Topic identity changed. Keep both the content and this operation for inspection.', 'TOPIC_PROMOTION_IDENTITY_CONFLICT')
     return topic
@@ -101,8 +108,10 @@ export class TopicPromotionOwner {
       throw failure('This object is not a confirmed ordinary Topic. Inspect its original identity and promotion before applying.', 'TOPIC_TARGET_IS_MOTE')
     const directory = scratchTopicPhysicalPath(workspace, topic), info = await lstat(directory, { bigint: true })
     if (!info.isDirectory() || info.isSymbolicLink()) throw failure('The original Topic directory is unconfirmed.', 'TOPIC_PROMOTION_IDENTITY_CONFLICT')
+    const volumeUuid = await directoryVolumeUuid(directory, info)
     const record: PromotionRecord = { version: 1, operationId, topicId, contentIdentity: topicContentSpaceId(workspace, topic),
-      zoneId: original.zoneId, device: info.dev.toString(), inode: info.ino.toString(), stage: 'personality' }
+      zoneId: original.zoneId, device: info.dev.toString(), inode: info.ino.toString(), stage: 'personality',
+      ...(volumeUuid ? { volumeUuid, birthtimeNs: info.birthtimeNs.toString() } : {}) }
     const parent = join(directory, '.agentmux')
     await mkdir(parent, { recursive: true, mode: 0o700 })
     const parentInfo = await lstat(parent)

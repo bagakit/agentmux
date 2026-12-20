@@ -3,7 +3,8 @@ import { isScratchTopicId, scratchTopicDirectoryName, scratchTopicIdFromDirector
 import { createHash } from 'node:crypto'
 import { constants, lstat, mkdir, open, readdir, unlink } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 
 export const SCRATCH_DIRECTORY_IDENTITY_PATH = '.agentmux/directory-identity.json'
 export const SCRATCH_DIRECTORY_IDENTITY_PENDING_PATH = '.agentmux/directory-identity.pending.json'
@@ -12,6 +13,23 @@ const defaultHelper = process.env.AGENTMUX_WORKSPACE_MOVE_HELPER ?? resolve(impo
 const invalid = message => Object.assign(new Error(message), { code: 'DIRECTORY_IDENTITY_INVALID' })
 const same = (a, b) => a.dev === b.dev && a.ino === b.ino
 const hash = path => createHash('sha256').update(path).digest('hex')
+
+// Bind the same native directory observation to the caller's lstat. A macOS
+// mount number alone cannot identify a volume after a restart.
+const run = promisify(execFile)
+export async function directoryVolumeUuid(directory, info) {
+  if (process.platform !== 'darwin' || info.birthtimeNs <= 0n) return
+  // One local metadata probe. Failure can never certify a change of device.
+  const result = await run(defaultHelper, ['--directory-location', directory],
+    { timeout: 1000, maxBuffer: 16_384 }).catch(() => undefined)
+  if (!result) return
+  const fields = /^(-?\d+) -?\d+ (\d+) (-?\d+)\.(\d{9}) (-|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\n/u.exec(result.stdout)
+  if (!fields) return
+  if (BigInt(fields[1]) !== info.dev || BigInt(fields[2]) !== info.ino ||
+      BigInt(fields[3]) * 1_000_000_000n + BigInt(fields[4]) !== info.birthtimeNs)
+    throw invalid('The original directory changed during volume inspection. Inspect the same Topic again.')
+  return fields[5] === '-' ? undefined : fields[5]
+}
 
 const roles = ['scratch', 'topics', 'motes']
 export function moteDirectoryName(topicId) {

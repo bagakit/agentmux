@@ -125,9 +125,58 @@ function wholeLines(body: string, part: string) {
   return (at === 0 || body[at - 1] === '\n') &&
     (end === body.length || body.startsWith('\n', end) || body.startsWith('\r\n', end))
 }
-export function uniqueWholeLines(body: string, part: string) {
+function uniqueWholeLines(body: string, part: string) {
   return unique(body, part) && wholeLines(body, part)
 }
+
+// Only explicit, standalone tags define boundaries. Never infer them from prose.
+function taggedRows(body: string) {
+  return [...body.matchAll(/^- `memory:([^`\r\n]+)`[^\r\n]*/gmu)]
+}
+function isolated(rows: ReturnType<typeof taggedRows>, key: string) {
+  const hits = rows.filter(row => row[1] === key)
+  if (!hits.length) return undefined
+  const tag = '- `memory:' + key + '` '
+  const row = hits[0]!
+  return hits.length === 1 && row[0].startsWith(tag) && row[0].slice(tag.length).trim() ? row : null
+}
+
+export function isolatedMemoryEntry(body: string, key: string) {
+  return isolated(taggedRows(body), key)?.[0]
+}
+
+export type MemoryNeighbor = { scopeRef: string; text?: string }
+// Check the same original and proposed bytes for a read-only preview and for publication.
+export function withinMemoryScope(key: string, action: 'replace' | 'withdraw' | 'reinstate' | 'review',
+  edit: KnowledgeEdit, original: string, candidate: string, preserve: MemoryNeighbor[] = []) {
+  const before = taggedRows(original), after = original === candidate ? before : taggedRows(candidate)
+  const from = isolated(before, key), to = isolated(after, key)
+  if (from === null || to === null) return false
+  if (from) {
+    if (action === 'review' && ((from[0] !== edit.before && from[0] !== edit.after) || to?.[0] !== edit.after)) return false
+    // A tagged rule can change in place or be withdrawn as a whole, including on retry.
+    const replacement = action === 'withdraw' ? edit.after.trim() : to?.[0]
+    if (!replacement?.includes(edit.after.trim())) return false
+    if (original.slice(0, from.index) + replacement + original.slice(from.index + from[0].length) !== candidate) return false
+  } else {
+    // Legacy prose or first registration cannot borrow a match from another rule.
+    if (action === 'review' && original !== candidate && edit.before) {
+      // Even an unchanged neighbor is not evidence of a stale rule for this scope.
+      const start = original.indexOf(edit.before), end = start + edit.before.length
+      if (before.some(row => row.index < end && start < row.index + row[0].length)) return false
+    }
+    const others = (rows: typeof before) => rows.filter(row => row[1] !== key).map(row => row[0])
+    const neighbors = others(after)
+    if (others(before).join('\n') !== neighbors.join('\n')) return false
+    if (original === candidate && neighbors.some(row => row.includes(edit.after.trim()))) return false
+  }
+  return preserve.every(({ scopeRef, text }) => {
+    const row = isolated(before, scopeRef)
+    if (row !== undefined) return row !== null && (text === undefined || text === row[0])
+    return !!text?.trim() && !taggedRows(text).length && uniqueWholeLines(original, text) && uniqueWholeLines(candidate, text)
+  })
+}
+
 function satisfies(body: string, edit: KnowledgeEdit, out: KnowledgeObservation, request: KnowledgeCorrection): boolean {
   if (request.cooling) {
     if (edit === request.entry) {

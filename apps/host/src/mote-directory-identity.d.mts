@@ -5,6 +5,7 @@ export const SCRATCH_DIRECTORY_ALIAS_PENDING_PATH: string
 export type DirectoryIdentityContext = { topicId?: string; roots: Record<'scratch' | 'topics' | 'motes', readonly string[]>
   issues?: string[]; original?: string }
 export type DirectoryIdentityRecord = { version: 2; identityDirectoryName: string; identityPathHash: string } | { version: 3; topicId: string; identityRoot: 'scratch' | 'topics' | 'motes'; identityDirectoryName: string; identityPathHash: string }
+export function directoryVolumeUuid(directory: string, info: BigIntStats): Promise<string | undefined>
 export function moteDirectoryName(topicId: string): string
 export type DirectoryIdentityLeaf = { record: DirectoryIdentityRecord | { version: 1; identityDirectoryPath: string }; bytes: string; info: BigIntStats; needsUpgrade: boolean; identityDirectoryPath: string; topicId?: string; expectedRecord: DirectoryIdentityRecord }
 export type DirectoryIdentityInspection = {
