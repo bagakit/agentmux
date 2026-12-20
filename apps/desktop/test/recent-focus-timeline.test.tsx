@@ -18,7 +18,7 @@ import { waitForConversation } from './helpers/wait-for-conversation'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline.js'
 import { restorePersistedUiState, useAppStore } from '../src/renderer/src/store'
 import { focusExecution, restoreAgentFocus, EMPTY_AGENT_FOCUS, executionFocusHistory, type AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
-import { timePosition } from '../src/renderer/src/lib/timeline-scale'
+import { timeAtPosition, timePosition } from '../src/renderer/src/lib/timeline-scale'
 import { focusIntervalWindow, focusTimeWindow, HOUR_MS, localDateTime } from '../src/renderer/src/lib/focus-time-window'
 
 const NOW = new Date(_hygiene_fixtureIso(23716800000, "second")).getTime()
@@ -78,6 +78,67 @@ describe('Recent Focus timeline', () => {
   const activity = (id: string, hours: number, state: 'working' | 'done', previousObservationId?: string): AgentTimelineItem => ({
     ...message(id, 'one', ago(hours), 'lifecycle'), source: 'acp', updatedAt: ago(hours),
     activityState: { run: { runId: 'one' }, state, stateEnteredAt: ago(hours), ...(previousObservationId ? { previousObservationId } : {}) }
+  })
+
+  it('shows the latest eligible reply snapshot in its own compact interval without inventing dialogue', async () => {
+    const snapshot = (id: string, at: number): AgentTimelineItem => ({
+      ...message(id, 'one', at, 'assistant_message'), source: 'native-hook', updatedAt: at
+    })
+    const end = ago(.5)
+    const items: AgentTimelineItem[] = [
+      activity('start', 1, 'working'), snapshot('earlier', end - 769), snapshot('snapshot', end - 134),
+      { ...snapshot('hidden', end - 130), contentEligibility: 'private' },
+      { ...snapshot('unknown', end - 125), contentEligibility: 'unconfirmed' },
+      { ...snapshot('partial', end - 120), status: 'streaming' },
+      { ...snapshot('interrupted', end - 110), turnOutcome: { status: 'interrupted' } },
+      { ...snapshot('failed', end - 100), turnOutcome: { status: 'failed',
+        failure: { code: 'TIMEOUT', message: 'Timed out', recovery: 'Retry', nativeTurnId: 'failed-turn' } } },
+      snapshot('boundary', end), activity('done', .5, 'done', 'start')
+    ]
+    const timeline = { agentSessionId: 'one', revision: 1, items }
+    const compact = compactCapturedTimeline(timeline, _hygiene_fixturePath("repo"))
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: compact } })
+    await render()
+    const clip = container.querySelector<HTMLButtonElement>('.recent-focus__working')!
+    expect(clip.textContent).toBe('Original message snapshot')
+    expect(clip.getAttribute('aria-label')).toContain('Reply snapshot (author unknown)')
+    await act(async () => clip.focus())
+    const preview = document.getElementById(clip.getAttribute('aria-describedby')!)!
+    expect(preview.textContent).toContain('Author unknown')
+    expect(preview.textContent).toContain('Original message snapshot')
+    expect(preview.querySelector('[data-cue-source]')).toBeNull()
+    const frames = vi.fn(() => [])
+    const records = projectConversationRecords({ agentSessionId: 'one', timeline })
+    const cues = focusClipCues(records, 'one', frames)
+    expect(frames).not.toHaveBeenCalled()
+    expect(cues.map(cue => cue.text)).toEqual(['earlier', 'snapshot', 'boundary'].map(id => 'Original message ' + id))
+    expect(focusMessageCues(cues).size).toBe(0)
+    const span = { startAt: ago(1), endAt: end, end: 'state-change' as const, run: { runId: 'one' } }
+    const story = matchFocusClipCues([span], cues, NOW).get(span)!
+    expect(story.text).toBe(clip.textContent)
+    expect(story.dialogue).toEqual([])
+    expect(story.counts.Reply).toBe(0)
+    for (const source of ['Query', 'Reply'] as const) {
+      const spoken = { ...cues[0]!, source, text: 'Attributed' }
+      expect(focusClipStory([spoken, ...cues])?.text).toBe(spoken.text)
+    }
+  })
+
+  it.each([4, 198])('keeps %i unrelated tool bodies out of clip projection during updates', count => {
+    let reads = 0
+    const tools = Array.from({ length: count }, (_, i) => ({
+      ...message('step' + i, 'one', NOW - count + i, 'tool_call'),
+      get content() { reads++; return 'tool output' }
+    }))
+    const select = createFocusClipSelector()
+    const prompt = { ...message('real'), authorHuman: true as const }
+    const timeline = { agentSessionId: 'one', items: [prompt, ...tools], revision: 1 }
+    const before = select(timeline)
+    expect(before.cues[0]?.text).toBe(prompt.content)
+    expect(select({ ...timeline, revision: 2, items: [prompt, ...tools.slice(1)] })).toBe(before)
+    const changed = select({ ...timeline, revision: 3, items: [{ ...prompt, content: 'Revised' }, ...tools] })
+    expect(changed.cues[0]?.text).toBe('Revised')
+    expect(reads).toBe(0)
   })
 
   it('typesets bounded Markdown in a clip and its preview without adding actions or parsing on each zoom', async () => {
@@ -140,7 +201,7 @@ describe('Recent Focus timeline', () => {
     expect(onSelect).toHaveBeenCalledWith('one')
   })
 
-  it.each(['same', 'markdown', 'text', 'source', 'image', 'gap', 'prefix', 'acronym', 'compact'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
+  function observeRulerWidth() {
     let measure: (width: number) => void
     vi.stubGlobal('ResizeObserver', class {
       private targets = new Set<Element>()
@@ -157,6 +218,86 @@ describe('Recent Focus timeline', () => {
       unobserve(target: Element) { this.targets.delete(target) }
       disconnect() { this.targets.clear() }
     })
+    return (width: number) => measure(width)
+  }
+
+  it('retains source and image cues on a 2× ruler without borrowing evidence for silent work', async () => {
+    const measure = observeRulerWidth()
+    const scale = focusTimeWindow(NOW, 4, 2)
+    const at = (percent: number) => Math.round(timeAtPosition(percent, scale))
+    const hours = (percent: number) => (NOW - at(percent)) / HOUR_MS
+    // Four cuts, each 9px wide at 600px, at different parts of the curve.
+    const items: AgentTimelineItem[] = [15, 30, 45, 60].flatMap((start, index) => {
+      const mid = at(start + .75)
+      const excerpt: AgentTimelineItem = index === 0
+        ? { ...message('prompt', 'one', mid), authorHuman: true, content: 'Review **CSS**' }
+        : { ...message('reply' + index, 'one', mid, 'assistant_message'), source: 'native-hook',
+            authorAgentSessionId: 'one', updatedAt: mid, content: 'Export PNG', ...(index === 2 && { displayHasImage: true as const }) }
+      return [
+        activity('start' + index, hours(start), 'working', index ? 'stop' + (index - 1) : undefined),
+        ...(index < 3 ? [excerpt] : []),
+        activity('stop' + index, hours(start + 1.5), 'done', 'start' + index)
+      ]
+    })
+    useAppStore.setState({ timelineScales: { ...baseline.timelineScales, focus: 2 }, sessions: [agent('one'), agent('two')],
+      timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    const onSelect = vi.fn()
+    await render(onSelect, [])
+    await act(async () => measure(600))
+    const clips = [...container.querySelectorAll<HTMLButtonElement>('[data-focus-timeline-id="one"] .recent-focus__working')]
+    const marks = () => clips.map(clip => clip.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon'))
+    expect(marks()).toEqual(['conversation.outgoing', 'conversation.incoming', 'file.image', undefined])
+    expect(clips[0]!.getAttribute('aria-label')).toContain('Query during this interval, Review CSS')
+    expect(clips[3]!.getAttribute('aria-label')).not.toContain('Export PNG')
+    await act(async () => clips[1]!.focus())
+    expect(document.getElementById(clips[1]!.getAttribute('aria-describedby')!)?.textContent).toContain('Export PNG')
+    await act(async () => measure(1000))
+    expect(clips.slice(0, 3).map(clip => clip.textContent)).toEqual(['CSS', 'PNG', ''])
+    expect(marks()).toEqual([undefined, undefined, 'file.image', undefined])
+    expect(document.activeElement).toBe(clips[1])
+    await act(async () => clips[1]!.click())
+    expect(onSelect).toHaveBeenCalledWith('one')
+  })
+
+  it('keeps short text and film cues under a marker that fills the upper gap', async () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    const measure = observeRulerWidth()
+    const source = (id: string) => ({ providerId: 'codex', nativeSessionId: 'native-' + id })
+    vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
+    vi.spyOn(api.sessions, 'historyPage').mockImplementation(async ({ agentSessionId }) => ({
+      agentSessionId, source: source(agentSessionId), items: [], nextCursor: null
+    }))
+    const items: AgentTimelineItem[] = [
+      activity('a', 2, 'working'),
+      { ...message('caption', 'one', ago(1.875)), authorHuman: true, content: 'Review **CSS**' },
+      activity('b', 1.75, 'done', 'a'), activity('c', 1, 'working', 'b'),
+      { ...message('photo', 'one', ago(.875)), authorHuman: true, content: 'Layout @' + _hygiene_fixturePath('film-owner') + '/.agentmux/pasted/layout.png' },
+      activity('d', .75, 'done', 'c')
+    ]
+    useAppStore.setState({ sessions: [agent('one')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    await agentCardConversationFixture(control => source(control.agentSessionId))
+    await render(vi.fn(), [], 'one')
+    await waitForConversation(() => expect(container.querySelector('[data-message-raw-id="photo"]')).not.toBeNull())
+    // Each 25px cut has a centered 20px message control.
+    await act(async () => measure(400))
+    const [caption, film] = [...container.querySelectorAll<HTMLButtonElement>('.recent-focus__working')]
+    expect(caption!.textContent).toBe('CSS')
+    expect(caption!.getAttribute('aria-label')).toContain('Review CSS')
+    expect(film!.querySelector('.recent-focus__clip-mark [data-semantic-icon="file.image"]')).not.toBeNull()
+    expect(film!.querySelector('.timeline-film-strip')).not.toBeNull()
+    expect(container.querySelector('[data-message-raw-id="caption"]')).not.toBeNull()
+    await act(async () => film!.focus())
+    expect(document.getElementById(film!.getAttribute('aria-describedby')!)?.querySelector('.timeline-film-screen')).not.toBeNull()
+    await act(async () => measure(1600))
+    expect(caption!.textContent).toBe('Review CSS')
+    expect(film!.querySelector('.recent-focus__clip-mark')).toBeNull()
+    expect(document.activeElement).toBe(film)
+  })
+
+  it.each(['same', 'markdown', 'text', 'source', 'image', 'gap', 'prefix', 'acronym', 'compact'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
+    const measure = observeRulerWidth()
     // At 300 px on the four-hour ruler these clips are 23.4 px wide,
     // with either a 4.7 px seam or a 14.1 px gap.
     const starts = Array.from({ length: 4 }, (_, i) => 2.75 - i * (variant === 'gap' ? .5 : .375))

@@ -402,11 +402,109 @@ function routePoints(line: SVGPathElement) {
   return numbers.flatMap((x, i) => i % 2 ? [] : [{ x, y: numbers[i + 1]! }])
 }
 
-const timelineEndpoint = (key: string, id: string) =>
+const timelineEndpoint = (key: string, id: string, style?: { left: string; width: string }, marker?: number) =>
   <div className="recent-focus__track" data-focus-timeline-key={key} data-focus-timeline-id={id}>
-    <div className="recent-focus__lane"><button className="recent-focus__working" data-working-entered-at={10}
-      data-working-through={95} data-run-id={key} data-work-end="state-change" /></div>
+    <div className="recent-focus__lane"><button className="recent-focus__working" style={style} data-working-entered-at={10}
+      data-working-through={95} data-run-id={key} data-work-end="state-change" />
+      {marker !== undefined && <button className="recent-focus__message" data-direct-message-id="other" data-display-fraction={marker} />}
+      {marker === .5 && [.436, .564].map(x => <button key={x} className="recent-focus__message" data-display-fraction={x} />)}
+    </div>
   </div>
+
+it.each(['outside', 'inside', 'crossing'])('separates overlapping delayed messages without shifting either event (marker %s)', async position => {
+  const crossing = position === 'crossing'
+  const { reads } = timelineGeometry(crossing)
+  const messages = [20, 25, 30].map((at, i) => ({ at, key: 'event-' + at, messageId: 'message-' + at,
+    from: i === 1 ? 'b' : 'a', senderSessionId: i === 1 ? peer.id : original.id,
+    recipientSessionId: i === 1 ? original.id : peer.id, arrival: { kind: 'delivered' as const, at: 100 - at } }))
+  const edge = { kind: 'communication' as const, sender: 'A', recipient: 'B', sent: 2, received: 1,
+    from: 'a', to: 'b', coverage: 'original messages',
+    messages: position === 'inside' ? [messages[0]!, { ...messages[0]!, key: 'copy', messageId: 'second' }, ...messages.slice(1)] : messages }
+  const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
+  // Both tips of the longest line touch rounded corners.
+  const face = { left: '20%', width: '60%' }
+  await dom.render(<FocusRelations.Provider value={scope}>
+    <div className="recent-focus__viewport">
+      <div className="recent-focus__time-scale" />
+      <div className="recent-focus__tracks">
+        <FocusTimelineConnections range={{ start: 0, end: 100 }} />
+        {timelineEndpoint('a', original.id, face)}
+        {crossing && <div className="recent-focus__track" data-focus-timeline-id="middle">
+          <div className="recent-focus__track-content"><div className="recent-focus__lane">
+            <button className="recent-focus__message" data-direct-message-id="middle" data-display-fraction={.5} />
+          </div></div>
+        </div>}
+        {timelineEndpoint('b', peer.id, face, position === 'outside' ? .9 : .5)}
+      </div>
+    </div>
+  </FocusRelations.Provider>)
+  const lines = [...dom.container.querySelectorAll<SVGPathElement>('[data-timeline-message-id]')]
+  expect(lines.map(line => line.dataset.timelineMessageId)).toEqual(messages.map(message => message.messageId))
+  expect([...reads.entries()]).toEqual([[original.id, 2], [peer.id, 2]])
+  const markerBox = (id: string) => dom.container.querySelector<HTMLElement>(`[data-direct-message-id="${id}"]`)!.getBoundingClientRect()
+  const runs = lines.map((line, i) => {
+    const points = routePoints(line), message = messages[i]!
+    expect(points[0]!.x).toBeCloseTo(148 + message.at * 5)
+    expect(points.at(-1)!.x).toBeCloseTo(148 + message.arrival.at * 5)
+    expect(Math.sign(points.at(-1)!.y - points.at(-2)!.y)).toBe(i === 1 ? -1 : 1)
+    expect(line.getAttribute('marker-end')).toContain('communication')
+    if (position !== 'outside') {
+      // Measure the actual painted horizontal section across the whole
+      // avatar. Both the line and its 3px underlay must clear the button.
+      const marker = markerBox(crossing && i === 1 ? 'middle' : 'other')
+      const run = points.find((a, j) => a.x < marker.left && points[j + 1]?.y === a.y && points[j + 1]!.x > marker.right)!
+      expect(run.y + 1.5).toBeLessThanOrEqual(marker.top)
+      expect(run.y).toBeGreaterThan(marker.top - 4)
+    }
+    return [points[1]!, points.at(-2)!] as const
+  })
+  if (position === 'inside') {
+    const count = dom.container.querySelector('.recent-focus__connection-count')!
+    expect(count.textContent).toBe('2')
+    const x = Number(count.getAttribute('transform')!.match(/translate\(([^ ]+)/)![1])
+    expect(Math.abs(x - 398)).toBeGreaterThanOrEqual(32 + 10 + 7)
+    expect(x).toBeGreaterThan(270)
+    expect(x).toBeLessThan(526)
+  }
+  if (position !== 'outside') return
+  // Opposite diagonals can look separated at the shoulders but meet
+  // halfway along the dashed stroke. Inspect the shared span itself.
+  for (const x of [330, 398, 470]) {
+    const heights = runs.map(([a, b]) => a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)).sort((a, b) => a - b)
+    expect(heights[0]).toBeGreaterThan(60)
+    expect(heights[2]).toBeLessThan(68)
+    expect(heights[1]! - heights[0]!).toBeGreaterThanOrEqual(2)
+    expect(heights[2]! - heights[1]!).toBeGreaterThanOrEqual(2)
+  }
+})
+
+it.each([4, 80])('skips layout for %i out-of-window correspondents and restores newly visible messages on zoom', async count => {
+  const { reads } = timelineGeometry()
+  const edges = Array.from({ length: count + 1 }, (_, i) => ({
+    kind: 'communication' as const, from: 'a', to: 'b' + i, sender: 'A', recipient: 'B' + i, sent: 1, received: 0,
+    coverage: 'original messages', messages: [{ at: i === 0 ? 50 : i === 1 ? 75 : 20,
+      from: 'a', key: 'event-' + i, messageId: 'message-' + i, senderSessionId: original.id, recipientSessionId: 'b' + i }]
+  }))
+  const scope = { edges, cards: true, notice: null, setTracks() {} }
+  const show = async (end: number) => {
+    reads.clear()
+    await dom.render(<FocusRelations.Provider value={scope}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={{ start: 40, end }} />
+          {timelineEndpoint('a', original.id)}
+          {edges.map(({ to }) => <div key={to}>{timelineEndpoint(to, to)}</div>)}
+        </div>
+      </div>
+    </FocusRelations.Provider>)
+    return [...dom.container.querySelectorAll<SVGPathElement>('[data-timeline-message-id]')].map(line => line.dataset.timelineMessageId)
+  }
+  expect(await show(60)).toEqual(['message-0'])
+  expect([...reads.entries()]).toEqual([[original.id, 2], ['b0', 2]])
+  expect(await show(80)).toEqual(['message-0', 'message-1'])
+  expect([...reads.entries()]).toEqual([[original.id, 2], ['b0', 2], ['b1', 2]])
+})
 
 it.each([false, true])('routes across a third lane without reading its clips or moving the arrow in time (up=%s)', async up => {
   const { reads } = timelineGeometry(true)

@@ -52,8 +52,25 @@ it('updates only B projection on genuine B refresh and preserves original A bodi
   await h.selectSource('archived-1'); await h.wait(() => expect(h.inputs()).toHaveLength(1))
   await h.settled('archived-1')
   const before = h.projector.mock.calls.length
-  await h.button('Refresh source'); await h.wait(() => { expect(h.page.mock.calls).toHaveLength(3); expect(refresh().disabled).toBe(false) })
+  const first = h.page.mock.calls.length
+  expect(h.openings()).toEqual(['archived-0', 'archived-1'])
+  await h.button('Refresh source')
+  await h.wait(() => { expect(h.openings()).toEqual(['archived-0', 'archived-1', 'archived-1']); expect(refresh().disabled).toBe(false) })
   await h.settled('archived-1')
+  // Either source can finish first. When the first frame is empty, only
+  // its exact opening cursor can supply B's body without reopening B.
+  const page: Awaited<ReturnType<typeof h.page>> = await h.page.mock.results[first]!.value
+  const continuation = page.window.itemCount === 0 && page.coverage.flatMap(source => source.gaps)
+    .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+  expect(h.page.mock.calls.slice(first).map(([request]) => [request.hostId, request.agentSessionId, request.cursor])).toEqual([
+    ['private-host', 'archived-1', undefined],
+    ...(continuation ? [['private-host', 'archived-1', continuation]] : [])
+  ])
+  if (continuation) {
+    const next = await h.page.mock.results[first + 1]!.value
+    expect(next.window.id).toBe(page.window.id)
+    expect(next.window.itemCount).toBeGreaterThan(0)
+  }
   const consumed = h.projector.mock.calls.slice(before)
   expect(consumed.length).toBeGreaterThan(0)
   expect(consumed.map(([facts]) => facts.records[0]?.agentSessionId)).toEqual(consumed.map(() => 'archived-1'))
