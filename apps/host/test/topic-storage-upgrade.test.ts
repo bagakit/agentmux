@@ -7,6 +7,7 @@ import { directoryIdentity, homeZoneId } from '@agentmux/core/space-identity'
 import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/core/spatial-layout'
 import { createHostContent } from '../src/content-owner.js'
 import { SCRATCH_TOPIC_WIKI_PATH, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '../src/mote-topic-model.js'
+import { directoryVolumeUuid } from '../src/mote-directory-identity.mjs'
 import { OrdinaryWorkspaceFiles } from '../src/ordinary-files.js'
 import { upgradeTopicStorage } from '../src/topic-storage-upgrade.js'
 
@@ -73,6 +74,44 @@ async function links(index: string) {
     return resolve(dirname(index), decodeURIComponent(href!))
   }).sort()
 }
+
+it.runIf(process.platform === 'darwin')('rejects a directory replaced between stat and the native volume observation', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'promotion-mount-')))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'original')
+  await mkdir(path)
+  const before = await stat(path, { bigint: true })
+  await rename(path, join(root, 'retained'))
+  await mkdir(path)
+  await expect(directoryVolumeUuid(path, before)).rejects.toMatchObject({ code: 'DIRECTORY_IDENTITY_INVALID' })
+})
+
+it.runIf(process.platform === 'darwin')('rechecks a promotion across mount numbers without adopting another directory or volume', async () => {
+  const { rpc, destination } = await fixture()
+  const topicId = mintObjectId(), operationId = mintObjectId()
+  await rpc.call('topic.create', { topicId, title: 'Continuity', categoryId: destination.categoryId })
+  const { promotion } = await rpc.call('topic.promote.apply', { topicId, operationId })
+  expect(promotion.state).toBe('complete')
+  const path = join(promotion.topic!.directoryPath, '.agentmux/topic-promotion.json')
+  const saved = JSON.parse(await readFile(path, 'utf8'))
+  const inspect = async (record: object) => {
+    const bytes = JSON.stringify(record) + '\n'
+    await writeFile(path, bytes)
+    const result = await rpc.call('topic.promote.inspect', { topicId, operationId })
+    expect(await readFile(path, 'utf8')).toBe(bytes)
+    return result.promotion
+  }
+  const mounted = { ...saved, device: String(BigInt(saved.device) + 1n) }
+  expect(await inspect(mounted)).toMatchObject({ state: 'complete', operationId, moteSpaceId: promotion.moteSpaceId })
+  const legacy = { ...saved, volumeUuid: undefined, birthtimeNs: undefined }
+  expect(await inspect(legacy)).toMatchObject({ state: 'complete' })
+  for (const record of [
+    { ...legacy, device: mounted.device }, { ...mounted, inode: '1' }, { ...mounted, birthtimeNs: '1' },
+    { ...saved, volumeUuid: '11111111-1111-4111-8111-111111111111' }, { ...mounted, volumeUuid: '11111111-1111-4111-8111-111111111111' }
+  ]) {
+    expect(await inspect(record)).toMatchObject({ state: 'partial', unavailable: [{ code: 'TOPIC_PROMOTION_IDENTITY_CONFLICT' }] })
+  }
+})
 
 it('previews without writes, upgrades only the owner and links the original Home without copying its files', async () => {
   const { root, state, rpc, source, destination, home, topicId, zoneId, upgrade } = await fixture()

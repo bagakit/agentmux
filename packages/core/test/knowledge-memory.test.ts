@@ -497,6 +497,33 @@ it.each(['', '\n', '\r\n'])('keeps the reviewed same-file neighbor readable when
   expect(f.body(index).split('\r\n')).toHaveLength(4)
 })
 
+it('registers only the exact destination, never a label or a suffix of another path', async () => {
+  const f = fixture()
+  const unrelated = [
+    '- [旧](archive/refs/dispatch.md)', '- [refs/dispatch.md](refs/archive.md)',
+    '- [副本](refs/dispatch.md.bak)', '- 旧规则 archive/refs/dispatch.md',
+    '读 `archive/old refs/dispatch.md`', '读 `refs/dispatch.md copy.md`', '读 "old refs/dispatch.md"',
+    '- [![北区](refs/north.md)](refs/dispatch.md)'
+  ]
+  const originalIndex = unrelated.join('\r\n') + '\r\n'
+  f.data.set(index, originalIndex)
+  for (const previousLine of unrelated) {
+    expect(await f.submit({ ...f.begin(), previousLine, keepLines: unrelated.filter(row => row !== previousLine) })).toMatchObject({ status: 'conflict', code: 'AMBIGUOUS_NAVIGATION' })
+  }
+  expect(f.body(index)).toBe(originalIndex)
+  expect(f.calls.every(call => call === 'read ' + index)).toBe(true)
+  for (const previousLine of [
+    '- 旧规则 refs/dispatch.md', 'refs/dispatch.md: 东区周二', 'refs/dispatch.md；旧安排', '读 `refs/dispatch.md`',
+    '[东区](<refs/dispatch.md#规则>)（本周）', '- See refs/dispatch.md.', '    ' + route, '\t读 `refs/dispatch.md`', route
+  ]) {
+    f.data.set(index, originalIndex + previousLine)
+    expect((await f.submit({ ...f.begin('withdraw'), previousLine: null, keepLines: unrelated })).code).toBe('AMBIGUOUS_NAVIGATION')
+    expect((await f.submit({ ...f.begin('withdraw'), previousLine, keepLines: unrelated })).status).toBe('pending')
+    expect(f.body(index).startsWith(originalIndex)).toBe(true)
+    expect(f.body(index)).not.toContain(previousLine)
+  }
+})
+
 it('never blesses missing, stale or unchecked neighbors and never picks between identical lines', async () => {
   const f = fixture()
   const mixed = route + ' 和 [另一个入口](refs/other.md)'
@@ -558,6 +585,30 @@ it('withholds unregistered candidates on uncertain scope, version, evidence, or 
   f.hooks.after = call => { if (call === 'read ' + path) f.data.set(index, 'new decision') }
   expect((await check()).status).toBe('inconclusive')
   expect(f.calls.filter(c => c.startsWith('save'))).toEqual([])
+})
+
+it('keeps untracked Dreaming previews within the requested rule on a shared original', async () => {
+  const f = fixture()
+  const north = '- `memory:north` 北区周一'
+  const east = '- `memory:east` 东区周二'
+  const check = (before: string, after: string) => reviewKnowledgeMemory(f.client, { ...scope,
+    unregistered: { sourceRef: 'D2', entry: { ...f.draft(after, before), keep: [] } } })
+  f.data.set(path, original + '\n' + north)
+  const before = [...f.data]
+  for (const [from, to] of [
+    [other, '北区周二'], [north, north.replace('周一', '周二')], [north, east], [north, north + '\n' + east], [other, other + '\n' + east],
+    [original, '- `memory:south` 南区周三']
+  ] as const) {
+    expect((await check(from, to)).status).toBe('inconclusive')
+  }
+  f.calls.length = 0
+  expect((await check(original, '东区周三')).status).toBe('candidate')
+  expect(f.calls).toEqual(['read ' + index, 'read ' + path, 'read ' + index])
+  expect([...f.data]).toEqual(before)
+  f.data.set(path, east + '\n' + north)
+  expect((await check(original, '东区周三')).status).toBe('inconclusive')
+  expect((await check(east, east.replace('周二', '周三'))).status).toBe('candidate')
+  expect(f.calls.every(call => call.startsWith('read '))).toBe(true)
 })
 
 it('checks a later unregistered correction against only its saved row before independent adoption', async () => {
