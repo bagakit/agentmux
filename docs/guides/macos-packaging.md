@@ -209,7 +209,7 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 | --- | --- |
 | `retiredProjection` | 同一原本机 Runtime 有明确退役记录，当前本机空间图没有对应位置和会话，且未见原位置仍在的回执 |
 | `localSession` | 原位置、会话、执行端和当前 Run 的身份可核实。这里只报告当前状态，不证明更新前后的 Run 连续性 |
-| `connectionFailure` | 精确 Host 和配置的 Runtime 相符，传输已断开，owner 不可用且诊断明确返回连接失败或超时。按关联区域计数，Host 单独列出 |
+| `connectionFailure` | 精确 Host 和配置的 Runtime 相符，传输已断开，owner 不可用且诊断明确返回连接失败或超时。按关联区域计数，Host 单独列出。仅说明该配置 Host 的传输失败，原投影可能正经其他路径读取，Session 和 Run 状态仍须另查 |
 | `unknown` | 其余证据不足或冲突，包括能确认原位置却没有运行证据的投影。辅助查询错误另见 `unavailable` |
 
 `unknownReasons` 只细分 `unknown`，逐项原因见 `--details` 下的 `unknownReason`。
