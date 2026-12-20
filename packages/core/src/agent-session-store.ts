@@ -6057,7 +6057,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         stage = 'commit'; await this.commit(signal, () => { commitAttempted = true }); committed = true
         this.activeCapturedWrite = undefined
         if (this.dirty) {
-          try { await syncSessionDatabase(this.path) } catch (error) { throw new AgentMuxSessionDurabilityError(error) }
+          try { await syncSessionDatabase(this.path, 'in-place') } catch (error) { throw new AgentMuxSessionDurabilityError(error) }
           this.startupHistory.afterCommit(this.db)
           if (maintenance) {
             const withProjection = (write: (db: DatabaseSync) => void) => this.withCapturedProjection(write)

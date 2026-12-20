@@ -7,6 +7,7 @@ import { chmod, link, lstat, mkdir, open, readFile, readdir, readlink, rename, s
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { DatabaseSync } from 'node:sqlite'
+import { confirmSqliteCommit, syncDatabasePath } from './sqlite-commit-confirmation.js'
 import { durableWriteFile } from './durable-write.js'
 import { immutableIdentityFile } from './immutable-identity-file.js'
 
@@ -89,10 +90,10 @@ export async function migrateSessionDatabaseFile(
         throw new Error('The Session database has an active SQLite sidecar. Try again later.')
     }
     if (!existing) await link(path, canonical)
-    await syncSessionFile(dirname(path))
+    await syncDatabasePath(dirname(path))
     await symlink(sqliteFileName, alias)
     await rename(alias, path)
-    await syncSessionFile(dirname(path))
+    await syncDatabasePath(dirname(path))
   } finally {
     try { db.close() } finally {
       await unlink(alias).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error })
@@ -154,20 +155,10 @@ const schema = `
   ${startupObservationHistorySchema}
 `
 
-/** File/directory confirmation also covers an earlier commit whose durability ACK was lost. */
-export async function syncSessionDatabase(path: string): Promise<void> {
-  await syncSessionFile(path)
-  await syncSessionFile(dirname(path))
-}
-
-async function syncSessionFile(path: string): Promise<void> {
-  const handle = await open(path, 'r')
-  let failure: unknown
-  try { await handle.sync() } catch (error) { failure = error }
-  try { await handle.close() } catch (error) {
-    failure = failure === undefined ? error : Object.assign(new Error('Session sync and cleanup failed.', { cause: failure }), { cleanup: error })
-  }
-  if (failure !== undefined) throw failure
+export async function syncSessionDatabase(path: string, mode: 'publication' | 'in-place' = 'publication'): Promise<void> {
+  if (mode === 'in-place') return confirmSqliteCommit(path)
+  await syncDatabasePath(path)
+  await syncDatabasePath(dirname(path))
 }
 
 export function configureSessionDatabase(db: DatabaseSync): void {
