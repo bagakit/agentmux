@@ -311,6 +311,8 @@ Focus 在指数缩放时按行更新片段位置。对具备共同坐标系、�
 
 [通信追踪](../../apps/desktop/src/renderer/src/lib/focus-communication-trace.ts) 仅在主动追踪时从同一观察主体、Host 与来源代次下的线程提取步骤。保持原信键和消息事件顺序，几何投影只决定端点是否可见和收件依据。原文复用协作视图的来源核验。选择仅驻留在时间轴，关闭即释放，无持久化、JSON-RPC 或 CLI 变更。
 
+指针首次在当前连线投影中命中测试时才建立空间索引。同一投影复用索引，换投影后按需重建。键盘聚焦直接定位原线，不依赖指针索引。只有可见及预热的轨道向浏览器提示复用消息头像的合成层，每轨最多 12 个。其余标记仍正常显示和交互。
+
 标尺使用独立布局边界。字体实测和标签避让仍在绘制前完成，避免标题偏移反过来触发外层网格布局。连续缩放应分别测量带连线与无连线的窗口，核对逐帧时间、窗口错位和附加读取。
 
 [时间轴包](../../apps/desktop/src/renderer/src/timeline/package.json) 独立构建。根入口不依赖 React，React 19 和样式分别从 `/react` 与 `/styles.css` 导入。Desktop 在工作树内直接消费同一份源码，保持原构建路径。[打包校验](../../apps/desktop/src/renderer/src/timeline/scripts/check-package.mjs) 在包外离线安装实际归档，先以无 React 环境调用根入口，再验证两种严格 TypeScript 解析、样式和服务端渲染。[发布前检查](../../apps/desktop/src/renderer/src/timeline/RELEASING.md) 分开核对产物、授权和目标作用域。
