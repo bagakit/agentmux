@@ -45,10 +45,111 @@ async function fixture() {
   cleanup.push(() => mesh.dispose())
   const unavailable = vi.fn(async () => { throw new AgentMuxError('unreachable', 'CONTROL_TIMEOUT') })
   const desktop = spaceMountTransport(cleanup, [{ id: hostId, carrier: { forwardRpc: unavailable, subscribeRpc: unavailable } }], structuredClone(DEFAULT_CONFIG))
-  Object.assign(desktop.routes.get(hostId)!, { config: { kind: 'ssh', id: hostId, runtimeId } })
+  const route = desktop.routes.get(hostId)!
+  Object.assign(route, { config: { kind: 'ssh', id: hostId, runtimeId } })
+  const reads = { readAgentSessionHistory: vi.fn(f.b.core.readAgentSessionHistory.bind(f.b.core)),
+    readAgentSessionUsage: vi.fn(f.b.core.readAgentSessionUsage.bind(f.b.core)),
+    sessionHistoryResource: vi.fn(f.b.core.sessionHistoryResource.bind(f.b.core)) }
+  Object.assign(route.client, reads)
   Object.assign(desktop.runtime, { meshSpace: mesh, savedDeviceRoutes: routes })
-  return { ...f, session, desktop, sid, admission, open, save, unavailable, routes, target: { hostId, reference: f.reference } }
+  return { ...f, session, desktop, sid, admission, open, save, unavailable, routes, reads,
+    control: { hostId, agentSessionId: sid }, target: { hostId, reference: f.reference } }
 }
+
+it('keeps a healthy Hosted Session on SSH and reads its exact retained history and usage over one bound device on transport loss', async () => {
+  const { desktop, control, reads, open, routes, b, sid } = await fixture()
+  const { runtime } = desktop
+  const options = { source: 'captured' as const, limit: 1 }
+  const history = await runtime.readSessionHistory(control, options)
+  const usage = await runtime.readSessionUsage(control, { limit: 1 })
+  expect(history).toMatchObject({ ...control, source: 'captured' })
+  expect(usage).toMatchObject({ ...control, lifecycle: { state: 'active' } })
+  expect(routes).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  reads.readAgentSessionHistory.mockRejectedValue(new AgentMuxError('transport closed', 'CONTROL_UNAVAILABLE'))
+  reads.readAgentSessionUsage.mockRejectedValue(new AgentMuxError('transport timeout', 'CONTROL_TIMEOUT'))
+  const [page, measurement] = await Promise.all([
+    runtime.readSessionHistory(control, options), runtime.readSessionUsage(control, { limit: 1 })
+  ])
+  expect(page).toMatchObject({ ...control, source: 'captured', items: history.items })
+  expect(measurement).toMatchObject({ ...control, lifecycle: usage.lifecycle, captured: usage.captured })
+  expect(reads.readAgentSessionHistory).toHaveBeenLastCalledWith({ ...options, hostId: 'local', agentSessionId: sid }, expect.anything())
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(b.inventory).not.toHaveBeenCalled()
+  expect(b.runs).not.toHaveBeenCalled()
+  expect(b.all).not.toHaveBeenCalled()
+})
+
+it('does not gate healthy Hosted history on a reservation that prevents opening an alternate carrier', async () => {
+  const { desktop, control, routes } = await fixture()
+  Object.assign(desktop.runtime, { hostReconfigurationReservations: new Set([control.hostId]) })
+  await expect(desktop.runtime.readSessionHistory(control, { source: 'captured' })).resolves.toMatchObject(control)
+  await expect(desktop.runtime.readSessionUsage(control, {})).resolves.toMatchObject(control)
+  expect(routes).not.toHaveBeenCalled()
+})
+
+it('reads only the exact recorded resource and rejects a different turn on a bound device', async () => {
+  const { desktop, control, reads, b, open } = await fixture()
+  const input = { source: { providerId: 'codex', nativeSessionId: 'original-native' }, recordId: 'original-record',
+    turnId: 'original-turn', partIndex: 1, expectedReference: 'original-file' }
+  const result = { agentSessionId: control.agentSessionId, source: input.source, recordId: input.recordId, turnId: input.turnId,
+    partIndex: input.partIndex, reference: input.expectedReference, result: { status: 'unavailable' as const, code: 'MISSING', message: 'Unavailable' } }
+  reads.sessionHistoryResource.mockRejectedValue(new AgentMuxError('transport closed', 'CONTROL_CONNECTION_FAILED'))
+  const leaf = vi.spyOn(b.core, 'sessionHistoryResource').mockResolvedValue(result)
+  const read = () => desktop.runtime.sessionHistoryResource(control, input, DEFAULT_CONFIG)
+  await expect(read()).resolves.toEqual(result)
+  expect(leaf).toHaveBeenCalledWith(control.agentSessionId, expect.objectContaining(input))
+  expect(leaf.mock.calls[0]?.[1]).not.toHaveProperty('env')
+  leaf.mockResolvedValue({ ...result, turnId: 'other-turn' })
+  await expect(read()).rejects.toBeInstanceOf(Error)
+  expect(open).toHaveBeenCalledTimes(2)
+})
+
+it('does not replace a refusal, another Session, or an unbound Host with a more privileged device', async () => {
+  const { desktop, control, reads, open, routes, b } = await fixture()
+  const read = () => desktop.runtime.readSessionUsage(control, {})
+  for (const code of ['CONTROL_PERMISSION_DENIED', 'RUNTIME_OWNER_MISMATCH', 'UNKNOWN_AGENT_SESSION']) {
+    reads.readAgentSessionUsage.mockRejectedValueOnce(new AgentMuxError('authority replied', code))
+    await expect(read()).rejects.toMatchObject({ code })
+  }
+  const original = await b.core.readAgentSessionUsage({ ...control, hostId: 'local' })
+  reads.readAgentSessionUsage.mockResolvedValueOnce({ ...original, agentSessionId: 'another-session' })
+  await expect(read()).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+  Object.assign(desktop.routes.get(control.hostId)!, { config: { kind: 'ssh', id: control.hostId } })
+  reads.readAgentSessionUsage.mockRejectedValueOnce(new AgentMuxError('unavailable', 'CONTROL_TIMEOUT'))
+  await expect(read()).rejects.toMatchObject({ code: 'CONTROL_TIMEOUT' })
+  expect(routes).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('accepts an interrupted SSH pipe or an unconfirmed owner for the original device without parsing messages', async () => {
+  const { desktop, control, reads, open } = await fixture()
+  for (const code of ['EPIPE', 'RUNTIME_OWNER_UNCONFIRMED']) {
+    reads.readAgentSessionUsage.mockRejectedValueOnce({ code })
+    await expect(desktop.runtime.readSessionUsage(control, {})).resolves.toMatchObject(control)
+  }
+  reads.readAgentSessionUsage.mockRejectedValueOnce(new Error('CONTROL_UNAVAILABLE'))
+  await expect(desktop.runtime.readSessionUsage(control, {})).rejects.toThrow('CONTROL_UNAVAILABLE')
+  expect(open).toHaveBeenCalledTimes(2)
+})
+
+it('abandons the slow alternate when the original owner refuses the operation before a result arrives', async () => {
+  vi.useFakeTimers()
+  const refusal = new AgentMuxError('access denied', 'CONTROL_PERMISSION_DENIED')
+  let rejectPrimary!: (cause: unknown) => void
+  const primary = new Promise<string>((_, reject) => { rejectPrimary = reject })
+  let alternate: AbortSignal | undefined
+  const operation = selectRuntimeRead('primary', async () => ['saved'], async (id, signal) => {
+    if (id === 'primary') return primary
+    alternate = signal
+    return new Promise<string>(() => {})
+  }, undefined, () => false)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(alternate?.aborted).toBe(false)
+  rejectPrimary(refusal)
+  await expect(operation).rejects.toBe(refusal)
+  expect(alternate?.aborted).toBe(true)
+})
 
 it('opens the original Space through its bound device after the saved Host fails', async () => {
   const { desktop, target, sid, admission, open } = await fixture()
