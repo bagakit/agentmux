@@ -613,7 +613,7 @@ function MessageBlocks({ document, context }: { document: MessageDocument; conte
 }
 
 export const ConversationFormattedText = memo(function ConversationFormattedText({ part, highlighted, decorateText, openLink }: {
-  part: (TextSource & { format?: 'markdown' | 'code' | 'literal'; style?: ContextMessageStyle }) | TableSource
+  part: (TextSource & { format?: 'markdown' | 'code' | 'literal'; language?: string; style?: ContextMessageStyle }) | TableSource
   highlighted?: ReadonlyMap<object, ReactNode> | undefined
   decorateText?: (text: string) => ReactNode
   openLink: (url: string) => Promise<void>
@@ -622,9 +622,9 @@ export const ConversationFormattedText = memo(function ConversationFormattedText
   const context = { ...messageContext, decorateText, openMessageLink: openLink, highlighted, messageMarks: style?.marks }
   let content: ReactNode
   if ('header' in part) content = <MarkdownTable node={readConversationMarkdown(part)} context={context} />
-  else if (part.format === 'code') content = <MarkdownCodeBlock code={part.text} language={null} readOnly visible={false}
+  else if (part.format === 'code') content = <MarkdownCodeBlock code={part.text} language={part.language ?? null} readOnly visible={false}
     decorateLiteral={text => messageWords(part, text, context)} />
   else if (part.format === 'markdown') content = <MessageBlocks document={readConversationMarkdown(part)} context={context} />
   else return withMessageRole(messageWords(part, part.text, context), style)
-  return withMessageRole(<div className="md md-input" data-markdown-root="">{content}</div>, style, true)
+  return withMessageRole(<div className="md md-input" data-markdown-root="" data-part-format={'header' in part ? 'table' : part.format}>{content}</div>, style, true)
 })

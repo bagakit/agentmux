@@ -50,12 +50,12 @@ export function styledWords(content: ReactNode, marks: ContextMessageStyle['mark
 }
 
 export function withMessageRole(content: ReactNode, style?: ContextMessageStyle, block = false) {
-  const { role, tone } = style ?? {}
-  if (!role && !tone) return content
+  const { role, tone, level, align } = style ?? {}
+  if (!role && !tone && !align) return content
   const Element = block ? 'div' : 'span'
-  return <Element data-part-role={role} data-part-tone={tone}
+  return <Element data-part-role={role} data-part-tone={tone} data-part-align={align}
     role={role === 'title' ? 'heading' : role === 'divider' ? 'separator' : undefined}
-    aria-level={role === 'title' ? 4 : undefined}>{content}</Element>
+    aria-level={role === 'title' ? level ?? 4 : undefined}>{content}</Element>
 }
 
 export function ConversationWords({ prose, highlighted, openLink }: {

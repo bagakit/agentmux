@@ -56,6 +56,10 @@ export function ConversationParts({ reading, term = '', openLink, renderResource
     return (part: MessageSection) => links[part.firstLink] !== links[part.afterLink] || pieces?.[part.firstPiece] !== pieces?.[part.afterPiece]
   }, [reading, term, highlighted])
   function render(part: MessageSegment, index: number): ReactNode {
+    if (part.kind === 'columns') return <div className="conversation-columns" key={index}>
+      {part.columns.map(({ weight, body }, column) =>
+        <div className="conversation-column" key={column} style={{ flexGrow: weight }}>{body.map(render)}</div>)}
+    </div>
     if (part.kind === 'section') return <ConversationSection key={index} section={part} matching={!!hits?.(part)} render={render} />
     if (part.kind === 'prose') return <ConversationWords key={index} prose={part} highlighted={highlighted} openLink={openLink} />
     if (part.kind === 'table' || part.kind === 'text') return <ConversationFormattedText key={index} part={part} highlighted={highlighted} openLink={openLink} />

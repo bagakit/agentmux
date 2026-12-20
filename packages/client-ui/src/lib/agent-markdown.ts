@@ -336,11 +336,12 @@ export type TableSource = {
   readonly header: readonly string[]
   readonly rows: readonly (readonly string[])[]
   readonly markdownColumns?: readonly number[]
+  readonly align?: readonly TableAlign[]
 }
 export type MessageDocument = ReadingText & { source: string; blocks: BlockNode[]; links: MessageLink[] }
 export type MessageTable = ReadingText & {
   kind: 'message-table'
-  align: []
+  align: readonly TableAlign[]
   header: InlineNode[][]
   rows: (InlineNode[] | MessageDocument)[][]
   links: MessageLink[]
@@ -392,7 +393,7 @@ function messageTable(part: TableSource) {
       return cell
     })
   })
-  const table: MessageTable = { kind: 'message-table', align: [], header, rows, links, ...joinReading(pieces) }
+  const table: MessageTable = { kind: 'message-table', align: part.align ?? [], header, rows, links, ...joinReading(pieces) }
   messageTables.set(part, table)
   return table
 }
