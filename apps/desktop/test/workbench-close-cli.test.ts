@@ -636,7 +636,13 @@ it.runIf(business).each([0, 128])('a lost Region close reply preserves the draft
   expect(f.store.getState().workbenchSaveWarning).toContain('Original close observation unavailable')
   expect(f.store.getState().tabs[target.tabId]?.regions[target.regionId]).toMatchObject({ kind: 'file', path: 'draft.txt' })
   expect(unobserve).not.toHaveBeenCalled()
+  let warningDuringRead: string | null = null
+  reads.mockImplementationOnce(async () => {
+    warningDuringRead = f.store.getState().workbenchSaveWarning
+    return f.spatial.readForLayout()
+  })
   await f.store.getState().retryWorkbenchSave()
+  expect(warningDuringRead).toContain('Original close observation unavailable')
   expect(reads).toHaveBeenCalledTimes(firstRead + 2)
   await expectSavedSplit()
   const state = f.store.getState(), tab = state.tabs[target.tabId]!
