@@ -1960,7 +1960,7 @@ it('keeps source details and other rows usable when a saved endpoint is outside 
   await render()
   const [affected, other] = dom.container.querySelectorAll('[data-personal-source]')
   const summary = affected!.querySelector('summary')!
-  const coverage = affected!.querySelector('.saved-coverage summary')!
+  const coverage = affected!.querySelector<HTMLElement>('.saved-coverage summary')!
   expect(coverage.textContent).toBe('Saved span unavailable')
   await act(async () => coverage.click())
   expect(affected!.querySelector('.source-saved-span time')?.textContent).toBe(formatEndpoint(range.from))
