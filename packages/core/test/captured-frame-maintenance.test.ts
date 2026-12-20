@@ -11,6 +11,7 @@ import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { commitCapturedMutation, readCapturedProcessHistory } from '../src/captured-history.js'
 import { rebuildCapturedOrder, selectCapturedOrder } from '../src/captured-history-order.js'
 import { decodeCapturedFrame } from '../src/captured-body.js'
+import { conversationRevision } from '../src/conversation-stream.js'
 import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
 import { messageJournalIo } from './helpers/message-journal-io.js'
 
@@ -286,6 +287,114 @@ it('resumes at a deferred last row of a full window even across a rowid gap', as
   expect(decodeCapturedFrame(body(64) as Uint8Array, revision)).toEqual(Buffer.from(json[63]!))
   const page = await new AgentMuxFileAgentSessionStore(path).readCapturedHistory(id, { recordId, recordRevision: revision, throughSequence: 64 })
   expect(page.records[0]?.item).toEqual(tools[63])
+})
+
+it('skips a window of borderline user bodies before charging either tool slot', async ({ task, onTestFinished }) => {
+  const probe = await messageJournalIo()
+  onTestFinished(() => probe.close())
+  const { prepared, id, path, db, body, user, trigger, tools } = await fixture(onTestFinished, 1)
+  let now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  onTestFinished(() => { clock.mockRestore() })
+  // With the protected first row, these fill a complete metadata window.
+  const bytes = Number(db.prepare('PRAGMA page_size').get()!.page_size) - 256
+  db.exec('BEGIN')
+  const originals = Array.from({ length: 63 }, (_, index) => {
+    const item = { ...user, id: String(index) + 'u'.repeat(180), content: '' }
+    item.content = 'u'.repeat(bytes - Buffer.byteLength(JSON.stringify(item)))
+    const { position } = commitCapturedMutation(db, { type: 'append', agentSessionId: id, item })
+    return body(position.sequence)
+  })
+  const item = { ...tools[0]!, id: 't'.repeat(181), toolOutput: '' }
+  item.toolOutput = 't'.repeat(bytes - Buffer.byteLength(JSON.stringify(item)))
+  const { position } = commitCapturedMutation(db, { type: 'append', agentSessionId: id, item })
+  db.prepare('UPDATE captured_record_versions SET item_json=? WHERE sequence=?').run(JSON.stringify(item), position.sequence)
+  db.exec('DELETE FROM captured_tool_frames; COMMIT')
+  rebuildCapturedOrder(db, id)
+  probe.target(path)
+  await trigger('prepare')
+  probe.reset()
+  await prepared()
+  const read = probe.stats()
+  probe.reset()
+  await trigger('publish')
+  const write = probe.stats()
+  const progress = db.prepare('SELECT after_id,through_id FROM captured_frame_progress').get()
+  Object.assign(task.meta, { bytes, read, write, progress })
+  expect(progress).toEqual({ after_id: 64, through_id: 66 })
+  expect(read).toMatchObject({ failures: 0, writeBytes: 0 })
+  expect(read.readBytes).toBeGreaterThan(0)
+  expect(read.readBytes).toBeLessThan(originals.length * bytes)
+  expect(write.failures).toBe(0)
+  expect(write.writeBytes).toBeGreaterThan(0)
+  expect(write.writeBytes).toBeLessThan(512 * 1024)
+  expect(body(position.sequence)).toBe(JSON.stringify(item))
+  now += 1000
+  await trigger('resume')
+  await prepared()
+  await trigger('finish')
+  expect(decodeCapturedFrame(body(position.sequence) as Uint8Array, position.revision)).toEqual(Buffer.from(JSON.stringify(item)))
+  expect(originals.map((_, i) => body(i + 2))).toEqual(originals)
+})
+
+it('reclaims old overflow pages when the exact version keys push a sub-page tool over the boundary', async ({ task, onTestFinished }) => {
+  const probe = await messageJournalIo()
+  onTestFinished(() => probe.close())
+  const { prepared, id, store, path, db, body, commits, tools } = await fixture(onTestFinished, 1)
+  const pageBytes = Number(db.prepare('PRAGMA page_size').get()!.page_size)
+  const epoch = commits[0]!.stream.epoch
+  const versions = db.prepare('UPDATE captured_record_versions SET item_json=? WHERE sequence=?')
+  // Equal-length originals. Only the longer UTF-8 record IDs in rows 3 and 4
+  // make the row reach a page. The earlier inline control must not take a slot.
+  db.exec('BEGIN')
+  const target = { ...tools[0]!, id: 'A' + '工'.repeat(60), toolOutput: '' }
+  const trigger = (key: string) => store.applyTimelineMutation({
+    type: 'append', agentSessionId: id, item: { ...target, id: key, toolOutput: 'x'.repeat(pageBytes) }
+  })
+  const bytes = pageBytes - Buffer.byteLength(id + epoch + target.id + conversationRevision(target))
+  const saved = ['inline', target.id, 'B' + '工'.repeat(60)].map(recordId => {
+    const item = { ...target, id: recordId }
+    item.toolOutput = 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(item)) - 1)
+    const json = JSON.stringify(item) + '\n'
+    const { position } = commitCapturedMutation(db, { type: 'append', agentSessionId: id, item })
+    versions.run(json, position.sequence)
+    return { item, position, json }
+  })
+  db.exec('DELETE FROM captured_tool_frames; COMMIT')
+  rebuildCapturedOrder(db, id)
+  const cut = { epoch, throughSequence: 4, order: { through: 4, before: [] } }
+  const frozen = await store.readCapturedHistory(id, cut)
+  const usage = () => db.prepare(`SELECT count(*) AS pages, sum(pagetype='overflow') AS overflow
+    FROM dbstat WHERE name IN ('captured_record_versions','captured_tool_frames')`).get()!
+  probe.target(path)
+  await trigger('prepare')
+  probe.reset()
+  await prepared()
+  const read = probe.stats()
+  const before = usage()
+  expect(before.overflow).toBeGreaterThanOrEqual(2)
+  probe.reset()
+  const appended = await trigger('publish')
+  const write = probe.stats()
+  const after = usage()
+  expect(body(2)).toBe(saved[0]!.json)
+  expect(Number(before.overflow) - Number(after.overflow)).toBe(2)
+  expect(Number(after.pages)).toBeLessThan(Number(before.pages))
+  expect(read).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
+  expect(write.failures).toBe(0)
+  expect(write.writeBytes).toBeLessThan(512 * 1024)
+  probe.reset()
+  expect(await trigger('publish')).toMatchObject({ changed: false, position: appended.position })
+  const replay = probe.stats()
+  expect(replay.writeBytes).toBe(0)
+  const reader = new AgentMuxFileAgentSessionStore(path)
+  expect(await reader.readCapturedHistory(id, cut)).toEqual(frozen)
+  for (const { item, position, json } of saved.slice(1)) {
+    expect(decodeCapturedFrame(body(position.sequence) as Uint8Array, position.revision)).toEqual(Buffer.from(json))
+    const exact = await reader.readCapturedHistory(id, { epoch, recordId: item.id, recordRevision: position.revision })
+    expect(exact.records[0]?.item).toEqual(item)
+  }
+  Object.assign(task.meta, { pageBytes, bytes, before, after, read, write, replay })
 })
 
 it('releases overflow pages with a fixed metadata window and no repeated write or extra saved copy', async ({ task, onTestFinished }) => {
