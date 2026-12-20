@@ -195,6 +195,74 @@ describe('read-only arrangement review', () => {
     expect(dom.container.textContent).not.toContain('Input accepted')
   })
 
+  it.each(['assignment', 'agent', 'one-shot'] as const)('keeps the checked %s receipt when the overview adopts the settled schedule', async kind => {
+    const mote = { spaceId: 'home', zoneId: 'zone', expectedResource: {
+      hostId: target.hostId, workspaceId: 'workspace', workspacePath: target.workspacePath } }
+    const assignment = kind === 'assignment'
+    const ended = kind === 'one-shot'
+    const id = assignment ? `scheduled/${held.loopId}/${at}` : operationId
+    const { futureIntentId: _intent, ...base } = saved()
+    const { calendar: _calendar, ...single } = held
+    const initial = assignment ? parseScheduleRecord({ ...base, lastOutcome: 'unknown', lastTickAt: at, lastTickId: id,
+      pendingCompletion: { id, operationId: id, prompt: base.prompt }, moteWork: { kind: 'group',
+        mote, groupId: 'work-group', recipients: [{ moteId: 'peer', generation: 'original' }] } })
+      : ended ? parseScheduleRecord({ ...single, afterMs: 60_000 }) : held
+    const { pendingCompletion: _pending, pause: _pause, ...original } = initial
+    const nextCheckAt = ended ? at : at + 86_400_000
+    const settled = parseScheduleRecord({ ...original, lastOccurrenceAt: at, nextCheckAt, lastOutcome: 'sent',
+      status: ended ? 'stopped' : 'active', ...(assignment ? { lastMotePublication: {
+        operationId: id, occurrenceAt: at, conversationId: 'work-group', messageId: 'original-assignment' } } : { lastCompletionId: id }) })
+    const read = vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: settled, executionScope: 'connected-host',
+      ...(!assignment && { input: { reference, status: 'confirmed', delivery: 'native-admitted', nativeResult: { state: 'unknown' } } }) })
+    vi.mocked(api.schedule.list).mockResolvedValueOnce({ schedules: [initial], executionScope: 'connected-host' })
+      .mockResolvedValue({ schedules: [settled], executionScope: 'connected-host' })
+    await dom.render(assignment ? <CalendarScheduleControl mote={{ target: mote, title: 'My Mote' }} unified />
+      : <CalendarScheduleControl target={target} unified />)
+    await vi.waitFor(() => expect(visibleButtons()[0]?.textContent).toBe(inspect))
+    await clickText(inspect)
+    expect(read).toHaveBeenCalledExactlyOnceWith({ scheduleId: held.loopId })
+    const row = dom.container.querySelector('.schedule-arrangement')!
+    const when = row.querySelector('.schedule-arrangement__when')!
+    expect(when.querySelector('time')?.dateTime).toBe(new Date(nextCheckAt).toISOString())
+    expect(when.querySelector('span')?.textContent).toMatch(ended ? /^Ended$/ : /^(Active|Due)$/)
+    const checked = row.querySelector(':scope > [role="status"]')
+    expect(checked?.textContent).toContain(assignment ? 'Assignment published. Check the conversation for member delivery.'
+      : 'Input accepted · Agent turn unconfirmed')
+    expect(checked?.querySelector('time')?.dateTime).toBe(new Date(at).toISOString())
+    expect(row.querySelector('.schedule-arrangement__identity')?.textContent).toContain(id)
+  })
+
+  it.each(['one-shot', 'repeating'])('keeps the completed %s receipt on a weaker or missing recheck', async mode => {
+    const ended = mode === 'one-shot'
+    const { calendar: _calendar, ...base } = held
+    const initial = ended ? parseScheduleRecord({ ...base, afterMs: 60_000 }) : held
+    const { pendingCompletion: _pending, pause: _pause, ...original } = initial
+    const settled = parseScheduleRecord({ ...original, lastOccurrenceAt: at, lastOutcome: 'sent', lastCompletionId: operationId,
+      status: ended ? 'stopped' : 'active', nextCheckAt: ended ? at : at + 86_400_000 })
+    const response = { schedule: settled, executionScope: 'connected-host' as const }
+    const input = { reference, status: 'confirmed' as const, delivery: 'native-admitted' as const }
+    const read = vi.spyOn(api.schedule, 'inspect')
+      .mockResolvedValueOnce({ ...response, input: { ...input, nativeResult: { state: 'completed', observedAt: at + 1 } } })
+      .mockResolvedValueOnce({ ...response, input: { ...input, nativeResult: { state: 'unknown' } } })
+      .mockResolvedValueOnce(response)
+    vi.mocked(api.schedule.list).mockResolvedValueOnce({ schedules: [initial], executionScope: 'connected-host' })
+      .mockResolvedValue({ schedules: [settled], executionScope: 'connected-host' })
+    await dom.render(<CalendarScheduleControl target={target} unified />)
+    await vi.waitFor(() => expect(visibleButtons()[0]?.textContent).toBe(inspect))
+    await clickText(inspect)
+    const row = dom.container.querySelector('.schedule-arrangement')!
+    const details = row.querySelector('details')!
+    await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+    for (let i = 0; i < 2; i++) {
+      await clickText(inspect)
+      expect(row.querySelector(':scope > [role="status"]')?.textContent).toContain('Agent turn completed')
+      expect(row.textContent).toContain('Showing the last confirmed receipt')
+      expect(row.querySelector(':scope > [role="status"] time')?.getAttribute('datetime')).toBe(new Date(at).toISOString())
+      expect(row.querySelector('.schedule-arrangement__when span')?.textContent).toMatch(ended ? /^Ended$/ : /^(Active|Due)$/)
+    }
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
   it('distinguishes an unconfirmed assignment from member delivery', async () => {
     const { futureIntentId: _intent, ...base } = saved()
     const mote = { spaceId: 'home', zoneId: 'zone', expectedResource: {
@@ -243,6 +311,53 @@ describe('original Thread occurrence', () => {
     await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
     return details
   }
+
+  function frozen(session = entry.agentSessionId!, run = entry.runId) {
+    const operationId = `scheduled/${scheduleId}/${at}`
+    const threadInput = { kind: 'prompt', agentSessionId: session, expectedRun: { runId: run }, submissionId: input(at) }
+    return parseScheduleRecord({ ...held(), lastTickId: operationId, pendingCompletion: { id: operationId, operationId, threadInput } })
+  }
+
+  it.each(['session', 'run'] as const)('requires the frozen Thread %s before exposing or opening an occurrence', async mismatch => {
+    const schedule = frozen()
+    vi.mocked(api.schedule.inspect).mockResolvedValue({ schedule, executionScope: 'connected-host' })
+    const other = mismatch === 'session' ? { agentSessionId: 'other-session' } : { runId: 'other-run' }
+    vi.spyOn(api.schedule, 'history').mockResolvedValueOnce(page({ ...entry, ...other })).mockResolvedValueOnce(page(entry))
+    const report = vi.spyOn(api.schedule, 'readResult').mockResolvedValue({ record: null })
+    const open = vi.fn()
+    await dom.render(<ol><ScheduleArrangementRow schedule={schedule} quickActions timezone="UTC" now={at}
+      onReceipt={vi.fn()} onOpenDiscussion={open} /></ol>)
+    await clickText('Check original occurrence')
+    expect(dom.container.textContent).toContain('The original input receipt is still unconfirmed')
+    const details = await expand()
+    expect(details.textContent).not.toMatch(/Input accepted|Open original Thread|other-session|other-run/)
+    expect(report).not.toHaveBeenCalled()
+    await clickText('Check original occurrence')
+    await clickText('Open original Thread')
+    expect(open).toHaveBeenCalledExactlyOnceWith(schedule, expect.objectContaining({ agentSessionId: entry.agentSessionId, runId: entry.runId }))
+    expect(report).toHaveBeenCalledExactlyOnceWith({ scheduleId, occurrenceAt: at, inputOperationId: input(at) })
+  })
+
+  it('drops an earlier Thread result if the same occurrence acquires another frozen Run', async () => {
+    const original = frozen()
+    const later = frozen(entry.agentSessionId, 'new-run')
+    vi.mocked(api.schedule.inspect).mockResolvedValueOnce({ schedule: original, executionScope: 'connected-host' })
+      .mockResolvedValueOnce({ schedule: later, executionScope: 'connected-host' })
+    vi.spyOn(api.schedule, 'history').mockResolvedValueOnce(page(entry)).mockResolvedValueOnce(page({ ...entry, runId: 'new-run' }))
+    vi.spyOn(api.schedule, 'readResult').mockResolvedValue({ record: null })
+    const open = vi.fn()
+    const render = (schedule: ContinuousProgressLoop) => dom.render(<ol><ScheduleArrangementRow schedule={schedule} timezone="UTC" now={at}
+      onReceipt={vi.fn()} onOpenDiscussion={open} /></ol>)
+    await render(original)
+    await expand()
+    await clickText('Check original occurrence')
+    expect(dom.container.textContent).toContain(entry.runId)
+    await render(later)
+    expect(dom.container.textContent).not.toMatch(/exact-run|Input accepted|Open original Thread/)
+    await clickText('Check original occurrence')
+    await clickText('Open original Thread')
+    expect(open).toHaveBeenCalledExactlyOnceWith(later, expect.objectContaining({ runId: 'new-run' }))
+  })
 
   it('keeps the original Thread controls when the embedded report has an unrepresentable occurrence', async () => {
     const { pendingCompletion: _pending, ...record } = held(Number.MAX_SAFE_INTEGER - 1000)
