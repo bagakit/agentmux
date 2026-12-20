@@ -138,7 +138,7 @@ function readJournal(page: ReturnType<typeof readPage>) {
     agentSessionId === original.id ? page : { ...readPage([], 0), participantSessionId: agentSessionId })
 }
 
-it.each(['cards', 'list'] as const)('links the same participant on %s and the timeline without replay or scrub reads', async layout => {
+it.for(['cards', 'list'] as const)('links the same participant on %s and the timeline without replay or scrub reads', async (layout, { task }) => {
   const { reads: watched } = timelineGeometry()
   const at = Date.now()
   const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: at, stateEnteredAt: at - 60 * 60_000 }
@@ -184,6 +184,16 @@ it.each(['cards', 'list'] as const)('links the same participant on %s and the ti
   })
   expect(geometry).not.toHaveBeenCalled()
   expect(watched.size).toBe(0)
+  const updates = 12
+  for (let i = 1; i <= updates; i++) await act(async () => {
+    useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === original.id
+      ? { ...item, updatedAt: at + i, status: { ...item.status, observedAt: at + i } } : item) }))
+  })
+  expect(useAppStore.getState().sessions[0]!.status.observedAt).toBe(at + updates)
+  expect(line('communication')).toBe(message)
+  expect(line('derivation')).toBe(derived)
+  Object.assign(task.meta, { benchmark: { [layout]: { updates, layoutReads: geometry.mock.calls.length } } })
+  expect(geometry, 'unrelated clock updates must not force a timeline layout').not.toHaveBeenCalled()
   // A project can disappear in a second commit with no change of range.
   // Keep the next animation frame pending while the structure changes.
   const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
@@ -193,6 +203,7 @@ it.each(['cards', 'list'] as const)('links the same participant on %s and the ti
     await dom.click('.recent-focus__project-heading')
     await vi.waitFor(() => expect(line('communication')).not.toBeNull())
   } finally { frame.mockRestore() }
+  expect(geometry).toHaveBeenCalled()
   expect(read.mock.calls.map(([subject]) => subject.agentSessionId)).toEqual([original.id, peer.id, peer.id])
   expect(read.mock.calls.every(([, options]) => options?.latest && options.limit === 50)).toBe(true)
 })
