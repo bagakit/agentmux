@@ -64,3 +64,18 @@ it.each(['fresh', 'unknown', 'unqualified', 'late'] as const)('requires typed pr
   expect(f.get()?.phase).toBe(kind === 'fresh' ? 'rejected' : 'unknown')
   expect(f.submit).toHaveBeenCalledOnce()
 })
+
+it.each(['fresh', 'unknown', 'partial', 'lost-ack', 'unconfirmed', 'late'] as const)(
+  'keeps a Question bound to its original operation across a %s opening failure', async kind => {
+    const f = fixture(kind === 'unknown' ? 'unknown' : undefined)
+    const error = Object.assign(Error('interrupted'), {
+      code: kind === 'lost-ack' ? 'CONTROL_UNAVAILABLE' : 'AGENT_PROMPT_PREPARATION_FAILED',
+      detail: kind === 'unconfirmed' ? 'unknown' : undefined,
+      controlFailure: { disposition: 'not_applied', confirmedInputBytes: kind === 'partial' ? 1 : 0 }
+    })
+    if (kind === 'late') f.retain.mockImplementationOnce(f.retain.getMockImplementation()!).mockRejectedValueOnce(error)
+    else f.submit.mockRejectedValueOnce(error)
+    await expect(f.send()).rejects.toBe(error)
+    expect(f.get()).toMatchObject({ phase: kind === 'fresh' ? 'rejected' : 'unknown', input: f.original.input })
+    expect(f.submit).toHaveBeenCalledOnce()
+  })

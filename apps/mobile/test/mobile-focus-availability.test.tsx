@@ -61,18 +61,48 @@ it('shows SDK conversations visibly in actual App when Focus is omitted, keeps a
   await openPrimary(view.element, 'Focus')
   await settled(() => expect(opens(view.element)).toHaveLength(3))
   expect(opens(view.element).every(exposed), 'SDK conversations must be directly visible, not merely present in closed details').toBe(true)
-  expect(focus(view.element).textContent).toContain('项目与工作排序尚未确认')
+  expect(focus(view.element).textContent).toContain('名称、项目与排序待确认')
   expect(focus(view.element).textContent).not.toContain('暂无会话')
   expect(view.element.querySelector('[data-workface="focus"] [data-unconfirmed]')?.textContent).toBe('?')
-  await click(button(focus(view.element), '目录信息 · 1 项待确认'))
+  await click(button(focus(view.element), '目录待核对 · 1 项待确认'))
   expect(document.querySelector('.mobile-directory-issues')?.textContent).toContain(unavailable.code)
   expect(document.querySelector('.mobile-directory-issues')?.textContent).toContain(unavailable.recovery)
   await click(button(document.body, '关闭目录信息'))
-  const peer = opens(view.element).find(node => node.textContent?.includes('Claude'))!
+  const peer = opens(view.element).find(node => node.querySelector('.mobile-row-title')?.textContent?.includes('Claude'))!
   await click(peer)
   expect(owner.snapshot().record.selectedSessionId).toBe('peer')
   expect(owner.snapshot().record.conversation.drafts).toEqual(original.drafts)
   expect(f.submit).not.toHaveBeenCalled(); expect(f.ensure).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it('distinguishes SDK-only conversations by visible creation time under one pending directory action', async () => {
+  const f = source(), open = vi.fn(), first = Date.now() - 180_000
+  f.sessions.clear()
+  f.sessions.set('first', { ...session('first'), createdAt: first })
+  f.sessions.set('second', { ...session('second'), createdAt: first + 120_000 })
+  f.setRead(() => new Promise(() => {}))
+  const view = await mount(<MobileSpatialNavigation home="focus" client={f.client} connected openSession={open} />)
+  const panel = focus(view.element)
+  await settled(() => expect(panel.querySelector('.mobile-focus-read-status')?.textContent).toContain('正在核对'))
+  expect(panel.querySelector('.mobile-directory-notice')).toBeNull()
+  expect(panel.querySelectorAll('[aria-label="重新读取 Focus"], [aria-label="刷新空间目录"]')).toHaveLength(1)
+  expect(panel.textContent?.match(/项目与排序/g)).toHaveLength(1)
+  const rows = opens(view.element)
+  expect(rows).toHaveLength(2)
+  const times = rows.map(row => {
+    expect(row.querySelector('.mobile-row-title')?.textContent).toContain('Codex')
+    expect(row.querySelector('.mobile-row-detail')?.textContent).not.toContain('名称未确认')
+    const time = row.querySelector('time')
+    expect(exposed(time)).toBe(true)
+    expect(time?.textContent).toContain('创建于')
+    return time!.textContent
+  })
+  expect(times[0]).not.toBe(times[1])
+  expect(f.readHistory).not.toHaveBeenCalled()
+  await click(rows[1]!)
+  expect(open).toHaveBeenCalledExactlyOnceWith('second', expect.objectContaining({ name: '名称未确认' }))
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.ensure).not.toHaveBeenCalled()
 })
 
 it('treats a confirmed empty Focus array as empty without claiming SDK membership or unknown attention', async () => {
@@ -94,7 +124,7 @@ it('retains same-client confirmed rows and DOM through omitted and failed reads,
   const original = opens(view.element)[0]!
   f.setRead(() => ({ catalog: catalog() }))
   await click(button(focus(view.element), '刷新空间目录'))
-  await settled(() => expect(focus(view.element).textContent).toContain('当前显示上次读取的内容'))
+  await settled(() => expect(focus(view.element).querySelector('.mobile-page-header')?.textContent).toContain('目录待核对'))
   expect(opens(view.element)[0]).toBe(original)
   expect(exposed(original)).toBe(true)
   expect(focus(view.element).querySelectorAll('.mobile-focus-available .mobile-agent-row__open')).toHaveLength(2)
@@ -180,21 +210,55 @@ function slowFocus() {
   const f = source(), publish = vi.fn(), preview = vi.fn(), open = vi.fn()
   f.sessions.clear()
   let full!: (rows?: Row[]) => void, fail!: () => void
-  let light!: (rows: Row[]) => void
-  const calls: { mode: true | 'status'; signal: AbortSignal }[] = []
-  f.client.forwardRpc = vi.fn(async (method: string, { presentation }: { presentation: true | 'status' }, { signal }: { signal: AbortSignal }) => {
+  let light!: (rows: Row[]) => void, rejectLight!: (error: unknown) => void
+  type Read = true | 'status' | 'titles'
+  const calls: { mode: Read; signal: AbortSignal }[] = []
+  f.client.forwardRpc = vi.fn(async (method: string, { presentation }: { presentation: Read }, { signal }: { signal: AbortSignal }) => {
     if (method !== 'space.ls') throw Error('Unexpected detail read')
     calls.push({ mode: presentation, signal })
     return new Promise((resolve, reject) => {
       const complete = (rows?: Row[]) => resolve({ catalog: catalog(rows) })
       if (presentation === true) { full = complete; fail = () => reject(Error('full read failed')) }
-      else light = complete
+      else { light = complete; rejectLight = reject }
     })
   }) as never
   const render = (home: 'space' | 'focus') =>
     <MobileSpatialNavigation home={home} client={f.client} connected openSession={open} onPresentation={publish} onFocusPreview={preview} />
-  return { ...f, calls, render, publish, preview, open, fail: () => fail(), full: (rows?: Row[]) => full(rows), light: (rows: Row[]) => light(rows) }
+  return { ...f, calls, render, publish, preview, open, rejectLight: (code: string) => rejectLight(Object.assign(Error(code), { code })), fail: () => fail(), full: (rows?: Row[]) => full(rows), light: (rows: Row[]) => light(rows) }
 }
+
+it('keeps a provider search through the title preview without rereading SDK inventory or per-project status', async () => {
+  const f = slowFocus(), peer = { ...session('peer'), providerId: 'claude' }
+  f.sessions.set('peer', peer)
+  const directory = vi.spyOn(f.client, 'agentSessions')
+  const observer = class {
+    constructor(readonly callback: IntersectionObserverCallback) {}
+    observe(target: Element) { this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver) }
+    disconnect() {}
+    unobserve() {}
+  }
+  vi.stubGlobal('IntersectionObserver', observer)
+  try {
+    const view = await mount(f.render('focus'))
+    await settled(() => expect(f.calls.map(item => item.mode)).toEqual([true, 'titles']))
+    const search = focus(view.element).querySelector<HTMLInputElement>('[aria-label="查找"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'claude')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(opens(view.element)).toHaveLength(1)
+    const preview = { ...row(), hostId: peer.hostId, providerId: '', group: 'unknown', state: 'unknown',
+      stateMark: 'unknown', presenceUnknown: true, projectGroup: { ...row().projectGroup!, spaceId: 'project-space' } } as const
+    await act(async () => f.light([preview]))
+    expect(opens(view.element)[0]?.textContent).toContain('原目录 Agent')
+    expect(f.client.forwardRpc).not.toHaveBeenCalledWith('space.inspect', expect.anything(), expect.anything())
+    directory.mockClear()
+    for (let i = 0; i < 5; i++) await act(async () => f.emit({ type: 'agent-session', session: { ...peer, updatedAt: peer.updatedAt + i } }))
+    expect(directory).not.toHaveBeenCalled()
+    await act(async () => f.light([{ ...preview, ...row(), projectGroup: preview.projectGroup }]))
+    expect(f.client.forwardRpc).toHaveBeenCalledWith('space.inspect', expect.anything(), expect.anything())
+  } finally { vi.unstubAllGlobals() }
+})
 
 it('opens active titles from the same directory before a slow full Focus read, without another status request', async () => {
   const f = slowFocus(), view = await mount(f.render('space'))
@@ -229,11 +293,13 @@ it.each(['space', 'focus'] as const)('keeps the %s title and route when full row
   expect(reason.textContent).toBe('目录待核对')
   await click(reason)
   expect(document.querySelector('.mobile-directory-issues')?.textContent).toContain('项目和排序')
-  expect(f.calls).toHaveLength(2)
+  expect(f.calls.map(call => call.mode)).toEqual(home === 'focus' ? [true, 'titles', 'status'] : ['status', true])
   await click(button(document.body, '关闭目录信息'))
   expect(opens(view.element)[0]).toBe(original)
   const retry = button(focus(view.element), '重新读取 Focus')
-  expect(original.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(header.contains(retry)).toBe(true)
+  expect(focus(view.element).querySelector('.mobile-focus-read-status')).toBeNull()
+  expect(focus(view.element).querySelectorAll('[aria-label="重新读取 Focus"], [aria-label="刷新空间目录"]')).toHaveLength(1)
   await click(original)
   expect(f.open.mock.calls[0]![1].member.issue).toContain('未改用本机')
   await click(button(focus(view.element), '重新读取 Focus'))
@@ -242,12 +308,98 @@ it.each(['space', 'focus'] as const)('keeps the %s title and route when full row
   expect(focus(view.element).textContent).toContain('暂无会话')
 })
 
+it.each([false, true])('keeps only the first admitted control connection for an on-demand Focus read (replaced = %s)', async replaced => {
+  const f = slowFocus()
+  const original = f.client.runtimeOwnerIdentity()!
+  let admitted = false
+  f.client.runtimeOwnerIdentity = () => admitted ? { ...original, runtimeId: replaced ? 'replacement' : original.runtimeId } : null
+  f.client.captureControlConnection = () => () => admitted && !replaced
+  const view = await mount(f.render('focus'))
+  admitted = true
+  await act(async () => f.full([activeTitle('首次连接的结果')]))
+  expect(f.calls.map(call => call.mode)).toEqual([true])
+  expect(f.publish).toHaveBeenCalledTimes(replaced ? 0 : 1)
+  expect(focus(view.element).textContent?.includes('首次连接的结果')).toBe(!replaced)
+})
+
+it.each([
+  ['focus', 'failed'], ['attention', 'failed'],
+  ['focus', 'disconnected'], ['attention', 'disconnected'],
+  ['focus', 'admitted-then-disconnected'], ['attention', 'admitted-then-disconnected']
+] as const)('reports first handshake failures but ignores revoked %s errors (%s)', async (stage, admission) => {
+  const f = slowFocus(), owner = f.client.runtimeOwnerIdentity()
+  let connected = admission === 'disconnected', revoked = false
+  f.client.runtimeOwnerIdentity = () => connected ? owner : null
+  f.client.captureControlConnection = () => check => !revoked && (check === 'not-revoked' || connected)
+  function Attention() {
+    const attention = useMobileAttentionCatalog(f.client, true, false)
+    return <output>{attention.issue}</output>
+  }
+  const view = await mount(stage === 'attention' ? <Attention /> : f.render('focus'))
+  if (admission === 'admitted-then-disconnected') connected = true
+  if (connected) { revoked = true; connected = false }
+  await act(async () => stage === 'attention' ? f.rejectLight('handshake rejected') : f.fail())
+  if (stage === 'attention') expect(view.element.textContent?.includes('handshake rejected')).toBe(admission === 'failed')
+  else expect(f.publish).toHaveBeenCalledTimes(admission === 'failed' ? 1 : 0)
+})
+
+it.each(['titles', 'status', 'attention'])('rejects a late %s response after first admission and explicit disconnect', async stage => {
+  const f = slowFocus(), original = f.client.runtimeOwnerIdentity()!
+  let admitted = false, epoch = 0
+  f.client.runtimeOwnerIdentity = () => admitted ? original : null
+  f.client.captureControlConnection = () => {
+    const captured = epoch
+    return () => admitted && captured === epoch
+  }
+  f.client.disconnect = () => { admitted = false; epoch++ }
+  function Attention() {
+    const attention = useMobileAttentionCatalog(f.client, true, false)
+    return <output>{attention.unconfirmed ? '?' : attention.items.length}</output>
+  }
+  const view = await mount(stage === 'attention' ? <Attention /> : f.render('focus'))
+  admitted = true
+  if (stage !== 'attention') await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'titles']))
+  if (stage === 'status') {
+    await act(async () => f.light([{ ...activeTitle('原端名称'), group: 'unknown', state: 'unknown', presenceUnknown: true }]))
+    expect(opens(view.element)[0]?.textContent).toContain('原端名称')
+  }
+  // The shell has not rerendered yet. Both the initial and revoked owner
+  // identity are null, but the original Core connection is no longer valid.
+  f.client.disconnect()
+  await act(async () => f.light([{ ...activeTitle('迟到的状态'), group: 'attention', state: 'error', stateMark: 'error' }]))
+  if (stage === 'attention') {
+    expect(view.element.querySelector('output')?.textContent).toBe('?')
+    return
+  }
+  expect(focus(view.element).textContent).not.toContain('迟到的状态')
+  await act(async () => f.full([activeTitle('迟到的完整目录')]))
+  expect(f.publish).not.toHaveBeenCalled()
+  expect(f.preview).not.toHaveBeenCalled()
+  expect(focus(view.element).textContent).not.toContain('迟到的完整目录')
+  expect(f.calls).toHaveLength(stage === 'titles' ? 2 : 3)
+})
+
+it('uses one request when Focus is promptly available', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const f = slowFocus(), view = await mount(f.render('focus'))
+    await act(async () => f.full([activeTitle('立即确认')]))
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(f.calls.map(call => call.mode)).toEqual([true])
+    expect(opens(view.element)[0]?.textContent).toContain('立即确认')
+    expect(f.publish).toHaveBeenCalledOnce()
+    expect(f.preview).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
 it('opens a cold Focus title with the original host binding while full details are held', async () => {
   const f = slowFocus(), view = await mount(f.render('focus'))
-  await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'status']))
-  await act(async () => f.light([activeTitle(), { ...activeTitle('远端同名会话'), hostId: 'foreign' }]))
+  await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'titles']))
+  const first = { ...row('核对上线清单'), hostId: 'local', group: 'unknown', state: 'unknown', stateMark: 'unknown' as const, presenceUnknown: true }
+  await act(async () => f.light([first, { ...first, name: '远端同名会话', hostId: 'foreign' }]))
   expect(f.publish).not.toHaveBeenCalled()
-  expect(f.preview).toHaveBeenCalledExactlyOnceWith(f.client, expect.objectContaining({ agentPresentation: [activeTitle(), { ...activeTitle('远端同名会话'), hostId: 'foreign' }] }))
+  expect(f.preview, 'A title response has no confirmed attention membership').not.toHaveBeenCalled()
+  expect(f.calls.map(call => call.mode)).toEqual([true, 'titles', 'status'])
   expect(focus(view.element).querySelector('[role="status"]')?.textContent).toContain('更新中')
   const [local, foreign] = opens(view.element)
   expect(local?.textContent).toContain('核对上线清单')
@@ -256,12 +408,63 @@ it('opens a cold Focus title with the original host binding while full details a
   expect(f.open.mock.calls[0]![1].member).toBeUndefined()
   await click(foreign!)
   expect(f.open.mock.calls[1]![1].member.issue).toContain('未改用本机')
+  await act(async () => f.light([activeTitle()]))
+  expect(f.preview).toHaveBeenCalledExactlyOnceWith(f.client, expect.objectContaining({ agentPresentation: [activeTitle()] }))
+  expect(opens(view.element)[0]).toBe(local)
   await act(async () => f.full([]))
   expect(focus(view.element).textContent).toContain('暂无会话')
   expect(opens(view.element)).toHaveLength(0)
   expect(f.submit).not.toHaveBeenCalled()
   expect(f.ensure).not.toHaveBeenCalled()
   expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it('retains the same remote title button and exact route through hiding, disconnect and return to Focus', async () => {
+  const f = slowFocus()
+  const render = (visible: boolean, connected: boolean) => <MobileSpatialNavigation home="focus" visible={visible}
+    client={f.client} connected={connected} openSession={f.open} onPresentation={f.publish} onFocusPreview={f.preview} />
+  const view = await mount(render(true, true))
+  await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'titles']))
+  await act(async () => f.light([{ ...row('远端首批名称'), hostId: 'foreign', group: 'unknown', state: 'unknown', presenceUnknown: true }]))
+  const original = opens(view.element)[0]!
+  expect(original.textContent).toContain('远端首批名称')
+  await view.render(render(false, true))
+  await view.render(render(false, false))
+  await view.render(render(true, false))
+  expect(opens(view.element)[0]).toBe(original)
+  expect(focus(view.element).textContent).toContain('未连接')
+  expect(focus(view.element).textContent).not.toContain('更新中')
+  await click(original)
+  expect(f.open.mock.calls[0]![1].member.issue).toContain('未改用本机')
+  expect(f.publish).not.toHaveBeenCalled()
+  expect(f.preview).not.toHaveBeenCalled()
+  await view.render(render(true, true))
+  expect(opens(view.element)[0]).toBe(original)
+  expect(f.calls[2]!.signal.aborted).toBe(true)
+  await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'titles', 'status', true, 'status']))
+  await act(async () => f.light([{ ...activeTitle(), hostId: 'foreign' }]))
+  expect(f.preview).toHaveBeenCalledOnce()
+  expect(opens(view.element)[0]).toBe(original)
+  f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'successor-runtime' })
+  await view.render(render(true, false))
+  expect(original.isConnected).toBe(false)
+  expect(focus(view.element).textContent).not.toContain('远端首批名称')
+})
+
+it('retries an interrupted status read without losing the title or asking for it again', async () => {
+  const f = slowFocus(), view = await mount(f.render('focus'))
+  await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'titles']))
+  await act(async () => f.light([{ ...activeTitle(), group: 'unknown', state: 'unknown', presenceUnknown: true }]))
+  const original = opens(view.element)[0]!
+  await act(async () => f.fail())
+  await click(button(focus(view.element), '重新读取 Focus'))
+  expect(f.calls[2]!.signal.aborted).toBe(true)
+  await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'titles', 'status', true, 'status']))
+  expect(opens(view.element)[0]).toBe(original)
+  expect(f.preview).not.toHaveBeenCalled()
+  await act(async () => f.light([activeTitle('补回的状态')]))
+  expect(original.textContent).toContain('补回的状态')
+  expect(f.preview).toHaveBeenCalledOnce()
 })
 
 it('never treats an empty title preview as an empty directory or publishes it as a full response', async () => {
@@ -308,10 +511,65 @@ it.each(['failed', 'missing'])('keeps an in-flight title request usable when the
   expect(f.calls[1]!.signal.aborted).toBe(false)
   await act(async () => f.light([activeTitle()]))
   expect(opens(view.element)[0]?.textContent).toContain('核对上线清单')
-  expect(focus(view.element).textContent).toContain('重新读取 Focus')
+  expect(exposed(button(focus(view.element), '重新读取 Focus'))).toBe(true)
   await click(opens(view.element)[0]!)
   expect(f.open).toHaveBeenCalledExactlyOnceWith('peer', expect.objectContaining({ name: '核对上线清单' }))
+  expect(f.preview).not.toHaveBeenCalled()
+  await act(async () => f.light([activeTitle()]))
   expect(f.preview).toHaveBeenCalledOnce()
+})
+
+it.each(['INVALID_CONTROL_REQUEST', 'CONTROL_PERMISSION_DENIED', 'CONTROL_UNAVAILABLE'])('falls back only for the title selector rejection (%s)', async code => {
+  const f = slowFocus(), view = await mount(f.render('focus'))
+  await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'titles']))
+  await act(async () => f.rejectLight(code))
+  if (code === 'INVALID_CONTROL_REQUEST') {
+    expect(f.calls.map(call => call.mode)).toEqual([true, 'titles', 'status'])
+    await act(async () => f.light([activeTitle('旧版状态标题')]))
+    expect(opens(view.element)[0]?.textContent).toContain('旧版状态标题')
+  } else expect(f.calls.map(call => call.mode)).toEqual([true, 'titles'])
+  await act(async () => f.full([activeTitle('原始目录')]))
+  expect(opens(view.element)[0]?.textContent).toContain('原始目录')
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
+it.each(['before', 'after'] as const)('carries one status read into Focus and honors full completion %s its reply', async timing => {
+  const f = slowFocus()
+  const held = new Map<string, (rows: Row[]) => void>()
+  f.client.forwardRpc = vi.fn(async (_method, { presentation }, { signal }) => {
+    f.calls.push({ mode: presentation, signal })
+    return new Promise(resolve => held.set(String(presentation), rows => resolve({ catalog: catalog(rows) })))
+  }) as never
+  function Shell({ shown }: { shown: boolean }) {
+    const a = useMobileAttentionCatalog(f.client, true, shown, shown)
+    return <><output>{a.unconfirmed ? '?' : a.items.length}</output>
+      {shown && <MobileSpatialNavigation home="focus" client={f.client} connected openSession={f.open}
+        focusPreview={a.focusPreview} onPresentation={a.publish} onFocusPreview={a.publishStatus}
+        focusStatusPending={a.statusPending} needsYou={a.items} />}</>
+  }
+  const view = await mount(<Shell shown={false} />)
+  await view.render(<Shell shown />)
+  const badge = () => view.element.querySelector('output')?.textContent
+  await settled(() => expect(f.calls.map(call => call.mode)).toEqual(['status', true, 'titles']))
+  expect(f.calls[0]?.signal.aborted).toBe(false)
+  await act(async () => held.get('titles')!([{ ...row('首批名称'), hostId: 'local', group: 'unknown', state: 'unknown', presenceUnknown: true }]))
+  expect(opens(view.element)[0]?.textContent).toContain('首批名称')
+  expect(badge()).toBe('?')
+  expect(f.calls.map(call => call.mode)).toEqual(['status', true, 'titles'])
+  const full = () => act(async () => held.get('true')!([activeTitle('完整结果')]))
+  if (timing === 'before') {
+    await full()
+    expect(f.calls[0]?.signal.aborted).toBe(true)
+  }
+  await act(async () => held.get('status')!([{ ...activeTitle('待核对'), group: 'attention', state: 'error', stateMark: 'error' }]))
+  if (timing === 'after') {
+    expect(badge()).toBe('1')
+    expect(opens(view.element)[0]?.textContent).toContain('待核对')
+    await full()
+  }
+  expect(badge()).toBe('0')
+  expect(opens(view.element)[0]?.textContent).toContain('完整结果')
+  expect(f.calls.filter(call => call.mode === 'status')).toHaveLength(1)
 })
 
 it.each(['space', 'focus'] as const)('uses the latest shell directory over a retained %s read and isolates Runtime changes', async home => {

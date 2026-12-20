@@ -41,6 +41,9 @@
     "one-hand-navigation": "apps/mobile/test/mobile-one-hand.test.tsx",
     "session-startup": "apps/mobile/test/mobile-startup.test.tsx",
     "relay-foreground-recovery": "apps/mobile/test/mobile-exact-first-read.test.tsx",
+    "device-reply-address": "apps/mobile/test/device-reply-address.test.ts",
+    "input-recovery-races": "apps/mobile/test/mobile-input-recovery-races.test.tsx",
+    "answer-inspection": "apps/mobile/test/mobile-mote-input.test.tsx",
     "question-reply-delivery": "apps/mobile/test/question-replies.test.tsx",
     "question-retained-cost": "apps/mobile/test/question-observation-cost.test.tsx",
     "gateway-diagnostics": "apps/mobile/test/mobile-web-standalone.test.tsx",
@@ -62,6 +65,9 @@
       "session-startup",
       "relay-foreground-recovery",
       "conversation-save-cost",
+      "device-reply-address",
+      "input-recovery-races",
+      "answer-inspection",
       "question-retained-cost"
     ],
     "fluency": {
@@ -74,5 +80,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e8c8f72c7be51f7f4e360ba5299bbc6c2f0cc4d67be8077a1bad32e526c8969c"
+  "revision": "9ec27f49289511512345b44f6c36ab6fe314f316801b0a857f2ce55aafe88e2c"
 }

@@ -7,6 +7,7 @@ import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { HostedRelayRpcPort } from '../src/relay-hosted.js'
 import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
+import { questionReplyOwner } from './helpers/question-reply-owner.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 
 const cleanup: Array<() => void | Promise<void>> = []
@@ -30,8 +31,9 @@ async function listen() {
 
 // An isolated encrypted peer, with deterministic connection cuts before the
 // handshake and after a real Core admission. No device pairing or saved keys.
-async function fixture(kind: 'mobile' | 'rpc', fault: 'close' | 'silence' | 'outage' | 'routes') {
-  const f = await rpcOwnerFixture()
+async function fixture(kind: 'mobile' | 'rpc', fault: 'close' | 'silence' | 'outage' | 'routes',
+  options: { question?: Awaited<ReturnType<typeof questionReplyOwner>>; loseReplyAt?: number } = {}) {
+  const f = options.question ?? await rpcOwnerFixture()
   cleanup.push(() => f.close())
   const service = new AgentMuxHostedRuntimeService(f.client, null, () => hostedTestOwner(f.client))
   cleanup.push(() => service.dispose())
@@ -67,7 +69,7 @@ async function fixture(kind: 'mobile' | 'rpc', fault: 'close' | 'silence' | 'out
         // Simulate a slow ACK beyond the handshake limit, after Core admission.
         if (fault === 'silence') vi.advanceTimersByTime(6_000)
         if (fault === 'routes') offline = true
-        if (offline || peers.length === 2) { socket.close(4001, 'Reply lost'); return }
+        if (offline || peers.length === (options.loseReplyAt ?? 2)) { socket.close(4001, 'Reply lost'); return }
       }
       await channel.send(JSON.stringify({ jsonrpc: '2.0', id, result }))
     } })
@@ -85,8 +87,46 @@ async function fixture(kind: 'mobile' | 'rpc', fault: 'close' | 'silence' | 'out
   await expect.poll(() => server.clients.size).toBe(0)
   const input = { agentSessionId: 'caller', expectedRun: { runId: 'run-caller' }, operationId: 'relay-original',
     prompt: 'Original body', execution: 'immediate' as const, admissionIntent: { kind: 'manual-actor' as const }, authorHuman: true }
-  return { client, input, keyPair, peers, attempts: () => attempts, hello, standbyOpened, reconnect: () => { offline = false } }
+  return { client, input, keyPair, peers, run: f.run, attempts: () => attempts, hello, standbyOpened, reconnect: () => { offline = false } }
 }
+
+it('repairs an ordinary Enter opening with its exact predecessor and never repeats a dispatched payload', async () => {
+  const { client, peers, attempts, run } = await fixture('mobile', 'close', { loseReplyAt: 1 })
+  const input = { agentSessionId: 'caller', expectedRun: { runId: 'run-caller' }, afterSubmissionId: null,
+    operationId: 'ordinary-enter', authorHuman: true, execution: 'default' as const, prompt: 'Original Enter' }
+  await expect(client.submitAgentPrompt(input)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(attempts()).toBe(3)
+  expect(peers).toHaveLength(1)
+  const written = run(input.expectedRun.runId).acceptedInputBytes
+  expect(written).toBeGreaterThan(0)
+  await expect(client.submitAgentPrompt(input)).resolves.toBeUndefined()
+  expect(peers).toHaveLength(2)
+  expect(run(input.expectedRun.runId).acceptedInputBytes).toBe(written)
+})
+
+it('keeps the original human question across a lost handshake and a lost ACK', async () => {
+  const owner = await questionReplyOwner()
+  const { client, peers, attempts } = await fixture('mobile', 'close', { question: owner, loseReplyAt: 1 })
+  const input = { ...owner.input, authorHuman: true, sourceChannel: 'question-reply' as const }
+  const submitting = client.replySessionQuestion(input)
+  input.answers = []
+  await expect(submitting).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(attempts()).toBe(3)
+  expect(peers).toHaveLength(1)
+  expect(owner.send).toHaveBeenCalledOnce()
+  await expect(client.replySessionQuestion({ ...input, answers: owner.input.answers }))
+    .resolves.toMatchObject({ outcome: 'submitted', operationId: input.operationId })
+  expect(owner.send).toHaveBeenCalledOnce()
+})
+
+it.each(['automated', 'conditional'] as const)('never retries a lost %s opening as a human message', async kind => {
+  const { client, peers, attempts } = await fixture('mobile', 'close')
+  await expect(client.submitAgentPrompt({ agentSessionId: 'caller', expectedRun: { runId: 'run-caller' },
+    afterSubmissionId: null, operationId: 'conditional', authorHuman: kind === 'conditional', prompt: 'Conditional input',
+    ...(kind === 'conditional' ? { expectedCompletionId: 'original-completion' } : {}) })).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(peers).toHaveLength(0)
+  expect(attempts()).toBe(2)
+})
 
 it.each(['mobile', 'rpc'] as const)('%s repairs only the lost handshake on the same peer', async kind => {
   const { client, input, keyPair, peers, attempts } = await fixture(kind, 'close')

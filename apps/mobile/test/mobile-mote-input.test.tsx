@@ -11,7 +11,7 @@ import { createLocalDrafts } from '../src/conversation/local-drafts'
 import { mobileMoteInputSource } from '../src/conversation/mote-input-source'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { acceptedPrompt, button, click, evidence, fixture, history, mount, mounted, paste, plainEnter, session } from './conversation-fixture'
+import { acceptedPrompt, button, click, deferred, evidence, fixture, history, mount, mounted, paste, plainEnter, session } from './conversation-fixture'
 
 const sid = 'session-original', connected = { state: 'connected' as const, message: 'Connected' }
 const source: AgentInputMoteSource = { spaceId: 'original-mote', zoneId: 'original-zone', tabId: 'original-tab', regionId: 'original-region' }
@@ -258,7 +258,7 @@ it.each([source, undefined])('a cold refused permission retry keeps its entire o
   expect(f.respond).toHaveBeenCalledExactlyOnceWith(original)
 })
 
-it.each(['saved', 'unknown'] as const)('the original Mote permission distinguishes %s from native completion through read-only inspection', async delivery => {
+async function openPermission(delivery: 'saved' | 'unknown') {
   const f = fixture(), original = session()
   original.pendingInteraction = { request: { kind: 'permission', agentSessionId: sid, id: 'original-permission',
     title: 'Original permission', evidence, permissionHook: { receiptId: 'original-hook' },
@@ -287,6 +287,42 @@ it.each(['saved', 'unknown'] as const)('the original Mote permission distinguish
   expect(view.element.textContent).toContain(delivery === 'saved' ? '答复已保存' : '还没确认答复是否送达')
   expect(view.element.textContent).not.toContain('这个请求已完成')
   expect(view.element.querySelector('[data-request-id="original-permission"]')?.getAttribute('data-completed')).toBe('false')
+  return { f, inspect, original, app, view, input, exact }
+}
+
+it('shares overlapping inspections and keeps delivery confirmed across stale reads, offline and reopening', async () => {
+  const { f, inspect, app, view, exact } = await openPermission('unknown')
+  const { nativeCompleted, ...written } = exact
+  const held = deferred<typeof written>()
+  inspect.mockReturnValueOnce(held.promise)
+  const check = () => click(button(view.element, '查询答复结果'))
+  await check()
+  await check()
+  expect(inspect).toHaveBeenCalledOnce()
+  await act(async () => held.resolve(written))
+  const delivered = () => {
+    expect(view.element.textContent).toContain('答复已送达')
+    expect(view.element.textContent).not.toContain('这个请求已完成')
+    expect(record().responses[0]?.[1].phase).toBe('confirmed')
+  }
+  delivered()
+  inspect.mockResolvedValueOnce({ ...written, delivery: 'saved' }).mockRejectedValueOnce(new Error('offline'))
+  await check()
+  delivered()
+  await check()
+  delivered()
+  await view.render(<div />)
+  await view.render(app)
+  inspect.mockResolvedValueOnce({ ...written, delivery: 'unknown' }).mockResolvedValueOnce({ ...written, nativeCompleted })
+  await check()
+  expect(record().responses[0]?.[1].phase).toBe('confirmed')
+  await check()
+  expect(view.element.textContent).toContain('这个请求已完成')
+  expect(f.respond).toHaveBeenCalledOnce()
+})
+
+it.each(['saved', 'unknown'] as const)('the original Mote permission distinguishes %s from native completion through read-only inspection', async delivery => {
+  const { f, inspect, original, app, view, input, exact } = await openPermission(delivery)
   inspect.mockResolvedValueOnce({ ...exact, operationId: 'other-operation' }).mockResolvedValueOnce(exact)
   await click(button(view.element, '查询答复结果'))
   expect(view.element.textContent).toContain('没有查到答复结果')

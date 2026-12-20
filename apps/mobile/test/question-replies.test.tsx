@@ -11,7 +11,8 @@ import { createLocalDrafts } from '../src/conversation/local-drafts'
 import { mobileQuestionKey, reconcileMobileQuestionReplies, submitMobileQuestionReply } from '../src/conversation/question-replies'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { DEVICE_WORKFACE_KEY, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { button, click, deferred, fixture, history, mount, mounted, waitForElement } from './conversation-fixture'
+import { mobileMemberDraftScope, parseMobileMemberSelection } from '../src/navigation/mobile-member-target'
+import { button, click, deferred, editor, fixture, history, mount, mounted, paste, waitForElement } from './conversation-fixture'
 vi.mock('@xterm/xterm', () => ({ Terminal: class {
   options: Record<string, unknown>; unicode = { activeVersion: '6' }; textarea = document.createElement('textarea'); rows = 24
   buffer = { active: { type: 'normal', baseY: 0, viewportY: 0 } }; element: HTMLElement | undefined
@@ -33,12 +34,13 @@ const record = () => readDeviceWorkface().conversation
 const attempt = (replyKey = key) => record().questions?.find(([id]: [string]) => id === replyKey)?.[1]
 function questionFixture(historyPage = page) {
   const f = fixture(); f.setPage(historyPage)
-  const questionTarget = { ...target, source: historyPage.source }, replyKey = mobileQuestionKey(sid, questionTarget, { hostId: 'host-original', runtimeId: 'original-runtime' })
-  f.sessions.set(sid, { ...f.sessions.get(sid)!, nativeHandle: { kind: 'provider', providerId: historyPage.source.providerId, sessionId: historyPage.source.nativeSessionId } })
+  const agentSessionId = historyPage.agentSessionId
+  const questionTarget = { ...target, source: historyPage.source }, replyKey = mobileQuestionKey(agentSessionId, questionTarget, { hostId: 'host-original', runtimeId: 'original-runtime' })
+  f.sessions.set(agentSessionId, { ...f.sessions.get(sid)!, agentSessionId, nativeHandle: { kind: 'provider', providerId: historyPage.source.providerId, sessionId: historyPage.source.nativeSessionId } })
   const rpc = vi.fn(async (method: string) => {
     if (method === 'space.ls') return { catalog: { spaces: [], zones: [], tabs: [], regions: [], bindings: [], locations: [], agentPresentation: [] } }
     if (method === 'app.snapshot') return { agents: [] }
-    if (method === 'agent.inspect') return { session: f.client.agentSession(sid), displayName: { override: null, availability: 'observed' } }
+    if (method === 'agent.inspect') return { session: f.client.agentSession(agentSessionId), displayName: { override: null, availability: 'observed' } }
     throw new Error('Unexpected automatic RPC: ' + method)
   })
   const write = vi.fn(async (input: any) => ({ runId: input.expectedRun.runId, appliedByteRange: { startByte: 0, endByte: new TextEncoder().encode(input.data).length }, acceptedThroughByte: new TextEncoder().encode(input.data).length }))
@@ -223,6 +225,81 @@ it('the mounted mobile card persists exact answers before sending them through t
   expect(attempt().phase).toBe('submitted'); expect(view.element.textContent).toContain('已提交，待记录')
   expect(f.write).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled()
 })
+
+it.each([255, 256, 257, 'group'] as const)('retains the exact async operation and later draft across a cold open with a %s address', async length => {
+  const sessionId = length === 'group' ? 'mote-group-agent-' + 'a'.repeat(64) : sid
+  const source = { ...target.source, nativeSessionId: 'n'.repeat(36) }, turnId = 't'.repeat(36)
+  const address = (recordId: string) => mobileQuestionKey(sessionId, { source, turnId, recordId }, held)
+  const recordId = length === 'group' ? 'original-record-A' : 'r'.repeat(length - address('').length)
+  const original = address(recordId)
+  if (length === 'group') expect(original.length).toBeGreaterThan(256)
+  else expect(original.length).toBe(length)
+  const open = async (id: string) => {
+    const f = questionFixture({ ...page, agentSessionId: sessionId, source, items: [{ ...page.items[0]!, id, turnId }] })
+    const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sessionId}
+      connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
+    const answer = () => view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value
+    return { ...f, ...view, answer }
+  }
+  const first = await open(recordId)
+  first.reply.mockRejectedValueOnce(new Error('lost original acknowledgement'))
+  await click(button(first.element, 'Keep original'))
+  await type(first.element, 'Frozen first answer')
+  const draft = () => record().questionDrafts?.find(([id]) => id === original)?.[1]
+  expect(draft()).toContainEqual({ questionId: 'second', answer: 'Frozen first answer' })
+  await click(button(first.element, '发送答案'))
+  expect(first.reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: sessionId, source, turnId, recordId }))
+  const frozen = first.reply.mock.calls[0]![0]
+  expect(attempt(original)).toMatchObject({ phase: 'unknown', input: { operationId: frozen.operationId, answers: frozen.answers } })
+  await type(first.element, 'Later private edit')
+  await first.render(<div />)
+  if (length === 'group') {
+    const otherId = 'original-record-B', second = await open(otherId)
+    expect(address(otherId).slice(0, 256)).toBe(original.slice(0, 256))
+    expect(second.answer()).toBe('')
+    await click(button(second.element, 'Keep original'))
+    await type(second.element, 'Second record only')
+    await click(button(second.element, '发送答案'))
+    expect(second.reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recordId: otherId }))
+    expect(attempt(address(otherId))).toMatchObject({ phase: 'submitted', input: { recordId: otherId } })
+    await second.render(<div />)
+  }
+  const reopened = await open(recordId)
+  expect(reopened.reply).not.toHaveBeenCalled()
+  expect(reopened.answer()).toBe('Later private edit')
+  expect(attempt(original)?.phase).toBe('unknown')
+  await click(button(reopened.element, '继续原发送'))
+  expect(reopened.reply).toHaveBeenCalledExactlyOnceWith(frozen)
+  expect(attempt(original)?.phase).toBe('submitted')
+  expect(draft()).toContainEqual({ questionId: 'second', answer: 'Later private edit' })
+  expect(reopened.submit).not.toHaveBeenCalled()
+  expect(reopened.write).not.toHaveBeenCalled()
+})
+it('keeps an original member draft and unknown manual send through a paged cold open', async () => {
+  const source = 's'.repeat(64), regionId = 'r'.repeat(80)
+  const selection = parseMobileMemberSelection({ sourceRuntimeId: source, target: {
+    reference: { runtimeId: source, spaceId: 'p'.repeat(80) }, regionId, runtimeId: held.runtimeId,
+    agentSessionId: sid, expectedRun: held.input.expectedRun, expectedAdmission: { kind: 'creation', operationId: 'origin' }
+  } })
+  const scope = mobileMemberDraftScope(selection, sid), address = JSON.stringify(['draft', scope])
+  expect(address.length).toBeGreaterThan(256)
+  const f = fixture(), open = () => mount(<MobileConversationSurface client={f.client} agentSessionId={sid} draftScope={scope}
+    connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
+  f.submit.mockRejectedValueOnce(new Error('original receipt unknown'))
+  const first = await open()
+  await paste(first.element, 'Long member original')
+  expect(record().drafts).toContainEqual([address, 'Long member original'])
+  await click(button(first.element, 'Send'))
+  expect(f.submit).toHaveBeenCalledOnce()
+  await paste(first.element, ' later edit')
+  await first.render(<div />)
+  const reopened = await open()
+  expect(record().attempts).toContainEqual([address, expect.objectContaining({ phase: 'unknown', draft: 'Long member original',
+    operationId: f.submit.mock.calls[0]![0].operationId, manualInput: expect.objectContaining({ agentSessionId: sid }) })])
+  expect(editor(reopened.element).textContent).toContain('later edit')
+  expect(f.submit).toHaveBeenCalledOnce()
+})
+
 it('uses the clicked native record and exact Session when directory observation is unavailable', async () => {
   const f = questionFixture()
   const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
@@ -506,4 +583,64 @@ it('MobileApp retains the original question and answers when a different operati
   expect(record().questionDrafts[0][1]).toContainEqual({ questionId: 'second', answer: 'Independent later draft' })
   expect(f.submit).not.toHaveBeenCalled()
   expect(f.write).not.toHaveBeenCalled()
+})
+
+it('reopens the primary answer and the continued conflict copy only on their original Session, Runtime and Host', async () => {
+  const seed = emptyDeviceWorkface()
+  seed.conversation.conflicts = [
+    mobileQuestionKey('foreign-session', target, held),
+    mobileQuestionKey(sid, target, { ...held, runtimeId: 'foreign-runtime' }),
+    mobileQuestionKey(sid, target, { ...held, hostId: 'foreign-host' }),
+    questionReplyKey(sid, target)
+  ].map(key => ({ bucket: 'questionDrafts', key, value: [{ questionId: 'second', answer: 'Foreign private draft' }] }))
+  await getDeviceWorkface().replaceBackup(seed)
+  const open = async () => {
+    const f = questionFixture()
+    const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid}
+      connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
+    const answer = () => view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value
+    const copies = () => Array.from(view.element.querySelectorAll('details.mobile-conversation__notice pre'), node => node.textContent)
+    return { ...view, answer, copies, reply: f.reply }
+  }
+  const a = await open(), b = await open(), c = await open()
+  await type(a.element, 'Owner primary')
+  await type(b.element, 'Peer copy')
+  await type(b.element, 'Peer continued')
+  expect(b.answer()).toBe('Peer continued')
+  expect(b.copies()).toEqual(['Owner primary'])
+  expect(b.element.textContent).not.toContain('Foreign private draft')
+  await type(c.element, 'Peer continued')
+  expect(c.copies()).toEqual(['Peer continued', 'Owner primary'])
+  await type(c.element, 'Third continued')
+  expect(c.answer()).toBe('Third continued')
+  expect(c.copies()).toEqual(['Peer continued', 'Owner primary'])
+  await c.render(<div />)
+  await b.render(<div />)
+  await a.render(<div />)
+  const cold = await open()
+  expect(cold.answer()).toBe('Owner primary')
+  expect(cold.copies()).toEqual(['Peer continued', 'Third continued'])
+  expect(cold.element.textContent).not.toContain('Foreign private draft')
+  expect(record().conflicts).toEqual(expect.arrayContaining(seed.conversation.conflicts))
+  for (const view of [a, b, c, cold]) expect(view.reply).not.toHaveBeenCalled()
+})
+
+it.each([key, questionReplyKey(sid, target)])('keeps a mismatched short-key intent readable without displaying or replaying it (%s)', async address => {
+  expect(address.length).toBeLessThanOrEqual(256)
+  const local = createLocalDrafts(), f = questionFixture()
+  const foreign = { ...held, input: { ...held.input, recordId: 'different-question',
+    answers: [{ questionId: 'first', answer: 'Foreign frozen answer' }] } }
+  local.questions.set(address, foreign)
+  expect(await local.save('durable')).toBe(true)
+  const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid}
+    connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
+  expect(view.element.textContent).not.toContain('Foreign frozen answer')
+  expect(view.element.textContent).not.toContain('继续原发送')
+  expect(view.element.textContent).not.toContain(held.diagnostic.message)
+  await click(button(view.element, 'Keep original'))
+  await type(view.element, 'Independent new edit')
+  await click(button(view.element, '发送答案'))
+  expect(f.reply).not.toHaveBeenCalled()
+  expect(attempt(address)).toEqual(foreign)
+  expect(record().questionDrafts?.find(([id]) => id === key)?.[1]).toContainEqual({ questionId: 'second', answer: 'Independent new edit' })
 })

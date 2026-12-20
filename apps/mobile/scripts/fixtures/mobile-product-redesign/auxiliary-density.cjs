@@ -47,6 +47,11 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     assert.ok(geometry.snapshots.length===3&&geometry.snapshots.every(row=>row.toggle.width>=44&&row.toggle.height>=44),'Auxiliary snapshot keeps a 44px touch target')
     assert.ok(geometry.snapshots.every(row=>row.ordinarySourceLabels===0&&row.preview&&row.preview.width>=width*.3),'Auxiliary collapsed snapshot reserves width for its original summary')
     assert.ok(geometry.snapshots.every(row=>row.category==='回复快照'&&row.time&&row.expanded==='false'),'The original snapshot category, time and collapsed original remain discoverable')
+    assert.ok(await read(`[...originalAuxiliaryReader.querySelectorAll('.conversation-reply-observation__preview')].every(preview=>{
+      const time=preview.parentElement.querySelector('time')
+      return getComputedStyle(preview).fontSize===getComputedStyle(preview).getPropertyValue('--fs-body').trim() &&
+        preview.getBoundingClientRect().right<=time.getBoundingClientRect().left
+    })`), 'Snapshot text uses the body size before the trailing time')
     assert.ok(geometry.process.every(row=>row.head.height>=44)&&geometry.auxiliaryActions.every(row=>row.rect.height>=44),'All original auxiliary reading actions keep their 44px touch height')
     assert.equal(geometry.sameEditor,true);assert.equal(geometry.sameReader,true);assert.equal(geometry.draft,draft);assert.equal(geometry.editorFont,'16px')
     await capture(`auxiliary-${width}-${height}-${appearance}-mixed`)

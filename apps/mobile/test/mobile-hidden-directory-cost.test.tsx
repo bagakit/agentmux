@@ -27,7 +27,7 @@ afterEach(async () => {
 })
 
 it.each([false, true])('opens the first named Focus row with full catalog and point metadata pending, then returns with changed Runtime = %s', async changedRuntime => {
-  const f = fixture(), reads: Array<true | 'status'> = []
+  const f = fixture(), reads: Array<true | 'status' | 'titles'> = []
   const selected = { ...session(), hostId: 'local' }
   f.sessions.clear()
   f.sessions.set(selected.agentSessionId, selected)
@@ -52,7 +52,7 @@ it.each([false, true])('opens the first named Focus row with full catalog and po
   await click(button(view.element, '已有对话'))
   const open = await waitForElement(view.element, '.mobile-focus-project .mobile-agent-row__open')
   expect(open.textContent).toContain('Agent 0')
-  expect(reads).toEqual([true, 'status'])
+  expect(reads).toEqual([true, 'titles', 'status'])
   const before = reads.slice()
   const pane = open.closest<HTMLElement>('.mobile-focus-pane')!
   pane.scrollTop = 200

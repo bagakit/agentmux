@@ -106,6 +106,9 @@ it('one control discovery serves concurrent exact reads and a released old reply
   } as AgentMuxHostedRpcPort
   const client = await connectHostedAgentMux({ rpc, connectOnDemand: true })
   f.cleanup(() => client.dispose())
+  const first = client.captureControlConnection()
+  expect(first()).toBe(false)
+  expect(first('not-revoked')).toBe(true)
   const old = client.readRuntimeOwnerIdentity().then(value => value, error => error)
   const joined = client.readRuntimeOwnerIdentity().then(value => value, error => error)
   try {
@@ -113,7 +116,11 @@ it('one control discovery serves concurrent exact reads and a released old reply
     expect(calls).toBe(1)
     client.disconnect()
     owner = { ...owner, ownerInstanceId: owner.ownerInstanceId + '-new-admission' }
+    expect(first('not-revoked')).toBe(false)
+    const second = client.captureControlConnection()
     const current = await client.readRuntimeOwnerIdentity()
+    expect(second()).toBe(true)
+    expect(first('not-revoked')).toBe(false)
     expect(calls).toBe(2)
     release.resolve()
     expect(await old).toMatchObject({ code: 'CONTROL_CANCELLED' })

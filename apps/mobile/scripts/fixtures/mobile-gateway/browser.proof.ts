@@ -21,6 +21,37 @@ async function listen(server: Server) {
   return '127.0.0.1:' + a.port
 }
 
+// Serialized into the fixture page. A laid-out conversation can still contain
+// hidden history, text outside the scrollport or an answer under the composer.
+function markVisibleRestore() {
+  const pending = new Map([
+    ['mobile-answer', ['.mobile-conversation', '已核对原会话的消息。']],
+    ['mobile-draft', ['.mobile-conversation [contenteditable=true]', '回到原来的草稿']]
+  ] as const)
+  requestAnimationFrame(function measure() {
+    for (const [mark, [selector, text]] of pending) {
+      const surface = document.querySelector(selector)
+      if (!surface) continue
+      const nodes = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT)
+      for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+        const start = node.nodeValue?.indexOf(text) ?? -1
+        const parent = node.parentElement
+        if (start < 0 || !parent?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
+        const range = document.createRange()
+        range.setStart(node, start)
+        range.setEnd(node, start + text.length)
+        const lines = Array.from(range.getClientRects())
+        if (!lines.length || !lines.every(line => line.width > 0 && line.height > 0 &&
+          parent === document.elementFromPoint(line.left + line.width / 2, line.top + line.height / 2))) continue
+        performance.mark(mark)
+        pending.delete(mark)
+        break
+      }
+    }
+    if (pending.size) requestAnimationFrame(measure)
+  })
+}
+
 it('a standalone Mobile install opens a different WSS origin and returns to its original Host', async () => {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE_PATH || 'playwright-core')
   const root = await mkdtemp(join(tmpdir(), 'mob-'))
@@ -167,20 +198,7 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       await page.context().close()
       page = await launch()
       // Mark both independently before driver scheduling can affect either reading.
-      await page.addInitScript(() => {
-        for (const [selector, text, mark] of [
-          ['.mobile-conversation', '已核对原会话的消息。', 'mobile-answer'],
-          ['.mobile-conversation [contenteditable=true]', '回到原来的草稿', 'mobile-draft']
-        ] as const) {
-          const observer = new MutationObserver(() => {
-            const element = document.querySelector(selector)
-            if (!element?.textContent?.includes(text) || !element.getClientRects().length) return
-            observer.disconnect()
-            requestAnimationFrame(() => performance.mark(mark))
-          })
-          observer.observe(document, { childList: true, subtree: true, characterData: true, attributeFilter: ['hidden', 'contenteditable'] })
-        }
-      })
+      await page.addInitScript(markVisibleRestore)
       async function restore(mode: 'warm' | 'cold' | 'brotli') {
         await page.goto(origin)
         await page.locator('.mobile-conversation').getByText('已核对原会话的消息。').first().waitFor()

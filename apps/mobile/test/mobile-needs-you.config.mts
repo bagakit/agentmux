@@ -27,8 +27,8 @@ const variants: Record<string, { file: string; before: string; after: string }> 
     after: "void platform.copyText(draft, error => setCopyNotice(`草稿未复制：${errorMessage(error)}`)).then(copied => { if (copied) setCopyNotice('已复制当前草稿。') })" },
   'omit-mote-source': { file: 'apps/mobile/src/navigation/MobileNeedsYouAnswer.tsx', before: '...(moteSource ? { moteSource } : {})', after: '...{}' },
   'duplicate-directory-reader': { file: 'apps/mobile/src/MobileApp.tsx', before: 'connected && workspaceVisible, directoryVisible)', after: "connected && workspaceVisible, directoryVisible && home === 'focus')" },
-  'silent-attention-failure': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'if (!disposed) publish(client, undefined, error instanceof Error ? error.message : String(error))', after: 'void error' },
-  'rerender-identical-attention': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'if (previous.client === source && previous.items === nextItems && previous.names === nextNames && previous.confirmed === confirmed && previous.issue === issue) return previous', after: 'if (false) return previous' }
+  'silent-attention-failure': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'if (!disposed && !controller.signal.aborted) publish(client, undefined, error instanceof Error ? error.message : String(error))', after: 'void error' },
+  'rerender-identical-attention': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'if (!replaced && sameOwner && previous.items === nextItems && previous.names === nextNames && previous.confirmed === confirmed && previous.issue === issue) return previous', after: 'if (false) return previous' }
 }
 if (mutation && !variants[mutation]) throw Error('Unknown needs-you mutation')
 const runtime = `export const identityRuntimeSource = ${JSON.stringify((await bundleIdentityRuntime()).source)};\n`

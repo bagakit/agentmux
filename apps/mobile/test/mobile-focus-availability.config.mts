@@ -6,12 +6,14 @@ import base from './mobile-mote-default-entry.config.mts'
 
 const name = process.env.MOBILE_FOCUS_MUTATION, trace = process.env.MOBILE_FOCUS_TRACE
 const mutations: Record<string, { before: string; after: string; target: string }> = {
+  'omit-sdk-identity': { before: 'availableSession={focus && !row ? session : undefined}', after: 'availableSession={undefined}', target: 'distinguishes SDK-only conversations' },
+  'duplicate-cold-retry': { before: '!showReadStatus && (!wide || !focusIssues.length)', after: '(!wide || !focusIssues.length)', target: 'distinguishes SDK-only conversations' },
   'wait-for-details': { before: 'const focusRows = preview?.agentPresentation ?? observation?.focusRows', after: 'const focusRows = observation?.focusRows', target: 'opens active titles|opens a cold Focus title' },
   'hide-sdk': { before: '<section className="mobile-focus-available" aria-label="已有会话">', after: '<section hidden className="mobile-focus-available" aria-label="已有会话">', target: 'shows SDK conversations visibly' },
   'false-empty': { before: 'const focusConfirmed = !preview && connected && presentation === true && observation?.presentation === true && observation.focusConfirmed', after: 'const focusConfirmed = connected && observation?.catalog !== null && observation !== null', target: 'shows SDK conversations visibly' },
   'drop-retained': { before: 'catalog: keepPreview ? retained.catalog : value.catalog,\n              focusRows: presentation === true && !missing ? value.catalog.agentPresentation : retained?.focusRows,', after: 'catalog: value.catalog, focusRows: value.catalog.agentPresentation,', target: 'retains same-client confirmed' },
   'borrow-client': { before: 'catalogObservation?.client === client && catalogObservation.runtimeId === runtimeId ? catalogObservation : null', after: 'catalogObservation !== null ? catalogObservation : null', target: 'does not borrow the previous client' },
-  'late-read': { before: '        if (!disposed && directorySource.current.client === client && client.runtimeOwnerIdentity?.()?.runtimeId === runtimeId) {', after: '        if (true) {', target: 'ignores a disposed old-client late read' },
+  'late-read': { before: '        if (!disposed && directorySource.current.client === client && directoryRuntime() === runtimeId && sameConnection?.() !== false) {', after: '        if (true) {', target: 'ignores a disposed old-client late read' },
   'pending-read': { before: 'const pending = connected && catalogActive && observation?.pending === true', after: 'const pending = observation?.pending === true', target: 'does not report checking' }
 }
 if (name && !mutations[name]) throw Error('Unknown Focus availability mutation: ' + name)

@@ -3,8 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { DeliveryAttempt, DeliveryAttemptLookup } from '@agentmux/core/delivery-attempt'
 import { ClientDeliveryDiagnostics } from '@agentmux/client-ui/delivery-diagnostics'
 import { MobileConversationSurface, type MobileConversationSurfaceProps } from '../src/conversation/MobileConversationSurface'
+import { createLocalDrafts } from '../src/conversation/local-drafts'
 import { createBrowserPlatform } from '../src/platform/browser'
-import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface, parseDraftRecord } from '../src/recovery/device-workface'
+import { DeviceWorkfaceRecordChangedError, DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface, parseDraftRecord } from '../src/recovery/device-workface'
 import { acceptedPrompt, button, click, deferred, editor, evidence, fixture, mount, mounted, paste, plainEnter, session } from './conversation-fixture'
 
 const connected = { state: 'connected' as const, message: '已连接原 Host' }
@@ -55,6 +56,40 @@ afterEach(async () => {
   for (const item of mounted.splice(0)) { await act(async () => item.root.unmount()); item.element.remove() }
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('leaves retry available when the device record changes while saving a retry', async () => {
+  const f = consumer()
+  f.submit.mockRejectedValueOnce(refusal('original refusal'))
+  const view = await mount(<MobileConversationSurface {...f.options} />)
+  await paste(view.element, body)
+  await plainEnter(view.element)
+  await settled(() => expect(storedAttempt().logId).toBeDefined())
+  const save = vi.spyOn(getDeviceWorkface(), 'editConversation')
+    .mockRejectedValueOnce(new DeviceWorkfaceRecordChangedError('记录已被替换。'))
+  await click(button(view.element, '重试发送'))
+  expect(save).toHaveBeenCalled()
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(button(view.element, '重试发送').disabled).toBe(false)
+  expect(view.element.textContent).not.toContain('正在核对并继续发送')
+  expect(storedAttempt().operationId).toBe(f.submit.mock.calls[0]![0].operationId)
+})
+
+it('does not repeat Enter after a peer confirms the same operation between a lost ACK and retry', async () => {
+  const f = consumer()
+  f.submit.mockRejectedValueOnce(Object.assign(new Error('lost ACK'), { code: 'TRANSPORT_LOST',
+    controlFailure: { disposition: 'unknown', confirmedInputBytes: 9 } }))
+  const view = await mount(<MobileConversationSurface {...f.options} />)
+  await paste(view.element, body)
+  await plainEnter(view.element)
+  await settled(() => expect(storedAttempt().logId).toBeDefined())
+  const other = createLocalDrafts()
+  other.attempts.get(draftKey)!.phase = 'confirmed'
+  expect(await other.savePrompt('durable')).toBe(true)
+  await click(button(view.element, '重试发送'))
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(storedAttempt()).toMatchObject({ operationId: f.submit.mock.calls[0]![0].operationId, phase: 'confirmed' })
+  expect(view.element.textContent).not.toContain('重试发送')
 })
 
 it.each(['digest', 'quota', 'listener'] as const)('releases the fresh Mobile sending phase and retries the exact original request under %s diagnostic failure', async fault => {

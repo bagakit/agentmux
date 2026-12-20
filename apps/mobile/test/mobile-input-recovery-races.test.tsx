@@ -5,7 +5,9 @@ import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { MobileConversationHeaderFixture as MobileConversationSurface } from './conversation-header-fixture'
-import { acceptedPrompt, button, click, deferred, editor, fixture, mount, mounted } from './conversation-fixture'
+import { MobileLocalDraftsOwner, useMobileLocalDrafts, type MobileLocalDrafts } from '../src/conversation/local-drafts-owner'
+import { createLocalDrafts } from '../src/conversation/local-drafts'
+import { paste, plainEnter, acceptedPrompt, button, click, deferred, editor, evidence, fixture, mount, mounted } from './conversation-fixture'
 
 const agentSessionId = 'session-original', operationId = 'original-prompt', body = 'Keep this original input'
 const draftKey = JSON.stringify(['draft', agentSessionId]), expectedRun = { runId: 'run-original' }
@@ -44,6 +46,104 @@ async function details(element: HTMLElement) {
 }
 afterEach(async () => {
   for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() }
+})
+
+it('durably identifies a normal send before losing its ACK even when question drafts are full', async () => {
+  localStorage.clear()
+  const seed = emptyDeviceWorkface(), source = fixture()
+  seed.conversation.questionDrafts = Array.from({ length: 256 }, (_, index) => ['q-' + index, [{ questionId: 'q', answer: String(index) }]])
+  await getDeviceWorkface().replaceBackup(seed)
+  let local!: MobileLocalDrafts
+  function Conversation() {
+    local = useMobileLocalDrafts()
+    return <MobileConversationSurface client={source.client} agentSessionId={agentSessionId}
+      connection={{ state: 'connected', message: '原连接' }} platform={createBrowserPlatform()} />
+  }
+  const view = await mount(<MobileLocalDraftsOwner><Conversation /></MobileLocalDraftsOwner>)
+  await act(async () => { expect(await local.saveQuestionDraft('overflow', [{ questionId: 'q', answer: 'keep' }])).toBe(false) })
+  let atDispatch: ReturnType<typeof attempt> | undefined
+  source.submit.mockImplementationOnce(async () => {
+    atDispatch = createLocalDrafts().attempts.get(draftKey)
+    throw new Error('lost ACK')
+  })
+  await paste(view.element, body)
+  await plainEnter(view.element)
+  expect(source.submit).toHaveBeenCalledOnce()
+  const sent = source.submit.mock.calls[0]![0]
+  expect(atDispatch).toMatchObject({ operationId: sent.operationId, draft: body, inputRequested: true })
+  expect(local.questionDrafts.get('overflow')).toEqual([{ questionId: 'q', answer: 'keep' }])
+  expect(local.hasUnconfirmedSave).toBe(true)
+  await view.render(<div />)
+  await view.render(<MobileLocalDraftsOwner><Conversation /></MobileLocalDraftsOwner>)
+  expect(local.attempts.get(draftKey)).toMatchObject({ operationId: sent.operationId, draft: body, phase: 'unknown' })
+  expect(source.submit).toHaveBeenCalledOnce()
+})
+
+it.each([1, 100])('checks %i independent retained inputs once per reconnect burst without waking any Run', async count => {
+  localStorage.clear()
+  const source = fixture(), seed = emptyDeviceWorkface()
+  seed.conversation.attempts = Array.from({ length: count }, (_, i) => {
+    const id = 'pending-' + i
+    return [JSON.stringify(['retained-prompt', agentSessionId, id]), {
+      operationId: id, draft: body, runId: expectedRun.runId, originalHostId: 'host-original',
+      originalRuntimeId: 'original-runtime', explicit: true, phase: 'unknown', inputRequested: true,
+      manualInput: { agentSessionId, expectedRun, runtimeId: 'original-runtime' }
+    }]
+  })
+  await getDeviceWorkface().replaceBackup(seed)
+  source.inspectInput.mockResolvedValue(null)
+  const view = await mount(<MobileConversationSurface client={source.client} agentSessionId={agentSessionId}
+    connection={{ state: 'connected', message: '原连接' }} platform={createBrowserPlatform()} />)
+  expect(source.inspectInput).toHaveBeenCalledTimes(count)
+  source.inspectInput.mockClear()
+  await paste(view.element, 'new text')
+  await act(async () => {
+    for (let i = 0; i < 5; i++) source.emit({ type: 'connection-state', state: 'restored', evidence,
+      observationOrigin: { boundary: 'consumer-core', kind: 'runtime-connection' } })
+  })
+  expect(source.inspectInput).toHaveBeenCalledTimes(count)
+  expect(new Set(source.inspectInput.mock.calls.map(([input]) => input.key.submissionId)).size).toBe(count)
+  expect(editor(view.element).textContent).toBe('new text')
+  expect(source.submit).not.toHaveBeenCalled()
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(source.stopInput).not.toHaveBeenCalled()
+})
+
+it('does not rejoin a prior wait when another page already confirmed the original input', async () => {
+  const { source, element } = await openInput(waiting())
+  const panel = await details(element), other = createLocalDrafts()
+  other.attempts.get(draftKey)!.phase = 'confirmed'
+  expect(await other.savePrompt('durable')).toBe(true)
+  await click(button(panel, '继续确认'))
+  expect(source.inspectInput).toHaveBeenCalledExactlyOnceWith({ key })
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(source.submit).not.toHaveBeenCalled()
+  expect(attempt().phase).toBe('confirmed')
+  expect(element.textContent).not.toContain('继续确认')
+})
+
+it('coalesces restore bursts and ignores a stale read failure after a pushed receipt', async () => {
+  const { source } = await openInput(waiting())
+  const first = deferred<AgentInputSubmissionReceipt>(), second = deferred<AgentInputSubmissionReceipt>()
+  source.inspectInput.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  const burst = () => act(async () => {
+    for (let i = 0; i < 20; i++) source.emit({ type: 'connection-state', state: 'restored', evidence,
+      observationOrigin: { boundary: 'consumer-core', kind: 'runtime-connection' } })
+  })
+  await burst()
+  await burst()
+  expect(source.inspectInput).toHaveBeenCalledExactlyOnceWith({ key })
+  await act(async () => first.resolve(waiting()))
+  expect(source.inspectInput.mock.calls).toEqual([[{ key }], [{ key }]])
+  await act(async () => source.emit({ type: 'agent-input', receipt: stopped }))
+  const beforeFailure = structuredClone(attempt())
+  await act(async () => second.reject(new Error('old network')))
+  expect(attempt()).toEqual(beforeFailure)
+  expect(attempt().logId).toBeUndefined()
+  expect(source.inspectInput).toHaveBeenCalledTimes(2)
+  expect(source.submit).not.toHaveBeenCalled()
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(source.stopInput).not.toHaveBeenCalled()
 })
 
 it('keeps the next dispatched retry bound when a cancelled first inspection returns late', async () => {

@@ -63,7 +63,7 @@ async function fixture(initialContext?: MobileSpatialContext | 'RESTORE_EXACT') 
     }
     return service.call(method as any, params)
   })
-  const client = { forwardRpc: rpc } as any, back = vi.fn(), changed = vi.fn(), openSession = vi.fn()
+  const client = { forwardRpc: rpc, sessionObservation: () => ({ state: 'ready', hasSnapshot: true }) } as any, back = vi.fn(), changed = vi.fn(), openSession = vi.fn()
   const element = document.createElement('div'); document.body.append(element)
   const root = createRoot(element); mounted.push({ root, element })
   const props: MobileSpatialNavigationProps = { home: 'space', sessions: [], client, connected: true, openSession, onBackChange: back, onContextChange: changed, ...(initialContext ? { initialContext: initialContext === 'RESTORE_EXACT' ? { spaceId, tabId, regionId: 'original-region' } : initialContext } : {}) }
@@ -71,7 +71,12 @@ async function fixture(initialContext?: MobileSpatialContext | 'RESTORE_EXACT') 
   await render()
   const click = async (text: string) => {
     const found = [...element.querySelectorAll<HTMLButtonElement>('button')].find(button => !button.closest('[hidden]') && (button.textContent?.includes(text) || button.getAttribute('aria-label')?.includes(text)))
-    expect(found, text).toBeDefined(); await act(async () => { found!.click(); await new Promise(resolve => setTimeout(resolve, 30)); if (rpc.mock.calls.at(-1)?.[0] === 'file.read') await rpc.mock.results.at(-1)!.value })
+    expect(found, text).toBeDefined()
+    await act(async () => { found!.click() })
+    if (element.querySelector('[aria-busy=true][aria-label="正在加载 空间内容"]')) {
+      await act(async () => { await import('../src/navigation/MobileRegionContent') })
+    }
+    if (rpc.mock.calls.at(-1)?.[0] === 'file.read') await act(async () => { await rpc.mock.results.at(-1)!.value })
   }
   const stepBack = async () => { const callback = back.mock.calls.at(-1)?.[0]; expect(callback).toBeTypeOf('function'); await act(async () => callback()) }
   const editor = () => element.querySelector<HTMLElement>('[contenteditable=true]') as HTMLElement & { editor: { commands: { insertContent(value: string): void } } }
@@ -95,6 +100,7 @@ describe('T-007 original Space selected content frame', () => {
     await view.stepBack(); expect(view.element.querySelector('.mobile-spatial-tab')).not.toBeNull()
     await view.click('original.md'); expect(view.fileRead).toHaveBeenCalledTimes(reads + 1)
     expect(view.fileRead.mock.calls.map(call => call[1])).toEqual(['docs/original.md', 'docs/original.md'])
+    await view.render({ wide: true })
     view.empty(); await view.click('刷新空间目录')
     expect(view.element.textContent).toContain('这个位置的绑定还没重新确认')
     expect(view.element.querySelector('.mobile-region-content h1')?.textContent).toBe('准确原 Markdown')
@@ -134,6 +140,7 @@ describe('T-007 original Space selected content frame', () => {
     await vi.waitFor(async () => { await act(async () => new Promise(resolve => setTimeout(resolve, 10))); expect(view.element.querySelector('.mobile-region-content h1')?.textContent).toBe('准确原 Markdown') })
     expect(view.fileRead.mock.calls.map(call => call[1])).toEqual(['docs/original.md'])
     expect(view.element.querySelector('.mobile-region-content h1')?.textContent).toBe('准确原 Markdown')
+    await view.render({ wide: true })
     await view.click('刷新空间目录')
     expect(view.changed).toHaveBeenLastCalledWith({ spaceId: view.spaceId, tabId: view.tabId, regionId: 'original-region' })
     expect(view.fileRead).toHaveBeenCalledTimes(1)
@@ -168,6 +175,7 @@ describe('T-007 original Space selected content frame', () => {
   it('never reopens the original selected file when a directory observation arrives after the user returned to the list', async () => {
     const view = await fixture()
     await view.click('原资料'); await view.click('original.md')
+    await view.render({ wide: true })
     const observed = await view.rpc('space.ls', { target: {}, presentation: true })
     let resolve!: (value: unknown) => void
     view.rpc.mockImplementationOnce(() => new Promise(value => { resolve = value }))

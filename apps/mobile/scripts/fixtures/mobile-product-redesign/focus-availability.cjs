@@ -9,11 +9,21 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   for (const [width, height, theme] of [[390, 844, 'dark'], [320, 568, 'light']]) {
     await resize(width, height); await read(`mobileProductScene.setAppearance(${JSON.stringify(theme)})`)
     const observed = await rows()
+    const identities = await read(`[...document.querySelectorAll('.mobile-focus-available .mobile-agent-row__open')].map(n=>{
+      const t=n.querySelector('time'),r=t?.getBoundingClientRect(),row=n.getBoundingClientRect()
+      return {title:n.querySelector('.mobile-row-title').innerText,detail:n.querySelector('.mobile-row-detail').innerText,
+        time:t?.innerText,inside:!!r&&r.width>0&&r.left>=row.left&&r.right<=row.right&&r.bottom<=row.bottom}
+    })`)
     assert.equal(observed.length, initial.sessionIds.length)
+    assert.equal(await read('document.querySelector(".mobile-focus-facet .mobile-directory-notice")?.innerText'), '目录待核对')
     assert.ok(observed.every(row => row.visible && row.hit && row.rect.height >= 44), 'Original SDK rows are actually visible/hittable without opening details')
+    assert.deepEqual(identities.map(n => n.title).sort(), ['Claude 对话', 'Codex 对话', 'Codex 对话', 'Codex 对话'])
+    assert.ok(identities.every(n => !n.detail.includes('名称未确认') && n.time?.includes('创建于') && n.inside), 'The product and creation time are visible in each unconfirmed row')
+    assert.equal(new Set(identities.map(n => n.time)).size, initial.sessionIds.length, 'Same-Provider sessions have distinguishable creation times')
+    assert.equal(await read('document.querySelectorAll(\'.mobile-focus-facet :is([aria-label="刷新空间目录"], [aria-label="重新读取 Focus"])\').length'), 1, 'Cold Focus offers one inline reread')
     assert.equal(await read('document.querySelector(".mobile-focus-facet").innerText.includes("暂无会话")'), false)
     assert.equal(await read('document.querySelector("[data-workface=focus] [data-unconfirmed]")?.textContent'), '?')
-    result.focusAvailability.observations.push({ phase: 'missing', width, height, theme, rows: observed })
+    result.focusAvailability.observations.push({ phase: 'missing', width, height, theme, rows: observed, identities })
     await capture(`focus-unconfirmed-${width}-${theme}`)
   }
   await tap('.mobile-focus-facet .mobile-directory-notice', '原 Focus 原因与处理')
@@ -44,7 +54,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await read(`window.focusAvailabilityPoint=(()=>{const r=focusAvailabilityRow.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`)
   await read('mobileProductScene.setFocusPresentationAvailable(false)')
   await button('刷新空间目录', '.mobile-focus-facet')
-  await until('document.querySelector(".mobile-focus-read-status")?.textContent.includes("当前显示上次读取的内容")')
+  await until('document.querySelector(".mobile-focus-facet .mobile-directory-notice")?.innerText.includes("目录待核对")')
   assert.equal(await read('focusAvailabilityRow.isConnected&&document.querySelector(".mobile-focus-facet").contains(focusAvailabilityRow)'), true, 'Same original row DOM survives missing presentation')
   assert.ok(await read('focusAvailabilityRow.contains(document.elementFromPoint(...focusAvailabilityPoint))'), 'Retry information leaves the original title under the same finger')
   await read('mobileProductScene.setAppearance("dark")')

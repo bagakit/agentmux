@@ -32,7 +32,7 @@ function transport(socket: WebSocket): Transport {
   socket.on('error', error => port.onerror?.(error))
   return port
 }
-async function fixture() {
+async function fixture(spaceReply?: () => unknown) {
   const f = await rpcOwnerFixture(); cleanups.push(f.close)
   vi.spyOn(f.client, 'connect').mockResolvedValue()
   const owner: AgentMuxRuntimeOwnerIdentity = { runtimeId: 'relay-owner-runtime', ownerInstanceId: 'relay-owner-current',
@@ -72,6 +72,10 @@ async function fixture() {
         }
         const frame = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data))
         frames.push(frame)
+        if (spaceReply && frame.method === 'space.ls') {
+          await encrypted.send(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: spaceReply() }))
+          return
+        }
         await rpc.receive(frame)
       }).catch(() => socket.close(4002, 'Private RPC frame unavailable'))
     } })
@@ -90,6 +94,32 @@ async function fixture() {
       label: 'Original relay ' + suffix, enabled: false, credentialRef: credential.credentialRef } })
   return { ...f, owner, client, frames, authority, deviceKey, deviceCall, credentialStore, services, configure }
 }
+
+it('the real relay rejects status and misrouted title receipts without disabling the original status read', async () => {
+  const row = { hostId: 'local', agentSessionId: 'selected', name: 'Original title', project: 'Original project',
+    detail: '', providerId: '', group: 'unknown', state: 'unknown', stateMark: 'unknown', presenceUnknown: true, recap: null }
+  const region = { tabId: 'original-tab', regionId: 'original-region', kind: 'agent', agentSessionId: 'selected',
+    runId: null, execution: { hostId: 'local', cwd: '/original' } }
+  const catalog = { tabs: [], spaces: [], zones: [], bindings: [], locations: [], regions: [region], agentPresentation: [row] }
+  const active = { ...row, state: 'working', stateMark: 'working', group: 'working', presenceUnknown: false }
+  let reply: unknown = catalog
+  const f = await fixture(() => ({ catalog: reply }))
+  const read = (presentation: 'titles' | 'status') => f.client.forwardRpc!('space.ls', { target: {}, presentation })
+  await expect(read('titles')).resolves.toEqual({ catalog })
+  const malformed = [{ agentPresentation: [active] }, { agentPresentation: [{ ...row, hostId: 'foreign' }] },
+    { agentPresentation: [row, row] }, { agentPresentation: {} }, { appearance: [] },
+    { spaces: [null] }, { zones: [null] }, { tabs: [{ tabId: 'original-tab', regionIds: {} }] },
+    { bindings: [null] }, { locations: [null] }, { projectGroups: [null] }, { regions: [region, null] },
+    { regions: [{ ...region, kind: 'terminal' }] }, { regions: [{ ...region, execution: { hostId: 'local', cwd: '/original', runtimeId: [] } }] },
+    { regions: [region, { ...region, kind: 'file', regionId: 'file', agentSessionId: null, file: { workspaceId: 'work', path: [] } }] }]
+  for (const bad of malformed) {
+    reply = { ...catalog, ...bad }
+    await expect(read('titles')).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+  }
+  reply = { ...catalog, agentPresentation: [active] }
+  await expect(read('status')).resolves.toEqual({ catalog: reply })
+  expect(f.frames.filter(frame => frame.method === 'space.ls')).toHaveLength(malformed.length + 2)
+})
 
 it('the real relay forwards the destination fence and preserves normal three-argument writes and its authenticated device', async () => {
   const f = await fixture(), input = f.configure('normal')

@@ -193,6 +193,15 @@ for (const [index, name] of ['', ...resourceNames].entries()) {
 }
 const claude = { ...original('session-claude'), providerId: 'claude', executorId: 'fixture-claude' }
 sessions.push(claude)
+// Exercise the same Provider with no Focus names. Creation and activity are
+// deliberately different so the fallback cannot silently stand in for recency.
+if (focusAvailabilityFixture) {
+  const now = Date.now()
+  sessions.forEach((session, index) => {
+    session.createdAt = now - (index + 1) * 3_600_000
+    session.updatedAt = now
+  })
+}
 catalog.agentPresentation![1]!.avatar = { tint: '#6d9ee7', badge: 'shield' }
 catalog.agentPresentation!.push({ ...catalog.agentPresentation![2]!, agentSessionId: claude.agentSessionId, name: '视觉方向评审', providerId: 'claude', avatar: { tint: '#ae55e8', badge: 'spark' }, recap: { text: '保留原身份图和颜色，核对手机上的实际观感。', source: 'native-hook' } })
 const goalCreatedAt = Date.now() - 60_000

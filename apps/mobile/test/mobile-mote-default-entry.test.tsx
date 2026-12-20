@@ -796,6 +796,34 @@ it.each(['停止等待', '接回原等待'])('never sends a Thread %s to a names
   expect(editor(view.element).textContent).toBe('Later draft')
 })
 
+it('retries the same Thread stop intent durably before dispatch after repeated publication failures', async () => {
+  const { source, panel, attempt, view } = await openWaitingThread()
+  const publish = localStorage.setItem.bind(localStorage)
+  const writes = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (value.includes('cancelOperationId')) throw new Error('storage offline')
+    publish(key, value)
+  })
+  try {
+    await click(button(panel, '停止等待'))
+    await click(button(panel, '重试停止等待'))
+    expect(source.stopInput).not.toHaveBeenCalled()
+    const cancellations = writes.mock.calls.flatMap(([, value]) =>
+      [...value.matchAll(/"cancelOperationId":"([^"]+)"/g)].map(match => match[1]))
+    expect(cancellations.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(cancellations).size).toBe(1)
+    writes.mockRestore()
+    let atDispatch: unknown
+    source.stopInput.mockImplementation(async input => {
+      atDispatch = attempt().mainThread?.stopIntent
+      return { ...input, outcome: 'stopped-before-dispatch', at: 3 }
+    })
+    await click(button(panel, '重试停止等待'))
+    expect(source.stopInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cancelOperationId: cancellations[0] }))
+    expect(atDispatch).toEqual(source.stopInput.mock.calls[0]![0])
+    expect(editor(view.element).textContent).toBe('Later draft')
+  } finally { writes.mockRestore() }
+})
+
 it('keeps the Thread stop ACK through a missing follow-up read and explicitly resumes only that generation', async () => {
   const { source, submit, inspect, original, panel, view, attempt } = await openWaitingThread()
   const receipt = original.input!, ref = receipt.ref
