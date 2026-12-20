@@ -51,6 +51,10 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
   statusMetrics?: readonly ToolkitStatusMetric[]
 }) {
   const [section, setSection] = useState<Section>('overview')
+  const selectSection = (next: Section) => {
+    if (next === 'artifacts') scene?.inspect()
+    setSection(next)
+  }
   const [scope, setScope] = useState<ResourceScope>('app')
   const [expanded, setExpanded] = useState(false)
   const surface = useContext(ToolkitPopoverSurface), navigationId = useId()
@@ -63,7 +67,7 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
     return () => { delete panel.dataset.performanceExpanded; surface!.setResizable(false) }
   }, [surface, expanded])
   const inspect = (target: Section) => {
-    setSection(target)
+    selectSection(target)
     body.current?.ownerDocument.getElementById(navigationId + '-' + target)?.focus({ preventScroll: true })
   }
   const inspectResources = (target: ResourceScope) => {
@@ -85,7 +89,7 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
 
     <div className="performance-workbench" data-expanded={expanded}>
       <Tabs as="nav" className="performance-navigation" aria-label="Performance sections" orientation={expanded ? 'vertical' : 'horizontal'} keyboardOrientation="both"
-        value={section} onValueChange={setSection} options={sections.map(([id, label, hint, icon]) => ({
+        value={section} onValueChange={selectSection} options={sections.map(([id, label, hint, icon]) => ({
           value: id,
           panelId: navigationId + '-panel-' + id,
           button: { id: navigationId + '-' + id, 'data-performance-section-tab': id },
@@ -118,7 +122,7 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
         {heap ? <PerformanceHeapSnapshot state={heap} observation={observation} externalBusy={singleCaptureBusy || scene?.busy === true} /> : null}
       </section>
       <section role="tabpanel" id={navigationId + '-panel-artifacts'} aria-labelledby={navigationId + '-artifacts'} hidden={section !== 'artifacts'} data-performance-section="artifacts">
-        {scene ? <PerformanceScene state={scene} observation={observation} externalBusy={singleCaptureBusy || heap?.busy === true} /> : null}
+        {scene?.requested ? <PerformanceScene state={scene} observation={observation} externalBusy={singleCaptureBusy || heap?.busy === true} /> : null}
         <PerformanceProfileImport />
       </section>
       <details className="performance-disclosure performance-sources"><summary>Observation details <ThemeNavigationDownIcon size={12} /></summary><Facts>

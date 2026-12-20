@@ -5,8 +5,9 @@ import {
 } from '@agentmux/core/control'
 import { api } from './api'
 
-/** Main owns the material. This mounted panel only retains the original request receipt. */
+/** Main owns the saved scene. The panel retains the last result, including an unconfirmed save. */
 export function usePerformanceScene(visible: boolean) {
+  const [requested, setRequested] = useState(false)
   const [material, setMaterial] = useState<{ scene: RendererPerformanceScene; persistence: RendererSceneCaptureResult['persistence'] | null } | null>(null)
   const [inspection, setInspection] = useState<(Omit<RendererSceneInspection, 'scene'> & { captureId: string | null }) | null>(null)
   const [busy, setBusy] = useState(false)
@@ -15,14 +16,16 @@ export function usePerformanceScene(visible: boolean) {
   const mounted = useRef(true), inFlight = useRef(false), revision = useRef(0)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => {
-    if (!visible || inFlight.current) return
+    if (!visible) { setRequested(false); return }
+    if (!requested || inFlight.current) return
     let connected = true
     const originalRevision = revision.current
     setReading(true)
     void (async () => {
       try {
-        const input = {}, result = parseRendererSceneInspection(await api.performance.inspectScene(input), input)
+        const input = {}, reply = await api.performance.inspectScene(input)
         if (!connected || originalRevision !== revision.current) return
+        const result = parseRendererSceneInspection(reply, input)
         setInspection({ status: result.status, issue: result.issue, captureId: result.scene?.captureId ?? null })
         // A read confirms readability, never the earlier writer's durability ACK.
         setMaterial(previous => {
@@ -40,7 +43,7 @@ export function usePerformanceScene(visible: boolean) {
       }
     })()
     return () => { connected = false }
-  }, [visible])
+  }, [visible, requested])
   const collect = useCallback(async (target: RendererV8ProfileTarget) => {
     if (inFlight.current) return
     inFlight.current = true; revision.current++; setBusy(true); setReading(false); setError(null)
@@ -56,7 +59,7 @@ export function usePerformanceScene(visible: boolean) {
     }
   }, [])
   return { scene: material?.scene ?? null, persistence: material?.persistence ?? null,
-    inspection, busy, reading, error, collect }
+    inspection, busy, reading, error, requested, inspect: () => setRequested(true), collect }
 }
 
 export type PerformanceSceneState = ReturnType<typeof usePerformanceScene>
