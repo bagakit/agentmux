@@ -5,7 +5,7 @@ import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
 import type { HumanSource } from '@agentmux/core'
 import reader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
 import { SettingsNavigation } from '../SettingsNavigation'
-import { HumanConnectorIcon, humanConnectorName, larkDocument } from '../settings/context/HumanConnectorCatalog'
+import { HumanConnectorIcon, humanConnectorName, sourceCapabilities } from '../settings/context/HumanConnectorCatalog'
 import { observeContext } from '../../lib/context-observation'
 import { ContextSyncStatus } from '../ContextSyncStatus'
 import { sourceKey } from '../../lib/context-source'
@@ -164,6 +164,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       // A write receipt describes collection, without the list's local preview.
       loaded.set(key, {
         ...item,
+        ...(!receipt.refreshed && previous?.capabilities && { capabilities: previous.capabilities }),
         ...(!receipt.refreshed && previous?.canPreviewImages && { canPreviewImages:true as const }),
         ...(!receipt.refreshed && previous?.canReadRichHistory && { canReadRichHistory:previous.canReadRichHistory }),
         ...(!receipt.refreshed && !item.latest && previous?.latest && previous.retention === item.retention && { latest: previous.latest }),
@@ -219,7 +220,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const collected = !!receipt && !collecting && (status.state === 'saved' || receipt.revision !== selected?.revision)
   const readingRevision = collected ? receipt.revision : status?.readingRevision
   useEffect(() => { flushHistory(true) }, [key, collecting])
-  const isDocument = current?.source.adapterId === larkDocument.id
+  const { document: isDocument, canBackfill } = sourceCapabilities(current?.source.adapterId, current?.capabilities)
   const failedPage = current?.enabled && current.issue
   // An operation receipt can outlive its retention setting. Only the current
   // source can describe what will be saved on the next check.
@@ -227,7 +228,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     ? current.issue ? 'Saving message text is on. ' : 'Full messages enabled. '
     : ''
   const pendingDates = current?.range && current.coverage === 'partial'
-  const canImport = current?.enabled && !isDocument && (!failedPage || !current.more && !pendingDates)
+  const canImport = current?.enabled && canBackfill && (!failedPage || !current.more && !pendingDates)
   const needsText = canImport && current.retention === 'metadata'
 
   const returnTo = useRef<HTMLElement | null>(null)

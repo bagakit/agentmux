@@ -1,9 +1,10 @@
+import { hasContextAuthor } from '@agentmux/core/context-capabilities'
 import { useCallback, useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
 import type { ContextHistoryFormat, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../lib/api'
-import { sourceKey } from '../../lib/context-source'
+import { invalidRequest, sourceKey } from '../../lib/context-source'
 
 export type Conversation = UserContextResultMap['context.sources']['sources'][number]
 type History = UserContextResultMap['context.history']
@@ -34,17 +35,16 @@ export async function readHistory(request: UserContextParamsMap['context.history
   if (!rich) return page
   const people = new Map(page.people?.map(person => [person.senderId, person]))
   const events: Message[] = page.events.map(event => ({ ...event, rich,
-    ...(!event.retained && !event.deleted && event.kind !== 'document' && event.senderId !== 'system' && { person: people.get(event.senderId) }) }))
+    ...(hasContextAuthor(event) && { person: people.get(event.senderId) }) }))
   return { ...page, events }
 }
 
-type DirectoryFormat = ContextHistoryFormat | false
+const directoryOptions = { rich: 'structured', includeCapabilities: true } as const
+type DirectoryFormat = ContextHistoryFormat | false | typeof directoryOptions
 type CursorOptions = { beforeAt?: number; legacy?: boolean; directoryFormat?: DirectoryFormat }
 type Page<T, Cursor> = CursorOptions & { items: T[]; next: Cursor | null }
 
-export function invalidRequest(error: unknown) {
-  return !!error && typeof error === 'object' && 'code' in error && error.code === 'INVALID_CONTROL_REQUEST'
-}
+export { invalidRequest }
 
 // A protocol error may be an incomplete reply. Only an explicit refusal
 // retires the last verified reading.
@@ -53,14 +53,15 @@ export function rejectedRead(error: unknown) {
     'code' in error && error.code === 'CONTROL_PERMISSION_DENIED'
 }
 
-async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich: DirectoryFormat = legacy ? false : 'structured'): Promise<Page<Conversation, ContextSource>> {
+async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich: DirectoryFormat = legacy ? false : directoryOptions): Promise<Page<Conversation, ContextSource>> {
   try {
     const { sources, next } = await api.userContext.call('context.sources', {
-      ...filter, previews: true, ...(rich && {rich}), ...(!legacy && { order: 'sent' as const })
+      ...filter, previews: true, ...(typeof rich === 'object' ? rich : rich && { rich }), ...(!legacy && { order: 'sent' as const })
     })
     return { items: sources, next, legacy, directoryFormat: rich }
   } catch (error) {
     if (legacy || filter.after || !invalidRequest(error)) throw error
+    if (typeof rich === 'object') return conversations(filter, false, rich.rich)
     if (rich === 'structured') return conversations(filter, false, 'detailed')
     if (rich === 'detailed') return conversations(filter, false, 'styled')
     if (rich) return conversations(filter, false, rich === 'styled')

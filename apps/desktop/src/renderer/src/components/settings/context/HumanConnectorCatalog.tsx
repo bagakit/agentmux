@@ -1,3 +1,5 @@
+import { humanChannelDefinitions as channels } from '@agentmux/connectors/human-catalog'
+import { isDocumentOnlyChannel, type ContextCapability } from '@agentmux/core/context-capabilities'
 import { useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -12,38 +14,72 @@ const lark = {
   conversationGuide: 'https://open.feishu.cn/document/server-docs/group/chat/intro',
   chatHelp: 'Use the chat_id returned by Lark for this conversation. For a group, look it up in the list of chats you belong to.'
 }
-export const larkApi = {
-  ...lark, id: 'feishu', page: 'human-lark', name: 'Lark OpenAPI', mode: 'API', description: 'Feishu account · user token',
+const larkApi = {
+  ...lark, ...channels.larkApi, page: 'human-lark', name: 'Lark OpenAPI', mode: 'API', description: 'Feishu account · user token',
   chatHelp: 'Browse lists joined groups. You can also enter the exact oc_ chat ID for a group or direct chat.',
   keywords: 'feishu lark account credentials 飞书个人账号 飞书账号 令牌',
   tokenGuide: 'https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token',
   tokenHelp: 'Use a user_access_token granted to your account through a Feishu app on open.feishu.cn. An app or tenant token cannot verify you.',
   token: 'Feishu user access token'
 } as const
-export const larkCli = {
-  ...lark, id: 'feishu-cli', page: 'human-lark-cli', name: 'Lark CLI', mode: 'CLI', description: 'Local sign-in · read only',
+const larkCli = {
+  ...lark, ...channels.larkCli, page: 'human-lark-cli', name: 'Lark CLI', mode: 'CLI', description: 'Local sign-in · read only',
   keywords: 'feishu lark-cli profile local sign-in 飞书命令行 本地登录 配置',
+  profileHelp: 'Install Lark CLI and configure your app on this Host. Replace NAME with your profile.',
+  scopeCheck: 'lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"',
+  directCheck: `lark-cli auth check --profile NAME --scope "${lark.directScope}"`,
+  profileGrantHelp: 'To grant access, replace auth check with auth login and keep only the scopes you need. Then refresh profiles.',
   guide: 'https://github.com/larksuite/cli#readme', command: 'lark-cli'
 } as const
-export const slack = {
+const slack = {
   keywords: 'workspace credentials slack account slack 个人账号 工作区 令牌',
   page: 'human-slack', tokenGuide: 'https://docs.slack.dev/authentication/tokens/',
   conversationGuide: 'https://docs.slack.dev/reference/methods/conversations.list/',
   tokenHelp: 'Use a user token issued for your own account and workspace by a Slack app. A bot token cannot verify you.',
   chatHelp: 'Use the conversation ID from Slack’s channel details or conversations.list. Channel names and user IDs won’t work.',
-  artwork: slackArtwork, id: 'slack', name: 'Slack OpenAPI', mode: 'API', description: 'Workspace account · user token', hint: 'C… / G… / D…', channel: /^[CGD][A-Z0-9]+$/u, token: 'Slack user token (xoxp-…)'
+  artwork: slackArtwork, ...channels.slack, name: 'Slack OpenAPI', mode: 'API', description: 'Workspace account · user token', hint: 'C… / G… / D…', channel: /^[CGD][A-Z0-9]+$/u, token: 'Slack user token (xoxp-…)'
 } as const
-// Documents share the personal OpenAPI account, never its chat identity or grants.
-export const larkDocument = { id: 'feishu-docx', account: larkApi.id, name: 'Lark document' } as const
+const documentSources = [{
+  ...channels.larkDocument,
+  name: 'Lark document', channel: /^[a-zA-Z0-9_-]{1,256}$/u, hint: 'Token from /docx/…',
+  help: 'Enter the identifier after /docx/ in a Feishu document link. Requires Drive metadata access.'
+}]
 export const humanAdapters = [larkCli, larkApi, slack]
 export const humanAdapter = (id: string) => humanAdapters.find(item => item.id === id)
-export const humanConnectorPage = (id: string) => humanAdapter(id)?.page
-export const humanConnectorName = (id: string) => id === larkDocument.id ? larkDocument.name : humanAdapter(id)?.name ?? id
+const documentSource = (id: string) => documentSources.find(item => item.id === id)
+export const humanAccountAdapter = (id: string) => humanAdapter(documentSource(id)?.accountAdapterId ?? id)
+export const humanConnectorPage = (id: string) => humanAccountAdapter(id)?.page
+export const humanConnectorName = (id: string) => documentSource(id)?.name ?? humanAdapter(id)?.name ?? id
+
+type Channel = { adapterId: string; identity?: 'agent' | 'human'; capabilities: readonly ContextCapability[] }
+
+/** An existing draft can use local help while disconnected. Creation needs one matching Host channel. */
+export function documentSourceFor(accountAdapterId: string, connectors?: readonly Channel[] | null) {
+  const candidates = documentSources.filter(source => source.accountAdapterId === accountAdapterId)
+  const [source] = candidates
+  if (!source || candidates.length !== 1) return
+  if (connectors === undefined) return source
+  const matches = connectors?.filter(item => item.identity !== 'agent' && item.adapterId === source.id)
+  if (matches?.length === 1 && isDocumentOnlyChannel(matches[0]?.capabilities)) return source
+}
+
+/** Local descriptions can explain a saved source on older Hosts. Never grant from this fallback. */
+export function sourceCapabilities(adapterId: string | undefined, reported?: readonly ContextCapability[]) {
+  const capabilities: readonly ContextCapability[] | undefined = reported ??
+    Object.values(channels).find(channel => channel.id === adapterId)?.capabilities
+  const document = isDocumentOnlyChannel(capabilities)
+  return {
+    document,
+    onDemand: !!capabilities?.includes('on-demand'),
+    canBackfill: !document && (capabilities === undefined || capabilities.includes('range'))
+  }
+}
+
 export const channelHint = (id: string) => humanAdapter(id)?.hint ?? 'Conversation ID'
 export const validChannelId = (id: string, channelId: string) => humanAdapter(id)?.channel.test(channelId) ?? false
 
 export function HumanConnectorIcon({ adapterId, size = 15 }: { adapterId: string; size?: number }) {
-  const adapter = humanAdapter(adapterId === larkDocument.id ? larkDocument.account : adapterId)
+  const adapter = humanAccountAdapter(adapterId)
   if (!adapter) return null
   return <span className="human-connector-icon" aria-hidden="true" data-mode={adapter.mode}>
     <img src={adapter.artwork} alt="" width={size} height={size} draggable={false} />

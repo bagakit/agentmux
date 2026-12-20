@@ -2,7 +2,7 @@ import { Button, type ButtonProps } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { NativeSelect, Switch } from '@agentmux/client-ui/input'
 import type { ContextReadScope, ContextSource, ContextSubscription, HumanSource } from '@agentmux/core'
-import { humanConnectorName, larkDocument } from './HumanConnectorCatalog'
+import { humanConnectorName, sourceCapabilities } from './HumanConnectorCatalog'
 import { conversationLabel } from './ContextConversation'
 import { levels, type defaultPolicy } from './grantPolicy'
 import { ContextRange, RangeLabel } from './ContextRange'
@@ -62,8 +62,8 @@ export function GrantLimits({ read, available, history, documents }: {
   </>
 }
 
-export function SourceRetention({ item }: { item: HumanSource }) {
-  return <p className="grant-retention">Source retention · {item.source.adapterId === larkDocument.id
+export function SourceRetention({ item, document }: { item: HumanSource; document: boolean }) {
+  return <p className="grant-retention">Source retention · {document
     ? 'Latest observed edit' : levels[item.retention]}</p>
 }
 
@@ -81,13 +81,13 @@ export function GrantAction({ subject, children, ...props }: ButtonProps & { sub
   return <Button {...props} aria-label={children + ' · ' + subject}>{children}</Button>
 }
 
-export function ReadingScope({ item, label }: { item: ContextSubscription; label?: string }) {
+export function ReadingScope({ item, label, document = sourceCapabilities(item.source.adapterId).document }: { item: ContextSubscription; label?: string; document?: boolean }) {
   const range = item.scope?.range
+  const editDetails = document && item.scope?.read === 'metadata'
   const prefix = label && <>{label} · </>
-  const document = item.source.adapterId === larkDocument.id
-  return <p className="reading-scope">{item.receiving === false && 'When resumed · '}{prefix}<span>{document ? 'Editor and time only' : levels[item.scope?.read ?? 'full']}</span> · {range
+  return <p className="reading-scope">{item.receiving === false && 'When resumed · '}{prefix}<span>{editDetails ? 'Editor and time only' : levels[item.scope?.read ?? 'full']}</span> · {range
     ? <>History only · <RangeLabel range={range} /></>
-    : document ? 'Saved and new observations' : 'Shared history and new messages'}</p>
+    : editDetails ? 'Saved and new observations' : 'Shared history and new messages'}</p>
 }
 
 export function GrantEffect({ receiving, history }: { receiving: boolean; history: boolean }) {

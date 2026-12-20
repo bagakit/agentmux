@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { isTransientContextError, readContext } from '../../../lib/context-observation'
-import { sourceKey } from '../../../lib/context-source'
+import { invalidRequest, sourceKey } from '../../../lib/context-source'
 import { api } from '../../../lib/api'
 
 /** Retire late replies when leaving a page or choosing another source, filter or record. */
@@ -35,7 +35,12 @@ export function useContextRead<M extends 'context.events' | 'context.read' | 'co
         (change.kind === 'activity' && method === 'context.history' && 'recent' in input && input.recent === true)
     } : undefined, async current => {
       try {
-        const page = await api.userContext.call(method, input)
+        const page = await api.userContext.call(method, input).catch(error => {
+          // An older directory reader may reject the projection. Keep the exact filter and cursor.
+          if (method !== 'context.sources' || !('includeCapabilities' in input) || !invalidRequest(error) || !current()) throw error
+          const { includeCapabilities, ...original } = input
+          return api.userContext.call(method, original as UserContextParamsMap[M])
+        })
         if (!current(directory && 'sources' in page ? page.sources.map(row => sourceKey(row.source)) : undefined)) return
         if ('subscription' in page) source = sourceKey(page.subscription.source)
         setResult({ key, page })

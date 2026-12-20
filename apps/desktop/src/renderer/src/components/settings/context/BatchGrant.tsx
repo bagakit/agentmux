@@ -9,7 +9,7 @@ import { deliveryStatus, GrantAction, GrantEffect, GrantLimits, GrantPolicy, gra
 import { grantDecision, levels } from './grantPolicy'
 import { grantRequest } from './grantRequest'
 import { conversationLabel, ConversationTitle, repeatedNames } from './ContextConversation'
-import { humanConnectorName, larkDocument } from './HumanConnectorCatalog'
+import { humanConnectorName, sourceCapabilities } from './HumanConnectorCatalog'
 import { parseRange, RangeLabel } from './ContextRange'
 import type { useHumanConnectors } from './HumanConnectors'
 import type { Home } from './LocalMotePane'
@@ -46,6 +46,7 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   const sources = useMemo(() => initial.entries.map(entry => entry.saved.source), [initial])
   const access = useExistingGrants(home, sources, subscriptions, paginated, inventoryError)
   const capabilities = new Map(connectors?.map(item => [item.adapterId, item.capabilities]))
+  const isDocument = (id: string) => sourceCapabilities(id, capabilities.get(id)).document
   const rows = entries.map(entry => {
     const { key, saved, result, stage } = entry
     const check = checks.get(key)
@@ -77,8 +78,8 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   const scopeEntries = retryOnly ? remaining : unsent
   const policy = retryOnly ? remaining[0]?.request?.policy ?? draft.policy : draft.policy
   const samePolicy = !retryOnly || remaining.every(entry => entry.request?.policy === policy)
-  const documents = scopeEntries.every(({ saved }) => saved.source.adapterId === larkDocument.id)
-  const hasDocuments = scopeEntries.some(({ saved }) => saved.source.adapterId === larkDocument.id)
+  const documents = scopeEntries.every(({ saved }) => isDocument(saved.source.adapterId))
+  const hasDocuments = scopeEntries.some(({ saved }) => isDocument(saved.source.adapterId))
   const archiveOnly = scopeEntries.some(({ saved }) => capabilities.get(saved.source.adapterId)?.includes('on-demand'))
   const automation = scopeEntries.some(({ saved }) => capabilities.get(saved.source.adapterId)?.includes('automation'))
   const available = scopeEntries.some(({ saved }) => capabilities.has(saved.source.adapterId))
@@ -144,7 +145,7 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
     const selected = items.map(({ entry }) => {
       const { source, retention } = entry.saved
       const policy = entry.request?.policy ?? limits
-      const input = grantRequest(home.target, source, policy, retention, entry.request?.input)
+      const input = grantRequest(home.target, source, policy, retention, capabilities.get(source.adapterId)!, entry.request?.input)
       return { ...entry, request: { input, policy } }
     })
     if (!writes.reserve(home.id, selected.map(entry => entry.key))) return
@@ -195,12 +196,12 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
               {status}
             </strong>}
           </div>
-          {item && <SourceRetention item={item} />}
+          {item && <SourceRetention item={item} document={isDocument(saved.source.adapterId)} />}
           {entry.stage === 'sending' && (shared || removed) && <p>Waiting for receipt from this request.</p>}
           {issue && <p role="alert">{issue}</p>}
           {shared ? <>
             {entry.request && !granted && <p role="alert">Existing access was kept. The requested settings were not applied.</p>}
-            <ReadingScope item={shared} label="Read access" />
+            <ReadingScope item={shared} document={isDocument(saved.source.adapterId)} label="Read access" />
           </>
             : waiting ? <p>Access will refresh when it finishes.</p>
             : removed ? <p>{result?.revoked && <>{result.error} </>}Choose this source again to grant new access.</p>
@@ -218,7 +219,7 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
                 }}>Use current retention</GrantAction>
               </p>}
             {entry.request && !entry.stage && (!retryOnly || !samePolicy) && <p>
-              Retry keeps {saved.source.adapterId === larkDocument.id ? 'Editor and time only' : levels[entry.request.policy.read]} · <GrantEffect receiving={entry.request.policy.receiving} history={entry.request.policy.history} />
+              Retry keeps {isDocument(saved.source.adapterId) ? 'Editor and time only' : levels[entry.request.policy.read]} · <GrantEffect receiving={entry.request.policy.receiving} history={entry.request.policy.history} />
               {entry.request.input.scope?.range && <> · <RangeLabel range={entry.request.input.scope.range} /></>}
             </p>}
             {!entry.stage && result?.error && <p role="alert">{result.error}</p>}

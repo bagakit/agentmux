@@ -1,9 +1,10 @@
 import { useState } from 'react'
+import type { Conversation } from './inboxPages'
 import type { ContextRange, HumanSource } from '@agentmux/core'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { CollectionRange, recentDates, SavedSpan } from '../settings/context/CollectionRange'
 import { localDateTime, parseRange, RangeLabel, type RangeDraft } from '../settings/context/ContextRange'
-import { humanConnectorName, larkDocument } from '../settings/context/HumanConnectorCatalog'
+import { humanConnectorName, sourceCapabilities } from '../settings/context/HumanConnectorCatalog'
 import '../settings/context/context-settings.css'
 
 export type DateDraft = { revision: string; dates: RangeDraft }
@@ -22,14 +23,14 @@ function savedDates(span: NonNullable<HumanSource['savedSpan']>): RangeDraft {
 
 /** Returning from another chat may restore dates, but never approval of a different source revision. */
 export function ConversationCollection({ item, busy, collect, draft, onEdit }: {
-  item: HumanSource; busy: boolean; collect(choice: CollectionChoice): void
+  item: Conversation; busy: boolean; collect(choice: CollectionChoice): void
   draft: DateDraft | undefined; onEdit(next: DateDraft): void
 }) {
   const { enabled, source, revision, retention, coverage, range, savedSpan } = item
   const [original, review] = useState(draft?.revision ?? revision)
   const [dates, edit] = useState(() => draft?.dates ?? recentDates(7))
   const requested = parseRange(dates)
-  const document = source.adapterId === larkDocument.id
+  const { document, canBackfill } = sourceCapabilities(source.adapterId, item.capabilities)
   const keepText = retention === 'metadata' && !document
   const pending = item.more || coverage === 'partial' && !!range
   const changed = revision !== original
@@ -41,11 +42,11 @@ export function ConversationCollection({ item, busy, collect, draft, onEdit }: {
   return <div className="hi-import context-settings" role="region" aria-label="Collection settings">
     <div className="hi-import-title">
       <h3>{!enabled ? 'Collection paused' : document ? 'Document updates' :
-        pending ? 'Unfinished collection' : keepText ? 'Save message text' : 'Collect by date'}</h3>
+        pending ? 'Unfinished collection' : !canBackfill ? 'Collection settings' : keepText ? 'Save message text' : 'Collect by date'}</h3>
     </div>
     {document ? <p>Only the latest edit time and editor are available.</p> : <>
       <SavedSpan span={item.savedSpan} />
-      {enabled && keepText && <p className="hi-notice">This chat currently saves details only. Importing saves available message text on this Host for this and future checks. Existing Mote permissions still apply.</p>}
+      {enabled && (pending || canBackfill) && keepText && <p className="hi-notice">This chat currently saves details only. Importing saves available message text on this Host for this and future checks. Existing Mote permissions still apply.</p>}
     </>}
     {changed ? <p role="alert">This source changed. Review the account and collection settings before continuing.
       <Button onClick={() => { review(revision); update(dates) }}>Keep dates for this version</Button>
@@ -62,7 +63,7 @@ export function ConversationCollection({ item, busy, collect, draft, onEdit }: {
             <p>Stop this backfill to choose different dates. Saved messages and regular collection progress stay in place.</p>
             <Button onClick={() => collect({ cancelRange: range })}>Stop this backfill</Button>
           </div>}
-        </> : <>
+        </> : !canBackfill ? <p>This connector supports regular checks only. It can’t collect a new date range.</p> : <>
           <p>{item.issue
             ? 'Import these dates separately. This won’t retry the failed regular check or move its position.'
             : 'Collect all pages for these dates. You can pause after any page. Regular checks keep their place.'}</p>

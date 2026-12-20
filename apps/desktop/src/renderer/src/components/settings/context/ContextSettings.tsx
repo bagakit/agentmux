@@ -21,7 +21,7 @@ import { conversationId, ConversationPicker, SavedSourcePicker, useConversationP
 import { ContextSyncStatus } from '../../ContextSyncStatus'
 import { RevokeConfirmation, useRevokePanel } from './RevokeConfirmation'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
-import { larkDocument, validChannelId } from './HumanConnectorCatalog'
+import { sourceCapabilities, validChannelId } from './HumanConnectorCatalog'
 import { LocalMotePane, type Home } from './LocalMotePane'
 import { useSourceNames } from './useSourceNames'
 import { useDeliveryPage } from './useDeliveryPage'
@@ -88,7 +88,7 @@ function GrantAccess({ home, active, drafts, onGranted, retire, connectors, init
   const key = draftKey(home.id, savedMode, saved?.source)
   const adapterId = savedMode ? saved?.source.adapterId : account?.adapterId
   const connector = connectors?.find(item => item.adapterId === adapterId)
-  const document = adapterId === larkDocument.id
+  const { document } = sourceCapabilities(adapterId, connector?.capabilities)
   const archiveOnly = !!connector?.capabilities.includes('on-demand')
   const history = archiveOnly || form.history
   useLayoutEffect(() => {
@@ -128,7 +128,7 @@ function GrantAccess({ home, active, drafts, onGranted, retire, connectors, init
 
   function submit() {
     if (!source || !identity || !canSubmit || drafts.forms.get(key)?.pending) return
-    const input = grantRequest(home.target, source, { ...form, history }, saved?.retention, request)
+    const input = grantRequest(home.target, source, { ...form, history }, saved?.retention, connector.capabilities, request)
     if (!writes.reserve(home.id, [identity])) return
     const pending = subscribe(input)
     const submitting = { ...form, request: input, pending, failure: undefined }
@@ -177,7 +177,7 @@ function GrantAccess({ home, active, drafts, onGranted, retire, connectors, init
             <div>
               <ConversationTitle source={saved.source} displayName={displayName} />
               {current ? <>
-                <SourceRetention item={current} />
+                <SourceRetention item={current} document={document} />
                 {!document && current.retention === 'metadata' && <p>Saved history may include text.</p>}
                 {!confirmed && <p className="context-actions" role="alert">Retention changed from {levels[saved.retention].toLowerCase()} to {levels[current.retention].toLowerCase()}.
                   <Button onClick={() => { acceptRetention(current); setForm({ ...form, saved: grantSelection(current) }) }}>Use current retention</Button>
@@ -205,7 +205,7 @@ function GrantAccess({ home, active, drafts, onGranted, retire, connectors, init
             {!saved && <GrantTarget name={home.name} source={shared.source} displayName={displayName} />}
             <p role="status">{savedHere ? 'Grant saved' : 'Already shared'} with <strong>{home.name}</strong></p>
             <p>{deliveryStatus(shared)}</p>
-            <ReadingScope item={shared} label="Read access" />
+            <ReadingScope item={shared} document={document} label="Read access" />
             {form.pending && <p>Waiting for receipt from this request.</p>}
             <Button onClick={() => inspect(shared)}>View grant</Button>
           </div> : action === 'reselect' ? <div className="context-actions">
@@ -362,7 +362,8 @@ function SubscriptionPage({ home, view, active, navigationRequest, drafts, batch
               <ContextDeliverySwitch refresh={reload} subscription={item} change={change(item)} subject={subject}
                 disabled={revoking || home.archived && item.receiving === false} />
             </div>
-            <ReadingScope item={item} />
+            <ReadingScope item={item} document={sourceCapabilities(source.adapterId,
+              discovery.connectors?.find(c => c.adapterId === source.adapterId)?.capabilities).document} />
             {operation?.kind === 'failed' && <p role="alert">{source.channelId} · {operation.error}</p>}
             {access && <div className="context-actions grant-tools">
               <GrantAction subject={subject} onClick={() => open(item, 'context-subscriptions')}>Subscriptions</GrantAction>

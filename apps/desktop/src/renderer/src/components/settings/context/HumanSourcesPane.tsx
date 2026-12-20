@@ -18,7 +18,7 @@ import { sourceKey } from '../../../lib/context-source'
 import { CollectionRange, SavedSpan, savedSpanLabel } from './CollectionRange'
 import { parseRange, RangeLabel } from './ContextRange'
 import { SourceAccount } from './HumanConnectors'
-import { humanConnectorName, humanConnectorPage, larkCli, larkDocument } from './HumanConnectorCatalog'
+import { humanConnectorName, humanConnectorPage, sourceCapabilities } from './HumanConnectorCatalog'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 import { useInlinePanel } from './useInlinePanel'
@@ -50,7 +50,7 @@ function PageResult({ received, written }: NonNullable<Check['page']>) {
 function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
   selecting: boolean
   distinguish: boolean
-  item: HumanSource
+  item: UserContextResultMap['context.sources']['sources'][number]
   receipt: SavedReceipt | undefined
   selected: boolean
   onCreated(item: SavedSource): void
@@ -133,7 +133,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
       setTool(cancelRange && editor ? 'policy' : undefined)
     })
   }
-  const document = source.adapterId === larkDocument.id
+  const { document, onDemand, canBackfill } = sourceCapabilities(source.adapterId, item.capabilities)
   const accountPage = humanConnectorPage(source.adapterId)
   const target = item.backgroundSource
   function createBackground() {
@@ -150,6 +150,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
   const timing = !enabled ? 'Off' : continuous ? 'Background' : 'On demand'
   const keepHint = document ? 'Only the latest edit time and editor are collected. Document contents are not saved.'
     : retention === 'metadata' ? 'Keep sender, time, ID and type. To keep text, choose Full message in Edit source before collecting.'
+    : !canBackfill ? 'Keep the text of newly collected messages.'
     : 'Keep the text of newly collected messages. Use Backfill dates to collect earlier messages again.'
   const checkHint = pendingRange ? 'Read one page of the pending date range. Regular collection keeps its place.'
     : document ? 'Check the most recent edit. No document text is read.'
@@ -199,8 +200,8 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
         </SourceAction>}
         <SourceAction icon="object.history" detail={tool === 'history' ? 'Close the local history viewer.' : 'Read saved records on this Host without contacting the platform.'}
           aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</SourceAction>
-        <SourceAction icon="toolkit.key" detail={source.adapterId === larkCli.id
-          ? 'Share saved history for chosen dates. Lark CLI cannot run live Hooks.'
+        <SourceAction icon="toolkit.key" detail={onDemand
+          ? `Share saved history for chosen dates. ${humanConnectorName(source.adapterId)} cannot run live Hooks.`
           : 'Review the Mote, reading level and dates before granting access. Hooks are configured separately.'}
           onClick={() => onGrant(item)}>Share with Mote…</SourceAction>
         <Button className="source-more" aria-expanded={expanded} onClick={() => expand(!expanded)}>
@@ -214,11 +215,11 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
           onClick={() => collect({ restartWindow: true })}>Restart this window</SourceAction>}
         {pendingRange ? <SourceAction detail="Review before stopping this date range. Saved records and regular progress stay in place."
           aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</SourceAction> :
-          !document && enabled && item.coverage !== 'partial' && <SourceAction detail="Choose any start and end time or fill the last 7 or 30 days. Read one page at a time. Regular progress is unchanged."
+          canBackfill && enabled && item.coverage !== 'partial' && <SourceAction detail="Choose any start and end time or fill the last 7 or 30 days. Read one page at a time. Regular progress is unchanged."
           ref={backfill.trigger} aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</SourceAction>}
         <SourceAction icon="action.edit" detail="Change the name, collection timing or what gets saved. Existing records stay in place."
           aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</SourceAction>
-        {target && <SourceAction detail="Verify a separate OpenAPI source for this chat. New sources keep details only. History, grants and Hooks stay here."
+        {target && <SourceAction detail="Verify a separate background source for this chat. New sources keep details only. History, grants and Hooks stay here."
           aria-expanded={tool === 'background'} onClick={() => choose('background')}>Set up background checks</SourceAction>}
         {item.savedSpan === undefined && <SavedSpan span={item.savedSpan} />}
       </div>
@@ -247,7 +248,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
         </div>
       </div>}
       {tool === 'history' && <SourceHistory source={source} />}
-      {tool === 'range' && <div ref={backfill.panel} className="context-detail">
+      {canBackfill && tool === 'range' && <div ref={backfill.panel} className="context-detail">
         <h3>Collect a custom date range</h3>
         <p>Choose any start and end time or edit a preset. Each check reads one page. Regular progress is unchanged.</p>
         <CollectionRange value={draft} onChange={setDraft} />
@@ -331,7 +332,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     onNavigate(values.length === 1 ? { section: 'context-access', humanSource: values[0] }
       : { section: 'context-access', humanSources: values })
   }
-  const { page, error, reload, update } = useContextRead(active, 'context.sources', after ? { after } : {})
+  const { page, error, reload, update } = useContextRead(active, 'context.sources', { includeCapabilities: true, ...(after && { after }) })
   const listed = new Map(page?.sources.map(item => [sourceKey(item.source), item]))
   const pinned = new Set<string>()
   if (active && (page || error)) for (const [key, entry] of saved) {
@@ -355,7 +356,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   function committed(before: HumanSource, item: HumanSource) {
     const key = sourceKey(item.source)
     update(list => ({ ...list, sources: list.sources.map(row =>
-      row.revision === before.revision && sourceKey(row.source) === key ? item : row) }))
+      row.revision === before.revision && sourceKey(row.source) === key ? { ...item, ...(row.capabilities && { capabilities: row.capabilities }) } : row) }))
     setSaved(previous => {
       const receipt = previous.get(key)
       if (!receipt || receipt.current && receipt.current.revision !== before.revision) return previous

@@ -1,3 +1,4 @@
+import { hasContextAuthor } from '@agentmux/core/context-capabilities'
 import { createContext, useContext, useState } from 'react'
 import './HumanMessage.css'
 import type { ContextSource } from '@agentmux/core'
@@ -125,7 +126,7 @@ function Sender({ event, self, source, findSender }: SenderSearch & { event: Mes
   const caption = <bdi title={recorded && recorded !== event.senderId ? recorded + ' · ' + event.senderId : event.senderId}>
     <MatchText text={label} />
   </bdi>
-  if (!event.person && (!findSender || !event.rich || event.deleted || event.retained || event.kind === 'document' || event.senderId === 'system')) return caption
+  if (!event.person && (!findSender || !event.rich || !hasContextAuthor(event))) return caption
   const signature = event.senderName?.trim()
   const { name, alternateName, jobTitle, avatarDataUrl, observedAt } = event.person ?? {}
   const heading = name || signature || alternateName
