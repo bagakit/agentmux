@@ -502,6 +502,7 @@
     "schedule-cli-discovery": "packages/core/test/schedule-cli-discovery.test.ts",
     "schedule-request-identity": "packages/core/test/continuous-progress-scheduler.test.ts",
     "machine-output": "packages/core/test/machine-output.test.ts",
+    "toolkit-throughput-rpc": "packages/core/test/toolkit-throughput-rpc.test.ts",
     "output-throughput": "packages/core/test/output-throughput.test.ts",
     "usage-lookback": "packages/core/test/native-jsonl-recent-changes.test.ts",
     "decode-timing": "packages/core/test/decode-timing.test.ts",
@@ -627,6 +628,7 @@
       "nested-prompts",
       "input-handoff-index",
       "machine-output",
+      "toolkit-throughput-rpc",
       "output-throughput",
       "usage-lookback",
       "executor-rotation",
@@ -762,6 +764,7 @@
       "executor-launch-origin"
     ],
     "memory": [
+      "toolkit-throughput-rpc",
       "automation-inventory",
       "local-guide-isolation",
       "session-metadata-cas",
@@ -790,5 +793,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "8658fc8336d1d3ede53a3a7eda1e6d61f90f3b34d199cc920b01a6e591ae454b"
+  "revision": "b7d7daae04067405f0d271b9ca1376ac2cd6c53068b3f248cd9a31391751828e"
 }
