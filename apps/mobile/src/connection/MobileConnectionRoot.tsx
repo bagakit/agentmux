@@ -440,7 +440,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
     })
   }
   const needsApproval = publicEntry && !client && connection.recovery === 'device-approval'
-  const gatewayPanel = publicEntry && (!client || gateway) ? <MobileGatewayAccess platform={platform}
+  const gatewayPanel = publicEntry && (!client || gateway) ? <MobileGatewayAccess platform={platform} unpaired={connection.paired === false}
     {...(needsApproval ? { onRetryAfterApproval: recheckConnection } : {})}
     {...(gateway ? { endpoint: gateway } : {})} pending={connection.state === 'connecting'}
     {...(!client ? { onConnect: (value: ConnectionOffer) => { if (!binding.current) setManual(value) } } : {})} /> : null
