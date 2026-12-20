@@ -379,7 +379,7 @@ export class SpatialSaveStalledError extends Error {
       + (lastFailureCode ? ` (last failure ${lastFailureCode}).` : '; the current save has not answered yet.'));
   }
 }
-type ApplySpatialState = (confirmed: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null, projection?: AgentMuxSpatialGraph) => void;
+type ApplySpatialState = (confirmed: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null, projection?: AgentMuxSpatialGraph, origin?: 'close') => void;
 /** One client's pending edit and revision, with no resource or Session lifecycle. */
 export class DesktopSpatialPersistence {
   private state: AgentMuxSpatialState | null = null;
@@ -662,9 +662,9 @@ export class DesktopSpatialPersistence {
     this.incompleteBaseline = visible && unavailable.size ? visibleProjectionBaseline(graph, visible, unavailable) : null;
     return { persisted, unavailable };
   }
-  private publish(state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null, projection?: AgentMuxSpatialGraph): void {
+  private publish(state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null, projection?: AgentMuxSpatialGraph, origin?: 'close'): void {
     this.applied = state;
-    this.apply?.(state, baseline, projection);
+    this.apply?.(state, baseline, projection, origin);
   }
   stage(graph: AgentMuxSpatialGraph): void {
     if (!this.ready) {
@@ -768,7 +768,7 @@ export class DesktopSpatialPersistence {
         ? reconcileSpatialGraphs(visible.graph, this.pending.graph, latest.graph) : null;
       this.pending = later ? { baseline: latest, graph: later.graph } : null;
       this.retain(later ? [...merged.conflicts, ...later.conflicts] : merged.conflicts);
-      this.publish(latest, visible.graph, later?.graph);
+      this.publish(latest, visible.graph, later?.graph, 'close');
     });
     // Ordinary saves wait for the slot. A close failure belongs only to its caller.
     this.saving = write.catch(() => {});

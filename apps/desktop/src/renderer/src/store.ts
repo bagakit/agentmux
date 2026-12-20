@@ -6540,7 +6540,7 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence, observing: 
     if (observing() && coreSpatialPersistence === spatial)
       deferredHosts = rememberStartupRecoveries(desktopWorkbenchFromSpatial(original.graph).tabs)
   }
-  const apply=(confirmed:import('@agentmux/core/spatial-graph').AgentMuxSpatialState,baseline:import('@agentmux/core/spatial-graph').AgentMuxSpatialGraph|null, graph=confirmed.graph)=>{
+  const apply=(confirmed:import('@agentmux/core/spatial-graph').AgentMuxSpatialState,baseline:import('@agentmux/core/spatial-graph').AgentMuxSpatialGraph|null, graph=confirmed.graph, origin?: 'close')=>{
     if (coreSpatialPersistence !== spatial) return
     const current=useAppStore.getState()
     // Organization facts do not require available Host resource configuration.
@@ -6575,7 +6575,7 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence, observing: 
     useAppStore.setState({tabs: projectFileSourceWorkspaces(projection.tabs, current.sourceFilesInputs, current.documents).tabs, layouts: projection.layouts, topicCategories:categoriesFromSpatial(graph),projectGroups:graph.projectGroups ?? [],spaceZoneBindings:desktopBindingsFromSpatial(graph,current.config),workbenchSpaceSelection,
       surveyZoneSelection:isSurveyPage(current.surveyZoneSelection)?current.surveyZoneSelection:reconcileResearchCompositionSelection(current.surveyZoneSelection,graph),
       recallZoneSelection:reconcileResearchCompositionSelection(current.recallZoneSelection,graph)})
-    reconcileFileViewOwners(current, useAppStore.getState())
+    reconcileFileViewOwners(current, useAppStore.getState(), origin)
     applyNameAcknowledgement(confirmed)
     if (deferredHosts && observing()) {
       const hosts = deferredHosts
@@ -11997,7 +11997,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const topology = needsCommit && accepted.removed.size ? current : accepted.topology
       const settled = settleWorkbenchClose(original, topology === current ? current : { ...current, ...topology }, record,
         accepted, needsCommit ? spatialOwner?.current?.graph : undefined)
-      const { prior, removedTab, files } = settled
+      const { prior, removedTab } = settled
       projection = { ...settled.projection, save: null }
       if (committed) {
         committed.layoutApplied = projection.applied
@@ -12013,9 +12013,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           { displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, tabOrder: accepted.order }, error => get().reportError(error))
         if (target.kind === 'region') reconcileMoteRegionClose(target)
         pruneClosedRegionState(get().tabs)
-        if (files) await disposeClosedFileOwners(files, get()).catch(error => get().reportError(error))
         if (survey.surveyCollectedZones !== current.surveyCollectedZones) void saveSurveyPreferences()
       }
+      // The acknowledgement can also replace a sibling's file. Settle once
+      // against all current readers after checking the original draft witnesses.
+      if (original.tabs !== get().tabs)
+        await disposeClosedFileOwners(original, get()).catch(error => get().reportError(error))
     }
     const [client, spatial] = await Promise.all([save('client'), committed ?? save('spatial')])
     const retiredBeforeCommit = accepted?.retired

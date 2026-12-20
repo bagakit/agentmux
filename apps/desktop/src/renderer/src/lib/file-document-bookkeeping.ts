@@ -134,15 +134,16 @@ export function fileObservationConsumers(state: FileObservationState, workspaceI
 
 /** A restored View of a cached document skips file loading. Reattach its
  * native observation on the first reader, whether opened here or elsewhere. */
-export function reconcileFileViewOwners(previous: AppState, next: AppState): void {
+export function reconcileFileViewOwners(previous: AppState, next: AppState, origin?: 'close'): void {
   if (previous.tabs === next.tabs) return
   const changedFiles = (from: AppState, to: AppState) => Object.values(from.tabs).filter(tab => {
     const other = to.tabs[tab.id]
     return other !== tab && workbenchSurfaces(tab).some(surface =>
       surface.kind === 'file' && other?.regions[surface.regionId] !== surface)
   })
-  // Reserved removals are released by their close operation after the draft check.
-  const leaving = changedFiles(previous, next).filter(tab => !previous.closingWorkbenchViews[tab.id])
+  // Only the close acknowledgement settles owners after checking the draft.
+  // Independent changes during a reservation still release their own readers.
+  const leaving = origin === 'close' ? [] : changedFiles(previous, next)
   if (leaving.length) void disposeClosedFileOwners({ ...previous, tabs: Object.fromEntries(leaving.map(tab => [tab.id, tab])) }, next)
     .catch(error => next.reportError(error))
 
