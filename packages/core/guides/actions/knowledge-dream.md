@@ -37,8 +37,9 @@ Follow relevant links to the same task and method version. Compare the
 first delivery before reminders and its verified outcome with the original promise.
 Which promised result could still be wrong even if the check passed? Prefer
 an independent check of that result over another copy of the same signal.
-What did a fix, rollback or outside help change? Separate a planned safeguard,
-new scope or a skipped step from a faulty method. Silence settles nothing.
+What did a fix, rollback or outside help change? Check what was available and
+actually used before delivery. Distinguish missing evidence, skipped steps,
+planned safeguards and new scope from a faulty method. Silence settles nothing.
 A counterexample can justify a method proposal, never a user decision or ticket.
 If no decision or lookup changes, finish without a draft. Use amux knowledge correct
 only in check mode. Never change live notes for a trial.

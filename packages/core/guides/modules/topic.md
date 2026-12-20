@@ -153,6 +153,10 @@ History failures preserve original search results, files and workfaces. Inspect 
 the original history owner before another explicit query; do not automatically rerun a
 search to fabricate its missing original observation.
 
+## Check the evidence
+
+[Look up prior work](../../protocols/knowledge-consolidation.amux.prompt.md#lookup "amux:include")
+
 ## Use the existing structure
 
 - topic.md: short current purpose, confirmed context, key decisions, open questions and links to
@@ -171,7 +175,6 @@ For a Mote's identity and short MEMORY.md index, use [mote](mote.md "amux:ref") 
 
 ## Maintain useful knowledge
 
-[Look up prior work](../../protocols/knowledge-consolidation.amux.prompt.md#lookup "amux:include")
 At a confirmed decision, important correction, reusable result or open commitment, update the
 relevant original knowledge as needed before reporting completion. No extra note is needed when nothing
 useful changed. Do not ask users to fill out a checklist.
@@ -191,13 +194,10 @@ out of ordinary knowledge. Do not start another Agent, schedule or extra model r
 Saved files, delivery to a new Session and actual model use remain separate facts; existing Sessions
 retain their earlier context and are not hot-updated or restarted by a file edit.
 
-Create/move/write only within the authorized exact resource. Inspect current revision and
-the current help before a change; retain operation and source references through the result.
-Migration preview is a read; migration apply is a separate scoped write using its original
-preview and expected facts. A preview or navigation never certifies a completed migration.
-After an unknown write, read the same original Topic/knowledge/migration owner before an
-explicit retry. Preserve original files and working surfaces until actual saved results
-are confirmed, and report gaps rather than guessing that absent observations mean deletion.
+Create, move or write only on the authorized resource. Check current help and keep
+operation and source references. Migration preview is read-only. Apply separately
+with that preview and its expected facts. Navigation proves no migration. Preserve
+files and working surfaces until confirmed. Missing observations do not prove deletion.
 
 ## Promote an original Topic into a Mote
 
