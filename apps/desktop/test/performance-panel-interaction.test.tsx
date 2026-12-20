@@ -254,6 +254,26 @@ it('releases the Run order after Processes unmounts the expanded rows, but keeps
   expect(firstRun().dataset.runId).toBe('preparation-run-1')
 })
 
+it('applies an explicit RSS sort to the full Run list and keeps the new order during subsequent samples', async () => {
+  const runs = observation.observation!.process.data!
+  runs[5]!.rssKib = 2 * Math.max(...runs.map(run => run.rssKib ?? 0))
+  await renderOverview()
+  await click('.performance-overview-runs')
+  const expanded = firstRun()
+  await click('[data-run-id="preparation-run-1"] > summary')
+  expect(expanded.open).toBe(true)
+  expect(document.querySelector('[data-run-id="preparation-run-6"]')).toBeNull()
+  await click('.performance-sort button:last-child')
+  expect(firstRun().dataset.runId).toBe('preparation-run-6')
+  expect(expanded.isConnected && expanded.open).toBe(true)
+  observation = structuredClone(observation)
+  observation.observation!.process.data![5]!.rssKib = 0
+  await renderOverview()
+  expect(firstRun().dataset.runId).toBe('preparation-run-6')
+  await click('.performance-sort button:first-child')
+  expect(firstRun()).toBe(expanded)
+})
+
 it('resumes current ranking only after the last expanded Run leaves the observed list', async () => {
   await renderOverview()
   await click('.performance-overview-runs')
