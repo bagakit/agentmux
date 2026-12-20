@@ -279,6 +279,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
     inspectTerminal?: AgentMuxClient['inspectTerminal']
     observeTerminalOutput?: AgentMuxClient['observeTerminalOutput']
     semanticRuntimeAddress?: AgentMuxClient['semanticRuntimeAddress']
+    readAgentSession: import('./hosted-client-contract.js').AgentMuxHostedClient['readAgentSession']
     runtimeOwnerIdentity?: import('./hosted-client-contract.js').AgentMuxHostedClient['runtimeOwnerIdentity']
     readRuntimeOwnerIdentity?: import('./hosted-client-contract.js').AgentMuxHostedClient['readRuntimeOwnerIdentity']
     remoteTransportObservation?: import('./hosted-client-contract.js').AgentMuxHostedClient['remoteTransportObservation']
@@ -1206,17 +1207,33 @@ export class AgentMuxRpcService {
     return this.ownerIn(scopes, id, exactOnly, read)
   }
   private async ownerIn(scopes: readonly AgentMuxRpcCoreClient[], id: string, exactOnly: boolean,
-    read: InputIntakeRead = operation => operation(), confirmedAbsent?: AgentMuxRpcCoreClient) {
+    read: InputIntakeRead = operation => operation(), options?: {
+      confirmedAbsent?: AgentMuxRpcCoreClient | undefined
+      inspect?: { signal?: AbortSignal | undefined }
+    }) {
+    // Only a read-only, unscoped inspection with a verified exact hit can return
+    // partial facts. Never time out the search for a first owner, or a write's
+    // ambiguity check. A late peer is unknown, never an exact miss.
+    const peers = options?.inspect && scopes.length > 1 && scopes.some(s => s.client.forwardRpc)
+      ? new AbortController() : undefined
+    const signal = peers && (options?.inspect?.signal ? AbortSignal.any([peers.signal, options.inspect.signal]) : peers.signal)
+    let deadline: ReturnType<typeof setTimeout> | undefined
     const exact = await Promise.allSettled(scopes.map(async scope => {
       // An exact miss still participates in prefix discovery below.
-      if (scope === confirmedAbsent) return null
+      if (scope === options?.confirmedAbsent) return null
       if (this.endpointUnverified(scope.client)) throw new AgentMuxError('The exact Session owner is unverified.', 'RUNTIME_UNAVAILABLE')
-      const session = await read(() => scope.client.readAgentSession(id))
+      const session = signal && scope.client.forwardRpc
+        ? await observeRead(scope.client.readAgentSession(id, { signal }), signal)
+        : await read(() => scope.client.readAgentSession(id))
       if (!session) return null
       if (session.agentSessionId !== id || session.hostId !== (scope.client.forwardRpc ? 'local' : scope.hostId)) throw new AgentMuxError(
         'Exact Session metadata belongs to another identity or semantic Host.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
+      if (peers && !deadline) deadline = setTimeout(() => peers.abort(new AgentMuxError(
+        'The remote duplicate check is still unconfirmed. Inspect the exact Host with --host and --session.', 'RUNTIME_UNAVAILABLE')), 500)
       return { ...scope, session, agentSessionId: id }
     }))
+    clearTimeout(deadline)
+    options?.inspect?.signal?.throwIfAborted()
     const exactIssues = exact.flatMap((item, index) => item.status === 'rejected' ? [unavailable(new AgentMuxError(
       `Exact Session metadata on Host ${scopes[index]!.hostId} is unconfirmed: ${cause(item.reason).message}`,
       item.reason instanceof AgentMuxError && item.reason.code === 'RUNTIME_UNAVAILABLE' ? 'RUNTIME_UNAVAILABLE' : 'AGENT_SESSION_STORE_READ_UNCONFIRMED'))] : [])
@@ -1430,7 +1447,7 @@ export class AgentMuxRpcService {
       }
     }
     // A newly configured endpoint cannot join an in-flight caller authorization.
-    const owner = await this.ownerIn(scopes, agentSessionId, exactOnly, undefined, confirmedAbsent)
+    const owner = await this.ownerIn(scopes, agentSessionId, exactOnly, undefined, { confirmedAbsent })
     // The claim must be exact. A capability cannot authenticate an ambiguous/prefix identity.
     if (owner.agentSessionId !== agentSessionId) throw new AgentMuxError('Caller Session ID must be exact.', 'AGENT_CAPABILITY_INVALID')
     return await authorize(owner, owner.unavailable)
@@ -5258,7 +5275,7 @@ export class AgentMuxRpcService {
           if (hostId !== undefined && scopes.length !== 1) throw new AgentMuxError(
             `Session route Host ${JSON.stringify(hostId)} is ${scopes.length ? 'ambiguous' : 'not configured'} on this endpoint.`,
             scopes.length ? 'AMBIGUOUS_AGENT_SESSION' : 'UNKNOWN_HOST')
-          try { selected = await this.ownerIn(scopes, id, hostId !== undefined) }
+          try { selected = await this.ownerIn(scopes, id, hostId !== undefined, undefined, hostId === undefined ? { inspect: context } : undefined) }
           catch (error) {
             if (hostId !== undefined || !(error instanceof AgentMuxError) || error.code !== 'UNKNOWN_AGENT_SESSION' || !this.ports.forwardControl) throw error
             return await this.ports.forwardControl(method, params, context)
@@ -5281,10 +5298,11 @@ export class AgentMuxRpcService {
         }) : []
         const lookupScopes = knownRun.length === 1 ? knownRun : clients
         if (selected) sessions.push({ routeHostId: selected.hostId, client: selected.client, session: selected.session })
-        else for (const scope of lookupScopes) {
-          // Native bindings may be written by another owner after this client connected.
-          // The durable Session facts, not a cached registry, admit this exact lookup.
-          try {
+        else {
+          // Each owner reads its own durable bindings. Keep only matches across
+          // the join, and preserve route order even when replies arrive out of order.
+          const observations = await Promise.allSettled(lookupScopes.map(async scope => {
+            const matchesOnHost: typeof sessions = []
             for (const session of await this.ownedSessions(scope)) {
               const handle = session.nativeHandle
               const matches = lookup.kind === 'run' ? session.run.runId === rpcString(rpcRecord(lookup.run, ['runId']).runId, 'Run ID')
@@ -5292,9 +5310,14 @@ export class AgentMuxRpcService {
                   handle.providerId === rpcString(lookup.providerId, 'Provider ID') && handle.sessionId === rpcString(lookup.sessionId, 'Native Session ID')
                 : lookup.kind === 'acp-native' ? handle?.kind === 'acp' &&
                   handle.adapterId === rpcString(lookup.adapterId, 'Adapter ID') && handle.sessionId === rpcString(lookup.sessionId, 'Native Session ID') : false
-              if (matches) sessions.push({ routeHostId: scope.hostId, client: scope.client, session })
+              if (matches) matchesOnHost.push({ routeHostId: scope.hostId, client: scope.client, session })
             }
-          } catch (error) { lookupIssues.push(unavailable(error)) }
+            return matchesOnHost
+          }))
+          for (const result of observations) {
+            if (result.status === 'rejected') lookupIssues.push(unavailable(result.reason))
+            else for (const match of result.value) sessions.push(match)
+          }
         }
         if (!sessions.length && lookupIssues.length) {
           throw new AgentMuxError('Native Session absence cannot be confirmed while an original owner is unavailable. Existing Runs are retained.',

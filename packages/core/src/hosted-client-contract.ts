@@ -215,6 +215,8 @@ export type AgentMuxHostedInvocation = { [M in AgentMuxHostedMethod]: {
   method: M; args: HostedArguments<M>
 } }[AgentMuxHostedMethod]
 type DelegatedMethods = { [M in AgentMuxHostedMethod]:
+  // Cancellation belongs to this remote reader. The original owner still receives one ID.
+  M extends 'readAgentSession' ? (id: string, options?: { signal?: AbortSignal }) => ReturnType<AgentMuxClient[M]> :
   M extends 'readMessage' | 'hostEnvironment' | 'sessionTimeline' | 'readRunReplay' ? AgentMuxClient[M] :
   (...args: HostedArguments<M>) => Promise<Awaited<ReturnType<AgentMuxClient[M]>>> }
 

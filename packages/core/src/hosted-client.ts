@@ -288,9 +288,9 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       }
     }
     const inputProof = method === 'supersededScheduledInputWasUnclaimed' || method === 'promptRecoveryWasUnclaimed' || method === 'hasAgentPromptClaim'
-    const inputRead = method === 'readScheduledPromptHistory' || inputProof || method === 'confirmGoalWorkerBinding' || method === 'readGoalDispatchEvidence'
+    const scopedRead = method === 'readAgentSession' || method === 'readScheduledPromptHistory' || inputProof || method === 'confirmGoalWorkerBinding' || method === 'readGoalDispatchEvidence'
     const conversationRead = method === 'readAgentConversation' || method === 'readConversationChanges'
-    const sourceSignal = inputRead || conversationRead || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
+    const sourceSignal = scopedRead || conversationRead || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
       : method === 'sessionHistorySources' || method === 'agentCreationAuthority' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot'
         ? (args[0] as { signal?: AbortSignal } | undefined)?.signal : undefined
     if (sourceSignal !== undefined && !isAbortSignal(sourceSignal)) throw new AgentMuxError('Source observation requires an AbortSignal.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
@@ -327,7 +327,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       }
     }
     let wireArgs = args
-    if (inputRead) { signal = sourceSignal; wireArgs = args.slice(0, 1) }
+    if (scopedRead) { signal = sourceSignal; wireArgs = args.slice(0, 1) }
     // Older owners reject unknown query fields. Never accept an admission-only miss for a waiting input.
     if (method === 'hasAgentPromptClaim') wireArgs = [{ ...validateAgentPromptClaimQuery(args[0]), includeWaiting: true }]
     let hostEnvironmentSelector: AgentMuxHostEnvironmentSelector | undefined
