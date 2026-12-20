@@ -88,10 +88,11 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
       prose = []
     }
     for (let index = start; index < end; index++) {
-      const part = parts[index]!
+      let part = parts[index]!
       if (part.kind === 'columns') {
         flush()
-        const columns = part.sizes.map((size, column) => {
+        const { sizes, weights } = part
+        const columns = sizes.map((size, column) => {
           const from = index + 1
           index += size
           if (index >= end || !Number.isSafeInteger(size) || size < 1) throw new RangeError('Invalid message column')
@@ -99,7 +100,7 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
           const first = parts[from]!
           if (column && !(typeof previous === 'string' ? previous : previous?.text)?.endsWith('\n') &&
               !(first.kind === 'text' && first.text.startsWith('\n'))) pieces.push('\n')
-          return { weight: part.weights?.[column] ?? 1, body: group(from, index + 1) }
+          return { weight: weights?.[column] ?? 1, body: group(from, index + 1) }
         })
         body.push({kind:'columns', columns})
         continue
@@ -120,16 +121,20 @@ export function readConversationParts(parts: readonly ContextMessagePart[], read
       }
       // Structural separators belong in copy/search. Block elements already
       // provide the visual line break, including the summary of a disclosure.
-      if (part.kind === 'text' && !part.format && part.text === '\n' &&
-          (role === 'details' && index === start || parts[index - 1]?.kind === 'table' || parts[index + 1]?.kind === 'table' ||
-           !prose.length && body.at(-1)?.kind === 'columns' || parts[index + 1]?.kind === 'columns')) {
+      if (part.kind === 'text' && !part.format && part.text.startsWith('\n') &&
+          ((role === 'details' && index === start) || (!prose.length && body.at(-1)?.kind === 'columns') ||
+           (part.text === '\n' && (parts[index - 1]?.kind === 'table' || parts[index + 1]?.kind === 'table' ||
+                                 parts[index + 1]?.kind === 'columns')))) {
         flush()
-        pieces.push(part.text)
-        continue
+        pieces.push('\n')
+        if (part.text.length === 1) continue
+        part = { ...part, text:part.text.slice(1) }
       }
       if (part.kind === 'text' && !part.format && !part.style?.marks?.includes('code') &&
           part.style?.role !== 'action' && part.style?.role !== 'divider') {
-        if (part.text.startsWith('\n')) flush()
+        const previous = prose.at(-1)
+        if (part.text.startsWith('\n') || (part.style?.align && previous?.style?.role === 'title' &&
+            (part.style.role === 'subtitle' || part.style.role === 'note'))) flush()
         prose.push(part)
         if (part.text.endsWith('\n')) flush()
         continue
