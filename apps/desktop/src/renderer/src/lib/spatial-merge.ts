@@ -315,6 +315,18 @@ function withoutMovedRegions(layout: TabLayout, tabId: string, owners: ReadonlyM
   return layout;
 }
 
+// Promotion moves an existing surface. Merge its position separately, keeping
+// the chosen content (including execution identity) as one complete record.
+function mergeMovedRegion(key: string, before: Region, middle: Region, local: Region, remote: Region,
+  conflicts: SpatialConflict[]): Region {
+  const placement = choose(key, before.tabId, middle.tabId, local.tabId, remote.tabId, conflicts);
+  const tabId = placement.take === 'local' ? local.tabId : remote.tabId;
+  const atDestination = (region: Region) => region.tabId === tabId ? region : { ...region, tabId };
+  const mine = atDestination(local), theirs = atDestination(remote);
+  return choose(key + ':content', atDestination(before), atDestination(middle), mine, theirs, conflicts).take === 'local'
+    ? mine : theirs;
+}
+
 // Match the reader: a Region still pointing at its old Tab is also incomplete.
 // Allow the writer to fill a gap only when it saw that same placement and content.
 function unobservedLeaves(remote: AgentMuxSpatialGraph, records: ReadonlyMap<string, Region>,
@@ -380,6 +392,10 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
         before = owned(before); after = owned(after); middle = owned(middle);
       }
       let theirs = current.get(id);
+      if (field === 'regions' && before && middle && after && theirs && (after as Region).tabId !== (theirs as Region).tabId) {
+        current.set(id, mergeMovedRegion('regions:' + id, before as Region, middle as Region, after as Region, theirs as Region, conflicts));
+        continue;
+      }
       const closingRegion = field === 'regions' && after === undefined && theirs !== undefined;
       if (closingRegion) {
         // A close applies to the content the writer knew, including its own unacknowledged save.
@@ -414,7 +430,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
       if (!original) return region;
       conflicts.push({ key: 'regions:' + region.regionId });
       owners.set(region.regionId, original.tabId);
-      return original;
+      return { ...region, tabId: original.tabId };
     });
   }
   for (const field of ['layouts', 'tabLayouts', 'resources'] as const) {
@@ -443,8 +459,10 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
         continue;
       }
       if (choose(`${field}:${id}`, before, middle, after, current, conflicts).take !== 'local') continue;
-      if (after === undefined) delete result[field][id];
-      else (result[field] as Record<string, unknown>)[id] = after;
+      // A competing promotion may win only one leaf of a newly created Tab.
+      const value = field === 'tabLayouts' && after && !current ? withoutMovedRegions(after as TabLayout, id, owners) : after;
+      if (value === undefined) delete result[field][id];
+      else (result[field] as Record<string, unknown>)[id] = value;
     }
   }
   // A stale placement cannot recreate a Tab whose deletion was already committed.
