@@ -92,7 +92,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - `"styled"` 在 `true` 的基础上允许文字与链接携带可选 `style`。连接器可指定角色、语气色与行内强调。取值见 [ContextMessageStyle](../../packages/core/src/context/message-content.ts)。表格可附 `markdownColumns`，列号从零起，非空且严格递增。只有这些列的正文单元格解释 Markdown。表头与其他列按字面显示。客户端不接受 CSS 或可执行动作。
 - `"detailed"` 在 `"styled"` 的基础上允许标题首个文字或链接部件带 `disclosure:{size,expanded,titleSize?}`。单部件标题省略 `titleSize`。多部件标题用 `titleSize` 给出含首项在内的文字和链接部件数。正整数 `size` 按原部件计数，覆盖紧随整个标题的正文，含嵌套标题与内容。内层不能越过外层结尾。`expanded` 仅指定初始开合。折叠不改变原文、顺序和取件资格。个人历史的 `people` 可另带 `alternateName`、`jobTitle`，仅供本人识别当页作者，每项最多 256 个代码单元。
 - `"structured"` 在 `"detailed"` 上增加 `{kind:"columns",sizes,weights?}`。至少两列，`sizes` 的各正整数依次划分紧随其后的原部件，嵌套标记也计数。列、标题和折叠正文不能跨越所属范围。`weights` 与列数相同，每项为 1 至 100 的整数，省略时各列等宽。文字与链接支持标签、表情、人物及对齐提示，标题可标 1 至 6 级。表格 `align` 按表头列数给出 left、center、right 或 null。仅代码可以标注 `language`，限 1 至 48 个英文字母、数字或 `_+#.-`。
-- `true` 支持 Markdown、代码与表格。`format:"literal"` 标记只读行内文字，不识别自动链接。历史页可另带去重的 `people`，按页内 `senderId` 关联姓名、头像和观察时间。头像数据地址每页合计最多 256 KiB。
+- `true` 支持 Markdown、代码与表格。`format:"literal"` 标记只读行内文字，不识别自动链接。历史页可另带去重的 `people`，按页内 `senderId` 关联姓名、头像和观察时间。头像数据地址每页合计最多 256 KiB，单页缺图不能证明该发言人没有头像。迟到的资料入库后，`context.watch` 以现有 `collection` 和原 `source` 提示重读。来源修订和采集游标可以保持不变。
 - `context.resource` 要求来源仍启用并保留全文。传原 `source, sequence, resourceId`，资源须在当前全文记录内，不接受 URL 或路径。默认用原账号取原件（最多 8 MiB），响应回显身份并返回 `mimeType, base64`。
 - `canPreviewImages:true` 时可加 `purpose:"preview"`，只接受明确的图片部件。回显用途，预览最多 256 KiB。命中[本机缓存](../architecture/context/human.md#个人资料与图片缓存)也核对读取资格，未命中可向原平台取图。Mote 订阅无权调用。
 
