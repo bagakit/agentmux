@@ -519,7 +519,8 @@
     "context-resolution-contract": "packages/core/test/context-resolve.test.ts",
     "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
     "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
-    "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts"
+    "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts",
+    "personal-surface-authority": "packages/core/test/control-desktop-focus.test.ts"
   },
   "coverage": {
     "performance": [
@@ -690,7 +691,8 @@
       "input-gate-recovery",
       "input-handoff-crash",
       "executor-hook-scopes",
-      "executor-creation-identity"
+      "executor-creation-identity",
+      "personal-surface-authority"
     ],
     "disk": [
       "control-listener-recovery",
@@ -793,5 +795,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "3279a333cedb2230f24e93136d2068b5c0b8fc85211f8a22839a1e8431d9c0e8"
+  "revision": "3379ccbb8e95b15edbbf6079edcc2fae8955828656ca3056584e656e98a1ac04"
 }
