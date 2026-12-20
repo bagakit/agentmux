@@ -35,7 +35,8 @@
     "feishu-card": "packages/connectors/test/feishu-card.test.ts",
     "feishu-content": "packages/connectors/test/feishu-content.test.ts",
     "feishu-history-integrity": "packages/connectors/test/feishu-history-integrity.test.ts",
-    "slack-content": "packages/connectors/test/slack-content.test.ts"
+    "slack-content": "packages/connectors/test/slack-content.test.ts",
+    "feishu-structured": "packages/connectors/test/feishu-structured.test.ts"
   },
   "coverage": {
     "performance": [
@@ -59,7 +60,8 @@
       "human-discovery",
       "retained-message-fields",
       "feishu-card",
-      "feishu-history-integrity"
+      "feishu-history-integrity",
+      "feishu-structured"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -72,5 +74,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "6c235286fe57b5b709406c2664471498a0c76923799afc3dbc2ebea58fd750b2"
+  "revision": "2d2686549cf7cd90aabbd6c7b6092b3262b7d626959b1d60b9b1698798988f2e"
 }
