@@ -76,6 +76,12 @@ Host. The source Core authenticates the sender and signs the frozen target Runti
 key, Session, Run and content. Invocation capabilities stay local. Only Inbox delivery
 crosses Runtimes. Immediate input stays local.
 
+For a mounted Space, keep the local endpoint. From `app inspect` use the full
+`workbench.sourceTabProjections[].regions[].regionId` with `--to-region`, or
+the projected `tabId` with `--to-tab` for one unique recipient. Omit `--host`.
+The original Space must confirm the member and its local execution. Check
+`recipientInbox` or read the original operation for `peerInbox` before retrying.
+
 The receiving user checks both fingerprints and approves that direction for
 `agent-message` via `settings hosts trust-message-source`. Inspect with
 `settings hosts message-trusted-sources --host HOST`. Creation trust is separate.
