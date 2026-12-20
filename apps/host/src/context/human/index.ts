@@ -53,7 +53,7 @@ export class HumanContext {
     const request = { source, anchor: topic.anchor, expectedRevision }
     const position = this.store.beginTopic(request)
     const { id, threadId } = position
-    const reactions = supportsReactions(channel) && this.store.reactions.available
+    const reactions = supportsReactions(channel) && this.store.extras.available
     const inline = reactions && channel.inlineReactions === true
     const cursor = topic.restart ? null : position.cursor
     const current = async () => {
@@ -75,7 +75,7 @@ export class HumanContext {
         throw new AgentMuxError('The connector returned messages outside this topic.', 'CONTROL_PROTOCOL_ERROR')
       const saved = this.store.appendTopic(request, position, page, channel.resourceKeys)
       if (page.events.length) void this.store.people.refresh(saved, page.events, channel, caller.signal)
-      if (reactions) void this.store.reactions.refresh(saved, page.events, channel, inline ? response : undefined,
+      void this.store.extras.refresh(saved, page.events, channel, inline ? response : undefined,
         caller.signal, threadId)
       return saved
     } catch (error) {
@@ -133,7 +133,7 @@ export class HumanContext {
     }
     let page: Awaited<ReturnType<UserContextChannel['collect']>>
     const reactions = explicit && 'generation' in access && access.retention === 'full' &&
-      supportsReactions(channel) && this.store.reactions.available
+      supportsReactions(channel) && this.store.extras.available
     const inline = reactions && channel.inlineReactions === true
     let result: typeof page
     try {
@@ -156,8 +156,8 @@ export class HumanContext {
     // Only an ordinary manual empty page may supplement the recent archive.
     if (saved && !isDocumentOnlyChannel(channel.capabilities) && (page.events.length || explicit && !range))
       void this.store.people.refresh(saved, page.events, explicit ? channel : undefined, signal)
-    if (saved && reactions && (page.events.length || !range))
-      void this.store.reactions.refresh(saved, page.events, channel, inline ? result : undefined, signal)
+    if (saved && explicit && (page.events.length || !range))
+      void this.store.extras.refresh(saved, page.events, channel, inline ? result : undefined, signal)
     return saved
   }
 }

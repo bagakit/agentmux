@@ -23,25 +23,35 @@ function mismatchedVersion() {
 }
 
 export async function readFullMessage(source: ContextSource, row: Message, expectedVersion?: string): Promise<Message> {
-  const full = await api.userContext.call('context.item', { source, sequence: row.sequence, ...(expectedVersion && { expectedVersion }), ...(row.rich && { rich: row.rich }) })
+  const request = { source, sequence: row.sequence, ...(expectedVersion && { expectedVersion }), ...(row.rich && { rich: row.rich }) }
+  const full = await api.userContext.call('context.item', row.rich === 'structured' ? { ...request, presentation: true } : request)
+    .catch(error => {
+      if (row.rich !== 'structured' || !invalidRequest(error)) throw error
+      return api.userContext.call('context.item', request)
+    })
   if (sourceKey(full.source) !== sourceKey(source) || full.sequence !== row.sequence || full.event.id !== row.id) {
     throw mismatchedVersion()
   }
-  return { ...row, ...full.event, ...(full.parts && { parts: full.parts }), truncated: false }
+  const { parts: _parts, presentation: _presentation, ...rest } = row
+  return { ...rest, ...full.event, ...(full.parts && { parts: full.parts }),
+    ...(full.presentation && { presentation: full.presentation }), truncated: false }
 }
 
-type HistoryRequest = Omit<UserContextParamsMap['context.history'], 'rich' | 'reactions'>
+type HistoryRequest = Omit<UserContextParamsMap['context.history'], 'rich' | 'reactions' | 'presentation'>
 
 export async function readHistory(request: HistoryRequest, rich?: ContextHistoryFormat): Promise<{ events: Message[]; next: number | null }> {
   const original = { ...request, ...(rich && { rich }) }
   const includeReactions = rich === 'structured' && request.recent && request.bodies
   let page: History
   try {
-    page = await api.userContext.call('context.history', includeReactions ? { ...original, reactions: true } : original)
+    page = await api.userContext.call('context.history', includeReactions ? { ...original, reactions: true, presentation: true } : original)
   } catch (error) {
-    // Older Hosts can still serve the exact structured page, including its anchor and cursor.
+    // Remove only the latest optional projection at each explicit refusal. Never move the cursor.
     if (!includeReactions || !invalidRequest(error)) throw error
-    page = await api.userContext.call('context.history', original)
+    page = await api.userContext.call('context.history', { ...original, reactions: true }).catch(previous => {
+      if (!invalidRequest(previous)) throw previous
+      return api.userContext.call('context.history', original)
+    })
   }
   if (sourceKey(page.source) !== sourceKey(request.source) ||
     request.anchor !== undefined && !page.events.some(event => event.sequence === request.anchor)) {

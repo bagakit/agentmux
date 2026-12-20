@@ -184,9 +184,13 @@ export function personalDisplay(db: DatabaseSync, sequence: number, event: Conte
     hintReaders.set(db,reader)
   }
   const saved = reader.get(sequence)
-  if (!saved) return event
+  return withPersonalHints(event, saved && String(saved.hints))
+}
+
+export function withPersonalHints(event: ContextSignal, encoded?: string): ContextSignal {
+  if (!encoded) return event
   try {
-    const hints = displayHints(event, JSON.parse(String(saved.hints)))
+    const hints = displayHints(event, JSON.parse(encoded))
     return parseContextSignal({ ...event, ...hints })
   } catch { return event }
 }
@@ -228,7 +232,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
   let next = initial
   let completed = 0
   let update: StatementSync | undefined
-  let moveReactions: StatementSync | null | undefined
+  let moveExtras: StatementSync[] | undefined
   for (const original of events) {
     let withheld = !allowsSummaryText(original)
     const item = capturedSignal(original)
@@ -284,10 +288,10 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
       // A shared reread can move the same original between tables. Carry
       // only committed private hints, never a pending lookup or a new version.
       if (promoted && !event.retained && !event.deleted) {
-        if (moveReactions === undefined) moveReactions =
-          db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_reactions'").get()
-            ? db.prepare('UPDATE personal_reactions SET seq=?,claim=NULL WHERE seq=? AND data IS NOT NULL') : null
-        moveReactions?.run(next + 1, prior.seq!)
+        moveExtras ??= ['personal_reactions', 'personal_message_details'].flatMap(name =>
+          db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)
+            ? [db.prepare(`UPDATE ${name} SET seq=?,claim=NULL WHERE seq=? AND data IS NOT NULL`)] : [])
+        for (const move of moveExtras) move.run(next + 1, prior.seq!)
       }
       remove[Number(prior.personal)]!.run(prior.seq!)
     }

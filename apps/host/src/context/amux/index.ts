@@ -1,6 +1,7 @@
 import { withoutLabels } from '../human/signals.js'
 import { messageResource } from '../human/message-resource.js'
-import { AgentMuxError, contextCapabilitiesForReader, isHumanSourceMethod, isDocumentOnlyChannel, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
+import { CONTEXT_PRESENTATION_PAGE_BYTES, parseContextMessagePresentation, type ContextMessagePart,
+  type ContextSource, type ContextMessagePresentation, AgentMuxError, contextCapabilitiesForReader, isHumanSourceMethod, isDocumentOnlyChannel, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -83,6 +84,23 @@ export class ContextMux implements UserContextPort {
       source: target, createOnly: true, enabled: true, continuous: true, retention: 'metadata',
       ...(original.displayName && { displayName: original.displayName })
     }, input)
+  }
+
+  private presentations(source: ContextSource, originals: (ContextSignal & { sequence: number })[]) {
+    const details = this.store.extras.readDetails(source, originals)
+    let remaining = CONTEXT_PRESENTATION_PAGE_BYTES
+    return (event: ContextSignal, parts: readonly ContextMessagePart[] = []): ContextMessagePresentation | undefined => {
+      if (event.retained || event.deleted || event.kind === 'document') return
+      try {
+        const view = details.get(event.id) ?? this.adapters.messagePresentation(source.adapterId, event, parts)
+        if (!view) return
+        const parsed = parseContextMessagePresentation(view, parts)
+        const size = Buffer.byteLength(JSON.stringify(parsed))
+        if (size > remaining) return
+        remaining -= size
+        return parsed
+      } catch { return } // Invalid optional layout cannot hide the original or its siblings.
+    }
   }
 
   private async personal(method: HumanSourceMethod, input: UserContextParamsMap[HumanSourceMethod], caller: UserContextCaller) {
@@ -183,9 +201,12 @@ export class ContextMux implements UserContextPort {
         const request = input as UserContextParamsMap['context.history']
         const page = this.store.history(request)
         if (!request.bodies) return page
+        const describe = request.presentation ? this.presentations(page.source, page.events.filter(row => !row.truncated)) : undefined
         const events = page.events.map(event => {
-          const parts = !event.truncated && this.adapters.messageParts(page.source.adapterId, event, request.rich)
-          return { ...withoutLabels(event), ...(parts && { parts }) }
+          if (event.truncated) return withoutLabels(event)
+          const parts = this.adapters.messageParts(page.source.adapterId, event, request.rich)
+          const presentation = describe?.(event, parts)
+          return { ...withoutLabels(event), ...(parts && { parts }), ...(presentation && { presentation }) }
         })
         const people = request.rich ? this.store.people.read(page.source, page.events, request.rich) : undefined
         return { ...page, events, ...(people?.length && { people }) }
@@ -194,7 +215,9 @@ export class ContextMux implements UserContextPort {
         const request = input as UserContextParamsMap['context.item']
         const item = this.store.item(request)
         const parts = this.adapters.messageParts(item.source.adapterId, item.event, request.rich)
-        return { ...item, event: withoutLabels(item.event), ...(parts && { parts }) }
+        const presentation = request.presentation &&
+          this.presentations(item.source, [{ ...item.event, sequence: item.sequence }])(item.event, parts)
+        return { ...item, event: withoutLabels(item.event), ...(parts && { parts }), ...(presentation && { presentation }) }
       }
       case 'context.resource': {
         const request = input as UserContextParamsMap['context.resource']

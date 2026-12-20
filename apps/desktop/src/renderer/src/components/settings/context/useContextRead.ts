@@ -38,6 +38,10 @@ export function useContextRead<M extends 'context.events' | 'context.read' | 'co
         const page = await api.userContext.call(method, input).catch(error => {
           // An older directory reader may reject the projection. Keep the exact filter and cursor.
           if (!invalidRequest(error) || !current()) throw error
+          if (method === 'context.item' && 'presentation' in input) {
+            const { presentation: _, ...original } = input
+            return api.userContext.call(method, original as UserContextParamsMap[M])
+          }
           if (method === 'context.connectors' && 'acceptCapabilities' in input) return api.userContext.call(method, {} as UserContextParamsMap[M])
           if (method !== 'context.sources' || !('includeCapabilities' in input)) throw error
           const { acceptCapabilities, includeCapabilities, ...original } = input

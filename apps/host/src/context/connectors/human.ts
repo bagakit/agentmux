@@ -1,5 +1,5 @@
 import { dirname, isAbsolute } from 'node:path'
-import { AgentMuxError, isDetailedHistory, isDocumentOnlyChannel, legacyContextParts, type ContextHistoryFormat, type ContextSignal, type ContextCapability, type ContextSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
+import { AgentMuxError, isDetailedHistory, isDocumentOnlyChannel, legacyContextParts, type ContextHistoryFormat, type ContextMessagePart, type ContextSignal, type ContextCapability, type ContextSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
 import { agentContextCapabilities, createUserContextChannels } from '@agentmux/connectors'
 
 const discoveryMethods = {
@@ -111,6 +111,9 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
         const { disclosure: _, ...visible } = part
         return visible
       })
+    },
+    messagePresentation(adapterId: string, event: ContextSignal, parts: readonly ContextMessagePart[]) {
+      return resolve(adapterId)?.messagePresentation?.(event, parts)
     },
     selfSenderId({ adapterId, accountId }: ContextSource) {
       return resolve(adapterId)?.selfSenderId?.(accountId)
