@@ -180,7 +180,9 @@ Mote 主对话给出具体 Host 时，按原位置核对。当前 Runtime 和原
 
 手机 Skills 选择器按需消费公共 `skill.ls`（CLI：`amux skill ls --host ID --session ID`），由准确原 Session 的 Provider 目录与执行工作区发现，调用者不能替换 cwd。选择沿共享 Composer 插入可撤销引用，不执行 Skill、不授权发送；读取失败保留原草稿及已有输入能力，提供重试，切 Host／Session／工作面后的迟到结果不进入新草稿。Provider Commands、Agent 引用与 Posture 继续消费原 catalog 和输入 owner，不另建手机语义实现。
 
-Posture 的目标档位沿[共享 Provider 合同](agent-capabilities-and-messaging.md#provider-launch-option)呈现为动作菜单。触摸和外接键盘均可打开，方向键只移动菜单焦点，确认仅向原 Session 提交一次。Escape 或取消回到原触发器，保留草稿和原插入位置。
+Posture 的目标档位沿[共享 Provider 合同](agent-capabilities-and-messaging.md#provider-launch-option)呈现为动作菜单。触摸和外接键盘均可打开，方向键只移动菜单焦点，确认新的选择仅向原 Session 提交一次。Escape 或取消回到原触发器，保留草稿和原插入位置。
+
+执行模式切换的原回执未确认时，按 Runtime、会话、Run、Provider 和原请求恢复核对入口。点核对只用原操作号查询。另一页面清理记录也不能把核对变成切换，查看或切换其它模式不清除未决操作。只有新的明确选择才可能提交新请求，提交前仍保全原操作并由 Core 核实目标和能力。菜单打开后若原核对目标发生变化，先收起菜单，避免手指松开时发起另一动作。
 
 ## 附件
 
