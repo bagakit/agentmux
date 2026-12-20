@@ -41,6 +41,11 @@ async function releases(id: string) {
   const receipts = await Promise.all(vi.mocked(api.conversation.releaseConversationView).mock.results.map(result => result.value))
   return receipts.filter(receipt => receipt.viewId === id)
 }
+function expectOriginalInputs(original: readonly HTMLElement[]) {
+  const current = inputs()
+  expect(current).toHaveLength(original.length)
+  original.forEach((node, index) => expect(current[index]).toBe(node))
+}
 async function openReading() {
   await render(true)
   await waitForAgentCardReading(() => {
@@ -153,7 +158,7 @@ it('settles the original batch once, parks the accepted view and preserves DOM, 
   expect(JSON.stringify(accepted.items)).toContain('Original in-flight native input')
   const resume = await verifyParked(accepted, true)
   expect(demand()).toEqual({ ...before, changes: before.changes + 1, nativeChanges: before.nativeChanges + 1 })
-  original.forEach((node, index) => expect(inputs()[index]).toBe(node))
+  expectOriginalInputs(original)
   expect(dom.container.querySelector('[data-agent-input-reading]')).toBe(expanded)
   expect(expanded.scrollTop).toBe(61)
   expect(document.getSelection()!.getRangeAt(0)).toBe(range)
@@ -184,9 +189,9 @@ it('retains original source failure and captured inputs while parking, then retr
   expect(frame.coverage.some(row => row.source.kind === 'native' && row.current === 'unavailable')).toBe(true)
   await render(false)
   const resume = await verifyParked(frame, false)
-  original.forEach((node, index) => expect(inputs()[index]).toBe(node))
+  expectOriginalInputs(original)
   expect(dom.container.textContent).toContain('Recent message reading unavailable')
   await resume()
-  original.forEach((node, index) => expect(inputs()[index]).toBe(node))
+  expectOriginalInputs(original)
   await closeReading(frame.window.id)
 })
