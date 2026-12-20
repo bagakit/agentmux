@@ -43,7 +43,10 @@ subscription. Agent Sessions cannot perform them, even for a subscribed channel.
 
 Pass `{}` to connectors to compare the capabilities declared for each Agent
 and Human identity. Capabilities never grant access. Pass `{}` to sources to
-read the first 50 personal sources. For the next page pass `{"after":SOURCE}`
+read the first 50 personal sources. Add includeCapabilities:true for each
+available Human channel’s current capabilities. Their absence leaves saved
+history readable. On explicit rejection by an older Host, omit that field
+and keep the same rich format and source selection. For the next page pass `{"after":SOURCE}`
 with the exact source returned as next. To check one saved source directly,
 pass `{"source":SOURCE}` without `after`. The result has zero or one source
 and no next page. Match the adapter, account and channel together.
