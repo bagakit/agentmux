@@ -6538,15 +6538,15 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence, observing: 
     if (observing() && coreSpatialPersistence === spatial)
       deferredHosts = rememberStartupRecoveries(desktopWorkbenchFromSpatial(original.graph).tabs)
   }
-  const apply=(saved:import('@agentmux/core/spatial-graph').AgentMuxSpatialState,baseline:import('@agentmux/core/spatial-graph').AgentMuxSpatialGraph|null)=>{
+  const apply=(confirmed:import('@agentmux/core/spatial-graph').AgentMuxSpatialState,baseline:import('@agentmux/core/spatial-graph').AgentMuxSpatialGraph|null, graph=confirmed.graph)=>{
     if (coreSpatialPersistence !== spatial) return
     const current=useAppStore.getState()
     // Organization facts do not require available Host resource configuration.
-    if(!current.config) { useAppStore.setState({projectGroups:saved.graph.projectGroups ?? []}); return }
+    if(!current.config) { useAppStore.setState({projectGroups:graph.projectGroups ?? []}); return }
     const unavailable=new Set<string>()
-    const persisted=desktopWorkbenchFromSpatial(saved.graph,id=>unavailable.add(id))
+    const persisted=desktopWorkbenchFromSpatial(graph,id=>unavailable.add(id))
     if(unavailable.size) current.reportWorkbenchSaveFailure(new Error('Host resources are unavailable for '+unavailable.size+' saved tab(s). Original identities and current content are retained. Restore their Host connection.'))
-    const restored=restorePersistedWorkbench({config:current.config,sessions:current.sessions,persisted,createTabGroupId:newTabGroupId,retiredSessionIds:new Set(),preserveEntityIds:new Set(saved.graph.tabs.map(tab=>tab.tabId))})
+    const restored=restorePersistedWorkbench({config:current.config,sessions:current.sessions,persisted,createTabGroupId:newTabGroupId,retiredSessionIds:new Set(),preserveEntityIds:new Set(graph.tabs.map(tab=>tab.tabId))})
     const old=projectPersistedWorkbench({tabs:current.tabs,layouts:current.layouts})
     const liveRegions=new Map(Object.values(current.tabs).flatMap(tab=>Object.values(tab.regions).map(surface=>[surface.regionId,surface] as const)))
     const savedRegions=new Map(Object.values(old.tabs).flatMap(tab=>Object.values(tab.regions).map(surface=>[surface.regionId,surface] as const)))
@@ -6562,19 +6562,19 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence, observing: 
         const pendingLauncher=surface?.kind==='agent' && surface.phase==='launching' &&
           current.pendingAgentLaunches[surface.sessionId]?.request?.createOperationId &&
           region.kind==='launcher' && original?.tabId===id &&
-          sameSpatialValue(baseline?.resources['region:'+regionId],saved.graph.resources['region:'+regionId])
+          sameSpatialValue(baseline?.resources['region:'+regionId],graph.resources['region:'+regionId])
         return [regionId,surface && (pendingLauncher || sameWorkbenchSurfaceOwner(surface,region) &&
           sameSpatialValue(old.tabs[id]?.regions[regionId]??savedRegions.get(regionId),persisted.tabs[id]?.regions[regionId])) ? surface : region]
       }))
       return [id,{...tab,regions}]
     }))}
     const workbenchSpaceSelection = current.workbenchSpaceSelection && 'sourceRuntimeId' in current.workbenchSpaceSelection
-      ? current.workbenchSpaceSelection : reconcileWorkbenchSpaceSelection(current.workbenchSpaceSelection,baseline,saved.graph)
-    const projection = preserveOriginalSourceProjection(current, { tabs, layouts: saved.graph.layouts })
-    useAppStore.setState({tabs: projectFileSourceWorkspaces(projection.tabs, current.sourceFilesInputs, current.documents).tabs, layouts: projection.layouts, topicCategories:categoriesFromSpatial(saved.graph),projectGroups:saved.graph.projectGroups ?? [],spaceZoneBindings:desktopBindingsFromSpatial(saved.graph,current.config),workbenchSpaceSelection,
-      surveyZoneSelection:isSurveyPage(current.surveyZoneSelection)?current.surveyZoneSelection:reconcileResearchCompositionSelection(current.surveyZoneSelection,saved.graph),
-      recallZoneSelection:reconcileResearchCompositionSelection(current.recallZoneSelection,saved.graph)})
-    applyNameAcknowledgement(saved)
+      ? current.workbenchSpaceSelection : reconcileWorkbenchSpaceSelection(current.workbenchSpaceSelection,baseline,graph)
+    const projection = preserveOriginalSourceProjection(current, { tabs, layouts: graph.layouts })
+    useAppStore.setState({tabs: projectFileSourceWorkspaces(projection.tabs, current.sourceFilesInputs, current.documents).tabs, layouts: projection.layouts, topicCategories:categoriesFromSpatial(graph),projectGroups:graph.projectGroups ?? [],spaceZoneBindings:desktopBindingsFromSpatial(graph,current.config),workbenchSpaceSelection,
+      surveyZoneSelection:isSurveyPage(current.surveyZoneSelection)?current.surveyZoneSelection:reconcileResearchCompositionSelection(current.surveyZoneSelection,graph),
+      recallZoneSelection:reconcileResearchCompositionSelection(current.recallZoneSelection,graph)})
+    applyNameAcknowledgement(confirmed)
     if (deferredHosts && observing()) {
       const hosts = deferredHosts
       deferredHosts = undefined

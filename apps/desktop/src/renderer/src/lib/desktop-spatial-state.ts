@@ -362,6 +362,7 @@ export class SpatialSaveStalledError extends Error {
       + (lastFailureCode ? ` (last failure ${lastFailureCode}).` : '; the current save has not answered yet.'));
   }
 }
+type ApplySpatialState = (confirmed: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null, projection?: AgentMuxSpatialGraph) => void;
 /** One client's pending edit and revision, with no resource or Session lifecycle. */
 export class DesktopSpatialPersistence {
   private state: AgentMuxSpatialState | null = null;
@@ -388,7 +389,7 @@ export class DesktopSpatialPersistence {
     for (const zone of this.state?.graph.zones ?? []) if (zone.workspaceId === workspaceId) this.removed.add(zone.zoneId);
   }
   get removedEntities(): ReadonlySet<string> { return this.removed; }
-  private apply: ((state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null) => void) | null = null;
+  private apply: ApplySpatialState | null = null;
   private acknowledgeName: ((state: AgentMuxSpatialState) => void) | undefined;
   private unsubscribe: (() => void) | null = null;
   private openingChange: AgentMuxSpatialState | null = null;
@@ -527,7 +528,7 @@ export class DesktopSpatialPersistence {
    * Core sends complete documents, so a single newest revision covers the whole interval. */
   private subscribe(): void {
     this.unsubscribe ??= this.port.onChange(state => {
-      if (this.apply) this.observe(state);
+      if (this.apply && this.readConfirmed) this.observe(state);
       else if (!this.openingChange || state.revision >= this.openingChange.revision) this.openingChange = state;
     });
   }
@@ -546,9 +547,13 @@ export class DesktopSpatialPersistence {
     return this.confirmRead(await this.port.read());
   }
   private confirmRead(observed: AgentMuxSpatialState | null): AgentMuxSpatialState | null {
-    if (observed === null && this.state !== null)
+    // A notification cannot authenticate the fallback shell's saved Session references.
+    // After a failed opening read, retain the newest revision until the retry confirms the document.
+    const buffered = this.apply && this.openingChange;
+    if (observed === null && (this.state !== null || buffered))
       throw new Error('The original Core spatial document was not returned. Its confirmed references are retained; re-read the original owner.');
     if (observed) this.remember(observed);
+    if (buffered) { this.remember(buffered); this.openingChange = null; }
     this.readConfirmed = true;
     return this.state;
   }
@@ -577,7 +582,12 @@ export class DesktopSpatialPersistence {
       this.startup = null;
       this.retain(merged.conflicts);
       if (sameSpatialValue(merged.graph, remote.graph) && !uncertain) this.publish(remote, startup.graph);
-      else this.pending = { baseline: remote, graph: merged.graph };
+      else {
+        this.pending = { baseline: remote, graph: merged.graph };
+        // Later user edits are relative to what is on screen. Show restored Tabs before
+        // the write waits for its receipt, without advancing the confirmed revision.
+        this.apply?.(remote, startup.graph, merged.graph);
+      }
     } else {
       const graph = startup.graph;
       this.unconfirmed = { baseline: { schemaVersion: 1, revision: 0, graph: startup.baseline }, input: graph, graph };
@@ -589,16 +599,15 @@ export class DesktopSpatialPersistence {
       else this.pending = { baseline: next, graph: reconcileSpatialGraphs(graph, startup.graph, next.graph).graph };
     }
   }
-  connect(apply: (state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null) => void, acknowledgeName?: (state: AgentMuxSpatialState) => void): () => void {
+  connect(apply: ApplySpatialState, acknowledgeName?: (state: AgentMuxSpatialState) => void): () => void {
     this.apply = apply;
     this.applied = this.state;
     this.acknowledgeName = acknowledgeName;
     this.subscribe();
     const latest = this.openingChange;
-    this.openingChange = null;
-    if (latest) {
-      if (this.readConfirmed) this.observe(latest);
-      else this.remember(latest);
+    if (latest && this.readConfirmed) {
+      this.openingChange = null;
+      this.observe(latest);
     }
     return () => { this.unsubscribe?.(); this.unsubscribe = null; this.apply = null; this.acknowledgeName = undefined; };
   }
