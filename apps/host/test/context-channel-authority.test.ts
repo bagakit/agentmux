@@ -300,3 +300,17 @@ it('keeps a pending document Hook from opening a chat date window to verify edit
   expect(dispatch).not.toHaveBeenCalled()
   expect((await f.history()).events).toMatchObject([{ execution: { event: 'document', status: 'unknown' } }])
 })
+
+it('publishes additional reader capabilities only when both the adapter and client support them', async () => {
+  const adapter = { ...channel(['account', 'history', 'message-reactions']), inlineReactions: true as const }
+  const { owner } = fixture(false, undefined, undefined, [adapter]).host
+  await owner.call('context.source', settings, person)
+  const acceptCapabilities = ['message-reactions']
+  for (const input of [{}, { acceptCapabilities }]) {
+    const listed = await owner.call('context.connectors', input, person)
+    const actual = listed.connectors.find(item => item.identity === 'human' && item.adapterId === adapter.adapterId)!
+    const page = await owner.call('context.sources', { source, includeCapabilities: true, ...input }, person)
+    expect(actual.capabilities.includes('message-reactions')).toBe('acceptCapabilities' in input)
+    expect(page.sources[0]?.capabilities).toEqual(actual.capabilities)
+  }
+})

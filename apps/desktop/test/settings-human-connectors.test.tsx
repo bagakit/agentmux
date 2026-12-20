@@ -14,7 +14,7 @@ const lark = { adapterId: 'feishu', accountId: 'ou_original' }
 const slack = { adapterId: 'slack', accountId: 'T01:U02' }
 const discovery: UserContextResultMap['context.connectors'] = { connectors: [
   { adapterId: 'slack', identity: 'agent', capabilities: ['publish', 'send'] },
-  { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation'] },
+  { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'edits', 'automation', 'message-reactions'] },
   { adapterId: 'feishu', identity: 'human', capabilities: ['account', 'history', 'topic-history', 'deletions', 'send', 'automation'] }
 ] }
 async function click(text: string) {
@@ -57,7 +57,7 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     expect(pane.textContent).toContain('account permissions')
     expect(pane.textContent).toContain(adapterId === 'slack' ? 'read-only' : 'Each message needs your approval')
     expect([...pane.querySelectorAll('li')].map(item => item.textContent)).toEqual(adapterId === 'slack'
-      ? ['Account check', 'Browse conversations', 'History', 'Date range', 'Detect edits', 'Automation events']
+      ? ['Account check', 'Browse conversations', 'History', 'Date range', 'Detect edits', 'Automation events', 'Read message reactions']
       : ['Account check', 'History', 'Topic history', 'Detect deletions', 'Send with approval', 'Automation events'])
     expect(verify).not.toHaveBeenCalled()
     await click('Check token file')
@@ -148,7 +148,7 @@ it('pairs identical account and capability errors with independent retries', asy
   expect(notices().map(node => node.querySelector('button')?.textContent)).toEqual(['Refresh accounts', 'Retry capabilities'])
   expect(notices().every(node => node.textContent?.includes('Service unavailable'))).toBe(true)
   await click('Retry capabilities')
-  expect(call.mock.calls.slice(2)).toEqual([['context.connectors', {}]])
+  expect(call.mock.calls.slice(2)).toEqual([['context.connectors', { acceptCapabilities: ['message-reactions'] }]])
   expect(notices()).toHaveLength(1)
   expect(notices()[0]?.textContent).toContain('Refresh accounts')
   await click('Refresh accounts')
@@ -456,4 +456,14 @@ it('keeps credential submission distinct from an abandoned account check', async
   await act(async () => settle(lark))
   expect(onVerified.mock.calls).toEqual([[lark.adapterId, lark.accountId, false]])
   expect(secret()).toBeNull()
+})
+
+it('asks an older Host for the original connector list only after a vocabulary rejection', async () => {
+  const { connectors, call } = setup()
+  connectors.mockRejectedValueOnce(Object.assign(Error('Older directory'), { code: 'INVALID_CONTROL_REQUEST' }))
+  await dom.render(<SettingsPanel initialSection="human-lark" onClose={() => {}} />)
+  expect(call.mock.calls.filter(([method]) => method === 'context.connectors')).toEqual([
+    ['context.connectors', { acceptCapabilities: ['message-reactions'] }], ['context.connectors', {}]
+  ])
+  expect(dom.container.querySelector('.human-capabilities')?.textContent).toContain('Topic history')
 })
