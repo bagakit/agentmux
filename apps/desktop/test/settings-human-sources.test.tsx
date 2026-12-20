@@ -24,7 +24,7 @@ function pendingContext<M extends DesktopContextMethod>() {
 const dom = composerDOM()
 const { Pane } = contextSourcesSettingsModule
 const navigate = vi.fn()
-const listSources = ['context.sources', { includeCapabilities: true }] as const
+const listSources = ['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }] as const
 const saveButton = () => dom.container.querySelector<HTMLButtonElement>('.source-setup__actions .primary-button')
 const source = { adapterId: 'slack', accountId: 'TABCDE:U12345', channelId: 'CROOM123' }
 const event = { kind: 'text' as const, id: 'original', senderId: 'U124', at: 123, text: 'Design notes' }
@@ -123,7 +123,7 @@ it('opens Sources without a Mote, verifies the selected personal account and sav
   expect(dom.container.textContent).not.toContain('Add a source from a personal account to get started.')
   await dom.click('[data-connector-instance="slack:file"]')
   await click('Check account')
-  expect(calls.slice(-2)).toEqual([['context.account', { adapterId: 'slack' }], ['context.connectors', {}]])
+  expect(calls.slice(-2)).toEqual([['context.account', { adapterId: 'slack' }], ['context.connectors', { acceptCapabilities: ['scheduled-history'] }]])
   expect(dom.container.querySelector('.source-policy [data-option=full][aria-checked=true]')).not.toBeNull()
   expect(saveButton()?.disabled).toBe(true)
   expect(dom.container.querySelector('[aria-label="Conversation ID"]')).toBeNull()
@@ -159,7 +159,7 @@ it('browses only the verified account on request, follows an empty page and save
   expect(calls).toHaveLength(8)
   await click('Save source')
   expect(calls.slice(8)).toEqual([['context.source', { source, displayName: 'Design review', createOnly: true, enabled: true, continuous: true, retention: 'full' }], listSources])
-  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Background')
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Automatic')
 })
 
 it('keeps the selected chat when returning to Sources without making another platform request', async () => {
@@ -208,7 +208,7 @@ it.each([true, false])('sets background collection to %s without disabling manua
   await click('Save changes')
   expect(calls.at(-1)).toEqual(['context.source', { source, enabled: true, continuous, retention: 'metadata', expectedRevision: 'initial' }])
   expect(dom.container.textContent).toContain('Collect now')
-  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe(continuous ? 'Background' : 'On demand')
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe(continuous ? 'Automatic' : 'On demand')
 })
 
 it('keeps the conversation and full retention draft on re-verification of the same account', async () => {
@@ -403,7 +403,7 @@ it('retries the exact page without capability hints when the original Host rejec
   await render()
   await click('Next page')
   expect(client.mock.calls).toEqual([listSources,
-    ['context.sources', { includeCapabilities: true, after: source }], ['context.sources', { after: source }]])
+    ['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'], after: source }], ['context.sources', { after: source }]])
   expect(dom.container.textContent).toContain(second.channelId)
 })
 
@@ -428,7 +428,7 @@ it('retires late pages and uses the exact source cursor without observing hidden
   expect(dom.container.textContent).not.toContain('Old page')
   expect(dom.container.textContent).toContain('Next page')
   await click('Next page')
-  expect(calls.at(-1)).toEqual(['context.sources', { includeCapabilities: true, after: source }])
+  expect(calls.at(-1)).toEqual(['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'], after: source }])
   await click('First page')
   expect(calls.at(-1)).toEqual(listSources)
 })
@@ -513,6 +513,88 @@ it('locks a new token to the existing source on account repair', async () => {
   expect(calls.some(([method]) => method === 'context.collect' || method === 'context.source')).toBe(false)
 })
 
+it('offers automatic personal checks for an opted-in on-demand connector while creating a source', async () => {
+  items = []
+  await render()
+  await click('Add source')
+  await dom.click('[data-connector-instance="slack:file"]')
+  const client = vi.mocked(api.userContext.call)
+  client.mockResolvedValueOnce(directoryAccount).mockResolvedValueOnce({
+    connectors: [{ adapterId: source.adapterId, identity: 'human', capabilities: ['history', 'on-demand', 'scheduled-history'] }]
+  })
+  await click('Check account')
+  expect(client).toHaveBeenCalledWith('context.connectors', { acceptCapabilities: ['scheduled-history'] })
+  const timing = dom.container.querySelector<HTMLSelectElement>('.source-policy select')!
+  expect(timing.value).toBe('on')
+  expect(timing.querySelector('option[value=background]')?.textContent).toContain('Automatic')
+  await change(timing, 'background')
+  expect(dom.container.querySelector('.source-policy__timing')?.textContent).toContain('about once a minute')
+  expect(dom.container.querySelector('.source-policy__scope')?.textContent).toContain('No live sync or Hook runs.')
+  await click('Enter ID')
+  await change(dom.container.querySelector('[aria-label="Conversation ID"]')!, source.channelId)
+  await click('Save source')
+  expect(client).toHaveBeenCalledWith('context.source', {
+    source, createOnly: true, enabled: true, continuous: true, retention: 'full'
+  })
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Automatic')
+  expect(dom.container.textContent).toContain('No successful check yet')
+  expect(client.mock.calls.some(([name]) => ['context.background-source', 'context.collect', 'context.subscribe'].includes(name))).toBe(false)
+})
+
+it('edits automatic checks on the original source without converting, granting or replacing its settings', async () => {
+  const profile = { adapterId: 'feishu-cli', accountId: 'feishu:work:cli_demo:ou_person', channelId: 'oc_team' }
+  const capabilities = ['history', 'on-demand', 'scheduled-history'] as const
+  const original = { ...row({ source: profile, backgroundSource: { ...profile, adapterId: 'feishu' } }), capabilities }
+  items = [original]
+  await render()
+  const client = vi.mocked(api.userContext.call)
+  const connectors = [{ adapterId: profile.adapterId, identity: 'human' as const, capabilities: [...capabilities] }]
+  client.mockResolvedValueOnce({ connectors })
+  await dom.click('.context-source-state button')
+  expect(dom.container.querySelector<HTMLSelectElement>('.source-policy select')?.value).toBe('on')
+  await change(dom.container.querySelector('.source-policy select')!, 'background')
+  expect(client.mock.calls.map(([name]) => name)).toEqual(['context.sources', 'context.connectors'])
+  const saved = { ...original, continuous: true, revision: 'scheduled' }
+  client.mockResolvedValueOnce(saved)
+  await click('Save changes')
+  expect(client).toHaveBeenLastCalledWith('context.source', {
+    source: profile, enabled: true, continuous: true, retention: 'metadata', expectedRevision: 'initial'
+  })
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Automatic')
+  client.mockResolvedValueOnce({ connectors })
+  await click('Edit source')
+  expect(dom.container.querySelector<HTMLSelectElement>('.source-policy select')?.value).toBe('background')
+  await change(dom.container.querySelector('.source-policy select')!, 'off')
+  await click('Save changes')
+  expect(client).toHaveBeenLastCalledWith('context.source', {
+    source: profile, enabled: false, continuous: false, retention: 'metadata', expectedRevision: 'scheduled'
+  })
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Paused')
+  expect(client.mock.calls.every(([name]) => ['context.sources', 'context.connectors', 'context.source'].includes(name))).toBe(true)
+})
+
+it('distinguishes a paused automatic schedule during a backfill from a successful regular check', async () => {
+  items = [row({ continuous: true, collectedAt: 900, coverage: 'partial', range, issue: 'Check account' })]
+  await render()
+  expect(dom.container.querySelector('[data-collection-status]')?.textContent).toContain('Last successful check')
+  expect(dom.container.querySelector('[data-collection-status]')?.textContent).toContain('Waiting for backfill')
+  expect(dom.container.querySelector('.source-collect')?.textContent).toContain('Retry page')
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Check account')
+  expect(calls).toEqual([listSources])
+})
+
+it('edits from the Host source projection if the connector catalog is unavailable', async () => {
+  const original = { ...row(), capabilities: ['history', 'on-demand', 'scheduled-history'] as const }
+  items = [original]
+  await render()
+  vi.mocked(api.userContext.call).mockRejectedValueOnce(new Error('Catalog unavailable'))
+  await dom.click('.context-source-state button')
+  expect(dom.container.querySelector('.source-policy [role=alert]')?.textContent).toContain('Catalog unavailable')
+  await change(dom.container.querySelector('.source-policy select')!, 'background')
+  await click('Save changes')
+  expect(calls.at(-1)).toEqual(['context.source', { source, expectedRevision: 'initial', enabled: true, continuous: true, retention: 'metadata' }])
+})
+
 it('keeps on-demand collection available while capabilities load, fail and recover for the chosen profile', async () => {
   const profile = {adapterId:'feishu-cli',accountId:'feishu:work:cli_demo:ou_person',channelId:'oc_team'}
   items = [row({source:profile})]
@@ -595,7 +677,7 @@ it('shows the unchanged duplicate outside the first page without injecting it in
     .mockResolvedValueOnce({ sources: [], next: source })
   await click('Save source')
   expect(dom.container.textContent).toContain('Already saved')
-  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Paused')
   await click('Next page')
   expect(dom.container.querySelector('[data-personal-source]')).toBeNull()
   expect(dom.container.textContent).not.toContain('Already saved')
@@ -986,7 +1068,7 @@ it('rechecks only the pinned off-page source that changed and retires its late r
     await settle()
     expect(lookup()).toHaveLength(2)
     expect(dom.container.querySelector('[data-just-saved]')?.textContent).toContain('Design team')
-    expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+    expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Paused')
   } finally { vi.useRealTimers() }
 })
 
@@ -1004,14 +1086,14 @@ it('retires an off-page save receipt after leaving, without restoring a stale re
   const updated = row({ enabled: false, revision: 'changed' })
   client.mockResolvedValueOnce(updated)
   await click('Save changes')
-  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Paused')
   await render(false)
   client.mockResolvedValueOnce(offPage)
   await render()
   expect(dom.container.querySelector('[data-personal-source]')).toBeNull()
   client.mockResolvedValueOnce({ sources: [updated], next: null })
   await click('Next page')
-  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Paused')
   await click('Edit source')
   await change(dom.container.querySelector('.source-policy select')!, 'on')
   await click('Save changes')
@@ -1086,7 +1168,7 @@ it.each([false, true])('refreshes without pinning an old receipt when an add fin
   expect(dom.container.querySelector('[data-personal-source]')).toBeNull()
   items = [row({ revision: 'current', enabled: false })]
   await click('Refresh')
-  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+  expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Paused')
 })
 
 it('shares one on-demand capability read across multiple source editors and their retry', async () => {
@@ -1561,7 +1643,7 @@ it('creates a separate verified source only after reviewing the exact saved revi
   const target = {...groupsAccount,channelId:origin.channelId}
   items = [row({source:origin,backgroundSource:target,retention:'full'})]
   await render()
-  await click('Set up background checks')
+  await click('Create separate source…')
   expect(dom.container.textContent).toContain('Lark OpenAPI')
   expect(dom.container.textContent).toContain('Existing settings stay unchanged')
   const call = vi.mocked(api.userContext.call)
@@ -1574,7 +1656,7 @@ it('creates a separate verified source only after reviewing the exact saved revi
   await click('Verify and create source')
   expect(call.mock.calls.filter(([method]) => method === 'context.background-source')).toEqual(
     Array(2).fill(['context.background-source',{source:origin,expectedRevision:'initial'}]))
-  expect(dom.container.textContent).toContain('Background')
+  expect(dom.container.textContent).toContain('Automatic')
   expect(dom.container.querySelectorAll('[data-personal-source=oc_team]')).toHaveLength(2)
   expect(call.mock.calls.some(([method]) => method === 'context.subscribe' || method === 'context.delivery')).toBe(false)
 })
@@ -2046,7 +2128,7 @@ it.each(['failed', 'late'])('keeps a remote pause when an older personal collect
       if (outcome === 'failed') read.reject(new Error('Collector unavailable'))
       else read.resolve(row({ revision: 'prior' }))
     })
-    expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+    expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Paused')
     expect(dom.container.textContent).not.toContain('Collect now')
   } finally { vi.useRealTimers() }
 })

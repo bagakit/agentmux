@@ -139,6 +139,16 @@ it('groups identical directory failures without hiding adapter identity or healt
   expect(verify).not.toHaveBeenCalled()
 })
 
+it('shows automatic personal checks and dated sharing as independent from live automation', async () => {
+  const { connectors } = setup()
+  connectors.mockResolvedValueOnce({ connectors: [
+    { adapterId: 'slack', identity: 'human', capabilities: ['history', 'on-demand', 'scheduled-history'] }
+  ] })
+  await dom.render(<SettingsPanel initialSection="human-slack" onClose={() => {}} />)
+  expect([...dom.container.querySelectorAll('.human-capabilities li')].map(node => node.textContent))
+    .toEqual(['History', 'Share saved history by date only', 'Automatic personal checks'])
+})
+
 it('pairs identical account and capability errors with independent retries', async () => {
   const { call, verify } = setup()
   const unavailable = new Error('Service unavailable')
@@ -148,7 +158,7 @@ it('pairs identical account and capability errors with independent retries', asy
   expect(notices().map(node => node.querySelector('button')?.textContent)).toEqual(['Refresh accounts', 'Retry capabilities'])
   expect(notices().every(node => node.textContent?.includes('Service unavailable'))).toBe(true)
   await click('Retry capabilities')
-  expect(call.mock.calls.slice(2)).toEqual([['context.connectors', { acceptCapabilities: ['message-reactions'] }]])
+  expect(call.mock.calls.slice(2)).toEqual([['context.connectors', { acceptCapabilities: ['message-reactions', 'scheduled-history'] }]])
   expect(notices()).toHaveLength(1)
   expect(notices()[0]?.textContent).toContain('Refresh accounts')
   await click('Refresh accounts')
@@ -463,7 +473,7 @@ it('asks an older Host for the original connector list only after a vocabulary r
   connectors.mockRejectedValueOnce(Object.assign(Error('Older directory'), { code: 'INVALID_CONTROL_REQUEST' }))
   await dom.render(<SettingsPanel initialSection="human-lark" onClose={() => {}} />)
   expect(call.mock.calls.filter(([method]) => method === 'context.connectors')).toEqual([
-    ['context.connectors', { acceptCapabilities: ['message-reactions'] }], ['context.connectors', {}]
+    ['context.connectors', { acceptCapabilities: ['message-reactions', 'scheduled-history'] }], ['context.connectors', {}]
   ])
   expect(dom.container.querySelector('.human-capabilities')?.textContent).toContain('Topic history')
 })
