@@ -108,18 +108,24 @@ To select an already-saved Survey page, use `app focus --surface survey --browse
 choice, preserves eligible input and does not register missing members. [space](space.md "amux:ref args code")
 describes creation and registration separately. Read `app focus --help` for valid combinations.
 
-Read app window ls for the original windowId and documentGeneration. app capture --input
-FILE|- [--output FILE] takes {target:{windowId,documentGeneration}}. To crop one presented
-Region, add target.region:{kind:"region",displayWorkspaceId,groupId,tabId,regionId} from
-space inspect. Capturing never navigates, focuses or starts an Agent; explicitly navigate
-an unavailable original workface first. Pixels come from this Renderer and its actual native
-child views, with a capture interval and source identities, without a system screen picker.
+Only the original local user can open or capture a Human Context page. To navigate there,
+use `app focus --surface human-context`. This preserves eligible input and the original
+workface. It does not select a conversation, start collection or grant access to messages.
+
+Use app inspect and app window ls before app capture or app record start. app capture --input
+FILE|- [--output FILE] takes {target:{windowId,documentGeneration}}. Supply both exact values
+from the original window. To require a particular main surface, add target.surface from
+app inspect. To crop one presented Region instead, add the full occurrence identity
+target.region:{kind:"region",displayWorkspaceId,groupId,tabId,regionId} from space inspect.
+Capture preserves input and navigation and never starts an Agent. Desktop must confirm a visible notification before
+taking a screenshot or starting a recording. Pixels come from this Renderer and its actual
+native child views, with a capture interval and source identities, without a system screen picker.
 
 app record start takes {operationId,target,durationMs,fps}. The original Desktop owner
 records a bounded WebM, preserving the same actor and operation across inspect/stop/read.
-Use app record inspect --input FILE|- with {operationId}; stop ends only that recording.
-read accepts the same identity and optional --output FILE. After an unknown start response,
-inspect the original operation; do not create another recording to recover its result.
+Use app record inspect --input FILE|- with {operationId}. Stop ends only that recording.
+Read accepts the same identity and optional --output FILE. After an uncertain start, inspect
+the recording with its original operation ID. Keep using that identity to recover its result.
 Use leaf help for the current duration, sampling, pixel and encoded-byte budgets. Recording
 and encoding failures never stop healthy Agents, clear drafts or alter layouts. Saved files
 remain under the original Desktop state owner; an interrupted source is not called complete.
