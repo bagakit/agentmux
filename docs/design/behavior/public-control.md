@@ -323,6 +323,8 @@ Host 身份与地址分离：监听通配网卡地址，读取连接链接时取
 
 手机 Toolkit 按[展示时求值](settings-and-observation.md#toolkit-展示时求值)读取 `device.ls` 与 `device.link`。二维码、原文、复制与旧结果的处理见[手机连接链接的只读读取](#手机连接链接的只读读取)。旧 action 的未知与恢复仍沿原普通执行合同。
 
+切到网关时，Toolkit 才经 `mesh.networks` 和 `mesh.inspect` 读取本机各域。Core 的 `meshMobileLinks` 使用同一次观察中的本机发布身份、完整公钥与可达网关公布的 TLS 入口，给出绑定本机 `originPeerId` 的 HTTPS 候选链接，避免同名服务指向其他节点。用户选择自己信任且提供手机网页的站点。候选只说明本机看到的公告，远端路由确认仍见[Mesh](mesh.md)，访问仍由原 Mac 批准。切换不探测站点，不保存授权，不触发剪贴板写入。局域网与网关的读取失败互不阻断。
+
 两种公有链接都经同一公开 codec 严格解析。损坏的显式链接不能退回其他已保存连接。
 
 - **同源局域网链接**的紧凑二进制 fragment 保留版本与 Mac 完整公钥。手机向原 Host 发起同源 `GET /.well-known/agentmux/connection`，取准确 Host 身份与同源 Relay 地址，逐字核对原公钥后才交原加密连接。
