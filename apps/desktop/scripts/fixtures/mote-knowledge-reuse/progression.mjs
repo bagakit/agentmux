@@ -128,7 +128,9 @@ async function turn({ root, workspace, mote }, item) {
   const row = { name: item.name, sessionId, promptHash: hash(text), bytes: Buffer.byteLength(text), inline }
   assert.ok(text.includes(item.task))
   if (item.index) {
-    assert.equal(inline, !['budget', 'oversized'].includes(item.name))
+    assert.equal(inline, false)
+    if (['linked', 'budget', 'oversized'].includes(item.name)) assert.ok(text.includes('refs/ledger.md'))
+    assert.ok(text.includes('MEMORY.md') && text.includes('Navigation only (version ' + hash(before['MEMORY.md']).slice(0, 16) + ')'), item.name)
     for (const source of Object.values(item.files)) assert.ok(!text.includes(source.split('\n')[0]))
   }
   if (!live) {

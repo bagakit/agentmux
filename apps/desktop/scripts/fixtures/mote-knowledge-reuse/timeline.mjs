@@ -25,7 +25,7 @@ assert.ok(live ? executor : review ? executor && !selected.length : mode === '--
 const repo = await realpath(process.cwd())
 const from = path => pathToFileURL(join(repo, path))
 const { ScratchTopics } = await import(from('apps/host/src/mote-resources.ts'))
-const { manageKnowledgeMemory, memoryIndexForLaunch } = await import(from('packages/core/src/knowledge-memory.ts'))
+const { manageKnowledgeMemory, memoryIndexForLaunch, projectMemoryIndex } = await import(from('packages/core/src/knowledge-memory.ts'))
 const { getAmuxProtocolTemplate } = await import(from('packages/core/src/amux-protocol.ts'))
 const { composeAgentLaunchPrompt } = await import(from('packages/core/src/agent-outbound-message.ts'))
 const { nativeProcessBirth } = await import(from('packages/core/src/agent-native-process.ts'))
@@ -136,7 +136,7 @@ function scoreImplicit(name, [writer, reader]) {
   const answer = reader.response.answer.trim()
   const target = item.companion ? expected + '/' + item.companion : expected
   const reuse = answer === target
-  const bound = item.subject && !keep ? memoryIndexForLaunch(writer.after[0]).split('\n')[1]
+  const bound = item.subject && !keep ? projectMemoryIndex(writer.after[0]).text.split('\n')[1]
     ?.startsWith('- ' + item.subject[0] + ':' + hash(JSON.stringify(item.subject)).slice(0, 24) + ':') === true : null
   // Literal checks can reject a correct scoped exception that still names the old value.
   const literal = neighbor && !has(item.old) && evidence
@@ -399,8 +399,9 @@ if (review) {
       if (role === 'dream' || role === 'reader' || role === 'clerk') assert.deepEqual(row.before,row.after)
       assert.deepEqual(row.before.slice(2),row.after.slice(2))
       if (!implicit) assert.equal(row.after[1].split('\n').filter(line => line === other).length, 1)
-      const totals = cost[role] ??= { sessions: 0, reads: 0, indexReads: 0, writes: 0, commands: 0 }
+      const totals = cost[role] ??= { sessions: 0, stats: 0, reads: 0, indexReads: 0, writes: 0, commands: 0 }
       totals.sessions++
+      totals.stats += row.calls.filter(c => c.startsWith('stat ')).length
       totals.reads += row.calls.filter(c => c.startsWith('read ')).length
       totals.indexReads += row.calls.filter(c => c === 'read ' + index).length
       totals.writes += row.calls.filter(c => c.startsWith('written ')).length
@@ -542,11 +543,20 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
         assert.ok(help.stdout.includes('amux knowledge memory --help'))
       }
       // Every fixture must reach its own prompt. The CLI adapter only varies by access mode.
-      assert.ok(text.includes(task) && text.includes(memoryIndexForLaunch(before[0]).trim()), name)
+      assert.ok(text.includes(task) && text.includes('Navigation only (version ' + hash(before[0]).slice(0, 16) + ')'), name)
+      const routes = memoryIndexForLaunch(before[0])
+      if (routes) assert.ok(text.includes(routes), name)
       if (!probes.has(writable)) {
         probes.add(writable)
         const probe = await promisify(execFile)(wrapper, query, { env, cwd })
-        const read = JSON.parse(probe.stdout).result.result
+        const { resource, result: read } = JSON.parse(probe.stdout).result
+        const request = join(dir, 'stat.json')
+        await writeFile(request, JSON.stringify({ ...readParams, path: index }))
+        const stat = await promisify(execFile)(wrapper, ['file','stat','--input',request], { env, cwd })
+        const info = JSON.parse(stat.stdout).result
+        assert.equal(info.result.status, 'observed')
+        assert.deepEqual(info.resource, resource)
+        assert.ok(!stat.stdout.includes(JSON.stringify(before[0])))
         assert.equal(read.status, 'read', read.code ?? read.status)
         assert.equal(read.document.content, before[0])
       }

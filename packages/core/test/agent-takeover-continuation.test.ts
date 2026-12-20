@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
@@ -55,20 +56,30 @@ it('a real Club freezes its original Profile, Topic instructions and optional co
   await f.spatial.commit({ expectedRevision: state.revision, graph })
   const topology = new TopicSpatialOwner({ state: f.spatial, workspace: () => workspace, topics: async () => [topic], categories: async () => [category], ensureDefaultCategory: async () => category })
   await topology.promoteTopic(topic, { zoneId: topicContentZoneId(workspace, topic), contentIdentity: topicContentSpaceId(workspace, topic) })
-  await writeFile(join(home, 'AGENTS.md'), 'Original Club instructions.'); await writeFile(join(home, 'MEMORY.md'), 'Original Club memory.')
+  const memory = 'Original Club memory. [Earlier decision](refs/original.md)'
+  const version = createHash('sha256').update(memory).digest('hex').slice(0, 16)
+  const navigation = `Original MEMORY.md omitted. Navigation only (version ${version}).`
+  await writeFile(join(home, 'AGENTS.md'), 'Original Club instructions.'); await writeFile(join(home, 'MEMORY.md'), memory)
   const soul = await readFile(join(home, 'SOUL.md'), 'utf8')
   await writeFile(f.configurationPath, JSON.stringify({ workspaces: [workspace], promotion: { enabled: true }, profile: { displayName: 'Original name', about: 'Original profile.', avatar: '', shareWithAgents: true } }))
   const input = { ...inputFor(f, 'frozen-club-c'), destination: { ...inputFor(f, 'unused').destination, spaceId: topicContentSpaceId(workspace, topic), zoneId: topicContentZoneId(workspace, topic) } }, creator = interrupt(f)
   const first = await f.rpc.call('agent.open', input), record = await originalRecord(f, input.operationId)
   expect(first.outcome).toBe('unknown'); expect(record.takeoverSourceAgentMuxNote).toContain('Original profile.')
   expect(record.takeoverOptionalContext!.some(item => item.text.includes('Original Club instructions.'))).toBe(true)
-  expect(record.takeoverOptionalContext!.some(item => item.text.includes('Original Club memory.'))).toBe(true)
-  await writeFile(join(home, 'AGENTS.md'), 'Changed instructions.'); await writeFile(join(home, 'MEMORY.md'), 'Changed memory.'); await writeFile(join(home, 'SOUL.md'), soul + '\nChanged personality.\n')
+  const frozen = record.takeoverOptionalContext!.map(item => item.text).join('\n\n')
+  expect(frozen).toContain(navigation)
+  expect(frozen).toContain(join(home, 'MEMORY.md'))
+  expect(frozen).toContain('refs/original.md')
+  expect(JSON.stringify(record.takeoverOptionalContext)).not.toMatch(/Original Club memory|Earlier decision/)
+  await writeFile(join(home, 'AGENTS.md'), 'Changed instructions.'); await writeFile(join(home, 'MEMORY.md'), 'Changed memory. [Later decision](refs/changed.md)'); await writeFile(join(home, 'SOUL.md'), soul + '\nChanged personality.\n')
   await writeFile(f.configurationPath, JSON.stringify({ workspaces: [workspace], promotion: { enabled: false }, profile: { displayName: 'Changed name', about: 'Changed profile.', avatar: '', shareWithAgents: true } }))
   const continued = await f.rpc.call('agent.open', input)
   expect(continued.outcome, JSON.stringify(continued)).toBe('opened'); expect(f.started).toHaveLength(1)
   expect(creator.mock.calls[1]![0]).toEqual(creator.mock.calls[0]![0])
   const contribution = JSON.stringify(creator.mock.calls[1]![0])
+  expect(contribution).toContain(navigation)
+  expect(contribution).toContain('refs/original.md')
+  expect(contribution).not.toMatch(/Original Club memory|Earlier decision|refs\/changed\.md/)
   expect(contribution).toContain('Original profile.'); expect(contribution).not.toContain('Changed profile.'); expect(contribution).not.toContain('Changed instructions.'); expect(contribution).not.toContain('Changed memory.'); expect(contribution).not.toContain('Changed personality.')
   expect((await originalRecord(f, input.operationId))).toEqual(record)
 })

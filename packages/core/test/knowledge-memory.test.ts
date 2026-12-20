@@ -235,7 +235,7 @@ it('invalidates before cleanup, rejects late drafts and requires an explicit rei
   const removed = await f.submit(f.begin('withdraw', pending.ticket))
   const ticket = removed.ticket!
   expect(removed.recall).toBe('withdrawn')
-  expect(memoryIndexForLaunch(f.body(index))).toBe('User note\n- east [withdrawn]\n')
+  expect(memoryIndexForLaunch(f.body(index))).toBe('- east [withdrawn]')
   expect((await f.finish(pending.ticket!, old)).code).toBe('STALE_TICKET')
   expect((await f.finish(ticket, null)).status).toBe('omitted')
   expect(await f.inspect()).toMatchObject({ status: 'omitted', recall: 'withdrawn' })
@@ -303,7 +303,11 @@ it('never promotes uncertain writes, malformed markers, ambiguous routes or anot
   f.data.set(index, corrupt)
   expect((await f.inspect()).status).toBe('unknown')
   expect(memoryIndexForLaunch(corrupt)).not.toContain(ticket)
-  expect(memoryIndexForLaunch('untouched')).toBe('untouched')
+  expect(memoryIndexForLaunch('untouched')).toBe('')
+  expect(memoryIndexForLaunch('](orphan.md) `[example](sample.md)` ![img](image.md)')).toBe('')
+  expect(memoryIndexForLaunch('old [closed](./notes/历史.md#A) [other](refs/b.md)\n[remote](https://example.org/z.md) [up](../a.md)'))
+    .toBe('notes/历史.md\nrefs/b.md')
+  expect(memoryIndexForLaunch(Array.from({ length: 18 }, (_, i) => '[old](refs/' + i + '.md)').join(' ')).split('\n')).toHaveLength(12)
 })
 
 it.each(['replace', 'withdraw'] as const)('replays the missing %s, negative control, repair and subsequent correction', async kind => {

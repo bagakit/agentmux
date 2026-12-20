@@ -51,7 +51,7 @@ it('delivers one short recall rule in daily Mote input and defers consolidation 
   expect(guide).toContain('Do not scan the entire tree')
   expect(guide).toContain('Follow that stage and its narrower authority')
   expect(guide).toContain('Keep the condition that changes the decision')
-  expect(guide).toContain('Require current and match entryRevision')
+  expect(guide).toContain('Core already checked entryRevision and rechecked the index')
   expect(await prepare(1)).not.toContain(step('recall'))
 })
 
@@ -134,12 +134,17 @@ it('holds the withdrawn navigation in a subsequent Mote launch even with an omit
       const p = await f.topics.prepareAgent(f.workspace, f.targets[0]!.topicId, { providerId: 'codex', sessionId })
       return composeAgentLaunchPrompt('Next recovery', false, p.prompt, p.optionalContext).systemContext!
     }
-    expect(await launch('initial')).toContain('cold-45')
+    const initial = await launch('initial')
+    expect(initial).toContain(path)
+    expect(initial).not.toContain('cold-45')
+    expect(initial).not.toContain('Keep this user line.')
     const registered = await manageKnowledgeMemory(client, { ...scope, action: 'begin', path, kind: 'withdraw',
       previousLine: route, indexRevision: current.revision, sourceRef: 'approved-decision' })
     expect(registered, JSON.stringify(registered)).toMatchObject({ status: 'pending', recall: 'withdrawn' })
     const pending = await launch('pending')
-    expect(pending).toContain('Keep this user line.')
+    expect(pending).not.toContain('Keep this user line.')
+    expect(pending).not.toContain(path)
+    expect((await read('MEMORY.md')).content).toContain('Keep this user line.')
     expect(pending).toContain('cold [withdrawn]')
     expect(pending).not.toContain('cold-45')
     expect(pending).not.toContain(registered.ticket)

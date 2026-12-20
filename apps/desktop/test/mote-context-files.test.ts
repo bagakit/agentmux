@@ -3,6 +3,7 @@ import { preparedContext } from './helpers/prepared-topic-context'
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 const { fixtureCivil: _hygiene_fixtureCivil } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 const { build } = createRequire(resolve('packages/core/package.json'))('esbuild')
@@ -39,6 +40,14 @@ async function fixture() {
   const path = join(root, 'scratch'); await mkdir(path)
   const workspace: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', path, kind: 'folder' }
   return { root, workspace, owner: new ScratchTopics() }
+}
+
+function expectMemoryNavigation(context: string, directory: string, original: string) {
+  const version = createHash('sha256').update(original).digest('hex').slice(0, 16)
+  expect(context.split('Original MEMORY.md ')).toHaveLength(2)
+  expect(context).toContain(`Original MEMORY.md omitted. Navigation only (version ${version}).`)
+  expect(context).toContain(join(directory, 'MEMORY.md'))
+  expect(context).not.toContain(original)
 }
 
 it.each(['blank', 'single-memory', 'large-map', 'combined', 'escaped', 'personality-wiki'] as const)(
@@ -79,23 +88,25 @@ it.each(['blank', 'single-memory', 'large-map', 'combined', 'escaped', 'personal
     const parsed = parseAgentMuxMessagePrefix(wire)
     expect(parsed?.declaredHumanMessageId).toBeTruthy()
     expect(parsed?.body).toBe(user)
+    const memory = edits['MEMORY.md'] ?? DEFAULT_MOTE_MEMORY
+    expectMemoryNavigation(system, directory, memory)
+    expectMemoryNavigation(wire, directory, memory)
     if (mode === 'blank') {
       expect(system).toContain(DEFAULT_MOTE_AGENT_INSTRUCTIONS)
-      expect(system).toContain(DEFAULT_MOTE_MEMORY)
+      expect(system).not.toContain('## Confirmed knowledge')
       expect(system).not.toContain('final message budget')
-    } else {
-      const omitted = mode === 'personality-wiki' ? ['SOUL.md', '.agentmux/topic-wiki.md'] : ['MEMORY.md']
-      for (const path of omitted) {
+    } else if (mode === 'personality-wiki') {
+      for (const path of ['SOUL.md', '.agentmux/topic-wiki.md']) {
         expect(system).toContain('Original ' + path + ' was not loaded into this new Session')
         expect(system).toContain(join(directory, path))
         expect(system).not.toContain(edits[path])
       }
-      if (mode === 'large-map') {
-        expect(system).toContain('Navigation only (version')
-        expect(system).toContain('refs/current.md')
-        expect(system.split('refs/old.md')).toHaveLength(2)
-        expect(system).not.toContain('Archived')
-      }
+    } else if (mode === 'large-map') {
+      expect(system).toContain('refs/current.md')
+      expect(system.split('refs/old.md')).toHaveLength(2)
+      expect(system).not.toContain('Archived')
+    } else {
+      expect(system).not.toContain(memory.slice(0, 24))
       if (mode === 'combined') expect(system).toContain(edits['AGENTS.md'])
     }
     for (const [index, path] of paths.entries()) expect(await readFile(join(directory, path))).toEqual(originals[index])
@@ -147,6 +158,8 @@ it('keeps custom entry, personality, behavior, settings and evidence byte-for-by
   await fresh.ensureMote(h.workspace, topic.id); await fresh.ensureMote(h.workspace, topic.id)
   const prepared = await fresh.prepareAgent(h.workspace, topic.id, { providerId: 'claude', sessionId: 'custom-entry-new' })
   expect(preparedContext(prepared)).toContain(files['AGENTS.md']); expect(preparedContext(prepared)).toContain(files['SOUL.md'])
+  expectMemoryNavigation(preparedContext(prepared), topic.physicalDirectoryPath!, files['MEMORY.md'])
+  expect(preparedContext(prepared)).not.toContain('Keep my source and organization.')
   for (const [path, bytes] of Object.entries(files)) expect(await readFile(join(topic.physicalDirectoryPath!, path), 'utf8')).toBe(bytes)
 })
 
@@ -253,9 +266,10 @@ it.each([
       expect(system).not.toContain('Current user instructions, authorization, actual capabilities and authoritative Runtime, permission, Session, Project and Run facts take precedence over saved context.')
       expect(system).toContain('This identity is independent of the current execution Session and selected Folder or Topic.')
       expect(system).toContain('Saved context, when included, applies only to this new Session. Recovery retains the Session\'s existing context; editing the file does not hot-update a running Session.')
-      expect(system).toContain(memory)
+      expectMemoryNavigation(system, topic.physicalDirectoryPath!, memory)
+      expect(system).not.toContain('Confirmed scoped choice')
       expect(system).toContain('Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope')
-      expect(system).toContain('Check the original and later decisions. Skip withdrawn methods. Hold conflicts.')
+      expect(system).toContain('Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts.')
       if (!custom) expect(system.split('mote --skill')).toHaveLength(2)
       expect(system).not.toContain('"$AGENTMUX_CLI" topic --skill')
     } else {
@@ -313,30 +327,36 @@ it('supplements only missing Mote memory including old non-primary Motes, withou
   expect(await readFile(join(a.physicalDirectoryPath!, 'MEMORY.md'), 'utf8')).toBe(DEFAULT_MOTE_MEMORY)
   expect(await readFile(join(topic.physicalDirectoryPath!, 'MEMORY.md')).catch(error => error.code)).toBe('ENOENT')
   await writeFile(join(topic.physicalDirectoryPath!, 'MEMORY.md'), 'A Topic file is not Mote recall.')
-  expect((await h.owner.prepareAgent(h.workspace, topic.id, {providerId:'codex',sessionId:'ordinary-new'})).prompt).not.toContain('A Topic file is not Mote recall.')
+  const ordinary = await h.owner.prepareAgent(h.workspace, topic.id, {providerId:'codex',sessionId:'ordinary-new'})
+  expect(preparedContext(ordinary)).not.toContain('A Topic file is not Mote recall.')
+  expect(preparedContext(ordinary)).not.toContain('Original MEMORY.md')
   await rm(join(a.physicalDirectoryPath!, 'MEMORY.md'))
   const fresh = await new ScratchTopics().prepareAgent(h.workspace, a.id, {providerId:'codex',sessionId:'old-memory-new'})
-  expect(preparedContext(fresh)).toContain(DEFAULT_MOTE_MEMORY)
+  expect(await readFile(join(a.physicalDirectoryPath!, 'MEMORY.md'), 'utf8')).toBe(DEFAULT_MOTE_MEMORY)
+  expectMemoryNavigation(preparedContext(fresh), a.physicalDirectoryPath!, DEFAULT_MOTE_MEMORY)
   expect(preparedContext(fresh)).toContain('Knowledge for Mote ' + a.id)
 })
 
-it('loads current original memory, keeps Motes isolated and does not reuse withdrawn recall text', async () => {
+it('freezes only current memory navigation and keeps other Motes and withdrawn paths isolated', async () => {
   const h = await fixture(), a = await h.owner.ensureMote(h.workspace, 'launcher:memory-a'), b = await h.owner.ensureMote(h.workspace, 'launcher:memory-b')
   const file = join(a.physicalDirectoryPath!, 'MEMORY.md')
-  await writeFile(file, '# Memory A\nWithdraw this exact knowledge.\n')
-  await writeFile(join(b.physicalDirectoryPath!, 'MEMORY.md'), '# Memory B\nFOREIGN MOTE MEMORY\n')
+  const original = '# Memory A\nWithdraw this exact knowledge. [Before](refs/before.md)\n'
+  const correction = '# Memory A\nCorrection: use the current confirmed choice. Source: user correction. [After](refs/after.md)\n'
+  const withdrawal = '# Memory A\nWithdrawn source: memory-first. No recall text.\n'
+  await writeFile(file, original)
+  await writeFile(join(b.physicalDirectoryPath!, 'MEMORY.md'), '# Memory B\nFOREIGN MOTE MEMORY [Other](refs/other.md)\n')
   const first = await h.owner.prepareAgent(h.workspace, a.id, {providerId:'codex',sessionId:'memory-first'})
-  await writeFile(file, '# Memory A\nCorrection: use the current confirmed choice. Source: user correction.\n')
+  await writeFile(file, correction)
   const corrected = await new ScratchTopics().prepareAgent(h.workspace, a.id, {providerId:'claude',sessionId:'memory-corrected'})
-  expect(preparedContext(first)).toContain('Withdraw this exact knowledge.')
-  expect(preparedContext(corrected)).toContain('Correction: use the current confirmed choice.')
-  expect(preparedContext(corrected)).not.toContain('Withdraw this exact knowledge.')
-  await writeFile(file, '# Memory A\nWithdrawn source: memory-first. No recall text.\n')
+  await writeFile(file, withdrawal)
   const withdrawn = await h.owner.prepareAgent(h.workspace, a.id, {providerId:'codex',sessionId:'memory-withdrawn'})
-  expect(preparedContext(withdrawn)).toContain('Withdrawn source: memory-first.')
-  expect(preparedContext(withdrawn)).not.toContain('Correction: use the current confirmed choice.')
-  expect(preparedContext(first) + preparedContext(corrected) + preparedContext(withdrawn)).not.toContain('FOREIGN MOTE MEMORY')
-  expect(preparedContext(withdrawn)).toMatch(/Original MEMORY.md \(version [0-9a-f]{16}; loaded for this new Session only\)/)
+  for (const [prepared, body, paths] of [[first, original, ['refs/before.md']], [corrected, correction, ['refs/after.md']], [withdrawn, withdrawal, []]] as const) {
+    const context = preparedContext(prepared)
+    expectMemoryNavigation(context, a.physicalDirectoryPath!, body)
+    expect(context.match(/refs\/(?:before|after|other)\.md/g) ?? []).toEqual(paths)
+    expect(context).not.toContain(b.physicalDirectoryPath)
+    expect(context).not.toMatch(/# Memory A|Withdraw this exact knowledge|Correction: use the current confirmed choice|Withdrawn source: memory-first|FOREIGN MOTE MEMORY/)
+  }
 })
 
 it.each(['symlink', 'oversized', 'invalid-utf8', 'directory'] as const)('keeps original input available when memory cannot be loaded: %s', async kind => {
@@ -361,12 +381,16 @@ it('keeps original memory available across actual private client process restart
     const input=JSON.parse(process.argv[2]);const prepared=await new ScratchTopics().prepareAgent(input.workspace,input.id,{providerId:'codex',sessionId:input.sessionId});console.log(JSON.stringify({pid:process.pid,prompt:preparedContext(prepared)}));`,resolveDir:process.cwd(),loader:'ts'},
     outfile:output,platform:'node',format:'esm',bundle:true,packages:'external',alias:{electron:stub},logLevel:'silent'})
   const run = promisify(execFile), memory = join(mote.physicalDirectoryPath!, 'MEMORY.md')
-  await writeFile(memory, '# Memory\nOriginal process knowledge.\n')
+  const original = '# Memory\nOriginal process knowledge.\n', corrected = '# Memory\nCorrected after process exit.\n'
+  await writeFile(memory, original)
   const one = JSON.parse((await run(process.execPath,[output,JSON.stringify({workspace:h.workspace,id:mote.id,sessionId:'process-one'})],{timeout:15000})).stdout)
-  await writeFile(memory, '# Memory\nCorrected after process exit.\n')
+  await writeFile(memory, corrected)
   const two = JSON.parse((await run(process.execPath,[output,JSON.stringify({workspace:h.workspace,id:mote.id,sessionId:'process-two'})],{timeout:15000})).stdout)
-  expect(one.pid).not.toBe(two.pid); expect(one.prompt).toContain('Original process knowledge.')
-  expect(two.prompt).toContain('Corrected after process exit.');expect(two.prompt).not.toContain('Original process knowledge.')
+  expect(one.pid).not.toBe(two.pid)
+  expectMemoryNavigation(one.prompt, mote.physicalDirectoryPath!, original)
+  expectMemoryNavigation(two.prompt, mote.physicalDirectoryPath!, corrected)
+  expect(one.prompt + two.prompt).not.toMatch(/Original process knowledge|Corrected after process exit/)
+  expect(await readFile(memory, 'utf8')).toBe(corrected)
 })
 
 // Multiple real CLI processes and Core discussions need a liveness deadline, separate from performance assertions.
@@ -374,13 +398,17 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
   const { AgentMuxControlServer } = await import('../../../packages/core/src/public-rpc-server')
   const { connectAgentMuxRpc } = await import('../../../packages/core/src/public-rpc-client')
   const { FileReadOwner } = await import('@agentmux/host/file-read-owner'), { WorkspaceFiles } = await import('../src/main/workspace-files')
+  const { FilePathMutations } = await import('../../host/src/file-path-mutations.js')
+  const { OrdinaryWorkspaceFiles } = await import('@agentmux/host/ordinary-files')
   const { DEFAULT_MOTE_SOUL } = await import('@agentmux/host/mote-model')
   const { DEFAULT_MOTE_BEHAVIOR } = await import('@agentmux/host/mote-model')
   const h = await fixture(), mote = await h.owner.ensureMote(h.workspace, 'launcher:public-memory')
   const {homeZoneId,directoryIdentity}=await import('../src/shared/space-addresses')
   const zone = {zoneId:homeZoneId(directoryIdentity('local',mote.identityDirectoryPath!)),kind:'temporary',workspaceId:h.workspace.id,hostId:'local',directoryPath:mote.physicalDirectoryPath!}
   const files = new WorkspaceFiles(id => ({id,kind:'local',label:'Private local',run:vi.fn(),exposeLoopbackPort:async port=>port,dispose:async()=>{}}))
-  const owner = new FileReadOwner({catalog:async()=>({zones:[zone],bindings:[]} as any),workspace:id=>id===h.workspace.id?h.workspace:undefined,topicForDirectory:(workspace,directory)=>h.owner.readForDirectory(workspace,directory),files})
+  const paths = new FilePathMutations({ directory: join(h.root, 'file-path-mutations'), noteLease: work => work(),
+    files: new OrdinaryWorkspaceFiles({ helperPath: resolve('apps/desktop/resources/bin/agentmux-workspace-move') }) })
+  const owner = new FileReadOwner({catalog:async()=>({zones:[zone],bindings:[]} as any),workspace:id=>id===h.workspace.id?h.workspace:undefined,topicForDirectory:(workspace,directory)=>h.owner.readForDirectory(workspace,directory),files,paths})
   let discussionCore: import('@agentmux/core').AgentMuxClient | null = null
   const server = new AgentMuxControlServer({socketPath:join(h.root,'memory.sock'),files:owner,
     coreClients:()=>discussionCore ? [{hostId:'local',client:discussionCore}] : []})
@@ -399,6 +427,8 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
     // changes its module initialization semantics and does not qualify the shipped artifact.
     const cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? resolve('packages/core/bin/amux')
     const preference = 'Preference: start with the conclusion.'
+    const correction = 'Preference: start with one concrete example.'
+    const withdrawal = 'Withdrawn source: the earlier preference. No recall text.'
     const commitment = 'Open commitment: review the original experiment when its result is ready.'
     const source = 'Source: explicit user choice, ' + _hygiene_fixtureCivil(10, 12) + ', this Mote only.'
     const methodPath = 'outcome/compare-experiments.md'
@@ -448,28 +478,35 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       const system = timeline.items.filter(item => item.kind === 'system_message').map(item => item.content).join('\n\n')
       expect(system.length).toBeGreaterThan(0)
       expect(timeline.items.filter(item => item.kind === 'user_message').map(item => item.content)).toEqual([userInput])
-      if (body !== null) {
-        expect(input.optionalContext!.map(part => part.text).join('\n\n').split(body)).toHaveLength(2)
-        expect(system.split(body)).toHaveLength(2) // Exact current MEMORY appears once in real Core context.
-      }
       expect(f.core.agentSession(result.created.agentSessionId).workspacePath).toBe(topic.physicalDirectoryPath)
-      const nativeInput = f.start.mock.calls.at(-1)![0] as { cwd: string; env: Record<string,string> }
+      const nativeInput = f.start.mock.calls.at(-1)![0] as { cwd: string; args: string[]; env: Record<string,string> }
+      const wire = nativeInput.args.find(arg => arg.startsWith('<amux>'))!
+      expect(parseAgentMuxMessagePrefix(wire)?.body).toBe(userInput)
+      for (const context of [input.optionalContext!.map(part => part.text).join('\n\n'), system, wire]) {
+        if (body === null) expect(context).not.toContain('Original MEMORY.md')
+        else expectMemoryNavigation(context, topic.physicalDirectoryPath!, body)
+      }
+      const delivered = [JSON.stringify(input.optionalContext), system, wire].join('\n')
+      for (const prose of [preference, correction, withdrawal, source, commitment, 'Compare small experiments', 'early comparisons with an observable baseline']) {
+        expect(delivered).not.toContain(prose)
+      }
       expect(nativeInput.env.AGENTMUX_AGENT_SESSION_ID).toBe(result.created.agentSessionId)
       expect(nativeInput.env.AGENTMUX_AGENT_CAPABILITY).toEqual(expect.any(String))
       return { sid: result.created.agentSessionId, system, timeline: JSON.stringify(timeline),
         caller: { agentSessionId: nativeInput.env.AGENTMUX_AGENT_SESSION_ID!, capability: nativeInput.env.AGENTMUX_AGENT_CAPABILITY! } }
     }
-    async function readLinkedMethod(discussion: Awaited<ReturnType<typeof launch>>, expected:string, revision:string,
+    async function readOriginal(discussion: Awaited<ReturnType<typeof launch>>, path: string, expected: string, revision: string,
       resource: import('@agentmux/core').FileReadResource) {
-      expect(discussion.system).toContain(methodLink)
-      expect(discussion.system).not.toContain(expected) // The detailed method stays on demand in its original file.
-      const read = await command(['file','read','--zone',zone.zoneId,'--path',methodPath,'--host','local',
+      if (path === methodPath) expect(discussion.system.split(methodPath)).toHaveLength(2)
+      expect(discussion.system).not.toContain(expected)
+      authorize.mockClear()
+      const read = await command(['file','read','--zone',zone.zoneId,'--path',path,'--host','local',
         '--workspace',h.workspace.id,'--workspace-path',h.workspace.path], '', discussion.caller)
       expect(read.code).toBe(0)
       expect(read.body.result.resource).toEqual(resource)
       expect(read.body.result.result).toMatchObject({status:'read',document:{content:expected,revision}})
       expect(authorize.mock.calls.at(-1)?.[1]).toBe(discussion.sid)
-      return read.body.result
+      return read.body.result.result.document.content
     }
     try {
       // Controlled file writes prove delivery, not autonomous model memory.
@@ -478,10 +515,13 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       const blank = await launch('blank-first-discussion', DEFAULT_MOTE_MEMORY)
       expect(blank.system).toContain(DEFAULT_MOTE_SOUL)
       expect(blank.system).toContain(DEFAULT_MOTE_AGENT_INSTRUCTIONS)
-      expect(blank.system).toContain('decision and its scope to the current note')
-      expect(blank.system).toContain('Check the relevant originals even if this index is empty.')
+      const defaultIndex = await readOriginal(blank, 'MEMORY.md', DEFAULT_MOTE_MEMORY, original.result.document.revision, original.resource)
+      for (const guidance of ['decision and its scope to the current note', 'Check the relevant originals even if this index is empty.']) {
+        expect(defaultIndex).toContain(guidance)
+        expect(blank.system).not.toContain(guidance)
+      }
       expect(blank.system).toContain('Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope')
-      expect(blank.system).toContain('Check the original and later decisions. Skip withdrawn methods. Hold conflicts.')
+      expect(blank.system).toContain('Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts.')
       expect(blank.system.split('mote --skill')).toHaveLength(2)
       expect(blank.system).not.toContain('## Remember at useful moments')
       expect(blank.system).not.toContain('## Agree on the work')
@@ -507,8 +547,17 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       expect(confirmed.resource).toEqual(original.resource)
       expect(confirmed.result).toMatchObject({status:'read',document:{content,revision:saved.body.result.result.revision}})
       const first = await launch('memory-before-correction', content)
-      expect(first.system).toContain(preference); expect(first.system).toContain(source); expect(first.system).toContain(commitment)
-      await readLinkedMethod(first,method,createdMethod.body.result.result.revision,absent.resource!)
+      authorize.mockClear()
+      const stat = await command(['file','stat','--input','-'], JSON.stringify(params), first.caller)
+      expect(stat.code).toBe(0)
+      expect(stat.body.result.resource).toEqual(original.resource)
+      expect(stat.body.result.result).toMatchObject({status:'observed',observation:{entry:{kind:'file'}}})
+      expect(stat.body.result.result).not.toHaveProperty('document')
+      expect(stat.body.result.result.observation).not.toHaveProperty('revision')
+      expect(JSON.stringify(stat.body)).not.toContain(preference)
+      expect(authorize.mock.calls.at(-1)?.[1]).toBe(first.sid)
+      expect(await readOriginal(first, 'MEMORY.md', content, saved.body.result.result.revision, original.resource)).toContain(methodLink)
+      await readOriginal(first, methodPath, method, createdMethod.body.result.result.revision, absent.resource!)
       const denied = await command(['file','read','--zone',zone.zoneId,'--path',methodPath,'--host','local',
         '--workspace',h.workspace.id,'--workspace-path',h.workspace.path], '', {...first.caller,capability:'not-an-issued-capability'})
       expect(denied.code).not.toBe(0); expect(denied.body.error.code).toBe('AGENT_CAPABILITY_INVALID')
@@ -516,7 +565,6 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       expect(stale.code).toBe(1);expect(stale.body.result.result.status).toBe('conflict')
       expect(await readFile(join(mote.physicalDirectoryPath!,'MEMORY.md'),'utf8')).toBe(content)
 
-      const correction = 'Preference: start with one concrete example.'
       const corrected = content.replace(preference, correction)
       const methodChange = await command(['file','write','--zone',zone.zoneId,'--path',methodPath,'--resource',JSON.stringify(absent.resource),
         '--expected-revision',createdMethod.body.result.result.revision], revisedMethod, first.caller)
@@ -533,19 +581,18 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       expect(reread.resource).toEqual(original.resource)
       expect(reread.result).toMatchObject({ status: 'read', document: { content: corrected, revision: changed.body.result.result.revision } })
       const second = await launch('memory-after-correction', corrected)
-      expect(second.system).toContain(correction); expect(second.system).toContain(source)
-      expect(second.system).toContain(commitment); expect(second.system).not.toContain(preference)
-      await readLinkedMethod(second,revisedMethod,methodChange.body.result.result.revision,absent.resource!)
+      expect(await readOriginal(second, 'MEMORY.md', corrected, changed.body.result.result.revision, original.resource)).toContain(methodLink)
+      await readOriginal(second, methodPath, revisedMethod, methodChange.body.result.result.revision, absent.resource!)
       expect(await readFile(join(mote.physicalDirectoryPath!,methodPath),'utf8')).toBe(revisedMethod)
-      const withdrawn = corrected.replace(correction, 'Withdrawn source: the earlier preference. No recall text.')
+      const withdrawn = corrected.replace(correction, withdrawal)
       const removed = await save(withdrawn, changed.body.result.result.revision)
       expect(removed.code).toBe(0); expect(removed.body.result.result.status).toBe('written')
       const withdrawalRead = await client.call('file.read', params)
       expect(withdrawalRead.resource).toEqual(original.resource)
       expect(withdrawalRead.result).toMatchObject({ status: 'read', document: { content: withdrawn, revision: removed.body.result.result.revision } })
       const third = await launch('memory-after-withdrawal', withdrawn)
-      expect(third.system).not.toContain(preference); expect(third.system).not.toContain(correction)
-      expect(third.system).toContain('Withdrawn source: the earlier preference.'); expect(third.system).toContain(commitment)
+      expect(third.system).toContain(methodPath)
+      expect(await readOriginal(third, 'MEMORY.md', withdrawn, removed.body.result.result.revision, original.resource)).toContain(withdrawal)
       expect(JSON.stringify(await f.core.sessionTimeline(blank.sid))).toBe(blank.timeline)
       expect(JSON.stringify(await f.core.sessionTimeline(first.sid))).toBe(first.timeline)
       expect(JSON.stringify(await f.core.sessionTimeline(second.sid))).toBe(second.timeline)
@@ -564,9 +611,8 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       expect(ordinary.system).not.toContain('"$AGENTMUX_CLI" mote --skill')
       expect([foreign.system, ordinary.system]).toHaveLength(2)
       for (const system of [foreign.system, ordinary.system]) {
-        expect(system).not.toContain(preference); expect(system).not.toContain(correction)
-        expect(system).not.toContain(commitment); expect(system).not.toContain('Withdrawn source: the earlier preference.')
-        expect(system).not.toContain(methodLink); expect(system).not.toContain(method); expect(system).not.toContain(revisedMethod)
+        expect(system).not.toContain(join(mote.physicalDirectoryPath!, 'MEMORY.md'))
+        expect(system).not.toContain(methodPath); expect(system).not.toContain(method); expect(system).not.toContain(revisedMethod)
       }
       expect(new Set([blank.sid, first.sid, second.sid, third.sid, foreign.sid, ordinary.sid]).size).toBe(6)
       expect(create).toHaveBeenCalledTimes(6); expect(f.start).toHaveBeenCalledTimes(6); expect(f.stop).not.toHaveBeenCalled()

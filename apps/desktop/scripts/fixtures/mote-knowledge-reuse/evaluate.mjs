@@ -60,7 +60,7 @@ async function prepare(root, trial) {
   const sessionId = randomUUID()
   const prepared = await topics.prepareAgent(workspace, mote.id, { providerId: 'codex', sessionId })
   const { text } = composeAgentLaunchPrompt(trial.task, false, prepared.prompt, prepared.optionalContext)
-  assert.ok(text.includes(index.trim()) && text.includes(trial.task), 'Mote index or user request missing')
+  assert.ok(text.includes('refs/ledger.md') && !text.includes('结算口径与变更记录') && text.includes(trial.task), 'Mote index or user request missing')
   assert.ok(![trial.original, trial.replacement, trial.ledger.split('\n')[0]].some(secret => text.includes(secret) || guide.includes(secret)))
   return { cwd, sessionId, text }
 }
