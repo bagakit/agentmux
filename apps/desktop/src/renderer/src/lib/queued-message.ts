@@ -3,6 +3,11 @@ import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt } from '@ag
 import { presentMessageDeliveryFailure, type MessageDeliveryDiagnostic } from '@agentmux/client-ui/message-delivery-presentation'
 import { canWakeOwnedInput, isOriginalInputWaitStopped, originalInputAcceptance, originalInputCanRejoin, originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
 
+export type QueuedImageEdit = {
+  expected: readonly import('@agentmux/core').AgentInputImageReference[]
+  next: readonly import('@agentmux/core').AgentInputImageReference[]
+}
+
 export type ComposerQueuedMessage = {
   id: string
   /** Exact original intent scope, never inferred from its body or the current Run. */

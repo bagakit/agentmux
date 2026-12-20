@@ -560,8 +560,9 @@ export function AgentSessionComposer({
     return true
   }
 
-  function rememberSubmitted(value: string, history: string) {
-    lastSubmitBySession.record(ownerKey, value)
+  function rememberSubmitted(history: string) {
+    // Identical display text can represent different original uploads.
+    lastSubmitBySession.record(ownerKey, history)
     useAppStore.getState().recordAgentComposerHistory(ownerKey, history, draftOwner)
   }
 
@@ -570,12 +571,13 @@ export function AgentSessionComposer({
     if (!submitMode.canSubmit || !original.text.trim() || !acceptsMoteMainInput()) return
     const { text: value, inputImages } = expandComposerInput(original.text)
     const operationId = !inputImages?.length && moteMain && moteComposer?.active ? editedThreadDraftOperation(original.record) : undefined
-    if (!operationId && lastSubmitBySession.isDuplicate(ownerKey, value)) return
+    const history = inputImages.length ? original.text : value
+    if (!operationId && lastSubmitBySession.isDuplicate(ownerKey, history)) return
     if (!send(value, { inputImages, ...(operationId ? { operationId } : {}),
       ...(original.record?.focusTask ? { focusTask: original.record.focusTask } : {}) })) return
     feedback.dismiss()
     clearDraft(original)
-    rememberSubmitted(value, inputImages.length ? original.text : value)
+    rememberSubmitted(history)
   }
 
   function queue(): void {
@@ -583,7 +585,8 @@ export function AgentSessionComposer({
     const original = readDraft()
     const { text: value, inputImages } = expandComposerInput(original.text)
     if (!value.trim()) return
-    if (lastSubmitBySession.isDuplicate(ownerKey, value)) return
+    const history = inputImages.length ? original.text : value
+    if (lastSubmitBySession.isDuplicate(ownerKey, history)) return
     // Clear the draft only once the queue has actually taken the text. A refused enqueue (oversized)
     // must leave the words in the box — the store has already said why, and clearing here would strand
     // the user's message in a banner they cannot copy from.
@@ -592,7 +595,7 @@ export function AgentSessionComposer({
     feedback.dismiss()
     clearDraft(original)
     void useAppStore.getState().flushAgentSteerQueue(ownerKey)
-    rememberSubmitted(value, inputImages.length ? original.text : value)
+    rememberSubmitted(history)
   }
 
   // Enter history only at the editing boundary. Once browsing, every plain arrow navigates,
@@ -688,7 +691,7 @@ export function AgentSessionComposer({
     const { text: value, inputImages } = expandComposerInput(input.prompt)
     if (!send(value, { operationId: input.operationId, onAdmitted, inputImages,
       ...(input.focusTask ? { focusTask: input.focusTask } : {}) })) return false
-    rememberSubmitted(value, inputImages.length ? input.prompt : value)
+    rememberSubmitted(inputImages.length ? input.prompt : value)
     return true
   } : undefined
   const sourceProps = moteComposer && composerReference ? { ownerKey: moteComposer.draftKey, connection: moteComposer.connection,
@@ -818,9 +821,9 @@ export function AgentSessionComposer({
           void runQueueAction(operationId, 'send', async () => { await sendQueuedAgentSteer(ownerKey, operationId) })
         } } : {})}
         {...(!readOnly ? { onCancelQueuedPreparation: (operationId: string) => { void runQueueAction(operationId, 'stop', async () => { if (!await useAppStore.getState().cancelAgentSteerPreparation(ownerKey, operationId)) throw new Error('当前未确认停止等待。请查看这条原消息的最新投递状态。') }) } } : {})}
-        {...(!disabled && !readOnly ? { onEditQueued: async (id: string, expectedText: string, nextText: string) => {
+        {...(!disabled && !readOnly ? { onEditQueued: async (...edit: Parameters<import('./ComposerQueuedMessageEditor').EditQueuedMessage>) => {
           feedback.dismiss()
-          return useAppStore.getState().editQueuedAgentSteer(ownerKey, id, expectedText, nextText)
+          return useAppStore.getState().editQueuedAgentSteer(ownerKey, ...edit)
         } } : {})}
         onCopyQueued={async (text) => { feedback.dismiss(); return copyTextToClipboard(text, error => feedback.report(error, undefined, undefined, { operation: 'copy' })) }}
     >

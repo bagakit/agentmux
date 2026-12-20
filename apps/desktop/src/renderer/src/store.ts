@@ -67,6 +67,7 @@ import { createGitReadingActions, type GitReadingActions } from './store/git-rea
 import { runIndependentCheckpoints } from './store/storage-checkpoint'
 import { MOTE_INPUT_GUIDANCE } from './lib/mote-input-source'
 import { managedComposerConversationBinding } from './lib/managed-composer-conversation-binding'
+import type { QueuedImageEdit } from './lib/queued-message'
 import { editComposerInputImages, restoreComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { isBackgroundLocalAgentOpen, isLocalSpatialDerivation, spatialAgentOpenRecord } from '@agentmux/core/spatial-graph'
 import { hostGoalRecord } from '@agentmux/host/goal-projection'
@@ -1153,6 +1154,38 @@ export function agentSteerCanCancel(entry: AgentSteerQueueEntry, inFlightId?: st
 
 export function agentSteerCanEdit(entry: AgentSteerQueueEntry, inFlightId?: string, ownerKey = entry.directInputControl?.agentSessionId): boolean {
   return !entry.browserInput && agentSteerCanCancel(entry, inFlightId, ownerKey)
+}
+
+function editedQueueImages(entry: AgentSteerQueueEntry, nextText: string, edit?: QueuedImageEdit) {
+  if (edit) {
+    // Editing an existing intent can retain its original nodes, never introduce a new upload.
+    const sources = new Map(edit.expected.map(image => [image.upload.operationId, image]))
+    for (const image of edit.next) {
+      const source = sources.get(image.upload.operationId)
+      if (!source || !dequal(source.upload, image.upload) ||
+          entry.text.slice(source.start, source.end) !== nextText.slice(image.start, image.end)) {
+        throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This image was not in the original message. Remove it or use the Agent draft to select a new image.')
+      }
+    }
+    return edit.next
+  }
+  const retained = editComposerInputImages(entry.text, nextText, entry.inputImages)
+  if (!retained?.length) return retained
+  // A plain-text edit has no node identity. If the number of identical spans changed,
+  // even an unchanged attachment count can mean a typed lookalike replaced the image.
+  const labels = new Set(retained.map(image => nextText.slice(image.start, image.end)))
+  for (const label of labels) {
+    if (!label || countSpans(entry.text, label) !== countSpans(nextText, label)) {
+      throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The edited text cannot identify which image to keep. Edit the original image in the pending message.')
+    }
+  }
+  return retained
+}
+
+function countSpans(text: string, label: string) {
+  let count = 0
+  for (let at = text.indexOf(label); at >= 0; at = text.indexOf(label, at + label.length)) count++
+  return count
 }
 
 /** Only a proven, unowned legacy Main question can be upgraded on explicit Send. */
@@ -2550,7 +2583,7 @@ export type AppState = GitReadingActions & {
   moveQueuedAgentSteerToDraft(sessionId: string, operationId: string, expectedText: string, expectedRunId: string, moteDraftKey?: string, imageWait?: AgentInputSubmissionReceipt['ref']): Promise<void>
   archiveAgentSteer(sessionId: string, operationId: string, expectedText: string, archive: boolean | 'cancel'): Promise<{ changed: boolean; entry: AgentSteerQueueEntry }>
   moveAgentSteer(sessionId: string, operationId: string, direction: 'up' | 'down'): void
-  editQueuedAgentSteer(sessionId: string, operationId: string, expectedText: string, nextText: string): void
+  editQueuedAgentSteer(sessionId: string, operationId: string, expectedText: string, nextText: string, images?: QueuedImageEdit): void
   sendQueuedAgentSteer(sessionId: string, operationId: string): Promise<'submitted' | 'unconfirmed'>
   /** An explicit GUI resend may establish new input only after Core settles the whole original as not applied. */
   resendRefusedAgentSteer(sessionId: string, operationId: string): Promise<'submitted' | 'unconfirmed'>
@@ -16525,7 +16558,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     } catch (error) { get().reportWorkbenchSaveFailure(error); throw error }
     return { changed, entry: result }
   },
-  editQueuedAgentSteer(sessionId, operationId, expectedText, nextText) {
+  editQueuedAgentSteer(sessionId, operationId, expectedText, nextText, images) {
     if (!nextText.trim() || nextText.includes('\0')) {
       throw controlFailure('INVALID_AGENT_PROMPT', 'The edited message is empty or contains a null character. Your original message is kept.')
     }
@@ -16536,18 +16569,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (!agentSteerCanEdit(entry, state.agentSteerInFlight[sessionId], sessionId)) {
         throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'This message is preparing, submitted or its original delivery is unknown. Its original text and input are kept; you can still read and copy it.')
       }
-      if (entry.text !== expectedText) {
+      if (entry.text !== expectedText || images && !dequal(entry.inputImages, images.expected)) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This pending message changed while you were editing. The current message is kept.')
       }
-      if (entry.text === nextText) return state
+      if (entry.text === nextText && (!images || dequal(images.expected, images.next))) return state
+      const inputImages = editedQueueImages(entry, nextText, images)
       // The queue can still send this edit. An answer to it no longer answers the reviewed question.
       const focusQueryRounds = updateFocusOperation(state.focusQueryRounds, sessionId, entry,
         ({ agent }) => ({ agent, receipt: 'Edited in queue' }))
       return { focusQueryRounds, agentSteerQueues: { ...state.agentSteerQueues,
         [sessionId]: projectSteer(queue!, operationId, item => {
           if (item.operationId !== operationId) return item
-          const { inputImages: originalImages, ...original } = item
-          const inputImages = editComposerInputImages(item.text, nextText, originalImages)
+          const { inputImages: _previous, ...original } = item
           return { ...original, text: nextText, ...(inputImages ? { inputImages } : {}) }
         }) } }
     })

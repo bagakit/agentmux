@@ -297,3 +297,14 @@
   .agent-settings-fields .agent-avatar-settings__row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .agent-settings-fields .agent-avatar-settings__name { grid-column: 1 / -1; }
 }
+
+.composer.composer-queued-editor__images {
+  margin: 0;
+  --composer-input-pad-top: var(--sp-2);
+  --composer-input-pad-bottom: var(--sp-2);
+  --composer-input-max: min(132px, 35vh);
+}
+.composer.composer-queued-editor__images[data-expanded] {
+  --composer-input-height: min(10lh, 36dvh);
+  --composer-input-max: min(22lh, 48dvh);
+}

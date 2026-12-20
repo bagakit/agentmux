@@ -269,7 +269,11 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     }
   }, [queued.length > 0, suppressed])
 
-  useLayoutEffect(() => { if (!suppressed && editingId) surfaceRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true }) }, [suppressed, editingId])
+  useLayoutEffect(() => {
+    if (!suppressed && editingId) {
+      surfaceRef.current?.querySelector<HTMLElement>('.composer-queued-editor :is(textarea, [role="textbox"])')?.focus({ preventScroll: true })
+    }
+  }, [suppressed, editingId, surfaceRef])
 
   if (!hasSurface) return null
   const select = (id: string) => {
@@ -396,7 +400,8 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
               onPointerLeave={() => setHoveredId(current => current === entry.id ? null : current)} onFocus={() => select(entry.id)}>
               {editing && onEdit ? <ComposerQueuedMessageEditor key={entry.id} entry={entry} positionedByList status={status} tools={actions} onSave={onEdit} onCancel={() => {
                 setEditingId(null)
-                if (surfaceRef.current?.contains(document.activeElement)) listRef.current?.querySelector<HTMLElement>('[data-selected="true"]')?.focus()
+                const card = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]')
+                if (card?.contains(card.ownerDocument.activeElement)) card.focus({ preventScroll: true })
               }} /> : <button type="button" className="composer-pending__preview"
                 aria-label={hasDetails ? detailsOpen ? '收起原消息' : '查看原消息' : '编辑这条待发消息'}
                 aria-expanded={hasDetails ? detailsOpen : undefined} aria-controls={detailsOpen ? disclosureId : undefined}
