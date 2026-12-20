@@ -26,10 +26,11 @@ it('shows only the original message reactions in chat and thread, with a disclos
   const call = vi.spyOn(api.userContext, 'call').mockResolvedValue(history)
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await dom.render(<MessageTimeline item={item} collected={false} />)
-  expect(call).toHaveBeenCalledExactlyOnceWith('context.history', { ...request, rich: 'structured', reactions: true, limit: 20 })
+  expect(call).toHaveBeenCalledExactlyOnceWith('context.history', { ...request, rich: 'structured', reactions: true, presentation: true, limit: 20 })
   const mine = list(post.id)!
   expect(mine.querySelector('button')?.textContent).toContain('❤️4')
   expect(mine.querySelector('button')?.getAttribute('aria-label')).toContain('including you')
+  expect(mine.querySelector('button')?.title).toContain('Mina, 阿宁')
   expect(list(reply.id)?.textContent).toBe('Excellent2')
   expect(list(reply.id)?.querySelector('button,summary,[role="button"],a')).toBeNull()
   await dom.click('.hi-log [data-message-id="a"] button.hi-reaction')
@@ -64,12 +65,24 @@ it('renders unfamiliar labels and names as literal text and excludes them from m
   for (const term of ['长长', 'example.invalid', 'party']) expect(matchesMessage(actual, term, false)).toBe(false)
 })
 
+it('keeps reactions when a Host only rejects presentation', async () => {
+  const call = vi.spyOn(api.userContext, 'call').mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce(history)
+  const result = await readHistory(request, 'structured')
+  expect(call.mock.calls).toEqual([
+    ['context.history', { ...request, rich: 'structured', reactions: true, presentation: true }],
+    ['context.history', { ...request, rich: 'structured', reactions: true }]
+  ])
+  expect(result.events.find(event => event.id === post.id)?.reactions).toEqual(history.reactions![0]!.reactions)
+})
+
 it('retries the exact structured page without reactions only on explicit old Host refusal', async () => {
   const page = { ...request, after: 8, beforeAt: 1000, topicId: 'conversation' }
   const call = vi.spyOn(api.userContext, 'call').mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' })
+    .mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' })
     .mockResolvedValueOnce({ source, events: [post], next: 5, people: [{ senderId: post.senderId, name: 'Maya', observedAt: 1000 }] })
   const result = await readHistory(page, 'structured')
   expect(call.mock.calls).toEqual([
+    ['context.history', { ...page, rich: 'structured', reactions: true, presentation: true }],
     ['context.history', { ...page, rich: 'structured', reactions: true }],
     ['context.history', { ...page, rich: 'structured' }]
   ])
@@ -113,4 +126,24 @@ it('refreshes and clears a late reaction without changing the saved message or s
   expect(list(post.id)).toBeNull()
   expect(dom.container.querySelector('.hi-log [data-message-id="a"]')).toBe(original)
   expect(call).toHaveBeenCalledTimes(3)
+})
+
+it('exposes only unfolded, active chat and thread scroll regions', async () => {
+  const call = vi.spyOn(api.userContext, 'call').mockResolvedValue(history)
+  const view = (hidden = false) => dom.render(<MessageTimeline item={item} collected={false} hidden={hidden} />)
+  const targets = () => Array.from(dom.container.querySelectorAll('[data-app-page-viewport]'), node =>
+    [node.getAttribute('data-app-page-viewport'), node.getAttribute('aria-label')])
+  const main = ['main', 'Saved messages']
+  await view()
+  expect(targets()).toEqual([main])
+  await dom.click('.hi-quote')
+  expect(targets()).toEqual([main, ['thread', 'Thread messages']])
+  await view(true)
+  expect(targets()).toEqual([])
+  await dom.render(<div />)
+  call.mockResolvedValue({ source, events: [{ ...post, text: '', retained: 'metadata' }], next: null })
+  await view()
+  expect(targets()).toEqual([])
+  await dom.click('.hi-log button[aria-expanded="false"]')
+  expect(targets()).toEqual([main])
 })
