@@ -9,8 +9,8 @@ import { createRequire } from 'node:module';
 const { build } = browserSourceBuild(createRequire(resolve('packages/core/package.json'))('esbuild')) as typeof import('esbuild');
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state';
 import { admitSpatialAgentOpen } from '../../../packages/core/src/spatial-agent-open';
-import { createWorkspaceLayout, addTabOccurrence, moveTabToNewGroup, setWorkbenchRegionSplitRatio } from '@agentmux/layout';
-import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs';
+import { createWorkspaceLayout, addTabOccurrence, moveTabToNewGroup, regionIds, setWorkbenchRegionSplitRatio } from '@agentmux/layout';
+import { createWorkbenchTab, addWorkbenchRegion, removeWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs';
 import { projectPersistedWorkbench, restorePersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence';
 import { desktopSpatialGraph, desktopWorkbenchFromSpatial, desktopBindingsFromSpatial, DesktopSpatialPersistence } from '../src/renderer/src/lib/desktop-spatial-state';
 import { reconcileSpatialGraphs } from '../src/renderer/src/lib/spatial-merge';
@@ -286,6 +286,81 @@ describe('Desktop consumes the Core spatial owner', () => {
     expect((await store.read())!.graph.regions).toEqual(graph.regions);
     expect((await store.read())!.graph.resources.separate).toEqual({ text: 'from remote' });
   });
+  it('reads back a durable close after a lost reply without replaying it on flush or refresh', async () => {
+    const store = await owner(), original = workbench();
+    await store.commit({ expectedRevision: 0, graph: desktopSpatialGraph(original, []) });
+    const frames: string[][] = [];
+    let commits = 0;
+    const client = new DesktopSpatialPersistence({ read: () => store.readForLayout(), onChange: f => store.subscribe(f),
+      commit: async input => { commits++; await store.commitLayout(input); throw new Error('Lost close reply'); } }, error => { throw error; });
+    await client.read();
+    client.connect(({ graph }, _baseline, visible = graph) => frames.push(visible.layouts.resource!.groups[0]!.tabOrder));
+    try {
+      const state = { ...original, tabs: {}, layouts: { resource: createWorkspaceLayout('group') }, scratchTopicSnapshots: {}, projectGroups: [] };
+      await expect(client.commitClose(() => ({ state, removed: new Set(['tab']) }))).rejects.toThrow('Lost close reply');
+      expect(client.pendingChanges).toBe(false);
+      await client.flush();
+      expect(frames).toEqual([]);
+      const durable = (await new AgentMuxSpatialStateStore(store.path).readForLayout())!;
+      expect(durable).toMatchObject({ revision: 2, graph: { tabs: [], regions: [] } });
+      await client.refresh();
+      expect(frames).toEqual([[]]);
+      expect(client.current).toEqual(durable);
+      expect(commits).toBe(1);
+    } finally { client.dispose(); }
+  });
+
+  it('keeps a split added while its neighbor closes and drains that edit before proposing another close', async () => {
+    const file = (regionId: string) => ({ kind: 'file' as const, workspaceId: 'resource', regionId, path: regionId + '.md' });
+    let tab = addWorkbenchRegion(createWorkbenchTab('T', file('A')), 'A', 'right', file('B'));
+    const other = createWorkbenchTab('other', file('other-file'));
+    const work = (current: typeof tab, keepOther = true): Parameters<DesktopSpatialPersistence['capture']>[0] => ({
+      config, sessions: [], tabs: { T: current, ...(keepOther ? { other } : {}) },
+      layouts: { resource: createWorkspaceLayout('group', keepOther ? ['T', 'other'] : ['T']) },
+      spaceZoneBindings: {}, spatialRequests: {}, scratchTopicSnapshots: {}, projectGroups: []
+    });
+    const store = await owner();
+    await store.commit({ expectedRevision: 0, graph: desktopSpatialGraph(work(tab), []) });
+    let entered!: () => void, release!: () => void;
+    const started = new Promise<void>(yes => { entered = yes; }), waiting = new Promise<void>(yes => { release = yes; });
+    const frames: string[][] = [], writes: [number, boolean, string[], string[]][] = [], diagnostics: unknown[] = [];
+    const client = new DesktopSpatialPersistence({ read: () => store.readForLayout(), onChange: f => store.subscribe(f),
+      commit: async input => {
+        writes.push([input.expectedRevision, input.allowEntityRemoval === true, input.graph.layouts.resource!.groups[0]!.tabOrder,
+          regionIds(input.graph.tabLayouts.T!.root)]);
+        const saved = await store.commitLayout(input);
+        if (input.expectedRevision === 1) { entered(); await waiting; }
+        return saved;
+      } }, error => diagnostics.push(error));
+    await client.read();
+    client.connect(({ graph }, _baseline, visible = graph) => {
+      tab = restorePersistedWorkbench({ config, sessions: [], persisted: desktopWorkbenchFromSpatial(visible), createTabGroupId: () => 'unused' }).tabs.T!;
+      frames.push(regionIds(tab.layout.root));
+    });
+    try {
+      const first = client.commitClose(() => ({ state: work(removeWorkbenchRegion(tab, 'B')!), removed: new Set(['B']) }));
+      await Promise.race([started, first]);
+      tab = addWorkbenchRegion(tab, 'A', 'down', file('C'));
+      const pending = regionIds(tab.layout.root);
+      client.stage(client.capture(work(tab)));
+      const proposals: number[] = [];
+      const second = client.commitClose(() => {
+        proposals.push(client.current!.revision);
+        return { state: work(tab, false), removed: new Set(['other']) };
+      });
+      release(); await Promise.all([first, second]); await client.flush();
+      expect(pending).toEqual(['A', 'C', 'B']);
+      expect(proposals).toEqual([3]);
+      expect(writes).toEqual([[1, true, ['T', 'other'], ['A']], [2, false, ['T', 'other'], ['A', 'C']], [3, true, ['T'], ['A', 'C']]]);
+      expect(frames[0], diagnostics.map(String).join('\n')).toEqual(['A', 'C']);
+      const saved = (await new AgentMuxSpatialStateStore(store.path).readForLayout())!.graph;
+      expect(saved.layouts.resource!.groups[0]!.tabOrder).toEqual(['T']);
+      expect(saved.tabs).toMatchObject([{ tabId: 'T', regionIds: ['A', 'C'] }]);
+      expect(saved.regions.map(region => region.regionId).sort()).toEqual(['A', 'C']);
+      expect(desktopWorkbenchFromSpatial(saved).tabs.T!.regions.C).toMatchObject(file('C'));
+    } finally { release(); client.dispose(); }
+  });
+
   it('observes a different filesystem owner without an App or shared in-memory listeners', async () => {
     const store = await owner(), graph = desktopSpatialGraph(workbench(), []);
     await store.commit({ expectedRevision: 0, graph });
