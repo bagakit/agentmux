@@ -2542,7 +2542,8 @@ export type AppState = GitReadingActions & {
     /** A normal Browser opens in this exact Profile instead of the default one. */
     profileId?: string,
     /** The original Survey preparation performs one explicit membership change. */
-    surveyPreparation?: { onCreated(browser: BrowserSnapshot): void }
+    surveyPreparation?: { onCreated(browser: BrowserSnapshot): void } |
+      { restore: NonNullable<import('./lib/survey-browser-creation').SurveyBrowserPreparation['createdBrowser']>; zoneId: string }
   ): Promise<void>
   openHttpLink(origin: OpenHttpLinkOrigin, url: string, destination: OpenDestination, presentation?: Pick<WorkbenchPresentation, 'surface' | 'onSelectRegion'>): Promise<void>
   /**
@@ -15727,17 +15728,25 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }))
       get().selectMainRegion({ displayWorkspaceId: displayWorkspaceId!, groupId: tabGroupId, tabId, regionId }, state.workbenchSpaceSelection)
     }
+    const recovery = surveyPreparation && 'restore' in surveyPreparation ? surveyPreparation : null
     const opening = trackBrowserCreation(regionId)
     try {
       let browser: BrowserSnapshot
       try {
-        browser = capsuleId
+        browser = recovery ? await api.browser.restore(regionId, { liveOnly: true, workspaceId, profileId: recovery.restore.profileId,
+          mode: recovery.restore.mode, viewport: 'responsive' }) : capsuleId
           ? await api.browser.create(regionId, url, workspaceId, undefined, mode, undefined, capsuleId)
           : await api.browser.create(regionId, url, workspaceId, mode === 'private' ? undefined : profileId, mode)
       } finally { opening.finish() }
       if (browser.id !== regionId) throw new Error('Main returned another Browser. Its original page is kept and was not attached here.')
       const page = opening.page(browser)
-      surveyPreparation?.onCreated(browser)
+      if (recovery) {
+        const original = recovery.restore
+        if (![browser, page].every(candidate => candidate.id === original.id && candidate.mode === original.mode &&
+            candidate.profileId === original.profileId && candidate.navigationId === original.navigationId &&
+            candidate.presentationOwnerId === original.presentationOwnerId))
+          throw new Error('The original Browser changed before it could reconnect. The current page is kept.')
+      } else if (surveyPreparation && 'onCreated' in surveyPreparation) surveyPreparation.onCreated(browser)
       const surface: BrowserWorkbenchSurface = {
         ...page,
         regionId,
@@ -15754,6 +15763,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (
           currentOwner?.tab.id !== tabId ||
           currentOwner.surface !== pendingLauncher ||
+          recovery && (currentOwner.tab.space?.zoneId !== recovery.zoneId || currentOwner.tab.workspaceId !== workspaceId ||
+            Object.keys(currentOwner.tab.regions).length !== 1 || !current.layouts[displayWorkspaceId!]?.groups.some(group =>
+              group.id === tabGroupId && group.tabOrder.includes(tabId))) ||
           !workbenchViewCloseAllowsView(current.closingWorkbenchViews, currentOwner.tab.id)
         ) return current
         attached = true
@@ -15767,6 +15779,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         }
       })
       if (!attached) {
+        if (recovery) throw new Error('The original location changed. The existing Browser is kept.')
         const existing = findWorkbenchRegion(get().tabs, regionId)?.surface
         if (existing?.kind === 'browser' && existing.browserId === browser.id) {
           throw new Error('This Browser is already attached to the original Region. Its current page is kept.')

@@ -69,6 +69,7 @@ import type {
   BrowserProfileClearSiteApproval, BrowserProfileDeleteApproval, BrowserProfileEdit,
   BrowserInputHistoryTarget,
   BrowserInputHistoryScope,
+  BrowserRestoreInput,
   BrowserViewport,
   ZoomCommand,
   CreateWorktreeForBranchInput,
@@ -1129,7 +1130,7 @@ const api: AgentMuxPreloadApi = {
       return () => ipcRenderer.off(BROWSER_PAGE_KEY_CHANNEL, wrapped)
     },
     release: (id: string, navigationId: string) => ipcRenderer.invoke('browser:release', id, navigationId),
-    restore: (id: string, input: { workspaceId: string | null; profileId: string | null; mode?: import('@agentmux/core').AgentMuxBrowserMode; viewport: BrowserViewport }) =>
+    restore: (id: string, input: BrowserRestoreInput) =>
       ipcRenderer.invoke('browser:restore', id, input),
     close: (id: string) => ipcRenderer.invoke('browser:close', id),
     onEvent(listener: (event: BrowserEvent) => void) {

@@ -1839,6 +1839,10 @@ const mockApi: AgentMuxDesktopApi = {
     restore: async (id, input) => {
       if (!isBrowserViewport(input.viewport)) throw new Error('Unknown browser viewport or invalid dimensions')
       const current = mockBrowsers.get(id)
+      if (input.liveOnly) {
+        if (!current) throw new Error('The original page is no longer active. Its address was not reopened.')
+        return structuredClone(current)
+      }
       if (!current) {
         const browser: BrowserSnapshot = {
           id,

@@ -2,6 +2,7 @@ import type { AgentMuxSurveyPageAdmission, AgentMuxZoneFact } from '@agentmux/co
 import type { AppState } from '../store'
 import type { BrowserSnapshot } from '../../../shared/contracts'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
+import { sameSpatialValue } from './spatial-merge'
 import type { WorkbenchSurface } from './workbench-tabs'
 import { admitPreparedSurveyPage, type SurveyMembershipGeneration } from './survey-profile-binding'
 
@@ -23,12 +24,27 @@ export type SurveyBrowserPreparation = {
   url: string
   entry: 'page' | 'research'
   membership: SurveyMembershipGeneration
-  createdBrowser?: Pick<BrowserSnapshot, 'id' | 'profileId' | 'mode' | 'navigationId'>
+  createdBrowser?: Pick<BrowserSnapshot, 'id' | 'profileId' | 'mode' | 'navigationId' | 'presentationOwnerId'>
   researchCollected?: boolean
   admission?: AgentMuxSurveyPageAdmission
   reference: WorkbenchProjectionSelection | null
   surface: WorkbenchSurface | null
 }
+/** Reconnect only Main's original live page. Display recovery cannot repeat registration. */
+export async function reattachSurveyBrowser(state: SurveyBrowserCreationState, preparation: SurveyBrowserPreparation) {
+  const { createdBrowser, reference, surface, zone } = preparation
+  const tab = reference && state.tabs[reference.tabId]
+  if (!createdBrowser || !reference || createdBrowser.id !== reference.regionId ||
+      createdBrowser.mode !== preparation.mode || preparation.profileId !== undefined && createdBrowser.profileId !== preparation.profileId ||
+      !tab || tab.workspaceId !== zone.workspaceId || tab.space?.zoneId !== zone.zoneId || Object.keys(tab.regions).length !== 1 ||
+      surface?.kind !== 'launcher' || !sameSpatialValue(surface, tab.regions[reference.regionId])) {
+    throw new Error('The original page binding is unconfirmed. Its exact reference is kept; this action cannot select a replacement Browser.')
+  }
+  await state.createBrowser(reference.groupId, { tabId: reference.tabId, regionId: reference.regionId }, preparation.url,
+    undefined, zone.workspaceId, reference.displayWorkspaceId, preparation.mode, undefined, preparation.profileId,
+    { restore: createdBrowser, zoneId: zone.zoneId })
+}
+
 export async function createSurveyBrowser({ get, prepareZone, checkpointPreparation }: SurveyBrowserCreationPorts, input: {
   workspaceId: string
   url: string
@@ -71,7 +87,7 @@ export async function createSurveyBrowser({ get, prepareZone, checkpointPreparat
   if (surface?.kind === 'browser' && !attached) {
     throw new Error('Another Browser now occupies this original preparation. Both identities are kept; this retry cannot adopt or replace it.')
   }
-  if (!attached && (tab?.space?.zoneId !== preparation.zone.zoneId || Object.keys(tab.regions).length !== 1 ||
+  if (!attached && !preparation.createdBrowser && (tab?.space?.zoneId !== preparation.zone.zoneId || Object.keys(tab.regions).length !== 1 ||
     surface !== preparation.surface || preparation.surface?.kind !== 'launcher')) {
     throw new Error('The original preparation is unavailable or has changed. Its content and exact reference are kept; review it before retrying.')
   }
@@ -81,7 +97,7 @@ export async function createSurveyBrowser({ get, prepareZone, checkpointPreparat
     const confirmed = confirmedTab?.regions[reference.regionId]
     if (confirmed?.kind !== 'browser' || confirmedTab?.space?.zoneId !== prepared.zone.zoneId ||
       !prepared.createdBrowser || confirmed.browserId !== prepared.createdBrowser.id) {
-      throw new Error('The original Browser owner has not confirmed attachment. Recover this same page.')
+      throw new Error('The page opened, but Survey couldn’t confirm its place in this tab.')
     }
     const browser = prepared.createdBrowser
     if (browser.mode !== prepared.mode || prepared.profileId !== undefined && browser.profileId !== prepared.profileId) {
@@ -91,12 +107,14 @@ export async function createSurveyBrowser({ get, prepareZone, checkpointPreparat
   }
   // Navigation uses the exact locally placed Region and Main-owned Profile. Saving that
   // position can run while the same page loads; it only gates the successful receipt.
-  const navigation = attached ? Promise.resolve() : get().createBrowser(reference.groupId,
+  const navigation = attached ? Promise.resolve() : prepared.createdBrowser ? reattachSurveyBrowser(get(), prepared)
+    : get().createBrowser(reference.groupId,
     { tabId: reference.tabId, regionId: reference.regionId }, prepared.url,
     undefined, input.workspaceId, reference.displayWorkspaceId, prepared.mode, undefined, prepared.profileId, {
       onCreated(browser) {
         // Freeze only the original Main receipt, never a later Region occupant.
-        prepared.createdBrowser ??= { id: browser.id, mode: browser.mode, profileId: browser.profileId, navigationId: browser.navigationId }
+        prepared.createdBrowser ??= { id: browser.id, mode: browser.mode, profileId: browser.profileId, navigationId: browser.navigationId,
+          ...(browser.presentationOwnerId ? { presentationOwnerId: browser.presentationOwnerId } : {}) }
       }
     })
   const visible = navigation.then(() => { confirmAttachment(); input.onPrepared(prepared) })

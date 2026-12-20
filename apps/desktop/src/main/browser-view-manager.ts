@@ -87,6 +87,7 @@ import {
   type BrowserZoomStep,
   type BrowserFindInPageRequest,
   type BrowserFindInPageResult,
+  type BrowserRestoreInput,
   type BrowserViewport,
   type BrowserOperator,
   type BrowserActivityState
@@ -429,13 +430,6 @@ type BrowserCreationFacts = Pick<BrowserColdDescriptor, 'agent' | 'warning' | 's
 
 type ClosingBrowserView = Pick<ReleasedBrowser, 'id' | 'workspaceId' | 'storage' | 'requestedUrl' | 'viewport'> & { view: WebContentsView }
 const NATIVE_CLOSE_WARNING = 'Native page cleanup is unconfirmed. Its resource ownership is retained.'
-
-type BrowserRestoreInput = {
-  workspaceId: string | null
-  profileId: string | null
-  mode?: AgentMuxBrowserMode
-  viewport: BrowserViewport
-}
 
 type PendingProfileSwitch = {
   browserId: string
@@ -1998,6 +1992,8 @@ export class BrowserViewManager {
   async restore(id: string, input?: Partial<BrowserRestoreInput>): Promise<BrowserSnapshot> {
     if (input?.viewport !== undefined && !isBrowserViewport(input.viewport)) throw new Error('Unknown browser viewport or invalid dimensions')
     const existing = this.entries.get(id)
+    if (input?.liveOnly && (!existing || existing.releaseAttempt?.pending))
+      throw new Error('The original page is no longer active. Its address was not reopened.')
     if (existing) {
       this.assertWorkspaceBinding(existing.workspaceId, input?.workspaceId ?? null)
       if (existing.releaseAttempt?.pending) await this.prepareForConsumption(id)

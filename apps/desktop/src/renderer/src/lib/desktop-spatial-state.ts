@@ -385,7 +385,7 @@ export class DesktopSpatialPersistence {
   private state: AgentMuxSpatialState | null = null;
   // Exact resource readers can observe ahead without consuming the UI's apply frontier.
   private applied: AgentMuxSpatialState | null = null;
-  private incompleteBaseline: AgentMuxSpatialGraph | null = null;
+  private incompleteBaseline: { visible: AgentMuxSpatialGraph; projected: AgentMuxSpatialGraph } | null = null;
   private readConfirmed = false;
   /** One original document, before any work done offline has been merged into it. */
   onLateRead?: (original: AgentMuxSpatialState) => void;
@@ -534,7 +534,11 @@ export class DesktopSpatialPersistence {
   private captureGraph(state: Parameters<DesktopSpatialPersistence['capture']>[0], previous: AgentMuxSpatialGraph | null, removed: ReadonlySet<string>) {
     const graph = desktopSpatialGraph(state, Object.values(state.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? []),
       previous, removed);
-    return this.incompleteBaseline && previous ? reconcileSpatialGraphs(this.incompleteBaseline, graph, previous).graph : graph;
+    // Only reconcile gaps in the projection the user actually saw. A newer
+    // subscription may already contain our in-flight Launcher. Its Browser
+    // attachment belongs to the later edit merged by flush(), not a conflict.
+    const gap = this.incompleteBaseline;
+    return gap && previous ? reconcileSpatialGraphs(gap.visible, graph, gap.projected).graph : graph;
   }
   /** Exact keys whose local intent conflicts with another writer's committed value. */
   get conflicts(): SpatialConflict[] { return [...this.retained.values()]; }
@@ -667,8 +671,9 @@ export class DesktopSpatialPersistence {
   projectWorkbench(graph: AgentMuxSpatialGraph, baseline: AgentMuxSpatialGraph | null) {
     const unavailable = new Set<string>();
     const persisted = desktopWorkbenchFromSpatial(graph, id => unavailable.add(id));
-    const visible = this.incompleteBaseline ?? baseline;
-    this.incompleteBaseline = visible && unavailable.size ? visibleProjectionBaseline(graph, visible, unavailable) : null;
+    const prior = this.incompleteBaseline?.visible ?? baseline;
+    const visible = prior && unavailable.size ? visibleProjectionBaseline(graph, prior, unavailable) : null;
+    this.incompleteBaseline = visible ? { visible, projected: graph } : null;
     return { persisted, unavailable };
   }
   private publish(state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null, projection?: AgentMuxSpatialGraph, origin?: 'close'): void {

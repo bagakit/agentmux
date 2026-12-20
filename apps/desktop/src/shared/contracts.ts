@@ -1560,6 +1560,15 @@ export type BrowserFindInPageResult =
 /** Durable original remote owner; a locator alone never grants document authority. */
 export type CapsuleRemoteSource = { hostId: string; runtimeId: string }
 
+export type BrowserRestoreInput = {
+  workspaceId: string | null
+  profileId: string | null
+  mode?: import('@agentmux/core').AgentMuxBrowserMode
+  viewport: BrowserViewport
+  /** Observe an existing owner without loading a retained URL or allocating another view. */
+  liveOnly?: true
+}
+
 export type BrowserSnapshot = {
   id: string
   /** Live Main lease owner. Absent on cold descriptions, never persisted or used as an input grant. */
@@ -2695,12 +2704,7 @@ export type AgentMuxDesktopApi = {
     /** Release only the Main-owned native page surface; the Renderer Region remains present. */
     release(id: string, navigationId: string): Promise<import('@agentmux/core').AgentMuxBrowserReleaseReceipt>
     /** Rebuild a previously released native page from the retained Region projection. */
-    restore(id: string, input: {
-      workspaceId: string | null
-      profileId: string | null
-      mode?: import('@agentmux/core').AgentMuxBrowserMode
-      viewport: BrowserViewport
-    }): Promise<BrowserSnapshot>
+    restore(id: string, input: BrowserRestoreInput): Promise<BrowserSnapshot>
     close(id: string): Promise<void>
     onEvent(listener: (event: BrowserEvent) => void): () => void
   }

@@ -17,7 +17,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import type { SurveyBrowserPreparation } from '../lib/survey-browser-creation'
+import { reattachSurveyBrowser, type SurveyBrowserPreparation } from '../lib/survey-browser-creation'
 import { isSurveyPage, surveyCatalogScope, surveyPageOwner, type SurveyPageSelection } from '../lib/survey-page-references'
 import { surveyPageReuseCandidates } from '../lib/survey-page-navigation'
 import { surveyPageHints, surveyPageSite, surveyPageTitle } from '../lib/survey-page-labels'
@@ -214,7 +214,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       setError('Removing this Survey reference is unconfirmed. Its original page and current selection are kept; read the original Survey list before another action.')
     }
   }
-  const [creationNotice, setCreationNotice] = useState<string | null>(null)
+  const [reconnected, setReconnected] = useState<SurveyBrowserPreparation | null>(null)
   const [capture, setCapture] = useState<{ title: string; sources: TopicKnowledgeSource[]; noteIds: string[] } | null>(null)
   const [recallCapture, setRecallCapture] = useState<RecallCaptureTarget | null>(null)
   const [locationChoice, setLocationChoice] = useState<{ kind: 'note' | 'agent' | 'browser' | 'tab'; zoneId: string; choices: WorkbenchProjectionSelection[] } | { kind: 'close'; zoneId: string; subject: string; choices: WorkbenchProjectionSelection[] } | { kind: 'close-page'; page: SurveyPageSelection; choices: WorkbenchProjectionSelection[] } | null>(null)
@@ -520,7 +520,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     }
     const startedIntent = intent.current
     let original = newItem ? null : failedCreation.current
-    setOpening(true); setError(null)
+    setOpening(true); setError(null); setReconnected(null)
     // A confirmed attachment can be displayed while its position and list entry are still being saved.
     function onPrepared(value: SurveyBrowserPreparation) {
       original = value
@@ -540,13 +540,13 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       })
       const admission = preparation.admission
       failedCreation.current = admission?.issues.length ? preparation : null
-      setCreationNotice(null)
       if (admission?.issues.length) setError('The page is available. ' + admission.issues.map(issue => issue.message).join(' '))
     } catch (cause) {
       if (original) failedCreation.current = original
-      setError(originalBrowser(original)
-        ? `The page is available. ${presentError(cause)}`
-        : `Browser could not open: ${presentError(cause)}. Your input and original work surface are kept; retry here.`)
+      const issue = presentError(cause)
+      if (originalBrowser(original)) setError('The page is available. ' + issue)
+      else if (original?.createdBrowser) setError(issue)
+      else setError('Browser could not open. ' + issue + ' Your input and original work surface are kept.')
     } finally { setOpening(false) }
   }
 
@@ -561,8 +561,20 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       (browser.mode !== 'normal' || browser.profileId) ? browser : null
   }
 
-  function showOriginalPage(): void {
-    const browser = originalBrowser(failedCreation.current)
+  async function showOriginalPage(): Promise<void> {
+    const original = failedCreation.current
+    if (original && !originalBrowser(original)) {
+      const before = useAppStore.getState(), started = ++intent.current
+      setOpening(true)
+      try { await reattachSurveyBrowser(before, original) }
+      catch (cause) { if (intent.current === started) setError(presentError(cause)); return }
+      finally { setOpening(false) }
+      const after = useAppStore.getState()
+      if (started !== intent.current || original !== failedCreation.current || before.surveyZoneSelection !== after.surveyZoneSelection ||
+          before.surveyProfileView !== after.surveyProfileView || before.mainSurface !== after.mainSurface) return
+      if (!original.admission) { setError(null); setReconnected(original) }
+    }
+    const browser = originalBrowser(original)
     if (!browser) {
       setError('The original page binding is unconfirmed. Its exact reference is kept; this action cannot select a replacement Browser.')
       return
@@ -1022,6 +1034,9 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     <button type="button" aria-label="Cancel content selection" onClick={cancelSelection}>Cancel</button>
   </div> : null
 
+  const recoveringSelection = !!error && !!pageSelection && !pageSelection.presentation &&
+    failedCreation.current?.reference?.regionId === pageSelection.regionId &&
+    failedCreation.current.createdBrowser?.id === pageSelection.browserId && !projection
   const returnInTools = Boolean(windowChrome && controlsCoverPage && workspace && toolsOpen)
   const windowControlsInset = nativeWindowControls ? <span className="survey-window-controls-inset" aria-hidden="true" /> : undefined
 
@@ -1125,11 +1140,16 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     </nav>
     <div className="survey-content">
       <div className="survey-page-content" inert={controlsCoverPage} aria-hidden={controlsCoverPage}>
+        {reconnected && reconnected === failedCreation.current && pageSelection?.regionId === reconnected.reference?.regionId &&
+          pageSelection?.browserId === reconnected.createdBrowser?.id && projection ? <div className="survey-relation-notice" role="status">
+            The original page is open. It hasn’t been added to the Survey list yet.{' '}
+            <Button type="button" variant="secondary" disabled={opening} onClick={() => void openBrowser(reconnected.url)}>Add to Survey</Button>
+          </div> : null}
         {error ? <div className="survey-error" role="alert">
           <span>{error}</span>
           <div className="survey-error__actions">
             {failedCreation.current?.createdBrowser ? <Button type="button" disabled={opening} onClick={showOriginalPage}>Show original page</Button> : null}
-            {failedCreation.current && !failedCreation.current.admission?.issues.some(issue => issue.code === 'SURVEY_PAGE_MEMBERSHIP_SUPERSEDED') ? <Button type="button" disabled={opening} onClick={() => void openBrowser(query.trim() ? query : 'about:blank')}>{failedCreation.current.admission ? 'Retry Survey registration' : 'Retry original item'}</Button> : null}
+            {failedCreation.current && !failedCreation.current.admission?.issues.some(issue => issue.code === 'SURVEY_PAGE_MEMBERSHIP_SUPERSEDED') ? <Button type="button" disabled={opening} onClick={() => void openBrowser(query.trim() ? query : 'about:blank')}>{failedCreation.current.admission ? 'Retry Survey registration' : recoveringSelection ? 'Reconnect and add to Survey' : 'Retry original item'}</Button> : null}
           </div>
         </div> : null}
         {Object.entries(itemBrowserRecoveries).map(([key, recovery]) => <div key={key} className="survey-error" role="alert" data-survey-browser-recovery={recovery.preparation.reference?.regionId}>
@@ -1143,7 +1163,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
             visible={visible && !controlsCoverPage} leadingChrome={windowControlsInset} creating={opening}
             onClose={() => closePage(pageSelection)} onCreate={() => void openBrowser('about:blank', true)} /> : null}
           leadingChrome={windowControlsInset} onCreateTab={groupId => void newBrowserTab(projection.displayWorkspaceId, groupId)} />
-          : <div role="status" className="survey-relation-notice">
+          : recoveringSelection ? null : <div role="status" className="survey-relation-notice">
             {pageSelection.presentation ? <>The selected Tab location is not confirmed. The original Browser and saved selection are kept.
               <button type="button" className="note-text-button" onClick={() => setSelection({ kind: 'page', regionId: pageSelection.regionId, browserId: pageSelection.browserId })}>Show original page</button></>
               : 'The original Browser Region is not confirmed. Its page reference is kept; inspect the same Region and Browser before choosing its original location.'}
