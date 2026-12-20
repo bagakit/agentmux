@@ -189,3 +189,22 @@ it('parses only nonempty Markdown cells once as literal columns and attachment o
     expect(parse).toHaveBeenCalledTimes(1)
   }
 })
+
+it('uses the block layout once while preserving structural line breaks in copy and search', () => {
+  const br = { kind:'text',text:'\n' } as const
+  const parts: ContextMessagePart[] = [
+    { kind:'text',text:'标题',style:{role:'title'},disclosure:{size:6,expanded:false} },
+    br, { kind:'columns',sizes:[1,1] }, { kind:'text',text:'第一列' }, { kind:'text',text:'第二列' }, br, { kind:'text',text:'尾注' }
+  ]
+  const reading = reader(parts)
+  expect(reading.text).toBe('标题\n第一列\n第二列\n尾注')
+  const html = renderToStaticMarkup(<ConversationParts reading={reading} term="第二列" openLink={async () => {}} renderResource={() => null} />)
+  const view = new Window()
+  try {
+    const root = view.document.createElement('div')
+    root.innerHTML = html
+    expect(root.querySelector('details[open] mark')?.textContent).toBe('第二列')
+    expect(root.querySelector('summary')?.nextSibling?.textContent).toBe('第一列第二列')
+    expect(root.querySelector('.conversation-columns')?.nextSibling?.textContent).toBe('尾注')
+  } finally { view.close() }
+})

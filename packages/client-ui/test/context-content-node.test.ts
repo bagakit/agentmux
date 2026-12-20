@@ -98,3 +98,26 @@ it('scans one complete prose run and checks the resource list once regardless of
     expect(hidden).not.toHaveBeenCalled()
   }
 })
+
+it('reads every nested column once and keeps links, words and attachment positions separate', () => {
+  const scan = vi.spyOn(tokens, 'terminalUriTokens')
+  for (const count of [2, 64]) {
+    scan.mockClear()
+    const resources = vi.fn(() => ['visible'])
+    const event: ContextSignal = { ...message, kind:'card', get resources() { return resources() } }
+    const parts: ContextMessagePart[] = [{kind:'columns',sizes:Array(count).fill(4)}]
+    for (let n = 0; n < count; n++) parts.push(
+      {kind:'columns',sizes:[1,2]},
+      {kind:'text',text:'https://example.org/'+n},
+      {kind:'text',text:'附件'},
+      {kind:'file',resourceId:'visible',name:'稿件'}
+    )
+    const links = Array.from({length:count}, (_, n) => 'https://example.org/'+n)
+    expect(readContextContent(event,parts)).toEqual({
+      text:links.map(link => link+'\n附件稿件').join('\n'), links,
+      media:links.map(() => ({kind:'file',name:'稿件'}))
+    })
+    expect(scan.mock.calls.map(([value]) => value)).toEqual(links)
+    expect(resources).toHaveBeenCalledOnce()
+  }
+})
