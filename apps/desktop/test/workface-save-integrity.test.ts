@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { deferred } from './helpers/deferred'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -892,13 +893,22 @@ describe('a stalled or failing background save is visible while the user works',
     const store = await owner()
     await store.commit({ expectedRevision: 0, graph: derive(['a']) })
     const clock = testClock(), warnings: unknown[] = []
+    const landed = deferred<void>()
     let commits = 0
-    const persistence = new DesktopSpatialPersistence({ read: () => store.read(), onChange: listener => store.subscribe(listener),
-      commit: async input => { if (++commits > 1) return store.commit(input); await store.commit(input); return new Promise(() => {}) } },
-    error => warnings.push(error), clock)
+    const persistence = new DesktopSpatialPersistence({
+      read: () => store.read(), onChange: listener => store.subscribe(listener),
+      commit: input => {
+        const write = store.commit(input)
+        if (++commits > 1) return write
+        // The test observes completion on disk. The client never sees this first reply.
+        void write.then(() => landed.resolve(), landed.reject)
+        return new Promise(() => {})
+      }
+    }, error => warnings.push(error), clock)
     await persistence.read()
     persistence.stage(derive(['a', 'b']))
-    await expect.poll(async () => (await store.read())!.graph.tabs.map(tab => tab.tabId)).toEqual(['a', 'b'])
+    await landed.promise
+    expect((await store.read())!.graph.tabs.map(tab => tab.tabId)).toEqual(['a', 'b'])
     await clock.advance(SAVE_STALL_AFTER_MS)
     // Only the lost reply is stalled. Let the automatic re-read finish without
     // advancing the watchdog across healthy disk I/O or requesting another save.
