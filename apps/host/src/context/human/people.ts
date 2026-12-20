@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { observeRead, type ContextHistoryFormat, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
+import { isDetailedHistory, observeRead, type ContextHistoryFormat, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
 import { validProfileAvatar } from './profile.js'
 import { historyPage } from './signals.js'
 import { sourceKey, type PersonalSources } from './sources.js'
@@ -112,7 +112,7 @@ export class PersonalPeople {
         } catch {}
       }
       if (!tables.has('personal_people')) return [...people.values()]
-      const rows = directoryRows(this.db, account, ids, tables.has('personal_people_details'), rich === 'detailed')
+      const rows = directoryRows(this.db, account, ids, tables.has('personal_people_details'), isDetailedHistory(rich))
       let budget = 256 * 1024
       for (const row of rows) {
         const senderId = String(row.sender)

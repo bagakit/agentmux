@@ -1,6 +1,6 @@
 import { withoutLabels } from '../human/signals.js'
 import { messageResource } from '../human/message-resource.js'
-import { AgentMuxError, isHumanSourceMethod, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
+import { AgentMuxError, isHumanSourceMethod, isStyledHistory, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -49,7 +49,7 @@ export class ContextMux implements UserContextPort {
   close() { this.checks.close(); this.store.close() }
   receiving(id: string, revision?: number) { return this.store.receiving(id,revision) }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
-  private readonly project = (adapterId: string, event: ContextSignal) => this.adapters.messageParts(adapterId,event,'detailed')
+  private readonly project = (adapterId: string, event: ContextSignal) => this.adapters.messageParts(adapterId,event,'structured')
 
   private describeSource<T extends HumanSource>(saved: T, rich?: HumanSource['canReadRichHistory']): T {
     const backgroundSource = this.adapters.backgroundSource(saved.source)
@@ -143,7 +143,7 @@ export class ContextMux implements UserContextPort {
       }
       case 'context.sources': {
         const { source, after, previews, order, rich } = input as UserContextParamsMap['context.sources']
-        const project = rich === 'styled' || rich === 'detailed' ? this.adapters.messageParts : undefined
+        const project = isStyledHistory(rich) ? this.adapters.messageParts : undefined
         let budget = 256 * 1024
         const preview = (row: HumanSource) => {
           const avatarDataUrl = previews && this.store.avatars.read(row.source, budget)

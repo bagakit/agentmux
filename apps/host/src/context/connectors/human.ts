@@ -1,5 +1,5 @@
 import { dirname, isAbsolute } from 'node:path'
-import { AgentMuxError, legacyContextParts, type ContextHistoryFormat, type ContextSignal, type ContextCapability, type ContextSource, type UserContextChannel } from '@agentmux/core'
+import { AgentMuxError, isDetailedHistory, legacyContextParts, type ContextHistoryFormat, type ContextSignal, type ContextCapability, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { agentContextCapabilities, createUserContextChannels } from '@agentmux/connectors'
 
 const discoveryMethods = {
@@ -45,10 +45,12 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
     },
     messageParts(adapterId: string, event: ContextSignal, rich: ContextHistoryFormat | false = false) {
       if (event.deleted || event.retained || event.kind === 'document') return
-      const parts = resolve(adapterId)?.messageParts?.(event, rich === 'detailed' ? 'styled' : rich)
+      const channel = resolve(adapterId)
+      const format = rich === 'detailed' || rich === 'structured' && !channel?.structuredParts ? 'styled' : rich
+      const parts = channel?.messageParts?.(event, format)
       if (!parts) return
       if (!rich) return legacyContextParts(parts)
-      if (rich === 'detailed' || !parts.some(part => 'disclosure' in part)) return parts
+      if (isDetailedHistory(rich) || !parts.some(part => 'disclosure' in part)) return parts
       return parts.map(part => {
         if (!('disclosure' in part)) return part
         const { disclosure: _, ...visible } = part

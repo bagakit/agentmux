@@ -113,7 +113,7 @@ export function restrictExistingSummaries(db: DatabaseSync, key: string, events:
 
 // Same native version, same original payload. A fuller projection can supply
 // missing attributes, never replace existing evidence or classify a live event.
-const personalDetails = ['senderName','threadId','parentId','mentions','mentionLabels'] as const
+const personalDetails = ['senderName','threadId','parentId','mentions','mentionLabels','nativeType'] as const
 const sharedDetails = ['mentions'] as const
 type ResourceKeys = UserContextChannel['resourceKeys']
 function refreshedResources(saved: ContextSignal, item: ContextSignal, resourceKeys: ResourceKeys) {
@@ -375,7 +375,7 @@ export function historyPage(db: DatabaseSync, key: string, after: number | undef
 
 // Channel-only evidence must not change the strict public history/read shape.
 export function personalSignal({edited:_,automationEvent:__,...signal}:ContextSignal) { return signal }
-export function withoutLabels<T extends ContextSignal>({mentionLabels:_,...signal}:T) { return signal }
+export function withoutLabels<T extends ContextSignal>({mentionLabels:_,nativeType:__,...signal}:T) { return signal }
 export function publicSignal(event:ContextSignal) { return withoutLabels(personalSignal(event)) }
 
 // An empty mentions list records native mentions without a resolved recipient.

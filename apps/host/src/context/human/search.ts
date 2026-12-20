@@ -16,7 +16,7 @@ type Candidate = Position & { channel: Channel }
 
 const scanLimit = 100
 const snippetLimit = 512
-const projectionVersion = 1
+const projectionVersion = 2
 
 export const searchSchema = `
   CREATE TABLE IF NOT EXISTS personal_search_epoch AS SELECT randomblob(16) AS token;

@@ -92,6 +92,7 @@ type SourceEntry = SourceRow & { earliestAt: number | null; latestAt: number | n
 type Project = (adapterId: string, event: ContextSignal, rich: 'styled') => ContextMessagePart[] | undefined
 
 function captionPart(part: ContextMessagePart) {
+  if (part.kind === 'columns') return ' '
   if (part.kind === 'table') return ` ${part.header.join(' ')} `
   if (!('text' in part)) return ` ${part.name ?? ''} `
   if (part.kind === 'text' && part.format === 'markdown') return ` ${markdownCaption(part.text)} `
