@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
-import { useAppStore } from '../src/renderer/src/store'
+import { currentCoreSpatialGraph, useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { hydratePersistedTab } from '../src/renderer/src/lib/workbench-persistence'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
@@ -79,6 +79,41 @@ it('recovers the original Agents once when only the later Core spatial read can 
  await useAppStore.getState().refreshSpatialState()
  expect(api.sessions.recover).toHaveBeenCalledTimes(ids.length)
  expect(write).not.toHaveBeenCalled()
+})
+it.each(['during configuration', 'after the shell opens'])('does not recover from a change notice %s before the original read succeeds', async phase => {
+ vi.mocked(api.spatial.read).mockRejectedValueOnce(new Error('Spatial owner unavailable'))
+ const revisions: number[] = []
+ vi.mocked(api.spatial.onChange).mockImplementation(listener => spatial.subscribe(state => {
+  revisions.push(state.revision)
+  listener(state)
+ }))
+ const change = async () => {
+  const saved = (await spatial.read())!
+  const group = saved.graph.layouts.workspace!.groups[0]!
+  group.activeTabId = group.tabOrder.find(id => id !== group.activeTabId)!
+  await spatial.commit({ expectedRevision: saved.revision, graph: saved.graph })
+ }
+ if (phase === 'during configuration') vi.mocked(api.config.get).mockImplementationOnce(async () => {
+  await change()
+  return config
+ })
+ await initialize()
+ if (phase === 'after the shell opens') {
+  await change()
+  useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
+   type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
+   evidence: { source: 'agentmux', observedAt: now + 1 }
+  } })
+  await settle()
+ }
+ expect(revisions).toContain(2)
+ expect(Object.keys(useAppStore.getState().tabs)).toEqual(ids.map(id => 'tab-' + id))
+ expect(api.sessions.recover).not.toHaveBeenCalled()
+ expect(currentCoreSpatialGraph()).toBeNull()
+ await useAppStore.getState().retryWorkbenchSave()
+ await vi.waitFor(() => expect(api.sessions.recover).toHaveBeenCalledTimes(ids.length))
+ expect(vi.mocked(api.sessions.recover).mock.calls.map(([control, , , options]) => [control, options]))
+   .toEqual(ids.map(id => [session(id).control, { trigger: 'startup' }]))
 })
 it('a retained-History metadata reader cannot hold already confirmed startup recovery',async()=>{
  const before=useAppStore.getState(), original=before.restoredWorkbench!

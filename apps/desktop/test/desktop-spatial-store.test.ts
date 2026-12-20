@@ -9,7 +9,7 @@ import { createWorkspaceLayout, setWorkbenchRegionSplitRatio } from '@agentmux/l
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs';
 import { desktopSpatialGraph, SAVE_STALL_AFTER_MS } from '../src/renderer/src/lib/desktop-spatial-state';
 import { api } from '../src/renderer/src/lib/api';
-import { useAppStore } from '../src/renderer/src/store';
+import { currentCoreSpatialGraph, useAppStore } from '../src/renderer/src/store';
 import { clientIncidentDispatcher } from '../src/renderer/src/lib/client-incident-recorder';
 import type { AppConfig, SessionSnapshot, RuntimeSnapshot, AgentTimelineSnapshot } from '../src/shared/contracts';
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses';
@@ -369,6 +369,38 @@ describe('actual Desktop Store spatial cutover', () => {
       expect(write.graph.tabLayouts.file!.root).toHaveProperty('ratio', 0.8);
     }
     expect((await store.read())!.graph.layouts.resource!.groups[0]!.tabOrder).toEqual(['file', launcher]);
+  });
+  it('shows the original Tab before the merged save answers and keeps both newer edits', async () => {
+    const store = await fixture(), graph = desktopSpatialGraph(workbench('Original'), []);
+    await store.commit({ expectedRevision: 0, graph });
+    vi.mocked(api.spatial.read).mockRejectedValueOnce(new Error('Original owner offline'));
+    useAppStore.setState({ config, sessions: [], tabs: {}, layouts: { resource: createWorkspaceLayout('group') },
+      restoredWorkbench: { tabs: {}, layouts: { resource: createWorkspaceLayout('group') } } });
+    disposers.push(await useAppStore.getState().initialize());
+    const open = () => useAppStore.getState().openLauncher({ workspaceId: 'resource', tabGroupId: 'group', reveal: false });
+    open();
+    const entered = deferred<void>(), release = deferred<void>();
+    vi.mocked(api.spatial.commit).mockImplementationOnce(async input => {
+      entered.resolve();
+      await release.promise;
+      return store.commit(input);
+    });
+    const retry = useAppStore.getState().retryWorkbenchSave();
+    await entered.promise;
+    const visible = useAppStore.getState().layouts.resource!.groups[0]!.tabOrder;
+    const confirmed = currentCoreSpatialGraph();
+    open();
+    const edited = useAppStore.getState().layouts.resource!.groups[0]!.tabOrder;
+    release.resolve();
+    await retry;
+    const saved = (await store.read())!.graph;
+    expect(confirmed!.layouts.resource!.groups[0]!.tabOrder).toEqual(['file']);
+    expect(visible).toContain('file');
+    expect(visible).toHaveLength(2);
+    expect(saved.layouts.resource!.groups[0]!.tabOrder).toEqual(edited);
+    expect(saved.layouts.resource!.groups[0]!.tabOrder).toContain('file');
+    expect(saved.layouts.resource!.groups[0]!.tabOrder).toHaveLength(3);
+    expect(useAppStore.getState().tabs.file!.regions['file-region']).toMatchObject({ path: 'research.md' });
   });
   it.each([1, 256])('projects the latest Core split once despite %i stale notices while loading configuration', async count => {
     const store = await fixture(), work = splitWorkbench(), graph = desktopSpatialGraph(work, []);
