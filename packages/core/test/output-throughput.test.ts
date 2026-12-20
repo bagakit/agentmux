@@ -79,3 +79,37 @@ it('aligns measured input with output bins and rejects divergent totals and leak
     expect(() => parseMachineOutput({ ...value, samples })).toThrow()
   }
 })
+
+it('keeps v1 aggregate coverage and intermediate bucket inputs without inventing report counts', () => {
+  const full = outputThroughput([
+    { ...at(10000, 'a', 10), inputTokens: 0 },
+    { ...at(0, 'a', 20), inputTokens: 50, cachedInputTokens: 25, generationMs: 200 }
+  ], now, 1, ['fixture'], false)
+  const original = full.samples.map(({ at, outputTokens }) => ({ at, outputTokens }))
+  const intermediate = full.samples.map(({ reports: _, ...point }) => point)
+  for (const samples of [original, intermediate]) {
+    const value = { ...snapshot, observation: { ...full, samples } }
+    expect(parseToolkitSnapshot(value)).toStrictEqual(value)
+    expect(parseMachineOutput(value.observation).samples.at(-1)).not.toHaveProperty('reports')
+  }
+
+  const last = original.at(-1)!
+  const replaceLast = (change: object) => original.with(-1, { ...last, ...change })
+  for (const samples of [
+    replaceLast({ outputTokens: 19 }),
+    replaceLast({ at: last.at - 1 }),
+    replaceLast({ outputTokens: -1 }),
+    replaceLast({ source: 'private' }),
+    original.with(-1, full.samples.at(-1)!),
+    full.samples.with(0, { ...full.samples[0]!, reports: 1 }),
+    intermediate.with(-2, original.at(-2)!),
+    intermediate.with(-1, { ...last, input: { tokens: 51, reports: 1 } }),
+    intermediate.with(-1, { ...last, input: { tokens: 50, reports: 1, ...{ source: 'private' } } }),
+    replaceLast({ input: { tokens: 50, reports: 2 } }),
+    full.samples.map(({ input: _, ...point }) => point)
+  ]) {
+    expect(() => parseToolkitSnapshot({ ...snapshot, observation: { ...full, samples } }))
+      .toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  }
+  expect(() => parseMachineOutput({ ...full, samples: original, reports: 1, input: { tokens: 50, reports: 1 } })).toThrow()
+})
