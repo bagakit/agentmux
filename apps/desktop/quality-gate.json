@@ -921,6 +921,7 @@
     "focus-map-camera": "apps/desktop/test/collaboration-map-camera.test.ts",
     "focus-map-geometry": "apps/desktop/test/collaboration-map-geometry.test.ts",
     "amux-memory-bench": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/progression.mjs",
+    "amux-memory-judgment": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/judgment.mjs",
     "amux-memory-follow-up": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/follow-up.mjs",
     "amux-memory-evidence": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/review-progress.mjs",
     "amux-memory-workflows": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/workflow-cases.mjs",
@@ -1934,5 +1935,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "ecf0cb3159fb605deab3d2f4bfe88436cc0d08a006551b92248ef554311fbb1b"
+  "revision": "6f23a075afd7c1fd6ef97374183c2b265f7b8c3490785cb3c1684ddce53e1302"
 }

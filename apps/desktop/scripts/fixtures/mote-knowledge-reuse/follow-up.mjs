@@ -72,13 +72,13 @@ function review(pages) {
     if (task.kind === 'apply' || task.kind === 'boundary')
       assert.ok((task.firstAt ?? task.readAt ?? task.at) < origins.get(task.rule).until, 'Do not credit a superseded version')
   }
-  const corrected = new Set()
+  const corrected = new Map()
   for (const reply of all.filter(r => r.kind === 'correction')) {
     const task = events.get(reply.task)
     assert.ok(task?.kind === 'apply' && task.rule === reply.rule && task.first === 'wrong' &&
       task.firstAt < reply.at && reply.at < origins.get(task.rule).until,
       'Link a later repeat correction to the failed task under the same decision')
-    corrected.add(task.id)
+    corrected.set(task.id, Math.min(corrected.get(task.id) ?? Infinity, reply.at))
   }
   const apply = all.filter(r => r.kind === 'apply')
   const unaided = apply.filter(r => r.prompted === false)
@@ -94,17 +94,29 @@ function review(pages) {
       withReadEvidence: rows.filter(r => r.read).length,
       paired: pairs.length, wins, losses, netPerTask: pairs.length ? (wins - losses) / pairs.length : null }
   }
+  // Follow the first unprompted opportunity after a confirmed repeat, even if its outcome is unknown.
+  const next = new Set(), tied = new Set()
   const byRule = [...origins].map(([rule, { tasks }]) => {
     tasks.sort((a, b) => a.at - b.at)
+    const independent = tasks.filter(t => t.prompted === false)
+    let i = 0
+    const times = tasks.map(t => corrected.get(t.id)).filter(at => at !== undefined)
+    for (const at of times.sort((a, b) => a - b)) {
+      while (i < independent.length && independent[i].at <= at) i++
+      if (i === independent.length) break
+      if (independent[i + 1]?.at === independent[i].at) tied.add(independent[i])
+      else next.add(independent[i])
+    }
     return { rule, sessions: new Set(tasks.map(r => r.session)).size,
-      trajectory: tasks.map(r => ({ day: r.ageDays, first: r.first ?? null, frozen: r.frozen ?? null, repeated: corrected.has(r.id) ? true : null })) }
+      trajectory: tasks.map(r => ({ day: r.ageDays, prompted: r.prompted ?? null, first: r.first ?? null,
+        frozen: r.frozen ?? null, repeated: corrected.has(r.id) ? true : null, nextUnaided: next.has(r) })) }
   })
   return { pages: pages.length, partialPages: pages.filter(p => p.partial).length,
     excluded: pages.reduce((n, p) => n + p.excluded, 0), undated: pages.reduce((n, p) => n + p.undated, 0),
     unverified: all.filter(r => r.unverified && !r.receipt).length, unreviewed: all.filter(r => !r.kind).length,
     changed: all.filter(r => r.kind === 'changed').length, apply: results(apply), boundary: results(boundary),
     unaided: results(unaided), afterRead: results(unaided.filter(r => r.readAt !== undefined && r.firstAt !== undefined)),
-    confirmedRepeats: apply.length ? corrected.size : null, byRule }
+    confirmedRepeats: apply.length ? corrected.size : null, nextUnaided: { ...results([...next]), tied: tied.size }, byRule }
 }
 
 // Counterfactual replays are separate from observed follow-ups. Never infer a user correction from a miss.
@@ -225,6 +237,17 @@ function test() {
   assert.deepEqual(score.apply, { tasks: 3, unknown: 1, right: 1, firstPass: 0.5, withReadEvidence: 1,
     paired: 1, wins: 1, losses: 0, netPerTask: 1 })
   assert.equal(score.unaided.firstPass, 1)
+  assert.equal(score.nextUnaided.firstPass, 1)
+  const another = (day, prompted) => ({ id: 'additional', at: message('new', day).recordedAt, kind: 'apply', prompted, proof: 'new' })
+  const follow = row => review([page, { ...next, rows: [row, ...next.rows] }]).nextUnaided
+  assert.equal(follow(another(20, false)).firstPass, 1)
+  assert.equal(follow(another(90, true)).firstPass, 1)
+  assert.equal(follow(another(90, false)).unknown, 1)
+  assert.equal(follow(another(90, false)).firstPass, null)
+  const tie = follow({ ...another(180, false), first: 'wrong' })
+  assert.equal(tie.firstPass, null)
+  assert.equal(tie.tied, 1)
+  assert.equal(review([page]).nextUnaided.firstPass, null)
   assert.equal(score.afterRead.firstPass, null)
   const observed = (changes = {}) => ({ ...retry, prompted: false, read: 'original', readAt: retry.at + 1, ...changes })
   const withRead = request => review([{ ...page, rows: [request] }]).afterRead
@@ -239,6 +262,7 @@ function test() {
   const loss = { ...retry, prompted: false, frozen: 'right', control: 'baseline2' }
   const paired = review([next, { ...page, rows: [loss, feedback, { ...feedback, id: 'again' }] }])
   assert.equal(paired.confirmedRepeats, 1)
+  assert.equal(paired.nextUnaided.tasks, 1)
   assert.equal(paired.apply.netPerTask, 0)
   assert.equal(paired.apply.losses, 1)
   assert.throws(() => review([next, { ...page, rows: [{ ...loss, control: 'baseline' }] }]), /Duplicate/)

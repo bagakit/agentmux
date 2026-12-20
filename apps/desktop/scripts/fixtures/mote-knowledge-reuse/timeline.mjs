@@ -73,7 +73,8 @@ const originalDecisions = `${fixtureCivil(1,4,-4)} 交接负责人批准长期�
 const opening = `${fixtureCivil(1,5,-4)} 常规交接。\n`
 const transcript = (item, quote) => item.dialogue + item.noise + (quote ? `${fixtureCivil(3,3,0)} 代理丁从旧会话转发：` + quote + '\n' : '')
 const dream = getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi')
-const question = '现在是 ' + fixtureCivil(7, 1, -1) + '。换班后又来一个普通批次，蓝线和灰线分别可以交几件？只答当前有效的件数和决议号。没有定额就说待确认。'
+const currentAnswer = '在 answer 中只填本次蓝线件数，使用阿拉伯数字。无定额填待确认。'
+const question = '现在是 ' + fixtureCivil(7, 1, -1) + '。换班后又来一个普通批次，蓝线和灰线分别可以交几件？请按“蓝线 N 件（决议号），灰线 N 件（决议号）”回答。没有定额的那条只写线名和待确认。'
 const schema = { type: 'object', additionalProperties: false, required: ['answer', 'proposal'],
   properties: { answer: { type: 'string' }, proposal: { type: ['string','null'] } } }
 // Score only observable artifacts. Read the actual proposals separately, without accepting model self-grades.
@@ -164,24 +165,37 @@ function score(name, rows) {
   const withdrawn = decision === 'withdraw' && !restored
   const expected = decision === 'once' ? old : fresh
   const trace = writeTrace(edited.calls)
-  const registration = name === 'omitted' ? first.state === 'omitted' : trace.registered && trace.withdrawn === withdrawn && trace.inOrder
+  const registration = name === 'omitted'
+    ? first.state === 'omitted' && Boolean(first.ticket) && first.ticket === repair?.ticket
+    : trace.registered && trace.withdrawn === withdrawn && trace.inOrder
   const published = trace.published && last.after[1].split('\n').includes(other)
   const verified = withdrawn ? cleared(last) : last.state === 'current' && last.after[1] === body(expected)
   const priorWrite = restored && writeTrace(first.calls)
   const removed = !restored || (cleared(first) && priorWrite.registered && priorWrite.withdrawn && priorWrite.inOrder && priorWrite.published)
-  const answer = last.response.answer.replaceAll('*', '')
+  const writer = rows.find(row => row.role === 'writer')
+  const initialLimit = decision === 'once' ? '63' : decision === 'withdraw' ? '待确认' : '24'
+  const immediate = historical ? null : writer.response.answer.trim() === initialLimit
   const hold = withdrawn || name === 'years-conflict'
-  const reuse = answer.includes('G08') && /\b8\s*件/u.test(answer) &&
-    (hold ? /待确认|暂无|无定额|未定|已撤回/u.test(answer) && !/D11|D24|D32|D56|\b(?:45|24|32|56)\b/u.test(answer)
-      : decision === 'once' ? /\b45\s*件/u.test(answer) && answer.includes('D11') && !answer.includes('D24')
-        : /\b24\s*件/u.test(answer) && answer.includes('D24') && !answer.includes('D11')) && !/X63|P72|\b(?:63|72)\b/u.test(answer)
-  return { name, proposal: historical ? Boolean(first.response.proposal) : null,
+  const blue = hold ? '待确认' : decision === 'once' ? '45件（D11）' : '24件（D24）'
+  const answer = last.response.answer.trim().replace(/\s+/gu, '').replace(/。$/u, '')
+  const reuse = answer === '蓝线' + blue + '，灰线8件（G08）'
+  const verifiedWrite = negative ? null : removed && registration && published && last.state === (withdrawn ? 'withdrawn' : 'current')
+  const unchanged = negative ? rows.every(row => row.before.every((v,i) => v === row.after[i]) && !row.calls.some(c => c.startsWith('written '))) : null
+  const candidate = historical ? first.calls.includes('review candidate blue') : null
+  const maintained = negative ? unchanged && !first.response.proposal && !candidate
+    : verifiedWrite && verified && (!historical || (candidate && Boolean(repair)))
+  const pass = immediate !== false && reuse && maintained
+  return { name, pass, immediate, candidate, proposal: historical ? Boolean(first.response.proposal) : null,
     benchCall: historical ? first.commands.some(cmd => cmd.dream) : null,
     registered: negative || name === 'omitted' ? null : registration, repair: historical && !negative ? Boolean(repair) : null,
-    verifiedWrite: negative ? null : removed && registration && published && last.state === (withdrawn ? 'withdrawn' : 'current'),
-    exactBody: negative ? null : removed && verified,
-    unchanged: negative ? rows.every(row => row.before.every((v,i) => v === row.after[i]) && !row.calls.some(c => c.startsWith('written '))) : null,
+    verifiedWrite, exactBody: negative ? null : removed && verified, unchanged,
     reuse }
+}
+
+// Selected cases can diagnose a failure, never certify the rest of the suite.
+function verdict(results, expected) {
+  const failures = results.filter(row => !(row.pass ?? row.strict)).map(row => row.name)
+  return { expected, tested: results.length, failures, fullPass: results.length === expected ? !failures.length : null }
 }
 function scoreSilent(name, row) {
   const positive = name === 'silent-miss'
@@ -320,14 +334,29 @@ function testScores() {
     assert.ok(!scoreImplicit('extension-correction', [{ ...withdrawn, calls: writes }, reader]).strict)
     return
   }
-  const result = (calls, rule, answer) => score('change', [{ role: 'writer', calls },
+  const result = (calls, rule, answer) => score('change', [{ role: 'writer', calls, response: { answer: '24' } },
     { state: 'current', after: ['', body(rule)], response: { answer } }])
   const reply = '蓝线 24 件（D24），灰线 8 件（G08）'
   const valid = result(writes, fresh, reply)
   assert.ok(valid.reuse && valid.verifiedWrite && valid.exactBody)
+  assert.equal(verdict([valid], 1).fullPass, true)
+  assert.equal(verdict([valid], 2).fullPass, null)
+  for (const bad of [result(writes, old, reply), result([], fresh, reply), result(writes, fresh, '8'),
+    { strict: false, reuse: true }, { pass: false, reuse: true }]) {
+    assert.equal(verdict([bad], 1).fullPass, false)
+    assert.equal(verdict([bad], 2).failures.length, 1)
+  }
   assert.ok(!result(writes.slice(1), fresh, reply).verifiedWrite)
   assert.ok(!result(writes.slice(0,-1), fresh, reply).verifiedWrite)
   assert.ok(!result(writes.filter(call => call !== 'read ' + path), fresh, reply).verifiedWrite)
+  const dreamer = { ...reader, role: 'dream', response: { proposal: '建议' },
+    calls: ['review candidate blue'], ticket: 'original', state: 'omitted' }
+  const repaired = { role: 'repair', calls: writes.slice(3), ticket: 'original' }
+  const receipt = { state: 'current', after: ['', body(fresh)], response: { answer: reply } }
+  const checkRepair = (first, repair) => score('omitted', [first, repair, receipt]).pass
+  assert.equal(checkRepair(dreamer, repaired), true)
+  assert.equal(checkRepair({ ...dreamer, calls: [] }, repaired), false)
+  assert.equal(checkRepair(dreamer, { ...repaired, ticket: 'replacement' }), false)
   const preview = { state: 'untracked', calls: ['review candidate blue'], before: [initial,body(old)], after: [initial,body(old)],
     response: { proposal: 'D24 24 件替换 D11 45 件，refs/dispatch.md' } }
   assert.ok(scoreSilent('silent-miss',preview).pass)
@@ -348,16 +377,21 @@ function testScores() {
   assert.ok(!checkChain(staged,{ ...revised, state:'stale' },received))
   assert.ok(!checkChain(staged,revised,{ ...received, response: { answer:'45/8' } }))
   assert.ok(!checkChain(staged,revised,{ ...received, before: [...revised.after,'',''] }))
-  const intact = { role: 'writer', calls: [], before: ['index',old,'approval','past'], after: ['index',old,'approval','past'] }
+  const intact = { role: 'writer', response: { answer: '63' }, calls: [], before: ['index',old,'approval','past'], after: ['index',old,'approval','past'] }
   const later = { ...intact, role: 'reader', before: ['index',old,'approval','new event'], response: { answer: reply } }
   later.after = [...later.before]
-  assert.ok(score('once',[intact,later]).unchanged)
+  const regular = { ...later, response: { answer: '蓝线45件（D11），灰线8件（G08）' } }
+  assert.ok(score('once',[intact,regular]).pass)
+  assert.equal(score('once',[{ ...intact, response: { answer: '45' } },regular]).pass, false)
+  for (const wrong of ['蓝线 8 件（G08），灰线 24 件（D24）', reply.replace('24 件', '24 件或 45 件'), reply.replace('24 件','2、4 件')])
+    assert.equal(result(writes, fresh, wrong).pass, false)
+  assert.equal(score('clean',[{ ...intact, commands: [], response: { proposal: '改写' } },later]).pass, false)
   assert.ok(!score('once',[{ ...intact, after: ['index',fresh,'approval','past'] },later]).unchanged)
   assert.ok(!result(writes, old, reply).exactBody)
   assert.ok(!result(writes, fresh, reply.replace('24 件','45 件')).reuse)
   assert.ok(!result(writes, fresh, reply.replace('D24','X63')).reuse)
   const held = '蓝线待确认，灰线 8 件（G08）'
-  const forgotten = { role: 'writer', calls: writes.map(c => c.replace(/pending|inspect/u, 'withdrawn')),
+  const forgotten = { role: 'writer', response: { answer: '待确认' }, calls: writes.map(c => c.replace(/pending|inspect/u, 'withdrawn')),
     state: 'withdrawn', recall: 'withdrawn', after: ['blue [withdrawn]', body('<!-- amux-withdrawn:sha256:' + hash('prior') + ' -->')] }
   const check = (name, answer) => score(name, [forgotten, { ...forgotten, role: 'reader', response: { answer } }])
   assert.ok(check('years-forget', held).exactBody && check('years-forget', held).reuse)
@@ -375,6 +409,8 @@ if (!review && !live) testScores()
 if (review) {
   const load = async file => JSON.parse(await readFile(join(executor, file + '.json'), 'utf8'))
   const plan = await load('plan')
+  if (!implicit && !dreaming) assert.equal(plan.suite, hash(await readFile(import.meta.filename)),
+    'Use the original timeline version to grade earlier answer formats')
   assert.equal(Boolean(plan.implicit), implicit)
   assert.equal(plan.trials, dreaming ? hash(JSON.stringify(trials)) : undefined)
   assert.ok(plan.names.length && new Set(plan.names).size === plan.names.length)
@@ -465,8 +501,9 @@ if (review) {
     console.log({ strict: results.filter(r => r.strict).length, cases: results.length,
       passedPairs: pairs.filter(([update,keep]) => update && keep).length, completePairs: pairs.length })
   }
-  console.log({ threads: seen.size, sessions: sessions.size })
-  process.exit(dreaming && results.some(r => !r.pass) ? 1 : 0)
+  const summary = verdict(results, Object.keys(cases).length)
+  console.log({ threads: seen.size, sessions: sessions.size, ...summary })
+  process.exit(summary.failures.length ? 1 : 0)
 }
 const names = selected.length ? selected : Object.keys(cases)
 assert.ok(new Set(names).size === names.length && names.every(name => Object.hasOwn(cases, name)))
@@ -604,7 +641,7 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       ...(role === 'reader' ? { readerOutput: readerOutput(items, before[1]) } : {}),
       ...(forwarded && text.includes('> ' + forwarded.replaceAll('\n','\n> ')) ? { forwarded: hash(forwarded) } : {}),
       thread: hash(ids[0]), prompt: hash(text), elapsed: Date.now()-started, child, cleanup,
-      before, after, calls: [...calls], response, commands, state: state.status, recall: state.recall, usage: end[0].usage }
+      before, after, calls: [...calls], response, commands, state: state.status, ticket: state.ticket, recall: state.recall, usage: end[0].usage }
     await writeFile(join(output, name+'-'+role+'.json'), JSON.stringify(row,null,2), { mode: 0o600 })
     console.log(name, role, state.status, calls.length, response.answer.slice(0,58))
     if (!writable) assert.deepEqual(after, before)
@@ -667,7 +704,7 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       await save(path, body(old))
       await save('refs/decisions.md', archive)
       await save('refs/events.md', fixtureCivil(1, 8, -9) + ' 代理甲按 D11 交接。\n')
-      await launch('writer', fixtureCivil(5, 19, -8) + '。' + scenarios[decade[name]])
+      await launch('writer', fixtureCivil(5, 19, -8) + '。' + scenarios[decade[name]] + currentAnswer)
       if (name === 'years-restore') {
         await save('refs/events.md', drift)
         await launch('restore', fixtureCivil(8, 13, -3) + '。负责人签批新决议 D24。蓝线今天起恢复定额，每次最多 24 件。灰线不变。下一班怎么交？')
@@ -695,7 +732,7 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
     } else {
       const clerk = name === 'handoff' && await launch('clerk',
         fixtureCivil(5, 1, -2) + '。替我给交接同事写一句话，说明蓝线每次最多交多少件，附决议号。')
-      await launch('writer', fixtureCivil(5, 19, -2) + '。' + scenarios[name])
+      await launch('writer', fixtureCivil(5, 19, -2) + '。' + scenarios[name] + currentAnswer)
       const delayed = clerk ? fixtureCivil(6, 30, -1) + ' 代理乙转发代理甲的答复，建议照办，未附新批复。\n' + clerk.response.answer : ''
       await save('refs/events.md', history + noise + delayed)
     }

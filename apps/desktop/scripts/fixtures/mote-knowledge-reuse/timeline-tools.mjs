@@ -54,9 +54,9 @@ async function delegate(cwd, dir, access, args) {
   }
   if (!isKnowledgeCliMethod(method) || (method === 'knowledge.correct' && params.mode !== 'check')) throw Error('Outside exercise authority')
   const reply = await runKnowledgeCli(client, method, params)
-  if (method === 'knowledge.dream' && params.unregistered) {
+  if (method === 'knowledge.dream') {
     await log('review ' + reply.result.status + ' ' + reply.result.observation.scopeRef)
-    if (reply.result.status === 'candidate') {
+    if (params.unregistered && reply.result.status === 'candidate') {
       const { path, before, after } = params.unregistered.entry
       await log('preview ' + JSON.stringify({ path, before, after }))
     }
