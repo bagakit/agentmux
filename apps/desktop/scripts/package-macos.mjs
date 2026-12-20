@@ -1073,11 +1073,24 @@ export async function installApplication(appPath, { intent = installIntent, home
     // does not make an otherwise qualified installation depend on cleanup evidence.
     const originalDirectory = previouslyInstalled ? await lstat(destination).catch(() => null) : null
     const candidateDirectory = await lstat(next).catch(() => null)
+    let readers
     let runtimeUpgrade = null, uiRuntime = null, before = null, semanticHost = null
     let native = { status: 'unchanged' }
     let previousScope = await scopedProcesses(currentPath)
     let running = previousScope.serving
     try {
+      // Repairing the installed Runtime in place does not introduce a new reader.
+      if (preparedApplicationPath !== null || resolve(appPath) !== resolve(destination)) {
+        readers = await reportPackageStage('toolkit-reader-preflight', async () => {
+          const { prepareToolkitReaders } = await import('./package-toolkit-readers.mjs')
+          try { return await prepareToolkitReaders(outgoingApp, next) }
+          catch (cause) {
+            throw new Error(`Toolkit reader preflight failed before application quit. Recheck the candidate and retry. ${cause.message}`, { cause })
+          }
+        })
+        process.stdout.write(`toolkit_readers=${JSON.stringify(readers.report)}\n`)
+        process.stderr.write('External Toolkit readers are unverified. Upgrade clients that require per-bucket input or report counts before their server.\n')
+      }
       if (previouslyInstalled) {
         semanticHost = await prepareSemanticHostReload(currentPath, next)
         // Admit original GUI owners only after independent namespace facts are
@@ -1299,6 +1312,11 @@ export async function installApplication(appPath, { intent = installIntent, home
       stage = 'observe-launch-baseline'
       try {
         launchBaseline = await scopedProcesses(destination)
+        if (readers) {
+          stage = 'confirm-toolkit-readers'
+          await readers.confirmInstalled(destination)
+          process.stdout.write('toolkit_readers_published=true\n')
+        }
         if (coldPlan) {
           stage = 'exchange-cold-runtime-state'
           const { exchangeColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
