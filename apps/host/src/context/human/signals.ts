@@ -55,6 +55,8 @@ export const signalSchema = `
   CREATE INDEX IF NOT EXISTS by_channel_at ON signals(source,${savedTime});
   CREATE INDEX IF NOT EXISTS by_personal_topic ON personal_signals(source,${topic},${savedTime}) WHERE ${topic} IS NOT NULL;
   CREATE INDEX IF NOT EXISTS by_channel_topic ON signals(source,${topic},${savedTime}) WHERE ${topic} IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS personal_signal_hints (
+    seq INTEGER PRIMARY KEY REFERENCES signals(seq) ON DELETE CASCADE, hints TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS signal_summary_limits (seq INTEGER PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS past_signals (seq INTEGER PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS past_metadata_native ON past_signals(source,json_extract(data,'$.id'))
@@ -135,13 +137,59 @@ function completeDetails(saved: ContextSignal, item: ContextSignal, personal: bo
   if (saved.id !== item.id || saved.at !== item.at || saved.senderId !== item.senderId ||
       saved.kind !== item.kind || saved.text !== item.text) return
   const fields = personal ? personalDetails : sharedDetails
-  const missing = fields.filter(field => saved[field] === undefined && item[field] !== undefined)
+  const missing = fields.filter(field => saved[field] === undefined && item[field] !== undefined &&
+    (field !== 'mentionLabels' || !saved.mentions || isDeepStrictEqual(saved.mentions,item.mentions)))
   const resources = personal && refreshedResources(saved,item,resourceKeys)
   if (!missing.length && !resources) return
   const combined = { ...saved, ...Object.fromEntries(missing.map(field => [field,item[field]])), ...(resources && { resources }) }
   if (resources && !resources.length) delete combined.resources
   // Two individually valid projections can exceed the public record budget together.
   try { return parseContextSignal(combined) } catch { return }
+}
+
+// A shared row can be the sole current copy of an original. Its personal
+// display evidence is private and lives only as long as that exact sequence.
+type Hints = Pick<ContextSignal, 'senderName' | 'nativeType' | 'mentionLabels' | 'mentions'>
+const hintReaders = new WeakMap<DatabaseSync, StatementSync>()
+
+function displayHints(base: ContextSignal, extra: Hints): Hints {
+  const hints: Hints = {}
+  if (!base.senderName && extra.senderName) hints.senderName = extra.senderName
+  if (!base.nativeType && extra.nativeType) hints.nativeType = extra.nativeType
+  if (!base.mentionLabels && extra.mentionLabels && extra.mentions &&
+      (!base.mentions || isDeepStrictEqual(base.mentions,extra.mentions))) {
+    hints.mentionLabels = extra.mentionLabels
+    hints.mentions = extra.mentions
+  }
+  return hints
+}
+
+export function personalDisplay(db: DatabaseSync, sequence: number, event: ContextSignal): ContextSignal {
+  if (event.retained || event.deleted || event.kind === 'document') return event
+  let reader = hintReaders.get(db)
+  if (!reader) {
+    reader = db.prepare('SELECT hints FROM personal_signal_hints WHERE seq=?')
+    hintReaders.set(db,reader)
+  }
+  const saved = reader.get(sequence)
+  if (!saved) return event
+  try {
+    const hints = displayHints(event, JSON.parse(String(saved.hints)))
+    return parseContextSignal({ ...event, ...hints })
+  } catch { return event }
+}
+
+function rememberDisplay(db: DatabaseSync, sequence: number, base: ContextSignal, personal: ContextSignal) {
+  if (base.retained || base.deleted || personal.retained || personal.deleted ||
+      !(personal.senderName || personal.nativeType || personal.mentionLabels)) return false
+  const current = personalDisplay(db,sequence,base)
+  const addition = displayHints(current,personal)
+  if (!Object.keys(addition).length) return false
+  // Preserve the first confirmed label, even when a later profile differs.
+  const hints = displayHints(base,{ ...current, ...addition })
+  try { parseContextSignal({ ...base, ...hints }) } catch { return false }
+  db.prepare('INSERT OR REPLACE INTO personal_signal_hints(seq,hints) VALUES (?,?)').run(sequence,JSON.stringify(hints))
+  return true
 }
 
 /** One current version per native item. A change retires the old position in the same transaction. */
@@ -173,6 +221,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
     const item = capturedSignal(original)
     let event = limited ? metadata(item) : personal ? item : withoutLabels(item)
     const prior = current.get(key,event.id,key,event.id)
+    let promoted: ContextSignal | undefined
     // Corrections must retire an existing version in its own archive. Only
     // a subsequently admitted shared page can make a private item live.
     if (access === 'existing' && !prior) continue
@@ -194,9 +243,11 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
         const hasEdit = !!event.edited || event.updatedAtUs !== undefined
         if (delta < 0 || delta === 0 && hadEdit && !hasEdit) continue
         if (delta === 0 && hadEdit === hasEdit) {
-          const same = saved.at === item.at && saved.senderId === item.senderId && saved.kind === item.kind
+          const same = saved.id === item.id && saved.at === item.at && saved.senderId === item.senderId && saved.kind === item.kind
           if (!share && !restore) {
             if (!same) continue
+            if (personal && !prior.personal && !limited && saved.text === item.text &&
+                rememberDisplay(db,Number(prior.seq),saved,item)) completed++
             // A personal reread must not add private details to an ordinary subscription.
             const combined = personal === !!prior.personal && !limited && !saved.retained && !event.retained
               ? completeDetails(saved,item,personal,resourceKeys) : undefined
@@ -211,6 +262,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
             }
             continue
           }
+          if (share && same && saved.text === event.text) promoted = saved
           if (same && allowsSummaryText(event)) withheld ||= !allowsSummaryText(saved) || restricted(Number(prior.seq))
         }
       }
@@ -222,6 +274,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection 
       ? privateInsert ??= db.prepare('INSERT INTO personal_signals(seq,source,native,data) VALUES (?,?,?,?)')
       : insert
     writer.run(++next,key,event.id,JSON.stringify(event))
+    if (promoted) rememberDisplay(db,next,event,promoted)
     if (withheld && !event.deleted && allowsSummaryText(event)) withhold.run(next)
   }
   return next - initial + completed
@@ -366,9 +419,16 @@ export function historyPage(db: DatabaseSync, key: string, after: number | undef
   const decode = signalReader(db,key,read)
   const events = rows.slice(0,limit).map(row => {
     const {event,withheld} = decode(row)
-    if (personal?.recent && personal.bodies && (remaining -= Buffer.byteLength(String(row.data))) >= 0)
-      return { ...personalSignal(event), truncated: false, sequence: Number(row.seq) }
-    return { ...preview(event,withheld ? 'metadata' : read), sequence:Number(row.seq) }
+    const sequence = Number(row.seq)
+    if (personal?.recent && personal.bodies) {
+      const display = personalDisplay(db,sequence,event)
+      remaining -= Buffer.byteLength(display === event ? String(row.data) : JSON.stringify(display))
+      // A short preview already contains the complete body. Keep its display
+      // hints until the channel projects the text, then strip them at the port.
+      if (remaining >= 0 || display.text.length <= 240)
+        return { ...personalSignal(display), truncated: false, sequence }
+    }
+    return { ...preview(event,withheld ? 'metadata' : read), sequence }
   })
   return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }
 }

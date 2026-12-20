@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { hasContextAuthor, isDetailedHistory, observeRead, type ContextHistoryFormat, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
 import { validProfileAvatar } from './profile.js'
-import { historyPage } from './signals.js'
+import { historyPage, personalDisplay, visibility } from './signals.js'
 import { sourceKey, type PersonalSources } from './sources.js'
 
 type People = NonNullable<UserContextResultMap['context.history']['people']>
@@ -139,9 +139,13 @@ export class PersonalPeople {
     const key = sourceKey(source)
     // An empty manual check can also fill profiles for a pre-directory archive.
     // Never retain a name rejected by version or retention checks at admission.
-    const stored = events.length ? this.db.prepare(`SELECT data FROM personal_signals
+    // A shared copy of the same original can own the current sequence. Never use
+    // a superseded observation to query a different author in the directory.
+    const observed = new Map(events.filter(hasContextAuthor).map(row => [row.id, row.senderId]))
+    const stored = events.length ? this.db.prepare(`SELECT seq,data FROM ${visibility(undefined, true).table}
       WHERE source=? AND native IN (${events.map(() => '?').join(',')})`).all(key, ...events.map(row => row.id))
-      .map(row => JSON.parse(String(row.data)) as ContextSignal)
+      .map(row => personalDisplay(this.db, Number(row.seq), JSON.parse(String(row.data))))
+      .filter(row => observed.get(row.id) === row.senderId)
       : historyPage(this.db,key,undefined,20,undefined,{source,recent:true,bodies:true,order:'sent'}).events
     const authorsOnPage = authors(directory ? stored : stored.filter(row => row.senderName))
     if (!authorsOnPage.size) return
@@ -196,12 +200,12 @@ export class PersonalPeople {
       const records = await observeRead(channel.senderProfiles({ ...source }, [...ids], async () => check(), signal), signal)
       if (!records.length || records.length > ids.length) return
       signal.throwIfAborted()
-      this.sources.writeCache(source, claim, db => {
+      const changed = this.sources.writeCache(source, claim, db => {
         const write = db.prepare(`UPDATE personal_people SET name=coalesce(?,name),image=coalesce(?,image),observed=?
           WHERE account=? AND sender=? AND checked=?`)
         const save = detailWriter(db)
         const allowed = new Set(ids)
-        let addedImage = false
+        let addedImage = false, updated = false
         for (const record of records) {
           if (!record || !allowed.delete(record.senderId)) continue
           const { senderId, avatarDataUrl } = record
@@ -213,12 +217,17 @@ export class PersonalPeople {
           const savedDetails = save && optionalWrite(db, () => save.run(label ? 1 : null, alternateName, jobTitle,
             account, senderId, now, Number(!!(label || alternateName || jobTitle))).changes)
           if (!label && !avatar && !savedDetails) continue
-          if (write.run(label, avatar, now, account, senderId, now).changes && avatar) addedImage = true
+          if (write.run(label, avatar, now, account, senderId, now).changes) {
+            updated = true
+            if (avatar) addedImage = true
+          }
         }
         // Cap thumbnail bytes independently of text profiles and source ordering.
         if (addedImage) db.exec(`UPDATE personal_people SET image=NULL,checked=NULL WHERE (account,sender) IN
           (SELECT account,sender FROM personal_people WHERE image IS NOT NULL ORDER BY checked DESC LIMIT -1 OFFSET 256)`)
+        return updated
       })
+      if (changed) this.sources.profilesChanged(source)
     } catch { /* Optional enrichment cannot invalidate a committed page. */ }
     finally { if (started) this.batches-- }
   }

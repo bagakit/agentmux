@@ -1,5 +1,5 @@
 import type { ContextChanges } from '../changes.js'
-import { preview, savedTime } from './signals.js'
+import { personalDisplay, preview, savedTime } from './signals.js'
 import { markdownCaption } from '@agentmux/client-ui/agent-markdown'
 import { hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -125,7 +125,7 @@ function directoryPreview(adapterId: string, event: ContextSignal, project?: Pro
   return preview(event, 'full')
 }
 
-function entry({ earliestAt, latestAt, latest, ...row }: SourceEntry, project?: Project) {
+function entry(db: DatabaseSync, { earliestAt, latestAt, latest, ...row }: SourceEntry, project?: Project) {
   // Shared writes can change both projections without changing the collection revision.
   const saved = describe(row)
   if (earliestAt === null || latestAt === null) saved.savedSpan = null
@@ -133,7 +133,9 @@ function entry({ earliestAt, latestAt, latest, ...row }: SourceEntry, project?: 
     saved.savedSpan = { earliestAt, latestAt }
   if (!latest) return saved
   const [sequence, data] = JSON.parse(latest) as [number, string]
-  const { resources: _, mentions: __, ...item } = directoryPreview(saved.source.adapterId, JSON.parse(data), project)
+  const event = JSON.parse(data) as ContextSignal
+  const current = project ? personalDisplay(db, sequence, event) : event
+  const { resources: _, mentions: __, ...item } = directoryPreview(saved.source.adapterId, current, project)
   return { ...saved, latest: { ...item, sequence } }
 }
 
@@ -144,7 +146,7 @@ export class PersonalSources {
   list(after?: ContextSource, previews = false, order?: 'sent', project?: Project) {
     const rows = this.db.prepare(selectPersonal(previews, order)+' WHERE p.source>? ORDER BY p.source LIMIT 51')
       .all(after ? sourceKey(after) : '') as SourceEntry[]
-    const sources = rows.slice(0,50).map(row => entry(row, project))
+    const sources = rows.slice(0,50).map(row => entry(this.db, row, project))
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
@@ -212,7 +214,7 @@ export class PersonalSources {
 
   find(source: ContextSource, previews = false, order?: 'sent', project?: Project) {
     const row = this.db.prepare(selectPersonal(previews, order)+' WHERE p.source=?').get(sourceKey(source)) as SourceEntry | undefined
-    return row && entry(row, project)
+    return row && entry(this.db, row, project)
   }
 
   info(source: ContextSource, expected?: { expectedRevision: string }) {
@@ -237,6 +239,11 @@ export class PersonalSources {
       const access = 'revision' in expected ? this.access(source, undefined, expected.revision) : this.access(source, expected.generation)
       return write(db, access.generation)
     })
+  }
+
+  // A late profile fill changes local history without advancing collection or the source revision.
+  profilesChanged(source: ContextSource) {
+    this.changes.publish({ kind: 'collection', source })
   }
 
   checkpoint(source: ContextSource, expected?: Pick<UserContextParamsMap['context.collect'], 'expectedRevision'>) {

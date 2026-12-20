@@ -16,7 +16,7 @@ import { PersonalPeople } from './human/people.js'
 import { PersonalImagePreviews } from './human/image-previews.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
 import { sourceConflict, sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
-import { appendSignals, personalSignal, prepareReplyIndexes, publicSignal, signalSchema, visibility, visibleSequence, historyPage } from './human/signals.js'
+import { appendSignals, personalDisplay, personalSignal, prepareReplyIndexes, publicSignal, signalSchema, visibility, visibleSequence, historyPage } from './human/signals.js'
 
 type TopicRequest = { source: ContextSource; anchor: number; expectedRevision: string }
 type Project = (adapterId: string, event: ContextSignal) => ContextMessagePart[] | undefined
@@ -482,7 +482,7 @@ export class ContextStore {
     const { table } = visibility(undefined,true)
     const row = this.db.prepare(`SELECT data FROM ${table} WHERE source=? AND seq=?`).get(sourceKey(source),sequence)
     if (!row) throw new AgentMuxError('Read the current item from context history on this source.', 'INVALID_CONTROL_REQUEST')
-    return personalSignal(JSON.parse(String(row.data)))
+    return personalSignal(personalDisplay(this.db, sequence, JSON.parse(String(row.data))))
   }
   beginTopic(request: TopicRequest) {
     return this.transaction(db => {

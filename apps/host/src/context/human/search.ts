@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { readContextContent } from '@agentmux/client-ui/agent-markdown'
 import { AgentMuxError, parseContextSignal, parseUserContextResult, type ContextMessagePart, type ContextSignal, type ContextSource,
   type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
-import { personalSignal, savedTime, visibility } from './signals.js'
+import { personalDisplay, personalSignal, savedTime, visibility } from './signals.js'
 import { sourceKey } from './sources.js'
 
 type Search = UserContextParamsMap['context.search']
@@ -30,6 +30,11 @@ export const searchSchema = `
         SELECT source,randomblob(16) FROM personal_sources WHERE source=NEW.source
         ON CONFLICT(source) DO UPDATE SET version=excluded.version;
     END;`).join('')}
+  CREATE TRIGGER IF NOT EXISTS search_personal_hints AFTER INSERT ON personal_signal_hints BEGIN
+    INSERT INTO personal_search_updates(source,version)
+      SELECT source,randomblob(16) FROM signals JOIN personal_sources USING(source) WHERE signals.seq=NEW.seq
+      ON CONFLICT(source) DO UPDATE SET version=excluded.version;
+  END;
 `
 
 function literal(text: string) {
@@ -154,12 +159,23 @@ function hitVersion(archive: Uint8Array, key: string, sequence: number, native: 
   return createHash('sha256').update(archive).update(JSON.stringify([projectionVersion,key,sequence,native])).update(data).digest('hex')
 }
 
+function searchOriginal(db: DatabaseSync, sequence: number, data: string) {
+  const original = parseContextSignal(JSON.parse(data))
+  const event = personalDisplay(db,sequence,original)
+  return { event, data: event === original ? data : JSON.stringify(event) }
+}
+
 export function checkSearchHit(db: DatabaseSync, source: ContextSource, sequence: number, expected: string) {
   const key = sourceKey(source)
   const row = db.prepare(`SELECT native,data FROM ${visibility(undefined,true).table} WHERE source=? AND seq=?`).get(key,sequence)
-  if (!row || !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='personal_search_epoch'").get() ||
-      expected !== hitVersion(archiveVersion(db),key,sequence,String(row.native),String(row.data)))
-    throw new AgentMuxError('This saved message changed. Refresh the search results.', 'INVALID_CONTROL_REQUEST')
+  if (row && db.prepare("SELECT 1 FROM sqlite_schema WHERE name='personal_search_epoch'").get()) {
+    const archive = archiveVersion(db)
+    try {
+      const { data } = searchOriginal(db, sequence, String(row.data))
+      if (expected === hitVersion(archive,key,sequence,String(row.native),data)) return
+    } catch { /* A damaged original cannot confirm this hit. */ }
+  }
+  throw new AgentMuxError('This saved message changed. Refresh the search results.', 'INVALID_CONTROL_REQUEST')
 }
 
 export function searchHistory(db: DatabaseSync, input: Search, project: Project): Result {
@@ -182,10 +198,10 @@ export function searchHistory(db: DatabaseSync, input: Search, project: Project)
     unpositioned = 0
     const row = current.get(channel.source,sequence)!
     try {
-      const event = parseContextSignal(JSON.parse(String(row.data)))
+      const { event, data } = searchOriginal(db,sequence,String(row.data))
       const matched = event.id === row.native && event.at === at ? match(candidate,personalSignal(event)) : null
       if (matched) {
-        const hit = { ...matched, version: hitVersion(version,channel.source,sequence,event.id,String(row.data)) }
+        const hit = { ...matched, version: hitVersion(version,channel.source,sequence,event.id,data) }
         parseUserContextResult('context.search',{ items: [hit], checked: 1, sourceCount, next: null },input)
         items.push(hit)
       } else if (matched === null) skipped++
