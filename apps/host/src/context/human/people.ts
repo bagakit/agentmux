@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { isDetailedHistory, observeRead, type ContextHistoryFormat, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
+import { hasContextAuthor, isDetailedHistory, observeRead, type ContextHistoryFormat, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
 import { validProfileAvatar } from './profile.js'
 import { historyPage } from './signals.js'
 import { sourceKey, type PersonalSources } from './sources.js'
@@ -15,7 +15,7 @@ const profileBatch = 8
 function authors(events: readonly Evidence[]) {
   const senders = new Map<string, People[number]>()
   for (const event of events) {
-    if (event.deleted || event.retained || event.kind === 'document' || event.senderId === 'system') continue
+    if (!hasContextAuthor(event)) continue
     const { senderId, at } = event
     const name = profileText(event.senderName)
     const prior = senders.get(senderId)

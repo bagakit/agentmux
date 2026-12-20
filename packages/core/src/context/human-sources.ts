@@ -1,3 +1,4 @@
+import { hasContextAuthor } from './capabilities.js'
 import { checkParts, checkResource, isDetailedHistory, isStyledHistory, type ContextHistoryFormat, type ContextMessagePart } from './message-content.js'
 import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
@@ -55,7 +56,7 @@ export type HumanSourceParamsMap = {
   'context.accounts': { adapterId: string }
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': Record<string, never>
-  'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { previews?: true; order?: 'sent'; rich?: ContextHistoryFormat }
+  'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { includeCapabilities?: true; previews?: true; order?: 'sent'; rich?: ContextHistoryFormat }
   'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true; topic?: { anchor: number; restart?: true } }
@@ -72,7 +73,7 @@ export type HumanSourceResultMap = {
   'context.accounts': { adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
-  'context.sources': { sources: (HumanSource & { latest?: Preview & { projected?: true }; avatarDataUrl?: string })[]; next: ContextSource | null }
+  'context.sources': { sources: (HumanSource & { capabilities?: ContextCapability[]; latest?: Preview & { projected?: true }; avatarDataUrl?: string })[]; next: ContextSource | null }
   'context.source': HumanSource & { existing?: true }
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
@@ -95,7 +96,7 @@ const fields = {
   'context.accounts': ['adapterId'],
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': [],
-  'context.sources': ['after', 'source', 'previews', 'order', 'rich'],
+  'context.sources': ['after', 'source', 'includeCapabilities', 'previews', 'order', 'rich'],
   'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
@@ -140,6 +141,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('accountId' in p) id(p.accountId, code)
       break
     case 'context.sources':
+      if ('includeCapabilities' in p && p.includeCapabilities !== true) invalid(code)
       if ('previews' in p && p.previews !== true) invalid(code)
       if ('order' in p && (p.order !== 'sent' || !p.previews)) invalid(code)
       if ('source' in p) {
@@ -224,6 +226,11 @@ export function parseHumanSource(value: unknown, rich?: ContextHistoryFormat): H
   return { ...p, source } as HumanSource
 }
 
+function checkCapabilities(capabilities: unknown) {
+  if (!Array.isArray(capabilities) || new Set(capabilities).size !== capabilities.length) invalid()
+  for (const capability of capabilities) if (!contextCapabilities.includes(capability)) invalid()
+}
+
 function connectors(value: unknown) {
   const p = rpcRecord(value, ['connectors'], protocol)
   if (!Array.isArray(p.connectors)) invalid()
@@ -232,9 +239,9 @@ function connectors(value: unknown) {
     const { identity, adapterId, capabilities } = rpcRecord(connector, ['adapterId', 'identity', 'capabilities'], protocol)
     if (identity !== 'agent' && identity !== 'human') invalid()
     const name = identity + ':' + id(adapterId)
-    if (names.has(name) || !Array.isArray(capabilities) || new Set(capabilities).size !== capabilities.length) invalid()
+    if (names.has(name)) invalid()
     names.add(name)
-    for (const capability of capabilities) if (!contextCapabilities.includes(capability)) invalid()
+    checkCapabilities(capabilities)
   }
 }
 
@@ -303,14 +310,18 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   } else if (method === 'context.sources') {
     const p = rpcRecord(value, ['sources', 'next'], protocol)
     if (!Array.isArray(p.sources) || p.sources.length > 50) invalid()
-    const { after, source, previews, order, rich } = input as HumanSourceParamsMap['context.sources']
+    const { after, source, previews, order, rich, includeCapabilities } = input as HumanSourceParamsMap['context.sources']
     if (source && (p.sources.length > 1 || p.next !== null)) invalid()
     const seen = new Set<string>()
     let last: ContextSource | undefined
     let avatarBytes = 0
     for (const row of p.sources) {
       const entry = rpcRecord(row, undefined, protocol)
-      const { latest, avatarDataUrl, ...metadata } = entry
+      const { latest, avatarDataUrl, capabilities, ...metadata } = entry
+      if ('capabilities' in entry) {
+        if (!includeCapabilities) invalid()
+        checkCapabilities(capabilities)
+      }
       if ('avatarDataUrl' in entry && (!previews || typeof avatarDataUrl !== 'string' || avatarDataUrl.length > 16_384 ||
         !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u.test(avatarDataUrl))) invalid()
       if (typeof avatarDataUrl === 'string' && (avatarBytes += avatarDataUrl.length) > 256 * 1024) invalid()
@@ -360,7 +371,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
         }
       }
       if ('people' in p) {
-        const eligible = new Set(events.filter(row => !row.retained && !row.deleted && row.kind !== 'document' && row.senderId !== 'system').map(row => row.senderId))
+        const eligible = new Set(events.filter(hasContextAuthor).map(row => row.senderId))
         if (!Array.isArray(p.people) || p.people.length > eligible.size) invalid()
         let budget = 256 * 1024
         for (const value of p.people) {

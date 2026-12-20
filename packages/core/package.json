@@ -450,6 +450,10 @@
       "types": "./dist/conversation.d.ts",
       "import": "./dist/conversation.js"
     },
+    "./context-capabilities": {
+      "types": "./dist/context/capabilities.d.ts",
+      "import": "./dist/context/capabilities.js"
+    },
     "./context-discovery": {
       "types": "./dist/context/discovery.d.ts",
       "import": "./dist/context/discovery.js"

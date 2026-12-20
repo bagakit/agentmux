@@ -1,5 +1,5 @@
 import { discoveryLimits } from '@agentmux/core/context-discovery'
-import { AgentMuxError, parseContextSignal, type ContextRange, type ContextSignal, type ContextSource } from '@agentmux/core'
+import { AgentMuxError, contextSystemSender, parseContextSignal, type ContextRange, type ContextSignal, type ContextSource } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
 import { feishuMentionLabels, feishuResources, feishuSenderName, knownOtherType } from './feishu-content.js'
@@ -31,7 +31,7 @@ function project(row: Record<string, unknown>, at: number): ContextSignal {
   // explicit and never substitute the account owner for a missing sender.
   const sender = row.sender == null && row.msg_type === 'system' ? {} : record(row.sender)
   const system = row.msg_type === 'system' || sender.sender_type === 'system'
-  const senderId = system && (sender.id === '' || sender.id == null) ? 'system' : feishuIdentity(sender.id)
+  const senderId = system && (sender.id === '' || sender.id == null) ? contextSystemSender : feishuIdentity(sender.id)
   const event: ContextSignal = {
     id: feishuIdentity(row.message_id), at, senderId, kind: 'other', text: ''
   }

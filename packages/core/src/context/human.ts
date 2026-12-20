@@ -1,11 +1,11 @@
+import type { ContextCapability } from './capabilities.js'
+export { contextCapabilities, type ContextCapability } from './capabilities.js'
 import type { ConversationPage, DirectChatPage } from './discovery.js'
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
 
 /** User-account channels have no bot binding, raw credentials or caller-selected API path. */
 export type ContextSource = { adapterId: string; accountId: string; channelId: string }
-export const contextCapabilities = ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'send', 'automation', 'document', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
-export type ContextCapability = typeof contextCapabilities[number]
 /** UTC epoch milliseconds. Includes from and excludes to. */
 export type ContextRange = { from: number; to: number }
 const kinds = ['text', 'post', 'image', 'file', 'audio', 'video', 'card', 'document', 'other'] as const
@@ -153,7 +153,8 @@ export function parsePublicContextSignal(value: unknown) {
 
 /** Both personal and subscribed previews use the same bounded, strictly advancing cursor. */
 export function checkContextPreviews(events: unknown, next: unknown, after: number | undefined, limit = 10,
-  range?: ContextRange, recent?: { bodies?: true; order?: 'sent'; beforeAt?: number }): void {
+  range?: ContextRange, recent?: { bodies?: true; order?: 'sent'; beforeAt?: number }
+): asserts events is (ContextSignal & { sequence: number; truncated: boolean })[] {
   if (!Array.isArray(events) || events.length > limit) invalid()
   let last = after
   let lastAt = recent?.beforeAt
