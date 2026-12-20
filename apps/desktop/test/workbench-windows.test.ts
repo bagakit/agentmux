@@ -876,6 +876,37 @@ it('saves the latest child bounds when a move overtakes the original native Quit
   expect(captures).toBe(2)
 })
 
+it('rechecks the last child move even when the user returns to the first position during Quit', async () => {
+  const f = await fixture()
+  await opened(f)
+  const child = f.children[0]!, initial = child.bounds.x
+  const flush = f.store.flush.bind(f.store)
+  let notify!: () => void
+  const flushed = new Promise<void>(resolve => { notify = resolve })
+  vi.spyOn(f.store, 'flush').mockImplementation(async () => { await flush(); notify() })
+  let captures = 0
+  await f.owner.prepareQuit(async () => {
+    if (++captures !== 1) return
+    await flushed
+    await new Promise<void>(resolve => setImmediate(resolve))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      child.bounds.x = initial + 120
+      child.emit('move')
+      await vi.advanceTimersByTimeAsync(150)
+      await flush()
+      const interim = await new WorkbenchWindowStore(f.store.path).load()
+      expect(interim.state.windows[0]!.geometry.x).toBe(initial + 120)
+      child.bounds.x = initial
+      child.emit('move')
+    } finally { vi.useRealTimers() }
+  })
+  child.close()
+  const restored = await new WorkbenchWindowStore(f.store.path).load()
+  expect(restored.state.windows[0]!.geometry.x).toBe(initial)
+  expect(captures).toBe(2)
+})
+
 it('bounds a stalled native Quit flush, still saves the Renderer, and never grants late close permission', async () => {
   const f = await fixture()
   await opened(f)
