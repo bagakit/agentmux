@@ -46,6 +46,16 @@ const { macosHostServiceAddress, macosHostServiceRegistration } = await import('
 const privateService = macosHostServiceAddress(join(runtime, 'control.sock'))
 const id = mintObjectId(), tabId = 'resume-tab', regionId = 'resume-agent', fileId = 'resume-neighbor', workspaceId = 'resume-workspace'
 const originalPrompt = 'PRIVATE_ORIGINAL_CONTEXT ' + randomUUID(), unknownPrompt = 'PRIVATE_UNKNOWN_INPUT_MUST_NOT_REPLAY', draft = 'Unsent original draft survives resume and Desktop restart'
+const neighborText = 'Original neighboring file remains visible'
+const neighborView = `(() => {
+  const pane = document.querySelector('[data-workbench-region-id="${fileId}"] .editor-pane[data-file-state="clean"]')
+  const editor = pane?.querySelector('.monaco-editor')
+  if (!editor?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null
+  const lines = [...editor.querySelectorAll('.view-lines .view-line')]
+  const box = lines[0]?.getBoundingClientRect()
+  if (!box?.width || !box.height || document.elementFromPoint(box.left + 2, box.top + box.height / 2)?.closest('.monaco-editor') !== editor) return null
+  return { path: pane.querySelector('.editor-header__path')?.title, text: lines.map(line => line.textContent).join('').replaceAll('\\u00a0', ' ').trim() }
+})()`
 const originalReply = 'PRIVATE_NATIVE_CONTEXT_ACK ' + randomUUID()
 const store = new AgentMuxFileAgentSessionStore(join(userData, 'agent-sessions.json'))
 const canonical = () => store.readMetadata(id)
@@ -199,6 +209,7 @@ async function launch(label) {
     observation.failedAfterMs = Date.now() - startedAt; observation.exitCode = child.exitCode; observation.signalCode = child.signalCode
     observation.readyFile = await readFile(ready, 'utf8').catch(readError => ({ code: readError.code }))
     observation.crashLog = await readFile(join(userData, 'crash-log.ndjson'), 'utf8').catch(readError => ({ code: readError.code }))
+    observation.neighbor = await cdp.evaluate(`document.querySelector('[data-workbench-region-id="${fileId}"]')?.outerHTML.slice(0,6000)`).catch(() => null)
     observation.page = await cdp.evaluate('document.body.innerText.slice(0,12000)').catch(() => null)
     throw error
   }
@@ -213,6 +224,11 @@ async function launch(label) {
   assert.ok(mounted.every(path => path.startsWith(root + '/')))
   try {
     await until(label + ' original workface', () => cdp.evaluate(`Boolean(document.querySelector('[data-workbench-region-id="${regionId}"] .composer [role="textbox"]') && document.querySelector('[data-workbench-region-id="${fileId}"]'))`))
+    // The split shell can be visible before the restored document and Monaco have mounted.
+    await until(label + ' original neighboring editor', async () => {
+      const neighbor = await cdp.evaluate(neighborView)
+      return neighbor?.path === 'neighbor.txt' && neighbor.text === neighborText
+    })
   } catch (error) {
     observation.page = await cdp.evaluate('document.body.innerText.slice(0,12000)').catch(() => null)
     throw error
@@ -239,6 +255,7 @@ async function surface(cdp) { return cdp.evaluate(`(async () => {
   const visible = selector => [...document.querySelectorAll(selector)].filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible')
   const panel = document.querySelector('[data-workbench-tab-id="${tabId}"] .workbench-region-split > [data-panel]')
   return { draft: state.agentComposerDrafts[${JSON.stringify(id)}], focus: state.agentFocus,
+    neighbor: ${neighborView},
     editor: document.querySelector('[data-workbench-region-id="${regionId}"] .composer [role="textbox"]')?.innerText,
     tabs: visible('button.workbench-tab[data-workbench-tab-id]').map(el => el.dataset.workbenchTabId).sort(),
     regions: visible('[data-workbench-region-id]').map(el => el.dataset.workbenchRegionId).sort(),
@@ -298,7 +315,7 @@ try {
   assert.equal((await client.kernel.observePreparedStartRetirement(oldKey, (await store.readLifecycleReservation(id)).preparedDispatch.runtime)).outcome, 'not_retired')
   await client.dispose(); client = null
   await progress('same-manual-durable-admission')
-  await writeFile(join(workspace, 'neighbor.txt'), 'Original neighboring file remains visible\n')
+  await writeFile(join(workspace, 'neighbor.txt'), neighborText + '\n')
   const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private resume' }], executors: { 'private-resume': { label: 'Private native', providerId: 'codex', command: executable, args, env: { CODEX_HOME: codexHome }, injectAgentMuxGuide: false } },
     workspaces: [{ id: workspaceId, name: 'Private resume', hostId: 'local', path: workspace, kind: 'folder' }], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
   await writeFile(join(userData, 'agentmux.config.json'), JSON.stringify(config))
@@ -350,6 +367,7 @@ try {
   assert.equal(before.split, 70)
   assert.equal(before.draft, draft)
   assert.equal(before.editor, draft)
+  assert.deepEqual(before.neighbor, { path: 'neighbor.txt', text: neighborText })
   assert.deepEqual(before.tabs, [tabId])
   assert.deepEqual(before.regions, [regionId, fileId])
   assert.deepEqual(before.activeRegions, [regionId])
