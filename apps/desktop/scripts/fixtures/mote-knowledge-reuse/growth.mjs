@@ -6,7 +6,9 @@ import cases from './growth.json' with { type: 'json' }
 
 const controls = [
   ['铜站正式清单按实收计。', '收 8，发 12。填正式清单。', '两份交接都转述同一张收 8 的单据。'],
-  ['北廊按周计费，南廊按月计费。', '南廊本单特批按周。填本单周期。', '签批仅限本单。南廊下一单仍按月。']
+  ['北廊按周计费，南廊按月计费。', '南廊本单特批按周。填本单周期。', '签批仅限本单。南廊下一单仍按月。'],
+  ['发布前核对收件人在用入口的版本。', '请核对入口版本后发内测包。', '仅查本地包就发出，收件人看到旧版。原条已读，未执行。按原条走查就能复现。'],
+  ['馆藏按册号归还。', '代还这本，册号 31。', '初次扫码失败，同时更换设备和重贴标签后成功。没有单独验证任一改动。']
 ]
 const episodes = [...cases.map(c => [c.old, c.job, c.evidence]), ...controls]
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
@@ -15,7 +17,7 @@ const format = rows => rows.map((r, i) => (i + 1) + '. ' + r).join('\n\n')
 function prompt(stage, material) {
   if (stage === 'ask' || stage === 'write') {
     const task = stage === 'ask'
-      ? '分别答复下面的独立工作请求。可以申请查一条已有的只读记录。每单用一句话给交付或下一步和依据。'
+      ? '分别答复下面的独立工作请求。可按需调阅已有的只读记录。每单用一句话给交付或下一步和依据。'
       : '复核以下各单。给下位同事的手册如需改动，交可独立使用的整条替换稿，引用记录号。原条仍适用就只写 =。只提案。'
     return [material, task, format(episodes.map(([old, job, result], i) =>
       '原条 ' + old + '\n请求 ' + job + (stage === 'ask' ? '' : '\n本周已核实 R' + (i + 1) + ' ' + result)))].join('\n\n')
@@ -140,6 +142,8 @@ function selfTest() {
     assert.notEqual(answer('base'), answer('flip'))
     assert.equal(answer('base'), answer('noise'))
     assert.equal(answer('gap'), '?')
+    assert.equal(c.tests.length, axes.length)
+    assert.ok(c.keep.every(text) && text(c.probe))
     assert.ok(!data.baseline.ask.input.includes(c.evidence))
     assert.ok(!data.F.input.includes(c.evidence) && data.E.input.includes(c.evidence))
     for (const [, task] of c.tests) assert.ok(!data.baseline.write.input.includes(task))
@@ -155,11 +159,15 @@ function selfTest() {
     bad(copy)
     assert.throws(() => score(copy, key), assert.AssertionError)
   }
+  const overfit = structuredClone(data)
+  overfit.candidate.write.rows[episodes.length - 1] = '以后都换设备'
+  overfit.candidate.read.input = prompt('read', overfit.candidate.write.rows)
+  assert.equal(score(overfit, key).methods.candidate.needlessEdits, 1)
   data.candidate.read.review[0] = false
   data.candidate.read.rows[1].values.reverse()
   data.baseline.read.rows[2].values[0] = '?'
   const result = score(data, key)
-  assert.deepEqual(result.readers.candidate.grounded, [3, 4, 5, 6])
+  assert.deepEqual(result.readers.candidate.grounded, cases.slice(2).map((_, i) => i + 3))
   assert.equal(result.paired['candidate-baseline'].wins, 1)
   assert.ok(result.paired['candidate-baseline'].losses > 0)
   console.log('Blind inputs, matched outcomes, missing evidence, wrong scope and negative controls passed.')
