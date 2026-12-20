@@ -21,9 +21,9 @@ const privateFields = {
   senderId:'private-sender-179', id:'private-message-291', text:'private-body-901',
   channelId:'private-chat-418', accountId:'private-account-783'
 }
-function live(accountId=source.accountId, runtime?: AutomationRuntime) {
+function live(accountId=source.accountId, runtime?: AutomationRuntime, channels?: Parameters<typeof fixture>[3]) {
   vi.useFakeTimers({toFake:['Date']})
-  const f = fixture(true,accountId,undefined,undefined,runtime)
+  const f = fixture(true,accountId,undefined,channels,runtime)
   const dispatch = vi.fn<HookDestination['threads']['dispatch']>(async (_,__,tick,current,_report,_path,_authorize,_original,_agent,verify) => {
     await current()
     await verify!('worker')
@@ -717,6 +717,100 @@ it('admits another conversation past four event rules contending with a schedule
   expect(threads.dispatch).toHaveBeenCalledTimes(2)
   expect(threads.dispatch.mock.calls[1]![0]).toMatchObject({ destination: { threadId: 'busy' } })
 })
+
+it.each([false,true])('recovers the first Hook beyond a full retry window (same deadline: %s)', async tied => {
+  const runtime = new AutomationRuntime(() => 0)
+  const { f, threads, start, poll, message } = live(source.accountId, runtime)
+  const { thread: _, ...fields } = group
+  const send = threads.dispatch.getMockImplementation()!
+  threads.dispatch.mockRejectedValue(Object.assign(Error('Temporary failure before submission'),
+    tied ? { retryAt: Date.now() + 15000 } : {}))
+  for (let i = 0; i <= 8; i++) {
+    const subscriptionId = 'room-' + i
+    await f.grant(subscriptionId, subscriptionId)
+    await f.host.automationHooks.call('automation.hook', { target, subscriptionId, enabled: true,
+      rule: { ...fields, debounceMs: 0, destination: { kind: 'thread', threadId: i ? 'busy' : 'independent' } } }, person)
+    f.collect.mockResolvedValueOnce({ events: [message(subscriptionId)], cursor: '1', more: false })
+    await poll(1)
+    await poll(1)
+  }
+  expect(threads.dispatch).toHaveBeenCalledTimes(9)
+  const original = threads.dispatch.mock.calls[0]![2].operationId
+  f.reopen()
+  start()
+  threads.dispatch.mockClear().mockImplementation(send)
+  const hold = Promise.withResolvers<void>()
+  const busy = runtime.dispatch(['mote-schedule-thread','local','busy'], () => hold.promise, new AbortController().signal)
+  try {
+    await poll(20000)
+    expect(threads.dispatch).toHaveBeenCalledOnce()
+    await poll(1001)
+    expect(threads.dispatch).toHaveBeenCalledOnce()
+    expect(threads.dispatch.mock.calls[0]![2].operationId).toBe(original)
+    const history = (await f.history()).events
+    expect(history.find(row => row.submissionId === original)?.execution?.status).toBe('accepted')
+    expect(history.filter(row => row.execution?.status === 'unknown')).toHaveLength(8)
+  } finally { hold.resolve(); await busy }
+})
+
+function rechecking(pages: (channel: string) => number) {
+  const checked = new Map<string, number>()
+  const liveHooks = live(source.accountId, new AutomationRuntime(() => 0), [{
+    adapterId: source.adapterId, capabilities: ['history','automation','range','edits','deletions'],
+    account: async () => source.accountId,
+    openWindow: (_source, _previous, range) => range ? '1' : 'live',
+    async collect({ channelId: id }, cursor, current, _signal, options) {
+      await current()
+      const event = { at, id, senderId: 'peer', kind: 'text' as const, text: 'test' }
+      if (options?.automation) return { cursor: 'next', more: false, events: [{ ...event, automationEvent: 'group' as const }] }
+      checked.set(id, (checked.get(id) ?? 0) + 1)
+      const length = pages(id)
+      if (!length) throw Object.assign(Error('Try again later'), { retryAt: Date.now() + 1000 })
+      const page = Number(cursor)
+      return { cursor: String(page + 1), more: page < length, events: page === 1 ? [event] : [] }
+    }
+  }])
+  const at = Date.now() + 1
+  const subscribe = async (subscriptionId: string, rule: AutomationHookRule) => {
+    await liveHooks.f.grant(subscriptionId, subscriptionId)
+    await liveHooks.f.host.automationHooks.call('automation.hook', { target, subscriptionId, enabled: true, rule }, person)
+  }
+  return { ...liveHooks, checked, subscribe }
+}
+
+it.each(['retry-after', 'pagination'])('admits a new Hook while four older deliveries keep rechecking originals via %s', async mode => {
+  const { f, threads, poll, edit, checked, subscribe } = rechecking(id => id === source.channelId ? 1 : mode === 'retry-after' ? 0 : 150)
+  const rule = { ...group, thread: 'reuse' as const, debounceMs: 0 }
+  for (const id of ['a','b','c','d']) await subscribe(id, rule)
+  await poll(1)
+  await f.grant()
+  await edit(rule)
+  await poll(1001)
+  expect(checked.size).toBe(4)
+  await poll(1001)
+  await poll(1001)
+  const history = (await f.history()).events
+  const healthy = history.find(row => row.subscriptionId === ref.subscriptionId)!
+  expect(threads.dispatch).toHaveBeenCalledOnce()
+  expect(threads.dispatch.mock.calls[0]![2].operationId).toBe(healthy.submissionId)
+  expect(healthy.execution?.status).toBe('accepted')
+  expect(history.filter(row => row.execution?.status === 'unknown')).toHaveLength(4)
+  expect(checked.get(source.channelId)).toBe(1)
+})
+
+it.each([
+  { pages: 33, step: 1001, turns: 25 },
+  { pages: 193, step: 15500, turns: 100 }
+])('finishes twenty checks of $pages pages past a full window of sixteen continuations', async ({ pages, step, turns }) => {
+  const { threads, poll, checked, subscribe } = rechecking(() => pages)
+  for (let i = 0; i < 20; i++) await subscribe('room-' + i, { ...group, thread: 'reuse', debounceMs: 6000 })
+  for (let i = 0; i < 5; i++) await poll(1)
+  await poll(7000)
+  for (let i = 0; i < turns && threads.dispatch.mock.calls.length < 20; i++) await poll(step)
+  expect(threads.dispatch).toHaveBeenCalledTimes(20)
+  expect(new Set(threads.dispatch.mock.calls.map(call => call[2].operationId)).size).toBe(20)
+  if (pages === 33) expect(Math.max(...checked.values())).toBeLessThanOrEqual(65)
+}, 60000)
 
 it('never assigns an old event receipt to a new destination on the same grant', async () => {
   const { f, edit, page, poll, message, advance } = live()
