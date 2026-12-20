@@ -51,10 +51,10 @@ import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOp
 import { retainedSessionRecordDelete, sessionRecordDeleteKey, sameSessionRecordDelete } from './lib/session-record-delete'
 import type { AgentSessionRecordDeleteInput } from '@agentmux/core/agent-session-record'
 import { readingProjection, sameReadingPosition, type FileViewReadingBinding, type FileViewReadingProjection, type FileViewReadings } from './lib/file-view-reading'
-import { checkpointSourceSetupDrafts } from './lib/source-setup-draft'
-import { checkpointKnowledgeDrafts } from './lib/knowledge-draft-session'
-import { checkpointSideQuestionDrafts } from './lib/side-question-draft'
-import { checkpointAttentionQuestionDrafts } from './lib/attention-question-draft'
+import { checkpointSourceSetupDrafts, sourceSetupDraftsPending } from './lib/source-setup-draft'
+import { checkpointKnowledgeDrafts, knowledgeDraftsPending } from './lib/knowledge-draft-session'
+import { checkpointSideQuestionDrafts, sideQuestionDraftsPending } from './lib/side-question-draft'
+import { checkpointAttentionQuestionDrafts, attentionQuestionDraftsPending } from './lib/attention-question-draft'
 import { encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, type FileViewReadingOwner } from '../../shared/workbench-user-state'
 import { isStandaloneBrowserObjectRequest, unsupportedDesktopBrowserObject } from '../../shared/browser-object-host-policy.js'
 import type { AgentOperationReferences } from './lib/agent-operation'
@@ -6869,6 +6869,7 @@ async function requestWorkbenchStorageFlush(includeSpatial = true, includeFileVi
     let failure: { error: unknown } | undefined
     try {
       await runIndependentCheckpoints([
+        ...(includeFileViewReading ? [checkpointFileViewReading, checkpointTerminalViewReadings] : []),
         ...(includeSpatial ? [checkpointSpatialWorkbench, checkpointWorkbenchUserState]
           : __AGENTMUX_WEB_PREVIEW__ ? [] : [() => persistentWorkbenchStorage.flush()]),
         // This independent observation may precede the captured document's writer.
@@ -18885,30 +18886,47 @@ export async function prepareRendererUpdate(intent: 'reload' | 'quit' = 'reload'
   await saveRendererState(intent)
 }
 
+function checkpointEditorDrafts(): Promise<void> {
+  return runIndependentCheckpoints([checkpointSideQuestionDrafts, checkpointAttentionQuestionDrafts, checkpointKnowledgeDrafts, checkpointSourceSetupDrafts])
+}
+
+function editorDraftsPending(): boolean {
+  return sideQuestionDraftsPending() || attentionQuestionDraftsPending() || knowledgeDraftsPending() || sourceSetupDraftsPending()
+}
+
 async function saveRendererState(intent: 'reload' | 'quit' | 'retry'): Promise<void> {
-  const questionDrafts = Promise.all([checkpointSideQuestionDrafts(), checkpointAttentionQuestionDrafts(), checkpointKnowledgeDrafts(), checkpointSourceSetupDrafts()])
-    .then(() => null, error => error as unknown)
-  // No writes have been admitted during cold hydration. Quitting must preserve that durable record,
-  // without qualifying an empty loading projection as an original workbench.
+  const spatial = coreSpatialPersistence
+  // No writes have been admitted during cold hydration. Check after all independent
+  // awaits: an input or the original workbench may have arrived in the meantime.
   if (intent === 'quit' && !workbenchWriteFence.isOpen()) {
-    if (rootAuthoredRevision > rootConfirmedAuthoredRevision || auxiliaryUserDataPending()) throw new Error('Current Desktop input is not yet saved because original storage is unreadable. Original work and healthy Runs remain available; retry saving before Quit.')
-    const questionDraftError = await questionDrafts
-    if (questionDraftError) throw questionDraftError
-    return
+    await checkpointEditorDrafts()
+    if (!workbenchWriteFence.isOpen()) {
+      if (rootAuthoredRevision > rootConfirmedAuthoredRevision || auxiliaryUserDataPending() || editorDraftsPending()) throw new Error('Current Desktop input is not yet saved because original storage is unreadable. Original work and healthy Runs remain available; retry saving before Quit.')
+      return
+    }
   }
   if (useAppStore.getState().loading) throw new Error('The interface is still loading; retry the update when ready.')
   if (Object.values(useAppStore.getState().savingDocuments).some(Boolean)) throw new Error('A file save is in progress; retry the update after it completes.')
-  await Promise.all([checkpointFileViewReading(), checkpointTerminalViewReadings()])
-  try { await requestWorkbenchStorageFlush(true, true) } catch (error) {
-    // The flush owns its warning, including whether a newer request superseded it.
-    // Reload and Quit still require the original rejection.
-    if (intent !== 'retry') throw error
-    return
+  const saveWorkbench = async () => {
+    try { await requestWorkbenchStorageFlush(true, true) } catch (error) {
+      // The flush owns its warning, including whether a newer request superseded it.
+      if (intent !== 'retry') throw error
+    }
   }
-  const questionDraftError = await questionDrafts
-  if (questionDraftError) throw questionDraftError
+  // One overlap is common during Quit. Take one more checkpoint of that input,
+  // never chase continuous edits indefinitely or apply an old owner's receipt.
+  for (let pass = 0; pass < 2; pass++) {
+    await runIndependentCheckpoints([saveWorkbench, checkpointEditorDrafts])
+    if (intent === 'retry') return
+    if (spatial !== coreSpatialPersistence) throw new Error('The Core spatial owner changed while saving. The current workface is retained; retry saving through its current owner.')
+    const state = useAppStore.getState()
+    if (spatial?.ready && !spatial.pendingChanges && !persistentWorkbenchStorage.pending() && !auxiliaryUserDataPending() &&
+        !editorDraftsPending() && rootAuthoredRevision === rootConfirmedAuthoredRevision &&
+        !Object.values(state.savingDocuments).some(Boolean) && !Object.values(state.fileViewReading).some(value => value.input > value.acknowledged) &&
+        sameSpatialValue(captureSpatialWorkbench(spatial), spatial.current!.graph)) return
+  }
+  throw new Error('The workbench changed again during saving. Your latest changes are retained. Retry saving before closing the workbench.')
 }
-
 
 /** Flush only the original client presentation owner. Failure retains the current canvas and a retry. */
 export async function saveNoteCanvasPresentation(scope: NoteCanvasScope, patch?: Partial<NoteCanvasLayout>): Promise<void> {

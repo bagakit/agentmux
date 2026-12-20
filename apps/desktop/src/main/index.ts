@@ -31,7 +31,6 @@ import { desktopAgentSessionStorePath } from './agent-session-store-path.js'
 import { offerSessionDatabaseMigration } from './session-database-migration-prompt.js'
 import { CrashLog } from './crash-log.js'
 import { crashReporterOptions, registerCrashCapture } from './crash-capture-wiring.js'
-import { crashRecordFrom } from './crash-capture.js'
 import { registerWorkbenchStartupCapture } from './workbench-startup-capture.js'
 import { ConfigStore } from './config-store.js'
 import { registerIpc } from './ipc.js'
@@ -49,11 +48,11 @@ import { registerRendererCrashRecovery } from './renderer-crash-recovery.js'
 import { WindowGeometryStore } from './window-geometry-store.js'
 import { clampGeometryToVisibleArea, windowConstructorGeometry } from './window-geometry.js'
 import { liveVisibleAreas } from './window-visible-area.js'
-import { persistWindowGeometryForQuit, prepareWindowWorkbenchForQuit, prepareWindowWorkbenchForUpdate, registerWindowCloseCheckpoint, registerWindowStatePersistence, reportWorkbenchQuitFailure } from './window-state-persistence.js'
+import { prepareWindowWorkbenchForUpdate, registerWindowCloseCheckpoint, registerWindowStatePersistence } from './window-state-persistence.js'
 import { foregroundActionsForSecondInstance, instanceRoleFromLock } from './single-instance.js'
 import { singleFlight } from './single-flight.js'
 import { runOwnerDisposals } from './owner-disposal.js'
-import { reportQuitDisposalFailure } from './quit-disposal-failure.js'
+import { registerWorkbenchQuit } from './workbench-quit.js'
 import { SpatialLinkIngress } from './spatial-link-ingress.js'
 import { WebFileIngress, registerSystemWebFileEvents } from './web-file-ingress.js'
 import { WebUrlIngress, receiveDesktopUrl, receiveDesktopUrlArguments } from './web-url-ingress.js'
@@ -150,9 +149,6 @@ function startPrimaryInstance(): void {
   let disposeIpc: (() => Promise<void>) | null = null
   let ownerDisposal: Promise<void> | null = null
   let rendererUpdates: RendererUpdates | null = null
-  let allowingQuit = false
-  // Set when a quit is requested; quit runs its own workbench checkpoint before any window closes.
-  let quitRequested = false
   let workbenchWindow: BrowserWindow | null = null
   let workbenchWindows: WorkbenchWindows | null = null
   let recoverInterface: (() => Promise<void>) | null = null
@@ -227,6 +223,7 @@ function startPrimaryInstance(): void {
     const persistedGeometry = loadedGeometry
       ? clampGeometryToVisibleArea(loadedGeometry, liveVisibleAreas())
       : null
+    if (closingForQuit()) return
     const window = new BrowserWindow({
       ...windowConstructorGeometry(persistedGeometry),
       minWidth: 980,
@@ -286,7 +283,7 @@ function startPrimaryInstance(): void {
     )
     registerWindowResizeEvents(window)
     registerWindowStatePersistence(window, windowGeometryStore)
-    registerWindowCloseCheckpoint(window, () => quitRequested)
+    registerWindowCloseCheckpoint(window, closingForQuit)
     const reportStartupStage = (stage: string) => {
       if (process.env.AGENTMUX_DESKTOP_FILE_EDITING_REPORT) process.stderr.write(`file_editing_startup_stage=${stage}\n`)
     }
@@ -604,39 +601,8 @@ function startPrimaryInstance(): void {
     if (process.platform !== 'darwin') app.quit()
   })
 
-  const prepareQuit = singleFlight(async () => {
-    const window = workbenchWindow
-    let phase: 'renderer-save' | 'window-save' = 'renderer-save'
-    try {
-      if (window) await prepareWindowWorkbenchForQuit(window)
-      phase = 'window-save'
-      await workbenchWindows?.prepareQuit()
-    } catch (error) {
-      quitRequested = false
-      try {
-        crashLog.appendSync(crashRecordFrom({ kind: 'quit-save-failure', phase, error, appVersion: app.getVersion(), pid: process.pid }, Date.now()))
-      } catch { /* The live workbench still reports the original save failure. */ }
-      if (window) reportWorkbenchQuitFailure(window, error)
-      return
-    }
-    try { await disposeOwners() }
-    catch (error) {
-      reportQuitDisposalFailure(error, {
-        persistDiagnostic: crashLog.appendSync.bind(crashLog),
-        stderr: process.stderr,
-        appVersion: app.getVersion(),
-        pid: process.pid
-      })
-    }
-    // Quit is now certain. The process exits right after app.quit(), so the last geometry write ends here.
-    await persistWindowGeometryForQuit(window, windowGeometryStore)
-    allowingQuit = true
-    app.quit()
-  })
-  app.on('before-quit', (event) => {
-    quitRequested = true
-    if (allowingQuit) return
-    event.preventDefault()
-    void prepareQuit()
+  const closingForQuit = registerWorkbenchQuit({
+    app, window: () => workbenchWindow, windows: () => workbenchWindows, geometry: windowGeometryStore,
+    disposeOwners, persistDiagnostic: crashLog.appendSync.bind(crashLog), stderr: process.stderr, pid: process.pid
   })
 }

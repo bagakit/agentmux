@@ -124,6 +124,8 @@ export function useAttentionQuestionDraft(owner: AttentionQuestionDraftOwner | u
   return { key, entry, ...snapshot }
 }
 
+export const attentionQuestionDraftsPending = () => dirtyEntries.size > 0
+
 export async function checkpointAttentionQuestionDrafts(): Promise<void> {
   const results = await Promise.allSettled([...dirtyEntries].map(entry => entry.flush()))
   const failed = results.find(result => result.status === 'rejected')

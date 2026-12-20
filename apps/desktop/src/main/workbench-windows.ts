@@ -348,9 +348,9 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
     return null
   }
 
-  async prepareQuit(): Promise<void> {
-    // Main has saved the current document. A replacement during the window
-    // flush needs its own checkpoint before we allow native windows to close.
+  async prepareQuit(saveRenderer?: () => Promise<void>): Promise<void> {
+    // Leave native close protections in place until the final Renderer save.
+    // Edits during the arrangement flush belong to that same checkpoint.
     const contents = this.main.isDestroyed() ? undefined : this.main.webContents
     let replaced = false
     const onCommit = () => { replaced = true }
@@ -364,6 +364,7 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
         for (const operation of this.operations.values()) if (!await this.persistOperation(operation)) throw new Error('The original window operation receipt is not yet durable. Keep its original operation and retry saving before Quit.')
         await this.store.flush()
       }
+      if (!replaced && saveRenderer) await saveRenderer()
       if (replaced) throw new Error('The interface document changed while saving windows. Retry Quit to save the current workbench.')
       this.quitting = true
     } finally { contents?.removeListener('did-navigate', onCommit) }

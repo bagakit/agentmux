@@ -154,6 +154,8 @@ export function useSideQuestionDraft(owner: SideQuestionDraftOwner | undefined, 
   return { entry, ...snapshot }
 }
 
+export const sideQuestionDraftsPending = () => dirty.size > 0
+
 /** Only pending edits participate in the existing controlled Desktop shutdown. */
 export async function checkpointSideQuestionDrafts(): Promise<void> {
   const saves = await Promise.allSettled([...dirty].map(entry => entry.retry()))

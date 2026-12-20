@@ -27,6 +27,7 @@ export function createWorkbenchDraftSessions<Draft, Port>(
   Session: new (key: string, port: Port) => DraftSession<Draft>
   open(key: string, port: Port): DraftSession<Draft>
   checkpointAll(): Promise<void>
+  pending(): boolean
 } {
   type Saved = { revision: string; draft: Draft }
   type Value = Draft | null
@@ -188,5 +189,5 @@ export function createWorkbenchDraftSessions<Draft, Port>(
     const failed = results.find(result => result.status === 'rejected')
     if (failed) throw failed.reason
   }
-  return { Session, open, checkpointAll }
+  return { Session, open, checkpointAll, pending: () => dirty.size > 0 }
 }

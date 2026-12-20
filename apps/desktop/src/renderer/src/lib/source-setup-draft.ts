@@ -9,3 +9,4 @@ const sessions = createWorkbenchDraftSessions<SourceSetupDraft, Port>(
 )
 export const sourceSetupDraftSession = (port: Port) => sessions.open('sources', port)
 export const checkpointSourceSetupDrafts = sessions.checkpointAll
+export const sourceSetupDraftsPending = sessions.pending
