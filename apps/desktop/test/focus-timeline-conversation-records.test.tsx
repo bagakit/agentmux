@@ -954,3 +954,55 @@ it('the original Focus bounded history holder reaches captured records older tha
   expect(Number(host.querySelector<HTMLElement>('.recent-focus')!.dataset.capturedRecordCount)).toBe(720)
   healthy()
 },60000)
+
+it('follows a question through its recorded work segment without assigning the next request or reading again', async () => {
+  await writeFile(fixture.path, '')
+  const run = fixture.session.run
+  const at = NOW - HOUR
+  const activity = (state: 'working' | 'done', createdAt: number): AgentTimelineItem => ({
+    id: state, title: state, kind: 'lifecycle', source: 'acp', agentSessionId: ID, status: 'complete',
+    createdAt, updatedAt: createdAt, activityState: { run, state, stateEnteredAt: createdAt,
+      ...(state === 'done' && { previousObservationId: 'working' }) }
+  })
+  const ask = (id: string, time: number) => captured(id, 'user_message', {
+    createdAt: time, source: 'user', authorHuman: true, content: 'Please check ' + id, publicContent: 'confirmed'
+  })
+  const peer = (id: string, time: number, expectedRun = run) => captured(id, 'user_message', {
+    createdAt: time, source: 'user', authorAgentSessionId: 'review', publicContent: 'confirmed', content: 'Result from ' + id,
+    inputRef: { kind: 'message', agentSessionId: ID, messageId: id, expectedRun }
+  })
+  await seedCaptured([activity('working', at), ask('question', at + 1_000),
+    peer('another-run', at + 100_000, { runId: 'another' }), peer('reviewed', at + 200_000),
+    ask('other', at + 300_000), peer('unrelated', at + 400_000), ask('last', at + 450_000), activity('done', at + 500_000)])
+  const select = vi.fn()
+  await render(undefined, select)
+  await records()
+  await wait(() => expect(overlay().querySelector('[data-record-raw-id="question"]')).not.toBeNull())
+  await click('[data-record-raw-id="question"]')
+  const trigger = () => overlay().querySelector<HTMLButtonElement>('button.focus-follow')
+  await wait(() => expect(trigger()?.textContent).toContain('Trace segment · 2'))
+  const before = reads.mock.calls.length
+  const selected = select.mock.calls.length
+  const origin = overlay().querySelector('.recent-focus__message-body')
+  const open = trigger()!
+  await act(async () => open.click())
+  const bar = host.querySelector<HTMLElement>('[aria-label="Question trail"]')!
+  expect(bar.textContent).toContain('Same segment')
+  expect(bar.textContent).toContain('Please check question')
+  expect(document.activeElement).toBe(bar)
+  const press = (key: string) => act(async () => {
+    bar.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  await press('ArrowRight')
+  expect(bar.textContent).toContain('Result from reviewed')
+  expect(Number(host.querySelector<HTMLElement>('[data-match-at]')!.dataset.matchAt)).toBe(at + 200_000)
+  await press('Escape')
+  expect(bar.isConnected).toBe(false)
+  expect(document.activeElement).toBe(open)
+  expect(overlay().querySelector('.recent-focus__message-body')).toBe(origin)
+  expect(reads).toHaveBeenCalledTimes(before)
+  expect(select).toHaveBeenCalledTimes(selected)
+  await click('[data-record-raw-id="last"]')
+  expect(trigger()).toBeNull()
+  healthy()
+})

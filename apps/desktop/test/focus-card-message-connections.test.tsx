@@ -2,12 +2,15 @@
 import { act, useContext } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxMessageEvent, AgentMuxMessageEventReference, AgentTimelineItem } from '@agentmux/core'
+import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { FocusRelations, FocusRelationScope, FocusTrackDemand } from '../src/renderer/src/components/FocusCardRelations'
 import { focusAgentCreations, focusCreationDirectory } from '../src/renderer/src/lib/focus-agent-creations'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import { FocusTimelineConnections } from '../src/renderer/src/components/FocusTimelineConnections'
+import { FocusTimelineMatchContext } from '../src/renderer/src/components/FocusTimelineFind'
+import { FocusTimelineMailProvider, useMailSource } from '../src/renderer/src/components/FocusTimelineMail'
 import { CollaborationBoundsIndex } from '../src/renderer/src/lib/collaboration-spatial-index'
 import { timePosition } from '../src/renderer/src/lib/timeline-scale'
 import { api } from '../src/renderer/src/lib/api'
@@ -176,12 +179,24 @@ it.for(['cards', 'list'] as const)('links the same participant on %s and the tim
   watched.clear()
   const layer = dom.container.querySelector<SVGSVGElement>('.recent-focus__connections')!
   const geometry = vi.spyOn(layer, 'getBoundingClientRect')
+  const source = dom.container.querySelector<HTMLElement>(`[data-focus-timeline-id="${original.id}"] .recent-focus__working`)!
+  await act(async () => {
+    source.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    for (let i = 0; i < 100; ++i) source.dispatchEvent(new PointerEvent('pointermove', { clientX: i, bubbles: true }))
+  })
+  expect(layer.querySelectorAll('.focus-creation-edge[data-preview]')).toHaveLength(2)
+  expect(layer.querySelectorAll('.focus-creation-underlay[data-preview]')).toHaveLength(2)
+  expect(dom.container.querySelectorAll('.recent-focus__working[data-link-preview]')).toHaveLength(2)
+  expect(layer.querySelector('.focus-creation-pulse')).toBeNull()
+  expect(dom.container.querySelector('.focus-creation-connections [data-preview]')).toBeNull()
   const lane = dom.container.querySelector('.recent-focus__lane')!
   await act(async () => {
     lane.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
     for (let i = 0; i < 100; ++i) lane.dispatchEvent(new PointerEvent('pointermove', { clientX: 220 + i, bubbles: true }))
     dom.container.querySelector('.recent-focus__viewport')!.dispatchEvent(new Event('scroll'))
   })
+  expect(layer.hasAttribute('data-preview')).toBe(false)
+  expect(dom.container.querySelector('[data-link-preview]')).toBeNull()
   expect(geometry).not.toHaveBeenCalled()
   expect(watched.size).toBe(0)
   const updates = 12
@@ -705,6 +720,87 @@ it('links distinct journal messages in both directions without drawing unresolve
   expect(body).not.toHaveBeenCalled()
 })
 
+it('follows only the inspected interval, keeping a question distinct from an exact message or a creation', async () => {
+  const { reads } = timelineGeometry()
+  const from = JSON.stringify(['local', original.id]), to = JSON.stringify(['local', peer.id])
+  const messages = [15, 35, 80].map(at => ({ key: String(at), messageId: String(at), at, from,
+    senderSessionId: original.id, recipientSessionId: peer.id }))
+  const scope = { edges: [
+    { kind: 'communication' as const, sender: 'A', recipient: 'B', sent: 3, received: 0, from, to, coverage: 'loaded', messages },
+    { kind: 'creation' as const, from, to, creator: 'A', child: 'B', origin: { at: 20, parentRunId: 'source' } }
+  ], cards: true, notice: null, setTracks() {} }
+  const current = projectConversationRecords({ agentSessionId: original.id, executionHostId: 'local',
+    timeline: { agentSessionId: original.id, revision: 1, items: [{ agentSessionId: original.id, id: 'question',
+      kind: 'user_message', authorHuman: true, status: 'complete', source: 'user', createdAt: 25, updatedAt: 25,
+      title: 'Question', content: 'Which checks ran?' }] } })[0]!
+  const match = { current, matches: new Set([current]), read() {}, origin: { scope: 'original', runtimeId: undefined,
+    presentationReference: { hostId: 'local', agentSessionId: original.id } } }
+  const range = { start: 0, end: 100 }
+  const show = (find = false, query = true) => dom.render(<FocusRelations.Provider value={scope}>
+    <FocusTimelineMatchContext.Provider value={find ? match : null}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={range} />
+          <div className="recent-focus__track" data-focus-timeline-key={from} data-focus-timeline-id={original.id}>
+            <button className="recent-focus__working" data-working-entered-at={0} data-working-through={50} data-run-id="source" data-work-end="state-change"><span>Clip</span></button>
+            <button className="recent-focus__working" data-working-entered-at={50} data-working-through={100} data-run-id="source" data-work-end="current" />
+            <button className="recent-focus__message" data-message-at={25} data-message-through={25} data-message-author="human"
+              data-message-query={query || undefined} data-message-id={current.id} data-timeline-match={find ? 'current' : undefined}
+              data-message-run="source" data-record-count="1" data-record-kind="user-message" />
+            <button className="recent-focus__message" data-message-at={25} data-message-through={25} data-message-author="human"
+              data-message-query="true" data-message-run="another" data-record-count="1" data-record-kind="user-message" />
+            <button className="recent-focus__message" data-message-at={25} data-message-through={25} data-message-author="human"
+              data-message-run="source" data-record-count="1" data-record-kind="user-message" />
+          </div>
+          <div className="recent-focus__track" data-focus-timeline-key={to} data-focus-timeline-id={peer.id}>
+            <button className="recent-focus__working" data-working-entered-at={0} data-working-through={100} data-run-id="receiver" data-work-end="current" />
+          </div>
+        </div>
+      </div>
+    </FocusTimelineMatchContext.Provider>
+  </FocusRelations.Provider>)
+  await show()
+  const port = dom.container.querySelector<HTMLElement>('.recent-focus__tracks')!
+  const [early, late] = port.querySelectorAll<HTMLButtonElement>('[data-run-id="source"]')
+  const [prompt, unrelated, noQueryCue] = port.querySelectorAll<HTMLButtonElement>('.recent-focus__message')
+  const lines = () => [...port.querySelectorAll<SVGPathElement>('.focus-creation-edge[data-preview] [data-timeline-at]')]
+    .map(line => line.dataset.timelineMessageId ?? line.dataset.timelineRelation)
+  const hover = (node: Element, pointerType = 'mouse') => act(async () => {
+    node.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType }))
+  })
+  reads.clear()
+  await hover(early!.firstElementChild!)
+  expect(lines()).toEqual(['15', '35', 'creation'])
+  expect(late!.hasAttribute('data-link-preview')).toBe(false)
+  await hover(prompt!)
+  expect(lines()).toEqual(['15', '35'])
+  expect(port.querySelector('.focus-creation-pulse')).toBeNull()
+  await hover(unrelated!)
+  expect(lines()).toEqual([])
+  await hover(noQueryCue!)
+  expect(lines()).toEqual([])
+  await hover(early!, 'touch')
+  expect(lines()).toEqual([])
+  await act(async () => { late!.focus() })
+  expect(lines()).toEqual(['80'])
+  await act(async () => { prompt!.focus() })
+  expect(lines()).toEqual(['15', '35'])
+  await act(async () => { prompt!.blur() })
+  expect(lines()).toEqual([])
+  expect(reads.size).toBe(0)
+  await show(true)
+  expect(lines()).toEqual(['15', '35'])
+  await hover(late!)
+  expect(lines()).toEqual(['15', '35'])
+  await act(async () => { port.dispatchEvent(new PointerEvent('pointerleave')) })
+  await show(false)
+  expect(lines()).toEqual([])
+  await show(true, false)
+  expect(lines()).toEqual([])
+  expect(port.querySelector('[data-link-preview]')).toBeNull()
+})
+
 it('uses a unique original recipient marker at its own timestamp, rejecting an ambiguous or earlier receipt', async () => {
   timelineGeometry()
   const evidence = { at: 50, from: 'a', key: 'journal-event', messageId: 'direct', senderSessionId: original.id, recipientSessionId: peer.id }
@@ -738,11 +834,22 @@ it('uses a unique original recipient marker at its own timestamp, rejecting an a
   await render()
   expect(link().dataset.timelineMessageId).toBe('direct')
   const tip = link().getAttribute('d')!.split(' ').slice(-2).map(Number)
-  const marker = dom.container.querySelector<HTMLElement>('[data-direct-message-id]')!.getBoundingClientRect()
+  const button = dom.container.querySelector<HTMLElement>('[data-direct-message-id]')!
+  const marker = button.getBoundingClientRect()
   expect(tip[0]).toBe(marker.left + marker.width / 2)
   expect(tip[1]).toBeGreaterThanOrEqual(marker.top)
   expect(tip[1]).toBeLessThan(marker.bottom)
+  await act(async () => { button.focus() })
+  expect(link().parentElement!.hasAttribute('data-preview')).toBe(true)
+  expect(button.dataset.linkPreview).toBe('communication')
+  expect(dom.container.querySelector<HTMLElement>('[data-run-id="origin"]')!.dataset.linkPreview).toBe('communication')
+  const paint = vi.spyOn(button.style, 'setProperty')
   await render('corner')
+  expect(link().parentElement!.hasAttribute('data-preview')).toBe(true)
+  expect(paint).not.toHaveBeenCalled()
+  await act(async () => { button.blur() })
+  expect(button.hasAttribute('data-link-preview')).toBe(false)
+  expect(button.style.getPropertyValue('--focus-link-color')).toBe('')
   const cornerTip = link().getAttribute('d')!.split(' ').slice(-2).map(Number)
   expect(cornerTip[0]).toBe(tip[0])
   expect(cornerTip[1]).toBeGreaterThan(marker.top + 4.8)
@@ -881,6 +988,60 @@ it('keeps the original Runs distinct from receipt and queued facts in a repeated
   expect(lines()[0]!.parentElement!.getAttribute('aria-label')).toContain('1 observed message')
 })
 
+it('previews the keyboard target over a search match, restores the match on blur and traces the inspected line', async () => {
+  timelineGeometry()
+  const from = JSON.stringify(['local', original.id]), to = JSON.stringify(['local', peer.id])
+  const messages = [30, 65].map((at, i) => ({ from, at, key: 'event-' + at, messageId: 'message-' + at,
+    senderSessionId: original.id, recipientSessionId: peer.id,
+    trace: { id: 'alpha', threadId: 'alpha', subject: { hostId: 'local', agentSessionId: original.id },
+      incarnation: 'source', sequence: i + 1, replyTo: null } }))
+  const scope = { edges: [{ kind: 'communication' as const, from, to, sender: 'Build', recipient: 'Review',
+    sent: 2, received: 0, messages, coverage: 'Loaded message window' }], cards: true, notice: null, setTracks() {} }
+  const records = projectConversationRecords({ agentSessionId: peer.id, executionHostId: 'local',
+    timeline: { agentSessionId: peer.id, revision: 1, items: [{
+      id: 'receipt', agentSessionId: peer.id, authorAgentSessionId: original.id, publicContent: 'confirmed',
+      kind: 'user_message', source: 'user', status: 'complete', createdAt: 30, updatedAt: 30,
+      title: 'Request', content: 'Inspect the build', inputRef: { kind: 'message', messageId: messages[0]!.messageId,
+        agentSessionId: peer.id, expectedRun: { runId: to } }
+    }] } })
+  const match = { current: records[0], matches: new Set(records), read() {}, origin: { scope: 'original', runtimeId: undefined,
+    presentationReference: { hostId: 'local', agentSessionId: peer.id } } }
+  function Rows() {
+    useMailSource(from, 'local', original.id, [])
+    useMailSource(to, 'local', peer.id, records)
+    return <>{timelineEndpoint(from, original.id)}{timelineEndpoint(to, peer.id)}</>
+  }
+  await dom.render(<FocusTimelineMailProvider now={100}>
+    <FocusRelations.Provider value={scope}><FocusTimelineMatchContext.Provider value={match}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={{ start: 0, end: 100 }} />
+          <Rows />
+        </div>
+      </div>
+    </FocusTimelineMatchContext.Provider></FocusRelations.Provider>
+  </FocusTimelineMailProvider>)
+  const inspected = () => dom.container.querySelector<SVGPathElement>('.focus-creation-edge[data-preview] [data-timeline-message-id]')?.dataset.timelineMessageId
+  expect(inspected()).toBe('message-30')
+  const second = dom.container.querySelector<SVGPathElement>('[data-timeline-message-id="message-65"]')!
+  Object.defineProperties(second, {
+    getTotalLength: { value: () => 28 },
+    getPointAtLength: { value: (x: number) => new DOMPoint(473, 58 + x) }
+  })
+  const target = second.parentElement!
+  await act(async () => { target.focus() })
+  expect(inspected()).toBe('message-65')
+  await act(async () => { target.blur() })
+  expect(inspected()).toBe('message-30')
+  await act(async () => {
+    target.focus()
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  expect(target.getAttribute('aria-pressed')).toBe('true')
+  expect(inspected()).toBe('message-65')
+})
+
 it('traces original thread members through a reversed bundle, a different thread, split, hidden tracks and Escape', async () => {
   timelineGeometry()
   const make = (key: string, at: number, thread: string, from: string, sequence: number) => ({
@@ -890,6 +1051,7 @@ it('traces original thread members through a reversed bundle, a different thread
       incarnation: 'source', sequence, replyTo: null }
   })
   const messages = [make('first', 50, 'alpha', 'a', 1), make('separate', 50.5, 'beta', 'b', 2), make('answer', 51, 'alpha', 'b', 3)]
+  const receipts = [messages[2]!, messages[0]!]
   const scope = { edges: [{ kind: 'communication' as const, from: 'a', to: 'b', sender: 'Build', recipient: 'Review',
     sent: 1, received: 2, messages, coverage: 'Loaded message window' }], cards: true, notice: null, setTracks() {} }
   const frame = vi.fn()
@@ -899,12 +1061,19 @@ it('traces original thread members through a reversed bundle, a different thread
         <div className="recent-focus__time-scale" />
         <div className="recent-focus__tracks">
           <FocusTimelineConnections range={{ start, end }} onFrame={frame} />
-          {[original, peer].map((s, i) => <div key={s.id} hidden={hidden && (late || i === 1)}
-            data-direct-inputs={late && i === 0 ? JSON.stringify([{ messageId: 'separate', senderSessionId: peer.id,
-              recipientSessionId: original.id, recipientRunId: original.id, at: 85 }]) : undefined}
-            className="recent-focus__track" data-focus-timeline-key={i ? 'b' : 'a'} data-focus-timeline-id={s.id}>
-            <button className="recent-focus__working" data-working-entered-at={0} data-working-through={100} data-run-id={s.id} data-work-end="current" />
-          </div>)}
+          {[original, peer].map((s, i) => {
+            const receipt = receipts[i]!
+            return <div key={s.id} hidden={hidden && (late || i === 1)}
+              data-direct-inputs={late && i === 0 ? JSON.stringify([{ messageId: 'separate', senderSessionId: peer.id,
+                recipientSessionId: original.id, recipientRunId: original.id, at: 85 }]) : undefined}
+              className="recent-focus__track" data-focus-timeline-key={i ? 'b' : 'a'} data-focus-timeline-id={s.id}>
+              <button className="recent-focus__working" data-working-entered-at={0} data-working-through={100} data-run-id={s.id} data-work-end="current" />
+              {receipt.at >= start && receipt.at <= end && <button className="recent-focus__message" data-message-at={receipt.at}
+                data-message-through={receipt.at} data-display-fraction={(receipt.at - start) / (end - start)}
+                data-direct-message-id={receipt.messageId} data-direct-sender={receipt.senderSessionId}
+                data-direct-recipient={receipt.recipientSessionId} data-direct-run={s.id} />}
+            </div>
+          })}
         </div>
       </div></section>
     </FocusRelations.Provider>)
@@ -914,15 +1083,23 @@ it('traces original thread members through a reversed bundle, a different thread
   })
   const panel = () => dom.container.querySelector<HTMLElement>('[aria-label="Trace thread"]')!
   const pinned = () => dom.container.querySelector<SVGPathElement>('[aria-pressed="true"] [data-timeline-message-id]')
+  const expectBundle = (ids: string[]) => {
+    expect(relationLine('communication')?.dataset.timelineCount).toBe('3')
+    expect(dom.container.querySelectorAll('.recent-focus__working[data-link-preview]')).toHaveLength(2)
+    expect([...dom.container.querySelectorAll<HTMLElement>('[data-direct-message-id][data-link-preview]')]
+      .map(node => node.dataset.directMessageId)).toEqual(ids)
+  }
   const body = vi.spyOn(api.sessions, 'readMessage')
   await show(0, 100)
   expect(relationLine('communication')?.dataset.timelineCount).toBe('3')
   await key(relationLine('communication')!.parentElement!, 'Enter')
+  expectBundle(['first'])
   expect(panel().textContent).toContain('1 / 2')
   expect(panel().ownerDocument.activeElement).toBe(panel())
   await key(panel(), 'ArrowRight')
   expect(panel().textContent).toContain('2 / 2')
   expect(pinned()?.dataset).toMatchObject({ timelineMessageId: 'answer', timelineFrom: 'b', timelineTo: 'a' })
+  expectBundle(['answer'])
   expect(pinned()!.hasAttribute('marker-start')).toBe(false)
   const anchor = pinned()!.parentElement!
   const path = pinned()!
@@ -933,6 +1110,7 @@ it('traces original thread members through a reversed bundle, a different thread
   await key(panel(), 'Escape')
   expect(dom.container.ownerDocument.activeElement).toBe(anchor)
   expect(relationLine('communication')!.dataset.timelineMessageId).toBe('first')
+  expectBundle(['answer', 'first'])
   await key(anchor, 'Enter')
   await key(panel(), 'ArrowRight')
   await show(49, 53)
@@ -946,6 +1124,7 @@ it('traces original thread members through a reversed bundle, a different thread
   const threads = panel().querySelector('select')!
   await act(async () => { threads.selectedIndex = 1; threads.dispatchEvent(new Event('change', { bubbles: true })) })
   expect(pinned()?.dataset.timelineMessageId).toBe('separate')
+  expectBundle([])
   expect(panel().textContent).toContain('1 / 1')
   await show(61, 100, false, true)
   expect(pinned()).toBeNull()
@@ -985,7 +1164,18 @@ it('reads each loaded direct input in the trace and fetches only the explicitly 
   await renderFocus()
   await vi.waitFor(() => expect(relationLine('communication')?.dataset.timelineToAt).toBe(String(items[0]!.createdAt)))
   const reads = journal.mock.calls.length
+  const secondInput = dom.container.querySelector<HTMLElement>(`[data-direct-message-id="${second.messageId}"]`)!
+  const selectedLines = () => [...dom.container.querySelectorAll<SVGPathElement>('.focus-creation-edge[data-preview] [data-timeline-message-id]')]
+    .map(line => line.dataset.timelineMessageId)
+  await act(async () => { secondInput.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })) })
+  expect(selectedLines()).toEqual([second.messageId])
+  expect(secondInput.dataset.linkPreview).toBe('communication')
+  expect(dom.container.querySelectorAll('.recent-focus__working[data-link-preview]')).toHaveLength(2)
+  expect(dom.container.querySelector('[aria-label="Trace thread"]')).toBeNull()
   await act(async () => { relationLine('communication')!.parentElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  await act(async () => { secondInput.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })) })
+  expect(selectedLines()).toEqual([first.messageId])
+  expect(secondInput.hasAttribute('data-link-preview')).toBe(false)
   const panel = dom.container.querySelector<HTMLElement>('[aria-label="Trace thread"]')!
   const excerpt = () => panel.querySelector('.focus-trace__excerpt')
   expect(excerpt()?.textContent).toBe('Check signing with this log')

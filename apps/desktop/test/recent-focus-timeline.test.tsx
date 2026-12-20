@@ -221,6 +221,72 @@ describe('Recent Focus timeline', () => {
     return (width: number) => measure(width)
   }
 
+  it.each(['history', 'current', 'film'])('adds a distinct earlier prompt only when the reply has room (%s)', async kind => {
+    const measure = observeRulerWidth()
+    const prompt = 'Check **alignment**'
+    const photo = kind === 'film' ? ' @' + _hygiene_fixturePath('film-owner') + '/.agentmux/pasted/layout.png' : ''
+    const query = { ...message('request', 'one', ago(.95)), authorHuman: true as const, content: prompt + photo }
+    const reply: AgentTimelineItem = { ...message('answer', 'one', ago(.3), 'assistant_message'), updatedAt: ago(.3),
+      source: 'native-hook', authorAgentSessionId: 'one', content: 'Verified `spacing`' }
+    const current = kind === 'current'
+    const timeline = (revision: number, request: AgentTimelineItem) => ({ one: { agentSessionId: 'one', revision,
+      items: current ? [request, reply] : [activity('start', 1.25, 'working'), request, reply, activity('end', .25, 'done', 'start')] } })
+    const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: NOW, stateEnteredAt: ago(1) }
+    const session = current ? { ...agent('one'), status, semanticStatus: status } : agent('one')
+    useAppStore.setState({ sessions: [session, agent('two')], agentNames: { one: 'Layout' }, timelines: timeline(1, query) })
+    const parse = vi.spyOn(markdown, 'parseAgentMarkdown')
+    const promptParses = () => parse.mock.calls.filter(([text]) => text === prompt).length
+    const onSelect = vi.fn()
+    const tracks = contexts().map(context => current && context.id === 'one'
+      ? { ...context, state: 'working' as const, activitySemantic: 'active' as const, workingEnteredAt: ago(1) } : context)
+    await act(async () => root.render(<RecentFocusTimeline contexts={tracks} entries={[]} currentSessionId="two" onSelect={onSelect} />))
+    await act(async () => measure(640))
+    const clip = container.querySelector<HTMLButtonElement>('[data-focus-timeline-id="one"] .recent-focus__working')!
+    const body = () => clip.querySelector('.recent-focus__clip-body')!
+    const cover = clip.querySelector('[data-film-source="Query"]')
+    if (photo) expect(cover).not.toBeNull()
+    expect(clip.classList.contains('is-current')).toBe(current)
+    expect(body().textContent).toBe('Verified spacing')
+    expect(promptParses()).toBe(0)
+    await act(async () => measure(2000))
+    expect(body().querySelector('strong')?.textContent).toBe('alignment')
+    expect(body().querySelector('code')?.textContent).toBe('spacing')
+    expect(clip.getAttribute('aria-label')).toContain('Query during this interval, Check alignment, Reply during this interval')
+    expect(clip.querySelector('a, button, [tabindex]')).toBeNull()
+    expect(promptParses()).toBe(1)
+    await act(async () => measure(960))
+    if (photo) expect(body().textContent).toBe('Verified spacing')
+    await act(async () => measure(640))
+    expect(body().textContent).toBe('Verified spacing')
+    await act(async () => measure(2000))
+    expect(body().querySelector('strong')?.textContent).toBe('alignment')
+    expect(promptParses()).toBe(1)
+    if (photo) expect(clip.querySelector('[data-film-source="Query"]')).toBe(cover)
+    await act(async () => useAppStore.setState({ timelines: timeline(2, { ...query, contentEligibility: 'private' }) }))
+    expect(body().textContent).toBe('Verified spacing')
+    expect(clip.getAttribute('aria-label')).not.toContain('Check alignment')
+    await act(async () => clip.click())
+    expect(onSelect).toHaveBeenCalledWith('one')
+  })
+
+  it('keeps a lone reply when the prompt repeats it or arrived later in the interval', async () => {
+    const measure = observeRulerWidth()
+    const items: AgentTimelineItem[] = [2.75, 1.5].flatMap((start, i) => [
+      activity('start' + i, start, 'working', i ? 'end0' : undefined),
+      { ...message('input' + i, 'one', ago(start - (i ? .8 : .1))), authorHuman: true as const, content: i ? 'Next request' : '**Same**' },
+      { ...message('reply' + i, 'one', ago(start - .5), 'assistant_message'), source: 'native-hook' as const,
+        updatedAt: ago(start - .5), authorAgentSessionId: 'one', content: i ? 'Earlier work' : 'Same' },
+      activity('end' + i, start - 1, 'done', 'start' + i)
+    ])
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    await render()
+    await act(async () => measure(1600))
+    const clips = [...container.querySelectorAll<HTMLButtonElement>('.recent-focus__working')]
+    expect(clips.map(clip => clip.textContent)).toEqual(['Same', 'Earlier work'])
+    await act(async () => clips[1]!.focus())
+    expect(document.getElementById(clips[1]!.getAttribute('aria-describedby')!)?.textContent).toContain('Next request')
+  })
+
   it('retains source and image cues on a 2× ruler without borrowing evidence for silent work', async () => {
     const measure = observeRulerWidth()
     const scale = focusTimeWindow(NOW, 4, 2)
@@ -296,7 +362,7 @@ describe('Recent Focus timeline', () => {
     expect(document.activeElement).toBe(film)
   })
 
-  it.each(['same', 'markdown', 'text', 'source', 'image', 'gap', 'prefix', 'acronym', 'compact'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
+  it.each(['same', 'markdown', 'text', 'source', 'image', 'gap', 'prefix', 'long-prefix', 'acronym', 'compact'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
     const measure = observeRulerWidth()
     // At 300 px on the four-hour ruler these clips are 23.4 px wide,
     // with either a 4.7 px seam or a 14.1 px gap.
@@ -315,6 +381,7 @@ describe('Recent Focus timeline', () => {
         { ...record, updatedAt: at, content: variant === 'compact' ? compact[i]!
           : variant === 'markdown' ? (alternate ? '*结果*。\n完成' : '*结果*。 完成')
           : variant === 'acronym' ? (alternate ? 'Check `CSS`' : 'Fix **PNG**')
+          : variant === 'long-prefix' ? 'Review alignment in ' + (alternate ? 'Sidebar' : 'Editor')
           : variant === 'prefix' && alternate ? '已完成草稿修复'
           : variant === 'text' && alternate ? '检查历史' : text },
         activity('done' + i, start - .3125, 'done', 'run' + i)
@@ -366,6 +433,14 @@ describe('Recent Focus timeline', () => {
       if (variant === 'prefix') {
         expect(clips.map(clip => clip.textContent)).toEqual(['索引检查', '草稿修复', '索引检查', '草稿修复'])
         expect(clips[1]!.getAttribute('aria-label')).toContain('已完成草稿修复')
+      }
+      if (variant === 'long-prefix') {
+        const ends = ['Editor', 'Sidebar', 'Editor', 'Sidebar']
+        await act(async () => measure(800))
+        expect(clips.map(clip => clip.textContent)).toEqual(ends)
+        expect(clips[1]!.getAttribute('aria-label')).toContain('Review alignment in Sidebar')
+        await act(async () => measure(1600))
+        expect(clips.map(clip => clip.textContent)).toEqual(ends.map(word => 'Review alignment in ' + word))
       }
       if (variant === 'image') expect(clips[1]!.getAttribute('aria-label')).toContain('with image')
       if (variant === 'source') expect(clips[1]!.dataset.clipSource).toBe('Query')

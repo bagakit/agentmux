@@ -120,6 +120,7 @@ describe('mail on an otherwise empty work clip', () => {
     expect(reads).toBeGreaterThan(0)
     await act(async () => resize(310))
     expect(outgoing.textContent).toBe('Check alignment')
+    expect(incoming.textContent).toBe('1')
     await act(async () => resize(120))
     expect(outgoing.textContent).toBe('1')
     expect(outgoing.querySelector('[data-semantic-icon="conversation.outgoing"]')).not.toBeNull()
