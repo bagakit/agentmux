@@ -521,7 +521,8 @@
     "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
     "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
     "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts",
-    "personal-surface-authority": "packages/core/test/control-desktop-focus.test.ts"
+    "personal-surface-authority": "packages/core/test/control-desktop-focus.test.ts",
+    "context-reactions": "packages/core/test/context-reactions.test.ts"
   },
   "coverage": {
     "performance": [
@@ -794,8 +795,9 @@
       "message-field-cost",
       "nested-prompts",
       "usage-lookback",
-      "executor-rotation"
+      "executor-rotation",
+      "context-reactions"
     ]
   },
-  "revision": "03216113e7eaba5894202cdf0a8ecf62c3c6be35e836199d9cfff15675381357"
+  "revision": "492acc4a9f024e8fe541979642e38d769e65932f52c076215160ebdf9ea7320b"
 }

@@ -1131,7 +1131,8 @@
     "app-capture-notice": "apps/desktop/test/app-capture.test.ts",
     "app-capture-presentation": "apps/desktop/test/capture-presentation.test.ts",
     "app-native-notification": "apps/desktop/test/native-notification-delivery.test.ts",
-    "app-original-presentation": "apps/desktop/test/desktop-presentation-primary.test.ts"
+    "app-original-presentation": "apps/desktop/test/desktop-presentation-primary.test.ts",
+    "human-message-reactions": "apps/desktop/test/human-message-reactions.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1787,7 +1788,8 @@
       "app-capture-notice",
       "app-capture-presentation",
       "app-native-notification",
-      "app-original-presentation"
+      "app-original-presentation",
+      "human-message-reactions"
     ],
     "disk": {
       "gap": "app-capture-notice 核对了通知失败、准备中取消及超时后只保留原操作回执，无图像或视频产物。focus-material-draft 已核对派生草稿的 Launcher 私有片段写入、失败后重试与重开。Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1858,5 +1860,5 @@
       "app-capture-notice"
     ]
   },
-  "revision": "feb76d52fca40f25f061f2a76e1d012ff9bb3ecbab21c144e19bd5e2e659ccda"
+  "revision": "e2145418bd09d1c96192ec123b874cb3408ac16e0a08934586f2865d6b42c22e"
 }

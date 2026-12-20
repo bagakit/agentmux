@@ -85,7 +85,8 @@
     "subscription-context": "apps/host/test/context-resolve.test.ts",
     "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
     "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
-    "context-channel-authority": "apps/host/test/context-channel-authority.test.ts"
+    "context-channel-authority": "apps/host/test/context-channel-authority.test.ts",
+    "context-reactions": "apps/host/test/context-reactions.test.ts"
   },
   "coverage": {
     "performance": [
@@ -148,17 +149,18 @@
       "manual-automation-cost",
       "configured-executor-discovery",
       "saved-message-search",
-      "subscription-context"
+      "subscription-context",
+      "context-reactions"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
     "disk": {
-      "gap": "缺少物理写入量与稳定占用对照。"
+      "gap": "context-reactions 已核对清空回应、消息换版、重开和配额下的读取。仍缺少物理写入量与稳定占用对照。"
     },
     "memory": {
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "a2e45b323f484a6609e3673768c22e0a73fce38818d3f83ac57d7c80f512a48a"
+  "revision": "51d99c95c574c5901f2a31ca01d7ec489dcdd614d9584519de2c972e75fd96c0"
 }
