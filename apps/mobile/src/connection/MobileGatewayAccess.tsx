@@ -12,9 +12,9 @@ export function gatewayLink(text: string): ConnectionOffer | null {
   } catch { return null }
 }
 
-export function MobileGatewayAccess({ platform, readKey, onConnect, endpoint, pending }: {
+export function MobileGatewayAccess({ platform, readKey, onConnect, onRetryAfterApproval, endpoint, pending }: {
   platform?: Pick<ClientUiPlatform, 'copyText'>; readKey?(): Promise<string>
-  onConnect?(offer: ConnectionOffer): void; endpoint?: string; pending: boolean
+  onConnect?(offer: ConnectionOffer): void; onRetryAfterApproval?(): void; endpoint?: string; pending: boolean
 }) {
   const [link, setLink] = useState('')
   const [key, setKey] = useState('')
@@ -33,22 +33,28 @@ export function MobileGatewayAccess({ platform, readKey, onConnect, endpoint, pe
     } catch (error) { setNotice(error instanceof Error ? error.message : '暂时无法读取设备公钥。') }
     finally { setBusy(false) }
   }
+  // A draft may name another gateway. While retrying, only show the active endpoint.
+  const form = onConnect && !(pending && endpoint) && <form onSubmit={event => {
+    event.preventDefault()
+    if (target && !pending) onConnect(target)
+  }}>
+    <label>网关链接
+      <input type="url" inputMode="url" readOnly={pending} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+        placeholder="粘贴完整的 HTTPS 访问链接" value={link} onChange={event => setLink(event.target.value)} />
+    </label>
+    {target ? <p>通过 <bdi>{target.relay.endpoint}</bdi> 连接</p>
+      : link.trim() ? <p role="alert">请从 Mesh 复制完整的 HTTPS 访问链接，保留 # 后的内容。</p> : null}
+    <button className="mobile-primary" type="submit" disabled={pending || !target}>{pending ? '正在连接…' : '连接 Mac'}</button>
+  </form>
   return <section className="mobile-gateway" aria-label="网关连接">
-    {onConnect && <form onSubmit={event => {
-      event.preventDefault()
-      if (target && !pending) onConnect(target)
-    }}>
-      <label>网关链接
-        <input type="url" inputMode="url" readOnly={pending} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-          placeholder="粘贴完整的 HTTPS 访问链接" value={link} onChange={event => setLink(event.target.value)} />
-      </label>
-      {target ? <p>通过 <bdi>{target.relay.endpoint}</bdi> 连接</p>
-        : link.trim() ? <p role="alert">请从 Mesh 复制完整的 HTTPS 访问链接，保留 # 后的内容。</p> : null}
-      <button className="mobile-primary" type="submit" disabled={pending || !target}>{pending ? '正在连接…' : '连接 Mac'}</button>
-    </form>}
-    <p>首次使用时，请在原 Mac 的 Mesh 设置中允许这台设备的访问公钥。{endpoint && !onConnect ? '已授权后可重新连接。' : ''}</p>
-    <button type="button" className="mobile-secondary" disabled={busy} onClick={() => void reveal()}>{busy ? '正在读取公钥…' : '复制访问公钥'}</button>
+    {!onRetryAfterApproval && form}
+    {onRetryAfterApproval
+      ? <p>把公钥发到原 Mac，在 Mesh 设置中核对并允许访问。</p>
+      : <p>首次使用时，请在原 Mac 的 Mesh 设置中允许这台设备的访问公钥。{endpoint && !onConnect ? '已授权后可重新连接。' : ''}</p>}
+    <button type="button" className={onRetryAfterApproval ? 'mobile-primary' : 'mobile-secondary'} disabled={busy} onClick={() => void reveal()}>{busy ? '正在读取公钥…' : '复制访问公钥'}</button>
     <div role="status">{notice}</div>
     {key && <code dir="ltr">{key}</code>}
+    {onRetryAfterApproval && <button type="button" className="mobile-secondary" onClick={onRetryAfterApproval}>授权后重新连接</button>}
+    {onRetryAfterApproval && form && <details><summary>更换链接</summary>{form}</details>}
   </section>
 }

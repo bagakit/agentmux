@@ -51,6 +51,7 @@
 .mobile-gateway p, .mobile-gateway code { overflow-wrap: anywhere; margin: 0; line-height: 1.5; }
 .mobile-gateway code { display: block; padding: var(--sp-4); border-radius: var(--mobile-radius-sm); background: var(--mobile-group); user-select: all; -webkit-user-select: all; }
 .mobile-gateway button { min-height: 44px; width: 100%; margin-top: 0; }
+.mobile-gateway summary { min-height: 44px; line-height: 44px; text-align: center; color: var(--text); cursor: pointer; }
 .mobile-gateway button:disabled { opacity: .55; }
 .mobile-gateway [role='status']:empty { display: none; }
 .mobile-gateway form { margin-bottom: var(--sp-5); }

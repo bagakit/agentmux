@@ -40,9 +40,10 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
 }) {
   const [manual, setManual] = useState<ConnectionOffer | null>(null)
   const offer = manual ?? initialOffer, pin = manual ? undefined : initialPin, linkIssue = manual ? undefined : initialIssue
+  const publicEntry = !deviceAccess && (native || location.protocol === 'https:') && !pin
   const [gateway, setGateway] = useState<string>()
   const [client, setClient] = useState<AgentMuxHostedClient | null>(null)
-  const [connection, setConnection] = useState<MobileConnection>({ state: 'connecting', message: '正在连接 Mac' })
+  const [connection, setConnection] = useState<MobileConnection & { recovery?: 'device-approval' }>({ state: 'connecting', message: '正在连接 Mac' })
   const [desktopReaderUnconfirmed, setDesktopReaderUnconfirmed] = useState(false)
   useEffect(() => {
     if (client && connection.state === 'connected' && onDeviceClient) {
@@ -373,7 +374,8 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
         }
         if (selected?.relay.useTls && code === 'CONTROL_PERMISSION_DENIED') {
           manualRetryRequired = true
-          setConnection({ state: 'unavailable', message: '原 Mac 未允许本次访问。请核对设备公钥和授权后重新连接。', diagnostic, paired: true })
+          const message = publicEntry ? '原 Mac 未允许本次访问。' : '原 Mac 未允许本次访问。请核对设备公钥和授权后重新连接。'
+          setConnection({ state: 'unavailable', message, recovery: 'device-approval', diagnostic, paired: true })
           return
         }
         if (code === 'AGENT_CAPABILITY_INVALID') { setConnection({ state: 'unavailable', message: '这台设备的授权未通过确认，请重新确认授权后连接。', diagnostic, paired: true }); return }
@@ -437,12 +439,13 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer: i
       setConnection(current => current.state === 'connected' ? current : { ...current, issue })
     })
   }
-  const publicEntry = !deviceAccess && (native || location.protocol === 'https:') && !pin
+  const needsApproval = publicEntry && !client && connection.recovery === 'device-approval'
   const gatewayPanel = publicEntry && (!client || gateway) ? <MobileGatewayAccess platform={platform}
+    {...(needsApproval ? { onRetryAfterApproval: recheckConnection } : {})}
     {...(gateway ? { endpoint: gateway } : {})} pending={connection.state === 'connecting'}
     {...(!client ? { onConnect: (value: ConnectionOffer) => { if (!binding.current) setManual(value) } } : {})} /> : null
-  const relayRecoveryPanel = metadataPending ? observationPanel : connection.paired !== false && connection.state === 'unavailable'
-      ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button className="mobile-text-button" type="button" onClick={recheckConnection}>重新检查连接</button></>
+  const relayRecoveryPanel = metadataPending ? observationPanel : !needsApproval && connection.paired !== false && connection.state === 'unavailable'
+      ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button className="mobile-primary" type="button" onClick={recheckConnection}>重新检查连接</button></>
       : undefined
   return <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection} prepareReload={prepareReload} native={native}><MobileWebCatalogObservation.Provider value={mobileWeb.observeCatalog}>
     {updatePending || !App ? <ClientUiProvider platform={platform}>{updatePending ? recovery : waiting}</ClientUiProvider> : <App client={client} connection={connection} platform={platform} native={native} webObservation={mobileWeb.observation} restoreWorkface={restoreWorkface.current}
