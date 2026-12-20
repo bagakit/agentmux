@@ -1,5 +1,5 @@
 import type { Row } from '@agentmux/automation'
-import { hasTime, kindOf, type Display } from './display.js'
+import { hasTime, kindOf, type Display, type Kind } from './display.js'
 
 /** Project only known next checks. Never extrapolate a recurrence or create synthetic occurrences. */
 export function agenda(rows: readonly Row[], now: number, display: Display) {
@@ -26,25 +26,30 @@ export function agenda(rows: readonly Row[], now: number, display: Display) {
   return { headings, rows: [...timed, ...other] }
 }
 
+export type CheckGroup = {
+  kind: Exclude<Kind, 'schedule' | 'recording'>
+  title: string
+  count: number
+}
+
 /** Group by purpose, keeping paused checks and event triggers out of the timed agenda. */
 export function supervision(rows: readonly Row[], display: Display) {
   const { t } = display
-  const buckets = [
-    { title: t('Goal supervision', '目标监督'), items: [] as Row[] },
-    { title: t('Continuous progress', '持续推进'), items: [] as Row[] },
-    { title: t('Mote heartbeats', 'Mote 心跳'), items: [] as Row[] },
-    { title: t('Event triggers & recordings', '事件触发和记录'), items: [] as Row[] },
-    { title: t('Original targets', '原目标'), items: [] as Row[] },
-  ]
-  const category = { goal: 0, progress: 1, heartbeat: 2, event: 3, recording: 3, legacy: 4 }
+  const groups = new Map<CheckGroup['kind'], { title: string; items: Row[] }>([
+    ['goal', { title: t('Goal supervision', '目标监督'), items: [] }],
+    ['progress', { title: t('Continuous progress', '持续推进'), items: [] }],
+    ['heartbeat', { title: t('Mote heartbeats', 'Mote 心跳'), items: [] }],
+    ['event', { title: t('Event triggers & recordings', '事件触发和记录'), items: [] }],
+    ['legacy', { title: t('Original targets', '原目标'), items: [] }],
+  ])
   for (const row of rows) {
     const kind = kindOf(row)
-    if (kind !== 'schedule') buckets[category[kind]]!.items.push(row)
+    if (kind !== 'schedule') groups.get(kind === 'recording' ? 'event' : kind)!.items.push(row)
   }
-  const headings = new Map<Row, string>()
-  const ordered = buckets.flatMap(({ title, items }) => {
+  const headings = new Map<Row, CheckGroup>()
+  const ordered = Array.from(groups).flatMap(([kind, { title, items }]) => {
     items.sort((a, b) => (hasTime(a) ? a.nextEligibleAt : Infinity) - (hasTime(b) ? b.nextEligibleAt : Infinity))
-    if (items[0]) headings.set(items[0], title + ' · ' + items.length)
+    if (items[0]) headings.set(items[0], { title, kind, count: items.length })
     return items
   })
   return { rows: ordered, headings }

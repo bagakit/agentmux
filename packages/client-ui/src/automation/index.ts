@@ -102,6 +102,7 @@ export interface AutomationWorkbenchProps {
   calendarTimeZone?: string
   renderSavedFilters?: ((props: AutomationSavedFiltersProps) => ReactNode) | undefined
   renderCalendar?: ((props: AutomationCalendarProps) => ReactNode) | undefined
+  /** When providing Agent actions and custom detail, include the action with its actual target role. */
   renderDetail?: ((row: Row, occurrence?: AutomationOccurrence) => ReactNode) | undefined
   batch?: AutomationBatchController | undefined
   locale?: string | undefined

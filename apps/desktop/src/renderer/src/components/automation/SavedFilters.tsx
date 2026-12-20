@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { AutomationSavedFiltersProps } from '@agentmux/client-ui/automation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
@@ -8,17 +8,14 @@ import './saved-filters.css'
 const Bookmark = semanticIconComponent('object.bookmark')
 const Remove = semanticIconComponent('action.remove')
 
-export function SavedFilters({ value, available, onApply }: AutomationSavedFiltersProps) {
-  const panel = useId()
-  const trigger = useRef<HTMLButtonElement>(null)
-  const [open, setOpen] = useState(false)
+// The filter toolbar can unmount while a Desktop checkpoint is in flight.
+// Keep the request and its original revision with this Automation window.
+export function useSavedFilterEditor() {
+  const draft = useRef('')
   const [list, setList] = useState<FilterList>()
   const [full, setFull] = useState(false)
-  const [name, setName] = useState('')
-  const [removing, setRemoving] = useState('')
   const [busy, setBusy] = useState<'reading' | 'writing'>()
   const [issue, setIssue] = useState<'read' | 'changed' | SavedFilter[]>()
-  const trimmed = name.trim()
 
   async function load() {
     setBusy('reading')
@@ -27,11 +24,7 @@ export function SavedFilters({ value, available, onApply }: AutomationSavedFilte
     catch { setIssue('read') }
     finally { setBusy(undefined) }
   }
-  function close() {
-    setOpen(false)
-    setRemoving('')
-    trigger.current?.focus({ preventScroll: true })
-  }
+
   async function save(items: SavedFilter[]) {
     if (!list || busy) return
     setBusy('writing')
@@ -40,12 +33,46 @@ export function SavedFilters({ value, available, onApply }: AutomationSavedFilte
       const next = await writeFilters(list, items)
       if (next === 'full') { setFull(true); return }
       if (!next) { setIssue('changed'); return }
-      if (items.length > list.items.length) setName('')
+      if (items.length > list.items.length) draft.current = ''
       setList(next)
       setIssue(undefined)
-      setRemoving('')
+      return true
     } catch { setIssue(items) }
     finally { setBusy(undefined) }
+  }
+
+  return { draft, list, full, busy, issue, load, save }
+}
+
+export function SavedFilters({ value, available, onApply, editor }: AutomationSavedFiltersProps & {
+  editor: ReturnType<typeof useSavedFilterEditor>
+}) {
+  const { draft, list, full, busy, issue, load } = editor
+  const panel = useId()
+  const nameField = useRef<HTMLInputElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState(() => draft.current)
+  const [removing, setRemoving] = useState('')
+  const trimmed = name.trim()
+  useLayoutEffect(() => {
+    if (!busy) setName(draft.current)
+  }, [busy, draft])
+
+  function editName(next: string) {
+    draft.current = next
+    setName(next)
+  }
+
+  function close() {
+    setOpen(false)
+    setRemoving('')
+    trigger.current?.focus({ preventScroll: true })
+  }
+  async function save(items: SavedFilter[]) {
+    nameField.current?.focus({ preventScroll: true })
+    if (await editor.save(items)) setRemoving('')
   }
 
   const candidate = open && trimmed ? savedFilter(trimmed, value) : undefined
@@ -64,19 +91,27 @@ export function SavedFilters({ value, available, onApply }: AutomationSavedFilte
       }}>
       <Bookmark size={14} aria-hidden />Saved
     </button>
-    {open && <section id={panel} className="aw-saved" aria-label="Saved filters on this device" onKeyDown={event => {
-      if (event.key !== 'Escape' || isImeOwnedKeyboardEvent(event)) return
-      event.preventDefault()
-      event.stopPropagation()
-      if (removing) setRemoving('')
-      else close()
-    }}>
+    {open && <section id={panel} className="aw-saved" aria-label="Saved filters on this device"
+      onBlur={event => {
+        const next = event.relatedTarget as HTMLElement | null
+        if (next && next !== trigger.current && !event.currentTarget.contains(next)) {
+          setOpen(false)
+          setRemoving('')
+        }
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || isImeOwnedKeyboardEvent(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (removing) { cancel.current?.focus(); setRemoving('') }
+        else close()
+      }}>
       <form onSubmit={event => {
         event.preventDefault()
         if (candidate?.success && list && !issue && !reason && !busy) void save([candidate.data, ...list.items])
       }}>
-        <input type="text" aria-label="Filter name" placeholder="Filter name" value={name} maxLength={nameLimit}
-          autoComplete="off" disabled={!!busy || !!issue} onChange={event => setName(event.currentTarget.value)} />
+        <input ref={nameField} autoFocus type="text" aria-label="Filter name" placeholder="Filter name" value={name} maxLength={nameLimit}
+          autoComplete="off" readOnly={!!busy || !!issue} onChange={event => editName(event.currentTarget.value)} />
         <button type="submit" disabled={!trimmed || !list || !!busy || !!issue || !!reason}>Save filter</button>
       </form>
       {issue ? <div role="status" data-tone="warn">
@@ -96,11 +131,18 @@ export function SavedFilters({ value, available, onApply }: AutomationSavedFilte
             }}>
               <span>{item.name}</span>{!ready && <small>Target unavailable</small>}
             </button>
-            {removing === item.name ? <>
-              <button type="button" disabled={!!busy || !!issue} onClick={() => void save(list.items.filter(row => row !== item))}>Delete</button>
-              <button type="button" onClick={() => setRemoving('')}>Cancel</button>
-            </> : <button type="button" aria-label={'Delete ' + item.name} title="Delete saved filter"
-              disabled={!!busy || !!issue} onClick={() => setRemoving(item.name)}><Remove size={14} aria-hidden /></button>}
+            {removing === item.name && <button type="button" className="aw-saved-delete" disabled={!!busy || !!issue}
+              onClick={() => void save(list.items.filter(row => row !== item))}>Delete</button>}
+            <button type="button" ref={removing === item.name ? cancel : undefined}
+              aria-label={removing === item.name ? 'Cancel' : 'Delete ' + item.name}
+              title={removing === item.name ? undefined : 'Delete saved filter'}
+              disabled={removing !== item.name && (!!busy || !!issue)}
+              onClick={event => {
+                event.currentTarget.focus()
+                setRemoving(removing === item.name ? '' : item.name)
+              }}>
+              {removing === item.name ? 'Cancel' : <Remove size={14} aria-hidden />}
+            </button>
           </li>
         })}
       </ul>}

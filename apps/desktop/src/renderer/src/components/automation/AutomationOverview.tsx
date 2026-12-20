@@ -16,7 +16,7 @@ import { DocumentOverlayPortal } from '../WindowOverlayHost'
 import { AutomationAgentLink } from './AutomationAgentLink'
 import { ResolvedAgentAvatar } from '../AgentAvatar'
 import { AgentTarget, agentLabels, agentReference, useAutomationAgents } from './automation-agents'
-import { SavedFilters } from './SavedFilters'
+import { SavedFilters, useSavedFilterEditor } from './SavedFilters'
 import { CreateArrangement } from './CreateArrangement'
 import { TeamCalendar, TeamRuleFacts, useTeamCalendar } from './TeamCalendar'
 import { automationOrigin, automationSession, calendarPageMatches, useAutomationDirectory } from './use-automation-directory'
@@ -106,12 +106,11 @@ function Original({ row, homes, onOpenHooks, onExit }: {
   </>
 }
 
-const renderSavedFilters = (props: React.ComponentProps<typeof SavedFilters>) => <SavedFilters {...props} />
-
 export function AutomationOverview({ onClose, onBack, onOpenHooks, onNavigate = onClose }: {
   onNavigate?(): void; onClose(): void; onBack: (() => void) | undefined; onOpenHooks(field: string): void
 }) {
   const calendar = useTeamCalendar()
+  const filterEditor = useSavedFilterEditor()
   const { window } = calendar
   const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory(window)
   const [saved, showSaved] = useState('')
@@ -157,7 +156,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks, onNavigate = 
     {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
     <AutomationWorkbench hosts={views} renderTarget={renderTarget} renderTargetAction={targetAction} renderAgentLink={agentLink} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
-      renderSavedFilters={renderSavedFilters}
+      renderSavedFilters={props => <SavedFilters {...props} editor={filterEditor} />}
       calendarTimeZone={calendar.zone} renderCalendar={props => <TeamCalendar {...props} agentLink={agentLink} calendar={calendar} />}
       renderDetail={(row, slot) => <TeamRuleFacts agentLink={agentLink} row={row} slot={slot} zone={calendar.zone} />}
       onClose={onClose} onBack={onBack} onRefresh={refresh} onMore={more} />

@@ -36,11 +36,13 @@ export function useTeamCalendar() {
   const [mode, setMode] = useState<Mode>('week')
   const [layers, setLayers] = useState<Layers>({ mote: true, agent: true, original: true, heartbeat: false })
   const [hour, setHour] = useState<number>(period.hour)
+  const [drill, setDrill] = useState<{ date: DateTime; hour?: number; trigger: string }>()
+  const [groupBy, setGroupBy] = useState<'time' | 'members'>('time')
   const viewport = useRef<CalendarViewport | undefined>(undefined)
   const range = useCalendarRange(mode === 'month' ? 'month' : 'week', period)
   const { windowFrom, windowTo } = range
   const window = useMemo(() => ({ from: windowFrom, to: windowTo }), [windowFrom, windowTo])
-  return { zone, period, setPeriod, mode, setMode, range, window, layers, setLayers, hour, setHour, viewport }
+  return { zone, period, setPeriod, mode, setMode, range, window, layers, setLayers, hour, setHour, viewport, drill, setDrill, groupBy, setGroupBy }
 }
 
 function explanation(row: Row) {
@@ -97,10 +99,10 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
   const today = DateTime.fromMillis(now, { zone })
   const root = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
-  const [drill, setDrill] = useState<{ date: DateTime; hour?: number; trigger: string }>()
+  const { drill, setDrill, groupBy, setGroupBy } = calendar
+  const enteringDay = useRef(false)
   const returnFocus = useRef<string | undefined>(undefined)
   const [showAllChecks, setShowAllChecks] = useState(false)
-  const [groupBy, setGroupBy] = useState<'time' | 'members'>('time')
   const heartbeatOnly = typeFilter === 'heartbeat'
   const explicitHeartbeat = heartbeatOnly || typeFilters?.includes('heartbeat')
   const visibleLayers = useMemo(() => heartbeatOnly ? allLayers : explicitHeartbeat ? { ...layers, heartbeat: true } : layers,
@@ -144,6 +146,7 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
       onChoose(item.row, item.slot)
       return
     }
+    enteringDay.current = true
     setGroupBy('time')
     setDrill({ date, ...(time !== undefined && { hour: time }), trigger: time === undefined
       ? '[data-calendar-date="' + key + '"]' : '[data-calendar-hour="' + key + ':' + time + '"]' })
@@ -153,8 +156,10 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
     setDrill(undefined)
   }
   useLayoutEffect(() => {
-    if (drill) root.current?.querySelector<HTMLButtonElement>('.team-calendar__back')?.focus()
-    else if (returnFocus.current) {
+    if (drill && enteringDay.current) {
+      enteringDay.current = false
+      root.current?.querySelector<HTMLButtonElement>('.team-calendar__back')?.focus()
+    } else if (returnFocus.current) {
       root.current?.querySelector<HTMLButtonElement>(returnFocus.current)?.focus({ preventScroll: true })
       returnFocus.current = undefined
     }
@@ -196,14 +201,10 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
   const unit = drill?.hour !== undefined ? 'hour' : 'day'
   const noSlots = loading ? empty : limited ? 'No loaded schedules for this ' + unit + '.' : 'No schedules for this ' + unit + '.'
   const showEmpty = !days.size && !hiddenRules && !noEntries
-  return <div ref={root} className="team-calendar" data-automation-back={drill ? true : undefined}
-    onKeyDown={event => {
-      if (drill && event.key === 'Escape' && !event.nativeEvent.isComposing) {
-        event.preventDefault(); event.stopPropagation(); closeDay()
-      }
-    }}>
+  const filteredChecks = !!typeFilters?.length && !typeFilters.some(kind => kind === 'schedule' || kind === 'heartbeat')
+  return <div ref={root} className="team-calendar" data-automation-back={drill ? true : undefined}>
     <div className="team-calendar__nav">
-      {drill ? <button type="button" className="team-calendar__back" onClick={closeDay}><Prior size={15} />Back</button>
+      {drill ? <button type="button" className="team-calendar__back" data-automation-calendar-back onClick={closeDay}><Prior size={15} />Back to calendar</button>
         : <>
           <button type="button" onClick={() => move(0)}>Today</button>
           <button type="button" aria-label="Previous period" onClick={() => move(-1)}><Prior size={16} /></button>
@@ -228,7 +229,9 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
     {!loading && missing.size > 0 && <div className="team-calendar__notice" role="status">
       Calendar unavailable on {Array.from(missing).join(', ')}. <button type="button" onClick={() => onViewRules()}>View rules</button>
     </div>}
-    {(hiddenRules || noEntries) && <div className="team-calendar__notice" role="status">
+    {filteredChecks && onViewChecks && !loading ? <div className="team-calendar__notice" role="status">
+      These types have no calendar times. <button type="button" onClick={onViewChecks}>View checks</button>
+    </div> : (hiddenRules || noEntries) && <div className="team-calendar__notice" role="status">
       {hiddenRules ? <>
         {hidden} {hidden === 1 ? 'rule hidden by calendar filters.' : 'rules hidden by calendar filters.'}
         <button type="button" onClick={() => setLayers(allLayers)}>Show hidden</button>
@@ -236,13 +239,13 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
     </div>}
     {members && drillItems ? <MemberDay agentLink={agentLink} items={drillItems.items} zone={zone} now={now} hostName={hostName} isSelected={isSelected} onChoose={onChoose} />
     : dayKey ? <div className="team-calendar__agenda">
-      {drillItems?.items.map(item => point(item, true)) ?? ((days.size || showEmpty) && <p>{noSlots}</p>)}
+      {drillItems?.items.map(item => point(item, true)) ?? (!filteredChecks && (days.size || showEmpty) && <p>{noSlots}</p>)}
     </div> : view === 'agenda' ? <div className="team-calendar__agenda">
       {visibleDates.map(date => {
         const key = date.toISODate()!, bucket = days.get(key)
         return bucket && <section key={key}><h4>{date.toFormat('cccc, LLL d')}</h4>{bucket.items.map(item => point(item, true))}</section>
       })}
-      {showEmpty && <p>{empty}</p>}
+      {showEmpty && !filteredChecks && <p>{empty}</p>}
     </div> : <CalendarGrid range={range} prefix="team-calendar" selected={period.toISODate()!} selectedHour={hour}
       today={today.toISODate()!} viewport={viewport} scrollHour={Number.isFinite(firstHour) ? firstHour : hour - 2} hoursReady={!!hourly.size || !loading && !partial} hoursLabel="Team schedule hours"
       onSelect={select} onOpenDate={date => openDay(date)} onOpenHour={openDay}
@@ -277,7 +280,7 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
           action: link, content: <>{content(item, link)}{sameTime && <small className="team-calendar__same">{sameTime}</small>}
             {group.items.length > 1 && <small>+{group.items.length - 1} more</small>}</> }
       }}>
-      {showEmpty && <div className="team-calendar__notice" role="status">{empty}</div>}
+      {showEmpty && !filteredChecks && <div className="team-calendar__notice" role="status">{empty}</div>}
     </CalendarGrid>}
     <div className="team-calendar__checks">
       {onViewChecks ? <button type="button" className="team-calendar__open-checks" onClick={onViewChecks}>
@@ -297,7 +300,8 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
       {!checks.length && <span>{loading ? 'Checking…' : limited ? 'None in loaded range' : 'None scheduled'}</span>}
       {checks.length > 3 && <button type="button" aria-expanded={showAllChecks} onClick={() => setShowAllChecks(!showAllChecks)}>
         {showAllChecks ? 'Show fewer' : '+' + (checks.length - 3) + ' more'}</button>}
-      <button type="button" onClick={() => onViewRules('event')}><Event size={15} />Event rules · {events}</button>
+      {(!typeFilters?.length || typeFilters.includes('event')) && <button className="team-calendar__events" type="button"
+        onClick={() => onViewRules('event')}><Event size={15} />Event rules · {events}</button>}
     </div>
   </div>
 }

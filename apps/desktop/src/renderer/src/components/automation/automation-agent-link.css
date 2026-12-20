@@ -28,16 +28,10 @@
 .team-calendar__members h4 { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .team-calendar__members h4 .automation-agent { justify-self: start; font-weight: 600; }
 .aw-board .team-calendar button.team-calendar__bucket { justify-content: flex-start; }
-.aw-rule-target { min-width: 0; display: flex; align-items: center; gap: var(--sp-1); color: var(--aw-muted); }
-.aw-rule-target span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.aw-rule-target svg { flex-shrink: 0; }
-.aw-rule-pair { display: grid; grid-template-columns: minmax(0, 17%) minmax(0, 1fr); align-items: center; gap: var(--sp-3); }
-.aw-rule-pair > :is(.automation-agent,.aw-rule-target) { justify-self: start; font-size: var(--fs-meta); }
 @container agenda (max-width: 649px) {
   .aw-board .team-calendar .team-calendar__agenda .team-calendar__pair > .automation-agent {
     align-self: start; margin-block-start: 9px; max-width: calc(50% - var(--aw-inset) - 48px);
   }
-  .aw-rule-pair { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 
 .automation-window .automation-location-issue {

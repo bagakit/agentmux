@@ -9,7 +9,7 @@ import { agenda, supervision } from './agenda.js'
 import { automationTargetRole, filterOwner, liveFilterOwner, savedScope, type FilterKeys, type FilterRole } from './filters.js'
 import { FilterChoice } from './FilterChoice.js'
 import { Batch, type BatchStart } from './Batch.js'
-import { RuleButton, RuleDetail } from './Rule.js'
+import { CheckHeading, RuleButton, RuleDetail } from './Rule.js'
 import { Sheet } from './Sheet.js'
 import { Timeline, useDisplayTime } from './Timeline.js'
 import { repeatedTitles, ruleReference, hasTime, kindOf, rowKey, views, presentation } from './display.js'
@@ -28,7 +28,9 @@ function hostNames(hosts: readonly AutomationHostView[]) {
 
 type View = Query['view']
 type Workspace = View | 'calendar' | 'checks'
+type FilterGroup = 'query' | 'host' | 'kind' | 'role' | 'day'
 const onlyChecks = (kinds: readonly string[]) => kinds.length > 0 && !kinds.includes('heartbeat') && !kinds.includes('schedule')
+const onlySchedules = (kinds: readonly string[]) => kinds.length === 1 && kinds[0] === 'schedule'
 
 export function AutomationWorkbench({
   hosts,
@@ -62,15 +64,18 @@ export function AutomationWorkbench({
   const [kinds, setKinds] = useState<readonly string[]>([])
   const [selectedRoles, setRoles] = useState<readonly FilterRole[]>([])
   const roles = { receiver: t('Receives', '接收安排'), assigned: t('Assigns', '发出指派') }
-  const [filters, setFilters] = useState(false)
+  const [filters, setFilters] = useState<FilterGroup>()
   const [compact, setCompact] = useState(true)
   const [targets, setTargets] = useState<FilterKeys>(() => new Map())
-  const [day, setDay] = useState('')
+  const [ruleDay, setDay] = useState('')
+  const day = calendar || checks ? '' : ruleDay
   const [selected, setSelected] = useState<string>()
   const [occurrence, setOccurrence] = useState<AutomationOccurrence>()
   const [sheet, setSheet] = useState<BatchStart | 'coverage'>()
   const board = useRef<HTMLDivElement>(null)
+  const filterButton = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
+  const date = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLElement | null>(null)
   const now = useDisplayTime()
@@ -106,26 +111,25 @@ export function AutomationWorkbench({
   const destination = soleTarget ? directory.index.targets.get(soleTarget)?.row : undefined
   const saved = useMemo(() => filters && renderSavedFilters ? savedScope(hosts) : undefined,
     [filters, renderSavedFilters, hosts])
-  const groups = useMemo(() => {
+  const matching = useMemo(() => {
     const search: Query = { scope: { kind: 'authorized' }, view: 'all', query }
     const needle = query.trim().toLowerCase()
     const { all, keyFor } = directory
-    return views(
-      all.filter(
-        (row) =>
-          scopedIds.has(row.ref.hostId) &&
-          (!targets.size || targets.has(row.target.kind) || targets.has(keyFor(row))) &&
-          (!selectedRoles.length || selectedRoles.some(role => role === automationTargetRole(row))) &&
-          (!kinds.length || kinds.includes(kindOf(row))) &&
-          (!day || (hasTime(row) && display.dayKey(row.nextEligibleAt) === day)) &&
-          (!query || matchesAutomationQuery(search, row) || row.target.id.toLowerCase().includes(needle))
-      ),
-      now
+    return all.filter(row =>
+      scopedIds.has(row.ref.hostId) &&
+      (!targets.size || targets.has(row.target.kind) || targets.has(keyFor(row))) &&
+      (!selectedRoles.length || selectedRoles.some(role => role === automationTargetRole(row))) &&
+      (!kinds.length || kinds.includes(kindOf(row))) &&
+      (!query || matchesAutomationQuery(search, row) || row.target.id.toLowerCase().includes(needle))
     )
-  }, [directory, scopedIds, targets, day, kinds, query, selectedRoles, now, display])
+  }, [directory, scopedIds, targets, kinds, query, selectedRoles])
+  // The calendar has its own period. Rule tab counts always describe the list those tabs open.
+  const ruleRows = useMemo(() => ruleDay ? matching.filter(row =>
+    hasTime(row) && display.dayKey(row.nextEligibleAt) === ruleDay) : matching, [matching, display, ruleDay])
+  const groups = useMemo(() => views(ruleRows, now), [ruleRows, now])
   const plan = useMemo(() => view === 'all' ? agenda(groups.all, now, display) : undefined, [view, groups, now, display])
-  const watch = useMemo(() => checks ? supervision(groups.all, display) : undefined, [checks, groups, display])
-  const rows: readonly Row[] = view === 'calendar' ? groups.all : view === 'checks' ? watch!.rows
+  const watch = useMemo(() => checks ? supervision(matching, display) : undefined, [checks, matching, display])
+  const rows: readonly Row[] = view === 'calendar' ? matching : view === 'checks' ? watch!.rows
     : view === 'all' ? plan!.rows : groups[view]
   const current = selected && rows.find((row) => directory.selectionKey(row) === selected)
   const hostName = (row: Row) => names.get(row.ref.hostId) ?? row.ref.hostId
@@ -144,7 +148,8 @@ export function AutomationWorkbench({
     if (selected && !current) setSelected(undefined)
   }, [selected, current])
   useLayoutEffect(() => {
-    if (filters) search.current?.focus()
+    if (filters === 'query') search.current?.focus()
+    if (filters === 'day') date.current?.focus()
   }, [filters])
   useLayoutEffect(() => {
     if (!selected) return
@@ -170,7 +175,6 @@ export function AutomationWorkbench({
   }
   const switchView = useCallback((next: Workspace) => {
     setSelected(undefined)
-    if (next === 'calendar' || next === 'checks') setDay('')
     setView(next)
     if (list.current) list.current.scrollTop = 0
   }, [])
@@ -185,19 +189,20 @@ export function AutomationWorkbench({
         return next
       })
       setSelected(undefined)
-      if (!calendar && !checks) switchView('all')
+      if (list.current) list.current.scrollTop = 0
     },
-    [directory.index, switchView, calendar, checks]
+    [directory.index]
   )
   function changeHosts(ids: string[]) {
     const current = new Map(hosts.map(host => [host.hostId, filterOwner(host)]))
     const next = new Map(ids.map(id => [id, selectedHosts.get(id) ?? current.get(id)]))
     setHosts(next)
   }
-  function filterKinds(next: string[]) {
+  function filterKinds(next: string[], reset = false) {
     setKinds(next)
     if (calendar && onlyChecks(next)) switchView('checks')
-    if (checks && next.includes('schedule')) switchView('calendar')
+    else if (checks && onlySchedules(next)) switchView('calendar')
+    else if (reset) switchView(view)
   }
   function clearFilters() {
     setRoles([])
@@ -214,12 +219,9 @@ export function AutomationWorkbench({
     setHosts(resolved.selectedHosts)
     setRoles(resolved.roles)
     setDay('')
-    setKinds(resolved.kinds)
-    if (calendar || checks) {
-      switchView(onlyChecks(resolved.kinds) || (checks && !resolved.kinds.includes('schedule')) ? 'checks' : 'calendar')
-    } else switchView(view)
-    setFilters(false)
-    board.current?.querySelector<HTMLButtonElement>('.aw-filter-button')?.focus()
+    filterKinds(resolved.kinds, true)
+    setFilters(undefined)
+    filterButton.current?.focus()
   }
   function keyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (
@@ -233,19 +235,27 @@ export function AutomationWorkbench({
       return
     const target = e.target as HTMLElement
     if (target.closest('.aw-filter-options')) return
+    if (e.key === 'Escape' && calendar && !enableBack) {
+      const backToPeriod = list.current?.querySelector<HTMLButtonElement>('[data-automation-calendar-back]')
+      if (backToPeriod) {
+        e.preventDefault()
+        e.stopPropagation()
+        backToPeriod.click()
+      }
+    }
     if (e.key === 'Escape' && enableBack) {
       e.preventDefault()
       e.stopPropagation()
       if (current) back()
       else if (query && target === search.current) setQuery('')
       else {
-        setFilters(false)
-        board.current?.querySelector<HTMLButtonElement>('.aw-filter-button')?.focus()
+        setFilters(undefined)
+        filterButton.current?.focus()
       }
     }
     if (e.key === '/' && !current && !target.closest('input,textarea,select,[contenteditable]')) {
       e.preventDefault()
-      setFilters(true)
+      setFilters('query')
       search.current?.focus()
     }
     if (target.matches('.aw-rule') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -257,6 +267,25 @@ export function AutomationWorkbench({
       if (button) (button as HTMLButtonElement).focus()
     }
   }
+  function activeFilter(group: FilterGroup, label: string, value: string, clear: () => void) {
+    if (!value) return null
+    const description = label + ' · ' + value
+    return <span className="aw-active-filter" data-filter={group}>
+      <button type="button" className="aw-filter-edit" title={description}
+        aria-label={t('Edit ', '编辑') + description} onClick={() => {
+          // The dialog reclaims focus if we remove the focused summary before mounting its menu.
+          filterButton.current?.focus({ preventScroll: true })
+          setFilters(group)
+        }}>
+        <span>{label}</span> <strong>{value}</strong>
+      </button>
+      <button type="button" className="aw-filter-clear" aria-label={t('Clear ', '清除') + label}
+        onClick={() => { clear(); filterButton.current?.focus() }}>
+        <Icon name="action.close" size={14} />
+      </button>
+    </span>
+  }
+  const calendarOnly = checks && onlySchedules(kinds)
   const empty = loading
     ? t('Reading rules…', '正在读取规则…')
     : partial
@@ -350,18 +379,12 @@ export function AutomationWorkbench({
           <div className="aw-bar">
             <div className="aw-tabs" role="group" aria-label={t('View', '视图')}>
               {renderCalendar && (
-                <button type="button" aria-pressed={calendar} onClick={() => {
-                  if (onlyChecks(kinds)) setKinds([])
-                  switchView('calendar')
-                }}>
+                <button type="button" data-view="calendar" aria-pressed={calendar} onClick={() => switchView('calendar')}>
                   {t('Team calendar', '团队日历')}
                 </button>
               )}
               {renderCalendar && (
-                <button type="button" data-view="checks" aria-pressed={checks} onClick={() => {
-                  if (kinds.length === 1 && kinds[0] === 'schedule') setKinds([])
-                  switchView('checks')
-                }}>
+                <button type="button" data-view="checks" aria-pressed={checks} onClick={() => switchView('checks')}>
                   {t('Checks', '监督与检查')}
                 </button>
               )}
@@ -380,15 +403,18 @@ export function AutomationWorkbench({
                   {t('Batches', '批次')} {batch.receipts.length}
                 </button>
               )}
-              <IconButton
+              <button
+                type="button"
+                ref={filterButton}
                 className="aw-filter-button"
                 aria-label={t('Search and filter', '搜索与筛选')}
-                aria-expanded={filters}
+                aria-expanded={!!filters}
                 data-active={filtered}
-                onClick={() => setFilters(!filters)}
+                onClick={() => setFilters(filters ? undefined : 'query')}
               >
                 <Icon name="action.search" size={17} />
-              </IconButton>
+                <span>{t('Filters', '筛选')}</span>
+              </button>
               {!calendar && !checks && batch && (
                 <button
                   type="button"
@@ -421,24 +447,24 @@ export function AutomationWorkbench({
                 placeholder={searchLabel}
                 aria-label={searchLabel}
               />
-              <FilterChoice label={t('Host', '主机')} all={t('All hosts', '全部主机')}
+              <FilterChoice defaultOpen={filters === 'host'} label={t('Host', '主机')} all={t('All hosts', '全部主机')}
                 options={Array.from(new Set([...names.keys(), ...selectedHosts.keys()]), value =>
                   ({ value, label: names.get(value) ?? value }))}
                 selected={[...selectedHosts.keys()]} onChange={changeHosts} />
-              <FilterChoice label={t('Type', '类型')} all={t('All types', '全部类型')}
+              <FilterChoice defaultOpen={filters === 'kind'} label={t('Type', '类型')} all={t('All types', '全部类型')}
                 options={Object.entries(types).map(([value, label]) => ({ value, label }))}
                 selected={kinds} onChange={filterKinds} />
               {renderCalendar && (
-                <FilterChoice label={t('Target role', '对象角色')} all={t('All roles', '全部角色')}
+                <FilterChoice defaultOpen={filters === 'role'} label={t('Target role', '对象角色')} all={t('All roles', '全部角色')}
                   options={(Object.keys(roles) as FilterRole[]).map(value => ({ value, label: roles[value] }))}
                   selected={selectedRoles} onChange={setRoles} />
               )}
               {!calendar && !checks && <label className="aw-date">
                 {t('Next check', '下次检查')}
-                <input type="date" value={day} onChange={(event) => setDay(event.currentTarget.value)} />
+                <input ref={date} type="date" value={day} onChange={(event) => setDay(event.currentTarget.value)} />
               </label>}
-              <button type="button" onClick={() => { clearFilters(); setTargets(new Map()) }} disabled={!filtered && !targets.size}>
-                {targets.size ? t('Clear all', '清除全部条件') : t('Clear', '清除筛选')}
+              <button type="button" onClick={() => { clearFilters(); setTargets(new Map()) }} disabled={!filtered && !ruleDay && !targets.size}>
+                {t('Clear all', '清除全部条件')}
               </button>
               {saved && renderSavedFilters?.({
                 value: saved.capture(query, selectedHosts, targets, kinds, selectedRoles),
@@ -449,18 +475,13 @@ export function AutomationWorkbench({
           )}
           <div className="aw-results" data-calendar={calendar || undefined} ref={list} aria-busy={loading}>
             {filtered && !filters && (
-              <button
-                type="button"
-                className="aw-active-filter"
-                aria-label={t('Clear filters', '清除筛选')}
-                onClick={clearFilters}
-              >
-                {[query, day, ...selectedRoles.map(role => roles[role]), ...kinds.map(kind => types[kind as keyof typeof types]),
-                  ...Array.from(selectedHosts.keys(), id => names.get(id) ?? id)]
-                  .filter(Boolean)
-                  .join(' · ')}
-                <Icon name="action.close" size={14} />
-              </button>
+              <div className="aw-active-filters" role="group" aria-label={t('Active filters', '已用筛选')}>
+                {activeFilter('query', t('Search', '搜索'), query, () => setQuery(''))}
+                {activeFilter('host', t('Host', '主机'), Array.from(selectedHosts.keys(), id => names.get(id) ?? id).join(', '), () => setHosts(new Map()))}
+                {activeFilter('kind', t('Type', '类型'), kinds.map(kind => types[kind as keyof typeof types]).join(', '), () => setKinds([]))}
+                {activeFilter('role', t('Target role', '对象角色'), selectedRoles.map(role => roles[role]).join(', '), () => setRoles([]))}
+                {activeFilter('day', t('Next check', '下次检查'), day, () => setDay(''))}
+              </div>
             )}
             {outsideHosts && <div className="aw-excluded" role="status">
               {t('Selected targets are outside these hosts.', '所选对象不属于所选主机。')}
@@ -470,30 +491,31 @@ export function AutomationWorkbench({
               {t('Original host unavailable. Clear filters to choose another host.', '原主机暂不可用。清除筛选后可重新选择主机。')}
             </div>}
             {checks && <div className="aw-check-heading">
-              <h3>{t('Supervision & checks', '监督与检查')}</h3>
-              <span>{t('Next check from now', '从现在算起的下次检查')} · {display.timeZone}</span>
+              <h3>{t('Next check from now', '从现在算起的下次检查')} · {display.timeZone}</h3>
+              <span>{t('Latest result', '最近结果')}</span>
             </div>}
             {calendar ? renderCalendar({
               typeFilter: kinds.length === 1 ? kinds[0]! : '', typeFilters: kinds,
               isSelected: (row, slot) => current === row && slot?.at === occurrence?.at &&
                 slot?.kind === occurrence?.kind && slot?.revision === occurrence?.revision && slot?.originalAt === occurrence?.originalAt,
               onViewChecks: () => {
-                if (kinds.length === 1 && kinds[0] === 'schedule') setKinds([])
                 switchView('checks')
                 board.current?.querySelector<HTMLButtonElement>('.aw-tabs [data-view="checks"]')?.focus()
               },
               rows, partial, loading, now, hostName, onChoose: choose,
               missingCalendars: scope.filter(h => h.calendarUnavailable).map(h => h.hostId),
               onViewRules: next => {
-                setKinds(next ? [next] : [])
+                if (next === 'event') setDay('')
+                if (next) setKinds([next])
                 switchView('all')
                 board.current?.querySelector<HTMLButtonElement>('.aw-tabs [data-view="all"]')?.focus()
               }
             }) : rows.map((row) => (
               <Fragment key={rowKey(row)}>
-                {watch?.headings.has(row) && <h3 className="aw-day">{watch.headings.get(row)}</h3>}
+                {watch?.headings.has(row) && <CheckHeading group={watch.headings.get(row)!} />}
                 {plan?.headings.has(row) && <h3 className="aw-day">{plan.headings.get(row)}</h3>}
                 <RuleButton
+                  supervised={checks}
                   renderAgentLink={renderAgentLink}
                   row={row}
                   reference={directory.repeated.has(row.title) ? ruleReference(row) : undefined}
@@ -507,8 +529,13 @@ export function AutomationWorkbench({
             ))}
             {!calendar && !rows.length && (
               <div className="aw-empty">
-                <p>{empty}</p>
-                {(filtered || targets.size || view !== 'all') && (
+                <p>{calendarOnly ? t('Scheduled messages appear on the team calendar.', '定时消息显示在团队日历中。') : empty}</p>
+                {calendarOnly ? (
+                  <Button onClick={() => {
+                    switchView('calendar')
+                    board.current?.querySelector<HTMLButtonElement>('.aw-tabs [data-view="calendar"]')?.focus()
+                  }}>{t('View team calendar', '查看团队日历')}</Button>
+                ) : (filtered || targets.size || view !== 'all') && (
                   <Button
                     onClick={() => {
                       clearFilters()

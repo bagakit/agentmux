@@ -2,6 +2,7 @@ import { memo, type ReactNode } from 'react'
 import type { Row } from '@agentmux/automation'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
 import { kindOf, needsReview, symbols, type Display } from './display.js'
+import type { CheckGroup } from './agenda.js'
 import { ScheduleListItem } from '../components/ScheduleListItem.js'
 import { Button } from '../components/Button.js'
 
@@ -20,7 +21,15 @@ function Sigil({ row }: { row: Row }) {
   )
 }
 
+export function CheckHeading({ group }: { group: CheckGroup }) {
+  return <h3 className="aw-check-group">
+    <Icon name={symbols[group.kind]} size={16} />
+    {group.title} <small>{group.count}</small>
+  </h3>
+}
+
 export const RuleButton = memo(function RuleButton({
+  supervised,
   row,
   host,
   display,
@@ -29,14 +38,17 @@ export const RuleButton = memo(function RuleButton({
   reference,
   selected,
   onChoose,
-}: Summary & { reference: string | undefined; selected: boolean; onChoose(row: Row): void }) {
+}: Summary & { supervised: boolean; reference: string | undefined; selected: boolean; onChoose(row: Row): void }) {
   const { t, stamp, next, decision, types } = display
   const issue = display.issue(row)
   const attention = needsReview(row)
   const when = next(row, now)
   const last = row.last ? stamp(row.last.at, now) : ''
   const tone = attention ? 'warn' : row.last?.kind === 'delivered' ? 'good' : 'neutral'
-  const type = types[kindOf(row)]
+  const kind = kindOf(row)
+  const type = types[kind]
+  // An event can deliver a message or only record it. Its group alone cannot distinguish these.
+  const showType = !supervised || kind === 'event' || kind === 'recording'
   const link = renderAgentLink?.(row)
   const target = link ?? (renderAgentLink && <span className="aw-rule-target" title={row.target.label}>
     <Icon name={row.target.kind === 'mote' ? 'object.mote' : row.target.kind === 'thread' ? 'object.conversation'
@@ -47,20 +59,21 @@ export const RuleButton = memo(function RuleButton({
     <ScheduleListItem
       className="aw-rule"
       aria-pressed={selected}
-      aria-description={target ? row.target.label : undefined}
+      aria-description={[target && row.target.label, !showType && type].filter(Boolean).join(' · ') || undefined}
       onClick={() => onChoose(row)}
       title={[row.title, reference, row.target.label, host, type, row.ruleLabel, issue, decision(row), when]
         .filter(Boolean)
         .join(' · ')}
       when={
-        <span className="aw-eta">
+        <span className="aw-eta" data-state={row.state}>
+          {row.state === 'paused' && <Icon name="status.paused" />}
           {when}
-          <small>{type}</small>
+          {showType && <small>{type}</small>}
         </span>
       }
       heading={
         <>
-          <Icon name={symbols[kindOf(row)]} size={14} />
+          {showType && <Icon name={symbols[kind]} size={14} />}
           {row.title}
         </>
       }
@@ -73,14 +86,14 @@ export const RuleButton = memo(function RuleButton({
         </>
       }
       trailing={
-        <span className="aw-outcome">
+        <span className="aw-outcome" data-empty={!row.last && !issue || undefined}>
           <span data-tone={tone}>
             {attention && <Icon name="status.warning" size={14} />}
             {issue ?? decision(row)}
           </span>
           {last && (
             <small>
-              {t('Last', '上次')} · {last}
+              {t('Last', '上次')} · {issue && decision(row) + ' · '}{last}
             </small>
           )}
         </span>
@@ -124,10 +137,10 @@ export function RuleDetail({
           {kind} · {states[row.state]}
         </small>
         <h2>{row.title}</h2>
-        <p>{renderAgentLink?.(row) ?? row.target.label}</p>
+        {(!renderAgentLink || children == null) && <p>{renderAgentLink?.(row) ?? row.target.label}</p>}
         {issue && <p data-tone="warn">{issue}</p>}
       </section>
-      {occurrence && children}
+      {children}
       <section>
         {occurrence && <h3>{t('Rule details', '所属规则')}</h3>}
         <dl>
@@ -152,7 +165,6 @@ export function RuleDetail({
           <Icon name="navigation.next" />
         </Button>
       </section>
-      {!occurrence && children}
     </aside>
   )
 }
