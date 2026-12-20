@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { workspaceSourceExport } from '../../../../../packages/core/test/helpers/workspace-source-export.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 export async function captureCraft({ root, evidence, bind, proofFiles, mode = 'capture', mutation = null }) {
@@ -78,9 +79,14 @@ export async function captureCraft({ root, evidence, bind, proofFiles, mode = 'c
         const consumed = rootNode.toString(); await writeFile(resolve(evidence, 'consumed-cascade.css'), consumed)
         receipt.loadedCSS.push({ path, originalOwningSourceSHA256: sha(await input(resolve(root, path))), consumedCascadeSHA256: sha(consumed), originalOwningRulesSHA256: sha(originalProduct), consumedOwningRulesSHA256: sha(rules.map(rule => rule.toString()).join('\n')), mutation, changed })
       } }] } },
-      plugins: [{ name: 'bind-mounted-custom-product', enforce: 'pre', async transform(_code, id) {
-        const file = id.split('?')[0]; if (file.startsWith(root + '/') && !file.includes('/node_modules/')) await input(file)
-      } }], build: { ...(sceneEntry ? { rollupOptions: { input: resolve(fixture, sceneEntry + '.html') } } : {}), target: 'esnext', outDir: resolve(compiled, 'renderer'), sourcemap: false, emptyOutDir: false } })
+      plugins: [{ name: 'bind-mounted-custom-product', enforce: 'pre',
+        resolveId(id) {
+          if (sceneEntry === 'phone' && id.startsWith('@agentmux/')) return workspaceSourceExport(root, id)
+        },
+        async transform(_code, id) {
+          const file = id.split('?')[0]; if (file.startsWith(root + '/') && !file.includes('/node_modules/')) await input(file)
+        }
+      }], build: { ...(sceneEntry ? { rollupOptions: { input: resolve(fixture, sceneEntry + '.html') } } : {}), target: 'esnext', outDir: resolve(compiled, 'renderer'), sourcemap: false, emptyOutDir: false } })
     assert.ok(receipt.loadedCSS.length > 0, 'Actual owning CSS is loaded into the full product cascade')
     for (const stage of mode === 'capture' ? ['control', 'restart'] : ['control']) {
       const lines = [], env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
@@ -96,7 +102,7 @@ export async function captureCraft({ root, evidence, bind, proofFiles, mode = 'c
         assert.ok(receipt.loadedCSS.some(item => item.originalOwningRulesSHA256 !== item.consumedOwningRulesSHA256))
         receipt.specificAssertionRED = true
       } else assert.equal(scene.completed, true)
-      if (stage === 'control' && (mode === 'capture' || sceneEntry)) { assert.equal(scene.frames.length, mode === 'status-metrics' ? 35 : mode === 'capture' ? 6 : 4); receipt.frames = scene.frames }
+      if (stage === 'control' && (mode === 'capture' || sceneEntry)) { assert.equal(scene.frames.length, mode === 'status-metrics' ? 35 : mode === 'capture' ? 6 : 7); receipt.frames = scene.frames }
       else if (stage === 'restart') { assert.equal(scene.restart.sameId, true); assert.equal(scene.restart.allFields, true); assert.deepEqual(scene.restart.executionCalls, []) }
     }
     assert.ok(Object.keys(inputs).length > 0); assert.ok(Object.keys(inputs).some(file => file.endsWith('settings-toolkit.css')))

@@ -10,14 +10,20 @@ mountThemeRuntime(window, { appAppearance: 'light' })
 let phoneRoot: ReturnType<typeof createRoot> | undefined, phoneSnapshot: ToolkitScriptSnapshot, phoneRead: (value: ToolkitScriptSnapshot) => void
 const phoneDefinition: ToolkitToolDefinition = { id: 'builtin:mobile-connection', name: 'Phone connection', revision: 'controlled-presentation', enabled: true,
   icon: 'smartphone', statusBar: 'icon', workspacePath: '/controlled/phone', script: 'controlledRead()', args: [], display: { script: 'controlledRead()', args: [] }, actions: [] }
-const phoneResult: ToolkitConfirmedResult = { executionId: 'phone-visual-original', invocationId: 'phone-visual-original', definition: phoneDefinition,
+const original: ToolkitConfirmedResult = { executionId: 'phone-visual-original', invocationId: 'phone-visual-original', definition: phoneDefinition,
   expectedLatestExecutionId: null, target: { workspacePath: phoneDefinition.workspacePath }, run: { hostId: 'local', runId: 'phone-visual-only' },
   startedAt: 1_000, endedAt: 2_000, state: 'succeeded', reason: null, exitCode: 0, text: '',
-  document: { schema: 'agentmux.toolkit.result.v1', summary: '1 connected', items: [{ label: 'My phone', value: 'Connected · 192.0.2.24' }],
+  document: { schema: 'agentmux.toolkit.result.v1', summary: '1 connected', items: [{ label: 'iPhone', value: 'Connected' }],
     links: [{ label: 'Phone connection link', url: 'http://192.0.2.44:8443/#controlled-presentation-offer' }], notice: 'Controlled presentation only; no device connection was made.' } }
 phoneWindow.phoneLinkScene = {
   copies: [] as string[],
-  show(theme: 'light' | 'dark', failed = false) {
+  show(theme: 'light' | 'dark', variant: 'single' | 'multiple' | 'empty' | 'saved' = 'single') {
+    const failed = variant === 'saved'
+    const items = variant === 'multiple' ? [
+      { label: 'iPhone', value: 'Connected · 192.0.2.24' },
+      { label: 'A long browser name for a second device', value: 'Connected · 2001:db8:1234:5678:abcd:beef:1234:5678' }
+    ] : variant === 'empty' ? [] : original.document!.items
+    const phoneResult = { ...original, document: { ...original.document!, items, summary: items.length + ' connected' } }
     updateThemeSelection({ appAppearance: theme })
     if (!phoneRoot) {
       const target = document.createElement('div'); target.className = 'settings-page'; target.style.cssText = 'display:block;min-height:100vh;overflow:auto;background:var(--surface-0);color:var(--text)'
@@ -35,8 +41,8 @@ phoneWindow.phoneLinkScene = {
       phoneRead(phoneSnapshot); return phoneSnapshot
     }
     api.ui.writeClipboardText = async value => { phoneWindow.phoneLinkScene.copies.push(value) }
-    phoneRoot.render(<section className="performance-popover" style={{ position: 'relative', width: 'min(480px, calc(100% - 24px))', margin: '24px auto' }}>
-      <MobileConnectionResult key={theme + String(failed)} active close={() => {}} />
+    phoneRoot.render(<section className="performance-popover" style={{ position: 'relative', margin: '24px auto' }}>
+      <MobileConnectionResult key={theme + variant} active close={() => {}} />
     </section>)
   }
 }

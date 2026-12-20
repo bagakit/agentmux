@@ -86,6 +86,7 @@ describe('phone Toolkit consumes the independent display program', () => {
       expect((dom.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe(currentURL)
       expect(dom.container.querySelector('.phone-connection__updated time')?.getAttribute('datetime')).toBe(new Date(saved.endedAt).toISOString())
       expect(dom.container.textContent).toContain('Saved code · current details not confirmed')
+      expect(dom.container.querySelector('[aria-label="Device status"] [data-online]')?.getAttribute('data-online')).toBe('unknown')
       expect(dom.container.querySelector('.phone-connection__service')?.textContent).toContain('Current connection details are unavailable')
       expect(button('Retry connection').disabled).toBe(false)
       await dom.render(<p>Closed</p>)
@@ -136,6 +137,40 @@ describe('phone Toolkit consumes the independent display program', () => {
     expect((dom.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe(currentURL)
     expect(dom.container.querySelector('svg[role="img"]')).not.toBeNull()
     expect(f.run).not.toHaveBeenCalled(); expect(f.action).not.toHaveBeenCalled(); expect(f.evaluate).not.toHaveBeenCalled()
+  })
+  it('keeps device details and uses only the latest successful display for live presence', async () => {
+    const devices = [
+      { label: 'My phone', value: 'Connected' },
+      { label: 'My phone', value: 'Connected · 2001:db8::2' }
+    ]
+    const latest = { ...result('devices', currentURL), document: {
+      ...connectionDocument(currentURL, devices), summary: '2 confirmed connected · other connections unconfirmed'
+    } }
+    const display = { state: 'succeeded' as const, reason: null, admission: null, latestConfirmed: latest, sequence: 1 }
+    const f = fixture({ display, state: 'unknown', admission: unknown() })
+    await render()
+    const section = dom.container.querySelector<HTMLElement>('[aria-label="Device status"]')!
+    const labels = () => [...section.querySelectorAll('li')].map(row => [
+      row.querySelector('.phone-connection__device-name')?.textContent, row.querySelector('small')?.textContent
+    ])
+    const presence = () => [...section.querySelectorAll('[data-online]')].map(dot => dot.getAttribute('data-online'))
+    expect(section.textContent).toContain(latest.document.summary)
+    expect(labels()).toEqual([['My phone', undefined], ['My phone', '2001:db8::2']])
+    expect(presence()).toEqual(['true', 'true'])
+
+    await f.publish({ display: { ...display, state: 'unknown', reason: 'No new observations', sequence: 2 } })
+    expect(presence()).toEqual(['unknown', 'unknown'])
+    expect(section.textContent).toContain('Last check')
+    expect(section.querySelector('time')?.dateTime).toBe(new Date(latest.endedAt).toISOString())
+    expect(labels()).toEqual([['My phone', undefined], ['My phone', '2001:db8::2']])
+    expect(button('Refresh devices').disabled).toBe(false)
+
+    const empty = { ...result('empty', currentURL), document: { ...connectionDocument(currentURL, []), summary: '0 connected' } }
+    await f.publish({ display: { ...display, latestConfirmed: empty, sequence: 3 } })
+    expect(labels()).toEqual([])
+    expect(section.textContent).toContain('0 connected')
+    expect(section.textContent).not.toContain('Last check')
+    expect(f.clipboard).not.toHaveBeenCalled()
   })
   it('refreshes current QR and devices through evaluate while keeping the original unknown request intact', async () => {
     const admission = unknown(), f = fixture({ state: 'unknown', reason: admission.reason, admission })
@@ -220,6 +255,30 @@ async function finishFresh(f: ReturnType<typeof fixture>, value: ToolkitConfirme
 }
 
 describe('explicit current phone link copy', () => {
+  it('marks the old device observation stale on a failed lookup but not a failed clipboard write', async () => {
+    const f = fixture()
+    const presence = () => dom.container.querySelector('[aria-label="Device status"] [data-online]')?.getAttribute('data-online')
+    const checked = () => dom.container.querySelector<HTMLTimeElement>('[aria-label="Device status"] time')?.dateTime
+    await render()
+    const before = checked()
+    expect(presence()).toBe('true')
+    f.evaluate.mockRejectedValueOnce(new Error('Evaluation unavailable'))
+    await click('Refresh & copy link')
+    expect(presence()).toBe('unknown')
+    expect(checked()).toBe(before)
+    expect(f.clipboard).not.toHaveBeenCalled()
+
+    f.evaluate.mockImplementation(async (_id, input) => beginFresh(f, input!))
+    f.clipboard.mockRejectedValueOnce(new Error('Clipboard unavailable'))
+    await click('Refresh & copy link')
+    expect(presence()).toBe('unknown')
+    await finishFresh(f, freshResult(f.evaluate.mock.calls[1]![1]!))
+    expect(dom.container.textContent).toContain('Clipboard unavailable')
+    expect(presence()).toBe('true')
+    await f.publish({ definition: { ...definition, revision: 'new-revision' } })
+    expect(presence()).toBe('unknown')
+  })
+
   it('waits for its exact fresh display execution before copying the same new code and full URL', async () => {
     const f = fixture()
     f.evaluate.mockImplementation(async (_id, input) => beginFresh(f, input!))
