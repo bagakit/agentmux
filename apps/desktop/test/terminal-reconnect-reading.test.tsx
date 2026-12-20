@@ -881,6 +881,38 @@ it('clears a reading whose write landed without a receipt when the user returns 
   expect(terminalViewReadingsPending()).toBe(false)
 })
 
+it('re-saves the original line when an overlapping reading write loses its receipt', async () => {
+  let disk: TerminalRegionReadingRecord | null = null
+  let acknowledge!: () => void
+  const firstReceipt = new Promise<void>(resolve => { acknowledge = resolve })
+  const lost = new Error('Lost second reading receipt')
+  vi.spyOn(api.ui, 'readTerminalRegionReading').mockResolvedValue(null)
+  const write = vi.spyOn(api.ui, 'writeTerminalRegionReading')
+    .mockImplementation(async (_id, reading) => { disk = reading })
+    .mockImplementationOnce(async (_id, reading) => { disk = reading; await firstReceipt })
+    .mockImplementationOnce(async (_id, reading) => { await firstReceipt; disk = reading; throw lost })
+  const initial = attachment(history)
+  if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+  initial.terminal.checkpoint.readPosition = { seedId: crypto.randomUUID(), throughByte: fence, resizeRevision: 3 }
+  const terminal = await ready(initial)
+  await act(() => terminal.scrollToLine(290))
+  const first = checkpointTerminalViewReadings()
+  await act(() => terminal.scrollToLine(314))
+  const second = checkpointTerminalViewReadings()
+  acknowledge()
+  await expect(first).resolves.toBeUndefined()
+  await expect(second).rejects.toBe(lost)
+  expect(disk).toMatchObject({ line: 314 })
+  await act(() => terminal.scrollToLine(290))
+  const pending = terminalViewReadingsPending()
+  await checkpointTerminalViewReadings()
+  expect(disk).toMatchObject({ line: 290 })
+  expect(pending).toBe(true)
+  expect(write).toHaveBeenCalledTimes(3)
+  expect(write).toHaveBeenLastCalledWith(origin.regionId, expect.objectContaining({ line: 290 }))
+  expect(terminalViewReadingsPending()).toBe(false)
+})
+
 it('restores the persisted original viewport after the Renderer forgets its Region cache', async () => {
   let saved: TerminalRegionReadingRecord | null = null
   const read = vi.spyOn(api.ui, 'readTerminalRegionReading').mockImplementation(async () => saved)
