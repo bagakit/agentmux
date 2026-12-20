@@ -56,17 +56,37 @@ beforeEach(() => {
 })
 
 it.each([
-  { more: false, range: { from: 1, to: 100 }, coverage: 'partial', action: 'Review dates', detail: 'Pending dates' },
-  { more: true, range: null, coverage: 'partial', action: 'Collect next page', detail: 'A regular check is unfinished.' },
-  { more: false, range: { from: 1, to: 100 }, coverage: 'unknown', action: 'Choose dates', detail: 'Collect by date' }
-] as const)('shows the saved timing without negotiating live access and offers $action', async ({ action, detail, ...progress }) => {
+  { more: false, range: { from: 1, to: 100 }, coverage: 'partial', timing: 'Waiting for backfill', action: 'Review dates', detail: 'Pending dates' },
+  { more: true, range: null, coverage: 'partial', timing: 'Background', action: 'Collect next page', detail: 'A regular check is unfinished.' },
+  { more: false, range: { from: 1, to: 100 }, coverage: 'unknown', timing: 'Background', action: 'Choose dates', detail: 'Collect by date' }
+] as const)('shows the saved timing without negotiating live access and offers $action', async ({ action, detail, timing, ...progress }) => {
   sources = [{ ...base, source: first, continuous: true, ...progress }]
   await dom.render(<HumanInbox />)
   await act(async () => rail()[0]!.click())
-  expect(dom.container.querySelector('[data-automatic]')?.textContent).toBe('Background')
+  expect(dom.container.querySelector('.hi-timing')?.textContent).toBe(timing)
   expect(log()).toContain(action)
   await dom.click('.hi-identity')
   expect(dom.container.querySelector('.hi-import')?.textContent).toContain(detail)
+  expect(calls).toEqual(['context.sources', 'context.history'])
+})
+
+it.each([
+  { enabled: true, continuous: true, pending: false, expected: 'Check source' },
+  { enabled: true, continuous: true, pending: true, expected: 'Waiting for backfill' },
+  { enabled: true, continuous: false, pending: false, expected: 'On demand' },
+  { enabled: false, continuous: false, pending: true, expected: 'Collection off' }
+])('keeps $expected separate from the last successful page after a failure', async ({ enabled, continuous, pending, expected }) => {
+  sources = [{ ...base, source: first, enabled, continuous, issue: 'Original check failed', collectedAt: 9876,
+    range: pending ? { from: 1, to: 100 } : null, coverage: 'partial' }]
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  const description = dom.container.querySelector('.hi-identity')?.getAttribute('aria-describedby')
+  expect(dom.container.querySelector('.hi-timing')?.id).toBe(description)
+  expect(dom.container.querySelector('.hi-timing')?.textContent).toBe(expected)
+  if (enabled) {
+    expect(log()).toContain('Original check failed')
+    expect(log()).toContain('Retry page')
+  }
   expect(calls).toEqual(['context.sources', 'context.history'])
 })
 
