@@ -3,10 +3,11 @@ import { mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { retainedFileBytes } from '../../../test/helpers/retained-file-bytes.mjs'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { readCapturedProcessHistory } from '../src/captured-history.js'
+import { CapturedOrderTree, capturedOrderTreeSchema } from '../src/captured-order-tree.js'
 import { conversationRevision } from '../src/conversation-stream.js'
 import { AgentMuxStorageRecovery, type RecoveryManifest } from '../src/storage-recovery.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
@@ -88,6 +89,58 @@ function orderStorage(path: string) {
   } finally { db.close() }
 }
 
+function orderMember(position: number) {
+  return { lane: '', position, first_sequence: position, record_id: String(position), recorded_at: position }
+}
+
+it('compares prior subtrees without importing stale times or decoding unrelated damaged keys', ({ onTestFinished }) => {
+  const db = new DatabaseSync(':memory:')
+  onTestFinished(() => db.close())
+  db.exec("CREATE TABLE captured_streams(session_id TEXT PRIMARY KEY); INSERT INTO captured_streams VALUES ('session')")
+  db.exec(capturedOrderTreeSchema)
+  const tree = new CapturedOrderTree(db, 'session', 'epoch')
+  const original = [1, 2, 3].map(orderMember)
+  const initial = tree.rebuild(original)
+  const later = tree.insert(initial, orderMember(4))
+  const revised = { ...orderMember(2), recorded_at: 20 }
+  const current = tree.insert(tree.insert(later, revised), orderMember(5))
+  expect([...tree.tail(current, '')]).toEqual([orderMember(5), orderMember(4), orderMember(3), revised, orderMember(1)])
+  expect([...tree.tail(initial, '')]).toEqual([...original].reverse())
+
+  // A second branch still has the original time. Damage only the abandoned
+  // parent that happens to follow the shared right child in storage.
+  expect(db.prepare('UPDATE captured_order_tree_nodes SET position=9223372036854775807 WHERE node_id=?')
+    .run(initial).changes).toBe(1)
+  const branch = tree.insert(later, orderMember(5))
+  expect([...tree.tail(branch, '')]).toEqual([5, 4, 3, 2, 1].map(orderMember))
+})
+
+it('keeps the original commit but withholds the new root when a sibling disappeared', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-order-damage-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'sessions.sqlite'), store = new AgentMuxFileAgentSessionStore(path)
+  const session = capturedStorageSession(root), id = session.agentSessionId
+  await store.compareAndSwap(null, session)
+  const tools = capturedStorageRecords(9).filter(item => item.kind === 'tool_call')
+  const append = (item: AgentTimelineItem) => store.applyTimelineMutation({ type: 'append', agentSessionId: id, item })
+  for (const item of tools.slice(0, 8)) await append(item)
+  const db = new DatabaseSync(path)
+  onTestFinished(() => db.close())
+  const missing = db.prepare(`DELETE FROM captured_order_tree_nodes WHERE node_id=(
+    SELECT n.left_id FROM captured_order_roots r JOIN captured_order_tree_nodes n ON n.node_id=r.root_id
+    WHERE r.session_id=? AND r.through_sequence=8)`).run(id)
+  expect(missing.changes).toBe(1)
+  const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  onTestFinished(() => { warn.mockRestore() })
+  const last = tools[8]!
+  const commit = await append(last)
+  expect(commit.position.sequence).toBe(9)
+  expect(db.prepare('SELECT root_id FROM captured_order_roots WHERE through_sequence=9').get()).toBeUndefined()
+  expect(warn).toHaveBeenCalledWith(expect.any(String), { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
+  const reader = new AgentMuxFileAgentSessionStore(path)
+  expect((await reader.readCapturedHistory(id, { recordId: last.id })).records[0]?.item).toEqual(last)
+})
+
 it('bounds sequential order growth and reopens every root after reverse journal inserts', async ({ task, onTestFinished }) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-order-cost-')))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
@@ -152,8 +205,8 @@ it('bounds sequential order growth and reopens every root after reverse journal 
   expect(growth.orderIndexBytes, 'one node ID per ordering index entry').toBeLessThanOrEqual(growth.nodes * (Buffer.byteLength(id) + 5))
   expect(growth.versionIndexBytes, 'version index payload').toBeLessThanOrEqual(keys + sequential * 12)
   expect(growth.exactIndexBytes, 'exact index payload').toBeLessThanOrEqual(keys + sequential * (64 + 12))
-  expect(growth.nodes, 'path copies for sequential appends').toBeLessThanOrEqual(sequential * 5.5)
-  expect(growth.treeBytes).toBeLessThanOrEqual(200 * 1024)
+  expect(growth.nodes, 'path copies for sequential appends').toBeLessThanOrEqual(sequential * 5)
+  expect(growth.treeBytes).toBeLessThanOrEqual(168 * 1024)
   expect(written.writeBytes).toBeLessThan(25 * 1024 * 1024)
   expect(written.readBytes).toBeLessThan(32 * 1024 * 1024)
   expect(read.readBytes).toBeLessThan(48 * 1024 * 1024)
