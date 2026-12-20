@@ -376,6 +376,56 @@ it('reads a card through the connector and the shared message DOM, preserving ma
   expect(root.querySelector('strong mark')).toBeNull()
 })
 
+it('reads a structured card in its original columns and keeps code and form labels inert during search and copy', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const read = vi.spyOn(api.userContext, 'call')
+  const href = 'https://example.org/review'
+  const code = 'const review = "https://example.org/raw"'
+  const text = JSON.stringify({ body: { elements: [
+    { tag: 'heading', level: 2, content: '发布计划' },
+    { tag: 'column_set', columns: [
+      { tag: 'column', weight: 2, elements: [
+        { tag: 'person', name: '林晓' }, { tag: 'emoji', key: 'OK' },
+        { tag: 'text_tag', color: 'purple', text: { tag: 'plain_text', content: '已确认' } },
+        { tag: 'markdown', content: '[Review](' + href + ')' }
+      ] },
+      { tag: 'column', weight: 1, elements: [
+        { tag: 'code_block', language: 'ts', content: code },
+        { tag: 'input', placeholder: { tag: 'plain_text', content: '填写备注' }, value: 'private' }
+      ] }
+    ] }
+  ] } })
+  const card = { ...row, kind: 'card' as const, text }
+  const event = { ...card, parts: feishuMessageParts(card, 'structured')! }
+  expect(matchesMessage(event, 'review', false)).toBe(true)
+  await view(event, 'review')
+  const body = dom.container.querySelector('.log-turn__text')!
+  expect(body.querySelector('[role=heading][aria-level="2"]')?.textContent).toBe('发布计划')
+  const columns = body.querySelectorAll('.conversation-column')
+  expect(columns).toHaveLength(2)
+  expect(columns[0]!.querySelector('[data-part-role=person]')?.textContent).toBe('林晓')
+  const emoji = columns[0]!.querySelector('[data-part-role=emoji]')?.textContent
+  expect(emoji).toBeTruthy()
+  expect(columns[0]!.querySelector('[data-part-role=tag][data-part-tone=purple]')?.textContent).toBe('已确认')
+  expect(columns[0]!.querySelector('[role=link] mark')?.textContent).toBe('Review')
+  expect(columns[1]!.querySelector('pre[data-language=ts] code mark')?.textContent).toBe('review')
+  expect(columns[1]!.querySelector('[data-part-role=action]')?.textContent).toBe('填写备注')
+  expect(columns[1]!.querySelector('input, button, [role=link]')).toBeNull()
+  expect(messageLinks(event).map(link => link.href)).toEqual([href])
+  expect(open).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled()
+  await dom.click('.conversation-column [role=link]')
+  expect(open).toHaveBeenCalledExactlyOnceWith(href)
+  await dom.click('[aria-label="Copy message"]')
+  const words = copy.mock.calls[0]![0]
+  expect(words).toContain(emoji!)
+  expect(words).toContain(code)
+  expect(words).toContain('填写备注')
+  expect(words).not.toContain('private')
+  expect(words.indexOf('已确认')).toBeLessThan(words.indexOf(code))
+})
+
 it('keeps native code literal and does not promote ordinary text to rich content', async () => {
   const sample = '**literal** [review](https://example.invalid/)'
   const post = {...row, text:JSON.stringify({content:[

@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -63,4 +64,21 @@ it('keeps the same table destination when switching from the conversation to a s
   await act(async () => host.querySelector<HTMLElement>('td [role="link"]')!.click())
   expect(stored).toHaveBeenCalledExactlyOnceWith(original)
   expect(open).toHaveBeenCalledTimes(1)
+})
+
+it('honours column alignment for stored headers and values while retaining literal and formatted cells', async () => {
+  const href = 'https://example.com/detail'
+  const part = {
+    header: ['Owner', 'Status', 'Count'], rows: [['**Bo**', '[Open](' + href + ')', '37']],
+    align: [null, 'center', 'right'] as const, markdownColumns: [1]
+  }
+  const follow = vi.fn(async () => {})
+  await act(async () => root.render(<ConversationFormattedText part={part} openLink={follow} />))
+  const cells = (selector: string) => Array.from(host.querySelectorAll(selector), node => [node.textContent, node.getAttribute('data-align')])
+  expect(cells('th')).toEqual([['Owner', null], ['Status', 'center'], ['Count', 'right']])
+  expect(cells('td')).toEqual([['**Bo**', null], ['Open', 'center'], ['37', 'right']])
+  await act(async () => host.querySelector<HTMLElement>('td [role=link]')!.click())
+  expect(follow).toHaveBeenCalledExactlyOnceWith(href)
+  await act(async () => root.render(<ConversationFormattedText part={{ ...part, align: ['left', null, null] }} openLink={follow} />))
+  expect(cells('td')).toEqual([['**Bo**', 'left'], ['Open', null], ['37', null]])
 })

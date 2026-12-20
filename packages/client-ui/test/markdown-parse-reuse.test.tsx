@@ -174,6 +174,40 @@ it('reads rich titles and keeps folded attachment views unmounted until the body
   expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(1)
 })
 
+it('reads weighted columns in order and reveals only the matching folded content', async () => {
+  const href = 'https://example.org/brief'
+  const reading = createConversationReader()([
+    { kind: 'columns', sizes: [1, 4], weights: [1, 2] },
+    { kind: 'text', text: 'Brief', style: { role: 'title', level: 2, align: 'right' } },
+    { kind: 'text', text: 'Details', style: { role: 'title' }, disclosure: { size: 3, expanded: false } },
+    { kind: 'columns', sizes: [1, 1] },
+    { kind: 'text', text: '[Summary](' + href + ')', format: 'markdown' },
+    { kind: 'image', resourceId: 'sample', name: 'proof.png' },
+    { kind: 'text', text: 'End' }
+  ])
+  const open = vi.fn(async () => {})
+  const image = vi.fn((_part: unknown, label: ReactNode) => <span data-picture="">{label}</span>)
+  const display = (term: string) => render(<ConversationParts reading={reading} term={term} openLink={open} renderResource={image} />)
+  await display('')
+  const columns = container.querySelectorAll<HTMLElement>('.conversation-columns > .conversation-column')
+  expect(Array.from(columns, col => col.textContent)).toEqual(['Brief', 'Details'])
+  expect(Array.from(columns, col => col.style.flexGrow)).toEqual(['1', '2'])
+  expect(columns[0]!.querySelector('[role=heading][aria-level="2"][data-part-align=right]')?.textContent).toBe('Brief')
+  expect(container.textContent).toBe('BriefDetailsEnd')
+  expect(image).not.toHaveBeenCalled()
+  await display('proof')
+  expect(columns[1]!.querySelector('details[open] [data-picture] mark')?.textContent).toBe('proof')
+  expect(Array.from(columns[1]!.querySelectorAll('.conversation-column'), col => col.textContent)).toEqual(['Summary', 'proof.png'])
+  expect(open).not.toHaveBeenCalled()
+  await act(async () => action('Summary').click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(href)
+  await display('')
+  expect(container.textContent).toBe('BriefDetailsEnd')
+  await act(async () => columns[1]!.querySelector('summary')!.click())
+  expect(columns[1]!.querySelector('[data-picture]')?.textContent).toBe('proof.png')
+  expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(1)
+})
+
 it('reveals a match inside nested sections and restores the original fold without losing attachment text', async () => {
   const read = createConversationReader(token=>token, part=>part.name ?? part.kind)
   const title = (text:string, size:number) => ({kind:'text' as const,text,style:{role:'title' as const},disclosure:{size,expanded:false}})
