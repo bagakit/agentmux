@@ -85,7 +85,9 @@ export class CapturedOrderTree {
         if (member.record_id !== node.member.record_id) throw new Error('Duplicate original captured sort key.')
         return member.recorded_at === node.member.recorded_at ? ref : { ...node, member }
       }
-      const appendRight = !replace && member.lane === '' && order > 0
+      // The full lane/position/first_sequence key already selected this
+      // branch. An input can share the old leaf just like any other append.
+      const appendRight = !replace && order > 0
       if (appendRight && node.height === 1 && node.left === null && node.right === null)
         return { member, left: ref, right: null, height: 2 }
       const left = order < 0 ? insertAt(node.left) : node.left

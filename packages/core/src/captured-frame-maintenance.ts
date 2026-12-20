@@ -34,13 +34,14 @@ function select(db: DatabaseSync, prior?: Progress) {
   const pageSize = Number(db.prepare('PRAGMA page_size').get()!.page_size)
   // Stop fetching leaf pages as soon as the next original has to wait.
   // A sub-page body can spill with its keys. Only in this borderline case
-  // consult the exact head, before loading a body or charging a tool slot.
+  // consult the exact head before loading a body or charging a batch slot.
   const rows = db.prepare(`SELECT rowid, CASE WHEN typeof(item_json)='text' THEN octet_length(item_json) ELSE 0 END AS bytes,
     CASE WHEN typeof(item_json)='text' AND octet_length(item_json) BETWEEN ? AND ?
       AND octet_length(item_json)+octet_length(record_id)+octet_length(revision)+octet_length(session_id)+octet_length(epoch)>=?
       AND EXISTS (SELECT 1 FROM captured_record_heads h WHERE h.session_id=v.session_id AND h.epoch=v.epoch
-        AND h.record_id=v.record_id AND h.latest_sequence=v.sequence AND h.kind='tool_call')
-      THEN 1 ELSE 0 END AS overflow_tool
+        AND h.record_id=v.record_id AND h.latest_sequence=v.sequence
+        AND h.kind IN ('tool_call','assistant_message','system_message'))
+      THEN 1 ELSE 0 END AS overflow_candidate
     FROM captured_record_versions v WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`)
     .iterate(pageSize / 2, pageSize - 1, pageSize, prior?.after_id ?? 0, through, windowRows)
   const read = db.prepare(`SELECT v.rowid,v.session_id,v.epoch,v.sequence,v.record_id,v.revision,CAST(v.item_json AS BLOB) AS original
@@ -50,7 +51,7 @@ function select(db: DatabaseSync, prior?: Progress) {
   for (const row of rows) {
     if (++scanned === windowRows) after = Number(row.rowid)
     const bytes = Number(row.bytes)
-    if ((bytes < pageSize && !row.overflow_tool) || bytes > maxFrameBytes) continue
+    if ((bytes < pageSize && !row.overflow_candidate) || bytes > maxFrameBytes) continue
     // A larger original can only be considered by itself.
     if (originals.length && (originals.length >= 2 || bytes > remaining)) { after = Number(row.rowid) - 1; break }
     const version = read.get(row.rowid!) as Original | undefined
@@ -61,9 +62,18 @@ function select(db: DatabaseSync, prior?: Progress) {
 
 function encode(version: Original, pageSize: number): Candidate | undefined {
   const json = Buffer.from(version.original).toString('utf8')
-  let item
-  try { item = normalizeAgentTimelineItem(JSON.parse(json)) } catch { return }
-  if (item.kind !== 'tool_call' || item.inputOrigin || item.id !== version.record_id ||
+  let item: ReturnType<typeof normalizeAgentTimelineItem>
+  try {
+    const original = JSON.parse(json)
+    item = normalizeAgentTimelineItem(original)
+    if (item.kind !== 'tool_call') {
+      if (item.kind !== 'assistant_message' && item.kind !== 'system_message') return
+      // Normalization drops fields unknown to this reader. Never let that
+      // qualify an extended message for the ordinary message encoder.
+      if (Object.keys(original).some(key => !Object.hasOwn(item, key))) return
+    }
+  } catch { return }
+  if (item.inputOrigin || item.id !== version.record_id ||
       item.agentSessionId !== version.session_id || conversationRevision(item) !== version.revision) return
   const frame = encodeCapturedBody(item, json, version.revision)
   if (typeof frame === 'string' || version.original.byteLength - frame.length < pageSize / 2) return
