@@ -17,6 +17,17 @@ export type SpaceDevice = {
   connection?: string
 }
 
+/** Try readable ID fragments first. If every fragment collides, deterministic
+ * numbers distinguish this list only. The original IDs stay on the headings. */
+function sourceHints(peers: SpaceDevice[]) {
+  const parts = peers.map(row => row.qualifier!.split(/[-._:]/).filter(Boolean))
+  for (const index of [-1, -2, 0]) {
+    const labels = parts.map(tokens => Array.from(tokens.at(index) ?? '').slice(-4).join(''))
+    if (labels.every(Boolean) && new Set(labels).size === labels.length) return labels
+  }
+  return peers.map((_, index) => '#' + (index + 1))
+}
+
 /** The same saved Host bindings as Devices. A source locator never becomes a Host. */
 export function spaceDeviceDirectory(hosts: readonly HostConfig[], hostIds: string[], observed: MeshSpaceDevice[],
   retained: Pick<ReturnType<typeof useSourceFolderNavigation>, 'byHost' | 'originals' | 'memberships'>) {
@@ -64,7 +75,7 @@ export function spaceDeviceDirectory(hosts: readonly HostConfig[], hostIds: stri
     if (fact) original(fact.runtimeId).opened.push(source)
   }
   const counts = new Map<string, number>()
-  const routes = new Map<string, number>()
+  const routes = new Map<string, SpaceDevice[]>()
   function connection(row: SpaceDevice) {
     return row.hostIds.length === 0 ? 'Mesh'
       : row.hostIds.every(id => configured.get(id)?.kind === 'ssh') ? 'SSH' : 'Host'
@@ -72,16 +83,20 @@ export function spaceDeviceDirectory(hosts: readonly HostConfig[], hostIds: stri
   for (const row of rows) {
     counts.set(row.label, (counts.get(row.label) ?? 0) + 1)
     const key = connection(row) + row.label
-    routes.set(key, (routes.get(key) ?? 0) + 1)
-  }
-  for (const row of rows) {
-    if (counts.get(row.label)! > 1) {
-      const route = connection(row)
-      row.qualifier = row.hostIds[0] ?? row.runtimeId!
-      row.connection = routes.get(route + row.label)! > 1 ? route + ' · ' + row.qualifier : route
-    }
+    if (!routes.has(key)) routes.set(key, [])
+    routes.get(key)!.push(row)
     row.context = ['Folders', row.label, row.runtimeId, ...row.hostIds.flatMap(id => [id, configured.get(id)?.label]),
       ...(row.mesh ? ['Mesh', row.mesh.label, ...row.mesh.paths.flatMap(path => [path.name, path.domain])] : [])].join(' ')
+  }
+  for (const peers of routes.values()) {
+    if (counts.get(peers[0]!.label) === 1) continue
+    peers.sort((a, b) => a.key.localeCompare(b.key))
+    const route = connection(peers[0]!)
+    for (const row of peers) row.qualifier = row.hostIds[0] ?? row.runtimeId!
+    const hints = peers.length > 1 ? sourceHints(peers) : []
+    peers.forEach((row, index) => {
+      row.connection = hints[index] ? route + ' · ' + hints[index] : route
+    })
   }
   return rows.sort((a, b) => Number(b.hostIds.includes('local')) - Number(a.hostIds.includes('local')) ||
     a.label.localeCompare(b.label) || a.key.localeCompare(b.key))

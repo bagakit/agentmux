@@ -27,7 +27,7 @@
 .space-device { container-type: inline-size; display: grid; gap: var(--sp-1); margin-top: var(--rail-section-gap); }
 .space-devices-title + .space-devices .space-device:first-child, .space-device .project-list { margin-top: 0; }
 .space-device-caption strong, .device-qualifier { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.device-qualifier { flex: 0 1 auto; min-width: 3ch; max-width: 33%; font-size: var(--fs-micro); color: var(--text-3); }
+.device-qualifier { flex: 0 0 auto; max-width: 42%; font-size: var(--fs-micro); color: var(--text-3); }
 .mesh-saved-status { font-size: var(--fs-micro); color: var(--text-3); padding-left: var(--rail-indent); }
 .space-device > .project-list:not(:only-child) { margin-left: var(--rail-indent); }
 .space-device .space-section-label strong { font-size: var(--fs-meta); color: var(--text-2); }
@@ -40,12 +40,13 @@
 .mesh-space-caption { display: block; color: var(--text-3); font-size: var(--fs-micro); padding: 0 var(--sp-2) var(--sp-1) var(--rail-indent); overflow-wrap: anywhere; }
 .mesh-space-content > .mesh-space-notice { margin: 0 var(--sp-2) 0 var(--sp-4); }
 .mesh-space-notice { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); align-items: start; padding-left: var(--rail-indent); color: var(--text-2); font-size: var(--fs-micro); }
-.mesh-space-notice details[open] { grid-column: 1 / -1; }
-.mesh-space-notice details, .mesh-space-notice button { grid-row: 1; }
+.mesh-space-notice > details[open] { grid-column: 1 / -1; }
+.mesh-space-notice > details, .mesh-space-notice button { grid-row: 1; }
+.mesh-read-diagnostic { color: var(--text-3); }
 .mesh-space-notice summary, .mesh-space-notice button { display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; min-height: 22px; font: inherit; color: inherit; }
 .mesh-space-notice summary { width: fit-content; list-style: none; }
 .mesh-space-notice summary svg:first-child { color: var(--amber); }
-.mesh-space-notice details[open] summary svg:last-child { transform: rotate(90deg); }
+.mesh-space-notice details[open] > summary svg:last-child { transform: rotate(90deg); }
 .mesh-space-notice details div { display: grid; gap: var(--sp-2); color: var(--text-2); line-height: 1.45; overflow-wrap: anywhere; padding: var(--sp-1) 0 var(--sp-2); }
 .mesh-space-notice button { grid-column: 2; z-index: 1; }
 .mesh-space-notice button, .mesh-space-origin button { padding-inline: var(--sp-2); background: transparent; border: 0; color: var(--text-2); border-radius: var(--radius-sm); }

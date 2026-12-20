@@ -104,7 +104,7 @@ export function MeshIncomingDeviceAccess({ settings, snapshot, deviceLabel, busy
     })}</ul> : null}
     {selected ? <ConfirmationDialog open title={revoking ? `Revoke access to this Core for ${selectedName || 'the selected device'}?` : 'Allow this device to access this Core?'}
       subject={<>{selectedName || 'Unnamed device'} → {deviceLabel}
-        <span className="mesh-device-approval-fingerprint">Mesh {selected.device.networkId}</span>
+        <span className="mesh-device-approval-fingerprint">Mesh {selected.device.networkId} · Receiving Core<code>{settings.owner.runtimeId}</code></span>
         <span className="mesh-device-approval-fingerprint">Access fingerprint<code>{selected.device.keyFingerprint}</code></span></>}
       description={revoking ? `${selectedName || 'The selected device'} will lose access to this Core’s work. Any access this Core has to that device remains in effect.`
         : 'This allows that device to open this Core’s work. Access in the other direction requires its own approval.'}

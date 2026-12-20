@@ -153,8 +153,8 @@ export function useSourceFolderNavigation(query: string, actions?: {
 }
 /** One tree for a confirmed device. The tree key is a resource Host, never the
  * connection path. Only a matching runtime can join its configured SSH host. */
-export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostId = 'local', parentId = 'space:folders', context = '',
-  configured = empty, deviceLabel = context, catalog, configuredRow, visible = false, meshRoutes, runtimeId }: {
+export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostId = 'local', parentId = 'space:folders', context: deviceContext = '',
+  configured = empty, deviceLabel = deviceContext, catalog, configuredRow, visible = false, meshRoutes, runtimeId }: {
   deviceLabel?: string
   catalog?: DirectoryCatalog | undefined
   configured?: SpaceProject[]
@@ -206,9 +206,14 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
     ? project.source.folders.map(fact => ({ name: fact.resource.name, path: displayPath(fact.resource.path, pathHost(fact)) }))
     : [{ name: project.name, path: displayPath(project.repoPath, project.hostId) }])), [projects, displayPath])
   const filtering = Boolean(navigation.query.trim())
-  const groups = filtering ? filterProjectRail(tree, (project, group) => project.source
+  const matching = (context: string) => filterProjectRail(tree, (project, group) => project.source
     ? matchesSourceProject(displayPath, navigation.query, context + ' ' + project.name, project.source, group)
-    : project.overview?.matches === true || matchesProjectQuery(navigation.query, context, project, project.entry ? [project.entry.resource] : project.workspaces, group, path => displayPath(path, project.hostId))) : tree
+    : project.overview?.matches === true || matchesProjectQuery(navigation.query, context, project, project.entry ? [project.entry.resource] : project.workspaces, group, path => displayPath(path, project.hostId)))
+  // A Host ID can contain a project name. Prefer direct results on this device,
+  // falling back to the device context for Host-only and mixed queries.
+  const direct = filtering ? matching('') : tree
+  const context = filtering && !direct.length ? deviceContext : ''
+  const groups = context ? matching(context) : direct
   function isCurrentSource(fact: SourceFolderFact) {
     return (activeWorkspaceId === fact.resource.id || activeWorkspaceId === originalSourceWorkspaceId(targetFor(fact))) &&
             selection?.spaceId === fact.spaceId && selection.zoneId === fact.zoneId && selection.sourceRuntimeId === fact.runtimeId

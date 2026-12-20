@@ -18,6 +18,7 @@ import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { directorySearchContext } from '../lib/rail-directories'
 import { SourceFolderNavigation, entryDirectory, isBound, originalGroupProject, type DirectoryEntry as FolderEntry, type DirectoryCatalog, type useSourceFolderNavigation } from './SourceFolderNavigation'
 import { observeMeshDomains, retainDomainObservations, type MeshDomainDirectory } from './settings/mesh-domain-observation'
+import { shortMeshIdentity } from './settings/mesh-topology'
 import { directoryDevices, type MeshSpaceDevice } from './mesh-space-directory'
 
 const MeshIcon = semanticIconComponent('object.network')
@@ -265,7 +266,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const toggle = () => changePath(expanded ? undefined : selected?.id)
   const status = (path: (typeof paths)[number]) => stale || path.unconfirmed ? 'Unconfirmed' : path.route?.label ?? 'No path'
   const unconfirmed = stale || selected?.unconfirmed
-  const published = selected?.name ?? mesh?.label ?? label
+  const published = selected ? selected.name ?? shortMeshIdentity(selected.peerId) : label
   const catalog: DirectoryCatalog | undefined = entries && {
     entries, selected: request?.entry, choose: (entry, group = false) => selectFolder({ entry, group })
   }
@@ -288,7 +289,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
           title={path.domain + ' · ' + status(path)}
           onClick={() => changePath(path.id)}>{path.id === selected.id ? <SelectedIcon size={11} aria-hidden="true" /> : null}{path.domain}</button>)}
       </div> : null}
-      {selected.route ? hostId && <MeshFolderStatus deviceLabel={mesh.label} domain={selected.domain}
+      {selected.route ? hostId && <MeshFolderStatus deviceLabel={published} domain={selected.domain}
         reading={!current?.folders} empty={current?.folders?.length === 0} readError={current?.error}
         directoryIssue={current?.directoryIssue}
         retry={() => setAttempt(value => value + 1)} />
@@ -304,9 +305,13 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
     {pathIssue ? <MeshNotice summary={pathIssue.code === 'CONTROL_PERMISSION_DENIED' ? 'Home access denied' : 'Home path unconfirmed'}
       action={pathIssue.retrying ? 'Retrying…' : 'Retry'} busy={pathIssue.retrying}
       label={'Retry path format on ' + label} onClick={pathIssue.retry}>
-      <span>{label} · {pathIssue.hostId}</span>
-      <span>Showing original paths. Retry checks the home directory for this connection.</span>
-      {pathIssue.message ? <span>{pathIssue.message}</span> : null}
+      {hostIds.includes(pathIssue.hostId) ? <>
+        <span>SSH · {pathIssue.hostId}</span>
+        {pathIssue.code === 'CONTROL_CONNECTION_FAILED'
+          ? <span>Couldn’t reach AgentMux over SSH. Check this Host’s SSH connection, service command and socket path in Settings.</span> : null}
+      </> : <span>Mesh · {label}</span>}
+      <span>Showing original paths. Retry checks only this home directory.</span>
+      <ReadDiagnostic message={pathIssue.message} />
     </MeshNotice> : null}
     {meshEntry}
     {opened.length && !mesh ? <small className="mesh-saved-status">Saved Spaces · Path unconfirmed</small> : null}
@@ -349,6 +354,10 @@ function MeshBrowseButton({ label, published, route, domain, runtime, peer, expa
   </>
 }
 
+function ReadDiagnostic({ message }: { message: string | undefined }) {
+  return message ? <details className="mesh-read-diagnostic"><summary>Technical details</summary>{message}</details> : null
+}
+
 function MeshNotice({ summary, action, label, busy, onClick, children }: {
   summary: string; action: string; label?: string; busy?: boolean; onClick(): void; children: ReactNode
 }) {
@@ -374,7 +383,12 @@ function MeshFolderStatus({ deviceLabel, domain, reading, empty, readError, dire
   return <div className="mesh-space-folders" aria-label={`Spaces on ${deviceLabel}`}>
       {readError ? <MeshNotice summary={denied ? 'Access denied' : 'Read failed'} action="Retry"
         label={`Refresh Spaces on ${deviceLabel}`} onClick={retry}>
-        {denied ? <><span>Check Mesh device access on {deviceLabel} in {domain}.</span><span>{readError.message}</span></> : <>
+        {denied ? <>
+          <span>Ask the owner of {deviceLabel} to review Mesh device access for {domain}.</span>
+          <span>On {deviceLabel}, open Settings → Node → Gateway → Device access to this Core.</span>
+          <span>Verify the requesting device’s access fingerprint. Retry here once access is active.</span>
+          <ReadDiagnostic message={readError.message} />
+        </> : <>
           <span>{domain} · {readError.message}</span>
           {transientDeviceRead(readError.code) ? <span>Check the connection and Mesh device access on {deviceLabel}.</span> : null}
         </>}
