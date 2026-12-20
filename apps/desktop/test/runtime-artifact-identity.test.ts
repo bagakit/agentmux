@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -10,6 +10,20 @@ import { hashRuntimePayload } from '../scripts/runtime-application-payload.mjs'
 const boundary = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('node:child_process', async importOriginal => ({
   ...await importOriginal<typeof import('node:child_process')>(), spawn: boundary.spawn
+}))
+// No live application or listener. Stop at the first Runtime check selected
+// by the real installer after it stages and verifies the private candidate.
+vi.mock('../scripts/package-process-scope.mjs', () => ({ observeApplicationProcesses: async () => ({ serving: [] }) }))
+vi.mock('../scripts/package-semantic-host.mjs', async original => ({
+  ...await original<object>(), prepareSemanticHostReload: async () => null
+}))
+vi.mock('../scripts/package-toolkit-readers.mjs', () => ({ prepareToolkitReaders: async () => ({ report: { candidate: 'ready' } }) }))
+vi.mock('../scripts/package-runtime-upgrade.mjs', async original => ({
+  ...await original<object>(),
+  inspectInstalledRuntimeImage: async () => { throw new Error('inspect installed image') },
+  prepareRuntimeUpgrade: async () => { throw new Error('prepare Native upgrade') },
+  prepareUiRuntime: async () => { throw new Error('prepare UI only') },
+  closeRuntimeUpgrade: async () => {}
 }))
 const roots: string[] = []
 const selected = `${process.platform}-${process.arch}`
@@ -46,14 +60,6 @@ async function fixture() {
   return { root, source, home, current, candidate, identity }
 }
 
-function refuseCandidateCopy() {
-  boundary.spawn.mockImplementation(() => {
-    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
-    queueMicrotask(() => child.emit('error', new Error('OWNED_CANDIDATE_COPY_BOUNDARY')))
-    return child
-  })
-}
-
 it('payload Native identity ignores foreign artifacts while retaining actual Core changes', async () => {
   const f = await fixture(), before = await f.identity()
   await file(join(f.source, 'packages/core/vendor/ctxmux', foreign, 'bin/ctxmuxd'), 'new foreign daemon')
@@ -85,38 +91,40 @@ it('payload Native identity changes for each current host artifact and rejects m
   expect(missing, 'Missing current host facts must reject with their actual filesystem error').toMatchObject({ code: 'ENOENT' })
 })
 
-it('full installer keeps semantic reload eligible when only another platform artifact changed', async () => {
+it.each([
+  ['full', foreign, 'inspect installed image'],
+  ['full', selected, 'prepare Native upgrade'],
+  ['ui-only', selected, 'prepare UI only']
+] as const)('%s install with changed %s artifact must %s before cutover', async (intent, platform, check) => {
   const f = await fixture()
-  await file(join(f.candidate, runtimeRelative, foreign, 'bin/ctxmuxd'), 'new foreign daemon')
-  // Stop at the first OS copy boundary. This proves actual installer route
-  // selection without copying, quitting, signaling or inspecting any user App.
-  refuseCandidateCopy()
+  const daemon = join(runtimeRelative, platform, 'bin/ctxmuxd')
+  await file(join(f.candidate, daemon), 'changed daemon')
+  let stage: string
+  boundary.spawn.mockImplementation((command: string, args: string[]) => {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+    queueMicrotask(async () => {
+      try {
+        if (command === 'cp') {
+          stage = args[2]!
+          expect(args).toEqual(['-cRp', f.candidate + '/.', stage])
+          expect(dirname(stage)).toBe(dirname(f.current))
+          expect(stage).not.toBe(f.current)
+          await cp(args[1]!, stage, { recursive: true })
+        } else {
+          expect(command).toBe('codesign')
+          expect(args.at(-1)).toBe(stage)
+          expect(await readFile(join(stage, daemon), 'utf8')).toBe('changed daemon')
+        }
+        child.emit('exit', 0, null)
+      } catch (error) { child.emit('error', error) }
+    })
+    return child
+  })
   const { installApplication } = await import('../scripts/package-macos.mjs')
   const quit = vi.fn(), launch = vi.fn()
-  await expect(installApplication(f.candidate, { intent: 'full', homeDirectory: f.home, quit, launch }),
-    'Foreign artifact changes must reach ordinary full installation without a Native review request').rejects.toThrow('OWNED_CANDIDATE_COPY_BOUNDARY')
-  expect(boundary.spawn).toHaveBeenCalledOnce()
-  expect(boundary.spawn.mock.calls[0]?.[0]).toBe('cp')
-  expect(boundary.spawn.mock.calls[0]?.[1]?.slice(0, 2)).toEqual(['-cRp', f.candidate])
-  expect(quit).not.toHaveBeenCalled(); expect(launch).not.toHaveBeenCalled()
-})
-
-it('full installer still demands Native review before copy or quit for a current host artifact change', async () => {
-  const f = await fixture()
-  await file(join(f.candidate, runtimeRelative, selected, 'bin/ctxmuxd'), 'changed current host daemon')
-  const { installApplication } = await import('../scripts/package-macos.mjs')
-  const quit = vi.fn(), launch = vi.fn()
-  await expect(installApplication(f.candidate, { intent: 'full', homeDirectory: f.home, quit, launch })).rejects.toThrow('CtxMux runtime differs')
-  expect(boundary.spawn).not.toHaveBeenCalled(); expect(quit).not.toHaveBeenCalled(); expect(launch).not.toHaveBeenCalled()
-})
-
-it('explicit UI-only preparation retains its separate route when the current host Native artifact differs', async () => {
-  const f = await fixture()
-  await file(join(f.candidate, runtimeRelative, selected, 'bin/ctxmuxd'), 'changed current host daemon')
-  refuseCandidateCopy()
-  const { installApplication } = await import('../scripts/package-macos.mjs')
-  const quit = vi.fn(), launch = vi.fn()
-  await expect(installApplication(f.candidate, { intent: 'ui-only', homeDirectory: f.home, quit, launch })).rejects.toThrow('OWNED_CANDIDATE_COPY_BOUNDARY')
-  expect(boundary.spawn).toHaveBeenCalledOnce()
+  await expect(installApplication(f.candidate, { intent, homeDirectory: f.home, quit, launch })).rejects.toMatchObject({
+    message: check, transaction: { ui: { status: 'not-started' }, native: { status: 'unchanged' } }
+  })
+  expect(boundary.spawn.mock.calls.map(([command]) => command)).toEqual(['cp', 'codesign'])
   expect(quit).not.toHaveBeenCalled(); expect(launch).not.toHaveBeenCalled()
 })
