@@ -478,6 +478,22 @@ only its captured JSON body bytes and records, excluding other Core data, Provid
 originals, ctxmux and physical database pages. The read imports no native history,
 operates no Run and sends no input. It cannot establish reclaimable space.
 
+A local user can move eligible completed tool details from a closed record to
+immutable cold segments. This operation is unavailable to managed Agents. First
+inspect the exact local record. Use its retirement time and revision with
+`amux agent history record tier --host local --session ID --retired-at MS --retirement-revision REV --tier cold`.
+Continue with `--after-sequence N` only when the result supplies a non-null
+`nextSequence`. A pass can skip records that would save no space. Reusable database
+pages do not measure disk space returned to the operating system. New databases
+support bounded incremental reclamation. Older databases may keep all free pages
+for future writes while the separate file uses additional space. Keep the cold
+directory next to the database. Use the same record and `--tier inline` without a
+cursor for every affected record before switching to an older reader. If a record
+has reopened, keep the compatible Core and the running Session. After it closes
+naturally, inspect it again and use its new retirement time and revision. Confirm
+that the old reader can read the returned history before switching. Complete
+recovery snapshots contain the frames they need.
+
 Only the original transport-approved person or device may explicitly delete a
 retired AgentMux record. Inspect it with `amux agent history record inspect` before
 `agent history record delete`. Keep the exact Host, Session, retirement timestamp

@@ -118,7 +118,11 @@ Core 经 [`SessionHistoryObservationPool`](../../packages/core/src/session-histo
 
 ### captured 记录的存储与版本退休
 
-[Session Store](../../packages/core/src/captured-history.ts) 在同一 SQLite 库中保存 captured 流身份、版本头、正文和顺序索引。近期窗口只限定查询范围。原生历史不复制进该流。库内压缩帧仍随原库保存，尚未实现[会话分级设计](../design/behavior/persistence.md#会话主干过程与原件)中的独立冷段。
+[Session Store](../../packages/core/src/captured-history.ts) 在同一 SQLite 库中保存 captured 流身份、版本头、正文和顺序索引。近期窗口只限定查询范围。原生历史不复制进该流。默认压缩帧随原库保存。已关闭会话可按[独立冷存储规则](../design/behavior/persistence.md#已关闭会话的独立冷存储)显式迁移符合条件的工具详情。
+
+[FileStore](../../packages/core/src/agent-session-store.ts) 在读快照按原会话、epoch 和序号选取一批版本。[冷段](../../packages/core/src/captured-cold-segments.ts)只处理退休切点后已有压缩帧、仍为当前头的已结束工具。连续查询用返回的序号向后推进。先按版本校验原帧，将原始 JSON 字节按最多 128 KiB 一组压缩。定位符记录段身份、块范围、成员位置和独立校验。回热时按原格式编码，再核对解压后的原始字节。先提交归属登记，写文件前再次核对同一笔登记、原库、关闭版本、原头和原字节，连同登记的成本计算 SQLite 净可复用字节。仅当它超过新段实际分配且逐条能读回时，才提交本批定位符。跳过或回滚不会退休原文。
+
+[独立段文件](../../packages/core/src/captured-cold-file.ts)保存在原库同级的私有目录。按内容命名，不追加修改已经发布的段。需要正文时只解开对应的有界块。目录、用量、已有过程摘要和只查用户输入的路径无需取冷工具详情。读取范围内的缓存不跨请求保留。目录区分待发布、已转冷和已回热。重试时沿同一归属找回未提交的段。回热后清理前重新校验仍在库内的原帧。删除按同一原记录的清理进度移除段。完整备份由[快照回热](../../packages/core/src/session-tier-recovery.ts)逐段处理，在独立副本内校验，不修改原段。快照存在段表或原库旁存在段目录时，按主表行号分批核对无剩余定位符。两者均不存在时走旧库路径，不扫描整库。该判断不覆盖段表和目录同时被外部删除的情况。此机制尚未将完整会话备份精简为只备份主干。
 
 - 一个 Session 只有一条 captured 流。新建的版本索引按 Session、记录 ID 和序号定位，精确版本索引还包含 revision。两者都从原行核对 epoch。排序树按 Session 清理时，节点号直接使用 SQLite 索引已有的 rowid。旧库沿用原索引，打开或写入时不重建整库。
 - [排序树](../../packages/core/src/captured-order-tree.ts)为每个已覆盖的历史切点保留原根。普通记录和输入日志都按所属来源、原序和首次序号比较完整排序键。在叶节点右侧插入新记录时，原叶可以直接作为新节点的左子树。顺序追加时，旋转可能重新组成早先的子树。左右子节点已落盘时，可按后序写入顺序用右子节点的下一个编号试查一次。只有 Session、epoch、排序键、记录 ID、记录时间、左右子节点和高度全部相同才复用。未命中照常写新节点，已发布的根和节点保持不变。
