@@ -375,6 +375,9 @@ export class DesktopSpatialPersistence {
   private pending: {
     graph: AgentMuxSpatialGraph;
     baseline: AgentMuxSpatialState;
+    // A rebased follow-up contains the winner's values. Keep the last user input
+    // separately until this batch has a final ACK. Never use it as a write.
+    review?: { baseline: AgentMuxSpatialGraph; attempted: AgentMuxSpatialGraph; intent: AgentMuxSpatialGraph; keys: Set<string> };
   } | null = null;
   private saving: Promise<void> | null = null;
   private unconfirmed: { baseline: AgentMuxSpatialState; input: AgentMuxSpatialGraph; graph: AgentMuxSpatialGraph } | null = null;
@@ -511,7 +514,7 @@ export class DesktopSpatialPersistence {
   /** Record the latest merge's conflicts once per key; a key that agrees again is settled. */
   private retain(conflicts: readonly SpatialConflict[]): void {
     const next = new Map(conflicts.map(conflict => [conflict.key, conflict]));
-    const fresh = conflicts.filter(conflict => !this.retained.has(conflict.key));
+    const fresh = [...next.values()].filter(conflict => !this.retained.has(conflict.key));
     this.retained = next;
     if (fresh.length) this.warn(new SpatialConflictError(fresh));
   }
@@ -642,6 +645,11 @@ export class DesktopSpatialPersistence {
     }
     // Compare with the latest intent: returning to the confirmed graph can undo
     // an in-flight edit, while repeating that edit should not enqueue another write.
+    const review = this.pending?.review;
+    if (review && review.intent !== this.pending?.graph && sameSpatialValue(review.intent, graph)) return;
+    // Explicitly accepting an already rebased value can settle a conflict
+    // without changing the next write or scheduling another one.
+    if (review) review.intent = graph;
     const latest = this.pending?.graph ?? this.applied?.graph ?? this.state!.graph;
     const prior = this.projected.get(latest), captured = this.projected.get(graph);
     // Core returns a deep copy. Within one verified projection the client layouts
@@ -650,18 +658,25 @@ export class DesktopSpatialPersistence {
       ? sameSpatialValue(prior.layouts, captured.layouts)
       : sameSpatialValue(graph, latest))
       return;
-    this.pending = { graph, baseline: this.pending?.baseline ?? this.applied ?? this.state! };
+    this.pending = { graph, baseline: this.pending?.baseline ?? this.applied ?? this.state!, ...(review ? { review } : {}) };
     this.markPending();
     // Coalesce synchronous structural changes; this never opens a resource or Run.
     // An overdue reply is the stall this owner has already announced, not a second failure.
     queueMicrotask(() => { void this.flush().catch(error => { if (!(error instanceof SpatialReplyOverdueError)) this.warn(error); }); });
+  }
+  private reviewConflicts(conflicts: readonly SpatialConflict[], baseline: AgentMuxSpatialGraph, attempted = baseline): void {
+    if (!this.pending || !conflicts.length) return;
+    // A Tab can be created and closed between two lost replies. The previous
+    // user input identifies the placements they knew before the first conflict.
+    const review = this.pending.review ??= { baseline, attempted, intent: this.pending.graph, keys: new Set<string>() };
+    for (const conflict of conflicts) review.keys.add(conflict.key);
   }
   /**
    * Commit against the last confirmed revision. Core checks it under the spatial write lock.
    * A conflicting revision reads and merges the original document. A lost reply retains the attempted
    * graph and reads the original document before the next commit, so later edits reconcile against it.
    */
-  private async commitMerged(local: AgentMuxSpatialGraph, baseline: AgentMuxSpatialState, removals: ReadonlySet<string>,
+  private async commitMerged(local: AgentMuxSpatialGraph, intent: AgentMuxSpatialGraph, baseline: AgentMuxSpatialState, removals: ReadonlySet<string>,
     groupRemovals: ReadonlySet<string>): Promise<{ next: AgentMuxSpatialState; merged: SpatialMerge }> {
     let remote = this.unconfirmed ? await this.awaitReply(this.port.read()) : this.state ?? baseline;
     for (let attempt = 1; ; attempt++) {
@@ -685,7 +700,8 @@ export class DesktopSpatialPersistence {
         return { next, merged };
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'SPATIAL_STATE_CONFLICT')) {
-          this.unconfirmed = { baseline: remote, input: local, graph: merged.graph };
+          this.reviewConflicts(merged.conflicts, baseline.graph, uncertain?.input);
+          this.unconfirmed = { baseline: remote, input: intent, graph: merged.graph };
         }
         // Only a document that has moved on is worth merging again right away; anything else is reported, and
         // the next successful read supplies the baseline. An unconfirmed projection is never applied.
@@ -707,11 +723,15 @@ export class DesktopSpatialPersistence {
       if (!this.ready) await this.restoreStorage();
       if (!this.pending) return;
       const pending = this.pending, local = pending.graph, baseline = pending.baseline;
+      // Compute subsequent edits relative to what the user saw. Treating
+      // unpublished changes as visible can overwrite the other writer's values.
+      const intent = pending.review?.intent ?? local;
       const removals = new Set(this.removed);
       const groupRemovals = new Set(this.removedProjectGroups);
-      const { next, merged } = await this.commitMerged(local, baseline, removals, groupRemovals);
+      const { next, merged } = await this.commitMerged(local, intent, baseline, removals, groupRemovals);
       const selection = merged.graph === local && next.revision === baseline.revision + 1 &&
         !this.unconfirmed && this.projected.get(local);
+      const uncertain = this.unconfirmed;
       this.unconfirmed = null;
       const latest = this.remember(next);
       // Later local edits were made against our in-flight graph. Preserve the remote changes accepted by
@@ -719,13 +739,25 @@ export class DesktopSpatialPersistence {
       // meanwhile is reported with this save's conflicts.
       const later = this.pending !== pending && this.pending
         ? selection && this.projected.has(this.pending.graph) ? { graph: this.pending.graph, conflicts: [] }
-          : reconcileSpatialGraphs(local, this.pending.graph, next.graph)
+          : reconcileSpatialGraphs(intent, this.pending.graph, next.graph)
         : null;
-      this.retain(later ? [...merged.conflicts, ...later.conflicts] : merged.conflicts);
+      // A conflict may first appear on a successful retry or in the edit
+      // queued behind it. Defer the notice until that edit has also settled.
+      const conflicts = later ? [...merged.conflicts, ...later.conflicts] : merged.conflicts;
+      if (uncertain || later) this.reviewConflicts(conflicts, baseline.graph, uncertain?.input);
+      const review = this.pending?.review;
+      if (!review) this.retain(conflicts);
+      else if (!later) {
+        // A carried conflict can already be settled if both writers agreed offline.
+        const remaining = conflicts.filter(item => !review.keys.has(item.key));
+        const rechecked = reconcileSpatialGraphs(review.baseline, review.intent, latest.graph, review.attempted);
+        for (const conflict of rechecked.conflicts) if (review.keys.has(conflict.key)) remaining.push(conflict);
+        this.retain(remaining);
+      }
       for (const id of removals)
         this.removed.delete(id);
       for (const id of groupRemovals) this.removedProjectGroups.delete(id);
-      if (later) this.pending = { baseline: next, graph: later.graph };
+      if (later) this.pending = { baseline: next, graph: later.graph, ...(review ? { review } : {}) };
       else if (this.pending === pending) {
         this.pending = null;
         // An exact CAS of selection alone confirms the layout already on screen.
