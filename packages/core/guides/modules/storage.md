@@ -20,6 +20,23 @@ These commands require the original local Unix user, with no managed Agent calle
 or delegated route. They accept no filesystem path, backup body or replacement
 identity. A missing owner is unavailable; another endpoint is not a substitute.
 
+To inspect an older Session database on macOS, run
+`amux storage session compact --state-directory DIR` in a local user shell.
+Use the absolute path of the original state directory containing
+`agent-sessions.json`. The command works locally without an RPC endpoint.
+Inspection reports allocation and whole free pages. A page may also have gaps.
+
+Only after all owners, clients and backup readers have exited, add
+`--apply-offline` to rebuild the original file for incremental reclamation.
+The free space check requires the source file size plus 64 MiB on the same
+volume. Shared APFS blocks can
+make replacement cost more than it saves. A `shared` or `no-gain` result
+leaves the original in place. The command preserves history, cold segments
+and existing backups. If publication is uncertain, keep the owner offline,
+inspect the original path and retry to confirm the file and directory sync.
+Compare `allocationReductionBytes` with `volumeAvailableDeltaBytes` after
+success. Concurrent writes on the volume affect the latter.
+
 On macOS, run `amux storage backup optimize` to reduce the space used by
 existing native history while keeping every recovery point. Each call checks
 up to 16 objects and processes at most one file. Pass the returned
