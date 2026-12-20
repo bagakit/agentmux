@@ -594,6 +594,37 @@ it('distinguishes a paused automatic schedule during a backfill from a successfu
   expect(calls).toEqual([listSources])
 })
 
+it('keeps automatic timing distinct from support, a first backfill page and a regular continuation', async () => {
+  const supported = { capabilities: ['history', 'on-demand', 'scheduled-history'] as const }
+  const scheduled = (channelId: string, patch: Partial<HumanSource> = {}) => ({
+    ...row({ source: { ...source, channelId }, continuous: true, collectedAt: 900, ...patch }), ...supported
+  })
+  items = [
+    scheduled('regular', { more: true, coverage: 'partial' }),
+    scheduled('pending', { range, coverage: 'partial' }),
+    scheduled('finished', { range }),
+    scheduled('retry', { issue: 'Check the account', coverage: 'partial' }),
+    row({ source: { ...source, channelId: 'unknown' }, continuous: true, collectedAt: 900 }),
+    scheduled('manual', { continuous: false }),
+    scheduled('off', { enabled: false, continuous: false })
+  ]
+  await render()
+  function facts(id: string) {
+    const row = dom.container.querySelector('[data-personal-source="' + id + '"]')!
+    const timing = row.querySelector<HTMLElement>('.context-source-state')!
+    return [timing.textContent, timing.dataset.enabled, row.textContent?.includes('Waiting for backfill'),
+      row.querySelector('.source-collect')?.textContent]
+  }
+  expect(facts('regular')).toEqual(['Automatic', 'true', false, 'Collect next page'])
+  expect(facts('pending')).toEqual(['Automatic', 'false', true, 'Resume backfill'])
+  expect(facts('finished')).toEqual(['Automatic', 'true', false, 'Collect now'])
+  expect(facts('retry')).toEqual(['Automatic', 'false', false, 'Retry page'])
+  expect(facts('unknown')).toEqual(['Automatic', 'false', false, 'Collect now'])
+  expect(facts('manual')).toEqual(['On demand', 'false', false, 'Collect now'])
+  expect(facts('off')).toEqual(['Paused', 'false', false, undefined])
+  expect(calls).toEqual([listSources])
+})
+
 it('edits from the Host source projection if the connector catalog is unavailable', async () => {
   const original = { ...row(), capabilities: ['history', 'on-demand', 'scheduled-history'] as const }
   items = [original]

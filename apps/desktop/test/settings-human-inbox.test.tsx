@@ -55,6 +55,21 @@ beforeEach(() => {
   })
 })
 
+it.each([
+  { more: false, range: { from: 1, to: 100 }, coverage: 'partial', action: 'Review dates', detail: 'Pending dates' },
+  { more: true, range: null, coverage: 'partial', action: 'Collect next page', detail: 'A regular check is unfinished.' },
+  { more: false, range: { from: 1, to: 100 }, coverage: 'unknown', action: 'Choose dates', detail: 'Collect by date' }
+] as const)('shows the saved timing without negotiating live access and offers $action', async ({ action, detail, ...progress }) => {
+  sources = [{ ...base, source: first, continuous: true, ...progress }]
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  expect(dom.container.querySelector('[data-automatic]')?.textContent).toBe('Background')
+  expect(log()).toContain(action)
+  await dom.click('.hi-identity')
+  expect(dom.container.querySelector('.hi-import')?.textContent).toContain(detail)
+  expect(calls).toEqual(['context.sources', 'context.history'])
+})
+
 it('reads only the displayed account, fetches a bounded page on demand and shows the recorded Hook batch', async () => {
   history.mockResolvedValueOnce({ source: first, next: 14, events: [{ ...latest, truncated: true, hooks: [receipt] }] })
     .mockResolvedValueOnce({ source: first, next: null, events: [
