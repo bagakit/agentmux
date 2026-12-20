@@ -11,7 +11,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
-import { checkpointTerminalViewReadings, readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
+import { checkpointTerminalViewReadings, readTerminalViewObservation, terminalViewReadingsPending } from '../src/renderer/src/lib/terminal-view-observation'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { clientIncidentDispatcher } from '../src/renderer/src/lib/client-incident-recorder'
 import { TERMINAL_REVEAL_DEADLINE_MS } from '../src/renderer/src/lib/terminal-reveal'
@@ -833,6 +833,32 @@ it.each(['normal', 'reverse', 'line', 'word', 'column', 'all', 'latest'] as cons
     await checkpointTerminalViewReadings()
     expect(write).toHaveBeenLastCalledWith(origin.regionId, null)
   })
+
+it('rejects a controlled checkpoint when the mounted terminal cannot persist its reading, then retries that Region', async () => {
+  const failure = new Error('Original reading owner is unavailable')
+  const write = persistReading().mockRejectedValueOnce(failure)
+  const initial = attachment(history)
+  if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+  initial.terminal.checkpoint.readPosition = { seedId: crypto.randomUUID(), throughByte: fence, resizeRevision: 3 }
+  const terminal = await ready(initial)
+  await act(() => terminal.scrollToLine(290))
+  const first = checkpointTerminalViewReadings()
+  expect(write).toHaveBeenCalledWith(origin.regionId, expect.objectContaining({ line: 290 }))
+  await expect(first).rejects.toBe(failure)
+  expect(terminal.buffer.normal.viewportY).toBe(290)
+  expect(api.sessions.detach).not.toHaveBeenCalled()
+  expect(terminalViewReadingsPending()).toBe(true)
+  await checkpointTerminalViewReadings()
+  expect(terminalViewReadingsPending()).toBe(false)
+  await act(() => terminal.scrollToLine(314))
+  expect(terminalViewReadingsPending()).toBe(true)
+  await checkpointTerminalViewReadings()
+  await checkpointTerminalViewReadings()
+  expect(terminalViewReadingsPending()).toBe(false)
+  expect(write).toHaveBeenCalledTimes(3)
+  expect(write).toHaveBeenLastCalledWith(origin.regionId, expect.objectContaining({ line: 314 }))
+  expect(api.sessions.write).not.toHaveBeenCalled()
+})
 
 it('restores the persisted original viewport after the Renderer forgets its Region cache', async () => {
   let saved: TerminalRegionReadingRecord | null = null
