@@ -688,7 +688,13 @@ export class BrowserViewManager {
     const entry = this.entries.get(id), view = entry?.view, contents = view?.webContents
     const current = () => entry && this.entries.get(id) === entry && entry.view === view && entry.navigationId === navigationId &&
       entry.committedNavigationId === navigationId && contents && !contents.isDestroyed() && !contents.isLoadingMainFrame() && contents.getURL() === url
-    if (!contents || !current()) throw new Error('The original page is unavailable or navigating.')
+    if (!view || !contents || !current()) throw new Error('The original page is unavailable or navigating.')
+    // A hidden, already committed WebContents can stall isolated-world evaluation.
+    // Re-sync its existing native policy once for this explicit read. Never show the
+    // view, disable throttling, or restore a released Browser to collect an excerpt.
+    try {
+      if (!view.getVisible()) contents.setBackgroundThrottling(contents.getBackgroundThrottling())
+    } catch { /* The original document can still answer without the optional synchronization. */ }
     const read = contents.executeJavaScriptInIsolatedWorld(BROWSER_SELECTION_WORLD_ID, [{ code: String.raw`(() => {
       const root = document.querySelector('article,main,[role="main"]') || document.body
       if (!root) return ''
