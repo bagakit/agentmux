@@ -50,6 +50,9 @@ function review(pages) {
       if (row.firstAt !== undefined) assert.ok(first && Number.isSafeInteger(row.firstAt) && row.firstAt >= at,
         'First delivery must follow the request')
       if (read !== undefined) assert.ok(opportunity && tag(read))
+      if (row.readAt !== undefined) assert.ok(tag(read) && Number.isSafeInteger(row.readAt) &&
+        row.readAt >= at && (row.firstAt === undefined || row.readAt < row.firstAt),
+        'Date the read receipt within the task and before first delivery')
       if (prompted !== undefined) assert.ok(opportunity && typeof prompted === 'boolean')
       if (row.frozen !== undefined) {
         assert.ok(!controls.has(row.control), 'Duplicate frozen observation')
@@ -67,7 +70,7 @@ function review(pages) {
   const all = [...events.values()]
   for (const task of all) {
     if (task.kind === 'apply' || task.kind === 'boundary')
-      assert.ok((task.firstAt ?? task.at) < origins.get(task.rule).until, 'Do not credit a superseded version')
+      assert.ok((task.firstAt ?? task.readAt ?? task.at) < origins.get(task.rule).until, 'Do not credit a superseded version')
   }
   const corrected = new Set()
   for (const reply of all.filter(r => r.kind === 'correction')) {
@@ -78,6 +81,7 @@ function review(pages) {
     corrected.add(task.id)
   }
   const apply = all.filter(r => r.kind === 'apply')
+  const unaided = apply.filter(r => r.prompted === false)
   const boundary = all.filter(r => r.kind === 'boundary')
   const results = rows => {
     const known = rows.filter(r => r.first)
@@ -99,7 +103,8 @@ function review(pages) {
     excluded: pages.reduce((n, p) => n + p.excluded, 0), undated: pages.reduce((n, p) => n + p.undated, 0),
     unverified: all.filter(r => r.unverified && !r.receipt).length, unreviewed: all.filter(r => !r.kind).length,
     changed: all.filter(r => r.kind === 'changed').length, apply: results(apply), boundary: results(boundary),
-    unaided: results(apply.filter(r => r.prompted === false)), confirmedRepeats: apply.length ? corrected.size : null, byRule }
+    unaided: results(unaided), afterRead: results(unaided.filter(r => r.readAt !== undefined && r.firstAt !== undefined)),
+    confirmedRepeats: apply.length ? corrected.size : null, byRule }
 }
 
 // Counterfactual replays are separate from observed follow-ups. Never infer a user correction from a miss.
@@ -220,6 +225,15 @@ function test() {
   assert.deepEqual(score.apply, { tasks: 3, unknown: 1, right: 1, firstPass: 0.5, withReadEvidence: 1,
     paired: 1, wins: 1, losses: 0, netPerTask: 1 })
   assert.equal(score.unaided.firstPass, 1)
+  assert.equal(score.afterRead.firstPass, null)
+  const observed = (changes = {}) => ({ ...retry, prompted: false, read: 'original', readAt: retry.at + 1, ...changes })
+  const withRead = request => review([{ ...page, rows: [request] }]).afterRead
+  assert.equal(withRead(observed()).firstPass, 0)
+  assert.equal(withRead(observed({ first: 'right' })).firstPass, 1)
+  for (const change of [{ prompted: true }, { prompted: undefined }, { readAt: undefined },
+    { firstAt: undefined }, { kind: 'boundary' }]) assert.equal(withRead(observed(change)).tasks, 0)
+  for (const change of [{ read: undefined }, { readAt: retry.firstAt }, { readAt: retry.at - 1 }])
+    assert.throws(() => withRead(observed(change)), /read receipt/)
   assert.equal(score.boundary.firstPass, 0)
   assert.equal(score.confirmedRepeats, 1)
   const loss = { ...retry, prompted: false, frozen: 'right', control: 'baseline2' }
@@ -242,6 +256,8 @@ function test() {
   assert.throws(() => classify({ ...retry, firstAt: retry.at - 1 }), /delivery/)
   assert.throws(() => classify(retry, { ...update, at: feedback.at - 1 }), /later/)
   assert.throws(() => classify(retry, { ...update, at: retry.at + 1 }), /superseded/)
+  const undelivered = observed({ first: undefined, firstAt: undefined })
+  assert.throws(() => review([{ ...page, rows: [undelivered, { ...update, at: undelivered.readAt }] }]), /superseded/)
   console.log('Captured inputs, coverage, first attempts, repeat corrections and boundaries passed')
 }
 
