@@ -1398,18 +1398,23 @@ export class PublicationStore {
           AND json_extract(original.operation_json,'$.effect')='upsert' ORDER BY original.ordinal DESC LIMIT 1)
       FROM (SELECT DISTINCT fragment_ordinal FROM connector_publication_operation WHERE projection_id=?) slots
     ) ORDER BY fragment_ordinal`).all(operation.projectionId, operation.sourceRevision, operation.projectionId).map(row => this.read(row)!)
-    // A growing media sequence only inserts its new suffix. Recover the omitted slots
-    // as they stood before that insertion, even if a neighbor has since been replaced.
+    // Filling a gap after delivery inserts only the changed suffix. A caption
+    // can lie on either side of the gap. Restore the unchanged prefix as of
+    // that insertion, then let qualifyPending verify the entire frozen digest.
     const missing = operation.fragment.count - frozen.length
-    if (missing <= 0 || missing > operation.fragment.ordinal || frozen[0]?.fragment.ordinal !== missing ||
-      !frozen.every(value => value.payload.kind === 'image' || value.payload.kind === 'file')) return frozen
+    if (missing <= 0 || missing > operation.fragment.ordinal) return frozen
+    const samePart = (value: PublicationOperation, ordinal: number) =>
+      value.fragment.ordinal === ordinal && value.effect === 'upsert' &&
+      (value.payload.kind === 'image' || value.payload.kind === 'file' || value.payload.kind === 'speech') &&
+      sameMediaSource(value, operation)
+    if (frozen[operation.fragment.ordinal - missing]?.operationId !== operation.operationId ||
+      !frozen.every((value, index) => value.fragment.count === operation.fragment.count && samePart(value, missing + index))) return frozen
     const prefix = this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (
       SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? AND fragment_ordinal<?
         AND ordinal < (SELECT ordinal FROM connector_publication_operation WHERE operation_id=?)
       GROUP BY fragment_ordinal
     ) ORDER BY fragment_ordinal`).all(operation.projectionId, missing, operation.operationId).map(row => this.read(row)!)
-    if (prefix.length !== missing || !prefix.every((value, index) => value.fragment.ordinal === index && value.effect === 'upsert' &&
-      (value.payload.kind === 'image' || value.payload.kind === 'file') && sameMediaSource(value, operation))) return frozen
+    if (prefix.length !== missing || !prefix.every(samePart)) return frozen
     return [...prefix, ...frozen]
   }
   /** A late snapshot changes only an already confirmed editable original card. */
