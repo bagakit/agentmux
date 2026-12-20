@@ -15,9 +15,11 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM(), initialLauncher = useLauncherState.getState()
 const sectionModes: Record<LauncherSection, LauncherSectionMode> = { agents: 'expanded', terminal: 'collapsed', browser: 'expanded', note: 'expanded' }
-function Utility({ id = 'input', visible = true }: { id?: string; visible?: boolean }) {
+function Utility({ id = 'input', visible = true, materialize }: {
+  id?: string; visible?: boolean; materialize?: () => { tabId: string; regionId: string }
+}) {
   const [sections, setSections] = useState(sectionModes)
-  return <div data-owner={id}><LauncherSecondarySurfaces projectTools={launcherProjectTools(composerConfig.workspaces[0], composerConfig, false, undefined)} workspace={composerConfig.workspaces[0]} tabGroupId="group" launcherRef={{ tabId: 'launcher', regionId: id }} launcherId={`region:${id}`} sections={sections}
+  return <div data-owner={id}><LauncherSecondarySurfaces projectTools={launcherProjectTools(composerConfig.workspaces[0], composerConfig, false, undefined)} workspace={composerConfig.workspaces[0]} tabGroupId="group" launcherRef={materialize ? undefined : { tabId: 'launcher', regionId: id }} launcherId={materialize ? 'group:group' : `region:${id}`} materializeLauncher={materialize} sections={sections}
     onSectionChange={(section, mode) => setSections(value => ({ ...value, [section]: mode }))} warmPreview={{ session: null, pending: false, slotHeld: false, state: 'idle' }} terminalThemeId="graphite" terminalFontSize={12} visible={visible} busy={null}
     onRun={async (_kind, action) => { await action() }} /></div>
 }
@@ -94,6 +96,26 @@ describe('Launcher utility intent and local focus', () => {
     })
     await act(async () => finish({ status: 'written', revision: 'saved' }))
     expect(useLauncherState.getState().drafts['region:input']!.note).toBe(next)
+  })
+  it.each([false, true])('settles only the submitted Group Note after creating its Region (retyped %s)', async retyped => {
+    const key = 'group:group', note = 'A Group note'
+    useLauncherState.getState().setDraft(key, 'note', note)
+    const write = vi.spyOn(api.files, 'write').mockImplementation(async () => {
+      if (retyped) {
+        useLauncherState.getState().setDraft(key, 'note', '')
+        useLauncherState.getState().setDraft(key, 'note', note)
+      }
+      return { status: 'written', revision: 'saved' }
+    })
+    await dom.render(<Utility materialize={() => {
+      const tabId = useAppStore.getState().openLauncher({ workspaceId: 'workspace', tabGroupId: 'group', reveal: false,
+        initialInputs: { sourceLauncherId: key, prompt: '', names: { agentName: '', tabName: '' }, optionsByProvider: {} } })!
+      return { tabId, regionId: useAppStore.getState().tabs[tabId]!.layout.activeRegionId }
+    }} />)
+    await saveBody()
+    expect(write).toHaveBeenCalledOnce()
+    expect(useAppStore.getState().openFile).toHaveBeenCalledOnce()
+    expect(useLauncherState.getState().drafts[key]?.note).toBe(retyped ? note : '')
   })
   it('retries only the original Note after remount and leaves a retyped identical draft editable', async () => {
     const write = vi.spyOn(api.files, 'write').mockResolvedValueOnce({ status: 'error', code: 'IO', message: 'Try later' })
