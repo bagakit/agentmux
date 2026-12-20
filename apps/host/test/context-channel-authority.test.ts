@@ -54,18 +54,19 @@ it('checks the mounted adapter after reopening without consuming a pending actio
   adapter.capabilities = manual
   f.reopen()
   const { owner } = f.host
+  expect(await f.grant()).toMatchObject({ subscriptionId: ref.subscriptionId })
   await expect(f.sync()).rejects.toMatchObject(denied)
   expect(adapter.collect).not.toHaveBeenCalled()
   await expect(owner.call('context.send', action, person)).rejects.toMatchObject(denied)
   expect(adapter.send).not.toHaveBeenCalled()
   expect(await owner.call('context.inspect', action, person)).toMatchObject({ status: 'approved' })
   const paused = await owner.call('context.delivery', { ...ref, target, receiving: false, expectedRevision: 0 }, person)
-  await expect(owner.call('context.delivery', { ...ref, target, receiving: true, expectedRevision: paused.deliveryRevision },
+  await expect(owner.call('context.delivery', { ...ref, target, receiving: true, expectedRevision: paused.deliveryRevision! },
     person)).rejects.toMatchObject(denied)
   expect((await owner.call('context.ls', { target }, person)).subscriptions).toMatchObject([{ receiving: false }])
   adapter.capabilities = ['history', 'send']
   f.reopen()
-  await f.host.owner.call('context.delivery', { ...ref, target, receiving: true, expectedRevision: paused.deliveryRevision }, person)
+  await f.host.owner.call('context.delivery', { ...ref, target, receiving: true, expectedRevision: paused.deliveryRevision! }, person)
   expect(await f.host.owner.call('context.send', action, person)).toMatchObject({ status: 'sent' })
   expect(adapter.send).toHaveBeenCalledOnce()
 })
@@ -151,4 +152,63 @@ it('does not advance a document cursor or store unrelated chat rows when a docum
   await owner.call('context.collect', { source }, person)
   expect(adapter.collect.mock.calls.map(args => args[1])).toEqual([null, null])
   expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ kind: 'document' }])
+})
+
+it('advertises only executable capabilities without denying an older approved chat sender', async () => {
+  const sender = channel(['document', 'history'])
+  const passive = { adapterId: 'partial', account: sender.account, collect: sender.collect,
+    capabilities: ['account', 'history', 'send', 'range', 'topic-history', 'discover'] as const }
+  const f = fixture(false, undefined, undefined, [sender, passive])
+  const { owner } = f.host
+  const { connectors } = await owner.call('context.connectors', {}, person)
+  expect(connectors.filter(item => item.identity === 'human')).toEqual([
+    { adapterId: source.adapterId, identity: 'human', capabilities: ['document', 'history', 'send'] },
+    { adapterId: passive.adapterId, identity: 'human', capabilities: ['account', 'history'] }
+  ])
+  await f.grant()
+  await owner.call('context.source', settings, person)
+  await owner.call('context.approve', { ...action, source, text: 'Send' }, person)
+  await owner.call('context.send', action, person)
+  expect(sender.send).toHaveBeenCalledOnce()
+})
+
+it('does not offer chat rules for document observations or invent an undeclared document event', async () => {
+  const adapter = { ...channel(documents), automationEvents: ['document', 'group'] as const }
+  const channels: UserContextChannel[] = [adapter]
+  const f = fixture(false, undefined, undefined, channels)
+  const input = { ...grant, scope: { read: 'metadata' } } as const
+  await f.host.owner.call('context.subscribe', input, person)
+  const { hooks } = await f.host.automationHooks.call('automation.hooks', { ...ref, target }, person)
+  expect(hooks[0]?.eventTypes).toEqual(['document'])
+  const rule = { event: 'group', prompt: 'Review', thread: 'shared', debounceMs: 30000, maxWaitMs: 40000, revision: 0 } as const
+  await expect(f.host.automationHooks.call('automation.hook', { ...ref, target, rule, enabled: true }, person)).rejects.toMatchObject(denied)
+  channels[0] = channel(documents)
+  f.reopen()
+  expect(f.host.owner.supportsAutomation(source.adapterId)).toBe(false)
+  expect((await f.host.owner.call('context.subscribe', input, person)).subscriptionId).toBe(ref.subscriptionId)
+  expect(adapter.collect).not.toHaveBeenCalled()
+})
+
+it('keeps old local rows after a document-only remount without asking it for chat attachments or avatars', async () => {
+  const resource = vi.fn(async () => new Uint8Array([1]))
+  const conversationAvatar = vi.fn(async () => undefined)
+  const adapter = { ...channel(), messageParts: () => undefined, resource, conversationAvatar }
+  const f = fixture(false, undefined, undefined, [adapter])
+  await f.host.owner.call('context.source', settings, person)
+  adapter.collect.mockResolvedValueOnce({ cursor: 'one', more: false, events: [{ ...note, resources: ['original'] }] })
+  await f.host.owner.call('context.collect', { source }, person)
+  conversationAvatar.mockClear()
+  adapter.capabilities = documents
+  f.reopen()
+  const { owner } = f.host
+  const { events } = await owner.call('context.history', { source }, person)
+  expect(events).toMatchObject([{ text: note.text }])
+  const page = await owner.call('context.sources', { source, rich: 'structured', includeCapabilities: true }, person)
+  expect(page.sources[0]).not.toHaveProperty('canPreviewImages')
+  await expect(owner.call('context.resource', { source, sequence: events[0]!.sequence, resourceId: 'original' }, person))
+    .rejects.toMatchObject(denied)
+  adapter.collect.mockResolvedValueOnce({ cursor: 'two', more: false, events: [{ ...note, id: 'edit', kind: 'document', text: '' }] })
+  await owner.call('context.collect', { source }, person)
+  expect(resource).not.toHaveBeenCalled()
+  expect(conversationAvatar).not.toHaveBeenCalled()
 })
