@@ -77,7 +77,8 @@ import { conversationRevision } from './conversation-stream.js'
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader } from './conversation-process-detail.js'
 import { capturedBodyBytes } from './captured-body.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
-  readCapturedProcessPage, readCapturedOpening, maintainCapturedProjections, repairCapturedProcessHeaders, type CapturedProcessRepair, type CapturedMaintenance } from './captured-history.js'
+  readCapturedProcessPage, readCapturedOpening, maintainCapturedProjections, repairCapturedProcessHeaders, RetiredProcessHeaders,
+  type CapturedProcessRepair, type CapturedMaintenance } from './captured-history.js'
 import { capturedOrderWork, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata,
   type CapturedHistoryOpening, type CapturedInputProjection, type CapturedProcessVersion } from './captured-history-contract.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
@@ -3840,6 +3841,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   private database: DatabaseSync | undefined
   private readonly capturedFrames = new CapturedFrameMaintenance()
+  private readonly retiredHeaders = new RetiredProcessHeaders()
   private readonly startupHistory = new StartupObservationHistory()
   private dirty = false
 
@@ -5324,6 +5326,10 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const versions: CapturedProcessVersion[] = []
     let epoch: string | undefined
     const snapshot = await this.readPreparedCaptured(id, db => read(db, (selectedEpoch, version) => {
+      if (!('processHeader' in version)) {
+        this.retiredHeaders.remember(db, id, selectedEpoch, version)
+        return
+      }
       epoch = selectedEpoch
       versions.push(version)
     }), signal)
@@ -6096,7 +6102,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
             const withProjection = (write: (db: DatabaseSync) => void) => this.withCapturedProjection(write)
             const item = maintenance.version.item
             toolChanged = !!maintenance.change && item.kind === 'tool_call' && !item.inputOrigin
-            maintainCapturedProjections(this.db, maintenance, withProjection, toolChanged ? this.capturedFrames.take(rechecked) : undefined)
+            maintainCapturedProjections(this.db, maintenance, withProjection, this.retiredHeaders,
+              toolChanged ? this.capturedFrames.take(rechecked) : undefined)
           }
           for (const changed of this.durableChangeObservers) queueMicrotask(() => { try { changed() } catch { /* Maintenance cannot revoke the original commit. */ } })
           // Existing stores can build this read accelerator after the original write is durable.

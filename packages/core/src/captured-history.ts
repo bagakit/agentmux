@@ -55,14 +55,54 @@ type StreamRow = {
   import_ack: string | null;
   import_index: number;
 };
-export type CapturedProcessRepair = (epoch: string, version: CapturedProcessVersion) => void
+type RetiredSummary = Pick<CapturedProcessVersion, 'recordId' | 'sequence' | 'revision'>
+export type CapturedProcessRepair = (epoch: string, version: CapturedProcessVersion | RetiredSummary) => void
 
 const processHeaderTable = `CREATE TABLE IF NOT EXISTS captured_process_headers (
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
   record_id TEXT NOT NULL, revision TEXT NOT NULL, header_json TEXT NOT NULL, header_revision TEXT NOT NULL,
   PRIMARY KEY(session_id,epoch,sequence))`
 
-export type CapturedMaintenance = CapturedOrderMaintenance & { retired?: number }
+export type CapturedMaintenance = CapturedOrderMaintenance & { retired?: RetiredSummary }
+
+// Only a failed projection or a selected historical gap can supply a hint. Do
+// not scan the much larger set of ordinary retirements to find rare misses.
+export class RetiredProcessHeaders {
+  private readonly pending: Array<RetiredSummary & { incarnation: string; id: string; epoch: string }> = []
+
+  remember(db: DatabaseSync, id: string, epoch: string, version: RetiredSummary) {
+    if (this.pending.length >= 2 || this.pending.some(v => v.id === id && v.epoch === epoch && v.sequence === version.sequence)) return
+    try {
+      const incarnation = db.prepare('SELECT incarnation FROM identity').get()?.incarnation
+      if (typeof incarnation === 'string') this.pending.push({ ...version, incarnation, id, epoch })
+    } catch { /* A maintenance hint cannot take the original read or commit away. */ }
+  }
+
+  take() {
+    const candidate = this.pending.shift()
+    if (!candidate) return
+    return (db: DatabaseSync) => {
+      const { incarnation, id, epoch, sequence, recordId, revision } = candidate
+      // A restored body, another incarnation, or a mismatched successor
+      // invalidates the hint. Keep the original rows and all ordering facts.
+      db.prepare(`DELETE FROM captured_process_headers AS p
+        WHERE p.session_id=? AND p.epoch=? AND p.sequence=? AND p.record_id=? AND p.revision=?
+          AND (SELECT incarnation FROM identity)=?
+          AND EXISTS (SELECT 1 FROM captured_record_versions v
+            JOIN captured_streams s USING (session_id,epoch)
+            JOIN captured_retirement_cuts c USING (session_id,epoch)
+            JOIN captured_record_heads h USING (session_id,epoch,record_id)
+            CROSS JOIN captured_record_versions n ON n.session_id=h.session_id AND n.epoch=h.epoch
+              AND n.sequence=h.latest_sequence AND n.record_id=h.record_id
+            WHERE v.session_id=p.session_id AND v.epoch=p.epoch AND v.sequence=p.sequence
+              AND v.record_id=p.record_id AND v.revision=p.revision AND v.item_json='null'
+              AND s.state='ready' AND typeof(c.after_sequence)='integer' AND c.after_sequence>=0
+              AND v.sequence>c.after_sequence AND h.first_sequence<=v.sequence
+              AND n.sequence>v.sequence AND n.sequence<=s.sequence AND octet_length(n.item_json)>4)`)
+        .run(id, epoch, sequence, recordId, revision, incarnation)
+    }
+  }
+}
 
 function putProcessHeader(db: DatabaseSync, id: string, epoch: string, sequence: number, recordId: string,
   revision: string, header: CapturedConversationProcessHeader, summaryRevision: string) {
@@ -90,8 +130,8 @@ export function repairCapturedProcessHeaders(db: DatabaseSync, id: string, epoch
 function updateProcessHeader(db: DatabaseSync, { id, stream, version, retired }: CapturedMaintenance, eligible: boolean) {
   const { sequence, revision, item } = version
   db.exec(processHeaderTable)
-  if (retired !== undefined) db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND epoch=? AND sequence=?')
-    .run(id, stream.epoch, retired)
+  if (retired) db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND epoch=? AND sequence=?')
+    .run(id, stream.epoch, retired.sequence)
   if (eligible) {
     const header = capturedConversationProcessHeader(item)
     putProcessHeader(db, id, stream.epoch, sequence, item.id, revision, header, conversationRevision(header))
@@ -101,18 +141,23 @@ function updateProcessHeader(db: DatabaseSync, { id, stream, version, retired }:
 // The original commit is already durable. Share one derived journal and sync,
 // but roll a statement failure back to its own projection before continuing.
 export function maintainCapturedProjections(db: DatabaseSync, work: CapturedMaintenance,
-  withProjection: (write: (projection: DatabaseSync) => void) => void, pack?: (db: DatabaseSync) => void): void {
+  withProjection: (write: (projection: DatabaseSync) => void) => void, cleanup: RetiredProcessHeaders,
+  pack?: (db: DatabaseSync) => void): void {
   const { id, stream, version, retired } = work
   const headerUnavailable = 'AGENT_CONVERSATION_PROCESS_HEADER_UNAVAILABLE'
+  const cleanupFailed = 'AGENT_CAPTURE_HEADER_CLEANUP_FAILED'
   function warn(cause: unknown, code: string) {
     const detail = cause instanceof AgentMuxError && cause.detail ? cause.detail : String(cause)
-    process.emitWarning(`Captured projection unavailable for ${id} at ${stream.epoch}/${version.sequence}: ${detail}`, { code })
+    const message = code === cleanupFailed ? 'Retired process summary cleanup failed'
+      : `Captured projection unavailable for ${id} at ${stream.epoch}/${version.sequence}`
+    process.emitWarning(`${message}: ${detail}`, { code })
   }
   let order: ReturnType<typeof capturedOrderUpdate>
   try { order = capturedOrderUpdate(db, work) } catch (cause) { warn(cause, CAPTURE_ORDER_UNAVAILABLE) }
   const eligible = canReadCapturedProcessHeader(version.item)
   const header = retired !== undefined || eligible
   if (!order && !header) return
+  let headerCommitted = false
   try {
     withProjection(projection => {
       configureSessionDatabase(projection)
@@ -132,20 +177,27 @@ export function maintainCapturedProjections(db: DatabaseSync, work: CapturedMain
       }
       // Share this existing post-commit journal. Run first so even a whole-transaction
       // rollback during optional packing cannot undo either projection.
+      const clean = work.change && version.item.kind === 'tool_call' && !version.item.inputOrigin && cleanup.take()
+      if (clean) apply('clean_retired_header', clean, cleanupFailed)
       if (pack) apply('pack_captured_frames', pack, 'AGENT_CAPTURE_COMPRESSION_FAILED')
       const ordered = order && apply('advance_captured_order', order, CAPTURE_ORDER_UNAVAILABLE) ? order : undefined
+      let headerApplied = false
       if (header) {
-        apply('write_process_header', db => updateProcessHeader(db, work, eligible), headerUnavailable)
+        headerApplied = apply('write_process_header', db => updateProcessHeader(db, work, eligible), headerUnavailable)
         // SQLITE_FULL and RAISE(ROLLBACK) can undo the entire transaction.
         // Reapply only a previously successful sibling after confirmed rollback.
         if (ordered && !projection.isTransaction) apply('advance_captured_order', ordered, CAPTURE_ORDER_UNAVAILABLE)
       }
-      if (projection.isTransaction) projection.exec('COMMIT')
+      if (projection.isTransaction) {
+        projection.exec('COMMIT')
+        headerCommitted = headerApplied
+      }
     })
   } catch (cause) {
     if (order) warn(cause, CAPTURE_ORDER_UNAVAILABLE)
     if (header) warn(cause, headerUnavailable)
   }
+  if (retired && !headerCommitted) cleanup.remember(db, id, stream.epoch, retired)
 }
 
 export function capturedStream(db: DatabaseSync, id: string): StreamRow | undefined {
@@ -265,7 +317,8 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
   const firstSequence = head?.firstSequence ?? sequence
   afterCommit?.({ id, stream, version: { sequence, revision: itemRevision, firstSequence, item }, change: { previous },
-    ...(retire && canReadCapturedProcessHeader(head.item) ? { retired: head.sequence } : {}) })
+    ...(retire && canReadCapturedProcessHeader(head.item)
+      ? { retired: { sequence: head.sequence, recordId, revision: head.revision } } : {}) })
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
     position: { id: recordId, firstSequence, sequence, revision: itemRevision } };
 }
@@ -358,7 +411,13 @@ function selectCapturedVersions(db: DatabaseSync, from: string, where: string,
 }
 function processVersionDecoder(db: DatabaseSync, id: string, epoch: string, remaining: number, repair?: CapturedProcessRepair) {
   return (row: Record<string, unknown>): ConversationVersion => {
-    if (row.item_json !== null) return decode(row)
+    if (row.item_json !== null) {
+      const original = decode(row)
+      if (row.item_json === 'null' && typeof row.header_json === 'string') {
+        repair?.(epoch, { sequence: original.sequence, recordId: String(row.record_id), revision: original.revision })
+      }
+      return original
+    }
     const sequence = Number(row.sequence), recordId = String(row.record_id), revision = String(row.revision)
     try {
       const header = JSON.parse(String(row.header_json)) as CapturedConversationProcessHeader
