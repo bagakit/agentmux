@@ -213,6 +213,26 @@ request privately; its execution environment never appears in the public Session
 output or CLI receipts. Missing legacy dispatch provenance stays unknown;
 obtain its original source or an exact retained Run. Inspect/startup never authorizes retirement.
 
+## Create a background Agent on a mounted Space
+
+From your original local managed Session, copy the full projected Region ID and
+its source.runtimeId from the same entry in app inspect → workbench.sourceTabProjections.
+The original Zone must have a directory on that Runtime. Its owner selects the
+Executor configuration and must already trust your Core for creation. A device
+connection or message approval alone cannot authorize creation.
+
+    amux agent spawn mounted --region REGION --runtime RUNTIME --executor ID --operation-id OP --prompt TASK
+    amux agent spawn mounted inspect --region REGION --runtime RUNTIME --operation-id OP
+
+Omit --prompt for a child without an initial task. The Region selects the execution
+directory. The new Session runs in the background without a new Tab or a focus change.
+Keep the original creator, Runtime, operation ID and complete request. Operation IDs
+are scoped to the creator Session and receiving Runtime. After a lost response use
+inspect on that Runtime from the same creator. Inspect never launches or sends input.
+Read state, agentSessionId, original runId and initialPrompt separately. The target's
+createOperationId identifies its original creation. Unknown delivery does not authorize
+a second creation or prompt. A confirmed prompt does not establish task completion.
+
 ## Trace a creation
 
 Read `amux agent spawn --help` for direct links in either direction. Inspect the
