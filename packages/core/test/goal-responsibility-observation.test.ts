@@ -5,6 +5,7 @@ import type { AgentMuxAgentRuntimeStatus } from '../src/client-contract.js'
 import { observeGoalExecution, parseGoalResponsibility } from '../src/goal-responsibility.js'
 import { parseGoalDelegationResult } from '../src/goal-delegation.js'
 import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
+import { supervisedRunReplacement } from '../src/agent-session-recovery/supervisor.js'
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { activityCertaintyClient } from './fixtures/activity-certainty-client.js'
 
@@ -113,6 +114,32 @@ it('reads only the ended worker reservation and keeps missing or failed evidence
     expect((await worker.store.readMetadata('worker'))?.run.runId).toBe('next-run')
     expect(inventory).not.toHaveBeenCalled()
   } finally { await worker.close() }
+})
+
+it('checks the supervised backend retry against the current child Run and native target, independently of the latest receipt', () => {
+  const { session } = resumedWorker()
+  const first = { runId: 'first-exit' }
+  const root: AgentMuxContinuityOperation = {
+    ...session.continuity!, operationId: 'root', newRun: first, trigger: 'startup', reason: 'resumed',
+    policy: normalizeAgentContinuityPolicy(), rechecks: 0, observedAt: now, admittedAt: now,
+    evidence: { kind: 'run-ended', state: 'exited', observedAt: now },
+    supervision: { phase: 'retry-wait', activeAttemptOperationId: 'child', reason: 'confirmed-nonzero-exit',
+      attemptCount: 2, attemptLimit: 3, observedAt: now, nextAttemptAt: now + 1000 }
+  }
+  const { supervision, ...resumed } = root
+  const child = { ...resumed, operationId: 'child', intentOperationId: 'root', previousRun: first, newRun: session.run }
+  const replacement = (owner = root, attempt = child) => {
+    const current = { ...session, continuity: attempt, continuityOperations: { root: owner, child: attempt } }
+    return supervisedRunReplacement(current)
+  }
+  expect(replacement()).toBe('pending')
+  expect(replacement({ ...root, supervision: { ...supervision!, phase: 'observing' } })).toBe('unknown')
+  expect(replacement({ ...root, supervision: { ...supervision!, reason: 'lifecycle-unverified' } })).toBe('unknown')
+  expect(replacement({ ...root, supervision: { ...supervision!, phase: 'settled' } })).toBe('none')
+  expect(replacement(root, { ...child, newRun: first })).toBe('none')
+  expect(replacement(root, { ...child, nativeTarget: { ...child.nativeTarget!, sessionId: 'prior-native' } })).toBe('none')
+  const { newRun: _, ...frontend } = root
+  expect(replacement({ ...frontend, previousRun: session.run, kind: 'reattachable' })).toBe('none')
 })
 
 it('distinguishes unattempted startup policy from a deferred, attempted or unconfirmed recovery', () => {

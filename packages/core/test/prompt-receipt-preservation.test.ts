@@ -71,6 +71,21 @@ it('checks prior prompt claims in an unarchived latest slot without rewriting it
   } finally { await f.close() }
 })
 
+it('does not confirm absence when both active and retired rows name the original Session', async () => {
+  const f = await fixture('file'), one = session()
+  try {
+    await f.store.compareAndSwap(null, one)
+    const db = new DatabaseSync(join(f.root, 'sessions.sqlite'))
+    try {
+      const active = db.prepare('SELECT * FROM sessions WHERE id=?').get(one.agentSessionId)!
+      await retire(f.store, one)
+      db.prepare(`INSERT INTO sessions (${Object.keys(active).join(',')}) VALUES (${Object.keys(active).map(() => '?').join(',')})`).run(...Object.values(active))
+      await expect(f.store.hasPromptClaim({ hostId: one.hostId, agentSessionId: one.agentSessionId, submissionId: 'other' }))
+        .rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_STORE' })
+    } finally { db.close() }
+  } finally { await f.close() }
+})
+
 it('seeks prior prompt claims without reading unrelated input history', async () => {
   const f = await fixture('file'), one = session(), query = { hostId: one.hostId, agentSessionId: one.agentSessionId, submissionId: 'original-input' }
   const measure = async () => {
@@ -108,6 +123,19 @@ it('seeks prior prompt claims without reading unrelated input history', async ()
       await f.store.compareAndSwapMetadata(before, project({ ...before, updatedAt: before.updatedAt + 1 }, record(one, 'other-' + i)))
     }
     expect(await measure()).toEqual(small)
+    // Only a Run with its own ledger entries adds work. No unrelated prompt bodies cross the SQLite boundary.
+    for (let i = 1; i <= 4; i++) {
+      const previous = (await f.store.readMetadata(one.agentSessionId))!
+      const resume = { kind: 'resume' as const, agentSessionId: one.agentSessionId, expectedRun: previous.run,
+        reservationId: 'resume-' + i, operationId: 'resume-' + i, ownerId: 'test', ownerPid: process.pid, expiresAt: Date.now() + 60_000 }
+      await f.store.reserveLifecycle(resume)
+      const next = { ...previous, run: { runId: 'successor-' + i }, retiredRuns: [...(previous.retiredRuns ?? []), previous.run],
+        updatedAt: previous.updatedAt + 1 }
+      await f.store.commitLifecycle(resume, project(next, record(next, 'more-' + i, true, body.repeat(256))))
+    }
+    const many = await measure()
+    expect(many.plans.length).toBeLessThanOrEqual(small.plans.length + 4 * 2)
+    expect(many.bytes - small.bytes).toBeLessThan(256)
     expect((await f.read())?.admission?.acknowledged).toBe(true)
   } finally { await f.close() }
 })

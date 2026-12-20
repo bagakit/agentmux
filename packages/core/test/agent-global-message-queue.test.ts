@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { agentInputJournalKey } from '../src/agent-input-wait.js'
 import { messageJournalIo } from './helpers/message-journal-io.js'
 import {
@@ -66,6 +66,67 @@ async function simultaneousReopen(path: string, payload?: string) {
 }
 
 describe('Core-owned durable A2A global message queue', () => {
+  it('seeks the original direct message and prompt keys without scanning other inputs or taking Inbox custody', async () => {
+    const q = await queue(), expectedRun = { runId: 'run-recipient' }, owner = { hostId: 'local', agentSessionId: 'recipient' }
+    const append = (operationId: string) => q.append(input({ operationId, execution: 'immediate',
+      admissionIntent: { kind: 'manual-actor', expectedRun } }), { inputEnvironment: { providerId: 'fixture', executorId: 'local' } })
+    const prompt = (agentSessionId: string, runId: string, submissionId: string) => q.savePromptInput({
+      key: { kind: 'prompt', agentSessionId, expectedRun: { runId }, submissionId },
+      execution: 'immediate', admissionIntent: { kind: 'manual-actor', expectedRun: { runId } },
+      environment: { providerId: 'fixture', executorId: 'local' },
+      source: { kind: 'prompt', prompt: 'Unrelated content '.repeat(500), authorHuman: true, recoveryAuthorization: 'local-human' }
+    })
+    const original = await append('direct'), reference = await q.append(input({ operationId: 'reference' }), { deliveryMode: 'reference' })
+    const pending = await prompt(owner.agentSessionId, expectedRun.runId, '!prompt')
+    expect(original.input?.control.state).toBe('enabled')
+    expect(await q.hasInputClaim({ ...owner, messageId: original.messageId })).toBe(true)
+    expect(await q.hasInputClaim({ ...owner, submissionId: '!prompt' })).toBe(true)
+    expect(await q.hasInputClaim({ ...owner, agentSessionId: 'other', messageId: original.messageId })).toBe(false)
+    expect(await q.hasInputClaim({ ...owner, submissionId: original.messageId, messageId: '!prompt' })).toBe(false)
+    expect(await q.hasInputClaim({ ...owner, messageId: reference.messageId })).toBe(false)
+    const measure = async () => {
+      const reader = new DurableAgentMuxMessageQueue(q.path), plans: string[] = []
+      const prepare = DatabaseSync.prototype.prepare
+      let calls = 0, bytes = 0
+      const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
+        const statement = prepare.call(this, sql)
+        if (!/FROM input_intents /iu.test(sql)) return statement
+        for (const method of ['get', 'all'] as const) {
+          const execute = statement[method].bind(statement)
+          vi.spyOn(statement, method).mockImplementation(((...args: SQLInputValue[]) => {
+            const value = execute(...args)
+            calls++
+            bytes += Buffer.byteLength(JSON.stringify(value) ?? '')
+            plans.push(...prepare.call(this, 'EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => String(row.detail)))
+            return value
+          }) as typeof statement[typeof method])
+        }
+        return statement
+      })
+      try {
+        expect(await reader.hasInputClaim({ ...owner, submissionId: 'new', messageId: 'new-message' })).toBe(false)
+        expect(plans.some(plan => plan.includes('input_id>? AND input_id<?'))).toBe(true)
+        expect(plans.some(plan => plan.includes('input_id=?'))).toBe(true)
+        expect(plans.every(plan => plan.startsWith('SEARCH '))).toBe(true)
+        return { calls, bytes }
+      } finally { spy.mockRestore() }
+    }
+    const small = await measure()
+    for (let i = 0; i < 16; i++) await append('other-' + i)
+    const neighbor = 'recipient",]\\临近'
+    await prompt(neighbor, 'a', 'new')
+    expect(await q.hasInputClaim({ ...owner, agentSessionId: neighbor, submissionId: 'new' })).toBe(true)
+    expect(await measure()).toEqual(small)
+    const runs = ['a', 'a",]\\', 'run-recipient-2', '非 ASCII']
+    for (const run of runs) await prompt(owner.agentSessionId, run, run)
+    const many = await measure()
+    expect(many.calls).toBeLessThanOrEqual(small.calls + 2 * runs.length)
+    expect(many.bytes - small.bytes).toBeLessThan(400)
+    for (const run of runs) expect(await q.hasInputClaim({ ...owner, submissionId: run })).toBe(true)
+    expect(await q.inspectInput({ key: original.input!.intent.key })).toEqual(original.input)
+    expect(await q.inspectInput({ key: pending!.intent.key })).toEqual(pending)
+  })
+
   it('satisfies the public delivery persistence contract with independent SQLite clients', async () => {
     const original = await queue()
     const expectedRun = { runId: 'run-recipient' }

@@ -12,7 +12,7 @@ afterEach(async () => {
 })
 
 /** Production SDK → Hosted service → Core; only transport and Native bytes are deterministic ports. */
-async function fixture() {
+async function fixture(trusted = false) {
   const core = await rpcOwnerFixture(['input-agent'])
   cleanups.push(core.close)
   const owner: AgentMuxRuntimeOwnerIdentity = { runtimeId: 'original-input-runtime', ownerInstanceId: 'original-input-owner',
@@ -32,7 +32,8 @@ async function fixture() {
         const error = identityError; identityError = undefined; throw error
       }
       let result: unknown
-      try { result = await service.call(method, structuredClone(params), options) }
+      try { result = await service.call(method, structuredClone(params), trusted
+        ? { ...options, principal: { kind: 'user', id: 'original-host' } } : options) }
       catch (error) { await holdFailure?.(error); throw error }
       if (method === 'runtime.invoke' && replyError) {
         const error = replyError; replyError = undefined; throw error
@@ -58,7 +59,7 @@ async function fixture() {
   const ordinary = { runId: 'ordinary-terminal' }
   const identities = () => calls.filter(call => call.method === 'runtime.owner.identity')
   const invocations = () => calls.filter(call => call.method === 'runtime.invoke')
-  return { ...core, client, owner, agent, ordinary, calls, identities, invocations,
+  return { ...core, client, owner, agent, ordinary, calls, identities, invocations, service,
     failObservation: () => { subscriptionError = new Error('Original event observation unavailable') },
     failNextReply: (error: AgentMuxError) => { replyError = error },
     failNextIdentity: (error: AgentMuxError) => { identityError = error },
@@ -68,7 +69,7 @@ async function fixture() {
 
 describe('Hosted live input owner fence', () => {
   it('checks prior prompt claims at the Hosted owner without assigning a new Run or producer', async () => {
-    const f = await fixture(), query = { hostId: 'local', agentSessionId: f.agent.agentSessionId, submissionId: 'original-prompt' }
+    const f = await fixture(true), query = { hostId: 'local', agentSessionId: f.agent.agentSessionId, submissionId: 'original-prompt' }
     expect(await f.client.hasAgentPromptClaim(query)).toBe(false)
     await f.client.submitAgentPrompt({ ...f.agent, afterSubmissionId: null, prompt: 'An original task',
       operationId: query.submissionId, authorHuman: true })
@@ -80,6 +81,49 @@ describe('Hosted live input owner fence', () => {
     await expect(f.client.hasAgentPromptClaim({ ...query, expectedRun: f.agent.expectedRun } as typeof query))
       .rejects.toMatchObject({ code: 'INVALID_AGENT_PROMPT' })
     expect(f.inner.kernel.input).toHaveBeenCalledTimes(writes)
+    expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  })
+
+  it('restricts the original dispatch snapshot to trusted Host readers', async () => {
+    const f = await fixture(true)
+    await expect(f.client.readGoalDispatchEvidence('missing-dispatch')).rejects.toThrow()
+    const call = f.invocations().at(-1)!.params
+    expect(call.invocation).toMatchObject({ method: 'readGoalDispatchEvidence', args: ['missing-dispatch'] })
+    const principal = { kind: 'device' as const, id: 'trusted-device' }
+    for (const context of [{}, { principal, caller: { agentSessionId: f.agent.agentSessionId } }])
+      await expect(f.service.call('runtime.invoke', call, context)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    await expect(f.service.call('runtime.invoke', { ...call, invocation: { method: 'readGoalDispatchEvidence', args: ['missing-dispatch', {}] } }, { principal }))
+      .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  })
+
+  it('keeps input claim reads on the trusted Host and cancels only their observer', async () => {
+    const f = await fixture(true), query = { hostId: 'local', agentSessionId: f.agent.agentSessionId, messageId: 'queued-message' }
+    const controller = new AbortController()
+    expect(await f.client.hasAgentPromptClaim(query, { signal: controller.signal })).toBe(false)
+    const call = f.invocations().at(-1)!.params
+    expect(call.invocation).toEqual({ method: 'hasAgentPromptClaim', args: [{ ...query, includeWaiting: true }] })
+    const principal = { kind: 'device' as const, id: 'trusted-device' }
+    const invoke = (arg: unknown) => f.service.call('runtime.invoke', { ...call, invocation: { method: 'hasAgentPromptClaim', args: [arg] } }, { principal })
+    expect(await invoke(query)).toMatchObject({ value: false })
+    const reads = vi.spyOn(f.store, 'hasPromptClaim')
+    await expect(invoke({ ...query, includeWaiting: false })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    for (const context of [{}, { principal, caller: { agentSessionId: f.agent.agentSessionId } }])
+      await expect(f.service.call('runtime.invoke', call, context)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    await expect(f.service.call('runtime.invoke', { ...call, invocation: { method: 'hasAgentPromptClaim', args: [query, {}] } }, { principal }))
+      .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    expect(reads).not.toHaveBeenCalled()
+    const stopped = new Error('Stop this observation')
+    reads.mockImplementationOnce(async (_value, signal) => {
+      expect(signal).toBeInstanceOf(AbortSignal)
+      controller.abort(stopped)
+      signal!.throwIfAborted()
+      return false
+    })
+    await expect(f.client.hasAgentPromptClaim(query, { signal: controller.signal })).rejects.toBe(stopped)
+    await expect(f.client.hasAgentPromptClaim(query, { signal: controller.signal })).rejects.toBe(stopped)
+    expect(reads).toHaveBeenCalledTimes(1)
+    expect(await f.client.hasAgentPromptClaim(query)).toBe(false)
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
     expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   })
 

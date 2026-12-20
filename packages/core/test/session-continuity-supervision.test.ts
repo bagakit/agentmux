@@ -3,13 +3,14 @@ import { once } from 'node:events'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, assert, expect, it, vi } from 'vitest'
 import * as Source from '../src/index.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
 import { parseRecoveryActivitySnapshot, RecoveryActivity } from '../src/agent-session-recovery/activity.js'
 import { createContinuityInputDelivery } from '../src/agent-session-recovery/input.js'
-import type { AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
+import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
+import type { AgentMuxContinuityOperation, AgentMuxContinuityPolicy } from '../src/agent-session-recovery/continuity-contract.js'
 import type { AgentMuxAgentResumeInput } from '../src/agent-session-recovery.js'
 import type { AgentMuxAgentSession, AgentMuxStoredAgentSession } from '../src/types.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -32,13 +33,13 @@ afterEach(async () => {
   if (errors.length) throw new AggregateError(errors, `Continuity fixture cleanup failed: ${errors.map(String).join(' | ')}`)
 })
 it('validates exact supervision subjects and signal facts without narrowing real Runtime signal forms', () => {
-  const operation: any = { operationId: 'root', agentSessionId: 'original-session', trigger: 'startup', policy: core.DEFAULT_AGENT_CONTINUITY_POLICY,
+  const operation = { operationId: 'root', agentSessionId: 'original-session', trigger: 'startup', policy: core.DEFAULT_AGENT_CONTINUITY_POLICY,
     previousRun: { runId: 'old-run' }, kind: 'resumed', reason: 'original', admittedAt: _historyFixtureEpoch(0, 0, 1), observedAt: _historyFixtureEpoch(0, 0, 1), rechecks: 0,
     evidence: { kind: 'run-ended', observedAt: _historyFixtureEpoch(0, 0, 1) }, nativeTarget: { kind: 'provider', providerId: 'resume-process', sessionId: 'native-session' },
     supervision: { phase: 'observing', activeAttemptOperationId: 'root', attemptCount: 1, attemptLimit: 4, reason: 'original', observedAt: _historyFixtureEpoch(0, 0, 1),
       process: { run: { runId: 'new-run' }, state: 'exited', observedAt: _historyFixtureEpoch(0, 0, 1) } } }
   for (const signal of [null, 15, 'SIGTERM']) expect(core.normalizeAgentContinuityOperation({ ...operation,
-    supervision: { ...operation.supervision, process: { ...operation.supervision.process, exitSignal: signal } } }).supervision.process.exitSignal).toBe(signal)
+    supervision: { ...operation.supervision, process: { ...operation.supervision.process, exitSignal: signal } } }).supervision?.process?.exitSignal).toBe(signal)
   for (const signal of [{}, [], 1.5]) expect(() => core.normalizeAgentContinuityOperation({ ...operation,
     supervision: { ...operation.supervision, process: { ...operation.supervision.process, exitSignal: signal } } })).toThrow(TypeError)
   expect(() => core.normalizeAgentContinuityOperation({ ...operation, nativeTarget: { ...operation.nativeTarget, sessionId: '' } })).toThrow(TypeError)
@@ -87,8 +88,9 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
     const store = new core.AgentMuxFileAgentSessionStore(storePath), client = new core.AgentMuxClient({ store, providers: [provider] }), inner = client as any
     Object.defineProperty(inner.hookServer, 'port', { value: 0 }); await client.connect()
     const events: any[] = []; client.onEvent((event: any) => { if (event.type === 'agent-error') events.push(event) })
-    const value = { store, client, inner, events, nativeStart: inner.kernel.startPrepared.bind(inner.kernel), nativeList: inner.kernel.list.bind(inner.kernel),
-      start: vi.spyOn(inner.kernel, 'startPrepared'), stop: vi.spyOn(inner.kernel, 'stop'), input: vi.spyOn(inner.kernel, 'input') }
+    const kernel: CtxmuxRunAdapter = inner.kernel
+    const value = { store, client, inner, kernel, events, nativeStart: kernel.startPrepared.bind(kernel), nativeList: kernel.list.bind(kernel),
+      start: vi.spyOn(kernel, 'startPrepared'), stop: vi.spyOn(kernel, 'stop'), input: vi.spyOn(kernel, 'input') }
     clients.push(value); return value
   }
   const original = await reader()
@@ -127,8 +129,9 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
     for (const value of clients) expect(value.stop).not.toHaveBeenCalled()
   }
   const correlation = async () => (await original.store.loadResumeCorrelation(previous.agentSessionId, agentLifecycleOperationIdentity('resume', previous.agentSessionId, request.operationId))) ?? undefined
-  const recover = (policy = {}, owner = original) => owner.client.ensureAgentContinuity({ agentSessionId: previous.agentSessionId, expectedRun: previous.run,
-    operationId: 'automatic-root', trigger: 'startup', policy: { retryInitialDelayMs: 40, retryMaxDelayMs: 100, retryMaxAttempts: 3, ...policy } as any })
+  const recover = (policy: Partial<AgentMuxContinuityPolicy> = {}, owner: { client: Pick<Source.AgentMuxClient, 'ensureAgentContinuity'> } = original) =>
+    owner.client.ensureAgentContinuity({ agentSessionId: previous.agentSessionId, expectedRun: previous.run,
+      operationId: 'automatic-root', trigger: 'startup', policy: { retryInitialDelayMs: 40, retryMaxDelayMs: 100, retryMaxAttempts: 3, ...policy } })
   const hostedReader = async () => {
     const hosted = new core.AgentMuxHostedRuntimeService(original.client, original.store.path, () => ({ runtimeId: 'supervision-runtime', ownerInstanceId: 'supervision-owner', protocolVersion: 2,
       processId: process.pid, ctxmux: original.client.runtimeIdentity(), availability: 'connected' }))
@@ -277,6 +280,27 @@ it('settles normal zero exit without another native Start', async () => {
   expect((await phase(f, 'settled')).supervision!.reason).toBe('normal-exit')
   expect(f.start).toHaveBeenCalledTimes(1); expect(f.input).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
 })
+it('keeps an ended worker bound across a durable backend retry until its exact cancellation', async () => {
+  const f = await fixture(), { agentSessionId, hostId } = f.previous
+  await f.recover({ retryInitialDelayMs: 60_000, retryMaxDelayMs: 60_000 })
+  const root = await phase(f, 'retry-wait')
+  expect(root.supervision).toMatchObject({ reason: 'confirmed-nonzero-exit', attemptCount: 1 })
+  expect(await f.store.readLifecycleReservation(agentSessionId)).toBeNull()
+  await f.client.dispose()
+  const { client, start, stop, input } = await f.reader()
+  const binding = { agentSessionId, hostId, runId: root.newRun!.runId, originalRunId: f.previous.run.runId }
+  const status = await client.statusAgent(agentSessionId)
+  expect.soft(status).toMatchObject({ run: { runId: binding.runId, state: 'exited' }, runReplacement: 'pending' })
+  expect.soft(await client.confirmGoalWorkerBinding(binding)).toBe(false)
+  const cancel = await client.controlAgentContinuity({ action: 'cancel', agentSessionId, expectedRun: status.session.run,
+    intentOperationId: root.operationId, operationId: 'cancel-worker-retry' })
+  expect(cancel.receipt.outcome).toBe('cancelled')
+  expect((await client.statusAgent(agentSessionId)).runReplacement).toBe('none')
+  expect(await client.confirmGoalWorkerBinding(binding)).toBe(true)
+  expect(start).not.toHaveBeenCalled()
+  expect(stop).not.toHaveBeenCalled()
+  expect(input).not.toHaveBeenCalled()
+})
 it('observes a later exact Native exit even when no terminal consumer is attached', async () => {
   const f = await fixture('immediate', { delayMs: 150 }); await f.recover()
   await vi.waitFor(() => expect(f.start).toHaveBeenCalledTimes(2))
@@ -285,25 +309,25 @@ it('observes a later exact Native exit even when no terminal consumer is attache
 })
 it('automatically retries a late recovery exit after its frontend remains unconfirmed on the real Runtime', async () => {
   const f = await fixture('immediate', { delayMs: 800, unconfirmedFrontend: true }), first = await f.recover()
-  expect(first.kind, JSON.stringify(first)).toBe('resumed')
+  assert(first.kind === 'resumed', JSON.stringify(first))
   await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision)
     .toMatchObject({ phase: 'observing', reason: 'provider-unverified', attemptCount: 1, process: { state: 'running' } }))
   await vi.waitFor(() => expect(f.start).toHaveBeenCalledTimes(2), { timeout: 5000 })
-  await vi.waitFor(async () => expect((await f.store.readMetadata(f.previous.agentSessionId))!.run).not.toEqual(first.session!.run))
+  await vi.waitFor(async () => expect((await f.store.readMetadata(f.previous.agentSessionId))!.run).not.toEqual(first.session.run))
   const current = (await f.store.readMetadata(f.previous.agentSessionId))!
   expect(current.agentSessionId).toBe(f.previous.agentSessionId)
   expect(current.nativeHandle).toEqual(f.previous.nativeHandle)
   expect(rootOf(current).supervision!.attemptCount).toBe(2)
   expect(current.continuity!.intentOperationId).toBe('automatic-root')
-  expect(current.run).not.toEqual(first.session!.run)
+  expect(current.run).not.toEqual(first.session.run)
   expect(current.continuity!.recoveryInputs).toEqual({ reminder: '', continuation: '' })
   expect(f.input).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
 })
 it.each(['unavailable Runtime', 'foreign Run'] as const)('explicit refresh reobserves %s without changing its frozen budget', async cause => {
   const f = await fixture(); await f.recover({ recheckIntervalMs: 10, recheckMaxAttempts: 2 })
   await runningRetry(f)
-  const current = (await f.store.readMetadata(f.previous.agentSessionId))!, actualStatus = f.inner.kernel.status.bind(f.inner.kernel)
-  const status = vi.spyOn(f.inner.kernel, 'status').mockImplementation(async (id: string) => {
+  const current = (await f.store.readMetadata(f.previous.agentSessionId))!, actualStatus = f.kernel.status.bind(f.kernel)
+  const status = vi.spyOn(f.kernel, 'status').mockImplementation(async id => {
     if (id === current.run.runId) {
       if (cause === 'foreign Run') return await actualStatus(f.previous.run.runId)
       throw new core.AgentMuxError('Original runtime observation cause', 'CONTROL_UNAVAILABLE')
@@ -485,13 +509,14 @@ it.each(['Host', 'native target', 'Run'] as const)('reports a superseded %s when
   const session = (await f.store.readMetadata(f.previous.agentSessionId))!
   const changedBinding = changed === 'Host' ? { hostId: 'another-host' }
     : otherRun ? { run: { runId: otherRun.runId } } : { nativeHandle: { ...session.nativeHandle!, sessionId: 'another-native' } }
-  const retiredFacts = otherRun ? {
-    retiredRuns: [...session.retiredRuns, session.run], nativeBinding: undefined, nativePromptPredecessor: undefined,
-    nativeConfirmation: undefined, nativeSourceObservation: undefined,
-  } : {}
-  const foreign = { ...session, ...retiredFacts, ...changedBinding, updatedAt: session.updatedAt + 1 }
+  const foreign: AgentMuxStoredAgentSession = { ...session, ...changedBinding, updatedAt: session.updatedAt + 1 }
   let changedRunReads = 0
   if (otherRun) {
+    foreign.retiredRuns = [...session.retiredRuns, session.run]
+    delete foreign.nativeBinding
+    delete foreign.nativePromptPredecessor
+    delete foreign.nativeConfirmation
+    delete foreign.nativeSourceObservation
     const deps = f.inner.recovery.continuitySupervisor.deps
     const read = deps.readStartup.bind(deps)
     vi.spyOn(deps, 'readStartup').mockImplementation(async id => {
@@ -568,7 +593,7 @@ it('cancellation before the atomic prepare claim prevents Start even after contr
   const f = await fixture(), prepare = f.store.prepareResume.bind(f.store)
   let enter!: () => void, release!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), held = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation: any, session: any, dispatch: unknown) => {
+  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation, session, dispatch) => {
     if (session.continuity?.intentOperationId) { enter(); await held }
     return await prepare(reservation, session, dispatch)
   })
@@ -582,7 +607,7 @@ it('cancellation after the atomic claim preserves the admitted Start and forbids
   const f = await fixture(), prepare = f.store.prepareResume.bind(f.store)
   let enter!: () => void, release!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), held = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation: any, session: any, dispatch: unknown) => {
+  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation, session, dispatch) => {
     const result = await prepare(reservation, session, dispatch)
     if (session.continuity?.intentOperationId) { enter(); await held }
     return result
@@ -650,8 +675,8 @@ it('reports recovery activity from the exact original operation over read-only p
       [...new Set(activity.events.map((event: { sequence: number }) => event.sequence))].sort((a, b) => Number(a) - Number(b)))
   })
   const localSample = f.client.readRecoveryActivity()
-  const admitted = localSample.events.find((event: any) => event.kind === 'receipt' && event.status === 'resumed')
-  const transition = localSample.events.find((event: any) => event.kind === 'queue')
+  const admitted = localSample.events.find(event => event.kind === 'receipt' && event.status === 'resumed')
+  const transition = localSample.events.find(event => event.kind === 'queue')
   expect(admitted).toBeDefined()
   expect(transition).toBeDefined()
   expect(Reflect.set(admitted!, 'contextConfirmed', true)).toBe(false)
@@ -702,7 +727,7 @@ it('reports recovery activity for an unknown Start without granting another Star
       previousRunId: f.previous.run.runId, status: 'pending', action: 'start', reason: 'operation-unconfirmed', supervisionReason: 'original-operation-unconfirmed',
       phase: 'paused', contextConfirmed: false })
   ]))
-  expect(activity.events.some((event: { contextConfirmed?: boolean }) => event.contextConfirmed)).toBe(false)
+  expect(activity.events.some(event => 'contextConfirmed' in event && event.contextConfirmed)).toBe(false)
   const cancelled = await f.client.controlAgentContinuity({ action: 'cancel', agentSessionId: f.previous.agentSessionId,
     expectedRun: f.previous.run, intentOperationId: 'automatic-root', operationId: 'cancel-original-check' })
   expect(cancelled.receipt.outcome).toBe('cancelled')
