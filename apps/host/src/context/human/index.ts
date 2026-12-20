@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events'
 import { AgentMuxError, isDocumentOnlyChannel, parseContextSignal, type ContextRange, type ContextSubscription, type UserContextChannel,
   type UserContextCaller, type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
 import { contextCollectionIssue } from '@agentmux/connectors'
@@ -7,12 +8,23 @@ import { sourceConflict, sourceKey, type Collection } from './sources.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
 
 export type HumanContextOptions = {
-  channel(adapterId: string, live?: boolean): UserContextChannel
+  channel(adapterId: string, live?: boolean | 'scheduled'): UserContextChannel
   profile(): Promise<Partial<UserProfile> | undefined>
 }
 
 type PersonalCheck = Pick<UserContextParamsMap['context.collect'], 'range' | 'expectedRevision'> & {
   trigger: 'manual' | 'scheduled'
+}
+
+// Stop waiting for a scheduled adapter that ignores cancellation. Late results never reach the store.
+async function scheduledRead<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted()
+  let listener: ReturnType<typeof addAbortListener> | undefined
+  const stopped = new Promise<never>((_, reject) => {
+    listener = addAbortListener(signal, () => reject(signal.reason))
+  })
+  try { return await Promise.race([read(), stopped]) }
+  finally { listener?.[Symbol.dispose]() }
 }
 
 /** Concurrent readers share a page only when both the source and the collection authority match. */
@@ -28,6 +40,7 @@ export class HumanContext {
 
   async personal(input: UserContextParamsMap['context.collect'], caller: UserContextCaller,
     trigger: PersonalCheck['trigger']): Promise<UserContextResultMap['context.collect']> {
+    if (trigger === 'scheduled' && (input.range || input.restartWindow || input.topic)) sourceConflict()
     if (input.topic) {
       if (!input.expectedRevision) sourceConflict()
       return this.collectTopic(input.source, input.topic, input.expectedRevision, caller)
@@ -90,8 +103,11 @@ export class HumanContext {
     const range = request?.range
     const personal = 'generation' in access
     // Existing schedules and live grants outlive a particular adapter mount.
-    const channel = this.options.channel(source.adapterId, request?.trigger !== 'manual')
+    const scheduled = personal && request?.trigger === 'scheduled'
+    const channel = this.options.channel(source.adapterId, scheduled ? 'scheduled' : !personal || !request)
     const key = (personal ? access.generation : 'shared') + sourceKey(source)
+    // A manual page already owns this source. A timer never adopts its window or blocks on its UI.
+    if (scheduled && this.collecting.has(key)) return
     // Only a conditional request needs to verify the page before sharing a read.
     while (this.collecting.has(key)) {
       if (personal && request?.expectedRevision) this.store.sources.checkpoint(source, request)
@@ -128,6 +144,7 @@ export class HumanContext {
     range: ContextRange | null, current: () => Promise<void>, signal: AbortSignal | undefined, explicit: boolean) {
     let authorityFailure: { error: unknown } | undefined
     const beforeRead = async () => {
+      signal?.throwIfAborted()
       try { await current() }
       catch (error) { authorityFailure = { error }; throw error }
     }
@@ -137,17 +154,21 @@ export class HumanContext {
     const inline = reactions && channel.inlineReactions === true
     let result: typeof page
     try {
-      result = await channel.collect({ ...access.source }, start, beforeRead, signal,
+      const read = () => channel.collect({ ...access.source }, start, beforeRead, signal,
         ...(inline ? [{ automation: false, reactions: true as const }] : []))
+      result = signal && !explicit && 'generation' in access ? await scheduledRead(signal, read) : await read()
       page = verifiedPage(result, start, range, channel.capabilities)
     } catch (error) {
       if (authorityFailure) throw authorityFailure.error
       await current()
       const retry = error instanceof Error && 'retryAt' in error ? error.retryAt : undefined
-      const issue = typeof retry === 'number' && Number.isSafeInteger(retry) && retry > Date.now() && retry <= 8640000000000000
-        ? 'Channel rate limited. Retry the same page after ' + new Date(retry).toISOString() : contextCollectionIssue(error)
-      if ('generation' in access) this.store.sources.commit(access.source,prior,undefined,issue)
-      else this.store.fail(access.source,prior,issue)
+      const retryAt = typeof retry === 'number' && Number.isSafeInteger(retry) && retry > Date.now() && retry <= 8640000000000000
+        ? retry : undefined
+      const issue = retryAt ? 'Channel rate limited. Retry the same page after ' + new Date(retryAt).toISOString() : contextCollectionIssue(error)
+      if ('generation' in access) {
+        if (!explicit && retryAt) this.store.sources.delay(access.source, retryAt)
+        this.store.sources.commit(access.source, prior, undefined, issue)
+      } else this.store.fail(access.source,prior,issue)
       return
     }
     await current()

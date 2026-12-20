@@ -246,9 +246,10 @@ export class PersonalSources {
     this.changes.publish({ kind: 'collection', source })
   }
 
-  checkpoint(source: ContextSource, expected?: Pick<UserContextParamsMap['context.collect'], 'expectedRevision'>) {
+  checkpoint(source: ContextSource, expected?: Pick<UserContextParamsMap['context.collect'], 'expectedRevision'> & { trigger?: 'manual' | 'scheduled' }) {
     const row = this.row(source, expected)
     const replay = row.replay_cursor !== null
+    if (expected?.trigger === 'scheduled' && (!row.continuous || replay)) sourceConflict()
     return { cursor: row.replay_cursor ?? row.cursor, more: !!row.more, issue: row.issue, replay,
       range: replay ? { from: row.range_start!, to: row.range_end! } : null }
   }

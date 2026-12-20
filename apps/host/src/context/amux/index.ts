@@ -64,10 +64,10 @@ export class ContextMux implements UserContextPort {
   private saveSource(settings: UserContextParamsMap['context.source'], origin?: UserContextParamsMap['context.background-source']) {
     const saved = this.store.sources.configure(settings, () => {
       if (!settings.enabled) return
-      const channel = this.adapters.channel(settings.source.adapterId, settings.continuous)
+      const channel = this.adapters.channel(settings.source.adapterId, settings.continuous ? 'scheduled' : false)
       if (isDocumentOnlyChannel(channel.capabilities) && settings.retention !== 'metadata') denied()
     }, origin)
-    if (!saved.existing && saved.continuous) this.checks.wake()
+    if (!saved.existing) this.checks.changed(saved)
     return this.describeSource(saved)
   }
 

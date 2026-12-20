@@ -15,7 +15,7 @@ export const humanChannelDefinitions = Object.freeze({
   larkApi,
   larkCli: channel({
     id: 'feishu-cli',
-    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'edits', 'deletions', 'on-demand']
+    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'edits', 'deletions', 'on-demand', 'scheduled-history']
   }),
   slack: channel({
     id: 'slack',

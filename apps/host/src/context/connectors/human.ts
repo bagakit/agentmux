@@ -1,5 +1,5 @@
 import { dirname, isAbsolute } from 'node:path'
-import { AgentMuxError, isDetailedHistory, isDocumentOnlyChannel, legacyContextParts, type ContextHistoryFormat, type ContextMessagePart, type ContextSignal, type ContextCapability, type ContextSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
+import { AgentMuxError, isDetailedHistory, isDocumentOnlyChannel, supportsPersonalChecks, legacyContextParts, type ContextHistoryFormat, type ContextMessagePart, type ContextSignal, type ContextCapability, type ContextSource, type UserContextChannel, type UserContextResultMap } from '@agentmux/core'
 import { agentContextCapabilities, createUserContextChannels } from '@agentmux/connectors'
 
 const discoveryMethods = {
@@ -56,6 +56,7 @@ function capabilities(channel: UserContextChannel): ContextCapability[] {
   }
   if (!supportsRange(channel)) result.delete('range')
   if (!supportsTopic(channel)) result.delete('topic-history')
+  if (!result.has('history')) result.delete('scheduled-history')
   if (!supportsReactions(channel)) result.delete('message-reactions')
   if (!supportsAutomation(channel)) result.delete('automation')
   if (supportsSend(channel)) result.add('send')
@@ -83,10 +84,12 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
       const channel = resolve(adapterId)
       return !!channel && supportsAutomation(channel)
     },
-    channel(adapterId: string, live = false) {
+    channel(adapterId: string, live: boolean | 'scheduled' = false) {
       const channel = resolve(adapterId)
       if (!channel) throw new AgentMuxError('Check the user channel adapter on the original Host. Saved events are retained.', 'CONTROL_UNAVAILABLE')
-      if (live && channel.capabilities?.includes('on-demand'))
+      if (live === 'scheduled' && !supportsPersonalChecks(capabilities(channel)))
+        throw new AgentMuxError('Scheduled personal checks are unavailable. Collect this source manually.', 'CONTROL_PERMISSION_DENIED')
+      if (live === true && channel.capabilities?.includes('on-demand'))
         throw new AgentMuxError('Collect on demand. Only dated local history can be shared for this connector.', 'CONTROL_PERMISSION_DENIED')
       return channel
     },

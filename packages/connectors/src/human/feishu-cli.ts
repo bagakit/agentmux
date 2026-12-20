@@ -80,7 +80,7 @@ function selection(accountId: string) {
   return { profile: account.profile, accountId }
 }
 
-/** The CLI has no per-request open_id flag. Allow explicit reads only.
+/** The CLI has no per-request open_id flag. Pin the original user for every read.
  * Verify the local profile and the server's user_info before each page,
  * then discard any page spanning a profile change. Never send as this user. */
 async function verify(account: ReturnType<typeof selection> | undefined, signal?: AbortSignal) {

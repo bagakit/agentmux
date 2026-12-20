@@ -9,12 +9,18 @@ export function hasContextAuthor(event: Pick<ContextSignal, 'senderId' | 'kind' 
 }
 
 const originalCapabilities = ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'send', 'automation', 'document', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
-export const contextCapabilities = [...originalCapabilities, 'message-reactions'] as const
+export const contextCapabilities = [...originalCapabilities, 'message-reactions', 'scheduled-history'] as const
 /** Older clients strictly validate their vocabulary. Send new tokens only to readers that accept them. */
 export function contextCapabilitiesForReader(capabilities: readonly ContextCapability[], accept?: readonly string[]) {
   return capabilities.filter(key => originalCapabilities.some(original => original === key) || accept?.includes(key))
 }
 export type ContextCapability = typeof contextCapabilities[number]
+
+/** Only a personal history check can opt in separately on an otherwise on-demand channel. */
+export function supportsPersonalChecks(capabilities: readonly ContextCapability[] | undefined): boolean {
+  return !!capabilities && (!capabilities.includes('on-demand') ||
+    capabilities.includes('history') && capabilities.includes('scheduled-history'))
+}
 
 /** Mixed channels still have conversation history. Document-only sources expose edit metadata. */
 export function isDocumentOnlyChannel(capabilities: readonly ContextCapability[] | undefined) {
