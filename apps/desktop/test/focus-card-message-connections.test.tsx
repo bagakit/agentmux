@@ -514,7 +514,7 @@ it.each([false, true])('routes across a third lane without reading its clips or 
       senderSessionId: up ? peer.id : original.id, recipientSessionId: up ? original.id : peer.id, from: up ? 'b' : 'a' }] }
   const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
   const range = { start: 0, end: 100 }
-  const render = async (start: number, end: number, marker?: number) => {
+  const render = async (start: number, end: number, marker?: number, edgeMarker?: number) => {
     await dom.render(<FocusRelations.Provider value={scope}>
       <div className="recent-focus__viewport">
         <div className="recent-focus__time-scale" />
@@ -527,7 +527,7 @@ it.each([false, true])('routes across a third lane without reading its clips or 
               {marker !== undefined && <button className="recent-focus__message" data-display-fraction={marker} />}
             </div></div>
           </div>
-          {timelineEndpoint('b', peer.id)}
+          {timelineEndpoint('b', peer.id, undefined, edgeMarker)}
         </div>
       </div>
     </FocusRelations.Provider>)
@@ -536,6 +536,17 @@ it.each([false, true])('routes across a third lane without reading its clips or 
   const indexed = vi.spyOn(CollaborationBoundsIndex.prototype, 'add')
   const points = () => routePoints(relationLine('communication')!)
   const clock = 148 + 500 / 2
+  // Aligned endpoints across an empty column need no detour. Moving
+  // the middle clip onto that column must restore obstacle avoidance.
+  await render(5, 20)
+  expect(points().map(p => p.x)).toEqual([clock, clock])
+  const lowerTip = () => (up ? points()[0] : points().at(-1))!
+  const face = lowerTip().y
+  await render(5, 20, undefined, .5)
+  expect(lowerTip()).toEqual({ x: clock, y: 102 })
+  // Repositioning the same avatar uncovers the edge without changing the clock.
+  await render(5, 20, undefined, .6)
+  expect(lowerTip()).toEqual({ x: clock, y: face })
   await render(37, 83)
   expect(relationLine('communication')?.dataset.timelineAt).toBe('50')
   const curve = points()

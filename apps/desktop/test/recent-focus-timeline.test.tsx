@@ -562,6 +562,61 @@ describe('Recent Focus timeline', () => {
     expect(select).not.toHaveBeenCalled()
   })
 
+  it('shows confirmed local speakers on unopened tracks and removes private or replaced bubbles', async () => {
+    const items: AgentTimelineItem[] = [
+      activity('start', 2, 'working'),
+      { ...message('prompt', 'one', ago(1.8)), authorHuman: true },
+      { ...message('response', 'one', ago(1.3), 'assistant_message'), authorAgentSessionId: 'one' },
+      { ...message('peer', 'one', ago(1)), authorAgentSessionId: 'two' },
+      { ...message('private', 'one', ago(.9)), authorHuman: true, contentEligibility: 'private' },
+      { ...message('unattributed', 'one', ago(.8), 'assistant_message'), source: 'native-hook' },
+      activity('end', .5, 'done', 'start')
+    ]
+    const set = (revision: number, items: AgentTimelineItem[]) => useAppStore.setState({ timelines: { one: { agentSessionId: 'one', revision, items } } })
+    useAppStore.setState({ sessions: [agent('one'), agent('two')] })
+    set(1, items)
+    const select = vi.fn()
+    await render(select)
+    const bubbles = () => [...container.querySelectorAll<HTMLElement>('[data-focus-timeline-id="one"] .recent-focus__message')]
+    const ids = () => bubbles().flatMap(button => JSON.parse(button.dataset.messageRawIds!))
+    expect(ids()).toEqual(['prompt', 'response', 'peer'])
+    await act(async () => { set(2, items.map(item => item.id === 'prompt' ? { ...item, contentEligibility: 'private' } : item)) })
+    expect(ids()).toEqual(['response', 'peer'])
+    const peer = bubbles()[1]!
+    expect(peer.getAttribute('aria-label')).toContain('Agent input')
+    await act(async () => peer.focus())
+    expect(document.getElementById(peer.getAttribute('aria-describedby')!)?.textContent).toContain('Original message peer')
+    expect(select).not.toHaveBeenCalled()
+    await act(async () => bubbles()[0]!.click())
+    expect(select).toHaveBeenCalledWith('one')
+  })
+
+  it('opens a compact group against the original reader without selecting unrelated records', async () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    const measure = observeRulerWidth()
+    const source = (id: string) => ({ providerId: 'codex', nativeSessionId: 'native-' + id })
+    vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
+    vi.spyOn(api.sessions, 'historyPage').mockImplementation(async ({ agentSessionId }) => ({
+      agentSessionId, source: source(agentSessionId), items: [], nextCursor: null
+    }))
+    const items = ['first', 'second', 'elsewhere'].map((id, i) => ({
+      ...message(id, 'one', ago(i < 2 ? 3 : .5)), authorHuman: true as const
+    }))
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    await agentCardConversationFixture(control => source(control.agentSessionId))
+    await render()
+    await act(async () => measure(310))
+    const group = container.querySelector<HTMLElement>('[data-excerpt][data-record-count="2"]')
+    expect(group).toBeTruthy()
+    await act(async () => group!.click())
+    const choices = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [data-record-raw-id]')]
+    await waitForConversation(() => expect(choices().map(row => row.dataset.recordRawId)).toEqual(['first', 'second']))
+    await act(async () => choices()[1]!.click())
+    expect(document.querySelector('[data-record-preview-id]')?.textContent).toContain('Original message second')
+  })
+
   it('shows each original query in its own work clip, including a clipped start on an unopened track', async () => {
     const prompt = (id: string, hours: number) => ({ ...message(id, 'one', ago(hours)), authorHuman: true as const })
     const items = [
