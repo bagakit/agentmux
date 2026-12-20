@@ -581,8 +581,23 @@ it.runIf(business)('retains the approved draft and reports an unresolved promote
   expect(reply.code).toBe(1)
 })
 
-it.runIf(business)('a lost Region close reply leaves the draft intact and storage retry reads the committed split without replay', async () => {
+it.runIf(business).each([0, 128])('a lost Region close reply preserves the draft and only reopens its file with %i unrelated files', async count => {
   const f = await fixture(), operationId = 'lost-file-region-reply'
+  const { createWorkbenchTab, documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const others = Array.from({ length: count }, (_, i) => createWorkbenchTab('other-' + i,
+    { kind: 'file', workspaceId: 'W', regionId: 'file-' + i, path: 'other-' + i + '.txt' }))
+  const order = ['target-tab', 'healthy-tab', ...others.map(tab => tab.id)]
+  if (count) {
+    f.store.setState(state => ({
+      tabs: { ...state.tabs, ...Object.fromEntries(others.map(tab => [tab.id, tab])) },
+      layouts: { W: createWorkspaceLayout('G', order) },
+      documents: { ...state.documents, ...Object.fromEntries(others.map((_, i) => {
+        const path = 'other-' + i + '.txt'
+        return [documentKey('W', path), { path, content: 'Cached', revision: 'original' }]
+      })) }
+    }))
+    await f.store.getState().retryWorkbenchSave()
+  }
   const { observe, start: startObservation, unobserve, release } = await fileObservationFixture(f)
   const original = (await f.spatial.readForLayout())!.graph
   await f.api.files.observe('W', 'draft.txt', true)
@@ -608,7 +623,7 @@ it.runIf(business)('a lost Region close reply leaves the draft intact and storag
       expect(owner.documents[f.key]).toMatchObject({ path: 'draft.txt', content: 'Original unsaved content', revision: 'original-file-revision' })
       expect(owner.dirtyDocuments[f.key]).toBe(true)
     }
-    expect(state.layouts.W!.groups[0]?.tabOrder).toEqual(['target-tab', 'healthy-tab'])
+    expect(state.layouts.W!.groups[0]?.tabOrder).toEqual(order)
     expect(state.tabs[target.tabId]?.regions['raw-region']).toMatchObject({ kind: 'terminal', phase: 'attached' })
   }
   await expectSavedSplit()
