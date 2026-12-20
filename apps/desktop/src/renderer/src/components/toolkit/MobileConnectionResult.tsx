@@ -10,7 +10,7 @@ const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeObjectConnectionCodeIcon = semanticIconComponent('object.connection-code')
 const ThemeObjectSettingsIcon = semanticIconComponent('object.settings')
 import { useContext, useEffect, useRef, useState } from 'react'
-import type { ToolkitConfirmedResult, ToolkitResultDocument, ToolkitRunInput } from '@agentmux/core/control'
+import type { ToolkitConfirmedResult, ToolkitRunInput } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MOBILE_CONNECTION_TOOL_ID } from '../../../../shared/toolkit-preferences'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -31,7 +31,10 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
   const navigation = useContext(SettingsNavigation)
   const [path, setPath] = useState<'local' | 'gateway'>('local')
   const [connection, setConnection] = useState<Connection | null>(null)
-  const [devices, setDevices] = useState<{ document: ToolkitResultDocument; at: number } | null>(null)
+  const [devices, setDevices] = useState<ToolkitConfirmedResult | null>(null)
+  // A lookup can fail before the display lane emits an update. Keep its original
+  // result readable, but only a new display receipt can confirm presence again.
+  const [refreshBaseline, setRefreshBaseline] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false), [continuing, setContinuing] = useState(false)
   const [error, setError] = useState(''), [notice, setNotice] = useState('')
   const [copyError, setCopyError] = useState(''), [previousError, setPreviousError] = useState('')
@@ -59,7 +62,7 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
       result.definition.revision !== copying.expectedRevision || result.target.workspacePath !== copying.workspacePath)) return
     const document = result.document
     if (!document) return
-    setDevices({ document, at: result.endedAt })
+    setDevices(result)
     const link = document.links[0]
     if (link) setConnection({ url: link.url, result, current: result === display?.latestConfirmed })
     else setConnection(current => current ? { ...current, current: false } : null)
@@ -83,7 +86,7 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
       retainCopy(copying)
       setError('')
       setConnection({ url: link.url, result, current: true })
-      setDevices({ document: result.document!, at: result.endedAt })
+      setDevices(result)
       void api.ui.writeClipboardText(link.url).then(() => { if (ownsCopy(copying)) setNotice('Current connection link copied.') }, cause => {
         if (ownsCopy(copying)) setCopyError(`Could not copy the current link. The new code and full link are kept. ${presentError(cause)}`)
       }).finally(() => { if (pendingCopy.current === copying) retainCopy(null) })
@@ -103,6 +106,7 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
     if (!snapshot || !canEvaluate || pendingCopy.current) return
     const request: CopyRequest = { invocationId: mintObjectId(), expectedRevision: snapshot.definition.revision,
       expectedLatestExecutionId: display?.latestConfirmed?.executionId ?? null, workspacePath: snapshot.definition.workspacePath, executionId: null, phase: 'reading' }
+    setRefreshBaseline(request.expectedLatestExecutionId)
     retainCopy(request); setNotice(''); setCopyError('')
     try {
       const value = await api.toolkit.evaluate(MOBILE_CONNECTION_TOOL_ID, { invocationId: request.invocationId,
@@ -125,6 +129,7 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
 
   async function refresh() {
     if (!canEvaluate) return
+    setRefreshBaseline(display?.latestConfirmed?.executionId ?? null)
     setRefreshing(true); setError(''); setNotice('')
     try { await api.toolkit.evaluate(MOBILE_CONNECTION_TOOL_ID); await reading.check() }
     catch (cause) { setError(presentError(cause)); await reading.check() }
@@ -148,6 +153,12 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
   const displayIssue = reading.error || reading.sourceReason || error || (missingDocument ? display.latestConfirmed?.reason || 'The connection lookup finished without a confirmed connection document. Refresh to check current details.' : '') || (display?.state === 'unknown' || display?.state === 'failed' || display?.state === 'stopped' ? display.reason || 'Current connection details could not be confirmed.' : '')
   const oldUnknown = snapshot?.state === 'unknown'
   const oldRunning = Boolean(admission && !oldUnknown)
+  const checkedAt = devices?.document && new Date(devices.endedAt)
+  const currentDevices = devices && !reading.error && !reading.sourceReason &&
+    devices.executionId !== refreshBaseline && devices.definition.revision === snapshot?.definition.revision &&
+    devices.target.workspacePath === snapshot.definition.workspacePath &&
+    display?.state === 'succeeded' && display.latestConfirmed?.state === 'succeeded' &&
+    devices.executionId === display.latestConfirmed.executionId
   const currentCode = connection?.current && display?.state === 'succeeded' && !displayIssue
   return <>
     <header className="performance-header phone-connection__header"><div className="performance-title"><ThemeObjectPhoneIcon size={18} /><h2>{name}</h2></div>
@@ -183,10 +194,36 @@ export function MobileConnectionResult({ active, close }: { active: boolean; clo
         <Button type="button" disabled={!canEvaluate} onClick={() => void refresh()}><ThemeActionRefreshIcon size={13} /> Retry connection</Button>
       </section> : null}
       <section className="phone-connection__devices" aria-label="Device status">
-        <header><h3>Devices</h3><button type="button" className="performance-icon-button" aria-label="Refresh devices" title="Refresh devices" disabled={!canEvaluate} onClick={() => void refresh()}>{evaluating || refreshing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionRefreshIcon size={14} />}</button></header>
-        {path === 'gateway' && displayIssue && <p className="phone-connection__hint" role="status">Device status unconfirmed. {displayIssue}</p>}
-        {devices ? <><p className="phone-connection__device-summary">{devices.document.summary}<time dateTime={new Date(devices.at).toISOString()}>Checked {new Date(devices.at).toLocaleTimeString()}</time></p>
-          {devices.document.items.length ? <ul>{devices.document.items.map((device, index) => <li key={index}><span className="phone-device-avatar"><ThemeObjectPhoneIcon size={15} aria-hidden="true" /><DevicePresence online={true} /></span><span>{device.label}</span><small>{device.value}</small></li>)}</ul> : <p className="phone-connection__hint">Your phone appears here while connected.</p>}
+        <header>
+          <h3>Devices</h3>
+          {devices?.document && checkedAt && <>
+            <span className="phone-connection__device-summary" role="status">
+              {!currentDevices && 'Last check · '}{devices.document.summary}
+            </span>
+            <time dateTime={checkedAt.toISOString()} title={checkedAt.toLocaleString()}>
+              {currentDevices && 'Checked '}{checkedAt.toLocaleTimeString()}
+            </time>
+          </>}
+          <button type="button" className="performance-icon-button" aria-label="Refresh devices" title="Refresh devices" disabled={!canEvaluate} onClick={() => void refresh()}>
+            {evaluating || refreshing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionRefreshIcon size={14} />}
+          </button>
+        </header>
+        {path === 'gateway' && !currentDevices && displayIssue && <p className="phone-connection__hint" role="status">Device status unconfirmed. {displayIssue}</p>}
+        {devices?.document ? <>
+          {devices.document.items.length ? <ul>{devices.document.items.map((device, index) => {
+            // Elide only the repeated display label. Presence comes from the query receipt.
+            const detail = device.value.replace(/^Connected(?: · |$)/u, '')
+            return <li key={index}>
+              <span className="phone-device-avatar">
+                <ThemeObjectPhoneIcon size={16} aria-hidden="true" />
+                <DevicePresence online={currentDevices ? true : undefined} />
+              </span>
+              <span className="phone-connection__device-info">
+                <span className="phone-connection__device-name">{device.label}</span>
+                {detail && <small>{detail}</small>}
+              </span>
+            </li>
+          })}</ul> : <p className="phone-connection__hint">Your phone appears here while connected.</p>}
           {path === 'local' && devices.document.notice ? <details className="phone-connection__device-details"><summary>Connection information</summary><p>{devices.document.notice}</p></details> : null}
         </> : <p className="phone-connection__hint">{evaluating || reading.pending ? 'Checking connected devices…' : 'Refresh to check your connected devices.'}</p>}
       </section>
