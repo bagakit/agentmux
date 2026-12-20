@@ -265,7 +265,7 @@ it('filters by name and host, preserving the query on Escape from an open detail
   expect(props.onInspect).toHaveBeenCalledWith(b)
   key(find('.aw-detail button'), 'Escape')
   expect(input.value).toBe('beta')
-  await click(action('Clear'))
+  await click(action('Clear all'))
   await click(action('Host'))
   await click(find('.aw-filter-options [data-value="host-a"]'))
   expect(all('.aw-rule')).toHaveLength(1)
@@ -501,7 +501,7 @@ it('groups timed rows by next local day and keeps undated and paused rules out o
   })
   expect(all('.aw-rule')).toHaveLength(1)
   expect(find('.aw-rule').textContent).toContain('First')
-  await click(action('Clear'))
+  await click(action('Clear all'))
   expect(all('.aw-rule')).toHaveLength(3)
 })
 
@@ -539,7 +539,7 @@ it('clears a search without silently expanding the selected recipient or the bat
   const search = find('input[type=search]') as HTMLInputElement
   filterRules(search, 'alpha')
   await click(action('Search and filter'))
-  await click(action('Clear filters'))
+  await click(action('Clear Search'))
   expect(all('.aw-rule')).toHaveLength(1)
   expect(find('.aw-rule').textContent).toContain('Alpha')
   await click(find('.aw-directory button'))
@@ -588,7 +588,7 @@ it('keeps a saved Host filter pinned after use, across a replacement and return 
   expect(find('output').textContent).toBe('From alpha')
   props.hosts = [target('beta')]
   draw()
-  await click(action('Clear'))
+  await click(action('Clear all'))
   expect(find('output').textContent).toBe('From beta')
 })
 
@@ -663,6 +663,18 @@ it('toggles individual same-name recipients without choosing a default action ta
   expect(all('.aw-rule')).toHaveLength(3)
 })
 
+async function selectFilter(label: string, ...values: string[]) {
+  await click(action(label))
+  const option = (id: string) => find('.aw-filter-options [role=option][data-value="' + id + '"]')
+  for (const id of values) {
+    key(option(id), 'Enter')
+    expect(option(id).getAttribute('aria-selected')).toBe('true')
+  }
+  key(option(values[0]!), 'Escape')
+  expect(find('.aw-filter-options')).toBeNull()
+  expect(find('.aw-filters')).not.toBeNull()
+}
+
 it('combines hosts and types by union within a group, intersection across groups, with nested Escape', async () => {
   const rules = (id: string) => [
     rule(id + ' schedule', id), rule(id + ' care', id, { origin: 'heartbeat' }),
@@ -672,28 +684,200 @@ it('combines hosts and types by union within a group, intersection across groups
   props.renderCalendar = ({ rows, typeFilters }) => <output data-types={typeFilters?.join('/')}>{rows.map(row => row.title).join(', ')}</output>
   draw()
   await click(action('Search and filter'))
-  const select = async (label: string, ...values: string[]) => {
-    await click(action(label))
-    const option = (id: string) => find('.aw-filter-options [role=option][data-value="' + id + '"]')
-    for (const id of values) {
-      key(option(id), 'Enter')
-      expect(option(id).getAttribute('aria-selected')).toBe('true')
-    }
-    key(option(values[0]!), 'Escape')
-    expect(find('.aw-filter-options')).toBeNull()
-    expect(find('.aw-filters')).not.toBeNull()
-  }
-  await select('Host', 'studio', 'local')
-  await select('Type', 'heartbeat', 'schedule')
+  await selectFilter('Host', 'studio', 'local')
+  await selectFilter('Type', 'heartbeat', 'schedule')
   expect(find('output').textContent).toBe('local schedule, local care, studio schedule, studio care')
   expect(find('output').getAttribute('data-types')).toBe('heartbeat/schedule')
-  await click(action('Clear'))
+  await click(action('Clear all'))
   expect(find('output').textContent).toContain('lab check')
-  await select('Type', 'goal', 'progress')
+  await selectFilter('Type', 'goal', 'progress')
   expect(find('.aw-tabs [data-view=checks]').getAttribute('aria-pressed')).toBe('true')
   expect(all('.aw-rule')).toHaveLength(3)
-  await select('Type', 'schedule')
+  await selectFilter('Type', 'schedule')
+  expect(find('.aw-tabs [data-view=checks]').getAttribute('aria-pressed')).toBe('true')
+  expect(all('.aw-rule')).toHaveLength(3)
+  await click(action('Team calendar'))
+  expect(find('output').getAttribute('data-types')).toBe('goal/progress/schedule')
   expect(find('output').textContent).toContain('studio schedule')
   expect(find('output').textContent).not.toContain('care')
+  expect(props.onRefresh).not.toHaveBeenCalled()
+})
+
+it('keeps explicit type filters when moving between the calendar, checks, and rules', async () => {
+  props.hosts = [host('local', [rule('Plan', 'local'), rule('Goal', 'local', { origin: 'goal', goalId: 'goal' })])]
+  props.renderCalendar = ({ rows, onViewRules, onViewChecks }) => <>
+    <output>{rows.map(row => row.title).join(', ')}</output>
+    <button onClick={() => onViewRules()}>View rules</button>
+    <button onClick={onViewChecks}>Next checks</button>
+  </>
+  draw()
+  await click(action('Search and filter'))
+  await selectFilter('Type', 'goal')
+  expect(find('.aw-rule').textContent).toContain('Goal')
+  await click(action('Team calendar'))
+  expect(find('output').textContent).toBe('Goal')
+  await click(action('View rules'))
+  expect(all('.aw-rule')).toHaveLength(1)
+  expect(find('.aw-rule').textContent).toContain('Goal')
+  await click(action('Checks'))
+  await selectFilter('Type', '')
+  await selectFilter('Type', 'schedule')
+  expect(find('output').textContent).toBe('Plan')
+  for (const entry of ['Checks', 'Next checks']) {
+    await click(action(entry))
+    expect(all('.aw-rule')).toHaveLength(0)
+    await click(action('View team calendar'))
+    expect(document.activeElement).toBe(action('Team calendar'))
+    expect(find('output').textContent).toBe('Plan')
+  }
+  expect(props.onRefresh).not.toHaveBeenCalled()
+})
+
+it('keeps review and batch candidates restricted when selecting a recipient', async () => {
+  const pending = rule('Pending', 'local', { inputUnconfirmed: true })
+  const other = rule('Other', 'local', { inputUnconfirmed: true })
+  const normal = rule('Ordinary', 'local', { target: pending.target })
+  props.hosts = [host('local', [pending, normal, other])]
+  props.batch = batch([pending, normal, other])
+  draw()
+  await click(find('.aw-tabs [data-view=attention]'))
+  await click(find('.aw-directory [data-level=item]'))
+  expect(find('.aw-tabs [data-view=attention]').getAttribute('aria-pressed')).toBe('true')
+  expect(all('.aw-rule')).toHaveLength(1)
+  await click(action('Batch actions'))
+  expect(find('.aw-sheet').textContent).toContain('Pending')
+  expect(find('.aw-sheet').textContent).not.toMatch(/Ordinary|Other/)
+})
+
+it('restores mixed saved types without jumping away from checks or omitting schedules on return', async () => {
+  const plan = rule('Plan', 'local')
+  const goal = rule('Goal', 'local', { origin: 'goal', goalId: 'goal' })
+  props.hosts = [host('local', [plan, goal, rule('Care', 'local', { origin: 'heartbeat' })])]
+  props.renderCalendar = ({ rows }) => <output>{rows.map(row => row.title).join(', ')}</output>
+  props.renderSavedFilters = ({ onApply }) =>
+    <button onClick={() => onApply({ hostId: '', kind: 'goal', query: '', role: '', target: '',
+      more: { kinds: ['schedule'], hosts: [], roles: [], targets: [] },
+    })}>Restore team</button>
+  draw()
+  await click(action('Checks'))
+  await click(action('Search and filter'))
+  await click(action('Restore team'))
+  expect(document.activeElement).toBe(action('Search and filter'))
+  expect(all('.aw-rule')).toHaveLength(1)
+  expect(find('.aw-rule').textContent).toContain('Goal')
+  await click(action('Team calendar'))
+  expect(find('output').textContent).toBe('Plan, Goal')
+})
+
+it('keeps rule purpose and original recipient accessible when arrows cross check groups', async () => {
+  const hostId = 'local'
+  const loop = rule('Proceed', hostId, { ref: { kind: 'progress', hostId, agentId: 'agent', loopId: 'original' } })
+  const goal = { ...loop, origin: 'goal' as const, goalId: 'goal', title: 'Check plan',
+    ref: { kind: 'progress' as const, hostId, agentId: 'agent', loopId: 'goal' } }
+  const recorded = rule('Observe', hostId, { ref: { kind: 'recording', hostId, homeRef: 'home', subscriptionId: 'source' } })
+  props.hosts = [host(hostId, [loop, goal, recorded])]
+  props.renderCalendar = () => null
+  props.renderAgentLink = row => <button>{row.target.label}</button>
+  draw()
+  await click(action('Checks'))
+  const [first, second, third] = all('.aw-rule')
+  first!.focus()
+  expect(first!.getAttribute('aria-description')).toMatch(/Assistant.*Goal loop/)
+  key(first!, 'ArrowDown')
+  expect(document.activeElement).toBe(second)
+  expect(second!.getAttribute('aria-description')).toMatch(/Assistant.*Continuous/)
+  key(second!, 'ArrowDown')
+  expect(document.activeElement).toBe(third)
+  expect(third!.textContent).toContain('Recording')
+  expect(props.onInspect).not.toHaveBeenCalled()
+})
+
+it('edits a collapsed group in place and clears only that group, preserving the recipient', async () => {
+  const date = fixtureEpoch(22281, 32400)
+  const first = rule('Publish', 'local', { nextEligibleAt: date })
+  const later = rule('Publish later', 'local', { target: first.target, nextEligibleAt: date + 86400000 })
+  props.hosts = [host('local', [first, later, rule('Publish other', 'local', { nextEligibleAt: date })])]
+  props.calendarTimeZone = 'UTC'
+  props.renderCalendar = ({ rows }) => <output>{rows.map(row => row.title).join(', ')}</output>
+  draw()
+  await click(find('.aw-tabs [data-view=all]'))
+  await click(find('.aw-directory [data-level=item]'))
+  await click(action('Search and filter'))
+  filterRules(find('input[type=search]') as HTMLInputElement, 'Publish')
+  filterRules(find('input[type=date]') as HTMLInputElement, fixtureDay(22281))
+  await selectFilter('Host', 'local')
+  await selectFilter('Type', 'schedule')
+  await selectFilter('Target role', 'receiver')
+  await click(action('Search and filter'))
+  const edit = (group: string) => click(find('[data-filter=' + group + '] .aw-filter-edit'))
+  for (const [group, label] of [['kind', 'Type'], ['role', 'Target role'], ['host', 'Host']] as const) {
+    await edit(group)
+    const menu = find('.aw-filter-options')
+    expect(menu.contains(document.activeElement)).toBe(true)
+    key(document.activeElement as HTMLElement, 'Escape')
+    expect(find('.aw-filter-options')).toBeNull()
+    await vi.waitFor(() => expect(document.activeElement).toBe(action(label)))
+    key(document.activeElement as HTMLElement, 'Escape')
+    expect(document.activeElement).toBe(action('Search and filter'))
+    expect(all('.aw-active-filter')).toHaveLength(5)
+  }
+  await edit('query')
+  expect(document.activeElement).toBe(find('input[type=search]'))
+  await click(action('Search and filter'))
+  await click(action('Team calendar'))
+  expect(find('output').textContent).toBe('Publish, Publish later')
+  expect(find('.aw-tabs [data-view=all] small').textContent).toBe('1')
+  expect(all('.aw-active-filter')).toHaveLength(4)
+  await click(find('.aw-tabs [data-view=all]'))
+  await edit('day')
+  expect(document.activeElement).toBe(find('input[type=date]'))
+  key(document.activeElement as HTMLElement, 'Escape')
+  for (const group of ['query', 'host', 'kind', 'role', 'day']) {
+    expect(all('.aw-rule')).toHaveLength(1)
+    await click(find('[data-filter=' + group + '] .aw-filter-clear'))
+    expect(find('[data-filter=' + group + ']')).toBeNull()
+    expect(document.activeElement).toBe(action('Search and filter'))
+  }
+  expect(all('.aw-rule')).toHaveLength(2)
+  expect(find('.aw-results').textContent).not.toContain('Publish other')
+  expect(props.onRefresh).not.toHaveBeenCalled()
+})
+
+it('previews the dated rule counts from calendar and checks, then opens undated events without widening the target', async () => {
+  const date = fixtureEpoch(22281, 32400)
+  const first = rule('Review', 'local', { nextEligibleAt: date, inputUnconfirmed: true })
+  const { target } = first
+  const event = rule('Team mention', 'local', {
+    target, origin: 'subscription',
+    ref: { kind: 'event', hostId: 'local', homeRef: 'home', subscriptionId: 'team', event: 'mention' },
+  })
+  props.hosts = [host('local', [
+    first, rule('Ordinary', 'local', { target, nextEligibleAt: date }),
+    rule('Later', 'local', { target, nextEligibleAt: date + 86400000, inputUnconfirmed: true }), event,
+    rule('Other mention', 'local', { origin: 'subscription',
+      ref: { kind: 'event', hostId: 'local', homeRef: 'home', subscriptionId: 'other', event: 'mention' } }),
+  ])]
+  props.calendarTimeZone = 'UTC'
+  props.renderCalendar = ({ rows, onViewRules }) =>
+    <button onClick={() => onViewRules('event')}>Events {rows.filter(row => row.ref.kind === 'event').length}</button>
+  draw()
+  await click(find('.aw-directory [data-level=item]'))
+  await click(find('.aw-tabs [data-view=all]'))
+  await click(action('Search and filter'))
+  filterRules(find('input[type=date]') as HTMLInputElement, fixtureDay(22281))
+  await click(action('Search and filter'))
+  for (const [view, list, count] of [['Team calendar', 'all', 2], ['Checks', 'attention', 1]] as const) {
+    await click(action(view))
+    const tab = find('.aw-tabs [data-view=' + list + ']')
+    expect(tab.querySelector('small')?.textContent).toBe(String(count))
+    await click(tab)
+    expect(all('.aw-rule')).toHaveLength(count)
+    expect(find('.aw-results').textContent).not.toContain('Later')
+  }
+  await click(action('Team calendar'))
+  await click(action('Events 1'))
+  expect(find('[data-filter=day]')).toBeNull()
+  expect(all('.aw-rule')).toHaveLength(1)
+  expect(find('.aw-rule').textContent).toContain('Team mention')
   expect(props.onRefresh).not.toHaveBeenCalled()
 })

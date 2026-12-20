@@ -11,12 +11,17 @@ import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { AutomationOverview } from '../src/renderer/src/components/automation/AutomationOverview'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AutomationWorkbench, type AutomationFilters, type AutomationHostView } from '@agentmux/client-ui/automation'
+import { AutomationWorkbench, type AutomationFilters, type AutomationSavedFiltersProps, type AutomationHostView } from '@agentmux/client-ui/automation'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
-import { SavedFilters } from '../src/renderer/src/components/automation/SavedFilters'
+import { SavedFilters as Panel, useSavedFilterEditor } from '../src/renderer/src/components/automation/SavedFilters'
 import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
 import { DESKTOP_FRAGMENT_KEYS } from '../src/renderer/src/lib/desktop-user-fragments'
 import { createWorkbenchUserDocument } from '../src/renderer/src/lib/workbench-user-storage'
+
+function SavedFilters({ hidden, ...props }: AutomationSavedFiltersProps & { hidden?: boolean }) {
+  const editor = useSavedFilterEditor()
+  return hidden ? null : <Panel {...props} editor={editor} />
+}
 
 const value: AutomationFilters = { query: 'Review', kind: 'schedule', hostId: 'studio', owner: 'runtime-a',
   target: JSON.stringify(['studio', 'runtime-a', 'studio', 'mote', 'editor']), role: 'assigned' }
@@ -95,6 +100,30 @@ const settle = () => act(async () => {
   await vi.waitFor(() => expect(documents.at(-1)?.persistent.pending()).toBe(false))
 })
 
+it('keeps focus through saving and cancelling deletion, then escapes back to the saved trigger', async () => {
+  await setup()
+  await render()
+  await click(toggle)
+  const field = button('input[aria-label="Filter name"]')
+  expect(document.activeElement).toBe(field)
+  await name('Morning')
+  await click(submit)
+  await settle()
+  expect(document.activeElement).toBe(field)
+  const escape = () => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+  })
+  const remove = 'button[aria-label="Delete Morning"]'
+  await click(remove)
+  expect(document.activeElement).toBe(button('button[aria-label="Cancel"]'))
+  await escape()
+  expect(document.activeElement).toBe(button(remove))
+  await escape()
+  expect(button('.aw-saved')).toBeNull()
+  expect(document.activeElement).toBe(button(toggle))
+  expect(write).toHaveBeenCalledOnce()
+})
+
 it('cold reopens only the named predicate on disk and keeps the original owner across unavailable targets', async () => {
   const owner = await setup()
   const oldKey = DESKTOP_FRAGMENT_KEYS.automationSavedFilters
@@ -150,7 +179,11 @@ it('retains the captured edit through a lost native ACK and retries it without a
   await act(async () => { await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1)); await database.read() })
   expect(container.textContent).toContain('Save unconfirmed')
   expect(button(apply).textContent).toBe('Original')
+  await act(async () => root.render(<SavedFilters hidden value={generic} available={available} onApply={onApply} />))
   await render(value)
+  await click(toggle)
+  expect(container.textContent).toContain('Save unconfirmed')
+  expect(container.querySelector<HTMLInputElement>('input[aria-label="Filter name"]')!.value).toBe('Agents')
   await click('[role=status] button')
   await settle()
   expect(JSON.parse((await saved()).desktopFragments[member]).items).toEqual([
@@ -393,7 +426,10 @@ it('reopens a multi-selection only after every original host and target returns,
   expect(shown()).toBe('local-review')
   expect(container.textContent).toContain('Original host unavailable')
   expect(container.textContent).toContain('Loaded range only')
-  await click('.aw-active-filter')
+  expect(button('.aw-active-filter[data-filter=kind]')).toBeTruthy()
+  await click('.aw-active-filter[data-filter=host] .aw-filter-clear')
+  expect(button('.aw-active-filter[data-filter=host]')).toBeNull()
+  expect(button('.aw-active-filter[data-filter=kind]')).toBeTruthy()
   expect(shown()).toBe('local-review')
   expect(container.textContent).toContain('Target unavailable')
   expect(operation).not.toHaveBeenCalled()

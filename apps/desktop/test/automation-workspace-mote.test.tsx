@@ -134,7 +134,8 @@ it('keeps Agent and Thread destinations searchable when their shared Home arrive
   await dom.click('.aw-rule')
   homes.push(original)
   await render()
-  expect(dom.container.querySelector('.aw-detail p')?.textContent).toBe('agent-42')
+  const receiver = [...dom.container.querySelectorAll('.aw-detail dt')].find(term => term.textContent === 'Receiver')
+  expect(receiver?.nextElementSibling?.textContent).toMatch(/^(?:Agent · )?agent-42$/)
   await dom.click('.aw-detail-back button')
   await dom.click('.aw-filter-button')
   const input = dom.container.querySelector<HTMLInputElement>('input[type=search]')!

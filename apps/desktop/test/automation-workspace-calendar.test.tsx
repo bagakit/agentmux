@@ -55,6 +55,35 @@ function withPeer(connected: boolean) {
       fallback: false, observedAt: 1, establishedAt: 1 } } : {} })
 }
 
+it('keeps a drilled hour across workspaces and returns focus from the toolbar one level at a time', async () => {
+  const at = from + 11 * hour
+  const read = await open(() => page([schedule('a', 'Editorial plan', at), schedule('b', 'Launch', at)]))
+  const cell = `[data-calendar-hour="${fixtureDay(20815)}:11"]`
+  const tab = '.aw-tabs [data-view=calendar]'
+  const escapeFromTab = () => act(async () => {
+    const origin = dom.container.querySelector<HTMLButtonElement>(tab)!
+    origin.focus()
+    origin.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await dom.click(cell)
+  await mode('members')
+  await dom.click('.aw-tabs [data-view=checks]')
+  await viewRules()
+  await dom.click(tab)
+  expect(text('.team-calendar__nav')).toContain(fixtureClock(11, 0))
+  expect(text('.team-calendar__members')).toContain('Launch')
+  await mode('time')
+  await dom.click('.team-calendar__event')
+  expect(text('.aw-detail')).toContain('Editorial plan')
+  await escapeFromTab()
+  expect(text('.aw-detail')).toBeUndefined()
+  expect(text('.team-calendar__nav')).toContain(fixtureClock(11, 0))
+  await escapeFromTab()
+  expect(document.activeElement).toBe(dom.container.querySelector(cell))
+  expect(text('.team-calendar__back')).toBeUndefined()
+  expect(read).toHaveBeenCalledOnce()
+})
+
 it('opens the team week at the public directory, preserving every receiver, override and draft', async () => {
   const original = from + 10 * hour
   const moved = schedule('editor', 'Review', original + hour)
@@ -296,6 +325,12 @@ it('keeps supervision discoverable across calendar periods, without forecasting 
   await dom.click('.aw-filter-button')
   await pickFilter('Type', 'goal')
   expect(text('.aw-results')).toMatch(/Goal supervision.*Paused.*Launch readiness/)
+  expect(text('.aw-results')).not.toContain('Draft review')
+  await dom.click('.aw-tabs [data-view=calendar]')
+  expect(text('.team-calendar__notice')).toContain('View checks')
+  expect(text('.team-calendar__checks')).not.toContain('Event rules')
+  await dom.click('.team-calendar__notice button')
+  expect(text('.aw-results')).toContain('Launch readiness')
   expect(text('.aw-results')).not.toContain('Draft review')
   await dom.click('.aw-rule')
   expect(text('.aw-detail')).toContain('The supervisor checks this Goal')

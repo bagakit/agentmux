@@ -209,7 +209,8 @@ it('publishes a confirmed progress update after leaving the editor', async () =>
   expect(update).toHaveBeenCalledOnce()
   await backToRule()
   await act(async () => response.resolve())
-  expect(dom.container.querySelector('.aw-detail dt + dd')?.textContent).toBe('17 min')
+  const trigger = [...dom.container.querySelectorAll('.aw-detail dt')].find(term => term.textContent === 'Trigger')
+  expect(trigger?.nextElementSibling?.textContent).toBe('17 min')
   expect(reads()).toEqual(['local'])
 })
 
