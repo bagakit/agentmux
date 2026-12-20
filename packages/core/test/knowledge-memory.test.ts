@@ -6,7 +6,8 @@ import * as memory from '../src/knowledge-memory.js'
 import { manageKnowledgeMemory, memoryIndexForLaunch, projectMemoryIndex, type MemoryRequest } from '../src/knowledge-memory.js'
 import { reviewKnowledgeMemory, runMemoryBench } from '../src/knowledge-memory-bench.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
-import { fileUploadRevision, type AgentMuxRpcFilesOwner, type FileReadParams, type FileWriteParams } from '../src/public-rpc-files.js'
+import { fileUploadRevision, type AgentMuxRpcFilesOwner, type FileReadParams, type FileReadResource, type FileWriteParams } from '../src/public-rpc-files.js'
+import { homeZoneId, workspaceZoneId } from '../src/space-identity.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import { runSourceObjectCli } from './helpers/source-object-cli.js'
 
@@ -16,14 +17,15 @@ const original = '东区周二', other = '北区周一', start = original + '\n'
 const resource = (path: string) => ({ hostId: 'local', workspaceId: 'workspace', workspacePath: '/original', zoneId: 'zone', zonePath: '/original', path })
 const scope = { index: resource(index), scopeRef: 'east', spaceId: 'space' }
 type Begin = Extract<MemoryRequest, { action: 'begin' }>
-function fixture() {
+function fixture(address: Pick<Begin, 'index' | 'spaceId' | 'scopeRef'> = scope) {
+  const resource = (path: string) => ({ ...address.index, path })
   const data = new Map([[path, start], [index, 'User note\r\n' + route + '\r\n']])
   const calls: string[] = []
   const hooks = { before: (_call: string) => {}, after: (_call: string) => {} }
   const body = (key: string) => data.get(key)!
   const read = async (p: FileReadParams) => {
     expect(p.maxBytes).toBe(1024 * 1024)
-    expect(p.spaceId).toBe('space')
+    expect(p.spaceId).toBe(address.spaceId)
     const call = 'read ' + p.path
     calls.push(call)
     hooks.before(call)
@@ -32,6 +34,7 @@ function fixture() {
     return { resource: resource(p.path), result: { status: 'read' as const, document: { path: p.path, content, revision: hash(content) } } }
   }
   const write = async (p: FileWriteParams) => {
+    expect(p.spaceId).toBe(address.spaceId)
     const call = 'save ' + p.path
     calls.push(call)
     hooks.before(call)
@@ -50,14 +53,14 @@ function fixture() {
     return write(p)
   } } as unknown as Parameters<typeof manageKnowledgeMemory>[0]
   const begin = (kind: Begin['kind'] = 'replace', previousTicket?: string, sourceRef = 'private-' + kind): Begin =>
-    ({ ...scope, action: 'begin', sourceRef, kind, path, previousLine: previousTicket ? null : route, indexRevision: hash(body(index)),
+    ({ ...address, action: 'begin', sourceRef, kind, path, previousLine: previousTicket ? null : route, indexRevision: hash(body(index)),
       ...(previousTicket ? { previousTicket } : {}) })
   const draft = (after = '东区周五', before = original) => ({
     expectedResource: resource(path), path, expectedRevision: hash(body(path)), before, after, keep: [other] })
   const submit = (request: MemoryRequest) => manageKnowledgeMemory(client, request)
-  const finish = (ticket: string, edit: ReturnType<typeof draft> | null) => submit({ ...scope, action: 'finish', ticket, draft: edit })
-  const inspect = () => submit({ ...scope, action: 'inspect' })
-  const dream = () => reviewKnowledgeMemory(client, scope)
+  const finish = (ticket: string, edit: ReturnType<typeof draft> | null) => submit({ ...address, action: 'finish', ticket, draft: edit })
+  const inspect = () => submit({ ...address, action: 'inspect' })
+  const dream = () => reviewKnowledgeMemory(client, address)
   return { client, submit, finish, inspect, dream, body, data, files, calls, hooks, begin, draft }
 }
 
@@ -422,6 +425,69 @@ it('rejects uncertain structured identities before opening any file and preserve
 const northRoute = '- 周一 [北区](refs/dispatch.md)'
 const sharedIndex = 'User note\r\n' + route + '\r\n' + northRoute + '\r\n'
 const north = { ...scope, scopeRef: 'north' }
+
+const home = { ...scope.index, zoneId: homeZoneId(scope.spaceId) }
+const implicitHome = { index: home, scopeRef: 'east' }
+const explicitHome = { ...implicitHome, spaceId: scope.spaceId }
+
+// The original v1 writer included the optional Files route in each target.
+function legacyRow(scope: 'east' | 'north', file: FileReadResource, spaceId?: string) {
+  const target = hash(JSON.stringify([spaceId, file.hostId, file.workspaceId, file.workspacePath,
+    file.zoneId, file.zonePath, file.logicalDirectory, file.path, path]))
+  const source = hash(JSON.stringify('legacy-' + scope))
+  const ticket = hash(JSON.stringify([source, target, scope, 'replace', hash(sharedIndex)]))
+  const revision = scope === 'north' ? hash(start) : null
+  const marker = { scope, path, ticket, kind: 'replace', source, target, omitted: false, revision }
+  const label = revision ? '[north](<' + path + '>) (check before use)' : 'east (pending)'
+  return { ticket, line: '- ' + label + ' <!-- amux-memory:v1 ' + JSON.stringify(marker) + ' -->' }
+}
+
+it.each([[true, false], [false, true], [true, true], [false, false]])('honors mixed v1 Home Zone tickets (explicit request %s, old ticket %s)', async (explicit, oldExplicit) => {
+  const address = explicit ? explicitHome : implicitHome
+  const f = fixture(address)
+  const east = legacyRow('east', home, oldExplicit ? scope.spaceId : undefined)
+  const neighbor = legacyRow('north', home, oldExplicit ? undefined : scope.spaceId)
+  const finish = { ...address, action: 'finish' as const, ticket: east.ticket, draft: f.draft(),
+    preserve: [{ scopeRef: 'north', text: other }] }
+  f.data.set(index, east.line + '\n' + legacyRow('north', home, 'another-space').line)
+  expect(await f.submit(finish)).toMatchObject({ status: 'conflict', code: 'UNCONFIRMED_NEIGHBOR' })
+  expect(f.calls).toEqual(['read MEMORY.md'])
+  f.data.set(index, east.line + '\n' + neighbor.line)
+  expect(await f.inspect()).toMatchObject({ status: 'pending', ticket: east.ticket })
+  expect(await f.submit(finish)).toMatchObject({ status: 'current', ticket: east.ticket })
+  expect(f.body(path)).toBe('东区周五\n' + other)
+  expect(await f.submit({ ...address, scopeRef: 'north', action: 'inspect' }))
+    .toMatchObject({ status: 'current', ticket: neighbor.ticket, entryRevision: hash(f.body(path)) })
+})
+
+it('registers the same new Home Zone target with or without its own Space', async () => {
+  const a = fixture(implicitHome), b = fixture(explicitHome)
+  const first = await a.submit(a.begin())
+  expect(first.status).toBe('pending')
+  expect(await b.submit(b.begin())).toMatchObject({ status: 'pending', ticket: first.ticket })
+  expect(b.body(index)).toBe(a.body(index))
+})
+
+it('keeps v1 Home Zone compatibility local to the verified original and its own Space', async () => {
+  const workspace = { ...home, zoneId: workspaceZoneId(scope.spaceId, home.workspaceId) }
+  const noncanonical = { ...home, zoneId: ' ' + home.zoneId }
+  for (const [address, old] of [
+    [{ ...explicitHome, spaceId: 'another-space' }, legacyRow('east', home)],
+    [implicitHome, legacyRow('east', home, 'another-space')],
+    [{ ...explicitHome, index: workspace }, legacyRow('east', workspace)],
+    [{ ...implicitHome, index: workspace }, legacyRow('east', workspace, scope.spaceId)],
+    [{ ...explicitHome, index: noncanonical }, legacyRow('east', noncanonical)],
+    ...[{ hostId: 'remote' }, { workspaceId: 'other' }, { workspacePath: '/copy' }, { zonePath: '/copy' },
+      { zoneId: homeZoneId('other') }, { logicalDirectory: 'other' }, { path: 'other/MEMORY.md' }]
+      .map(change => [explicitHome, legacyRow('east', { ...home, ...change })] as const)
+  ] as const) {
+    const f = fixture(address)
+    f.data.set(index, old.line)
+    expect(await f.inspect()).toMatchObject({ status: 'unknown', recall: 'hold', code: 'CHANGED_ORIGINAL' })
+    expect(f.calls).toEqual(['read MEMORY.md'])
+  }
+})
+
 it('binds a shared-note edit and its retry to the ticket row, even without a neighbor check', async () => {
   const f = fixture()
   f.data.set(index, sharedIndex)
