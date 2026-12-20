@@ -648,7 +648,8 @@ it.runIf(business).each([0, 128])('a lost Region close reply preserves the draft
     return files.read(workspace, path)
   })
   // Let the recovered Renderer finish staging its selection before the independent edit.
-  await (await import('../src/renderer/src/store.js')).checkpointSpatialWorkbench()
+  const renderer = await import('../src/renderer/src/store.js')
+  await renderer.checkpointSpatialWorkbench()
   const saved = (await f.spatial.readForLayout())!
   expect(saved.graph.regions.some(region => region.regionId === target.regionId)).toBe(false)
   await f.spatial.commitLayout({ expectedRevision: saved.revision, graph: original })
@@ -668,6 +669,9 @@ it.runIf(business).each([0, 128])('a lost Region close reply preserves the draft
   expect((await inspect())?.outcome).toBe('unknown')
   expect(f.stops).not.toHaveBeenCalled()
   expect((await f.native.client.status(f.run.runId)).state.type).toBe('running')
+  // The remote reopen stages another save. Drain it before disposing its private storage.
+  await renderer.prepareRendererUpdate('quit')
+  await f.user.flushDiagnostics()
 })
 
 it.runIf(business)('CLI closes the saved unplaced Tab and rejects its earlier plan once another real occurrence appears', async () => {
