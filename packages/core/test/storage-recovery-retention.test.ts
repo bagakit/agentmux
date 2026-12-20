@@ -39,6 +39,13 @@ function open(directory: string, sources: RecoverySource[], initialCount?: numbe
   owners.push(owner)
   return owner
 }
+async function expectLastPoint(owner: AgentMuxStorageRecovery, generationId: string) {
+  const point = owner.status().lastGeneration
+  expect(point?.generationId).toBe(generationId)
+  const inspected = await owner.inspect(generationId)
+  expect(point).toMatchObject({ manifestHash: inspected.manifestHash, memberCount: inspected.memberCount, gaps: inspected.gaps })
+  expect(point).not.toHaveProperty('coverage')
+}
 async function fixture(initialCount?: number) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-retention-')))
   roots.push(root)
@@ -212,6 +219,17 @@ it('preserves the most recent complete point when the requested ordinary point h
   expect(plan.extraRetainedGenerations).toEqual([{ generationId: complete.generationId, createdAt: complete.createdAt, reasons: ['latest-complete'] }])
   expect((await owner.retentionApply(plan)).policy.ordinaryGenerations).toBe(1)
   expect((await owner.inspect(complete.generationId)).manifestHash).toBe(complete.manifestHash)
+
+  // A clock rollback protects the new receipt for its publication sweep only.
+  vi.mocked(Date.now).mockReturnValue(complete.createdAt - 60_000)
+  const backdated = await f.capture('backdated partial', owner)
+  await expectLastPoint(owner, backdated.generationId)
+  const keep = await owner.retentionPreview({ ordinaryGenerations: 1 })
+  faults.observedManifest = join(f.directory, 'generations', partial.generationId + '.json')
+  const cleanup = await owner.retentionApply(keep)
+  expect(faults.manifestReads).toBe(1)
+  expect(cleanup.removedGenerationIds).toEqual([backdated.generationId])
+  await expectLastPoint(owner, partial.generationId)
 })
 
 it.each([false, true])('preserves missing native history across an offline Session import and a cold retention sweep (supplement = %s)', async supplement => {
@@ -243,21 +261,55 @@ it.each([false, true])('preserves missing native history across an offline Sessi
   // A newer Session-only cut lets Core verify the original native binding.
   if (supplement) await importer.capture()
   const imported = await importer.importSessionBackup({ sourcePath: offline.path, sha256: (await hashRecoveryFile(offline.path)).sha256 })
+  expect(imported.gaps).toEqual([{ sourceId: sessions.id, code: 'RECOVERY_IMPORTED_ORIGINAL_PARTIAL_COVERAGE' }])
+  await expectLastPoint(importer, imported.generationId)
   const plan = await importer.retentionPreview(policy)
   const retained = plan.extraRetainedGenerations.find(point => point.sources?.some(source => source.sourceId === native.id))
   expect(retained).toMatchObject({ ...(supplement ? { proposed: true } : { generationId: original.generationId }),
     sources: [{ sourceId: native.id, latestComplete: false, memberCount: 1 }] })
   expect((await importer.retentionApply(plan)).reclaimedBytes).toBe(0)
+  await expectLastPoint(importer, imported.generationId)
   const generation = await importer.inspect(retained!.generationId)
   await importer.dispose()
 
   const cold = open(f.directory, [native, sessions])
+  cold.start({ automatic: false })
+  await vi.waitFor(() => expect(cold.status().lastGeneration?.generationId).toBe(imported.generationId))
   await cold.retentionApply(await cold.retentionPreview(policy))
   expect((await cold.inspect(imported.generationId)).manifestHash).toBe(imported.manifestHash)
   const request = { operationId: 'restore-native', generationId: generation.generationId, manifestHash: generation.manifestHash }
   expect((await cold.restorePreflight(request)).state).toBe('prepared')
   expect((await cold.restoreApply(request.operationId)).state).toBe('complete')
   expect(await readFile(f.original, 'utf8')).toBe('only retained transcript')
+})
+
+it('keeps an offline import visible without using it as the live Session baseline', async () => {
+  const f = await fixture()
+  const live = new AgentMuxFileAgentSessionStore(join(f.root, 'live.sqlite'))
+  const offline = new AgentMuxFileAgentSessionStore(join(f.root, 'offline.sqlite'))
+  for (const store of [live, offline]) await store.initializeRuntimeAddress(async () => ({ runtimeId: namespace, signerPublicKey: null }))
+  const sessions = sessionRecoverySource(live)
+  const owner = open(f.directory, [sessions, f.source], 5)
+  const database = async (id: string) => (await owner.readManifest(id)).manifest.sources
+    .find(source => source.id === sessions.id)?.members.find(member => member.kind === 'session-database')?.sha256
+  const before = await f.capture('unchanged', owner)
+  const original = await database(before.generationId)
+  const imported = await owner.importSessionBackup({ sourcePath: offline.path, sha256: (await hashRecoveryFile(offline.path)).sha256 })
+  expect(original).toBeDefined()
+  expect(await database(imported.generationId)).not.toBe(original)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  owner.changed(f.source.id)
+  vi.advanceTimersByTime(30_000)
+  expect(owner.status().state).toBe('capturing')
+  expect((await owner.capture({ changedOnly: true })).generationId).toBe(before.generationId)
+  await expectLastPoint(owner, imported.generationId)
+
+  await writeFile(f.original, 'updated')
+  owner.changed(f.source.id)
+  const next = await owner.capture({ changedOnly: true })
+  expect(next.gaps).toEqual([])
+  expect(await database(next.generationId)).toBe(original)
+  await expectLastPoint(owner, next.generationId)
 })
 
 it.each(['failed', 'pending'] as const)('keeps a %s source gap through omissions until a complete observation', async failure => {

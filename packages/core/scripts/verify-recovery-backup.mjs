@@ -172,7 +172,11 @@ try {
     const reuse = 'storage-recovery-session-reuse.config.mts'
     const retention = 'storage-recovery-retention.config.mts'
     await tests('ordinary-retention', null, 'keeps only the newest ordinary point|retires the former default', retention, 2)
-    variants.push(['backup-default-two', 'keeps only the newest ordinary point', retention],
+    await tests('recovery-status', null, 'most recent complete point|preserves missing native history|offline import visible', retention, 4)
+    variants.push(['keep-removed-status', 'most recent complete point', retention],
+      ['reuse-offline-import', 'offline import visible', retention],
+      ['hide-import-on-observation', 'offline import visible', retention],
+      ['backup-default-two', 'keeps only the newest ordinary point', retention],
       ['backup-break-rollback', 'keeps only the newest ordinary point', retention],
       ['backup-retain-second', 'retires the former default', retention],
       ['backup-shrink-confirmed', 'retires the former default', retention])
