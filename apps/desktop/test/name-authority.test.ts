@@ -372,6 +372,8 @@ describe('name authority at its durable boundary and real projection consumers',
       control: { kind: 'agent', hostId: 'local', agentSessionId: captured.agentSessionId!, run: { runId: 'private-created-run' } } }
     release({ created: projectDesktopRecoverySession(agentCreationFixture(session)), projectionFailures: [], session, timeline: { agentSessionId: session.id, revision: 0, items: [] } })
     await launching
+    // The launch resolves before its final spatial write. Check the persisted result before teardown.
+    await prepareRendererUpdate()
     expect(useAppStore.getState().agentNames[session.id]).toBeUndefined()
     expect(useAppStore.getState().tabs[launcher.id]!.name).toBeUndefined()
     expect(useAppStore.getState().tabs[launcher.id]!.regions[launcher.layout.activeRegionId]).toMatchObject({ kind: 'agent', phase: 'attached', sessionId: session.id })
