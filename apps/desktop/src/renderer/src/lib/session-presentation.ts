@@ -60,7 +60,8 @@ class SessionPresentationIndex {
 const sessionIndexes = new WeakMap<readonly SessionSnapshot[], SessionPresentationIndex>()
 const sessionReplacements = new WeakMap<readonly SessionSnapshot[], { before: WeakRef<readonly SessionSnapshot[]>; position: number }>()
 type SessionPaths = {
-  paths: ReadonlyMap<string, ReadonlyMap<string, readonly SessionSnapshot[]>>
+  paths: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>
+  rows: Map<readonly number[], readonly SessionSnapshot[]>
   children: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>
 }
 const pathIndexes = new WeakMap<readonly SessionSnapshot[], SessionPaths>()
@@ -138,6 +139,14 @@ function sameFieldsExcept<T extends object>(before: T, after: T, except: (key: k
     if (!Object.hasOwn(before, key) && !except(key)) return false
   }
   return true
+}
+
+/** A timeline append can advance only the receipt clock. An identical
+ * replacement can signal expiry and must still reach the observation owner. */
+export function onlyAgentSessionClockChanged(before: SessionSnapshot, after: SessionSnapshot): boolean {
+  return before.kind === 'agent' && after.kind === 'agent' &&
+    (before.updatedAt !== after.updatedAt || before.agentSessionUpdatedAt !== after.agentSessionUpdatedAt) &&
+    sameFieldsExcept(before, after, key => key === 'updatedAt' || key === 'agentSessionUpdatedAt')
 }
 
 // Short status events can omit the turn. Diagnostic text never establishes its identity.
@@ -382,6 +391,12 @@ export function replaceSessionPresentationAt(sessions: SessionSnapshot[], positi
     // Bind existing positions to the new array. Earlier readers keep their own snapshot.
     sessionIndexes.set(updated, new SessionPresentationIndex(updated, positions))
   }
+  const paths = pathIndexes.get(sessions)
+  if (paths && current.hostId === next.hostId && current.workspacePath === next.workspacePath) {
+    // A status or timeline update preserves directory membership. Only the
+    // positions are shared. Materialized rows belong to this exact snapshot.
+    pathIndexes.set(updated, { ...paths, rows: new Map() })
+  }
   sessionReplacements.set(updated, { before: new WeakRef(sessions), position })
   return presentedAgentId(current) === presentedAgentId(next) && current.control.hostId === next.control.hostId
     ? retainAgentPresentationPositions(sessions, updated) : updated
@@ -402,24 +417,33 @@ export function sessionPresentationReplacementOwner(before: readonly SessionSnap
 function indexSessionPaths(sessions: readonly SessionSnapshot[]): SessionPaths {
   let indexed = pathIndexes.get(sessions)
   if (!indexed) {
-    const byHost = new Map<string, Map<string, SessionSnapshot[]>>()
+    const byHost = new Map<string, Map<string, number[]>>()
     const childrenByHost = new Map<string, Map<string, Set<string>>>()
-    for (const session of sessions) {
-      const host = byHost.get(session.hostId) ?? new Map<string, SessionSnapshot[]>()
-      const atPath = host.get(session.workspacePath) ?? []
-      atPath.push(session); host.set(session.workspacePath, atPath); byHost.set(session.hostId, host)
-      const parent = session.workspacePath.slice(0, Math.max(session.workspacePath.lastIndexOf('/'), session.workspacePath.lastIndexOf('\\')))
-      const children = childrenByHost.get(session.hostId) ?? new Map<string, Set<string>>()
+    let position = 0
+    for (const { hostId, workspacePath } of sessions) {
+      const host = byHost.get(hostId) ?? new Map<string, number[]>()
+      const atPath = host.get(workspacePath) ?? []
+      atPath.push(position++); host.set(workspacePath, atPath); byHost.set(hostId, host)
+      const parent = workspacePath.slice(0, Math.max(workspacePath.lastIndexOf('/'), workspacePath.lastIndexOf('\\')))
+      const children = childrenByHost.get(hostId) ?? new Map<string, Set<string>>()
       const atParent = children.get(parent) ?? new Set<string>()
-      atParent.add(session.workspacePath); children.set(parent, atParent); childrenByHost.set(session.hostId, children)
+      atParent.add(workspacePath); children.set(parent, atParent); childrenByHost.set(hostId, children)
     }
-    indexed = { paths: byHost, children: childrenByHost }; pathIndexes.set(sessions, indexed)
+    indexed = { paths: byHost, children: childrenByHost, rows: new Map() }; pathIndexes.set(sessions, indexed)
   }
   return indexed
 }
 
 export function sessionPresentationsAtPath(sessions: readonly SessionSnapshot[], hostId: string, path: string): readonly SessionSnapshot[] {
-  return indexSessionPaths(sessions).paths.get(hostId)?.get(path) ?? NO_SESSIONS
+  const index = indexSessionPaths(sessions)
+  const positions = index.paths.get(hostId)?.get(path)
+  if (!positions) return NO_SESSIONS
+  let rows = index.rows.get(positions)
+  if (!rows) {
+    rows = positions.map(position => sessions[position]!)
+    index.rows.set(positions, rows)
+  }
+  return rows
 }
 
 /** Original direct-child directories only; membership remains the resource owner's decision. */

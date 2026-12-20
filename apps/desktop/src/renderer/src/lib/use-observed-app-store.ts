@@ -124,6 +124,7 @@ type WorkfaceField = 'config' | 'agentComposerHistory' | 'agentOperations' | 'co
   'mailboxNotificationIntents' | 'mailboxNotificationFeedback' | 'mailboxNotificationHistory' |
   'workbenchSpaceSelection' | 'spaceObjectIcons' | 'layouts' | 'documents' | 'dirtyDocuments' | 'mountedSpaceInputs' | 'tabs'
 const fieldReaders = new Map<WorkfaceField, Set<Listener>>()
+const directoryReaders = new Map<string, Set<Listener>>()
 const composerCaretReaders = new Map<string | undefined, Set<Listener>>()
 const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener>; goalKey?: string | undefined; zoneId?: string | undefined }>()
 // One group per shared reader. Only primary visible Panes consume navigation.
@@ -483,6 +484,21 @@ function notify(current: State, previous: State): void {
     for (const candidate of current.recoveryCandidates) if (!after.has(candidate.agentSessionId)) after.set(candidate.agentSessionId, candidate)
     for (const id of sessionFactReaders.keys()) if (before.get(id) !== after.get(id)) addSession(id)
   }
+  if (directoryReaders.size && current.sessions !== previous.sessions) {
+    const slot = sessionPresentationReplacementPosition(previous.sessions, current.sessions)
+    // A move invalidates both directories. A structural replacement can add
+    // or remove any member, so recheck every mounted directory once.
+    const listeners = new Set<Listener>()
+    if (slot === undefined) {
+      for (const readers of directoryReaders.values()) for (const reader of readers) listeners.add(reader)
+    } else {
+      for (const { hostId, workspacePath } of [previous.sessions[slot]!, current.sessions[slot]!]) {
+        const readers = directoryReaders.get(directorySessionKey(hostId, workspacePath))
+        if (readers) for (const reader of readers) listeners.add(reader)
+      }
+    }
+    for (const listener of listeners) listener()
+  }
   for (const scope of changed) for (const listener of listenersByScope.get(scope)?.listeners ?? []) listener()
   for (const reader of changedReaders ?? []) reader()
   for (const [key, readers] of fieldReaders) {
@@ -593,7 +609,7 @@ function retainSubscription(release: () => void) {
   unsubscribe ??= useAppStore.subscribe(notify)
   return () => {
     release()
-    if (!listenersByScope.size && !listenersByReceipt.size && !fieldReaders.size && !composerCaretReaders.size) {
+    if (!listenersByScope.size && !listenersByReceipt.size && !fieldReaders.size && !composerCaretReaders.size && !directoryReaders.size) {
       unsubscribe?.()
       unsubscribe = undefined
     }
@@ -613,6 +629,20 @@ function subscribeKey<K>(index: Map<K, Set<Listener>>, key: K, listener: Listene
   return retainSubscription(() => {
     if (readers.delete(listener) && !readers.size) index.delete(key)
   })
+}
+
+// Match raw presentation facts exactly, including partially observed directories.
+export function directorySessionKey(hostId: string, path: string) {
+  return JSON.stringify([hostId, path])
+}
+
+export function useObservedDirectorySessions<T>(keys: readonly string[], active: boolean, select: (sessions: State['sessions']) => T) {
+  const subscribe = useCallback((listener: Listener) => {
+    const release = keys.map(key => subscribeKey(directoryReaders, key, listener))
+    return () => { for (const dispose of release) dispose() }
+  }, [keys])
+  const snapshot = () => select(useAppStore.getState().sessions)
+  return useSyncExternalStore(active ? subscribe : inactiveSubscription, snapshot, snapshot)
 }
 
 export function subscribeComposerCaret(regionId: string | undefined, listener: Listener) {

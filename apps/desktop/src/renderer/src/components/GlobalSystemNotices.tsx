@@ -14,7 +14,7 @@ import { groupNotifications, notificationCategories, notificationTimestamp, type
 import { createSessionServiceNoticeSelector } from '../lib/session-service-notices'
 import { agentStatusRefreshAt } from '../lib/agent-status-decay'
 import { observeAgentSession } from '../lib/agent-observation'
-import { sessionPresentationReplacementPosition } from '../lib/session-presentation'
+import { onlyAgentSessionClockChanged, sessionPresentationReplacementPosition } from '../lib/session-presentation'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { runEndedByRuntimeRestart, sessionExitPresentation } from '../lib/session-recovery-banner'
 import { SessionRunEndedActions } from './SessionRunEndedActions'
@@ -101,25 +101,12 @@ function useBellPopoverPosition(open: boolean, document: ReturnType<typeof useWo
   }, [open, document])
 }
 
-/** A Session snapshot and a status event can arrive in either order. The retained
- * semantic fact can change a notice even while the display stays disconnected. */
-function noticeSessionChange(before: SessionSnapshot, current: SessionSnapshot) {
-  let change: 'clock' | 'status' | undefined
-  for (const key of Object.keys(before)) {
-    const field = key as keyof SessionSnapshot
-    if (Object.hasOwn(current, key) && Object.is(before[field], current[field])) continue
-    if (key === 'status' || key === 'semanticStatus') change = 'status'
-    else if (key === 'updatedAt' || key === 'agentSessionUpdatedAt') change ??= 'clock'
-    else return
-  }
-  for (const key of Object.keys(current)) {
-    if (Object.hasOwn(before, key)) continue
-    if (key !== 'semanticStatus') return
-    change = 'status'
-  }
-  // Identical clock-expiry clones and ended Run actions still need a full refresh.
-  if (change === 'status' && runEndedByRuntimeRestart(current)) return
-  return change
+// The inbox also uses these facts outside the projected notices, for displaced
+// Sessions, event labels and navigation. Ended Runs carry their own actions.
+function sameNoticeOwner(before: SessionSnapshot, current: SessionSnapshot): boolean {
+  return before.kind === current.kind && before.id === current.id && before.hostId === current.hostId &&
+    before.control === current.control && before.label === current.label &&
+    !runEndedByRuntimeRestart(before) && !runEndedByRuntimeRestart(current)
 }
 
 function createNoticeSessionsSelector(project: (session: SessionSnapshot, observed?: ReturnType<typeof observeAgentSession>) => ServiceNoticeItem[]) {
@@ -145,9 +132,12 @@ function createNoticeSessionsSelector(project: (session: SessionSnapshot, observ
     if (presented && rows && before && fresh) {
       const slot = sessionPresentationReplacementPosition(before, sessions)
       if (slot !== undefined) {
-        const current = sessions[slot]!
-        const change = noticeSessionChange(before[slot]!, current)
-        if (change === 'clock' || change === 'status' && dequal(rows[slot], read(current, now))) return presented
+        const prior = before[slot]!, current = sessions[slot]!
+        // A full Session can advance activity, binding and usage together.
+        // Reproject the one changed owner, including its new expiry, before
+        // deciding whether another inbox commit is necessary.
+        if (sameNoticeOwner(prior, current) &&
+          (onlyAgentSessionClockChanged(prior, current) || dequal(rows[slot], read(current, now)))) return presented
       }
     }
     rows = undefined

@@ -9,7 +9,7 @@ import { agentDisplayName, type WorkbenchTab } from './workbench-tabs'
 import { workbenchAgentFactsFor } from './workbench-tab-presentation'
 import { regionSurfaceLabel } from './region-display-name'
 import { isSessionSurface } from './workbench-surface-kinds'
-import { useObservedAppStore } from './use-observed-app-store'
+import { directorySessionKey, useObservedAppStore, useObservedDirectorySessions } from './use-observed-app-store'
 import { moteDefaultExecutor } from './mote-quick-preferences'
 import { scratchTopicsForWorkspace, scratchTopicKind } from './scratch-topic-snapshots'
 
@@ -125,13 +125,27 @@ export function recordForSessionIds<T>(record: Readonly<Record<string, T>>, ids:
 
 /** Exact registered directories consume the original shared Host/path projection, including worktrees. */
 export function useDirectorySessions(directories: readonly Pick<WorkspaceRecord, 'hostId' | 'path'>[], active = true) {
-  const scope = useMemo(() => JSON.stringify([...new Set(directories.map(directory => JSON.stringify([directory.hostId, directory.path])))].sort()), [directories])
-  const current = useAppStore(useShallow(state => {
-    if (!active) return null
-    if (directories.length === 0) return []
-    const owned = directories.flatMap(directory => sessionPresentationsAtPath(state.sessions, directory.hostId, directory.path))
-    return [...new Map(owned.map(session => [session.id, session])).values()]
-  }))
+  const keys = useMemo(() => [...new Set(directories.map(({ hostId, path }) => directorySessionKey(hostId, path)))].sort(), [directories])
+  const scope = useMemo(() => JSON.stringify(keys), [keys])
+  const select = useMemo(() => {
+    let previous: WeakRef<readonly SessionSnapshot[]> | undefined
+    let selected: SessionSnapshot[] = []
+    const singleHost = directories.every(directory => directory.hostId === directories[0]!.hostId)
+    return (sessions: readonly SessionSnapshot[]) => {
+      if (!active) return null
+      if (!directories.length || previous?.deref() === sessions) return selected
+      previous = new WeakRef(sessions)
+      const members = new Map<string, SessionSnapshot>()
+      for (const { hostId, path } of directories) {
+        for (const session of sessionPresentationsAtPath(sessions, hostId, path)) {
+          // A cross-device group can contain two subjects sharing the same SID.
+          members.set(singleHost ? session.id : JSON.stringify([hostId, session.id]), session)
+        }
+      }
+      return selected = [...members.values()]
+    }
+  }, [active, directories])
+  const current = useObservedDirectorySessions(keys, active, useShallow(select))
   return useRetainedSessionPresentation(scope, current)
 }
 
