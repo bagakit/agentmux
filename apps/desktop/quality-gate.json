@@ -634,6 +634,8 @@
     "focus-history-window": "apps/desktop/test/focus-history-search.test.tsx",
     "focus-agent-navigation": "apps/desktop/test/focus-agent-navigation.test.tsx",
     "focus-ticket-reading": "apps/desktop/test/focus-goal-relations.test.tsx",
+    "focus-clip-mail": "apps/desktop/test/focus-clip-mail.test.tsx",
+    "focus-timeline-mail": "apps/desktop/test/focus-timeline-mail.test.ts",
     "focus-message-reading": "apps/desktop/test/focus-card-message-connections.test.tsx",
     "focus-relation-placement": "apps/desktop/test/focus-creation-placements.test.tsx",
     "focus-creation-terminal-capture": "apps/desktop/scripts/fixtures/focus-source-unification/creation-relations.cjs",
@@ -1682,6 +1684,8 @@
       "original-session-filter",
       "focus-live-order",
       "focus-reading-withdrawal",
+      "focus-clip-mail",
+      "focus-timeline-mail",
       "focus-source-device",
       "focus-group-counts",
       "focus-group-changes",
@@ -1875,6 +1879,8 @@
       "focus-history-storage",
       "focus-session-retention",
       "focus-reading-withdrawal",
+      "focus-clip-mail",
+      "focus-timeline-mail",
       "focus-source-isolation",
       "recall-reading-points",
       "idle-run-residency",
@@ -1894,5 +1900,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "7792e62af0e37f6320914994f49d06d73b4db8db085f2e487073d5c81040ab09"
+  "revision": "6685e8ab185907d87bd242453d9ef9023542d5004dc19f70dca6bfc0bd108f66"
 }

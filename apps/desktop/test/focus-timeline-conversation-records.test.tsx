@@ -365,6 +365,164 @@ async function searchRecords(value: string) {
   })
 }
 
+it('timeline search locates only loaded, timed matches and restores the pinned body, reader and original view', async () => {
+  const old = NOW - 8 * HOUR, recent = NOW - HOUR / 2
+  await writeFile(fixture.path, jsonl([
+    native('old', 'assistant', 'Signature before review', old),
+    native('missing', 'assistant', 'Signature time unavailable', null),
+    native('nearby', 'user', 'Keep this surrounding context', NOW - HOUR),
+    native('recent', 'assistant', 'Signature after review', recent),
+    native('later', 'assistant', 'Signature in the future', NOW + HOUR)
+  ]))
+  const select = vi.fn()
+  await render(undefined, select)
+  await wait(() => expect(rawIds()).toEqual(['nearby', 'recent']))
+  const projectHeading = markers()[0]!.closest('.recent-focus__project')!.querySelector<HTMLButtonElement>('.recent-focus__project-heading')!
+  await act(async () => projectHeading.click())
+  expect(projectHeading.getAttribute('aria-expanded')).toBe('false')
+  await records()
+  await wait(() => expect(recordTotal()).toBe(5))
+  const overlayRoot = overlay().querySelector<HTMLElement>('[role="dialog"]')!
+  const locate = () => overlayRoot.querySelector<HTMLButtonElement>('[aria-label="Show on timeline"]')!
+  const timeline = host.querySelector<HTMLElement>('.recent-focus')!
+  const view = () => [timeline.dataset.windowStart, timeline.dataset.windowEnd, timeline.dataset.compression]
+  const originalView = view(), state = useAppStore.getState()
+  const timelineReads = vi.spyOn(api.sessions, 'timeline')
+  const before = reads.mock.calls.length
+  await searchRecords('time unavailable')
+  expect(locate().disabled).toBe(true)
+  await click('[data-record-raw-id="missing"]')
+  const body = overlayRoot.querySelector<HTMLElement>('.recent-focus__message-body')!
+  expect(body.textContent).toContain('Signature time unavailable')
+  await searchRecords('in the future')
+  expect(locate().disabled).toBe(true)
+  await searchRecords('signature')
+  expect(recordTotal()).toBe(4)
+  expect(locate().disabled).toBe(false)
+  const key = (key: string) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  await click('[aria-label="Show on timeline"]')
+  const dock = host.querySelector<HTMLElement>('[aria-label="Timeline search"]')!
+  expect(overlayRoot.hidden).toBe(true)
+  expect(document.activeElement).toBe(dock)
+  expect(projectHeading.getAttribute('aria-expanded')).toBe('true')
+  expect(timelineReads).not.toHaveBeenCalled()
+  const match = () => host.querySelector<HTMLButtonElement>('[data-timeline-match="current"]')!
+  const at = () => Number(host.querySelector<HTMLElement>('[data-match-at]')?.dataset.matchAt)
+  expect(dock.textContent).toContain('1 / 2')
+  expect(at()).toBe(old)
+  expect(match().dataset.messageRawId).toBe('old')
+  expect(Number(timeline.dataset.windowStart)).toBeLessThan(old)
+  expect(Number(timeline.dataset.windowEnd)).toBeGreaterThan(old)
+  await key('ArrowRight')
+  expect(dock.textContent).toContain('2 / 2')
+  expect(match().dataset.messageRawId).toBe('recent')
+  expect(at()).toBe(recent)
+  expect(rawIds()).toContain('nearby')
+  await click('[aria-label="Previous timeline match"]')
+  expect(at()).toBe(old)
+  await click('[aria-label="Next timeline match"]')
+  expect(at()).toBe(recent)
+  await click('[aria-label="Zoom in Focus timeline"]')
+  const scale = host.querySelector<HTMLSelectElement>('[aria-label="Timeline scale"]')!
+  await act(async () => { scale.value = '3'; scale.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(timeline.dataset.compression).toBe('3')
+  expect(useAppStore.getState().focusTimelineWindow).toEqual(state.focusTimelineWindow)
+  expect(useAppStore.getState().timelineScales).toEqual(state.timelineScales)
+  dock.focus()
+  await key('Escape')
+  expect(host.querySelector('[data-timeline-match], [data-match-at]')).toBeNull()
+  expect(dock.isConnected).toBe(false)
+  expect(view()).toEqual(originalView)
+  expect(overlayRoot.hidden).toBe(false)
+  expect(document.activeElement).toBe(locate())
+  expect(overlayRoot.querySelector('.recent-focus__message-body')).toBe(body)
+  expect(overlayRoot.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe('signature')
+  expect(projectHeading.getAttribute('aria-expanded')).toBe('false')
+  expect(recordTotal()).toBe(4)
+  expect(reads).toHaveBeenCalledTimes(before)
+  expect(select).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentFocus).toEqual(state.agentFocus)
+  healthy()
+})
+
+it('timeline search steps inside a dense group, opens the precise hit and keeps the group filter', async () => {
+  // A ruler narrower than two markers groups both records. An unmeasured
+  // zero-width ruler deliberately keeps separate controls until layout.
+  measuredTimeline(32)
+  await writeFile(fixture.path, jsonl([native('outside', 'assistant', 'Repeated outside group', NOW - 8 * HOUR), ...original]))
+  const select = vi.fn()
+  await render(undefined, select)
+  await wait(() => expect(rawIds()).toEqual(['u', 'a']))
+  await click('.recent-focus__message[data-record-count="2"]')
+  await wait(() => expect(recordTotal()).toBe(2))
+  const selectedBeforeSearch = select.mock.calls.length
+  const before = reads.mock.calls.length
+  await searchRecords('Repeated')
+  await click('[aria-label="Show on timeline"]')
+  await click('[aria-label="Next timeline match"]')
+  const current = host.querySelector<HTMLElement>('[data-timeline-match="current"]')!
+  expect(current.dataset.recordCount).toBe('2')
+  await act(async () => current.click())
+  expect(overlay().querySelector('[data-record-raw-id="a"]')?.getAttribute('aria-pressed')).toBe('true')
+  expect(overlay().querySelector('[aria-label="Conversation records Context"]')).toBeNull()
+  await click('[aria-label="Show on timeline"]')
+  expect(host.querySelector('[aria-label="Timed matches"]')?.textContent).toBe('2 / 2')
+  await click('[aria-label="Previous timeline match"]')
+  await click('[aria-label="Read matching record"]')
+  expect(overlay().querySelector('[data-record-raw-id="u"]')?.getAttribute('aria-pressed')).toBe('true')
+  expect(reads).toHaveBeenCalledTimes(before)
+  expect(select).toHaveBeenCalledTimes(selectedBeforeSearch)
+  healthy()
+})
+
+it('timeline search does not subscribe to another participant until normal viewport tracking resumes', async () => {
+  const rows = new Set<Element>()
+  let notify!: IntersectionObserverCallback
+  vi.stubGlobal('IntersectionObserver', class extends IntersectionObserver {
+    constructor(private readonly handler: IntersectionObserverCallback, options?: IntersectionObserverInit) { super(handler, options) }
+    override observe(node: Element) {
+      if (node.matches('.recent-focus__track-content')) { rows.add(node); notify = this.handler }
+    }
+    override unobserve(node: Element) { rows.delete(node) }
+    override disconnect() { if (notify === this.handler) rows.clear() }
+  })
+  const peer = 'outside-initial-viewport'
+  const original = useAppStore.getState().sessions[0]!
+  if (original.kind !== 'agent') throw new Error('The original Session must be an Agent')
+  useAppStore.setState({ sessions: [original, {
+    ...original, id: peer, label: 'Another participant',
+    control: { ...original.control, agentSessionId: peer, run: { runId: 'other-run' } }
+  }] })
+  const journal = vi.spyOn(api.sessions, 'messageEvents').mockImplementation(async ({ agentSessionId }) => ({
+    hostId: 'local', participantSessionId: agentSessionId, incarnation: 'timeline-search', events: [], throughSequence: 0,
+    afterSequence: 0, latest: true, beforeSequence: null, messageId: null, broadcastOperationId: null, nextAfterSequence: null, nextBeforeSequence: null
+  }))
+  const expose = (id: string) => act(async () => {
+    expect([...rows].map(node => node.parentElement?.dataset.focusTimelineId)).toContain(id)
+    notify([...rows].map(target => ({
+      target, isIntersecting: target.parentElement?.dataset.focusTimelineId === id
+    } as IntersectionObserverEntry)), {} as IntersectionObserver)
+  })
+  const participants = () => journal.mock.calls.map(([subject]) => subject.agentSessionId)
+  await render()
+  await wait(() => expect(rawIds()).toEqual(['u', 'a']))
+  await expose(ID)
+  await wait(() => expect(participants()).toContain(ID))
+  await records()
+  await searchRecords('Repeated')
+  await click('[aria-label="Show on timeline"]')
+  await expose(peer)
+  expect(participants()).not.toContain(peer)
+  await click('[aria-label="Exit timeline search"]')
+  await expose(ID)
+  expect(participants()).not.toContain(peer)
+  await expose(peer)
+  await wait(() => expect(participants()).toContain(peer))
+  healthy()
+})
+
 it('keeps the latest answer reachable behind a long system tail and all notices searchable in the list', async () => {
   const notices = Array.from({ length: 6 }, (_, index) => ({
     ...native('notice-' + index, 'user', 'Runtime notice ' + index, NOW - HOUR / 2 + index), promptSource: 'system'

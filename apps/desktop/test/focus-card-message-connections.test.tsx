@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useContext } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentMuxMessageEvent, AgentMuxMessageEventReference } from '@agentmux/core'
+import type { AgentMuxMessageEvent, AgentMuxMessageEventReference, AgentTimelineItem } from '@agentmux/core'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { FocusRelations, FocusRelationScope, FocusTrackDemand } from '../src/renderer/src/components/FocusCardRelations'
@@ -959,6 +959,65 @@ it('traces original thread members through a reversed bundle, a different thread
   await key(panel(), 'Escape')
   expect(panel()).toBeNull()
   expect(body).not.toHaveBeenCalled()
+})
+
+it('reads each loaded direct input in the trace and fetches only the explicitly opened original', async () => {
+  timelineGeometry()
+  const at = Date.now(), start = at - 60 * 60_000
+  const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: at, stateEnteredAt: start - 60_000 }
+  const first = { ...outgoing, messageId: 'Fg24QwfXd001', senderRunId: original.control.run.runId, recipientRunId: peer.control.run.runId }
+  const second = { ...first, messageId: 'Fg24QwfXd002' }
+  const reply = { ...incoming, messageId: 'Fg24QwfXd003', replyTo: first.messageId,
+    senderRunId: peer.control.run.runId, recipientRunId: original.control.run.runId }
+  const input = (messageId: string, createdAt: number, content: string): AgentTimelineItem => ({
+    id: 'prompt:' + messageId, agentSessionId: peer.id, authorAgentSessionId: original.id, publicContent: 'confirmed',
+    kind: 'user_message', source: 'user', status: 'complete', createdAt, updatedAt: createdAt, title: 'Request', content,
+    inputRef: { kind: 'message', messageId, agentSessionId: peer.id, expectedRun: peer.control.run }
+  })
+  const items = [input(first.messageId, start + 500, 'Check **signing** with [this log](https://example.invalid)'),
+    input(second.messageId, start + 1_201_000, 'Check the installed version')]
+  useAppStore.setState({ focusTaskLayout: 'list', focusTimelineWindow: { hours: 4, anchor: at },
+    sessions: [original, peer].map(session => ({ ...session, status, semanticStatus: status })),
+    timelines: { [peer.id]: { agentSessionId: peer.id, sourceHostId: peer.hostId, revision: 1, items } } })
+  const answer = { ...event(3, reply), at: start + 2_400_000 }
+  const journal = readJournal(readPage([{ ...event(1, first), at: start }, { ...event(2, second), at: start + 1_200_000 }, answer], 3))
+  const body = vi.spyOn(api.sessions, 'readMessage')
+  await renderFocus()
+  await vi.waitFor(() => expect(relationLine('communication')?.dataset.timelineToAt).toBe(String(items[0]!.createdAt)))
+  const reads = journal.mock.calls.length
+  await act(async () => { relationLine('communication')!.parentElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  const panel = dom.container.querySelector<HTMLElement>('[aria-label="Trace thread"]')!
+  const excerpt = () => panel.querySelector('.focus-trace__excerpt')
+  expect(excerpt()?.textContent).toBe('Check signing with this log')
+  expect(excerpt()?.querySelector('strong')?.textContent).toBe('signing')
+  expect(excerpt()?.querySelector('a, img')).toBeNull()
+  await dom.press('ArrowRight', {}, panel)
+  expect(excerpt()?.textContent).toBe('Check the installed version')
+  const receipt = panel.querySelector('.focus-trace__time time')
+  expect(receipt?.parentElement?.textContent).toContain('Input')
+  expect(receipt?.getAttribute('datetime')).toBe(new Date(items[1]!.createdAt).toISOString())
+  expect(panel.querySelector('.focus-trace__time')?.getAttribute('title')).toContain('Sent ')
+  await dom.click('[aria-label="Zoom in Focus timeline"]')
+  expect(excerpt()?.textContent).toBe('Check the installed version')
+  await dom.press('ArrowRight', {}, panel)
+  expect(panel.textContent).toContain('3 / 3')
+  expect(panel.textContent).toContain('No excerpt available')
+  expect(excerpt()).toBeNull()
+  expect(panel.textContent).toContain('In reply to #1')
+  expect(journal).toHaveBeenCalledTimes(reads)
+  expect(body).not.toHaveBeenCalled()
+
+  journal.mockResolvedValueOnce({ ...readPage([answer], 3), messageId: reply.messageId })
+  body.mockResolvedValueOnce({ hostId: original.hostId, message: {
+    inputOrigin: null, sequence: 3, delivery: { state: 'delivered', at: answer.at },
+    envelope: { ...reply, schema: 'agentmux.a2a.v1', operationId: 'review', correlationId: first.messageId,
+      workspaceId: null, sender: { kind: 'agent-session', agentSessionId: peer.id },
+      recipient: { kind: 'agent-session', agentSessionId: original.id }, createdAt: answer.at, body: 'Verified the running build' }
+  } })
+  await dom.click('[aria-label="Trace thread"] [aria-label="Read original message"]')
+  expect(body).toHaveBeenCalledExactlyOnceWith({ hostId: original.hostId, agentSessionId: original.id }, reply.messageId)
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Verified the running build')
+  expect(dom.draft(original.id)).toBe('Original draft')
 })
 
 it('frames a delayed input on the first jump from an empty project without keeping a visible recipient row', async () => {
