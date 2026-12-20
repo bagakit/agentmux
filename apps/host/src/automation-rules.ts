@@ -41,6 +41,23 @@ export const hookFactSchema = `
   CREATE INDEX IF NOT EXISTS hook_versions ON hook_hits(seq,batch);
   CREATE TABLE IF NOT EXISTS hook_inputs (
     id INTEGER PRIMARY KEY REFERENCES hook_batches(id), inputEpoch TEXT, inputKey TEXT);`
+
+/** Older recipient checks could leave a positive deadline on a frozen batch.
+ * Only repair preparations with an active watch and no submission evidence.
+ * The runner still verifies the original permission, revision, epoch and input. */
+export function restoreHookPreparations(db: DatabaseSync) {
+  if (!db.prepare("SELECT 1 FROM hook_batches WHERE status='unknown' AND due>0 LIMIT 1").get()) return
+  // Older layouts can carry submission facts directly on the batch.
+  const columns = new Set(db.prepare("PRAGMA table_info(hook_batches)").all().map(column => column.name))
+  db.exec(`UPDATE hook_batches SET due=-due
+    WHERE status='unknown' AND due>0 AND threadId IS NULL AND agentSessionId IS NULL
+      ${columns.has('inputKey') ? 'AND inputKey IS NULL' : ''}
+      ${columns.has('inputEpoch') ? 'AND inputEpoch IS NULL' : ''}
+      AND NOT EXISTS (SELECT 1 FROM hook_inputs WHERE id=hook_batches.id AND inputKey IS NOT NULL)
+      AND EXISTS (SELECT 1 FROM context_ready r JOIN hook_watches w ON w.subscription=r.subscription
+        WHERE r.id=hook_batches.id AND r.schedule=hook_batches.rule)`)
+}
+
 export const ruleSchema = `
   CREATE TABLE IF NOT EXISTS hook_delegates (subscription TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS hook_observation (
@@ -275,12 +292,12 @@ export class AutomationRules {
     else if (!revoked) this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND status='unknown' AND due<0").run(-retryAt,id)
   }
 
-  retry(batch:Batch) {
+  retry(batch:DueBatch) {
     const issue = 'Conversation or Home unavailable. Retained for another check.', due = Date.now()+liveIntervalMs
-    const result = this.db.prepare("UPDATE hook_batches SET issue=?,due=? WHERE id=? AND status='pending' AND issue IS NOT ?")
-      .run(issue,due,batch.id,issue)
+    const result = this.db.prepare("UPDATE hook_batches SET issue=?,due=? WHERE id=? AND status='pending' AND due=? AND issue IS NOT ?")
+      .run(issue,due,batch.id,batch.nextAttemptAt,issue)
     if (result.changes) this.notifications.grant('activity', batch.subscription)
-    else this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND status='pending'").run(due,batch.id)
+    else this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND status='pending' AND due=?").run(due,batch.id,batch.nextAttemptAt)
   }
 
   due(now:number) {
@@ -388,10 +405,12 @@ export class AutomationRules {
     db.prepare('INSERT INTO hook_hits VALUES (?,?,?)').run(row.subscription,seq,batch)
   }
 
-  defer(batch:Batch) {
-    const next = Date.now()+1000
-    this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND ((status='pending' AND due<=?) OR (status='unknown' AND due<0))")
-      .run(batch.status==='pending'?next:-next,batch.id,Date.now())
+  defer(batch:DueBatch) {
+    // Collection may have frozen this batch or extended its debounce while we waited.
+    // A stale recipient check cannot move a newer deadline or change its phase.
+    const sign = batch.status === 'pending' ? 1 : -1
+    this.db.prepare('UPDATE hook_batches SET due=? WHERE id=? AND status=? AND due=? AND due!=0')
+      .run(sign*(Date.now()+1000),batch.id,batch.status,sign*batch.nextAttemptAt)
   }
 
   // A second window lets unrelated destinations pass four deferred heads.
