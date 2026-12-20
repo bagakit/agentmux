@@ -14413,6 +14413,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const groupId = tabGroupId ?? captured.layouts[workspaceId]?.activeGroupId
     if (!groupId) throw new Error('Select an exact Note display Group first')
     const launcherId = warmLauncherId({ tabGroupId: groupId, regionId: launcher?.regionId })
+    const submittedDraft = useLauncherState.getState().drafts[launcherId]
     const clickedResource = captured.config?.workspaces.find(item => item.id === workspaceId)
     try { await initializeLauncherState() }
     catch (error) { get().reportWorkbenchSaveFailure(error, 'local-storage'); throw error }
@@ -14445,7 +14446,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ...(projection && launcher ? { presentation: { presentationId: projection.presentationId, entity: projection.entity,
         reference: { displayWorkspaceId: projection.displayWorkspaceId, groupId, tabId: launcher.tabId, regionId: launcher.regionId } } } : {}) }
     const publish = () => useLauncherState.getState().setNoteCreation(launcherId, receipt)
-    publish()
+    useLauncherState.getState().setNoteCreation(launcherId, receipt, retrying ? undefined : submittedDraft)
     let topics: ScratchTopicSnapshot[] = []
     try { if (captured.config?.workspaces.some(item => item.id === SCRATCH_WORKSPACE_ID)) topics = await api.scratch.listTopics(SCRATCH_WORKSPACE_ID) } catch { /* The original birth context remains authoritative; missing discovery cannot choose another directory. */ }
     try {

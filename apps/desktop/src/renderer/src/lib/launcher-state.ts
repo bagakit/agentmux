@@ -1,5 +1,5 @@
 import { dequal } from 'dequal'
-import { editLauncherDraft } from './focus-launch-input'
+import { editLauncherDraft, recoveredLauncherInputId } from './focus-launch-input'
 import type { NoteCreationReceipt } from './note-creation'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { useSyncExternalStore } from 'react'
@@ -68,6 +68,8 @@ export function observeProgressReceipts(launcherId: string, listener: ProgressRe
 }
 
 export type LauncherDraft = { topicRequest?: string | undefined; browser: string; note: string; noteCreation?: NoteCreationReceipt; moteIdea?: MoteIdeaDraft; schedule?: ScheduleDraft;
+  /** Only the original unedited Note body may be consumed by this intent. */
+  noteDraftIntent?: string | undefined
   materials?: MaterialDraft | undefined;
   moteProfile?: MoteProfileDraft | undefined;
   moteQuick?: MoteQuickDraft | undefined;
@@ -107,8 +109,9 @@ export function hasProjectDraft(draft: LauncherDraft | undefined): boolean {
 type LauncherInput = Pick<LauncherDraft, 'prompt' | 'focusTask' | 'names' | 'optionsByProvider'>
 
 function editingInput(draft: LauncherDraft, field: 'prompt' | 'names' | 'optionsByProvider' | 'browser' | 'note') {
+  if (field === 'note') return draft.noteDraftIntent ? { ...draft, noteDraftIntent: undefined } : draft
   const project = draft.focusProject
-  if (field === 'browser' || field === 'note' || !project?.claimed?.[field]) return draft
+  if (field === 'browser' || !project?.claimed?.[field]) return draft
   const { [field]: _edited, ...claimed } = project.claimed
   return { ...draft, focusProject: { ...project, claimed } }
 }
@@ -178,7 +181,7 @@ type LauncherState = {
   placeProjectDraft(from: string, to: string, consumedPlacement?: WorkbenchProjectionSelection): 'placed' | 'empty' | 'occupied' | 'unread'
   copyUtilityDraft(fromLauncherId: string, toLauncherId: string): boolean
   clearAgentInputsIfUnchanged(launcherId: string, submitted: LauncherInput, owner?: { tabId: string; regionId: string }): boolean
-  setNoteCreation(launcherId: string, receipt: NoteCreationReceipt): boolean
+  setNoteCreation(launcherId: string, receipt: NoteCreationReceipt, submitted?: LauncherDraft): boolean
   selectExecutor(workspaceId: string, executorId: string): boolean
   selectMote(topicId: string): boolean
 }
@@ -188,6 +191,38 @@ type LauncherState = {
 let storageReadConfirmed = false
 let reportStorageIssue: (message: string) => void = () => {}
 const unreadUpdates: ((state: LauncherState) => Partial<LauncherState>)[] = []
+// Compare the original with the final replay once. Only owners edited before
+// readback can conflict. Keep text in the existing local Drafts reader, without
+// copying any placement, pending receipt or execution authority to that reader.
+function retainUnreadInputs(original: LauncherState['drafts'], edited: LauncherState['drafts'], replayed: LauncherState['drafts']) {
+  let retained: LauncherState['drafts'] | undefined
+  for (const key in edited) {
+    const before = original[key], after = replayed[key]
+    if (!before || !after || before === after) continue
+    function retain(prompt: string, ...field: string[]) {
+      retained ??= { ...replayed }
+      retained[recoveredLauncherInputId(key, ...field)] = { ...EMPTY_LAUNCHER_DRAFT, prompt,
+        ...(field[0] === 'prompt' && before?.focusTask && { focusTask: before.focusTask }) }
+    }
+    if (before.prompt && (before.prompt !== after.prompt || !dequal(before.focusTask, after.focusTask))) retain(before.prompt, 'prompt')
+    for (const field of ['browser', 'note'] as const) {
+      if (before[field] && before[field] !== after[field]) retain(before[field], field)
+    }
+    for (const field of ['agentName', 'tabName'] as const) {
+      const text = before.names?.[field]
+      if (text && text !== after.names?.[field]) retain(text, field)
+    }
+    if (before.optionsByProvider !== after.optionsByProvider) {
+      for (const [provider, options] of Object.entries(before.optionsByProvider ?? {})) {
+        for (const [option, choice] of Object.entries(options)) {
+          if (choice && choice !== after.optionsByProvider?.[provider]?.[option]) retain(choice, 'option', provider, option)
+        }
+      }
+    }
+  }
+  return retained ?? replayed
+}
+
 export const useLauncherState = create<LauncherState>()(persist((save, get) => {
   const set: typeof save = (update, replace) => {
     if (!storageReadConfirmed) unreadUpdates.push(typeof update === 'function' ? update : () => update)
@@ -376,9 +411,11 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
   },
   setDraft(launcherId, field, value) {
     try {
+      // A reference discovered later belongs only to the original prompt.
+      const focusTask = field === 'prompt' && value.trim() ? get().drafts[launcherId]?.focusTask : undefined
       set(state => ({ persistenceIssue: null, drafts: editLauncherDraft(state.drafts, launcherId, {
         ...editingInput(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT, field), [field]: value,
-        ...(field === 'prompt' && !value.trim() ? { focusTask: undefined } : {})
+        ...(field === 'prompt' && { focusTask })
       }) }))
       return true
     }
@@ -471,9 +508,12 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
     try { set(state => ({ persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), moteIdea: value } } })); return true }
     catch { reportStorageIssue('Idea inputs could not be saved. Current input remains available.'); return false }
   },
-  setNoteCreation(launcherId, receipt) {
+  setNoteCreation(launcherId, receipt, submitted) {
     try { set(state => {
-      const drafts = { ...state.drafts, [launcherId]: { ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), noteCreation: receipt } }
+      const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT
+      const claim = submitted === draft && draft.note === receipt.draft && receipt.status === 'pending'
+      const drafts = { ...state.drafts, [launcherId]: { ...draft, noteCreation: receipt,
+        ...(claim && { noteDraftIntent: receipt.intentId }) } }
       // A Group's in-flight Note keeps its captured target after its Launcher obtains a Region.
       // Every retained view of this exact intent observes its late receipt and same-Note retry.
       for (const [id, draft] of Object.entries(state.drafts)) {
@@ -539,7 +579,7 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
     try { set(state => {
       const draft = state.drafts[fromLauncherId]
       return !draft || fromLauncherId === toLauncherId ? state : { drafts: { ...state.drafts,
-        [toLauncherId]: { browser: draft.browser, note: draft.note, ...(draft.noteCreation ? { noteCreation: draft.noteCreation } : {}),
+        [toLauncherId]: { browser: draft.browser, note: draft.note, ...(draft.noteCreation ? { noteCreation: draft.noteCreation, noteDraftIntent: draft.noteDraftIntent } : {}),
           ...(draft.sourceExecution === undefined ? {} : { sourceExecution: draft.sourceExecution }) } } }
     }); return true }
     catch { reportStorageIssue('Launcher changes could not be saved. Current input remains available.'); return false }
@@ -581,7 +621,9 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
   })),
   merge: (persisted, current) => {
     let restored: LauncherState = { ...current, ...persisted as Partial<LauncherState>, persistenceIssue: null }
+    const original = restored.drafts
     for (const update of unreadUpdates) restored = { ...restored, ...update(restored) }
+    if (unreadUpdates.length && restored.drafts !== original) restored.drafts = retainUnreadInputs(original, current.drafts, restored.drafts)
     return restored
   },
   onRehydrateStorage: () => { storageReadConfirmed = false; return (_state, error) => {

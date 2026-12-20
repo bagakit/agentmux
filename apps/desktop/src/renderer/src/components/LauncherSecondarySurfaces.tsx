@@ -5,6 +5,7 @@ import type { TerminalThemeId, WorkspaceRecord } from '../../../shared/contracts
 import { DESKTOP_ACTIONS } from '../../../shared/desktop-actions'
 import { useAppStore } from '../store'
 import { EMPTY_LAUNCHER_DRAFT, useLauncherState, type LauncherSection, type LauncherSectionMode } from '../lib/launcher-state'
+import type { NoteCreationReceipt } from '../lib/note-creation'
 import { InlineComposer } from '@agentmux/client-ui/components/InlineComposer'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserAddressInput, type BrowserAddressInputHandle } from './BrowserAddressInput'
@@ -135,6 +136,14 @@ export function LauncherSecondarySurfaces({ workspace, locationName, workspacePa
     if (materializeLauncher && !target) return
     return createBrowser(tabGroupId, target, submittedAddress.trim() || 'about:blank')
   }) }
+  function consumeNote(receipt: NoteCreationReceipt | undefined, transferred = false) {
+    if (receipt?.status !== 'written' || !receipt.revealed) return
+    const current = useLauncherState.getState().drafts[launcherId]
+    if (!current || current.note !== receipt.draft) return
+    // A Group copied into a new Region keeps its original object. In a Region
+    // only the submitted intent still owns the body, even after a restart.
+    if (transferred ? current === draft : current.noteDraftIntent === receipt.intentId) setDraft('note', '')
+  }
   function openNote(content?: string) {
     void onRun('note', async () => {
       const target = materializeLauncher ? materializeLauncher() : launcherRef
@@ -143,14 +152,13 @@ export function LauncherSecondarySurfaces({ workspace, locationName, workspacePa
       const references = projection?.selection.filter(reference => reference.displayWorkspaceId === projection.displayWorkspaceId && reference.tabId === launcherRef?.tabId && reference.regionId === launcherRef.regionId)
       if (noteProjection && references?.length !== 1) throw new Error('The exact Note display Group is unconfirmed. Its original draft is retained.')
       const receipt = await createNote(noteProjection ? references![0]!.groupId : tabGroupId, target, content, noteProjection)
-      // A late result must not consume an edit the user made while the note was saving.
-      if (receipt.status === 'written' && receipt.revealed && content !== undefined && useLauncherState.getState().drafts[launcherId]?.note === content) setDraft('note', '')
+      if (content !== undefined) consumeNote(receipt, Boolean(materializeLauncher))
     })
   }
   function recoverNote(retry: boolean) {
     void onRun('note', async () => {
       const receipt = await (retry ? retryCreatedNote(launcherId, projection) : revealCreatedNote(launcherId, projection))
-      if (receipt?.status === 'written' && receipt.revealed && useLauncherState.getState().drafts[launcherId]?.note === receipt.draft) setDraft('note', '')
+      consumeNote(receipt)
     })
   }
   const labels = { terminal: 'Terminal', browser: 'Browser', note: 'Note' }

@@ -3,6 +3,11 @@ import type { LauncherDraft } from './launcher-state'
 
 const locationPrefix = 'focus-project:'
 const pendingPrefix = 'focus-pending:'
+const recoveredPrefix = 'launcher-recovered:'
+
+export function recoveredLauncherInputId(owner: string, ...field: string[]) {
+  return recoveredPrefix + JSON.stringify([owner, ...field, crypto.randomUUID()])
+}
 
 export function pendingFocusInputId(spaceIds: readonly string[]) {
   return pendingPrefix + JSON.stringify([...spaceIds].sort())
@@ -26,7 +31,7 @@ export function earlierTopicInputId(target: FocusLaunchLocation) {
 // A local reader can recover text even when the whole Project is gone.
 // Never decode a historical address into an execution or navigation target.
 function isFocusPrompt(key: string, draft: LauncherDraft | undefined): draft is LauncherDraft & { prompt: string } {
-  return (key.startsWith(locationPrefix) || key.startsWith(pendingPrefix)) && !!draft?.prompt
+  return (key.startsWith(locationPrefix) || key.startsWith(pendingPrefix) || key.startsWith(recoveredPrefix)) && !!draft?.prompt
 }
 
 type Drafts = Record<string, LauncherDraft>
