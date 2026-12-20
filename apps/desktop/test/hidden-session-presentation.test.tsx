@@ -451,6 +451,7 @@ it.for(['agent-status', 'agent-session', 'paired Hook'] as const)('defers %s wor
     } }))
     if (type !== 'agent-status') await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
       type: 'agent-session', session: { ...coreSnapshot(), updatedAt: observedAt,
+        retainedTaskActivityAt: observedAt, taskHistoryRunId: session.control.run.runId,
         ...(type === 'paired Hook' ? { nativeBinding: { source: bindingSource, run: session.control.run, observedAt } } : {}),
         semanticStatus: { state: 'working', source: 'native-hook', observedAt, detail } }
     } }))
@@ -465,6 +466,9 @@ it.for(['agent-status', 'agent-session', 'paired Hook'] as const)('defers %s wor
   for (let sequence = 1; sequence <= updates; sequence++) await publish(sequence)
   const after = rendererPerformance.snapshot().consumers
   const latest = `Working observation ${updates}`
+  if (type !== 'agent-status') expect(useAppStore.getState().sessions[0]).toMatchObject({
+    retainedTaskActivityAt: started + updates, taskHistoryRunId: session.control.run.runId
+  })
   expect(useAppStore.getState().sessions[0]?.status.detail).toBe(latest)
   expect(dom.container.querySelector('[aria-label="Interrupt the current turn"]')).toBeTruthy()
   await show(true)
