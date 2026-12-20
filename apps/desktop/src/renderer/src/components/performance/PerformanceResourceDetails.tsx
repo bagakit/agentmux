@@ -108,14 +108,20 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
     const keys = rows.map(runKey)
     if (!lockedOrder || lockedOrder.length !== keys.length || keys.some((key, index) => key !== lockedOrder[index])) setLockedOrder(keys)
   }
-  const unlockIfIdle = (focus: Node | null = list.current?.ownerDocument.activeElement ?? null) => {
-    if (!list.current?.contains(focus) && !list.current?.querySelector('[data-run-id][open]')) setLockedOrder(null)
+  const selectSort = (next: typeof sort) => {
+    setSort(next)
+    setLockedOrder(null)
   }
-  // Removing a row or switching scopes unmounts <details> without a closing toggle.
-  useLayoutEffect(() => { if (lockedOrder) unlockIfIdle() }, [lockedOrder, scope, visibleCardSignature])
+  const reading = (focus: Node | null = list.current?.ownerDocument.activeElement ?? null) =>
+    list.current?.contains(focus) || list.current?.querySelector('[data-run-id][open]')
+  // An explicit sort replaces the old order. Only rows still being read can pin the new one.
+  useLayoutEffect(() => {
+    if (!reading()) setLockedOrder(null)
+    else if (!lockedOrder) lock()
+  }, [lockedOrder, scope, visibleCardSignature])
   const toggleRun = (key: string, open: boolean) => {
     if (open) { lock(); setSelectedRun(key) }
-    else unlockIfIdle()
+    else if (!reading()) setLockedOrder(null)
   }
   useEffect(() => {
     const source = observation?.process, at = source?.observedAt
@@ -193,9 +199,9 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
         {scope === 'app' && app && app.cpuPercent === null ? <p className="performance-state">CPU unavailable · waiting for a valid interval</p> : null}
         {scope === 'app' ? <PerformanceAttribution observation={observation} paused={!observing} /> : <>
           <div className="performance-section-heading"><strong>Run processes</strong><div className="performance-sort" role="group" aria-label="Sort contributors">
-            <button type="button" aria-pressed={sort === 'cpu'} onClick={() => setSort('cpu')}>CPU</button><button type="button" aria-pressed={sort === 'rss'} onClick={() => setSort('rss')}>RSS</button></div></div>
+            <button type="button" aria-pressed={sort === 'cpu'} onClick={() => selectSort('cpu')}>CPU</button><button type="button" aria-pressed={sort === 'rss'} onClick={() => selectSort('rss')}>RSS</button></div></div>
           <div className="performance-table-head"><span>Run + children</span><span>CPU · 10s peak</span><span>Latest RSS</span></div>
-          <div ref={list} className="performance-run-list" onFocusCapture={lock} onBlurCapture={event => unlockIfIdle(event.relatedTarget)}>
+          <div ref={list} className="performance-run-list" onFocusCapture={lock} onBlurCapture={event => { if (!reading(event.relatedTarget)) setLockedOrder(null) }}>
             {rows.map(run => <RunRow key={runKey(run)} run={run} active={active} current={current} maximumRss={maximumRss}
               facts={cardFacts.get(toolkitAgentCardKey({ kind: 'run', hostId: run.hostId, runId: run.runId }))} onToggle={toggleRun} onNavigate={navigate}
               navigationError={navigationError?.key === runKey(run) ? navigationError.message : undefined} basis={observation?.units.cpuBasis} />)}</div>
