@@ -952,6 +952,13 @@ export class DeviceWorkfaceStore {
     return this.update(record => ({ ...record,
       modelIntents: record.modelIntents?.filter(item => item.request.operationId !== operationId) ?? [] }), expectedRecordId, undefined, undefined, false)
   }
+  snapshotPostureIntents(runtimeId: string, sessionId: string, runId: string, providerId: string) {
+    this.refresh()
+    const intents = this.value.postureIntents?.filter(({ runtimeId: owner, request: { target } }) =>
+      owner === runtimeId && target.hostId === 'local' && target.agentSessionId === sessionId &&
+      target.expectedRun.runId === runId && target.providerId === providerId)
+    return { recordId: this.value.recordId ?? null, intents: intents?.map(parseMobilePostureIntent) ?? [] }
+  }
   retainPostureIntent(intent: MobilePostureIntent, expectedRecordId: string | null) {
     const captured = parseMobilePostureIntent(intent), key = mobilePostureIntentKey(captured)
     const find = (record: DeviceWorkface) => record.postureIntents?.find(item => mobilePostureIntentKey(item) === key)

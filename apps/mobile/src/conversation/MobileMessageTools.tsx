@@ -1,5 +1,5 @@
 import { MobileNotice } from '../notices/MobileNotice'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentPostureControl } from '@agentmux/core'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { matchingComposerCommandGroups } from '@agentmux/client-ui/composer-command-candidates'
@@ -8,37 +8,49 @@ import { ComposerLayoutToggle, type ComposerToolPhase } from '@agentmux/client-u
 import { SearchChoiceDialog, SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
 import * as DropdownMenu from '@agentmux/client-ui/components/HoverDropdownMenu'
 
-export function MobilePosturePicker({ control, statusUnconfirmed, disabled, onSet }: {
-  control: AgentPostureControl | undefined
+export function MobilePosturePicker({ control, statusUnconfirmed, actionFor }: {
+  control: AgentPostureControl
   statusUnconfirmed: boolean
-  disabled?: boolean
-  onSet(modeId: string): void
+  actionFor(modeId: string): { operationId?: string | undefined; originalLabel?: string | undefined; staleDeclaration: boolean; select(): void }
 }) {
-  const [open, setOpen] = useState(false)
   const statusId = useId()
-  if (!control) return null
+  const menu = useRef<HTMLDivElement>(null)
+  // Retire the open menu if a displayed check becomes a write, including during a touch.
+  const [opened, setOpened] = useState<string | null>(null)
+  const menuIdentity = () => JSON.stringify([control, control.modes.map(mode => actionFor(mode.id).operationId)])
+  const open = opened !== null && opened === menuIdentity()
+  const setOpen = (next: boolean) => setOpened(next ? menuIdentity() : null)
+  useLayoutEffect(() => { if (!open && opened !== null) setOpened(null) }, [open, opened])
   return <span className="mobile-posture-picker">
-    <DropdownMenu.Root open={open && !disabled} onOpenChange={setOpen}>
-      <DropdownMenu.Trigger className="composer-tool" disabled={disabled} aria-label={control.label} title={control.label}
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger className="composer-tool" aria-label={control.label} title={control.label}
         onPointerEnter={event => event.preventDefault()}
         // A finger can start scrolling the tool strip here. Only a completed tap opens the menu.
         onPointerDown={event => event.preventDefault()}
-        onClick={() => setOpen(value => !value)}>
+        onClick={() => setOpen(!open)}>
         <SemanticIcon name="status.authorized" size={15} /><span className="composer-tool__label">{control.label}</span>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="mobile-posture-menu" side="top" align="start" sideOffset={6} collisionPadding={8}
+          <DropdownMenu.Content ref={menu} className="mobile-posture-menu" side="top" align="start" sideOffset={6} collisionPadding={8}
+            onCloseAutoFocus={event => {
+              // A previous menu can return focus after a second tap has opened its replacement.
+              if (menu.current?.isConnected && menu.current !== event.target) event.preventDefault()
+            }}
           aria-describedby={statusUnconfirmed ? statusId : undefined}
           onPointerEnter={event => event.preventDefault()}>
           <DropdownMenu.Group className="mobile-posture-menu__options">
             {statusUnconfirmed && <DropdownMenu.Label id={statusId} className="mobile-posture-menu__hint">
               运行状态未确认，切换结果以 Mac 为准。
             </DropdownMenu.Label>}
-            {control.modes.map(mode => <DropdownMenu.Item key={mode.id} className="mobile-posture-menu__item"
-              data-tier={mode.tier ?? 'safe'} textValue={mode.label} onSelect={() => onSet(mode.id)}>
-              <strong>{mode.label}</strong>
-              {mode.description ? <small>{mode.description}</small> : null}
-            </DropdownMenu.Item>)}
+            {open && control.modes.map(mode => {
+              const action = actionFor(mode.id)
+              const label = action.originalLabel ?? mode.label
+              return <DropdownMenu.Item key={JSON.stringify([mode.id, action.operationId])} className="mobile-posture-menu__item"
+                data-tier={action.staleDeclaration ? undefined : mode.tier ?? 'safe'} textValue={label} onSelect={action.select}>
+                <strong>{action.operationId && '核对 · '}{label}</strong>
+                {action.staleDeclaration ? <small>仅核对原操作</small> : mode.description ? <small>{mode.description}</small> : null}
+              </DropdownMenu.Item>
+            })}
           </DropdownMenu.Group>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

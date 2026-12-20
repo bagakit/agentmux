@@ -9,7 +9,7 @@ import { clearSelectionForReadingNavigation, hasReadingSelection, observeReading
 import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversation-body-work'
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
-import { postureChoice, postureControlDigest, postureReceiptMatches, type PostureChoice } from '@agentmux/core/agent-posture'
+import { useMobilePosture } from './use-mobile-posture'
 import { projectSessionInputs } from '@agentmux/core/conversation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
@@ -24,8 +24,7 @@ import { createMobileMoteInputReader } from './mote-input-reader'
 import { createPortal } from 'react-dom'
 import { agentLocationKey } from '../navigation/mobile-agent-locations'
 import { mobileCapability, type MobileConversationClient } from './mobile-conversation-client'
-import { mintObjectId } from '@agentmux/core/object-id'
-import type { AgentInputMoteSource, AgentPostureControl, AgentSessionUserMessage } from '@agentmux/core'
+import type { AgentInputMoteSource, AgentSessionUserMessage } from '@agentmux/core'
 import { conversationInputReading, type InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
@@ -69,8 +68,7 @@ import { mobileInteractionLabels } from '../presentation/interaction'
 import { readMobileConversationSession } from './mobile-conversation-session'
 import type { MobileConversationStatus } from './MobileConversationStatus'
 import { MobileComposerSource, mobileSessionComposerSource, useMobileMoteComposer } from './mote-composer'
-import { readAttachmentDraft, getDeviceWorkface } from '../recovery/device-workface'
-import { mobilePostureIntentKey, mobilePostureSelectionKey, type MobilePostureIntent } from '../recovery/posture-intents'
+import { readAttachmentDraft } from '../recovery/device-workface'
 
 const inShellSlot = (target: HTMLElement | null | undefined, node: ReactNode) =>
   target === undefined ? node : target && node ? createPortal(node, target) : null
@@ -99,9 +97,6 @@ function retainFocusedMessageActions(reading: HTMLElement, target: EventTarget) 
 }
 
 export type { MobileConnection } from './use-hosted-conversation'
-const postureInFlight = new WeakMap<MobileConversationClient, Set<string>>()
-type PostureCleanupRetry = { intent: MobilePostureIntent; recordId: string | null }
-
 export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   'openWorkspaceFile' | 'readPastedImage' | 'openHttpLink'> & {
   client: MobileConversationClient | null
@@ -296,14 +291,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     } catch (error) { return { route: undefined, postureControl: undefined, commands: undefined, issue: errorMessage(error) } }
   })()
   const questionCapability = { route: providerCapabilities.route, issue: providerCapabilities.issue }
-  const catalogPosture = providerCapabilities.postureControl
-  const [postureCorrection, setPostureCorrection] = useState<(typeof current.current & {
-    previousDigest: string; control: AgentPostureControl | null
-  }) | null>(null)
-  const activeCorrection = postureCorrection && postureCorrection.client === client && postureCorrection.agentSessionId === agentSessionId &&
-    postureCorrection.runId === runId && catalogPosture && postureControlDigest(catalogPosture) === postureCorrection.previousDigest
-    ? postureCorrection : null
-  const postureControl = activeCorrection ? activeCorrection.control ?? undefined : catalogPosture
+  const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
+  const posture = useMobilePosture(client, conversationStatus.session, runtimeId, providerCapabilities.postureControl)
   const [commandMenuOpen, setCommandMenuOpen] = useState(false)
   const [composerFocused, setComposerFocused] = useState(false)
   const mobileCommands = useMobileCommands({ client, agentSessionId, providerId: session?.providerId,
@@ -340,110 +329,6 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       setCopyNotice(null)
     } catch (error) {
       setCopyNotice(`中断当前回复未确认：${errorMessage(error)}`)
-    }
-  }
-  const postureFeedbackVersion = useRef(0)
-  const [postureNotice, setPostureNotice] = useState<(typeof current.current & { message: string; details?: string | undefined; cleanup?: PostureCleanupRetry | undefined }) | null>(null)
-  const postureMessage = postureNotice && postureNotice.client === client && postureNotice.agentSessionId === agentSessionId
-    && postureNotice.runId === runId ? postureNotice.message : null
-  async function changePosture({ providerId, ...choice }: PostureChoice) {
-    if (!client?.setAgentPosture || !session || !agentSessionId) return
-    let version = postureFeedbackVersion.current
-    const showResult = (message: string | null, cleanup?: PostureCleanupRetry, details?: string) => {
-      const target = current.current
-      if (version === postureFeedbackVersion.current && mounted.current && target.client === client && target.agentSessionId === agentSessionId && target.runId === runId) {
-        setPostureNotice(message === null ? null : { ...target, message, cleanup, details })
-      }
-    }
-    try {
-      const originalSession = mobileCapability(client, 'agentSession')(agentSessionId)
-      if (originalSession.agentSessionId !== session.agentSessionId || originalSession.run.runId !== session.run.runId) {
-        showResult('对话已变化，没有切换模式。')
-        return
-      }
-      const runtimeId = client.runtimeOwnerIdentity?.()?.runtimeId
-      if (!runtimeId) throw new Error('原 Host 身份尚未确认，重新连接后可核对原模式操作。')
-      const key = mobilePostureSelectionKey(runtimeId, 'local', agentSessionId, originalSession.run.runId, { providerId, ...choice })
-      let pending = postureInFlight.get(client)
-      if (!pending) { pending = new Set(); postureInFlight.set(client, pending) }
-      if (pending.has(key)) return
-      pending.add(key)
-      version = ++postureFeedbackVersion.current
-      const device = getDeviceWorkface()
-      let operationId: string | undefined, recordId: string | null = null, applying = false
-      let retry: PostureCleanupRetry | undefined
-      let intent: MobilePostureIntent | undefined
-      const showUnconfirmed = (id: string, issue?: string) => {
-        const mode = postureControl?.modes.find(item => item.id === choice.modeId)
-        showResult(`「${mode?.label ?? choice.modeId}」切换结果待确认。再选此模式可核对。`, retry,
-          `操作 ${id} 的回执尚未确认。${issue ?? ''}`)
-      }
-      const forget = async (id: string) => {
-        try { await device.forgetPostureIntent(id, recordId); return '' }
-        catch (error) {
-          return ` 本机查询记录清理尚未确认。${errorMessage(error)} 恢复设备存储后，再次选择同一模式可核对原回执并重试清理。`
-        }
-      }
-      try {
-        const { record } = device.snapshot()
-        recordId = record.recordId ?? null
-        // Another view can finish publishing a committed cleanup before this notice is retried.
-        const retained = postureNotice?.cleanup
-        if (retained?.recordId === recordId && mobilePostureIntentKey(retained.intent) === key) retry = retained
-        intent = record.postureIntents?.find(item => mobilePostureIntentKey(item) === key)
-          ?? retry?.intent
-        if (!intent) {
-          const declaration = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: { ...originalSession.run } })
-          if (declaration.kind !== 'declaration') throw new Error('The original Provider declares no addressable posture control.')
-          const request = {
-            target: { hostId: 'local', runtimeId: declaration.target.runtimeId, agentSessionId, expectedRun: originalSession.run, providerId },
-            operationId: mintObjectId(), ...choice
-          }
-          const retained = await device.retainPostureIntent({ runtimeId, request }, recordId)
-          intent = retained.intent
-          recordId = retained.recordId
-          applying = intent.request.operationId === request.operationId
-        }
-        operationId = intent.request.operationId
-        if (client.runtimeOwnerIdentity?.()?.runtimeId !== runtimeId) throw new Error('原 Host 连接已变化，请在原工作面查询这条操作。')
-        let receipt: import('@agentmux/core').PostureReceipt | null
-        if (applying) receipt = await mobileCapability(client, 'setAgentPosture')(intent.request)
-        else {
-          const original = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, operationId })
-          receipt = original.kind === 'operation' ? original.operation : null
-        }
-        if (!receipt) throw new Error('尚未收到原回执。')
-        if (receipt.target.runtimeId !== intent.request.target.runtimeId || !postureReceiptMatches(receipt, operationId, agentSessionId, originalSession.run.runId, { providerId, ...choice })) {
-          throw new Error('返回了另一项操作的回执。请查询原回执。')
-        }
-        if (receipt.phase !== 'settled' || receipt.diskDurability !== 'confirmed' || receipt.outcome === 'unknown') {
-          showUnconfirmed(operationId, receipt.issue)
-          return
-        }
-        const cleanup = await forget(operationId)
-        const message = receipt.outcome === 'applied'
-          ? (cleanup ? `Mac 已确认收到原姿态输入（${operationId}）。${cleanup}` : null)
-          : `Mac 确认原姿态操作 ${operationId} 未应用。${receipt.issue ?? ''}${cleanup}`
-        showResult(message, cleanup ? { intent, recordId } : undefined)
-      } catch (error) {
-        if (applying && intent && operationId && error instanceof Error && 'code' in error && error.code === 'STALE_POSTURE_CONTROL') {
-          const cleanup = await forget(operationId)
-          const retryCleanup = cleanup ? { intent, recordId } : undefined
-          const latest = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: originalSession.run }).catch(() => null)
-          const target = current.current
-          const refusal = `Mac 拒绝了原姿态操作 ${operationId}。`
-          if (latest?.kind === 'declaration' && latest.target.agentSessionId === agentSessionId && latest.target.providerId === providerId &&
-              latest.target.expectedRun.runId === runId && target.client === client && target.agentSessionId === agentSessionId && target.runId === runId &&
-              mounted.current && version === postureFeedbackVersion.current) {
-            setPostureCorrection({ ...target, previousDigest: activeCorrection?.previousDigest ?? choice.expectedControlDigest, control: latest.control })
-            showResult(`${refusal}原 Provider 的权限选项已更新。${cleanup || '请从当前选项重新选择。'}`, retryCleanup)
-          } else showResult(`${refusal}原 Provider 的权限选项已变化，当前选项未能读取。${cleanup}`, retryCleanup)
-        } else if (operationId) {
-          showUnconfirmed(operationId, errorMessage(error))
-        } else throw error
-      } finally { pending.delete(key) }
-    } catch (error) {
-      showResult(`姿态操作未发起：${errorMessage(error)}`)
     }
   }
   // A reader is scoped to its exact Host connection and persistent Agent, not to a replaceable Run.
@@ -586,7 +471,6 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const showAttempt = Boolean(attempt && (attempt.phase !== 'confirmed' || attempt.logId))
   const hasAttempts = showAttempt || retainedAttempts.length > 0
   const currentPage = reading.pageOwner?.client === client && reading.pageOwner?.agentSessionId === agentSessionId
-  const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
   const unsent = !preparing && agentSessionId && runtimeId && session?.hostId
     ? [...local.attachmentDrafts.forSession(agentSessionId)].flatMap(([key, encoded]) => {
       const saved = readAttachmentDraft(encoded)
@@ -904,10 +788,10 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
               client={client} session={session} runtimeId={runtimeId}
               writable={reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted'} />
           } : {})}
-          {...(postureControl && session && available && reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted' ? { postureTool:
-            <MobilePosturePicker key={JSON.stringify([historyScope, runId, postureControl.id])}
-              control={postureControl} statusUnconfirmed={!reading.activity} disabled={!available}
-              onSet={modeId => { void changePosture(postureChoice(session.providerId, postureControl, modeId)) }} />
+          {...(posture.control && session && available && reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted' ? { postureTool:
+            <MobilePosturePicker key={JSON.stringify([historyScope, runId, posture.control.id])}
+              control={posture.control} statusUnconfirmed={!reading.activity}
+              actionFor={posture.actionFor} />
           } : {})}
           {...(isWorking && available ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})}
           {...(isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
@@ -964,9 +848,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           {visibleRetainedAttempts.map(renderPromptAttempt)}
         </details> : null}
         {clipboardFeedback ? <MobileNotice kind="feedback" identity={[clipboardFeedback]} role="status">{clipboardFeedback}</MobileNotice> : null}
-        {postureMessage ? <MobileNotice kind="feedback" identity={[agentSessionId, runId, postureMessage, postureNotice?.details]} role="status">
-          {postureNotice?.details ? <NoticeDetails summary={postureMessage}>{postureNotice.details}</NoticeDetails> : postureMessage}
-        </MobileNotice> : null}
+        {posture.feedback}
         </div>
       </div>
     </section>

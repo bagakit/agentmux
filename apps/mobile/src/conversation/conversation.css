@@ -249,3 +249,7 @@
   font-size: var(--fs-meta);
 }
 .mobile-editor-wait button { min-width: 44px; min-height: 44px; }
+.mobile-posture-result .mobile-notice__body { display: flex; align-items: flex-start; gap: var(--sp-2); }
+.mobile-posture-result .ui-notice-details { flex: 1; min-width: 0; }
+.mobile-posture-result .ui-notice-details > summary { min-height: 44px; }
+.mobile-posture-result .mobile-text-button { min-width: 44px; justify-content: center; }
