@@ -197,6 +197,17 @@ The same format supports title levels, tags, people, emoji, alignment for
 text and table columns, and a display language for code. These hints never
 authorize a platform action or a download.
 
+To discover optional message reactions, pass `{"acceptCapabilities":["message-reactions"]}`
+to connectors or add that field to sources with `includeCapabilities:true`.
+For a personal local read, use history with
+`{"source":SOURCE,"recent":true,"bodies":true,"rich":"structured","reactions":true}`.
+Match each entry in the top-level `reactions` array to a message by `messageId`.
+Each group has a key, label and count. Emoji, a sample of names and a positive
+self marker are optional. Missing data does not confirm an empty list.
+An explicit full-text collect can update these observations. Reading history
+cannot send a reaction. If an older Host rejects the option, omit just that
+option and preserve the other inputs.
+
 Local history never needs a network request. To fetch attachment bytes from
 the original account, call resource with the source, sequence and resourceId
 of a current message. Use purpose:"preview" for an image thumbnail when
