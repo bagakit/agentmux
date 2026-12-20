@@ -1,22 +1,18 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
+import { waitForConversation } from './helpers/wait-for-conversation'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { issueAgentCapability, hashAgentCapability } from '@agentmux/core'
-import { submitRecordedAgentMessage } from './helpers/recorded-agent-message'
+import { AgentMuxClient, AgentMuxMemoryAgentSessionStore, agentPromptCondition, hashAgentCapability, issueAgentCapability,
+  type AgentMuxStoredAgentSession } from '@agentmux/core'
+import { expectRecordedMessageSummary, recordedMessageProvider, submitRecordedAgentMessage } from './helpers/recorded-agent-message'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
-import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
 import { act, createElement } from 'react';
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AgentMuxClient } from '../../../packages/core/src/client.js';
-import { AgentProviderRegistry, defineAgentProvider } from '../../../packages/core/src/agent-provider.js';
-import { AgentMuxMemoryAgentSessionStore } from '../../../packages/core/src/agent-session-store.js';
-import { agentPromptCondition } from '../../../packages/core/src/agent-prompt-condition.js';
-import type { AgentMuxStoredAgentSession } from '../../../packages/core/src/types.js';
 import type { CtxmuxAdapterRun } from '../../../packages/core/src/ctxmux-run-adapter.js';
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline';
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context';
@@ -24,7 +20,7 @@ import { useAppStore } from '../src/renderer/src/store';
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts';
 import type { ContinuousProgressLoop } from '../../../packages/core/src/continuous-progress-scheduler.js';
 import { deliverContinuousProgress } from '@agentmux/host/continuous-progress-delivery';
-import { RuntimeController } from '../src/main/runtime-controller';
+import { createGoalRuntime } from '@agentmux/host/goal-runtime';
 const baseline = useAppStore.getState();
 const roots: Array<ReturnType<typeof createRoot>> = [];
 const elements: HTMLElement[] = [];
@@ -59,11 +55,7 @@ async function fixture() {
     isolateCoreFixtureEnvironment(privateRoot)
     const capability = issueAgentCapability()
 
-    const template = new AgentProviderRegistry().get('codex');
-    const { providerFork: _fork, ...capabilities } = template.catalog.capabilities
-
-    expect(template.planManagedHooks).toEqual(expect.any(Function));
-    const provider = defineAgentProvider({ catalog: { ...template.catalog, capabilities, id: 'generic', label: 'Generic', executable: 'generic', expectedProcess: 'generic' }, hook: template.hook, planManagedHooks: template.planManagedHooks!, buildArgs: (_prompt, args) => [...args] });
+    const provider = recordedMessageProvider();
     const store = new AgentMuxMemoryAgentSessionStore();
     const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'private-recipient', providerId: 'generic', executorId: 'generic', hostId: 'local', workspacePath: _hygiene_fixturePath("private-project"), run: { runId: 'private-recipient-run' }, retiredRuns: [], hookBindingId: 'private-binding', hookToken: 'private-token', createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1), semanticStatus: { state: 'done', source: 'native-hook', observedAt: _tailFixtureEpoch(0, 0, 1), stateEnteredAt: _tailFixtureEpoch(0, 0, 1) } };
     await store.compareAndSwap(null, session);
@@ -103,10 +95,10 @@ async function fixture() {
         runId: string;
         data: string;
     }> = [];
-    const run = (): CtxmuxAdapterRun => ({ runId: session.run.runId, lifecycleOperationId: null, program: 'generic', args: [], workspacePath: session.workspacePath, pid: 123, state: { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: cursor });
+    const run = (): CtxmuxAdapterRun => ({ runId: session.run.runId, lifecycleOperationId: null, nativeService: null, program: 'generic', args: [], workspacePath: session.workspacePath, pid: 123, state: { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: cursor });
     inner.kernel.status = async runId => ({ ...run(), runId });
     inner.kernel.input = async (runId, op) => { expect(runId).toBe(session.run.runId); expect(op.expectedByte).toBe(cursor); writes.push({ runId, data: op.data }); const startByte = cursor; cursor += Buffer.byteLength(op.data); return { run: run(), appliedByteRange: { startByte, endByte: cursor } }; };
-    const recipient = { id: session.agentSessionId, kind: 'agent', providerId: 'generic', executorId: 'generic', hostId: 'local', workspacePath: session.workspacePath, label: 'Private recipient', createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1), agentSessionUpdatedAt: _tailFixtureEpoch(0, 0, 1), promptSubmissionPredecessor: null, processState: 'running', latestOutputBytes: 0, status: { state: 'running', source: 'run-process', observedAt: _tailFixtureEpoch(0, 0, 1) }, capabilities: { terminal: true, timeline: 'streaming', permission: 'observe', providerResume: true, replyCorrelation: 'none' }, control: { kind: 'agent', hostId: 'local', agentSessionId: session.agentSessionId, run: session.run } } as Extract<SessionSnapshot, {
+    const recipient = { id: session.agentSessionId, kind: 'agent', providerId: 'generic', executorId: 'generic', hostId: 'local', workspacePath: session.workspacePath, label: 'Private recipient', createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1), agentSessionUpdatedAt: _tailFixtureEpoch(0, 0, 1), promptSubmissionPredecessor: null, processState: 'running', latestOutputBytes: 0, status: { state: 'running', source: 'run-process', observedAt: _tailFixtureEpoch(0, 0, 1) }, capabilities: provider.catalog.capabilities, control: { kind: 'agent', hostId: 'local', agentSessionId: session.agentSessionId, run: session.run } } as Extract<SessionSnapshot, {
         kind: 'agent';
     }>;
     const config: AppConfig = {
@@ -127,7 +119,7 @@ async function fixture() {
     const root = createRoot(element);
     roots.push(root);
     const onSelect = vi.fn();
-    const render = async () => { const state = useAppStore.getState(); const contexts = createFocusProjectionSelector()(state).contexts; expect(contexts.map(c => c.id)).toEqual([session.agentSessionId]); await act(async () => root.render(createElement(RecentFocusTimeline, { entries: [], contexts, currentSessionId: session.agentSessionId, onSelect }))); await vi.waitFor(() => expect(element.querySelectorAll('.recent-focus__message').length).toBeGreaterThan(0)); };
+    const render = async () => { const state = useAppStore.getState(); const contexts = createFocusProjectionSelector()(state).contexts; expect(contexts.map(c => c.id)).toEqual([session.agentSessionId]); await act(async () => root.render(createElement(RecentFocusTimeline, { entries: [], contexts, currentSessionId: session.agentSessionId, onSelect }))); await waitForConversation(() => expect(element.querySelectorAll('.recent-focus__message').length).toBeGreaterThan(0)); };
     return { client, store, session, recipient, element, render, writes, capability, onSelect };
 }
 it('actual Core recording show a nonempty known Agent marker without claiming Human', async () => {
@@ -144,14 +136,17 @@ it('actual Core recording show a nonempty known Agent marker without claiming Hu
     expect(markers[0]!.getAttribute('aria-label')).toMatch(/^Agent input in .+, sender private-author$/);
     expect(markers[0]!.title).toBe('');
     expect(markers[0]!.closest<HTMLElement>('[data-focus-timeline-id]')!.dataset.focusTimelineId).toBe(h.session.agentSessionId);
+    expect(h.onSelect).not.toHaveBeenCalled();
     await act(async () => markers[0]!.click());
+    expect(h.onSelect).toHaveBeenCalledExactlyOnceWith(h.session.agentSessionId);
     const preview = previewOf(markers[0]!);
     expect(preview).toBeTruthy();
     expect(preview.textContent).toContain('Agent input');
     expect(preview.textContent).toContain('private-author');
     expect(preview.textContent).toContain('Sender Run not recorded');
     expect(preview.textContent).not.toContain('Human');
-    expect(useAppStore.getState().timelines[h.session.agentSessionId]!.items).toEqual(captured.items);
+    expectRecordedMessageSummary(useAppStore.getState().timelines[h.session.agentSessionId]!, captured)
+    expect((await h.client.sessionTimeline(h.session.agentSessionId)).items).toEqual(captured.items);
 });
 it('actual public Core plain send retains two identical prompts without claiming a Human sender', async () => {
     const h = await fixture();
@@ -169,23 +164,25 @@ it('actual public Core plain send retains two identical prompts without claiming
         expect.stringMatching(/^Prompt in .+, sender not recorded$/)
     ]);
     expect(markers.map(item => item.title)).toEqual(['', '']);
+    expect(h.onSelect).not.toHaveBeenCalled();
     await act(async () => markers[0]!.click());
+    expect(h.onSelect).toHaveBeenCalledExactlyOnceWith(h.session.agentSessionId);
     const preview = previewOf(markers[0]!);
     expect(preview.getAttribute('aria-label')).toBe('Message');
     expect(preview.textContent).toContain(prompt);
     expect(preview.textContent).toContain('Prompt · Sender not recorded');
-    expect(h.onSelect).not.toHaveBeenCalled();
+    h.onSelect.mockClear();
     await act(async () => [...preview.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to Context')!.click());
     expect(h.onSelect).toHaveBeenCalledExactlyOnceWith(h.session.agentSessionId);
     expect((await h.client.sessionTimeline(h.session.agentSessionId)).items).toEqual(captured.items);
 });
 it('actual continuous-progress caller through Runtime/Core/Store presents an automated prompt with sender not recorded', async () => {
     const h = await fixture();
-    // Install only this private, already-connected Core client in the host transport slot.
-    // Observation, completion admission, input delivery and captured recording remain real.
-    const runtime = new RuntimeController(h.store, localRuntimeConnector);
-    (runtime as unknown as { hosts: Map<string, { client: AgentMuxClient }> }).hosts.set('local', { client: h.client });
-    runtime.setContinuousProgressInputObserver(async () => false);
+    const runtime = createGoalRuntime({
+        clients: () => [{ hostId: 'local', client: h.client }],
+        inputOccupied: async () => false,
+        checkIn: async () => { throw new Error('Unexpected scheduled check-in') }
+    });
     const completionId = JSON.stringify([h.session.run.runId, 1]);
     const condition = agentPromptCondition(h.client.agentSession(h.session.agentSessionId));
     const loop: ContinuousProgressLoop = {
@@ -207,15 +204,18 @@ it('actual continuous-progress caller through Runtime/Core/Store presents an aut
     expect(Number(markers[0]!.dataset.messageAt)).toBe(captured.items.find(item => item.id === 'prompt:private-automation')!.createdAt);
     expect(markers[0]!.getAttribute('aria-label')).toMatch(/^Prompt in .+, sender not recorded$/);
     expect(markers[0]!.title).toBe('');
+    expect(h.onSelect).not.toHaveBeenCalled();
     await act(async () => markers[0]!.click());
+    expect(h.onSelect).toHaveBeenCalledExactlyOnceWith(h.session.agentSessionId);
     const preview = previewOf(markers[0]!);
     expect(preview.getAttribute('aria-label')).toBe('Message');
     expect(preview.textContent).toContain('Prompt · Sender not recorded');
     expect(preview.textContent).toContain(loop.prompt);
-    expect(h.onSelect).not.toHaveBeenCalled();
+    h.onSelect.mockClear();
     await act(async () => [...preview.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to Context')!.click());
     expect(h.onSelect).toHaveBeenCalledExactlyOnceWith(h.session.agentSessionId);
-    expect(useAppStore.getState().timelines[h.session.agentSessionId]!.items).toEqual(captured.items);
+    expectRecordedMessageSummary(useAppStore.getState().timelines[h.session.agentSessionId]!, captured)
+    expect((await h.client.sessionTimeline(h.session.agentSessionId)).items).toEqual(captured.items);
 });
 it('does not infer Human authorship from a non-user source even when its kind says user_message', async () => {
     const h = await fixture();

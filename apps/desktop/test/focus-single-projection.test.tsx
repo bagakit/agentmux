@@ -135,6 +135,20 @@ it('materializes each captured summary body once in the actual Focus selector', 
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Keep the original draft')
 })
 
+it('refreshes an existing Timeline when a new slice publishes replacement items with a Session batch', () => {
+  const accepted = timeline(), other = composerSession('other')
+  const input = { sessions: [session, other], timelines: { [session.id]: accepted },
+    agentNames: {}, config: composerConfig, scratchTopicSnapshots: {} }
+  const select = createFocusProjectionSelector()
+  const first = select(input, true, 'metadata')
+  expect(first.contexts[0]!.recap?.reading?.text).toBe('Original complete reply')
+  accepted.items = timeline('Newly published reply').items
+  const updated = select({ ...input, sessions: [session, { ...other, latestOutputBytes: 50 }],
+    timelines: { ...input.timelines } }, true, 'metadata')
+  expect(updated.contexts[0]!.recap?.reading?.text).toBe('Newly published reply')
+  expect(updated.contexts[1]).toBe(first.contexts[1])
+})
+
 it('keeps empty and process-only accepted timelines distinct from a reply', () => {
   const accepted = timeline()
   accepted.items = [{ ...accepted.items[0]!, kind: 'tool_call', toolName: 'inspect', toolInput: '{}', content: 'Original process detail' }]
