@@ -1,3 +1,4 @@
+import { mountedSpawnInput, mountedSpawnReceipt } from './mounted-spawn-contract.js'
 import { parseRecoveryActivityQuery, parseRecoveryActivitySnapshot } from './agent-session-recovery/activity.js'
 import { parseAgentInformationInspect, parseAgentInformationInspection } from './agent-information.js'
 import { parseAgentTakeoverAdvance, parseAgentTakeoverCancellation, parseAgentTakeoverCancellationResult } from './agent-takeover-cancellation.js'
@@ -406,6 +407,8 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
     if (method === 'agent.takeover.deliver' || method === 'agent.takeover.deliver.inspect') return parseAgentTakeoverDeliveryResult(value, parseAgentTakeoverDelivery(params)) as unknown as Record<string, unknown>
     if (method === 'agent.takeover.advance') return parseRpcControlResult('agent.open', value, parseAgentTakeoverAdvance(params).request)
     if (method === 'agent.takeover.cancel' || method === 'agent.takeover.cancel.inspect') return parseAgentTakeoverCancellationResult(value, parseAgentTakeoverCancellation(params)) as unknown as Record<string, unknown>
+    if (method === 'agent.spawn.mounted' || method === 'agent.spawn.mounted.inspect')
+      return mountedSpawnReceipt(value, mountedSpawnInput(params, method === 'agent.spawn.mounted.inspect'), credentials?.agentSessionId)
     if (method === 'agent.creation.path') return parseAgentCreationPathResult(value, parseAgentCreationPathQuery(params), credentials?.agentSessionId) as unknown as Record<string, unknown>
     if (method === 'agent.creation.inspect' || method === 'agent.creation.resolve') return parseCreationInspectionResult(value, method === 'agent.creation.resolve' ? parseCreationResolveParams(params) : parseCreationInspectParams(params)) as unknown as Record<string, unknown>
     if (method === 'agent.creation.continue') return parseCreationContinueResult(value, parseCreationContinueParams(params)) as unknown as Record<string, unknown>

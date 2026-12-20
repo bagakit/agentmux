@@ -1,3 +1,4 @@
+import { mountedSpawnInput } from './mounted-spawn-contract.js'
 import { safeId } from './agent-identifiers.js'
 import { parseRecoveryActivityQuery, parseRecoveryActivitySnapshot } from './agent-session-recovery/activity.js'
 import { agentCreationParent } from './agent-child-relation.js'
@@ -262,6 +263,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
     replyToMessage?: AgentMuxClient['replyToMessage']
     maintainHostExecutorHooks?: AgentMuxClient['maintainHostExecutorHooks']
   approveFederatedMessage?: AgentMuxClient['approveFederatedMessage']
+    attestAgentCreation?: AgentMuxClient['attestAgentCreation']
     attestGoalPlanCall?: AgentMuxClient['attestGoalPlanCall']
     attestMoteGroupThreadCall?: AgentMuxClient['attestMoteGroupThreadCall']
     listHostProviderHooks?: AgentMuxClient['listHostProviderHooks']
@@ -670,6 +672,8 @@ const NATIVE_FIELDS = {
   'agent.takeover.deliver.ls': ['expectedRuntimeId', 'direction', 'subject', 'cursor', 'limit'],
   'agent.takeover.deliver.inspect': ['operationId','source','recipient'],
   'agent.takeover.ls': ['expectedRuntimeId', 'direction', 'subject', 'cursor', 'limit'],
+  'agent.spawn.mounted': ['regionId','expectedRuntimeId','operationId','executorId','prompt'],
+  'agent.spawn.mounted.inspect': ['regionId','expectedRuntimeId','operationId'],
   'agent.spawn.ls': ['hostId', 'participantSessionId', 'direction', 'creatorRuntimeId', 'cursor', 'limit'],
   'agent.handoff': ['toAgentSessionId', 'taskId'], 'agent.output': ['agentSessionId', 'afterByte', 'follow'],
   'mesh.diagnose': [],
@@ -2881,6 +2885,19 @@ export class AgentMuxRpcService {
         throw new AgentMuxError('The original Takeover cancellation owner is unavailable.', 'CONTROL_UNAVAILABLE')
       }
       return parseAgentTakeoverCancellationResult(await control.cancelTakeover(input, context, method === 'agent.takeover.cancel.inspect', { kind: actor.kind as 'user'|'device', id: actor.id }), input) as AgentMuxRpcResult<M>
+    }
+    if (method === 'agent.spawn.mounted' || method === 'agent.spawn.mounted.inspect') {
+      if (!isLocalUnixPrincipal(context) || !context.caller) throw new AgentMuxError(
+        'Use the original local managed Session for mounted creation.', 'CONTROL_PERMISSION_DENIED')
+      const input = mountedSpawnInput(params, method === 'agent.spawn.mounted.inspect')
+      const sender = this.requireCaller(await this.authenticated(context, true))
+      if (sender.hostId !== 'local') throw new AgentMuxError('The creator must belong to this Core.', 'CONTROL_PERMISSION_DENIED')
+      if (this.ports.forwardSpatialMessages && this.ports.forwardControl)
+        return await this.ports.forwardControl(method, params, await this.inputForwardContext(context))
+      if (!this.ports.messageProjection) throw new AgentMuxError(
+        'Reconnect the original Desktop to inspect its mounted Region.', 'CONTROL_UNAVAILABLE')
+      const { mountedSpawn } = await import('./mounted-spawn.js')
+      return await mountedSpawn(this.ports.messageProjection, sender, input, context.signal) as AgentMuxRpcResult<M>
     }
     if (method === 'agent.creation.path') {
       const query = parseAgentCreationPathQuery(params)
