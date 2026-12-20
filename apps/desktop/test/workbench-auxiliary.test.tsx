@@ -294,6 +294,84 @@ it('actual Launcher retains early edits across delayed original hydration withou
   expect(draft.unknownUserField).toBe('Retain original opaque user bytes')
 })
 
+it('Launcher keeps conflicting original fields in Drafts after an early edit, late receipt and reopen', async () => {
+  const f = await coldLauncher(), key = 'group:original', owner = f.launcher.useLauncherState
+  const { useLauncherInputs } = await import('../src/renderer/src/lib/launcher-inputs')
+  const { focusPrompts, hasFocusPrompts } = await import('../src/renderer/src/lib/focus-launch-input')
+  const { inputHistoryFeed } = await import('../src/renderer/src/input-history/input-history-feed')
+  const placement = { tabId: 'original-tab', regionId: 'original-region' }
+  const prompt = '  Original unsent work\nSecond line  ', note = 'Original note', browser = 'https://original.invalid/'
+  const names = { agentName: 'Old agent', tabName: 'Original tab' }
+  const focusTask = { scope: { kind: 'project', hostId: 'local', projectSpaceId: 'original-project' }, selection: { kind: 'all' } }
+  await f.seed({ [key]: { prompt, note, browser, names, focusTask, optionsByProvider: { original: { mode: 'old', speed: 'unchanged' } },
+    focusProject: { placement, claimed: { prompt: true, names: true, optionsByProvider: true } } },
+    sibling: { note: 'Another draft', browser: '', prompt: 'Untouched' } })
+  const reading = f.launcher.initializeLauncherState()
+  await f.entered
+  let inputs!: ReturnType<typeof useLauncherInputs>
+  function Group() { inputs = useLauncherInputs(undefined, key); return h('output', null, inputs.prompt) }
+  const surface = await render(h(Group))
+  await act(async () => {
+    inputs.setPrompt('intermediate')
+    inputs.setPrompt('New prompt')
+    inputs.setName('agentName', 'New agent')
+    inputs.selectOption('original', 'mode', 'new')
+    owner.getState().setDraft(key, 'note', 'New note')
+    owner.getState().setDraft(key, 'browser', '')
+  })
+  expect(surface.textContent).toBe('New prompt')
+  await act(async () => { f.release(); await reading })
+  expect(inputs.names).toEqual({ ...names, agentName: 'New agent' })
+  expect(surface.textContent).toBe('New prompt')
+  expect(owner.getState().drafts[key]?.focusTask).toBeUndefined()
+  await act(async () => {
+    inputs.setPrompt('Later revision')
+    inputs.setPrompt('New prompt')
+    owner.getState().clearAgentInputsIfUnchanged(key, { prompt: 'New prompt', names: inputs.names, optionsByProvider: inputs.optionsByProvider }, placement)
+  })
+  await f.launcher.checkpointLauncherState()
+  const raw = await new WorkbenchUserStateStore(f.path).read()
+  const drafts = JSON.parse(JSON.parse(raw!).desktopFragments.launcher).state.drafts
+  expect(drafts[key]).toMatchObject({ prompt: 'New prompt', note: 'New note', browser: '', names: { ...names, agentName: 'New agent' },
+    optionsByProvider: { original: { mode: 'new', speed: 'unchanged' } } })
+  expect(drafts.sibling.prompt).toBe('Untouched')
+  expect(hasFocusPrompts(drafts)).toBe(true)
+  const history = inputHistoryFeed(focusPrompts(drafts), [], [])
+  expect(history.map(input => input.originalText).sort()).toEqual([prompt, note, browser, names.agentName, 'old'].sort())
+  const savedPrompt = history.find(input => input.originalText === prompt)!
+  expect(drafts[savedPrompt.local!.key].focusTask).toEqual(focusTask)
+  expect(history.every(input => input.status.filter === 'draft' && !input.route && !input.draftKey)).toBe(true)
+  const { InputHistoryCard } = await import('../src/renderer/src/input-history/InputHistoryCard')
+  const { inputHistoryContext, inputHistoryMotes } = await import('../src/renderer/src/input-history/input-history-context')
+  const copy = vi.spyOn(f.api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const card = await render(h(InputHistoryCard, { record: savedPrompt, active: true, previouslyRead: false, onBlock: vi.fn(),
+    context: inputHistoryContext(savedPrompt, f.store.getState(), inputHistoryMotes(null), 'local') }))
+  const details = card.querySelector<HTMLDetailsElement>('.focus-input-history__disclosure')!
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  const button = [...card.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Copy original')!
+  await act(async () => button.click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith(prompt)
+  expect(surface.textContent).toBe('New prompt')
+})
+
+it.each([0, 128])('Launcher retains one original for repeated edits alongside %i untouched drafts', async siblings => {
+  const f = await coldLauncher(), key = 'group:edited'
+  const { focusPrompts } = await import('../src/renderer/src/lib/focus-launch-input')
+  const others = Object.fromEntries(Array.from({ length: siblings }, (_, index) =>
+    ['group:' + index, { browser: '', note: 'Unrelated note', prompt: 'Separate input ' + index }]))
+  await f.seed({ ...others, [key]: { browser: '', note: '', prompt: 'One original' } })
+  const loading = f.launcher.initializeLauncherState()
+  await f.entered
+  const owner = f.launcher.useLauncherState
+  for (let index = 0; index < 32; index++) owner.getState().setDraft(key, 'prompt', 'Revision ' + index)
+  expect(f.api.ui.writeWorkbenchState).not.toHaveBeenCalled()
+  f.release(); await loading; await f.launcher.checkpointLauncherState()
+  const drafts = JSON.parse((await f.saved()).desktopFragments.launcher).state.drafts
+  expect(drafts[key].prompt).toBe('Revision 31')
+  expect(Object.keys(drafts)).toHaveLength(siblings + 2)
+  expect(focusPrompts(drafts).map(item => item.text)).toEqual(['One original'])
+})
+
 it('actual bookmark retry reopens the same failed native read and merges current pins without restarting', async () => {
   const f = await host(), values = auxiliaryUserValues()
   await f.user.write(JSON.stringify({ state: { original: true }, version: 1, desktopFragments: values.fragments }))
@@ -392,6 +470,8 @@ it('a repaired original native fragment can be reread in place without replacing
   await launcher.initializeLauncherState(); await launcher.checkpointLauncherState()
   const saved = await f.saved(), draft = JSON.parse(saved.desktopFragments.launcher).state.drafts['original-launcher']
   expect(draft.prompt).toBe('Current input after failed original read'); expect(draft.note).toBe('Original unsaved Note')
+  const { focusPrompts } = await import('../src/renderer/src/lib/focus-launch-input')
+  expect(focusPrompts(JSON.parse(saved.desktopFragments.launcher).state.drafts).map(input => input.text)).toEqual(['Original unsent prompt'])
   expect(saved.state).toEqual(before.state)
   expect(saved.desktopFragments.moteAvatarSaveDrafts).toEqual(values.fragments.moteAvatarSaveDrafts)
 })

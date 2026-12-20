@@ -84,13 +84,37 @@ describe('Launcher utility intent and local focus', () => {
     expect(open.mock.calls[0]![5]).toMatchObject({ displayWorkspaceId: 'workspace', resource: { hostId: 'local', path: _hygiene_fixturePath("repo") } })
     expect(useLauncherState.getState().drafts['region:input']!.note).toBe('')
   })
-  it('preserves edits made while the header save is pending', async () => {
+  it.each(['A newer complete edit', 'Complete note\nSecond line'])('preserves edits made while the header save is pending, including retyping %s', async next => {
     let finish!: (value: { status: 'written'; revision: string }) => void
     vi.spyOn(api.files, 'write').mockImplementation(() => new Promise(resolve => { finish = resolve }))
     await dom.render(<Utility />); await activate('input', 'Save and open note draft')
-    await act(async () => useLauncherState.getState().setDraft('region:input', 'note', 'A newer complete edit'))
+    await act(async () => {
+      useLauncherState.getState().setDraft('region:input', 'note', '')
+      useLauncherState.getState().setDraft('region:input', 'note', next)
+    })
     await act(async () => finish({ status: 'written', revision: 'saved' }))
-    expect(useLauncherState.getState().drafts['region:input']!.note).toBe('A newer complete edit')
+    expect(useLauncherState.getState().drafts['region:input']!.note).toBe(next)
+  })
+  it('retries only the original Note after remount and leaves a retyped identical draft editable', async () => {
+    const write = vi.spyOn(api.files, 'write').mockResolvedValueOnce({ status: 'error', code: 'IO', message: 'Try later' })
+      .mockResolvedValueOnce({ status: 'written', revision: 'saved' })
+    await dom.render(<Utility />); await saveBody()
+    const key = 'region:input', original = useLauncherState.getState().drafts[key]!
+    expect(original.noteCreation?.status).toBe('error')
+    await act(async () => {
+      useLauncherState.getState().setDraft(key, 'note', 'Intermediate edit')
+      useLauncherState.getState().setDraft(key, 'note', original.note)
+    })
+    await dom.render(<div />)
+    await act(async () => { await useLauncherState.persist.rehydrate() })
+    await dom.render(<Utility />)
+    const retry = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Retry same Note')!
+    await act(async () => retry.click())
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write.mock.calls[1]).toEqual(write.mock.calls[0])
+    const latest = useLauncherState.getState().drafts[key]!
+    expect(latest.noteCreation).toMatchObject({ intentId: original.noteCreation!.intentId, status: 'written', revealed: true })
+    expect(latest.note).toBe(original.note)
   })
   it('offers one explicit blank action for an empty expanded Note and writes an empty Note', async () => {
     const write = vi.spyOn(api.files, 'write').mockResolvedValue({ status: 'written', revision: 'saved' })
