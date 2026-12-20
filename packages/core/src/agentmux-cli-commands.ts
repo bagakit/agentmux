@@ -111,7 +111,7 @@ import { parseAgentForkSource } from './agent-fork.js'
 import { parseSettingsCommand } from './settings-cli.js'
 import { parseFileReadCommand, readFileWriteBase } from './agentmux-cli-files.js'
 import { parseGitParams, parseGitOpenParams } from './public-rpc-git.js'
-import { parseAppPermissionParams } from './app-permission.js'
+import { parseAppPermissionParams, parseAppScrollRequest } from './app-permission.js'
 import { parseAppWindowParams } from './public-rpc-windows.js'
 import { parseConversationConsumerQuery } from './conversation-consumer-query.js'
 import { parseAgentInputSubmit } from './agent-input-submit.js'
@@ -2066,13 +2066,19 @@ The receipt identifies route=supervisor for new planning requests and route=disc
       if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => key !== 'conversation')) invalid('Client observation JSON requires only conversation.')
       return { conversation: parseConversationConsumerQuery((input as Record<string, unknown>).conversation) }
     }, 'Without --input, returns the original workbench observation. JSON {conversation:{hostId,agentSessionId,expectedRunId?,consumerId?,records?}} inspects only already-mounted readers. Use source-qualified record references. Accepted and held frames, coverage, watch and exact membership remain separate facts. Inspection never opens, reads, retries, follows, sends or changes a Session/Run; absent consumers do not prove the Agent is unavailable.'),
-  command('app.permission.grant', '--session ID --run ID --window ID --document-generation ID --surface SURFACE --allow focus|capture|focus,capture [--ttl-ms N] [--operation-id ID]',
-    'Allow a local Agent Run to open or capture a specific main page for a limited time.',
+  command('app.scroll', '--window ID --document-generation ID --surface SURFACE --viewport main|thread --direction up|down',
+    'Move one page in an already presented reading area without navigating or changing input.',
+    { '--window': 'data', '--document-generation': 'data', '--surface': 'value', '--viewport': 'value', '--direction': 'value' },
+    f => parseAppScrollRequest(fields(f, { '--window': 'windowId', '--document-generation': 'documentGeneration',
+      '--surface': 'surface', '--viewport': 'viewport', '--direction': 'direction' })),
+    'Use app window ls for the current main window and document generation. The original local user or an Agent with a scroll grant can move a registered, visible reading area. A Human Context message timeline uses main and its open thread uses thread. Returns moved or boundary without message content. If the result is unknown, inspect the page before moving again.'),
+  command('app.permission.grant', '--session ID --run ID --window ID --document-generation ID --surface SURFACE --allow ACTION[,ACTION...] [--ttl-ms N] [--operation-id ID]',
+    'Allow a local Agent Run to open, scroll or capture a specific main page for a limited time.',
     { '--session': 'data', '--run': 'data', '--window': 'data', '--document-generation': 'data', '--surface': 'value', '--allow': 'value', '--ttl-ms': 'value', ...OP },
     f => parseAppPermissionParams('app.permission.grant', { ...operation(f), ...fields(f, { '--session': 'agentSessionId', '--run': 'runId',
       '--window': 'windowId', '--document-generation': 'documentGeneration', '--surface': 'surface' }),
       allow: value(f, '--allow', true)!.split(','), ...numbers(f, { '--ttl-ms': 'ttlMs' }) }),
-    'Only the original local user may grant access. Choose the main window (target null) in app window ls and an exact page such as human-context. Default 300000 ms, maximum 3600000 ms. Replaces prior grants for this Session and page. Repeat the same operation ID to check the original grant. Every screenshot requires a visible notification. No recording, Settings, message API or arbitrary input access.'),
+    'Only the original local user may grant access. Choose one or more actions from focus, capture and scroll. Choose the main window (target null) in app window ls and an exact page such as human-context. Default 300000 ms, maximum 3600000 ms. Replaces prior grants for this Session and page. Repeat the same operation ID to check the original grant. Every screenshot requires a visible notification. No recording, Settings, message API or arbitrary input access.'),
   empty('app.permission.ls', 'List unexpired page grants as the original local user. Run and document identity are checked again at use.'),
   command('app.permission.revoke', '--grant ID', 'Revoke an exact page grant as the original local user.',
     { '--grant': 'data' }, f => parseAppPermissionParams('app.permission.revoke', { grantId: id(f, '--grant', true) })),

@@ -2,7 +2,7 @@ import { isDesktopSurface, type AgentMuxDesktopSurface } from './desktop-focus-c
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 
-export type AppPageAction = 'focus' | 'capture'
+export type AppPageAction = 'focus' | 'capture' | 'scroll'
 export type AppPageGrantRequest = {
   operationId: string; agentSessionId: string; runId: string
   windowId: string; documentGeneration: string; surface: AgentMuxDesktopSurface
@@ -27,7 +27,7 @@ export function isAppPermissionMethod(method: unknown): method is AppPermissionM
   return typeof method === 'string' && Object.hasOwn(APP_PERMISSION_METHODS, method)
 }
 
-/** Ordinary surfaces need no new authority. A grant never covers a Settings overlay. */
+/** Existing ordinary navigation and capture need no new authority. A grant never covers a Settings overlay. */
 export function requiresAppPagePermission(surface: unknown): surface is AgentMuxDesktopSurface {
   return surface === 'human-context'
 }
@@ -44,9 +44,9 @@ function exact(value: unknown, code: string): string {
 }
 function grantRequest(p: Record<string, unknown>, code: string): Required<AppPageGrantRequest> {
   const allow = p.allow
-  if (!isDesktopSurface(p.surface) || !Array.isArray(allow) || allow.length < 1 || allow.length > 2 ||
+  if (!isDesktopSurface(p.surface) || !Array.isArray(allow) || allow.length < 1 || allow.length > 3 ||
       new Set(allow).size !== allow.length) invalid(code)
-  for (const action of allow) if (action !== 'focus' && action !== 'capture') invalid(code)
+  for (const action of allow) if (action !== 'focus' && action !== 'capture' && action !== 'scroll') invalid(code)
   // The limit scopes only delegated access to a private page, never a Run or a user's own operation.
   const ttlMs = p.ttlMs === undefined ? 300_000 : p.ttlMs
   if (typeof ttlMs !== 'number' || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > 3_600_000) invalid(code)
@@ -77,4 +77,24 @@ export function parseAppPermissionResult<M extends AppPermissionMethod>(method: 
   }
   if (p.grantId !== (input as { grantId: string }).grantId || typeof p.revoked !== 'boolean') invalid(protocol)
   return { grantId: exact(p.grantId, protocol), revoked: p.revoked } as AppPermissionResultMap[M]
+}
+
+/** One relative step inside an already presented and registered reading area. */
+export type AppScrollRequest = Pick<AppPageGrantRequest, 'windowId' | 'documentGeneration' | 'surface'> & {
+  viewport: 'main' | 'thread'; direction: 'up' | 'down'
+}
+export type AppScrollResult = AppScrollRequest & { outcome: 'moved' | 'boundary' }
+const scrollFields = ['windowId', 'documentGeneration', 'surface', 'viewport', 'direction'] as const
+export function parseAppScrollRequest(value: unknown, code = 'INVALID_CONTROL_REQUEST'): AppScrollRequest {
+  const p = rpcRecord(value, scrollFields, code)
+  if (!isDesktopSurface(p.surface) || p.viewport !== 'main' && p.viewport !== 'thread' || p.direction !== 'up' && p.direction !== 'down')
+    throw new AgentMuxError('Select a named page, viewport main or thread, and direction up or down.', code)
+  return { windowId: exact(p.windowId, code), documentGeneration: exact(p.documentGeneration, code),
+    surface: p.surface, viewport: p.viewport, direction: p.direction }
+}
+export function parseAppScrollResult(value: unknown, input: AppScrollRequest): AppScrollResult {
+  const p = rpcRecord(value, [...scrollFields, 'outcome'], protocol)
+  if (p.outcome !== 'moved' && p.outcome !== 'boundary' || scrollFields.some(key => p[key] !== input[key]))
+    throw new AgentMuxError('The original scroll outcome is unconfirmed. Inspect the page before moving again.', protocol)
+  return { ...input, outcome: p.outcome }
 }

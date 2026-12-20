@@ -1,4 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js'
+import type { AppScrollRequest, AppScrollResult } from './app-permission.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parsePngImage } from './png-image.js'
@@ -40,12 +41,13 @@ export function isAppCaptureMethod(value: unknown): value is AppCaptureMethod {
 /** Only the trusted original transport can attest the user. Never read this from capture params. */
 export type AppCaptureContext = {
   actor: AppWindowActor; originalLocalUser?: true; signal?: AbortSignal
-  /** Issued in-process by the page owner only for an exact, single-frame observation. */
-  authorizedPage?: Readonly<Required<Pick<AppCaptureTarget, 'surface' | 'windowId' | 'documentGeneration'>> & { agentSessionId: string }>
+  /** Issued in-process by the page owner for one exact operation. Never decoded from RPC parameters. */
+  authorizedPage?: Readonly<Required<Pick<AppCaptureTarget, 'surface' | 'windowId' | 'documentGeneration'>> & { agentSessionId: string; action: 'capture' | 'scroll' }>
   /** A forwarded device recording may hold its original authority check beyond the start reader. */
   assertCurrent?: (() => void | Promise<void>) & { retainForRecording?(): () => void }
 }
 export interface AppCapturePort {
+  scroll?(input: AppScrollRequest, context: AppCaptureContext): Promise<AppScrollResult>
   call<M extends AppCaptureMethod>(method: M, input: AppCaptureParamsMap[M], context: AppCaptureContext): Promise<AppCaptureResultMap[M]>
 }
 function invalid(message: string, code: string): never { throw new AgentMuxError(message + ' Original workfaces and Agents remain available.', code) }

@@ -177,10 +177,10 @@ import { isTopicMethod, parseTopicParams, parseTopicResult, type AgentMuxRpcTopi
 import { SURVEY_SITE_NOTES_KEY } from './survey-site-notes.js'
 import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFileCreateParams, parseFileCreateResult, parseFileWriteParams, parseFileWriteResult, parseFileRestoreParams, parseFileRestoreResult, parseFileUndoParams, parseFileUndoResult, parseFileReadParams, parseFileReadResult, parseFileListParams, parseFileListResult, type AgentMuxRpcFilesOwner, type FileWriteResult } from './public-rpc-files.js'
 import { isGitMethod, parseGitParams, parseGitResult, type AgentMuxRpcGitOwner, type GitMethod } from './public-rpc-git.js'
-import { isAppPermissionMethod, parseAppPermissionParams, parseAppPermissionResult, requiresAppPagePermission,
+import { parseAppScrollRequest, parseAppScrollResult, isAppPermissionMethod, parseAppPermissionParams, parseAppPermissionResult, requiresAppPagePermission,
   type AppPageGrantRequest, type AppPermissionMethod, type AppPermissionParamsMap } from './app-permission.js'
 import { AppPermissionOwner, denyPageAccess } from './app-permission-owner.js'
-import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCapturePort, type AppCaptureMethod } from './app-capture.js'
+import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCaptureContext, type AppCapturePort, type AppCaptureMethod } from './app-capture.js'
 import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type AgentMuxRpcWindowsOwner, type AppWindowActor, type AppWindowMethod } from './public-rpc-windows.js'
 import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleListWindow, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
@@ -530,6 +530,7 @@ const NATIVE_FIELDS = {
   'space.close.ls': ['limit', 'cursor'],
   'space.close.prepare': ['operationId', 'target', 'keepAgentSessions'], 'space.close.apply': ['operationId', 'expectedPlanDigest', 'decisions'], 'space.close.inspect': ['operationId'],
   'capture.sequence.open': ['hostId', 'operationId', 'mode'], 'capture.sequence.inspect': ['hostId', 'operationId'], 'capture.sequence.stop': ['hostId', 'operationId'], 'capture.sequence.read': ['hostId', 'operationId', 'offsetBytes', 'maxBytes'],
+  'app.scroll': ['windowId', 'documentGeneration', 'surface', 'viewport', 'direction'],
   'app.capture': ['target'], 'app.record.start': ['operationId', 'target', 'durationMs', 'fps'],
   'app.record.inspect': ['operationId'], 'app.record.stop': ['operationId'], 'app.record.read': ['operationId'],
   'system.metrics.host-profile.capture': ['hostId', 'fence', 'processId', 'durationMs'],
@@ -1331,7 +1332,8 @@ export class AgentMuxRpcService {
     const runtimeId = await this.agentOwnerRuntimeId(owner.client)
     const status = await owner.client.statusAgent(scope.agentSessionId)
     if (!runtimeId || status.session.agentSessionId !== scope.agentSessionId || status.session.hostId !== 'local' ||
-        status.session.run.runId !== scope.runId || status.run.runId !== scope.runId || status.run.state !== 'running' ||
+        status.session.run.runId !== scope.runId || status.run.kind !== 'agent' || status.run.agentSessionId !== scope.agentSessionId ||
+        status.run.runId !== scope.runId || status.run.state !== 'running' ||
         this.endpointUnverified(owner.client) || runtimeId !== await this.agentOwnerRuntimeId(owner.client)) denyPageAccess()
     const actor: AppWindowActor = context.caller ? { kind: 'agent', id: scope.agentSessionId } : { kind: 'user', id: context.principal!.id }
     const page = await this.ports.windows.call('app.window.ls', {}, { actor, ...(context.signal ? { signal: context.signal } : {}) })
@@ -1340,6 +1342,22 @@ export class AgentMuxRpcService {
         !['visible', 'hidden'].includes(main[0]!.presentation)) denyPageAccess()
     context.signal?.throwIfAborted()
     return runtimeId
+  }
+
+  private async authorizedPageAction(caller: NonNullable<Awaited<ReturnType<AgentMuxRpcService['authenticated']>>>,
+    context: AgentMuxRpcCallContext, action: 'capture' | 'scroll',
+    { surface, windowId, documentGeneration }: Pick<AppPageGrantRequest, 'surface' | 'windowId' | 'documentGeneration'>) {
+    const { agentSessionId } = caller
+    const guard = this.pagePermissions.borrow(agentSessionId, surface, action, async grant => {
+      if (grant.windowId !== windowId || grant.documentGeneration !== documentGeneration || grant.runId !== caller.session.run.runId)
+        denyPageAccess()
+      return this.confirmPageGrant(grant, context)
+    }, context.signal)
+    await guard.authorize()
+    const authority: AppCaptureContext = { actor: { kind: 'agent', id: agentSessionId },
+      authorizedPage: { surface, windowId, documentGeneration, action, agentSessionId },
+      signal: guard.signal, assertCurrent: guard.authorize }
+    return { guard, authority }
   }
 
   private async pagePermission<M extends AppPermissionMethod>(method: M, params: unknown, context: AgentMuxRpcCallContext) {
@@ -1356,7 +1374,8 @@ export class AgentMuxRpcService {
     if (!this.ports.windows) throw new AgentMuxError('The original Desktop page owner is unavailable. Reconnect the same Desktop.', 'CONTROL_UNAVAILABLE')
     if (method === 'app.permission.grant') {
       const request = input as AppPageGrantRequest
-      if (request.allow.includes('capture') && !this.ports.captures || request.allow.includes('focus') && !this.ports.execute)
+      if (request.allow.includes('capture') && !this.ports.captures || request.allow.includes('focus') && !this.ports.execute ||
+          request.allow.includes('scroll') && !this.ports.captures?.scroll)
         throw new AgentMuxError('The requested page operation is unavailable on this Desktop.', 'CONTROL_UNAVAILABLE')
       const grant = await this.pagePermissions.grant(request, () => this.confirmPageGrant(request, context))
       return parseAppPermissionResult(method, { grant }, input)
@@ -3609,6 +3628,28 @@ export class AgentMuxRpcService {
       return parseCaptureSequenceResult(await this.ports.sequences.call(method, input, { actor, ...(context.signal ? { signal: context.signal } : {}), ...(context.assertCurrent ? { assertCurrent: context.assertCurrent } : {}) }), input) as AgentMuxRpcResult<M>
     }
     if (isAppPermissionMethod(method)) return await this.pagePermission(method, params, context) as AgentMuxRpcResult<M>
+    if (method === 'app.scroll') {
+      const input = parseAppScrollRequest(params)
+      context.signal?.throwIfAborted()
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted()
+      const original = isOriginalLocalUser(context)
+      if (!original && (!isLocalUnixPrincipal(context) || caller?.hostId !== 'local')) denyPageAccess()
+      if (!this.ports.captures?.scroll) {
+        if (!this.ports.forwardControl || !this.ports.forwardPagePermissions)
+          throw new AgentMuxError('No page scroll owner is available. Keep the current page and reconnect the Desktop.', 'CONTROL_UNAVAILABLE')
+        return parseAppScrollResult(await this.ports.forwardControl('app.scroll', input, context), input) as AgentMuxRpcResult<M>
+      }
+      if (original) {
+        const result = await this.ports.captures.scroll(input, { actor: { kind: 'user', id: context.principal!.id }, originalLocalUser: true,
+          ...(context.signal ? { signal: context.signal } : {}), ...(context.assertCurrent ? { assertCurrent: context.assertCurrent } : {}) })
+        return parseAppScrollResult(result, input) as AgentMuxRpcResult<M>
+      }
+      if (!caller) denyPageAccess()
+      const { authority } = await this.authorizedPageAction(caller, context, 'scroll', input)
+      const result = await this.ports.captures.scroll(input, authority)
+      return parseAppScrollResult(result, input) as AgentMuxRpcResult<M>
+    }
     if (isAppCaptureMethod(method)) {
       const input = parseAppCaptureParams(method, params)
       context.signal?.throwIfAborted(); await context.assertCurrent?.()
@@ -3630,15 +3671,8 @@ export class AgentMuxRpcService {
         return parseAppCaptureResult(method, await this.ports.forwardControl<AppCaptureMethod>(method, input, context), input, actor) as AgentMuxRpcResult<M>
       }
       if (restricted && target?.surface && caller) {
-        const { surface, windowId, documentGeneration } = target
-        const guard = this.pagePermissions.borrow(caller.agentSessionId, surface, 'capture', async grant => {
-          if (grant.windowId !== windowId || grant.documentGeneration !== documentGeneration || grant.runId !== caller.session.run.runId)
-            denyPageAccess()
-          return this.confirmPageGrant(grant, context)
-        }, context.signal)
-        await guard.authorize()
-        const result = await this.ports.captures.call(method, input, { actor, signal: guard.signal, assertCurrent: guard.authorize,
-          authorizedPage: { surface, windowId, documentGeneration, agentSessionId: caller.agentSessionId } })
+        const { guard, authority } = await this.authorizedPageAction(caller, context, 'capture', { ...target, surface: target.surface })
+        const result = await this.ports.captures.call(method, input, authority)
         const receipt = parseAppCaptureResult(method, result, input, actor)
         // A slow sibling in a JSON-RPC batch can outlive this grant. Recheck just before releasing pixels.
         if (context.beforeReply) {

@@ -401,7 +401,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       return offerUrl(address)
     }),
     // desktopClient forwards the original managed credentials for independent authorization at Desktop.
-    forwardPagePermissions: true,
+    forwardPagePermissions: true as const,
     forwardControl: async <M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>, context: AgentMuxRpcCallContext): Promise<AgentMuxRpcResult<M>> => {
       if (method === 'settings.hosts.ls') return rpcControlResult(method, { operation: 'settings.hosts.list',
         hosts: (await readHostSettingsHosts(configurationPath)).map(host => ({ ...host })) }) as AgentMuxRpcResult<M>

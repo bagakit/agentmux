@@ -1,6 +1,7 @@
 import { nativeImage, type BrowserWindow, type WebContentsView } from 'electron'
-import { AgentMuxError, APP_CAPTURE_LIMITS, isDesktopSurface, requiresAppPagePermission, parseAppCaptureFrame, parseAppCaptureTarget,
-  type AppCaptureContext, type AppCaptureFrame, type AppCaptureRect, type AppCaptureTarget } from '@agentmux/core/control'
+import { AgentMuxError, APP_CAPTURE_LIMITS, isDesktopSurface, requiresAppPagePermission, parseAppScrollRequest, parseAppCaptureFrame, parseAppCaptureTarget,
+  type AppScrollRequest, type AppScrollResult, type AppCaptureContext, type AppCaptureFrame, type AppCaptureRect, type AppCaptureTarget } from '@agentmux/core/control'
+import { appScrollCode } from './app-page-scroll.js'
 import type { NotificationDelivery } from './agent-notifier.js'
 import type { WorkbenchWindows } from './workbench-windows.js'
 import type { BrowserViewManager } from './browser-view-manager.js'
@@ -20,7 +21,7 @@ const intersects = (a: AppCaptureRect, b: AppCaptureRect) => a.x < b.x + b.width
 function unavailable(message: string): never { throw new AgentMuxError(message + ' Original workfaces, input and Agents remain available.', 'APP_CAPTURE_UNAVAILABLE') }
 function frameChanged(message: string): never { throw new AgentMuxError(message + ' This frame was discarded; the original document remains available for a new observation.', 'APP_CAPTURE_FRAME_CHANGED') }
 
-/** Read-only pixel owner. The original window and child views keep focus and input. */
+/** Owns page presentation checks. Pixel reads and relative scrolls keep focus and input. */
 export class AppCaptureSource {
   constructor(private readonly windows: Pick<WorkbenchWindows, 'windowForDocument'>,
     private readonly browsers: Pick<BrowserViewManager, 'captureWorkbenchViews'>,
@@ -60,7 +61,8 @@ export class AppCaptureSource {
     return crop
   }
 
-  private async presentation(window: BrowserWindow, target: AppCaptureTarget, context: AppCaptureContext) {
+  private async presentation(window: BrowserWindow, target: AppCaptureTarget, context: AppCaptureContext,
+    action: 'capture' | 'scroll' = 'capture'): Promise<[Page | null, Settings | null]> {
     if (this.windows.windowForDocument(target) !== window || window.isDestroyed() || window.webContents.isDestroyed() ||
         window.isMinimized() || !window.isVisible()) {
       unavailable('The original window is hidden, minimized or unavailable; its current pixels are unconfirmed.')
@@ -86,19 +88,39 @@ export class AppCaptureSource {
       unavailable('The main page is not confirmed. Check app inspect before retrying.')
     }
     const grant = context.authorizedPage
-    if (grant && (context.actor.kind !== 'agent' || context.actor.id !== grant.agentSessionId || !context.assertCurrent ||
+    if (grant && (grant.action !== action || context.actor.kind !== 'agent' || context.actor.id !== grant.agentSessionId || !context.assertCurrent ||
         grant.windowId !== target.windowId || grant.documentGeneration !== target.documentGeneration ||
         grant.surface !== target.surface || !page?.ready || page.surface !== grant.surface || settings ||
         this.windows.windowForDocument() !== window || this.layers(window).length)) {
       throw new AgentMuxError('The granted page is covered, changed or unconfirmed. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
     }
-    if ((requiresAppPagePermission(page?.surface) || settings?.personal) && !grant &&
+    if ((action === 'scroll' || requiresAppPagePermission(page?.surface) || settings?.personal) && !grant &&
         (context.actor.kind !== 'user' || !context.originalLocalUser)) {
-      throw new AgentMuxError('Private pages require the original local user or an exact page capture grant. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
+      throw new AgentMuxError('This page action requires the original local user or an exact grant. No private frame was retained.', 'CONTROL_PERMISSION_DENIED')
     }
     await context.assertCurrent?.()
     if (this.windows.windowForDocument(target) !== window) unavailable('The observed window document changed.')
     return [page, settings]
+  }
+
+  async scroll(raw: AppScrollRequest, context: AppCaptureContext): Promise<AppScrollResult> {
+    const input = parseAppScrollRequest(raw)
+    const { windowId, documentGeneration, surface } = input
+    const target = { windowId, documentGeneration, surface }
+    context.signal?.throwIfAborted()
+    const window = this.windows.windowForDocument(target)
+    const [page, settings] = await this.presentation(window, target, context, 'scroll')
+    context.signal?.throwIfAborted()
+    if (!page?.ready || settings || window !== this.windows.windowForDocument() ||
+        window.isMinimized() || !window.isVisible() || this.layers(window).length) {
+      throw new AgentMuxError('The original main page is hidden or covered. Show it before scrolling.', 'APP_SCROLL_UNAVAILABLE')
+    }
+    const outcome: unknown = await window.webContents.executeJavaScriptInIsolatedWorld(998, [{ code: appScrollCode(input, page.epoch) }])
+    if (outcome === null) throw new AgentMuxError('The page changed or the registered reading area is hidden, covered or ambiguous. No scroll was applied.', 'APP_SCROLL_UNAVAILABLE')
+    if (outcome !== 'moved' && outcome !== 'boundary' || this.windows.windowForDocument(target) !== window) {
+      throw new AgentMuxError('The original page movement is unconfirmed. Inspect the page before scrolling again.', 'APP_SCROLL_UNCONFIRMED')
+    }
+    return { ...input, outcome }
   }
 
   async capture(raw: AppCaptureTarget, context: AppCaptureContext): Promise<AppCaptureFrame> {

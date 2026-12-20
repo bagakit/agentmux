@@ -52,7 +52,7 @@ import type { FileParameterMap, FileResultMap, FileMethod } from './public-rpc-f
 import { AGENTMUX_RPC_GIT_METHODS } from './public-rpc-git.js'
 import type { GitParameterMap, GitResultMap, GitMethod } from './public-rpc-git.js'
 import { AGENTMUX_RPC_WINDOW_METHODS } from './public-rpc-windows.js'
-import { APP_PERMISSION_METHODS, type AppPermissionParamsMap, type AppPermissionResultMap } from './app-permission.js'
+import { APP_PERMISSION_METHODS, type AppScrollRequest, type AppScrollResult, type AppPermissionParamsMap, type AppPermissionResultMap } from './app-permission.js'
 import { APP_CAPTURE_METHODS, type AppCaptureParamsMap, type AppCaptureResultMap } from './app-capture.js'
 import type { AppWindowParamsMap, AppWindowResultMap } from './public-rpc-windows.js'
 import { AGENTMUX_RPC_SCHEDULE_METHODS } from './public-rpc-schedules.js'
@@ -302,6 +302,7 @@ export type AgentMuxRpcOutputInitial = {
 } & Pick<Awaited<ReturnType<AgentMuxClient['observeAgentOutput']>>['attachment'],
   'run' | 'gap' | 'terminal' | 'resizeRevision'>
 type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & MeshNetworkParams & AgentPromotionParamsMap & NameControlParams & AgentOpenParams & import('./space-close.js').SpaceCloseParams & HostRouteParams & SpaceMemberParams & SpaceSessionsParams & SpaceFolderParams & SpaceAuthorityParams & NodeLocatorParamsMap & NodePublishingParams & MoteDialogueParamsMap & { 'capsule.input': import('./capsule-input.js').CapsuleInputRequest } & CapsuleRuntimeParamsMap & CapsuleParamsMap & ApplicationAccessParameterMap & AgentLearningParamsMap & AutomationParamsMap & AutomationHookParamsMap & UserContextParamsMap & MoteChatParamsMap & MoteGroupParamsMap & { [MOTE_GROUP_MEMBER_ORIGIN]: MoteGroupMemberOriginParams } & MoteDirectParamsMap & MoteConnectionParamsMap & ObjectAvatarParamsMap & GoalDelegationParamsMap & MoteAvatarParameterMap & TopicParameterMap & ConnectionParamsMap & TailcatConfigurationParamsMap & NotesStorageParamsMap & ProviderCatalogParamsMap & HostSettingsParameterMap & TailcatKeyParamsMap & HostMaintenanceParamsMap & FileParameterMap & GitParameterMap & AppWindowParamsMap & AppPermissionParamsMap & AppCaptureParamsMap & CaptureSequenceParams & ScheduleParamsMap & AgentProgressParams & ImageParamsMap & NativeDesktopParamsMap & AgentMuxRpcDeviceParameterMap & AgentMuxHostedRuntimeParameterMap & {
+  'app.scroll': AppScrollRequest
   'goal.input.epoch': import('./goal-input-epoch.js').GoalInputEpochInput
   'goal.plan.discover': Pick<import('./goal-delegation.js').GoalActivePlanQuery, 'view'>
   'goal.plan.peer': import('./goal-plan-proof.js').GoalPlanPeerCall
@@ -465,6 +466,7 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'system.subscription.cancel': { subscriptionId: string }
 }
 type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & MeshNetworkResults & AgentPromotionResultMap & NameControlResults & AgentOpenResults & import('./space-close.js').SpaceCloseResults & HostRouteResults & SpaceMemberResults & SpaceSessionsResults & SpaceFolderResults & SpaceAuthorityResults & NodeLocatorResultMap & NodePublishingResults & MoteDialogueResultMap & { 'capsule.input': import('./capsule-input.js').CapsuleInputResult } & CapsuleRuntimeResultMap & CapsuleResultMap & ApplicationAccessResultMap & AgentLearningResultMap & AutomationResultMap & AutomationHookResultMap & UserContextResultMap & MoteChatResultMap & MoteGroupResultMap & { [MOTE_GROUP_MEMBER_ORIGIN]: MoteGroupMemberOriginResult } & MoteDirectResultMap & MoteConnectionResultMap & ObjectAvatarResultMap & GoalDelegationResultMap & MoteAvatarResultMap & TopicResultMap & ConnectionResultMap & TailcatConfigurationResultMap & NotesStorageResultMap & ProviderCatalogResultMap & HostSettingsResultMap & TailcatKeyResultMap & HostMaintenanceResultMap & FileResultMap & GitResultMap & AppWindowResultMap & AppPermissionResultMap & AppCaptureResultMap & CaptureSequenceResults & ScheduleResultMap & AgentProgressResults & ImageResultMap & NativeDesktopResultMap & AgentMuxRpcDeviceResultMap & AgentMuxHostedRuntimeResultMap & {
+  'app.scroll': AppScrollResult
   'goal.input.epoch': import('./goal-input-epoch.js').GoalInputEpoch
   'goal.plan.discover': import('./goal-delegation.js').GoalPlanDiscovery
   'goal.plan.peer': GoalDelegationResultMap[import('./goal-plan-proof.js').GoalPlanPeerRequest['method']]
@@ -674,6 +676,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   ...AGENTMUX_RPC_GIT_METHODS,
   ...AGENTMUX_RPC_WINDOW_METHODS,
   ...APP_PERMISSION_METHODS,
+  'app.scroll': 'short',
   ...APP_CAPTURE_METHODS,
   ...CAPTURE_SEQUENCE_METHODS,
   ...AGENTMUX_RPC_SCHEDULE_METHODS,
