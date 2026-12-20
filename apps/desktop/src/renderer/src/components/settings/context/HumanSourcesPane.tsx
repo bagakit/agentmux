@@ -176,6 +176,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
   const pendingRange = range && item.coverage === 'partial'
   const timing = !enabled ? 'Paused' : continuous ? 'Automatic' : 'On demand'
   const automatic = supportsPersonalChecks(item.capabilities)
+  const unconfirmed = enabled && continuous && !automatic
   const timingHelp = !enabled ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
     : continuous ? pendingRange ? 'Finish or stop the pending backfill to resume automatic checks.'
       : document ? 'This Host checks the latest edit automatically.'
@@ -212,8 +213,9 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
             onClick={() => choose('policy')}>{timing}</SourceAction>
         </strong>
         <p className="source-policy-line"><SourceHint label={retentionTitles[retention]} detail={keepHint} /></p>
-        <p data-collection-status role="status" hidden={selecting && !issue && !page && !more && !pendingRange}>
+        <p data-collection-status role="status" hidden={selecting && !issue && !page && !more && !pendingRange && !unconfirmed}>
           {page && <><PageResult {...page} /> · </>}
+          {unconfirmed && 'Automatic checks unconfirmed · '}
           {enabled && continuous && pendingRange && 'Waiting for backfill · '}
           {item.collectedAt === null ? 'No successful check yet' : <>Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
           {document && ' · Latest edit only'}{more && ' · More available'}
