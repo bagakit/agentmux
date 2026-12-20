@@ -1,8 +1,23 @@
 import { AgentMuxError } from './errors.js'
-import { categoryResource, mergeProjectSpace, projectDescription, projectDescriptionSpace, type ProjectGraph } from './project-model.js'
+import { categoryResource, mergeProjectSpace, projectDescription, projectDescriptionSpace, projectTopicClaims, type ProjectGraph } from './project-model.js'
 import type { TopicCategory } from './public-rpc-topics.js'
 import { folderSpaceFacts, isFolderWorkspaceZone, type FolderSpaceResource } from './space-folder.js'
 import type { folderWorkspaceBindings } from './space-folder-resources.js'
+import { homeZoneId } from './space-identity.js'
+
+function protectFirstClaim(graph: ProjectGraph, spaceId: string, current: ProjectGraph['spaces'][number] | undefined) {
+  const zoneId = homeZoneId(spaceId)
+  const saved = graph.resources['zone:' + zoneId]
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved) || saved.ownerSpaceId !== spaceId) return
+  const home = graph.zones.find(zone => zone.zoneId === zoneId)
+  if (!home) return
+  // An explicit first-claim marker depends only on the original Home and its content Space.
+  // Display bindings cannot turn it into an owner, including bindings added after registration.
+  const { unclaimed } = projectTopicClaims({ spaces: current ? [current] : [], zones: [home], bindings: [], resources: graph.resources })
+  if (unclaimed.get(zoneId) === spaceId)
+    throw new AgentMuxError(`Registering this Project would change the first claim for Home ${zoneId}. Read project ls and assign the original Home with topic move before retrying registration. Files and displays are kept.`,
+      'PROJECT_TOPIC_AUTHORITY_CONFLICT')
+}
 
 /** Each observation contributes one capability at the original address. Layout and
  * registration share the same identity check and precedence for the description. */
@@ -15,6 +30,7 @@ function registerProjectSpace(graph: ProjectGraph, observation: TopicCategory | 
   if (!next || (description ? previous && previous.categoryId !== observation.categoryId
     : current?.kind === 'container' && !previous && !retained))
     throw new AgentMuxError('The Project observations identify different resources. Inspect the original Space before registering this change.', 'SPACE_RESOURCE_CHANGED')
+  if (!previous && !current?.projectId) protectFirstClaim(graph, observation.spaceId, current)
   if (description) {
     // The same observation may have come through a client with a different field order.
     if (previous && previous.title === observation.title && previous.revision === observation.revision &&
