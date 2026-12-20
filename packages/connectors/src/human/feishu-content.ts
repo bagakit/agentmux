@@ -1,10 +1,11 @@
-import { contextTableText, type ContextMessagePart, type ContextSignal } from '@agentmux/core'
+import { contextTableText, type ContextMessagePart, type ContextMessagePresentation, type ContextSignal } from '@agentmux/core'
 import { mention, mentionRuns, projectMentionText, validName } from './feishu-mentions.js'
+import { shareBody, shareLabels, sharePresentation } from './feishu-shares.js'
 import { projectFeishuCard } from './feishu-card.js'
 import { cardEntities, projectFeishuMarkdown } from './feishu-markdown.js'
 import { resourceUnavailable } from './message-resource.js'
 import { emoji, hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, styled, webLink,
-  type FeishuNode as Node, type FeishuProjection, type FeishuStyle, type MediaKind } from './feishu-projection.js'
+  type ButtonAppearance, type FeishuNode as Node, type FeishuProjection, type FeishuStyle, type MediaKind } from './feishu-projection.js'
 
 export function feishuSenderName(sender: Node) {
   const name = sender.sender_name
@@ -149,10 +150,10 @@ function projectPost(body: Node, out: FeishuProjection) {
 // These Open API messages share the 'other' envelope. Never infer a type
 // from opaque identifiers or turn a sticker/folder key into a download.
 const otherLabels = new Map([
-  ['sticker','Sticker'], ['folder','Folder'], ['share_chat','Shared group'], ['share_user','Shared contact'],
+  ['sticker','Sticker'], ['folder','Folder'], ...shareLabels,
   ['location','Location'], ['video_chat','Meeting'], ['todo','Task'], ['vote','Poll'],
   ['share_calendar_event','Calendar event'], ['share_calendar','Calendar'], ['general_calendar','Calendar'],
-  ['hongbao','Red packet'], ['merge_forward','Forwarded messages']
+  ['hongbao','Red packet']
 ])
 
 export function knownOtherType(type: string) {
@@ -163,7 +164,13 @@ function projectOther(type: string, body: Node, out: FeishuProjection) {
   const detail = (text: unknown) => {
     if (nonblank(text)) { out.separate(); out.text(text) }
   }
-  if (!(type === 'hongbao' && nonblank(body.text) || type === 'merge_forward' && nonblank(body.content)))
+  const share = sharePresentation(type, body)
+  if (share) {
+    out.text(share.title, {role:'title'})
+    if ('description' in share) detail(share.description)
+    return
+  }
+  if (!(type === 'hongbao' && nonblank(body.text)))
     out.text(otherLabels.get(type)!, {role:'title'})
   for (const value of [body.title, body.text, body.content, body.description]) detail(value)
   switch (type) {
@@ -237,8 +244,14 @@ function boundedParts(parts: ContextMessagePart[]) {
   return JSON.stringify(parts).length <= 262144 ? parts : undefined
 }
 
+type Card = Extract<ContextMessagePresentation, {kind:'card'}>
+
 /** Personal, offline projection. Never execute card actions or fetch a URL from the body. */
-export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection['rich'] = true): ContextMessagePart[] | undefined {
+export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection['rich'] = true) {
+  return projectMessage(event, rich)
+}
+
+function projectMessage(event: ContextSignal, rich: FeishuProjection['rich'], card?: Card): ContextMessagePart[] | undefined {
   if (!event.text || event.retained || event.deleted) return
   const labels = displayLabels(event.mentionLabels)
   if (event.kind === 'text') {
@@ -323,6 +336,9 @@ export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection[
     else if (weights.every(value => value === 1)) parts[index] = { kind:'columns', sizes }
     boundary = parts.length
   }
+  // A column with no visible sibling loses its marker after projection.
+  // Resolve indices from surviving parts only, once all groups are closed.
+  const buttons = card && new Map<ContextMessagePart, ButtonAppearance>()
   const projection: FeishuProjection = {
     rich, labels, text, ...(withStyles && {beginDisclosure}), ...(rich === 'structured' && { columns }),
     separate() {
@@ -330,10 +346,20 @@ export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection[
       const last = parts.at(-1)
       if (last && (last.kind !== 'text' || !last.text.endsWith('\n'))) text('\n')
     },
-    link(href, label, style) {
+    header(tone) {
+      if (!parts.length || parts.some(part => !('text' in part) || part.disclosure ||
+        part.kind === 'text' && part.format === 'code' || part.style?.role === 'action')) return
+      boundary = parts.length
+      if (!card) return
+      card.headerSize = parts.length
+      if (tone) card.tone = tone
+    },
+    link(href, label, style, appearance) {
+      const index = parts.length
       if (webLink(href))
         parts.push({ kind: 'link', text: label || href, href, ...hint(style) })
       else text(label, style)
+      if (appearance && parts[index]) buttons?.set(parts[index], appearance)
     },
     markdown(value, style) {
       if (value) parts.push({ kind: 'text', text: value, format: 'markdown', ...hint(style) })
@@ -358,6 +384,16 @@ export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection[
   }
   projectBody(event.kind, body, projection, event.nativeType)
   let result = boundedParts(parts)
+  if (card && !result) {
+    delete card.tone
+    card.headerSize = 0
+  }
+  if (card && result && buttons?.size) {
+    result.forEach((part, index) => {
+      const appearance = buttons.get(part)
+      if (appearance) (card.actions ??= []).push({ index, appearance })
+    })
+  }
   // Styling can split a long paragraph into more runs than the public page
   // admits. Its readable rich projection must remain available.
   if (!result && rich === 'structured') return feishuMessageParts(event, 'styled')
@@ -380,6 +416,17 @@ export function feishuMessageParts(event: ContextSignal, rich: FeishuProjection[
     return boundedParts(parts)
   }
   return result
+}
+
+export function feishuMessagePresentation(event: ContextSignal, parts: readonly ContextMessagePart[]) {
+  if (event.kind !== 'card') {
+    const body = shareBody(event)
+    return body && sharePresentation(event.nativeType!, body)
+  }
+  if (!parts.length) return
+  const card: Card = {kind:'card',headerSize:0}
+  const original = projectMessage(event, 'structured', card)
+  if (original?.length === parts.length && JSON.stringify(original) === JSON.stringify(parts)) return card
 }
 
 type Original = Pick<ContextSignal, 'kind' | 'text' | 'mentionLabels'>

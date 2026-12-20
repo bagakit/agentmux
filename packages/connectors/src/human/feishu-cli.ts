@@ -2,12 +2,13 @@ import { mkdtemp, lstat, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CONTEXT_RESOURCE_LIMIT, type ContextSignal } from '@agentmux/core'
-import { feishuMessageParts, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
+import { feishuMessageParts, feishuMessagePresentation, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
 import { resourceUnavailable } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
+import { feishuMessageDetails, needsFeishuDetails } from './feishu-details.js'
 import { feishuReactions, type ReactionQuery } from './feishu-reactions.js'
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
-import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
+import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messageContent, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
 import { openHistoryWindow } from './history.js'
 import { accountChanged, larkCli, loginRequired, unconfirmed } from './lark-cli.js'
@@ -100,12 +101,13 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
   async function read(args: string[], params: Parameters<Cli['run']>[1], assertCurrent?: () => Promise<void>, limit?: number) {
     if (assertCurrent) await assertCurrent()
     check()
-    const reply = await cli.run(args, params, limit, 20_000)
-    check()
-    if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user' || !isRecord(reply.data)) throw unconfirmed()
-    if (assertCurrent && (await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
-    check()
-    return reply.data
+    try {
+      const reply = await cli.run(args, params, limit, 20_000)
+      check()
+      if (!isRecord(reply) || reply.ok !== true || reply.identity !== 'user' || !isRecord(reply.data)) throw unconfirmed()
+      if (assertCurrent && (await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
+      return reply.data
+    } finally { check() }
   }
   const identity = await read(get(identityPath), {})
   if (identity.open_id !== self.openId) throw accountChanged()
@@ -140,7 +142,6 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
     },
     reactions(input: ReactionQuery, assertCurrent: () => Promise<void>) {
       return read(['im', 'reactions', 'batch_query', ...asUser, '--params', '{"user_id_type":"open_id"}', '--data', '-'], input, assertCurrent)
-        .finally(check)
     },
     chat(channelId: string, assertCurrent: () => Promise<void>) {
       return read(get(`/im/v1/chats/${encodeURIComponent(channelId)}`), {}, assertCurrent)
@@ -162,6 +163,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
   return {
     adapterId,
     messageParts: feishuMessageParts,
+    messagePresentation: feishuMessagePresentation,
     structuredParts: true,
     resourceKeys: feishuResourceKeys,
     async resource(source, event, key, current, signal) {
@@ -196,13 +198,23 @@ export function createFeishuCliContextChannel(): UserContextChannel {
       const user = await verify(selection(accountId), signal)
       return groupSearchPage(await user.searchGroups(query, after, assertCurrent), after, 'cli')
     },
-    async messageReactions({ adapterId: origin, accountId, channelId }, messageIds, current, signal) {
+    needsMessageDetails: needsFeishuDetails,
+    async messageDetails({ adapterId:origin, accountId, channelId }, events, current, signal) {
+      if (origin !== adapterId || !/^oc_[\w-]+$/u.test(channelId)) throw sourceInvalid()
+      const account = selection(accountId)
+      return feishuMessageDetails(channelId, events, async () => {
+        const user = await verify(account, signal)
+        return ({event, chatId}) => chatId ? user.chat(chatId, current)
+          : user.read(`${messages}/${event.id}`, messageContent, current)
+      }, current, signal)
+    },
+    async messageReactions({ adapterId: origin, accountId, channelId }, messageIds, current, signal, authors) {
       const account = parseAccount(accountId)
       if (!account || origin !== adapterId || !/^oc_[\w-]+$/u.test(channelId)) throw sourceInvalid()
       return feishuReactions(messageIds, account.openId, async () => {
         const user = await verify({ profile: account.profile, accountId }, signal)
         return input => user.reactions(input, current)
-      }, current, signal)
+      }, current, signal, authors)
     },
     async senderProfiles(source, senderIds, current, signal) {
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()

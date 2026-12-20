@@ -26,7 +26,7 @@ function withResources(event: ContextSignal, body: unknown): ContextSignal {
   return resources.size ? { ...event, resources: [...resources.keys()] } : event
 }
 
-function project(row: Record<string, unknown>, at: number): ContextSignal {
+export function projectFeishuMessage(row: Record<string, unknown>, at: number): ContextSignal {
   if (typeof row.msg_type !== 'string' || row.deleted !== undefined && typeof row.deleted !== 'boolean') return invalid()
   // A native system event can have no individual actor. Keep that distinction
   // explicit and never substitute the account owner for a missing sender.
@@ -153,10 +153,8 @@ export function directSearchPage(data: Record<string, unknown>, transport: 'cli'
   return { conversations, ...(partial && { partial }), ...(data.has_more && { refine: true as const }) }
 }
 
-const messageOptions = {
-  sort_type: 'ByCreateTimeAsc', page_size: String(pageSize),
-  card_msg_content_type: 'user_card_content', with_sender_name: 'true'
-}
+export const messageContent = { card_msg_content_type: 'user_card_content', with_sender_name: 'true' }
+const messageOptions = { sort_type: 'ByCreateTimeAsc', page_size: String(pageSize), ...messageContent }
 
 function decodeMessages(data: Record<string, unknown>, chat: string, filter: { range?: ContextRange; threadId?: string }) {
   if (!Array.isArray(data.items) || data.items.length > pageSize || typeof data.has_more !== 'boolean') return invalid()
@@ -171,7 +169,7 @@ function decodeMessages(data: Record<string, unknown>, chat: string, filter: { r
     // content outside the requested millisecond cut block this page.
     if (filter.range && (at < filter.range.from || at >= filter.range.to)) continue
     rows.push(row)
-    events.push(project(row, at))
+    events.push(projectFeishuMessage(row, at))
   }
   return { rows, events, next }
 }

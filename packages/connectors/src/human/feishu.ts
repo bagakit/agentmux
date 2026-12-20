@@ -1,11 +1,12 @@
-import { feishuMessageParts, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
+import { feishuMessageParts, feishuMessagePresentation, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
 import { readMessageResource } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
+import { feishuMessageDetails, needsFeishuDetails } from './feishu-details.js'
 import { feishuReactions } from './feishu-reactions.js'
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken, type TokenAccount } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
-import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, invalid, messagePage, messagePageBytes, messages, record, topicPage } from './feishu-history.js'
+import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, invalid, messageContent, messagePage, messagePageBytes, messages, record, topicPage } from './feishu-history.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
 import { AgentMuxError, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuTextBody } from '../adapters/feishu/protocol.js'
@@ -108,6 +109,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
   return {
     adapterId,
     messageParts: feishuMessageParts,
+    messagePresentation: feishuMessagePresentation,
     structuredParts: true,
     resourceKeys: feishuResourceKeys,
     async resource(source, event, key, current, signal) {
@@ -130,7 +132,20 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
     async account(signal, expected?: string) {
       return (await userIdentity(directory, signal, expected)).accountId
     },
-    async messageReactions(input, messageIds, current, signal) {
+    needsMessageDetails: needsFeishuDetails,
+    async messageDetails(input, events, current, signal) {
+      const source = { ...input }
+      return feishuMessageDetails(source.channelId, events, async () => {
+        const token = await authenticate(source, directory, signal)
+        return async ({event, chatId}) => {
+          await current()
+          signal.throwIfAborted()
+          const path = chatId ? chats + '/' + chatId : messages + '/' + event.id + '?' + new URLSearchParams(messageContent)
+          return request(path, token, signal)
+        }
+      }, current, signal)
+    },
+    async messageReactions(input, messageIds, current, signal, authors) {
       const source = { ...input }
       return feishuReactions(messageIds, source.accountId, async () => {
         const token = await authenticate(source, directory, signal)
@@ -140,7 +155,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
           return request(messages + '/reactions/batch_query?user_id_type=open_id', token, signal,
             { kind: 'metadata', body: JSON.stringify(query) })
         }
-      }, current, signal)
+      }, current, signal, authors)
     },
     async senderProfiles(source, senderIds, current, signal) {
       return feishuProfiles(senderIds, async ids => {

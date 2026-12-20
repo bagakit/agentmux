@@ -90,12 +90,21 @@ function table(node: Node, out: FeishuProjection, inline: (node: Node) => string
   out.table(header, node.rows.filter(object).map(row => keys.map(key => cell(row[key], inline))), markdownColumns, align)
 }
 
+function buttonAppearance(type: unknown) {
+  switch (type) {
+    case 'primary': case 'primary_filled': case 'primary_text': return 'primary'
+    case 'danger': case 'danger_filled': case 'danger_text': return 'danger'
+    default: return 'default'
+  }
+}
+
 function styleOf(node: Node, structured: boolean, parent?: FeishuStyle): FeishuStyle | undefined {
   const style = object(node.textStyle) ? node.textStyle : undefined
   const marks = nativeMarks(style?.attributes ?? node.style, parent?.marks)
   if (node.tag === 'markdown_emphasis') marks.add('italic')
   if (node.tag === 'code_span') marks.add('code')
-  const tone = cardTone(style?.color ?? node.color ?? node.template ?? node.type, structured)
+  const type = structured && node.tag === 'button' ? buttonAppearance(node.type) : node.type
+  const tone = cardTone(style?.color ?? node.color ?? node.template ?? type, structured)
   const role = node.tag === 'button' ? 'action' : node.tag === 'blockquote' ? 'quote'
     : node.tag === 'heading' ? 'title' : node.tag === 'note' ? 'note'
     : structured && (node.tag === 'text_tag' || node.tag === 'number_tag') ? 'tag' : undefined
@@ -108,11 +117,12 @@ function styleOf(node: Node, structured: boolean, parent?: FeishuStyle): FeishuS
 }
 
 function destination(node: Node) {
-  const target = node.href ?? node.url ?? node.multi_url ?? node.link ?? node.anchor
+  if (node.tag === 'button' && node.disabled === true) return
+  const target = node.href ?? node.url ?? node.multi_url ?? node.multiUrl ?? node.link ?? node.anchor
   if (target != null) return object(target) ? target.url ?? target.href : target
   if (node.tag !== 'button') return
   if (array(node.behaviors)) for (const entry of node.behaviors) {
-    if (object(entry) && entry.type === 'open_url') return entry.default_url
+    if (object(entry) && entry.type === 'open_url') return entry.default_url ?? entry.defaultUrl
   }
   if (array(node.actions)) for (const entry of node.actions) {
     if (object(entry) && entry.type === 'open_url' && object(entry.action)) return entry.action.url
@@ -232,7 +242,8 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       case 'a': case 'link': case 'button': {
         if (out.collecting) return
         const caption = displayLabel(node.text) || displayLabel(node) || displayLabel(node.hoverTips)
-        out.link(destination(node), markdown ? cardEntities(caption) : caption, style)
+        const appearance = tag === 'button' ? buttonAppearance(node.type) : undefined
+        out.link(destination(node), markdown ? cardEntities(caption) : caption, style, appearance)
         return
       }
       case 'person_list': {
@@ -385,6 +396,12 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       }
     }
     block(node.subtitle, 'subtitle')
+    // Only a top-level card header (or the legacy top-level title) owns
+    // the band. A heading, panel title or colored child is local to its block.
+    if (structured && depth === 0 && !panel && out.header && (node.header || node.title || node.subtitle)) {
+      const header = object(node.header) ? fields(node.header) : node
+      out.header(cardTone(header.template ?? node.template, true))
+    }
     const text = content(node) ?? node.text
     if (text !== undefined) {
       if (node.title || node.subtitle || node.header) block(text)

@@ -4,6 +4,7 @@ export type FeishuNode = Record<string, unknown>
 export type MediaKind = 'image' | 'file' | 'audio' | 'video'
 export type FeishuStyle = ContextMessageStyle
 export type Alignment = NonNullable<FeishuStyle['align']>
+export type ButtonAppearance = 'primary' | 'danger' | 'default'
 export type FeishuProjection = {
   rich: boolean | 'styled' | 'structured'
   collecting?: true
@@ -14,7 +15,8 @@ export type FeishuProjection = {
   text(value: string, style?: FeishuStyle): void
   separate(): void
   beginDisclosure?(title: () => void, expanded: boolean): () => void
-  link(href: unknown, label: string, style?: FeishuStyle): void
+  header?(tone?: FeishuStyle['tone']): void
+  link(href: unknown, label: string, style?: FeishuStyle, appearance?: ButtonAppearance): void
   markdown(value: string, style?: FeishuStyle): void
   code(value: string, style?: FeishuStyle, language?: unknown): void
   media(id: unknown, kind: MediaKind, name?: string): boolean
