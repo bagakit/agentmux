@@ -1116,7 +1116,9 @@ export function FileExplorer({
     : null
   const createRow = createEdit ? (
     <div className="tree-create-row" style={{ '--tree-depth': (createEdit.parentPath ? createEdit.parentPath.split('/').length : 0) - (rootPath ? rootPath.split('/').length : 0) } as React.CSSProperties}>
-      {createEdit.kind === 'create-directory' ? <ThemeObjectFolderIcon size={14} /> : <ThemeActionCreateFileIcon size={13} />}
+      <span className="tree-row__icon">
+        {createEdit.kind === 'create-directory' ? <ThemeObjectFolderIcon size={14} /> : <ThemeActionCreateFileIcon size={13} />}
+      </span>
       <InlineRenameField inputClassName="tree-inline-input" key={createEdit.id}
         label={createEdit.kind === 'create-directory' ? 'New folder name' : 'New file name'}
         error={editError}
