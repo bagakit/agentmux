@@ -14,6 +14,7 @@ import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWork
 import { WorkbenchRegionOwners } from '../src/renderer/src/components/WorkbenchRegionOwners'
 import { WorkbenchCloseRequests } from '../src/renderer/src/hooks/useWorkbenchTabsClose'
 import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
+import { ProjectActivity } from '../src/renderer/src/components/ProjectActivity'
 import { ProjectGroupsTree } from '../src/renderer/src/components/ProjectGroupsTree'
 import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
 import { useAgentAttentionNotifications } from '../src/renderer/src/hooks/useAgentAttentionNotifications'
@@ -618,7 +619,9 @@ it('keeps both Host owners of one SID when a project group member leaves and ree
       workspaces: [workspace, { ...workspace, id: workspace.id + '-alias' }] }
   })
   const selectSession = vi.fn(), reportError = vi.fn()
-  useAppStore.setState({ sessions: [local, remote], tabs: {}, layouts: {}, selectSession, reportError, agentNames: {}, timelines: {},
+  useAppStore.setState({ sessions: [local, remote], tabs: {}, layouts: {}, selectSession, reportError, timelines: {},
+    agentFocus: { execution: { sessionId: local.id, history: [] }, pmo: { sessionId: null } },
+    agentNames: { [local.id]: 'Single-owner name' },
     projectGroups: [{ groupId: 'paired', name: 'Paired', projectIds: projects.map(project => project.id) }],
     collapsedProjectGroups: { 'project-group:paired': true } })
   await dom.render(<ProjectGroupsTree projects={projects} onOpen={vi.fn()} query="" activeProjectId={null}
@@ -634,11 +637,57 @@ it('keeps both Host owners of one SID when a project group member leaves and ree
   await replace(remote.workspacePath)
   expect(trigger().getAttribute('aria-label')).toContain('2 Working')
   await act(async () => trigger().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
-  const cards = [...document.querySelectorAll<HTMLButtonElement>('.project-activity-menu .focus-context')]
-  expect(cards.map(card => card.dataset.activityPosition)).toEqual([local, remote].map(session => JSON.stringify([session.hostId, session.id])))
-  for (const card of cards) await act(async () => card.click())
+  const cards = () => [...document.querySelectorAll<HTMLButtonElement>('.project-activity-menu .focus-context')]
+  function expectAmbiguous() {
+    const subjects = cards()
+    expect(subjects.map(card => card.dataset.activityPosition)).toEqual([local, remote].map(session => JSON.stringify([session.hostId, session.id])))
+    expect.soft(subjects.filter(card => card.classList.contains('is-selected'))).toHaveLength(0)
+    expect.soft(subjects[0]!.textContent).toContain(local.label)
+    expect.soft(subjects[1]!.textContent).toContain(remote.label)
+  }
+  expectAmbiguous()
+  await replace(remote.workspacePath + '/outside')
+  expect(cards()).toHaveLength(1)
+  expect(cards()[0]!.classList.contains('is-selected')).toBe(false)
+  expect(cards()[0]!.textContent).toContain(local.label)
+
+  // Membership of this menu alone cannot resolve a Store-wide ID collision.
+  await act(async () => useAppStore.setState({ sessions: [local] }))
+  expect(cards()[0]!.classList.contains('is-selected')).toBe(true)
+  expect(cards()[0]!.textContent).toContain('Single-owner name')
+  await act(async () => useAppStore.setState({ sessions: [local, remote] }))
+  expectAmbiguous()
+  for (const card of cards()) await act(async () => card.click())
   expect(selectSession).not.toHaveBeenCalled()
   expect(reportError).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a retained activity card bound to its original Agent across SID reuse and a new Run', async () => {
+  const original = composerSession('presentation')
+  const selectSession = vi.fn().mockReturnValue(true), reportError = vi.fn()
+  useAppStore.setState({ sessions: [original], tabs: {}, layouts: {}, selectSession, reportError, timelines: {},
+    agentFocus: { execution: { sessionId: original.id, history: [] }, pmo: { sessionId: null } },
+    agentNames: { [original.id]: 'Original name' } })
+  await dom.render(<ProjectActivity sessions={[original]} />)
+  const trigger = dom.container.querySelector<HTMLButtonElement>('.project-activity')!
+  await act(async () => trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
+  const card = document.querySelector<HTMLButtonElement>('.project-activity-menu .focus-context')!
+  const changed = { ...original, control: { ...original.control, agentSessionId: 'another-agent' } }
+  await act(async () => useAppStore.setState({ sessions: [changed] }))
+  await act(async () => card.click())
+  expect(selectSession).not.toHaveBeenCalled()
+  expect(reportError).toHaveBeenCalledTimes(1)
+  expect(card.isConnected).toBe(true)
+  expect(card.classList.contains('is-selected')).toBe(false)
+  expect(card.textContent).not.toContain('Original name')
+
+  const resumed = { ...original, control: { ...original.control, run: { runId: 'new-original-run' } } }
+  await act(async () => useAppStore.setState({ sessions: [resumed] }))
+  expect(card.classList.contains('is-selected')).toBe(true)
+  expect(card.textContent).toContain('Original name')
+  await act(async () => card.click())
+  expect(selectSession).toHaveBeenCalledWith(original.id)
+  expect(reportError).toHaveBeenCalledTimes(1)
 })
 
 it.for([1, 100])('projects directory changes from current slots without rereading %i peer directories', async (count, { task }) => {
