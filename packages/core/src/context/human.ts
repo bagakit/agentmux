@@ -144,6 +144,13 @@ export function parseContextSignal(value: unknown): ContextSignal {
   return p as ContextSignal
 }
 
+/** Validate a wire event after stripping personal adapter hints at the owner. */
+export function parsePublicContextSignal(value: unknown) {
+  const event = parseContextSignal(value)
+  if ('nativeType' in event || 'mentionLabels' in event) invalid()
+  return event
+}
+
 /** Both personal and subscribed previews use the same bounded, strictly advancing cursor. */
 export function checkContextPreviews(events: unknown, next: unknown, after: number | undefined, limit = 10,
   range?: ContextRange, recent?: { bodies?: true; order?: 'sent'; beforeAt?: number }): void {
@@ -153,7 +160,7 @@ export function checkContextPreviews(events: unknown, next: unknown, after: numb
   const sent = recent?.order === 'sent' ? new Set(after === undefined ? [] : [after]) : undefined
   for (const row of events) {
     const { sequence, truncated, ...event } = rpcRecord(row, undefined, protocol)
-    const signal = parseContextSignal(event)
+    const signal = parsePublicContextSignal(event)
     const position = integer(sequence, protocol, 1)
     if (typeof truncated !== 'boolean' || ((!recent?.bodies || truncated) && signal.text.length > 240)) invalid()
     if (sent) {

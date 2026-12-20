@@ -1,5 +1,5 @@
 import { rpcRecord } from '../rpc-data.js'
-import { id, integer, invalid, parseContextRange, parseContextSignal, parseContextSource, protocol, sameSource,
+import { id, integer, invalid, parseContextRange, parsePublicContextSignal, parseContextSource, protocol, sameSource,
   type Code, type ContextRange, type ContextSignal, type ContextSource } from './human.js'
 import { parseHumanSource, type HumanSource } from './human-sources.js'
 import type { ContextReadScope } from './amux.js'
@@ -62,7 +62,7 @@ export function parseAround(raw: unknown): ContextAround {
 function item(raw: unknown, read: ContextReadScope['read']): Item {
   const p = rpcRecord(raw,['ref','event','truncated'],protocol)
   const ref = reference(p.ref,protocol)
-  const event = parseContextSignal(p.event)
+  const event = parsePublicContextSignal(p.event)
   if (typeof p.truncated !== 'boolean' || event.text.length > 240 || p.truncated && event.text.length !== 240) invalid()
   if (read !== 'full') {
     rpcRecord(event,['id','kind','at','senderId','text','deleted','retained'],protocol)

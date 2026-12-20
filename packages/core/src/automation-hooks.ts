@@ -3,7 +3,7 @@ import { isMoteScheduleThreadPolicy } from './mote/scheduled-work.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
-import { contextEvents, hookStatuses, id, integer, parseContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
+import { contextEvents, hookStatuses, id, integer, parsePublicContextSignal, type ContextSignal, parseContextSource, type ContextSource } from './context/human.js'
 
 import type { UserContextCaller } from './context/amux.js'
 
@@ -256,7 +256,7 @@ export function parseAutomationHookResult<M extends AutomationHookMethod>(method
       if (check(data.hit) !== input.sequence) invalid(response)
       if ('event' in data) {
         if ((data.hit as AutomationHit).state !== 'current') invalid(response)
-        parseContextSignal(data.event)
+        parsePublicContextSignal(data.event)
       }
       if ('neighbors' in data) {
         if (!Array.isArray(data.neighbors)) invalid(response)

@@ -4,7 +4,7 @@ import { parseHumanSource, type HumanSource, HUMAN_SOURCE_METHODS, isHumanSource
   type HumanSourceMethod, type HumanSourceParamsMap, type HumanSourceResultMap } from './human-sources.js'
 import { rpcRecord } from '../rpc-data.js'
 import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from '../mote/preferences.js'
-import { parseContextRange, type ContextRange, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal, protocol, sameSource,
+import { parseContextRange, type ContextRange, checkContextPreviews, id, integer, invalid, parseContextSource, parsePublicContextSignal, protocol, sameSource,
   type Code, type ContextSignal, type ContextSource } from './human.js'
 import { checkEventContexts, parseResolution, type ContextResolve, type ContextResolution } from './resolve.js'
 
@@ -220,7 +220,7 @@ export function parseUserContextResult<M extends UserContextMethod>(method: M, v
   } else if (method === 'context.read') {
     const p = rpcRecord(value, ['subscriptionId','sequence','source','event'], protocol)
     if (p.subscriptionId !== ref.subscriptionId || p.sequence !== (input as UserContextParamsMap['context.read']).sequence) invalid()
-    parseContextSource(p.source); parseContextSignal(p.event)
+    parseContextSource(p.source); parsePublicContextSignal(p.event)
   } else if (method === 'context.resolve') {
     parseResolution(value, input as ContextResolve)
   } else if (method === 'context.events') {

@@ -4,7 +4,7 @@ import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
 import { parseSearch, parseSearchResult, searchVersion, type ContextSearch, type ContextSearchResult } from './search.js'
 import { discoveryLimits, isConversationName, type ConversationPage } from './discovery.js'
 import { rpcRecord } from '../rpc-data.js'
-import { contextCapabilities, contextEvents, hookStatuses, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
+import { contextCapabilities, contextEvents, hookStatuses, checkContextPreviews, id, integer, invalid, parseContextSource, parsePublicContextSignal,
   parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSenderProfile, type ContextSignal, type ContextSource } from './human.js'
 
 /** Local personal archive. Its collection and retention do not confer a Mote grant. */
@@ -388,7 +388,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     const p = rpcRecord(value, ['source', 'sequence', 'event', 'parts'], protocol)
     const request = input as HumanSourceParamsMap['context.item']
     if (!sameSource(parseContextSource(p.source), request.source) || p.sequence !== request.sequence) invalid()
-    const event = parseContextSignal(p.event)
+    const event = parsePublicContextSignal(p.event)
     if ('parts' in p) checkParts(p.parts, event, request.rich)
   } else if (method === 'context.resource') {
     const p = rpcRecord(value, ['source', 'sequence', 'resourceId', 'mimeType', 'base64', 'purpose'], protocol)
