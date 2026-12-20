@@ -1877,7 +1877,12 @@ function batchFixture() {
 
 it.each(['single', 'documents', 'mixed'])('limits document grants to edit details in a %s selection', async mode => {
   const { subscribe } = batchFixture()
-  const doc = { source: { ...account, adapterId: 'feishu-docx', channelId: 'Proposal1' }, retention: 'metadata' as const }
+  pendingCatalog = Promise.resolve({ connectors: [
+    { adapterId: 'records', identity: 'agent', capabilities: ['send'] },
+    { adapterId: 'records', identity: 'human', capabilities: ['document'] },
+    { adapterId: source.adapterId, identity: 'human', capabilities: ['history', 'document'] }
+  ] })
+  const doc = { source: { ...account, adapterId: 'records', channelId: 'Proposal1' }, retention: 'metadata' as const }
   const next = mode === 'mixed' ? source : { ...doc.source, channelId: 'Proposal2' }
   await render(<Access {...props} navigationRequest={{ section: 'context-access', ...(mode === 'single'
     ? { humanSource: doc } : { humanSources: [doc, { source: next, retention: 'metadata' }] }) }} />)
@@ -4047,4 +4052,19 @@ it.each(['new message', 'discard'] as const)('keeps an in-flight lookup on its o
     expect(requests('context.approve')).toEqual(action === 'new message' ? [request] : [])
     expect(requests('context.inspect')).toEqual([{ subscriptionId: 'destination', operationId: request.operationId }])
   })
+})
+
+it('displays the actual original reading level after a channel becomes document-only', async () => {
+  pendingCatalog = Promise.resolve({ connectors: [
+    { adapterId: source.adapterId, identity: 'human', capabilities: ['document'] }
+  ] })
+  fixtures = target => [
+    { ...row(target), scope: { read: 'full' } },
+    { ...row(target), subscriptionId: 'second', source: { ...source, channelId: 'other' }, scope: { read: 'metadata' } }
+  ]
+  await render(<Access {...props} />)
+  const original = dom.container.querySelector('[data-subscription="first"] .reading-scope')
+  expect(original?.textContent).toContain('Full messages')
+  expect(original?.textContent).not.toContain('Editor and time only')
+  expect(dom.container.querySelector('[data-subscription="second"] .reading-scope')?.textContent).toContain('Editor and time only')
 })
