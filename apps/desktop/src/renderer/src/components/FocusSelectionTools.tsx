@@ -49,8 +49,8 @@ type Draft = ReturnType<typeof audience> & {
   issues?: Map<SelectedFocusAgent, string>
 }
 
-export function FocusSelectionTools({ active, selection, sources, clear, confirm, reveal, children }: {
-  active: boolean; selection: Selection; sources: readonly FocusContext[]
+export function FocusSelectionTools({ active, agentReveal, selection, sources, clear, confirm, reveal, children }: {
+  active: boolean; agentReveal: boolean; selection: Selection; sources: readonly FocusContext[]
   confirm(selection: Selection): Selection; reveal: RevealConversationItem
   clear(): void; children: ReactNode
 }) {
@@ -95,9 +95,13 @@ export function FocusSelectionTools({ active, selection, sources, clear, confirm
     doc.addEventListener('keydown', cancel)
     return () => doc.removeEventListener('keydown', cancel)
   }, [active, clear, open, agents.length])
-  return <FocusSelectionActions.Provider value={actions}>
+  // Share the bar's visibility with its scroll container. A relational
+  // selector here can invalidate the whole board on a sibling insertion.
+  const showBar = active && agents.length > 0
+  return <div className="global-board-main global-focus-main" data-agent-reveal={agentReveal || undefined}
+    data-focus-batch={showBar || undefined}><FocusSelectionActions.Provider value={actions}>
     {children}
-    {active && agents.length ? <div ref={bar} className="focus-batch" role="group" aria-label="Selected Agents">
+    {showBar ? <div ref={bar} className="focus-batch" role="group" aria-label="Selected Agents">
       <strong>{agents.length}<span> selected</span></strong>
       <button type="button" title="Copy Agent links" aria-label="Copy Agent links" onClick={actions.copy}>
         <CopyAgentsIcon size={14} /><span role="status">{copied === agents ? 'Copied' : 'Copy links'}</span>
@@ -125,7 +129,7 @@ export function FocusSelectionTools({ active, selection, sources, clear, confirm
           setDraft({ ...draft, ...target, roundId: round.id, results, issues })
         }} />}
     </FocusWorkspaceStage> : null}
-  </FocusSelectionActions.Provider>
+  </FocusSelectionActions.Provider></div>
 }
 
 function SelectionDerive({ selection }: { selection: Agents }) {

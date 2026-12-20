@@ -960,8 +960,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       selected={visible && documentActive && relationKey && filteredIds.has(relationKey) ? relationSubject ?? undefined : undefined}
       cards={boardActive && !list && !!selectedCreationKey}>
     <div ref={focusLayoutRef} className="global-focus-layout" data-addressing-map={mapMode || undefined}>
-      <div className="global-board-main global-focus-main" data-agent-reveal={!mapMode && !workfaceScan && agentReveal ? true : undefined}>
-      <FocusSelectionTools reveal={revealFocusRecord} confirm={confirmSelection} active={boardActive && !mapMode} selection={deriveSelection} clear={clearSelection} sources={sourceFacts.contexts}>
+      <FocusSelectionTools reveal={revealFocusRecord} confirm={confirmSelection} active={boardActive && !mapMode}
+        agentReveal={!mapMode && !workfaceScan && !!agentReveal} selection={deriveSelection} clear={clearSelection} sources={sourceFacts.contexts}>
       {sourceFacts.readers}
       {!workfaceScan ? <FocusActiveFiltersBar value={filters} projectNames={projectNameById} onChange={changeFilters} onClearFilters={() => setAllTimelineProjects(false)} /> : null}
       {workfaceScan && visible && onOpenWorkface ? <FocusWorkfaces catalog={navigationCatalog} workspaces={config?.workspaces ?? NO_WORKFACE_WORKSPACES}
@@ -1005,7 +1005,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         </div></FocusSavedHistory>
       </div>}
       </FocusSelectionTools>
-      </div>
     {showWorkspace ? <><div
       className="focus-workspace-resize-handle"
       hidden={mapExpanded} inert={mapExpanded}

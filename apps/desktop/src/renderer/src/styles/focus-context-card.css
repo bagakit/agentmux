@@ -66,8 +66,8 @@
   .focus-derive-selection__mark { forced-color-adjust: none; border-color: ButtonText; }
   .focus-derive-selection input:checked + .focus-derive-selection__mark { background: Highlight; border-color: Highlight; color: HighlightText; }
 }
-.global-focus-main:has(> .focus-batch) { position: relative; }
-.global-focus-main:has(> .focus-batch) :is(.focus-project-lanes__rows, .focus-workfaces, .focus-search-results) {
+.global-focus-main[data-focus-batch] { position: relative; }
+.global-focus-main[data-focus-batch] :is(.focus-project-lanes__rows, .focus-workfaces, .focus-search-results) {
   padding-block-end: 64px;
   scroll-padding-block-end: 64px;
 }
