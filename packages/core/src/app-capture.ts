@@ -4,11 +4,12 @@ import { rpcRecord } from './rpc-data.js'
 import { parsePngImage } from './png-image.js'
 import { parseAppWindowTarget, type AppWindowActor, type AppWindowTarget } from './public-rpc-windows.js'
 import type { NativeDesktopPng } from './native-desktop-types.js'
+import { isDesktopSurface, type AgentMuxDesktopSurface } from './desktop-focus-control.js'
 
 /** Explicit capture budgets protect one image/RPC/encoder, never a healthy Run. */
 export const APP_CAPTURE_LIMITS = Object.freeze({ maxPixels: 16 * 1024 * 1024, maxVideoBytes: 16 * 1024 * 1024,
   maxDurationMs: 60_000, maxFps: 30, maxVideoWidth: 1920, maxVideoHeight: 1080 })
-export type AppCaptureTarget = { windowId: string; documentGeneration: string; region?: Extract<AppWindowTarget, { kind: 'region' }> }
+export type AppCaptureTarget = { windowId: string; documentGeneration: string; surface?: AgentMuxDesktopSurface; region?: Extract<AppWindowTarget, { kind: 'region' }> }
 export type AppCaptureRect = { x: number; y: number; width: number; height: number }
 export type AppCaptureLayer = { kind: 'renderer' | 'browser'; webContentsId: number; browserId: string | null; bounds: AppCaptureRect }
 export type AppCaptureFrame = { target: AppCaptureTarget; startedAt: number; observedAt: number;
@@ -36,7 +37,12 @@ export const APP_CAPTURE_METHODS = { 'app.capture': 'long', 'app.record.start': 
 export function isAppCaptureMethod(value: unknown): value is AppCaptureMethod {
   return typeof value === 'string' && Object.hasOwn(APP_CAPTURE_METHODS, value)
 }
-export type AppCaptureContext = { actor: AppWindowActor; signal?: AbortSignal; assertCurrent?(): void | Promise<void> }
+/** Only the trusted original transport can attest the user. Never read this from capture params. */
+export type AppCaptureContext = {
+  actor: AppWindowActor; originalLocalUser?: true; signal?: AbortSignal
+  /** A forwarded device recording may hold its original authority check beyond the start reader. */
+  assertCurrent?: (() => void | Promise<void>) & { retainForRecording?(): () => void }
+}
 export interface AppCapturePort {
   call<M extends AppCaptureMethod>(method: M, input: AppCaptureParamsMap[M], context: AppCaptureContext): Promise<AppCaptureResultMap[M]>
 }
@@ -50,8 +56,12 @@ function count(value: unknown, max: number, code: string, min = 0): number {
   return value
 }
 export function parseAppCaptureTarget(value: unknown, code = 'INVALID_CONTROL_REQUEST'): AppCaptureTarget {
-  const p = rpcRecord(value, ['windowId', 'documentGeneration', 'region'], code)
+  const p = rpcRecord(value, ['windowId', 'documentGeneration', 'region', 'surface'], code)
   const target: AppCaptureTarget = { windowId: identity(p.windowId, code), documentGeneration: identity(p.documentGeneration, code) }
+  if (p.surface !== undefined) {
+    if (p.region !== undefined || !isDesktopSurface(p.surface)) invalid('Choose one known Desktop surface or one exact Region.', code)
+    target.surface = p.surface
+  }
   if (p.region !== undefined) {
     const region = parseAppWindowTarget(p.region, code)
     if (region.kind !== 'region') invalid('Capture needs the exact Region occurrence.', code)

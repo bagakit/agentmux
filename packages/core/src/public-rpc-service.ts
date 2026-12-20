@@ -177,7 +177,7 @@ import { isTopicMethod, parseTopicParams, parseTopicResult, type AgentMuxRpcTopi
 import { SURVEY_SITE_NOTES_KEY } from './survey-site-notes.js'
 import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFileCreateParams, parseFileCreateResult, parseFileWriteParams, parseFileWriteResult, parseFileRestoreParams, parseFileRestoreResult, parseFileUndoParams, parseFileUndoResult, parseFileReadParams, parseFileReadResult, parseFileListParams, parseFileListResult, type AgentMuxRpcFilesOwner, type FileWriteResult } from './public-rpc-files.js'
 import { isGitMethod, parseGitParams, parseGitResult, type AgentMuxRpcGitOwner, type GitMethod } from './public-rpc-git.js'
-import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCapturePort, type AppCaptureMethod } from './app-capture.js'
+import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCapturePort, type AppCaptureMethod, type AppCaptureParamsMap } from './app-capture.js'
 import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type AgentMuxRpcWindowsOwner, type AppWindowActor, type AppWindowMethod } from './public-rpc-windows.js'
 import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleListWindow, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
@@ -711,6 +711,10 @@ function validateFilters(p: Record<string, unknown>): void {
 }
 
 /** All business orchestration lives here; transports carry messages, clients parse argv. */
+function capturesPersonalPage(input: AppCaptureParamsMap[AppCaptureMethod]): boolean {
+  return 'target' in input && input.target.surface === 'human-context'
+}
+
 function isOriginalLocalUser(context: AgentMuxRpcCallContext) {
   return context.transport === 'unix' && !context.routeDelegation && context.caller === undefined &&
     context.principal?.kind === 'user' && context.principal.id === `local-user:${process.getuid?.() ?? 'current'}`
@@ -3555,11 +3559,20 @@ export class AgentMuxRpcService {
       const actor: AppWindowActor | null = caller ? { kind: 'agent', id: caller.agentSessionId }
         : context.principal && ['user', 'device'].includes(context.principal.kind) ? context.principal as AppWindowActor : null
       if (!actor) throw new AgentMuxError('Capture needs its authenticated original actor.', 'CONTROL_PERMISSION_DENIED')
+      const originalLocalUser = !caller && isOriginalLocalUser(context)
+      // A second Unix hop must never turn an unverified user into the local person.
+      // Window observations and retained recording IDs can both refer to private pixels.
+      if (!originalLocalUser && actor.kind === 'user') {
+        throw new AgentMuxError('This route cannot confirm the original local user for window pixels or recording IDs. Retry through the original local Unix endpoint. Nothing was captured or changed.', 'CONTROL_PERMISSION_DENIED')
+      }
+      if (!originalLocalUser && capturesPersonalPage(input)) {
+        throw new AgentMuxError('Only the original local user can observe personal pages. The page and its recordings are unchanged.', 'CONTROL_PERMISSION_DENIED')
+      }
       if (!this.ports.captures) {
         if (!this.ports.forwardControl) throw new AgentMuxError('The Desktop capture owner is unavailable. Original work remains available.', 'CONTROL_UNAVAILABLE')
         return parseAppCaptureResult(method, await this.ports.forwardControl<AppCaptureMethod>(method, input, context), input, actor) as AgentMuxRpcResult<M>
       }
-      const result = await this.ports.captures.call(method, input, { actor, ...(context.signal ? { signal: context.signal } : {}),
+      const result = await this.ports.captures.call(method, input, { actor, ...(originalLocalUser ? { originalLocalUser: true } : {}), ...(context.signal ? { signal: context.signal } : {}),
         ...(context.assertCurrent ? { assertCurrent: context.assertCurrent } : {}) })
       return parseAppCaptureResult(method, result, input, actor) as AgentMuxRpcResult<M>
     }
@@ -4147,6 +4160,10 @@ export class AgentMuxRpcService {
       const internalCaller: AgentMuxControlCaller | undefined = caller
         ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined
       const originalControlOperation = AGENTMUX_RPC_CONTROL_METHODS[method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS]
+      if (originalControlOperation === 'focus' && method !== 'goal.focus' && rpcRecord(p.target).surface === 'human-context' &&
+          (caller || !isOriginalLocalUser(context))) {
+        throw new AgentMuxError('Opening personal messages requires the original local user. The existing page and input remain unchanged.', 'CONTROL_PERMISSION_DENIED')
+      }
       // Ordinary Tab/Region inspection resolves a managed caller's self view at its presentation owner.
       const retainedSpatialLookup = method === 'space.inspect' && Object.hasOwn(rpcRecord(p.target), 'operationId')
       const originalSpatialRequest = method === 'agent.open' || retainedSpatialLookup ? rpcControlRequest(method, params) : null

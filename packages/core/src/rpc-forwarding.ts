@@ -6,6 +6,7 @@ import { mintObjectId } from './object-id.js'
 import { observeRead } from './observation-read.js'
 import { AgentMuxRpcLines, parseRpcRequest, parseRpcResponse, rpcEncode, rpcFailure, rpcResponseError, rpcRecord, type AgentMuxRpcFrame } from './public-rpc-frame.js'
 import type { AgentMuxRpcPrincipal } from './public-rpc.js'
+import type { AppCaptureContext } from './app-capture.js'
 
 // Private Unix transport messages. They are deliberately absent from business
 // method discovery and the public dispatcher (including HTTP and Relay).
@@ -126,8 +127,25 @@ export async function receiveForwardedCall(peer: RpcForwardingPeer, value: unkno
     const local = await observeRead(Promise.resolve().then(() => peer.bindAuthority?.(actor)), openingSignal)
     openingSignal.throwIfAborted()
     if (closed) throw unavailable()
-    return { request, principal: actor, signal: reader.signal,
-      assertCurrent: local ? () => local.assertCurrent() : async () => { await call(RPC_FORWARD.current, {}) }, dispose: () => close() }
+    const assertCurrent: AppCaptureContext['assertCurrent'] = local ? () => local.assertCurrent()
+      : async () => { await call(RPC_FORWARD.current, {}) }
+    // The start reader is short-lived. Only its admitted device recording
+    // can keep this exact authority socket, never the reader or another call.
+    let retained = false, disposed = false
+    if (!local && actor.kind === 'device' && request.method === 'app.record.start') {
+      let claimed = false
+      assertCurrent.retainForRecording = () => {
+        if (closed || disposed || claimed) throw unavailable()
+        retained = true; claimed = true
+        return () => {
+          if (!retained) return
+          retained = false
+          if (disposed) close()
+        }
+      }
+    }
+    return { request, principal: actor, signal: reader.signal, assertCurrent,
+      dispose: () => { disposed = true; if (!retained) close() } }
   } catch (error) { close(); throw error }
   finally { openingSignal.removeEventListener('abort', cancelOpening) }
 }
