@@ -2,6 +2,16 @@
 
 A small ESM toolkit for time-based interfaces. Plot clips and messages on a shared clock, compress older history, and convert pointer positions back to timestamps. The core has no runtime dependencies. The optional React 19 entry supplies a ruler, grid, overview band and inspection guide.
 
+## Choose an entry point
+
+| What you need | Import | What your application supplies |
+| --- | --- | --- |
+| Position events, query intervals or separate crowded markers | `@agentmux/timeline` | Original times, stable record identities and viewport bounds |
+| Draw the grid, ruler, overview and inspection guide | `@agentmux/timeline/react` | Tick labels, time zone, formatting and viewport element |
+| Style the React controls | `@agentmux/timeline/styles.css` | Theme variables and the surrounding layout |
+
+The host renders clips, message buttons and connectors. It owns selection, keyboard actions, accessible names and the decision to open a record or a group.
+
 ## Install
 
 Use the local release candidate until the package is published.
@@ -27,7 +37,7 @@ const visible = index.query(view)
 const percent = timePosition(9000, view) // 75
 const timestamp = timeAtPosition(percent, view) // 9000
 const marks = layoutTimelineMarkers(
-  [8500, 8501, 8800].map(at => ({ fraction: timePosition(at, view) / 100, member: at })),
+  [8500, 8501, 8520, 8800].map(at => ({ fraction: timePosition(at, view) / 100, member: at })),
   480
 )
 ```
@@ -47,6 +57,22 @@ Build once per snapshot. Accessors run once per item. Start must be finite. End 
 ### Markers and rows
 
 Marker `fraction` uses **0 to 1**, and track width uses CSS pixels. Render targets at the returned `fraction`. Draw connectors at `anchorFraction`, the original position of the group's first screen anchor. The `members` array keeps input order. Invalid widths or non-finite positions leave markers ungrouped. Widths below two target sizes produce one group. The exported constants describe target size, height and maximum offset in pixels.
+
+### Keep a selected event through zoom
+
+A group describes the space available at one scale. Two events can share a target at one width and separate at another. Recompute the groups when the window or track width changes. Keep the selected record’s identity outside the layout.
+
+```js
+// The example above uses unique timestamps as members. Real records may share a timestamp.
+const selected = 8501
+const group = marks.find(mark => mark.members.includes(selected))
+const buttonPercent = group && group.fraction * 100
+const guidePercent = timePosition(selected, view)
+```
+
+Place the button at `buttonPercent` and the guide at `guidePercent`. A group can move to make room for a neighbour. Its first anchor does not locate every member. If the selected record leaves the viewport, keep its identity and omit the offscreen guide. For coincident records, pass stable IDs or record objects as members.
+
+### Position a row
 
 For three or more intervals, a row can move as one CSS box on a linear scale or across a smooth exponential-to-linear join. Pass unclipped endpoints. The row can extend past either edge and spans at most twice the viewport duration. `place()` clips each visible interval to the current view. Position the row and its children absolutely inside a clipped viewport. Supply custom accessors as the third and fourth arguments for other record shapes.
 
