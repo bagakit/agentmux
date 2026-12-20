@@ -1,4 +1,5 @@
 import { SpaceSourceReaders } from './components/SpaceSourceReaders'
+import { afterCapturePaint, publishCapturePage } from './lib/capture-presentation'
 import { workbenchDocuments, subscribeWorkbenchWindows, workbenchDocumentIdentity, isWorkbenchSurfaceDetached, useWorkbenchSurfaceDocument, useWorkbenchDocumentVisibility, workbenchSurfaceDocument } from './lib/workbench-window-registry'
 import { useWorkbenchWindows, WorkbenchWindowNotices, focusWorkbenchWindow } from './lib/workbench-windows'
 import { GitHistoryProvider } from './features/git/history/GitHistoryContext'
@@ -41,7 +42,7 @@ import { moteWorkbenchProjection } from './lib/mote-workbench-projection'
 import { pmoTeamsTopicFloatingViewTargets, pmoTeamsTopicFloatingTargetTabId, pmoTeamsTopicFloatingTargetTopicId, readPmoTeamsTopicFloatingState, usePmoTeamsTopicFloatingState } from './lib/pmo-teams-topic-floating'
 import { desktopSurface, DesktopFocusFailure } from './lib/desktop-focus-navigation'
 import { focusTimelineCurrentReference } from './lib/focus-timeline-current'
-import { installDesktopPresentationOwner, desktopPresentationCommitted, requestDesktopFocusWorkfaceReveal, type DesktopAppPresentationOwner } from './lib/desktop-presentation'
+import { installDesktopPresentationOwner, desktopMainSurfaceVisible, desktopPresentationCommitted, requestDesktopFocusWorkfaceReveal, type DesktopAppPresentationOwner } from './lib/desktop-presentation'
 import { sameSpatialValue } from './lib/spatial-merge'
 import { surfaceSwitchObservation } from './lib/surface-switch-observation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -261,6 +262,7 @@ function DesktopApp() {
     return () => media.removeEventListener('change', sync)
   }, [surveyWindow])
   const narrowControls = surveyWindow ? childControlsCoverPage : windowWidth <= 1100
+  const surveyControlsCoverPage = surveyToolsOpen && narrowControls
   useEffect(() => {
     const resized = () => setWindowWidth(window.innerWidth)
     window.addEventListener('resize', resized)
@@ -663,8 +665,8 @@ function DesktopApp() {
       for (const reference of projected.selection) {
         if (projected.unsupportedTabIds.has(reference.tabId)) continue
         append(reference.tabId, { hostId: (projection.entity.kind === 'region' ? workbenchRegionProjectionSlotId : workbenchProjectionSlotId)(`${projection.presentationId}-slot`, reference),
-          active: !(surveyToolsOpen && narrowControls) && (surveyCurrentSelection?.active?.tabId !== reference.tabId ||
-            sameWorkbenchProjectionSelection(surveyCurrentSelection.active, reference)), visible: !(surveyToolsOpen && narrowControls), surface: 'survey', returnSelection: surveySelectionPresentation(surveySelection) ?? undefined, browserStartPage: resolveBrowserStartPage(config?.browser.startPage), controlsOpen: surveyToolsOpen,
+          active: !surveyControlsCoverPage && (surveyCurrentSelection?.active?.tabId !== reference.tabId ||
+            sameWorkbenchProjectionSelection(surveyCurrentSelection.active, reference)), visible: !surveyControlsCoverPage, surface: 'survey', returnSelection: surveySelectionPresentation(surveySelection) ?? undefined, browserStartPage: resolveBrowserStartPage(config?.browser.startPage), controlsOpen: surveyToolsOpen,
           projection, reference, retainedRegionId: reference.regionId, onSelectRegion: regionId => selectSurveyReference({ ...reference, regionId }) })
       }
     }
@@ -689,7 +691,7 @@ function DesktopApp() {
       })
     }
     return targets
-  }, [config?.browser.startPage, moteViewTargets, surveyVisible, surveyPageOpening, surveyProjection, surveySelection, surveyCurrentSelection, layouts, tabs, surveyToolsOpen, narrowControls, selectSurveyReference,
+  }, [config?.browser.startPage, moteViewTargets, surveyVisible, surveyPageOpening, surveyProjection, surveySelection, surveyCurrentSelection, layouts, tabs, surveyToolsOpen, surveyControlsCoverPage, selectSurveyReference,
     focusTargetVisible, focusProjection, focusTab, selectFocusReference, ordinaryTargets, recallVisible, recallProjection, recallCurrentSelection, selectRecallReference])
   const narrowWindow = windowWidth <= 760
   const compactSidebars = narrowWindow && mainSurface === 'workbench' && Boolean(config?.workspaces.some(item => item.id === activeWorkspaceId))
@@ -783,6 +785,18 @@ function DesktopApp() {
   const mergedTopRow = mainSurface === 'workbench' ? hasSpaceWorkface : mainSurface !== 'board'
   const workbenchVisible = mainSurface === 'workbench' && !settingsOpen
   const workfaceVisible = workbenchVisible && !spaceContent.expanded
+  const startupFailure = config ? null : error
+  const captureSurface = desktopSurface[mainSurface]
+  const captureFocusView = captureSurface === 'focus' ? focusMode : null
+  const capturePageReady = !loading && !startupFailure && !documentation.opening && surfaceModuleReady &&
+    !settingsOpen && !quickSwitchVisible && !spaceContent.expanded &&
+    !(mainSurface === 'survey' && (surveyDetached || surveyControlsCoverPage) || mainSurface === 'recall' && recallDetached)
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    return afterCapturePaint(root, 'capturePagePending', () => publishCapturePage(root, {
+      surface: captureSurface, settings: settingsOpen, ready: capturePageReady
+    }, () => desktopMainSurfaceVisible(captureSurface, captureFocusView)))
+  }, [captureSurface, captureFocusView, settingsOpen, capturePageReady])
   const terminalParkingMeasurement = typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).has('agentmux-resource-probe')
 
@@ -915,8 +929,8 @@ function DesktopApp() {
       detailSuffix={!config && initialTheme?.status === 'unavailable' ? '\n' + initialTheme.message : ''} />
   }
 
-  if (!config && error) {
-    return <FullPageLoadingSurface scope="app" phase="failed" eyebrow="AgentMux startup" title="Runtime connection failed" detail={error} actions={<button className="small-button" onClick={() => window.location.reload()}>Retry startup</button>} />
+  if (startupFailure) {
+    return <FullPageLoadingSurface scope="app" phase="failed" eyebrow="AgentMux startup" title="Runtime connection failed" detail={startupFailure} actions={<button className="small-button" onClick={() => window.location.reload()}>Retry startup</button>} />
   }
 
   const projectRail = !globalSurfaceOwnsProjectRail && projectRailOpen ? <ProjectRail visible={!settingsOpen} /> : null
@@ -955,7 +969,7 @@ function DesktopApp() {
                 <WorkbenchSurfaceHost surface="survey" homeId="survey-surface-home" visible={surveyVisible}>
                   {SurveySurface ? <SurveySurface
                     windowAction={surveyDetached ? null : <SurfaceWindowButton surface="survey" />}
-                    visible={surveyVisible} observeWork={observeSurvey} controlsCoverPage={surveyToolsOpen && narrowControls}
+                    visible={surveyVisible} observeWork={observeSurvey} controlsCoverPage={surveyControlsCoverPage}
                     onSelectReference={selectSurveyReference} unconfirmedBrowserRegionIds={unconfirmedBrowserRegionIds}
                     catalog={surveyCatalog} projection={surveyProjection} selection={surveyCurrentSelection} pageOpening={surveyPageOpening}
                     pageSelection={isSurveyPage(surveySelection) ? surveySelection : null} viewTargets={viewTargets} />

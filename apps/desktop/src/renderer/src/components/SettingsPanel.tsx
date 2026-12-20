@@ -10,6 +10,7 @@ import { wasWindowOverlayDismissed } from './WindowOverlayHost'
 import { useAppStore } from '../store'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { desktopElementVisible, desktopPresentationCommitted } from '../lib/desktop-presentation'
+import { afterCapturePaint, publishCaptureSettings } from '../lib/capture-presentation'
 import { ContextHomeProvider } from './settings/context/ContextHome'
 import { GoalsPromptDraftProvider } from './settings/GoalsPromptDrafts'
 import { NodePublicationObservation } from './settings/NodePublicationObservation'
@@ -77,6 +78,12 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const [active, setActive] = useState<SettingsPageId>(normalizedInitialSection)
   const [activeSubpage, setActiveSubpage] = useState<string>()
   const currentSection: SettingsModule | undefined = settingsModules.find(candidate => candidate.id === active)
+  const personalSummary = active === 'overview' ? config?.profile?.displayName : undefined
+  useLayoutEffect(() => {
+    if (!visible) return
+    const root = document.documentElement
+    return afterCapturePaint(root, 'captureSettingsPending', () => publishCaptureSettings(root, currentSection, active, Boolean(personalSummary)))
+  }, [visible, currentSection, active, personalSummary])
   const subpage = currentSection?.subpages?.find(item => item.field === activeSubpage)
   const [presentedDetail, setPresentedDetail] = useState<{ section: SettingsPageId; heading: SettingsDetailHeading } | null>(null)
   const reportDetail = useCallback((heading: SettingsDetailHeading | null) => {
