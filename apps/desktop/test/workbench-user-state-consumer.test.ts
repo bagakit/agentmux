@@ -684,32 +684,56 @@ it.each(['Tab', 'split Region'] as const)('keeps the accepted %s close when orig
   const closeOwner = createDesktopWorkbenchCloseOwner({ store: f.user, bridge, runtime: { prepareWorkbenchCloseTerminal: unexpectedLifecycle,
     callOriginalCore: unexpectedLifecycle }, closeBrowser: unexpectedLifecycle,
     authority: () => ({ ownerId: 'close-owner', endpoint: 'original-endpoint', documentGeneration: 'original-window' }) })
-  vi.spyOn(f.api.workbenchClose, 'call').mockImplementation((method, input) => closeOwner.call(method, input, { actor: { kind: 'user', id: 'original-user' }, originalContext: {} }))
+  const close = vi.spyOn(f.api.workbenchClose, 'call').mockImplementation((method, input) => closeOwner.call(method, input, { actor: { kind: 'user', id: 'original-user' }, originalContext: {} }))
 
-  let release!: () => void
-  const held = new Promise<void>(resolve => { release = resolve })
-  const commit = vi.mocked(f.api.spatial.commit)
-  commit.mockImplementation(async input => { await held; return f.spatial.commit(input) })
-  const closing = target === 'Tab' ? f.store.getState().closeTab(workspaceId, groupId, extra.id)
-    : f.store.getState().closeRegion(workspaceId, survivor, 'closing-split')
   const removed = target === 'Tab' ? { tabId: extra.id, regionId: 'closing-tab-region' } : { tabId: survivor, regionId: 'closing-split' }
   const current = () => f.store.getState().tabs[removed.tabId]?.regions[removed.regionId]
+  const original = current()
+  expect(original?.kind).toBe('launcher')
+  const expectSurvivor = () => {
+    expect(f.store.getState().tabs[survivor]?.regions['original-region']).toMatchObject({ sessionId: f.session.id, phase: 'attached' })
+    expect(f.store.getState().sessions.find(session => session.id === f.session.id)?.control).toEqual(f.session.control)
+    expect(f.store.getState().agentComposerDrafts['original-region']).toBe('Original protected bytes')
+  }
+  const submitted = Promise.withResolvers<void>(), held = Promise.withResolvers<void>()
+  const commit = vi.mocked(f.api.spatial.commit).mockClear()
+  const removals = () => commit.mock.calls.flatMap(([input]) => input.allowEntityRemoval ? [input.graph] : [])
+  commit.mockImplementation(async input => {
+    if (input.allowEntityRemoval) {
+      submitted.resolve()
+      await held.promise
+    }
+    return f.spatial.commit(input)
+  })
+  const closing = target === 'Tab' ? f.store.getState().closeTab(workspaceId, groupId, extra.id)
+    : f.store.getState().closeRegion(workspaceId, survivor, 'closing-split')
   try {
-    await vi.waitFor(() => expect(current()).toBeUndefined())
+    // The pending close proposes removal. Only the original Core acknowledgement
+    // may remove the visible target, even when the local document becomes readable.
+    await Promise.race([submitted.promise, closing])
+    expect(removals()).toHaveLength(1)
+    expect(removals()[0]!.regions.some(region => region.regionId === removed.regionId)).toBe(false)
+    expect(current()).toBe(original)
     expect((await f.spatial.readForLayout())?.graph.regions.some(region => region.regionId === removed.regionId)).toBe(true)
     f.repairRead()
     await retryOriginalWorkbenchStorage()
-    expect(current()).toBeUndefined()
-    if (target === 'Tab') expect(f.store.getState().tabs[extra.id]).toBeUndefined()
-    expect(f.store.getState().tabs[survivor]?.regions['original-region']).toMatchObject({ sessionId: f.session.id, phase: 'attached' })
-    expect(f.store.getState().sessions.find(session => session.id === f.session.id)?.control).toEqual(f.session.control)
+    expect(current()).toBe(original)
+    expectSurvivor()
   } finally {
-    release()
-    await closing
-    bridge.dispose()
+    held.resolve()
+    try { await closing } finally { bridge.dispose() }
   }
+  const apply = close.mock.calls.findIndex(([method]) => method === 'space.close.apply')
+  expect(apply).toBeGreaterThanOrEqual(0)
+  await expect(close.mock.results[apply]!.value).resolves.toMatchObject({ operation: {
+    phase: 'settled', outcome: 'applied', diskDurability: 'confirmed', clientProjection: { removedRegions: [removed.regionId] }
+  } })
+  expect(current()).toBeUndefined()
+  if (target === 'Tab') expect(f.store.getState().tabs[extra.id]).toBeUndefined()
   await checkpointSpatialWorkbench()
   expect((await f.spatial.readForLayout())?.graph.regions.some(region => region.regionId === removed.regionId)).toBe(false)
+  expect(removals()).toHaveLength(1)
+  expectSurvivor()
   expect(unexpectedLifecycle).not.toHaveBeenCalled()
 })
 
