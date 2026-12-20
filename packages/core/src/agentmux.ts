@@ -319,9 +319,10 @@ async function main(): Promise<number> {
   let endpointSelector = invocation.endpoint
   if (method === 'agent.history.record.tier' && invocation.sourceHost !== undefined) throw new AgentMuxError(
     'Change storage on the original local Unix endpoint without --source-host.', 'INVALID_CLI_ARGUMENT')
-  if (method === 'mesh.diagnose') {
+  if (method === 'mesh.diagnose' || method === 'agent.spawn.mounted' || method === 'agent.spawn.mounted.inspect') {
     const selected = endpointSelector ?? process.env.AGENTMUX_RPC_ENDPOINT
     if (invocation.sourceHost !== undefined || selected && !selected.startsWith('unix:')) {
+      if (method !== 'mesh.diagnose') throw new AgentMuxError('Use the local managed Session and its mounted Region.', 'INVALID_CLI_ARGUMENT')
       throw new AgentMuxError('Mesh diagnostics belong to Desktop on this Mac. Run amux mesh diagnose on the Mac to inspect.', 'INVALID_CLI_ARGUMENT')
     }
     const original = 'unix:' + defaultAgentMuxControlSocketPath()
