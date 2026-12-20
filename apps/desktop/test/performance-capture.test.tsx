@@ -167,12 +167,15 @@ it('mounted capture and scene consumers submit the exact Renderer even when the 
     sourceVerified: { before: true, after: false }, evaluation: { requested: true, settled: false }, snapshot: null, issues: [] }))
   for (const snapshot of [omitted, unavailable]) {
     await act(async () => root.render(<OverviewWithScene snapshot={snapshot} />))
+    await click('[data-performance-section-tab="artifacts"]')
     const actions = [...document.querySelectorAll<HTMLButtonElement>('[data-performance-action], [data-performance-scene-capture]')]
     expect(actions.map(action => action.disabled)).toEqual([false, false, false, false])
     expect(profilePort).toHaveBeenCalledTimes(snapshot === omitted ? 0 : 1)
+    await click('[data-performance-section-tab="diagnostics"]')
     await click(sampleButton)
     await click('[data-performance-action="trace"]')
     await click('[data-performance-action="animations"]')
+    await click('[data-performance-section-tab="artifacts"]')
     await click('[data-performance-scene-capture]')
     expect(profilePort).toHaveBeenLastCalledWith({ target, durationMs: 2000 })
     expect(tracePort).toHaveBeenLastCalledWith({ target, durationMs: 2000 })
@@ -206,6 +209,7 @@ it('missing, stale or mismatched Renderer source keeps all mounted capture actio
   for (const change of changes) {
     const snapshot = structuredClone(samples.fresh); change(snapshot.observation!)
     await act(async () => root.render(<OverviewWithScene snapshot={snapshot} />))
+    await click('[data-performance-section-tab="artifacts"]')
     const actions = [...document.querySelectorAll<HTMLButtonElement>('[data-performance-action], [data-performance-scene-capture]')]
     expect(actions.map(action => action.disabled)).toEqual([true, true, true, true])
     for (const action of actions) await act(async () => action.click())

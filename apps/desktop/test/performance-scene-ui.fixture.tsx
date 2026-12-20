@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
-import { act, useState } from 'react'
+import { act, StrictMode, useState } from 'react'
 import type { Root } from 'react-dom/client'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -130,6 +130,22 @@ it('reads saved scene material only on the first Artifacts visit per open panel'
   expect(inspectPort).toHaveBeenCalledExactlyOnceWith({})
   await close(); await open()
   expect(inspectPort).toHaveBeenCalledTimes(2)
+  expect(capturePort).not.toHaveBeenCalled()
+})
+
+it('keeps one pending inspection across a script round trip under StrictMode', async () => {
+  const pending = deferred<RendererSceneInspection>()
+  inspectPort.mockReturnValueOnce(pending.promise)
+  vi.spyOn(api.toolkit, 'script').mockRejectedValue(new Error('Script unavailable'))
+  await act(async () => root.render(<StrictMode><Fixture /></StrictMode>))
+  await open()
+  await click(button('View script'))
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="Back to Performance"]')!)
+  await selectTab('artifacts')
+  expect(inspectPort).toHaveBeenCalledExactlyOnceWith({})
+  await act(async () => pending.resolve({ status: 'available', scene: material(target()).scene, issue: null }))
+  await settle()
+  expect(sceneNode().textContent).toContain('Scene captured')
   expect(capturePort).not.toHaveBeenCalled()
 })
 
