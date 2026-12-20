@@ -454,14 +454,16 @@ export class DesktopSpatialPersistence {
     this.stalled = true;
     this.warn(new SpatialSaveStalledError(this.pendingSince, this.lastFailureCode));
   }
-  private confirmed(): void {
-    this.lastConfirmedAt = this.clock.now();
-    this.failures = 0;
-    this.lastFailureCode = null;
+  private finishSave(confirmed: boolean): void {
+    if (confirmed) {
+      this.lastConfirmedAt = this.clock.now();
+      this.failures = 0;
+      this.lastFailureCode = null;
+    }
     if (this.pendingChanges) return;
     this.pendingSince = null;
     if (this.watchdog !== null) { this.clock.clearTimeout(this.watchdog); this.watchdog = null; }
-    if (this.stalled) { this.stalled = false; if (!this.disposed) this.onRecovered?.(); }
+    if (this.stalled) { this.stalled = false; if (confirmed && !this.disposed) this.onRecovered?.(); }
   }
   private failed(error: unknown): void {
     this.failures++;
@@ -631,9 +633,9 @@ export class DesktopSpatialPersistence {
     // projection cannot trigger a write against the preceding revision.
     if (state.nameCommit) this.acknowledgeName?.(state);
   }
-  private publish(state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null): void {
+  private publish(state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null, projection?: AgentMuxSpatialGraph): void {
     this.applied = state;
-    this.apply?.(state, baseline);
+    this.apply?.(state, baseline, projection);
   }
   stage(graph: AgentMuxSpatialGraph): void {
     if (!this.ready) {
@@ -676,7 +678,7 @@ export class DesktopSpatialPersistence {
    * A conflicting revision reads and merges the original document. A lost reply retains the attempted
    * graph and reads the original document before the next commit, so later edits reconcile against it.
    */
-  private async commitMerged(local: AgentMuxSpatialGraph, intent: AgentMuxSpatialGraph, baseline: AgentMuxSpatialState, removals: ReadonlySet<string>,
+  private async commitMerged(local: AgentMuxSpatialGraph, retryIntent: AgentMuxSpatialGraph | null, baseline: AgentMuxSpatialState, removals: ReadonlySet<string>,
     groupRemovals: ReadonlySet<string>): Promise<{ next: AgentMuxSpatialState; merged: SpatialMerge }> {
     let remote = this.unconfirmed ? await this.awaitReply(this.port.read()) : this.state ?? baseline;
     for (let attempt = 1; ; attempt++) {
@@ -700,8 +702,10 @@ export class DesktopSpatialPersistence {
         return { next, merged };
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'SPATIAL_STATE_CONFLICT')) {
+          // A close is not a reusable edit. Only an explicit revision conflict permits another attempt.
+          if (!retryIntent) throw error;
           this.reviewConflicts(merged.conflicts, baseline.graph, uncertain?.input);
-          this.unconfirmed = { baseline: remote, input: intent, graph: merged.graph };
+          this.unconfirmed = { baseline: remote, input: retryIntent, graph: merged.graph };
         }
         // Only a document that has moved on is worth merging again right away; anything else is reported, and
         // the next successful read supplies the baseline. An unconfirmed projection is never applied.
@@ -710,6 +714,42 @@ export class DesktopSpatialPersistence {
         if (!newer || newer.revision <= remote.revision) throw error;
         remote = newer;
       }
+    }
+  }
+  /** Commit a close against the workface still on screen. Only its acknowledgement
+   * can change the projection. Later edits have the original visible baseline. */
+  async commitClose(propose: () => { state: Parameters<DesktopSpatialPersistence['capture']>[0]; removed: ReadonlySet<string> } | null): Promise<void> {
+    while (this.saving || this.pending || this.startup) await this.flush();
+    const baseline = this.applied ?? this.state;
+    if (this.disposed || !this.ready || !baseline || this.unconfirmed)
+      throw new Error('The original Core workface is unconfirmed. Restore it before closing this position.');
+    const candidate = propose();
+    if (!candidate) return;
+    const { state, removed } = candidate;
+    const graph = desktopSpatialGraph(state, Object.values(state.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? []),
+      baseline.graph, removed);
+    // Hold subscription updates at the usual pending boundary. stage() continues
+    // to compare real user edits with the visible graph, never with the candidate.
+    const visible = { graph: baseline.graph, baseline };
+    this.pending = visible;
+    this.markPending();
+    const write = Promise.resolve().then(async () => {
+      const { next, merged } = await this.commitMerged(graph, null, baseline, removed, new Set());
+      const latest = this.remember(next);
+      const later = this.pending && this.pending !== visible
+        ? reconcileSpatialGraphs(visible.graph, this.pending.graph, latest.graph) : null;
+      this.pending = later ? { baseline: latest, graph: later.graph } : null;
+      this.retain(later ? [...merged.conflicts, ...later.conflicts] : merged.conflicts);
+      this.publish(latest, visible.graph, later?.graph);
+    });
+    // Ordinary saves wait for the slot. A close failure belongs only to its caller.
+    this.saving = write.catch(() => {});
+    let confirmed = false;
+    try { await write; confirmed = true; }
+    finally {
+      this.saving = null;
+      if (this.pending === visible) this.pending = null;
+      this.finishSave(confirmed);
     }
   }
   async flush(): Promise<void> {
@@ -783,6 +823,6 @@ export class DesktopSpatialPersistence {
     }
     if (this.pending)
       await this.flush();
-    else this.confirmed();
+    else this.finishSave(true);
   }
 }
