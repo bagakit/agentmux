@@ -272,6 +272,52 @@ describe('Topic knowledge content owner uses original files and Core membership'
     } finally { await f.client.dispose() }
   })
 
+  it('reserves an old Topic Space without a Home descriptor until its original file returns', async () => {
+    const f = await projectFixture(), topicId = mintObjectId()
+    const create = () => f.client.call('topic.create', { topicId, spaceId: 'local', title: 'Replacement' })
+    try {
+      const original = await f.scratch.ensure(f.workspace, topicId, 'Original')
+      const spaceId = topicContentSpaceId(f.workspace, original), zoneId = topicContentZoneId(f.workspace, original)
+      const directoryPath = scratchTopicPhysicalPath(f.workspace, original), saved = join(f.root, 'parked')
+      const bytes = '# Original findings\n\nOnly this directory holds the original text.\n'
+      await writeFile(join(directoryPath, 'topic.md'), bytes)
+      const { graph, revision } = (await f.state.read())!
+      graph.spaces.push({ spaceId, hostId: 'local', kind: 'topic', topicId, name: 'Original', directoryPath, projectId: null })
+      graph.zones.push({ zoneId, workspaceId: f.workspace.id, hostId: 'local', kind: 'home', directoryPath, branch: null })
+      graph.bindings.push({ spaceId, zoneId })
+      const before = await f.state.commit({ expectedRevision: revision, graph })
+      await rename(directoryPath, saved)
+      await expect(create()).rejects.toMatchObject({ code: 'TOPIC_CONTENT_UNAVAILABLE' })
+      await expect(lstat(directoryPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await new AgentMuxSpatialStateStore(f.state.path).read()).toEqual(before)
+      await rename(saved, directoryPath)
+      expect((await create()).topic).toMatchObject({ topicId, zoneId, directoryPath, title: 'Original findings' })
+      expect(await readFile(join(directoryPath, 'topic.md'), 'utf8')).toBe(bytes)
+      expect((await f.state.read())!.graph.zones.filter(zone => zone.kind === 'home')).toHaveLength(1)
+    } finally { await f.client.dispose() }
+  })
+
+  it.each(['directory', 'topic.md'])('cannot replace a prepared Topic if its %s disappears after preflight', async missing => {
+    const f = await projectFixture(), topicId = mintObjectId(), saved = join(f.root, 'kept-original')
+    try {
+      const prepared = await f.scratch.ensure(f.workspace, topicId, 'Authored')
+      const directory = scratchTopicPhysicalPath(f.workspace, prepared)
+      const original = missing === 'directory' ? directory : join(directory, 'topic.md')
+      const before = await f.state.read()
+      const inspect = f.spatial.assertNewTopicId.bind(f.spatial)
+      vi.spyOn(f.spatial, 'assertNewTopicId').mockImplementationOnce(async (...args) => {
+        await inspect(...args)
+        await rename(original, saved)
+      })
+      const create = () => f.client.call('topic.create', { topicId, spaceId: 'local', title: 'Replacement' })
+      await expect(create()).rejects.toMatchObject({ code: 'TOPIC_CONTENT_UNAVAILABLE' })
+      await expect(lstat(original)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await f.state.read()).toEqual(before)
+      await rename(saved, original)
+      expect((await create()).topic).toMatchObject({ topicId, directoryPath: directory, title: 'Authored' })
+    } finally { await f.client.dispose() }
+  })
+
   it('requires the original topic.md for a confirmed retry while optional metadata remains independent', async () => {
     const f = await projectFixture(), topicId = mintObjectId()
     const create = (title: string) => f.client.call('topic.create', { topicId, title, spaceId: 'local' })
