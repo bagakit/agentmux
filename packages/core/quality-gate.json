@@ -651,7 +651,11 @@
     "remote-core-upgrade-authority": "packages/core/test/remote-core-upgrade-authority.test.ts",
     "remote-core-upgrade": "packages/core/test/remote-core-upgrade.test.ts",
     "remote-core-stage-current": "packages/core/test/remote-core-stage-current.test.ts",
-    "remote-core-stage-offline": "packages/core/test/remote-core-stage-offline.test.ts"
+    "remote-core-stage-offline": "packages/core/test/remote-core-stage-offline.test.ts",
+    "mesh-peer-owner": "packages/core/test/mesh-peer-owner.test.ts",
+    "agent-authority-history": "packages/core/test/agent-authority-history.test.ts",
+    "authority-history-public": "packages/core/test/authority-history-public.test.ts",
+    "storage-recovery-rpc": "packages/core/test/storage-recovery-rpc.test.ts"
   },
   "coverage": {
     "performance": [
@@ -781,7 +785,12 @@
       "upgrade-authority",
       "upgrade-device-authority",
       "remote-core-upgrade-authority",
-      "remote-core-upgrade"
+      "remote-core-upgrade",
+      "mesh-peer-owner",
+      "agent-authority-history",
+      "signing-owner-continuity",
+      "authority-history-public",
+      "storage-recovery-rpc"
     ],
     "fluency": [
       "terminal-input-ownership",
@@ -944,7 +953,12 @@
       "remote-core-upgrade-authority",
       "remote-core-upgrade",
       "remote-core-stage-current",
-      "remote-core-stage-offline"
+      "remote-core-stage-offline",
+      "mesh-peer-owner",
+      "agent-authority-history",
+      "signing-owner-continuity",
+      "authority-history-public",
+      "storage-recovery-rpc"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -978,5 +992,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "fef8fa020905933fbb10617af9ee49b2ea454b86eb8c12404b1ef7ad21289c8d"
+  "revision": "35440c18fa6b7c5550e17fca027c93f60cf7177b0f0a3f64fca8b0114f90ad37"
 }

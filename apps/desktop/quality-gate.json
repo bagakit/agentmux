@@ -1224,7 +1224,8 @@
     "recall-timeline": "apps/desktop/test/recall-trajectory.test.tsx",
     "mounted-session-diagnostics": "apps/desktop/test/mounted-session-diagnostics.test.ts",
     "package-semantic-host-reload": "apps/desktop/test/package-semantic-host-reload.test.ts",
-    "host-core-maintenance-public": "apps/desktop/test/host-core-maintenance-public.test.tsx"
+    "host-core-maintenance-public": "apps/desktop/test/host-core-maintenance-public.test.tsx",
+    "mesh-local-diagnostics": "apps/desktop/test/mesh-local-diagnostics.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1495,7 +1496,8 @@
       "mounted-session-diagnostics",
       "package-semantic-host-reload",
       "normal-install-quit",
-      "host-core-maintenance-public"
+      "host-core-maintenance-public",
+      "mesh-local-diagnostics"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -2015,5 +2017,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "99751f31095822bc5e4ca8217d852945ddbc1165c18c70c15770ae4aa4a47499"
+  "revision": "dcd2d1271bf00bf2a4d270bd00d9228c3094d84997c231a581279d33eefdfb5d"
 }
