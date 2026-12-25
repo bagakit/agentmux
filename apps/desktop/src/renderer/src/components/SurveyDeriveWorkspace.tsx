@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxSurveyPageReference } from '@agentmux/core/control'
-import { surveyDeriveRecordKey, type SurveyDeriveRecord } from '../../../shared/survey-derive-history'
+import { surveyDeriveRecordKey, type SurveyDeriveRecord, type SurveyTaskAction } from '../../../shared/survey-derive-history'
 import type { AgentTaskDeliveryIssue } from '../lib/agent-task-handoff'
 import type { SurveyDeriveReceiptInput, SurveyDeriveSubmission } from '../lib/survey-derive'
 import { useSurveyDeriveConversation, useSurveyDeriveDelivery } from '../lib/survey-derive-delivery'
@@ -12,6 +12,7 @@ import { batchPages, reviewedBrowser, type BatchPage } from '../lib/survey-batch
 import type { SurveyCompositionSource } from '../lib/survey-tab-composition'
 import { surveyPageKey } from '../lib/survey-page-organization'
 import type { SurveyPageHint } from '../lib/survey-page-labels'
+import { TaskShortcuts, useTaskBatches } from './SurveyTaskBatch'
 import { SurveyTaskList, type TaskFilters } from './SurveyTaskList'
 import { TaskNameEditor, TaskNameState, useTaskNameState } from './SurveyTaskName'
 import { SurveyDerivePanel } from './SurveyDerivePanel'
@@ -50,8 +51,9 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
   const history = useSurveyHistory(profileId, visible)
   const last = useRef(new Map<string, string>())
   const positions = useRef(new Map<string, number>())
+  const savedTasks = useMemo(() => new Map(history.records.map(record => [surveyDeriveRecordKey(record), record])), [history.records])
   const local = useMemo(() => {
-    const stored = new Map(history.records.map(record => [surveyDeriveRecordKey(record), record]))
+    const stored = new Map(savedTasks)
     const items = tasks.filter(task => task.scope === scope).map(task => {
       const saved = stored.get(task.id)
       stored.delete(task.id)
@@ -60,7 +62,7 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
     for (const [id, record] of stored)
       items.push({ id, scope, record, createdAt: record.createdAt, title: record.title })
     return items.sort((a, b) => b.createdAt - a.createdAt)
-  }, [tasks, scope, history.records, history.status])
+  }, [tasks, scope, savedTasks, history.status])
   const selected = current?.scope === scope ? current.id : undefined
   const active = local.find(task => task.id === selected)
   const listing = selected === 'history'
@@ -82,16 +84,23 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
     setTasks(all => [task, ...all])
     show(task.id)
   }
-  function remove(task: Task) {
-    const { id } = task
-    function drop() {
+  function drop(ids: Set<string>) {
+    for (const id of ids) {
       positions.current.delete(id)
       if (last.current.get(scope) === id) last.current.delete(scope)
-      setTasks(all => all.filter(t => t.id !== id || t.scope !== scope))
-      select(now => now?.scope === scope && now.id === id ? { scope, id: 'history' } : now)
     }
-    if (task.draft || task.submission && !task.submission.delivery) drop()
-    else history.remove(id, drop)
+    setTasks(all => all.filter(t => t.scope !== scope || !ids.has(t.id)))
+    select(now => now?.scope === scope && ids.has(now.id) ? { scope, id: 'history' } : now)
+  }
+  function remove(task: Task) {
+    const done = () => drop(new Set([task.id]))
+    if (task.draft || task.submission && !task.submission.delivery) done()
+    else history.remove(task.id, done)
+  }
+  async function manage(expected: readonly SurveyDeriveRecord[], action: SurveyTaskAction) {
+    if (!await history.manage(expected, action)) return false
+    if (action === 'remove') drop(new Set(expected.map(surveyDeriveRecordKey)))
+    return true
   }
   function submitted(draftId: string, submission: SurveyDeriveSubmission) {
     const createdAt = Date.now(), { delivery, target } = submission
@@ -119,7 +128,7 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
     setTasks(all => all.map(task => task.scope === scope && task.submission && task.draftId === id
       ? { ...task, submission: { ...task.submission, issue } } : task))
   }
-  return { scope, local, active, tasks, start, show, remove, savedNameConflict, rename, submitted, rejected, history, listing, previous,
+  return { scope, local, active, tasks, start, show, savedTasks, manage, remove, savedNameConflict, rename, submitted, rejected, history, listing, previous,
     open: !!active || listing, profileLabel, positions: positions.current }
 }
 
@@ -138,14 +147,14 @@ export function SurveyDeriveTools({ work, sources, collapsed, visible, resume }:
   const problem = work.history.failed || work.local.some(t => work.history.status(t.id)?.endsWith('failed'))
   if (!count && !total && !problem) return null
   return <div className="survey-derive-tools" data-collapsed={collapsed}>
-    {offerDraft ? <button type="button" aria-label="Derive selected pages" title={(held ? 'Resume draft · ' : 'Derive · ') + pageCount(count)}
+    {offerDraft ? <button type="button" aria-label="Derive selected pages" title={(held ? 'Resume draft · ' : 'Draft a request with Agent · ') + pageCount(count)}
       onClick={() => { resume(); work.start(sources) }}>
-      <DeriveIcon size={15} />{!collapsed && <span>{held ? 'Resume draft' : 'Derive · ' + pageCount(count)}</span>}
+      <DeriveIcon size={15} />{!collapsed && <span>{held ? 'Resume draft' : 'Derive · ' + pageCount(count) + '…'}</span>}
     </button> : null}
     {(total > 0 || problem) && <button type="button" title="Review Derive tasks" aria-label="Review Derive tasks"
       aria-expanded={expanded} data-warning={!!problem} onClick={() => {
         resume()
-        work.show(!expanded && total === 1 && !work.history.failed ? work.local[0]!.id : 'history')
+        work.show(!expanded && total === 1 && work.savedTasks.get(work.local[0]!.id)?.organization !== 'archived' && !work.history.failed ? work.local[0]!.id : 'history')
       }}>
       <HistoryIcon size={15} />{!collapsed && <span>Tasks {total}{problem ? ' !' : ''}</span>}
     </button>}
@@ -230,7 +239,7 @@ function ReceiptActions({ work, task }: { work: Workspace; task: Task }) {
         else work.history.save(task.id, submission, task.createdAt, task.title)
       }}>{work.savedNameConflict(task) ? 'Apply name to saved task' : 'Retry save'}</button>}
     {status !== 'saving' && status !== 'removing' && (confirm || status === 'remove-failed' ? <>
-      <p>Remove this task from Survey? The original message stays in the conversation.</p>
+      <p>Remove this task from Derive tasks? This can’t be undone. The original message stays in the conversation.</p>
       <button type="button" className="survey-tab-view" onClick={() => work.remove(task)}>{status === 'remove-failed' ? 'Retry removal' : 'Remove task'}</button>
       {status !== 'remove-failed' && <button type="button" className="survey-tab-view" onClick={() => ask(false)}>Cancel</button>}
     </> : <button type="button" className="survey-tab-view" onClick={() => ask(true)}>Remove from history…</button>)}
@@ -242,6 +251,7 @@ export function SurveyDeriveWorkspace({ work, visible, onPage }: {
 }) {
   const { active, listing, positions } = work
   const names = useTaskNameState(work)
+  const batches = useTaskBatches(work)
   const panel = useRef<HTMLElement>(null)
   const [filters, setFilters] = useState(new Map<string, TaskFilters>())
   const scrollKey = visible && (listing ? 'history:' + work.scope : active?.id)
@@ -253,7 +263,16 @@ export function SurveyDeriveWorkspace({ work, visible, onPage }: {
     return () => { positions.set(scrollKey, node.scrollTop) }
   }, [scrollKey, positions])
   if (!work.open && !work.tasks.length) return null
-  const footer = active && <ReceiptActions key={active.id} work={work} task={active} />
+  const saved = active && work.savedTasks.get(active.id)
+  const footer = active && <>
+    {saved && !names.edits.has(active.id) && (!work.history.status(active.id) || work.history.status(active.id) === 'saved') &&
+      <div className="survey-task-links">
+        {saved.organization === 'archived' && <span>Archived</span>}
+        <TaskShortcuts state={batches} record={saved} />
+        {batches.batch.failed && batches.batch.selected.has(saved) && <span role="alert">Update unconfirmed. Retry in Tasks.</span>}
+      </div>}
+    <ReceiptActions key={active.id} work={work} task={active} />
+  </>
   return <TaskNameState.Provider value={names}><aside ref={panel} className="survey-derive-workspace" hidden={!work.open || !visible} aria-label="Survey Derive"
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && event.currentTarget.contains(event.target as Node)) {
@@ -268,7 +287,7 @@ export function SurveyDeriveWorkspace({ work, visible, onPage }: {
       <button type="button" className="survey-icon-button" aria-label="Hide Derive" title="Hide Derive · Keep this task"
         onClick={() => work.show(null)}><CloseIcon size={15} /></button>
     </header>
-    {visible && listing && <SurveyTaskList key={work.scope} work={work} filters={filters.get(work.scope)}
+    {visible && listing && <SurveyTaskList key={work.scope} work={work} batches={batches} filters={filters.get(work.scope)}
       change={next => setFilters(all => new Map(all).set(work.scope, next))} />}
     {work.tasks.map(task => task.draft ? <SurveyDerivePanel key={task.id} sources={task.draft.sources} pageLabels={task.draft.pageLabels}
       visible={visible && task === active} profileLabel={work.profileLabel}

@@ -51,6 +51,8 @@ export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
     {confirmed && recipient ? <Reply key={JSON.stringify([agent.hostId, agent.runtimeId, agent.sid, agent.contextId, input.operationId, input.runId])}
       submission={submission} recipient={recipient} follow={follow} /> : null}
     <strong>Sources</strong>
+    {sources.some(source => source.page) ? <small className="survey-source-key">Select a citation [n] to locate its page #.</small>
+      : <small className="survey-source-key">Saved links and excerpts · Original tabs unverified</small>}
     {missing && sources.includes(missing) ? <p role="status">The original page [{missing.material.index}] changed or is unavailable. Review the saved material below.</p> : null}
     <ol ref={list}>{sources.map(source => {
       const { index, excerpt, url } = source.material
@@ -64,7 +66,7 @@ export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
         <details>
           <summary>{source.page ? excerpt ? 'Link and excerpt' : 'Link' : '[' + index + '] ' + sourceName(source)}</summary>
           <div>{url}</div>
-          {excerpt ? <p>{excerpt}</p> : null}
+          {excerpt ? <blockquote>{excerpt}</blockquote> : null}
         </details>
       </li>
     })}</ol>

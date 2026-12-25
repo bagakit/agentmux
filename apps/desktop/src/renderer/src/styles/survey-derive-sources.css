@@ -28,3 +28,8 @@
 .survey-derive-check button { font-size: var(--fs-meta); }
 .survey-derive-answer { margin-bottom: var(--sp-3); }
 .survey-derive-answer .survey-derive-citation { color: var(--green); text-decoration: underline; font-variant-numeric: tabular-nums; }
+.survey-source-key { display: block; margin-top: var(--sp-1); font-size: var(--fs-meta); color: var(--text-2); }
+.survey-derive-references blockquote {
+  margin: var(--sp-2) 0; padding-left: var(--sp-3); border-left: 2px solid var(--survey-edge);
+  line-height: 1.5; white-space: pre-wrap; user-select: text;
+}
