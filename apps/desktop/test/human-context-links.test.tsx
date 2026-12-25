@@ -160,3 +160,155 @@ it('does not revive a cancelled chat navigation on a later mount', async () => {
   expect(dom.container.querySelector('.hi-room')).toBeNull()
   expect(call.mock.calls.some(([name]) => name === 'context.history')).toBe(false)
 })
+
+const next = { ...event, id: 'new', sequence: event.sequence + 1, at: event.at + 1, text: 'New saved message' }
+const updated = { ...conversation, latest: next, revision: 'new' }
+
+it.each(['missed notice', 'unchanged data', 'hidden reader'])('rechecks a direct link once for the same chat with %s', async state => {
+  const changed = state !== 'unchanged data'
+  const latest = changed ? updated : conversation
+  const call = vi.spyOn(api.userContext, 'call')
+    .mockResolvedValueOnce({ sources: [conversation], next: null })
+    .mockResolvedValueOnce({ source, events: [event], next: null })
+    .mockResolvedValueOnce({ source })
+    .mockResolvedValueOnce({ sources: [latest], next: null })
+    .mockImplementation(async method => {
+      if (method === 'context.history') return { source, events: changed ? [next, event] : [event], next: null }
+      if (method === 'context.sources') return { sources: [latest], next: null }
+      throw Error('Unexpected linked read')
+    })
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  const reader = dom.container.querySelector('.hi-log')!
+  expect(reader.textContent).toContain(event.text)
+  if (state === 'hidden reader') await dom.render(<HumanInbox active={false} />)
+  const reading = await locateHumanLink(chat)
+  try {
+    await act(async () => openHumanLink(reading))
+    if (state === 'hidden reader') {
+      expect(reader.textContent).not.toContain(next.text)
+      await dom.render(<HumanInbox />)
+    }
+    expect(dom.container.querySelector('.hi-log')).toBe(reader)
+    expect(reader.textContent).toContain(latest.latest.text)
+    expect(dom.container.querySelector('.hi-row')?.textContent).toContain(latest.latest.text)
+    expect(call.mock.calls.filter(([method]) => method === 'context.history')).toEqual([
+      ['context.history', expect.objectContaining({ source, recent: true, limit: 20 })],
+      ['context.history', expect.objectContaining({ source, recent: true, limit: 20 })]
+    ])
+    expect(call.mock.calls.every(([method]) => ['context.resolve-link', 'context.sources', 'context.history'].includes(method))).toBe(true)
+  } finally { releaseHumanLink(reading) }
+})
+
+it('opens another account with the same room ID, then an exact message, without reloading the previous chat', async () => {
+  const other = { ...source, accountId: 'other' }
+  const otherRoom = { ...updated, source: other, latest: { ...next, at: event.at - 10 } }
+  const call = vi.spyOn(api.userContext, 'call')
+    .mockResolvedValueOnce({ sources: [conversation, otherRoom], next: null })
+    .mockResolvedValueOnce({ source, events: [event], next: null })
+    .mockResolvedValueOnce({ source: other })
+    .mockResolvedValueOnce({ sources: [otherRoom], next: null })
+    .mockResolvedValueOnce({ source: other, events: [next], next: null })
+    .mockResolvedValueOnce({ source: other, message: { id: next.id, sequence: next.sequence } })
+    .mockResolvedValueOnce({ sources: [otherRoom], next: null })
+    .mockResolvedValueOnce({ source: other, events: [next], next: null })
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  expect(dom.container.querySelector('.hi-log')?.textContent).toContain(event.text)
+  for (const address of [chat, target]) {
+    const reading = await locateHumanLink(address)
+    try {
+      await act(async () => openHumanLink(reading))
+      expect(dom.container.querySelector('.hi-log')?.textContent).toContain(next.text)
+      expect(dom.container.querySelector('.hi-log')?.textContent).not.toContain(event.text)
+    } finally { releaseHumanLink(reading) }
+  }
+  expect(dom.container.querySelector('[data-selected=true][data-message-id=new]')).toBeTruthy()
+  expect(call.mock.calls.filter(([method]) => method === 'context.history')).toEqual([
+    ['context.history', expect.objectContaining({ source })],
+    ['context.history', expect.objectContaining({ source: other })],
+    ['context.history', expect.objectContaining({ source: other, anchor: next.sequence })]
+  ])
+  expect(call).toHaveBeenCalledTimes(8)
+})
+
+it('uses the exact preview across loaded directory pages and coalesces a pending collection into one history read', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const elsewhere = { ...conversation, source: { ...source, channelId: 'elsewhere' } }
+  const call = vi.spyOn(api.userContext, 'call')
+    .mockResolvedValueOnce({ sources: [conversation], next: source })
+    .mockResolvedValueOnce({ sources: [elsewhere], next: null })
+    .mockResolvedValueOnce({ source, events: [event], next: null })
+  await dom.render(<HumanInbox />)
+  const more = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Load more conversations')
+  await act(async () => more!.click())
+  expect(dom.container.querySelectorAll('.hi-row')).toHaveLength(2)
+  await dom.click('.hi-row')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    for (const pending of [false, true]) {
+      const before = call.mock.calls.length
+      call.mockResolvedValueOnce({ source })
+        .mockResolvedValueOnce({ sources: [updated], next: null })
+        .mockResolvedValueOnce({ source, events: [next, event], next: null })
+      if (pending) watch.mock.calls[0]![0]({ kind: 'collection', source })
+      const reading = await locateHumanLink(chat)
+      await act(async () => openHumanLink(reading))
+      expect(dom.container.querySelector('.hi-log')?.textContent).toContain(next.text)
+      expect(dom.container.querySelector('.hi-preview')?.textContent).toContain(next.text)
+      expect(call.mock.calls.slice(before)).toEqual([
+        ['context.resolve-link', expect.anything()],
+        ['context.sources', expect.objectContaining({ source, previews: true })],
+        ['context.history', expect.objectContaining({ source, recent: true, limit: 20 })]
+      ])
+      if (pending) {
+        call.mockResolvedValueOnce({ sources: [updated], next: source })
+          .mockResolvedValueOnce({ sources: [elsewhere], next: null })
+      }
+      await act(async () => { await vi.advanceTimersByTimeAsync(160) })
+      expect(call.mock.calls.slice(before + 3).map(([name]) => name)).toEqual(pending ? ['context.sources', 'context.sources'] : [])
+      expect(dom.container.querySelectorAll('.hi-row')).toHaveLength(2)
+    }
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps a later exact preview when the old directory returns, then accepts the next live update', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const old = Promise.withResolvers<{ sources: (typeof conversation)[]; next: null }>()
+  const call = vi.spyOn(api.userContext, 'call')
+    .mockResolvedValueOnce({ sources: [conversation], next: null })
+    .mockResolvedValueOnce({ source })
+    .mockResolvedValueOnce({ sources: [conversation], next: null })
+    .mockResolvedValueOnce({ source, events: [event], next: null })
+    .mockReturnValueOnce(old.promise)
+    .mockResolvedValueOnce({ source })
+    .mockResolvedValueOnce({ sources: [updated], next: null })
+    .mockResolvedValueOnce({ source, events: [next, event], next: null })
+  await dom.render(<HumanInbox />)
+  const first = await locateHumanLink(chat)
+  await act(async () => openHumanLink(first))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const notify = watch.mock.calls[0]![0]
+    notify({ kind: 'source', source: { ...source, channelId: 'elsewhere' } })
+    await act(async () => { await vi.advanceTimersByTimeAsync(160) })
+    expect(call).toHaveBeenCalledTimes(5)
+    const later = await locateHumanLink(chat)
+    await act(async () => openHumanLink(later))
+    const preview = () => dom.container.querySelector('.hi-preview')?.textContent
+    expect(preview()).toContain(next.text)
+    await act(async () => old.resolve({ sources: [conversation], next: null }))
+    expect(preview()).toContain(next.text)
+    expect(dom.container.querySelector('.hi-log')?.textContent).toContain(next.text)
+    const last = { ...next, text: 'Updated after reopening' }
+    call.mockImplementation(async method => {
+      if (method === 'context.history') return { source, events: [last, event], next: null }
+      if (method === 'context.sources') return { sources: [{ ...updated, latest: last }], next: null }
+      throw Error('Unexpected linked read')
+    })
+    notify({ kind: 'collection', source })
+    await act(async () => { await vi.advanceTimersByTimeAsync(160) })
+    expect(preview()).toContain(last.text)
+    expect(dom.container.querySelector('.hi-log')?.textContent).toContain(last.text)
+  } finally { vi.useRealTimers() }
+})

@@ -1,0 +1,134 @@
+// @vitest-environment happy-dom
+import { bridge, owningBridge } from './helpers/first-execution-ipc-bridge'
+import { act } from 'react'
+import { parseAmuxObjectLink } from '@agentmux/core/sharing'
+import { isolatePersonalChannel } from '../../../packages/connectors/test/fixtures/personal-message-channel'
+import { USER_CONTEXT_EVENT } from '../src/shared/contracts'
+import { join } from 'node:path'
+import { setTimeout as settle } from 'node:timers/promises'
+import { afterEach, expect, it, vi } from 'vitest'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
+import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
+import { ContextMux } from '../../host/src/context/amux/index'
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  bridge.invoke.mockReset()
+})
+
+it('refreshes the open chat from the scheduled original CLI source without another collect or a per-message poll', async () => {
+  const desktop = await owningBridge()
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const { createClientUiRoot } = await import('./helpers/client-ui-render')
+  const { openHumanLink, locateHumanLink, releaseHumanLink } = await import('../src/renderer/src/lib/human-context-links')
+  const { HumanInbox } = await import('../src/renderer/src/components/human-context/HumanInbox')
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createClientUiRoot(container)
+  const channel = isolatePersonalChannel(bridge.directory)
+  const { source } = channel
+  const socketPath = join(bridge.directory, 'private.sock')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const owner = new ContextMux({ path: join(bridge.directory, 'private.sqlite'), profile: vi.fn(), authorize: vi.fn() })
+  const server = new AgentMuxControlServer({ socketPath, userContext: owner })
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+  async function tick(ms: number) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(ms); await settle(10) })
+  }
+  async function until(check: () => boolean) {
+    for (let i = 0; i < 500 && !check(); i++) await tick(20)
+    expect(check()).toBe(true)
+  }
+  const body = () => container.querySelector('.hi-log')?.textContent ?? ''
+  try {
+    await server.start()
+    Object.assign(desktop.client, { forwardRpc: rpc.call.bind(rpc), subscribeRpc: rpc.subscribe.bind(rpc) })
+    const now = Date.now()
+    const policy = { source, enabled: true, retention: 'full' as const }
+    channel.save('First item', now - 5_000)
+    await rpc.call('context.source', { ...policy, continuous: false })
+    await tick(65_000)
+    expect(channel.reads()).toBe(0)
+    await act(async () => root.render(<HumanInbox />))
+    await until(() => !!container.querySelector('.hi-row'))
+    await act(async () => container.querySelector<HTMLButtonElement>('.hi-row')!.click())
+    const collect = [...container.querySelectorAll('button')].find(button => button.textContent === 'Collect now')
+    expect(collect).toBeDefined()
+    await act(async () => collect!.click())
+    await until(() => body().includes('First item'))
+    expect(channel.reads()).toBe(1)
+    const item = (await rpc.call('context.sources', { source, previews: true })).sources[0]!
+    const { sequence, id } = item.latest!
+    const { url } = await rpc.call('context.link', { source, message: { sequence, id } })
+    const target = parseAmuxObjectLink(url)
+    if (target.kind !== 'human-chat' || !target.messageId) throw Error('Missing saved message address')
+    const reading = await locateHumanLink(target)
+    try {
+      await act(async () => openHumanLink(reading))
+      expect(container.querySelector<HTMLElement>('[data-selected=true][data-message-id]')?.dataset.messageId).toBe(id)
+      await tick(65_000)
+      expect(channel.reads()).toBe(1)
+      channel.save('Automatic item', Date.now() - 2_000)
+      await rpc.call('context.source', { ...policy, continuous: true, expectedRevision: item.revision })
+      await tick(1000)
+      await until(() => channel.reads() === 2)
+      await until(() => container.textContent!.includes('Automatic item'))
+      expect(container.querySelector<HTMLElement>('[data-selected=true][data-message-id]')?.dataset.messageId).toBe(id)
+      await act(async () => container.querySelector<HTMLButtonElement>('.hi-context-reader .hi-search-summary button')!.click())
+      await until(() => body().includes('Automatic item'))
+    } finally { releaseHumanLink(reading) }
+    channel.save('Subsequent item', Date.now() + 5000)
+    const historyCalls = () => bridge.invoke.mock.calls.filter(([, method]) => method === 'context.history')
+    const before = historyCalls().length
+    await tick(60_000)
+    await until(() => body().includes('Subsequent item'))
+    expect(body()).toContain('First item')
+    expect(body()).toContain('Automatic item')
+    expect(historyCalls()).toHaveLength(before + 1)
+    expect(channel.reads()).toBe(3)
+
+    // Drop one collection notice after the Host has committed. A chat address
+    // must recover the local preview and body even while the reader stays open.
+    let missed = false
+    const send = desktop.sender.send.getMockImplementation()!
+    desktop.sender.send.mockImplementation((name, value) => {
+      if (name === USER_CONTEXT_EVENT) { missed = true; return }
+      send(name, value)
+    })
+    channel.save('Saved while disconnected', Date.now() + 5_000)
+    await tick(60_000)
+    await until(() => missed)
+    desktop.sender.send.mockImplementation(send)
+    await tick(120)
+    expect(body()).not.toContain('Saved while disconnected')
+    const chat = parseAmuxObjectLink((await rpc.call('context.link', { source })).url)
+    if (chat.kind !== 'human-chat' || chat.messageId) throw Error('Missing saved chat address')
+    const prior = historyCalls().length
+    const direct = await locateHumanLink(chat)
+    expect(direct.item.latest?.text).toBe('Saved while disconnected')
+    try {
+      await act(async () => openHumanLink(direct))
+      await until(() => body().includes('Saved while disconnected') &&
+        !!container.querySelector('.hi-preview')?.textContent?.includes('Saved while disconnected'))
+    } finally { releaseHumanLink(direct) }
+    expect(historyCalls()).toHaveLength(prior + 1)
+    await rpc.call('context.source', { ...policy, continuous: false, expectedRevision: direct.item.revision })
+    await tick(65_000)
+    expect(channel.reads()).toBe(4)
+    channel.expectIncremental()
+    expect(bridge.invoke.mock.calls.filter(([method]) => method === 'userContext:watch')).toHaveLength(1)
+    expect(bridge.invoke.mock.calls.filter(([, method]) => method === 'context.collect')).toHaveLength(1)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.useRealTimers()
+    await rpc.dispose()
+    await server.stop()
+    owner.close()
+    await desktop.dispose()
+  }
+})
