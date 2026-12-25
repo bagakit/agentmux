@@ -26,7 +26,10 @@ module.exports = async ({ read, until, resize, button, capture, result }) => {
       const visible=n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden';
       const clip=n=>{const c={left:0,top:0,right:innerWidth,bottom:innerHeight};for(let p=n.parentElement;p;p=p.parentElement){const s=getComputedStyle(p),r=p.getBoundingClientRect();if(/auto|scroll|hidden|clip/.test(s.overflowX)){c.left=Math.max(c.left,r.left);c.right=Math.min(c.right,r.right)}if(/auto|scroll|hidden|clip/.test(s.overflowY)){c.top=Math.max(c.top,r.top);c.bottom=Math.min(c.bottom,r.bottom)}}return c};
       const complete=n=>{const r=n.getBoundingClientRect(),c=clip(n);return visible(n)&&r.left>=c.left-.5&&r.top>=c.top-.5&&r.right<=c.right+.5&&r.bottom<=c.bottom+.5};
-      const rows=[...document.querySelectorAll(${JSON.stringify(rows)})].map(n=>({name:n.querySelector(${JSON.stringify(title)}).textContent,rect:rect(n),clip:clip(n),fullyVisible:complete(n),text:n.innerText}));
+      const rows=[...document.querySelectorAll(${JSON.stringify(rows)})].map(n=>{
+        const label=n.querySelector(${JSON.stringify(title)});
+        return {name:label.textContent,titleSize:parseFloat(getComputedStyle(label).fontSize),rect:rect(n),clip:clip(n),fullyVisible:complete(n)&&complete(label),text:n.innerText};
+      });
       const controls=[...scope.querySelectorAll('button,input,select,summary')].filter(n=>visible(n)&&complete(n)).map(n=>({name:n.getAttribute('aria-label')||n.textContent.trim(),tag:n.tagName,rect:rect(n)}));
       const inputs=[...scope.querySelectorAll('input:not([type=hidden]),textarea')].filter(visible).map(n=>({name:n.getAttribute('aria-label'),font:getComputedStyle(n).fontSize,rect:rect(n)}));
       const ancestors=[];for(let p=scope.parentElement;p;p=p.parentElement)ancestors.push(p);
@@ -39,13 +42,16 @@ module.exports = async ({ read, until, resize, button, capture, result }) => {
     result.densityWorkfaces.push(actual)
     assert.deepEqual(actual.rows.map(row => row.name).sort(), originals.map(row => row.name).sort(), 'Actual product rows retain all original directory names')
     assert.equal(actual.overflow, false)
-    assert.equal(actual.bodyFont, '14px')
+    assert.ok(parseFloat(actual.bodyFont) >= 13 && parseFloat(actual.bodyFont) < 14, 'Readable compact body text')
+    for (const row of actual.rows) {
+      assert.ok(row.titleSize >= 14 && row.titleSize < 15, `Readable row title: ${row.name}`)
+      assert.ok(row.rect.height >= 44 && row.rect.height <= 50, `Compact two-line row including divider: ${row.name}`)
+    }
     assert.ok(actual.inputs.length > 0)
     for (const input of actual.inputs) assert.equal(input.font, '16px', 'Original editable text stays at 16px')
     assert.ok(actual.controls.length > 0)
     for (const control of actual.controls) assert.ok(control.rect.width >= 43.5 && control.rect.height >= 43.5, `Actual visible touch target remains 44px: ${control.name}`)
-    assert.ok(actual.fullyVisibleRows > 0 && actual.fullyVisibleRows <= actual.rows.length, 'The first screen shows a nonempty portion of the actual directory')
-    assert.ok(actual.scroll.length > 0 || actual.fullyVisibleRows === actual.rows.length, 'Clipped records remain scrollable unless the entire directory fits')
+    assert.equal(actual.fullyVisibleRows, originals.length, `All twelve short ${kind} entries fit the first 390×844 viewport`)
     if (actual.scroll.length) assert.equal(actual.scroll[0].scrollTop, 0, 'First-screen density is measured at the original scroll origin')
   }
   await button('Goals', '.mobile-navigation')

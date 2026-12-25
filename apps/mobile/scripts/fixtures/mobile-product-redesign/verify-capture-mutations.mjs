@@ -17,7 +17,7 @@ const bearing = {
   'metadata-bottom-notice': 'Metadata diagnostics never insert a bottom service row',
   'focus-attention-rail': 'Focus attention cards have no decorative side rail',
   'interaction-attention-rail': 'Interaction cards have no decorative side rail or duplicate outline',
-  'header-extra-pixel': 'mote-main keeps one 52px header',
+  'header-extra-pixel': 'mote-main keeps one compact touch header',
   'dismiss-button-highlight': 'Dismiss has no inherited button highlight',
   'narrow-avatar-hidden': 'Narrow headers retain the original identity avatar',
   'actions-always-visible': 'An unchosen message shows no copy or details icons on touch',

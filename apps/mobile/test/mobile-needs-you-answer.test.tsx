@@ -17,7 +17,7 @@ import { button, click, deferred, editor, evidence, fixture, mount, mounted, pas
 const permission = (options: Extract<AgentMuxInteractionRequest, { kind: 'permission' }>['options'] = [{ id: 'allow', label: '允许本次', kind: 'allow-once' }, { id: 'deny', label: '拒绝', kind: 'reject-once' }]): Extract<AgentMuxInteractionRequest, { kind: 'permission' }> => ({
   kind: 'permission', id: 'request-1', agentSessionId: 'waiting', title: '读取 ~/资料 目录', options, permissionHook: { receiptId: 'hook-1' },
   evidence: { ...evidence, run: { runId: 'run-waiting' } } })
-const question = (count: number, questions = 1): AgentMuxInteractionRequest => ({
+const question = (count: number, questions = 1): Extract<AgentMuxInteractionRequest, { kind: 'question' }> => ({
   kind: 'question', id: 'question-1', agentSessionId: 'waiting', evidence: { ...evidence, run: { runId: 'run-waiting' } },
   questions: Array.from({ length: questions }, (_, q) => ({ id: `q${q}`, prompt: '用哪种方案？', options: Array.from({ length: count }, (_, i) => ({ id: `o${i}`, label: `方案 ${i + 1}` })) })) })
 const row: MobileAgentPresentation = { agentSessionId: 'waiting', name: '资料整理', project: '原项目', detail: '', group: 'attention', state: 'waiting', stateMark: 'attention', providerId: 'codex', recap: null }
@@ -69,6 +69,58 @@ describe('which requests fit one tap', () => {
 })
 
 describe('the one-tap answer on a needs-you ticket', () => {
+  it('resets the pending touch and scroll when the same question ID changes its consequences', async () => {
+    const request = question(2), f = await focus(request)
+    const original = f.card.querySelector<HTMLElement>('.mobile-ticket-answer__question')!
+    original.scrollTop = 180
+    const pressed = original.querySelector('button')!
+    const changed = structuredClone(request)
+    changed.questions[0]!.options[0]!.description = '所有成员可见'
+    await act(async () => f.emit({ type: 'agent-session', session: waiting(changed) }))
+    const next = f.card.querySelector<HTMLElement>('.mobile-ticket-answer__question')!
+    expect(next.textContent).toContain('所有成员可见')
+    expect(next.scrollTop).toBe(0)
+    expect(pressed.isConnected).toBe(false)
+    await click(pressed)
+    expect(f.respond).not.toHaveBeenCalled()
+  })
+
+  it('shows the full decision and each option’s consequences before answering the selected original option', async () => {
+    const prompt = '这次更新会替换正在使用的配置。\n本次要应用到哪个环境？'
+    const options = [
+      { id: 'preview', label: '应用当前配置到预览环境', description: '仅预览成员可以看到。' },
+      { id: 'live', label: '应用当前配置到正式环境', description: '所有用户会立即看到。' }
+    ]
+    const request: AgentMuxInteractionRequest = { kind: 'question', id: 'rollout', agentSessionId: 'waiting',
+      evidence: { ...evidence, source: 'native-rpc', run: { runId: 'run-waiting' } },
+      questions: [{ id: 'environment', title: '配置更新', prompt, options }] }
+    const f = await focus(request)
+    f.respond.mockImplementation(async input => receipt(input, 'bytes-accepted'))
+    expect(f.card.textContent).toContain('配置更新')
+    expect(f.card.textContent).toContain(prompt)
+    expect(f.card.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(prompt)
+    const choices = [...f.card.querySelectorAll<HTMLButtonElement>('[role="group"] button')]
+    expect(choices).toHaveLength(options.length)
+    for (const [index, option] of options.entries()) {
+      expect(choices[index]!.textContent).toContain(option.label)
+      expect(choices[index]!.textContent).toContain(option.description)
+    }
+    expect(f.respond).not.toHaveBeenCalled()
+    await click(choices[1]!)
+    expect(f.respond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedRequest: request,
+      response: { kind: 'question', requestId: request.id, outcome: 'answered', answers: [{ questionId: 'environment', optionId: 'live' }] } }))
+    expect(f.card.querySelector('[data-phase="confirmed"]')).not.toBeNull()
+  })
+
+  it.each([undefined, '用哪种方案？'])('shows a short prompt once when its title is %s', async title => {
+    const request = question(2)
+    request.evidence.source = 'native-rpc'
+    if (title) request.questions[0]!.title = title
+    const f = await focus(request)
+    expect(f.card.textContent?.match(/用哪种方案？/gu)).toHaveLength(1)
+    expect(f.choice('方案 2').disabled).toBe(false)
+  })
+
   it('protects a pending question read across ticket remounts without restoring unsent work as unknown', async () => {
     const f = fixture(), read = deferred<AgentMuxAgentSession>(), verify = vi.fn()
     const target = waiting({ ...question(2), evidence: { ...evidence, source: 'native-rpc', run: { runId: 'run-waiting' } } })

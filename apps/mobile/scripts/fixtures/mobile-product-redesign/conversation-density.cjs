@@ -86,7 +86,11 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     if (send) {
       assert.ok(interrupt.rect.right <= options.rect.left && options.rect.right <= send.rect.left)
       assert.ok(g.actions.every(n => Math.abs(center(n.rect) - center(send.rect)) <= 1))
-      assert.ok(g.editor.bottom <= send.rect.top && send.rect.bottom <= g.left.top, 'Delivery gets a separate row between editor and tools')
+      if (g.width === 390 && phase === 'collapsed') {
+        assert.ok(g.editor.bottom <= send.rect.top && g.left.right <= interrupt.rect.left &&
+          Math.abs(center(g.left) - center(send.rect)) <= 1 && g.composer.height <= 100,
+        'The original compact tools and delivery group share one unobstructed row')
+      } else assert.ok(g.editor.bottom <= send.rect.top && send.rect.bottom <= g.left.top, 'Delivery gets a separate row between editor and tools')
     } else assert.ok(g.left.right <= interrupt.rect.left && Math.abs(center(interrupt.rect) - center(g.left)) <= 1)
     assert.ok(g.history.rect.bottom <= 52 && Math.abs(center(g.historyIcon) - center(g.history.rect)) <= 1, 'History is centered in the header')
     if (phase === 'expanded') assert.ok(g.editor.height >= 200)
@@ -142,13 +146,13 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     result.density.bodyCases.push({ width, appearance, bodies })
     for (const body of bodies) {
       assert.ok(body.text.trim() && body.rect.width > 0 && body.rect.left >= 0 && body.rect.right <= width, body.id)
-      assert.equal(body.bodyFont, '14px', body.id)
+      assert.ok(parseFloat(body.bodyFont) >= 13 && parseFloat(body.bodyFont) < 14, `Readable compact message: ${body.id}`)
     }
     const [brief, long, answer, progress, native] = bodies
     assert.ok(brief.author?.text === '我' && brief.author.width > 0 && brief.author.width <= 1, 'Self label stays accessible without repeating the avatar')
     assert.ok(answer.author?.width > 1, 'Recorded Agent name stays visible')
     assert.ok(brief.surface.left > long.surface.left && brief.surface.right === long.surface.right, 'Short and long bubbles align right')
-    assert.ok(brief.rect.right <= brief.header.left && brief.surface.height <= 56, 'Short text and actions share one row without overlap')
+    assert.ok(brief.rect.right <= brief.header.left && brief.surface.height <= 50, 'Short text and actions share one row without overlap')
     assert.ok(long.rect.bottom <= long.header.top, 'Long text gets a separate metadata row')
     assert.equal(answer.rect.left, progress.rect.left, 'Agent answer and progress share the reading column')
     assert.equal(answer.bubble, 'true')

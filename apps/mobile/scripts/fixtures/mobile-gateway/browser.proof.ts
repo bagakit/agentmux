@@ -26,6 +26,7 @@ async function listen(server: Server) {
 function markVisibleRestore() {
   const pending = new Map([
     ['mobile-answer', ['.mobile-conversation', '已核对原会话的消息。']],
+    ['mobile-reading-ready', ['.mobile-conversation [data-captured-reply-observation="answer"] .conversation-reply-observation__toggle', '已核对原会话的消息。']],
     ['mobile-draft', ['.mobile-conversation [contenteditable=true]', '回到原来的草稿']]
   ] as const)
   requestAnimationFrame(function measure() {
@@ -137,7 +138,7 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       const keyed = await metrics()
       expect(keyed.js).toBeLessThan(120000)
       expect(await page.evaluate(() => performance.getEntriesByType('resource').some(r =>
-        /\/(conversation-content|mobile-client|MobileApp|mobile-editing|mobile-composer-editor|mobile-reading)-/u.test(r.name)))).toBe(false)
+        /\/(conversation-content|conversation-workspace|workspace-reading|workspace-editing|mobile-client|MobileApp|mobile-editing|mobile-composer-editor|mobile-reading)-/u.test(r.name)))).toBe(false)
       const token = randomBytes(32).toString('hex')
       const f = await actualRelayOwner({ outboundRelay: { relay: { endpoint: await listen(upstream), useTls: false },
         publisherToken: token, allowedClientKeys: [key] } })
@@ -202,9 +203,10 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       async function restore(mode: 'warm' | 'cold' | 'brotli') {
         await page.goto(origin)
         await page.locator('.mobile-conversation').getByText('已核对原会话的消息。').first().waitFor()
-        await page.waitForFunction(() => ['mobile-answer', 'mobile-draft'].every(name => performance.getEntriesByName(name).length > 0))
+        await page.waitForFunction(() => ['mobile-answer', 'mobile-reading-ready', 'mobile-draft'].every(name => performance.getEntriesByName(name).length > 0))
         const timing = await page.evaluate(() => {
           const answer = performance.getEntriesByName('mobile-answer')[0]!.startTime
+          const ready = performance.getEntriesByName('mobile-reading-ready')[0]!.startTime
           const draft = performance.getEntriesByName('mobile-draft')[0]!.startTime
           const scripts = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter(r => r.name.endsWith('.js'))
           const js = scripts.map(r => ({
@@ -213,7 +215,7 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
           }))
           // A transfer still in flight at first reply must count towards the full startup budget below.
           const completedJsBytesAtAnswer = scripts.reduce((sum, r) => sum + (r.responseEnd <= answer ? r.transferSize : 0), 0)
-          return { answerMs: Math.round(answer), draftMs: Math.round(draft), completedJsBytesAtAnswer, js }
+          return { answerMs: Math.round(answer), readingReadyMs: Math.round(ready), draftMs: Math.round(draft), completedJsBytesAtAnswer, js }
         })
         console.log(mode, JSON.stringify(timing))
         expect(await page.locator('[contenteditable=true]:visible').first().innerText()).toContain('回到原来的草稿')
@@ -231,10 +233,21 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       const renderer = cold.js.find(({ script }) => script.startsWith('index-'))
       expect(client!.start, 'start SDK before the renderer finishes downloading').toBeLessThan(renderer!.end)
       // Completion of the transport SDK must never be a prerequisite for the saved reader.
-      for (const name of ['MobileApp-', 'conversation-content-', 'mobile-reading-']) {
+      for (const name of ['MobileApp-', 'conversation-content-']) {
         const asset = cold.js.find(({ script }) => script.startsWith(name))
         expect(asset?.bytes, name).toBeGreaterThan(0)
         expect(asset?.start, name).toBeLessThan(client!.end)
+      }
+      // Shared code can fold into the reader when it has no other consumer.
+      for (const asset of cold.js.filter(({ script }) => /^mobile-(reading|editing)-/.test(script))) {
+        expect(asset.start, asset.script).toBeLessThan(client!.end)
+      }
+      const controls = cold.js.find(({ script }) => script.startsWith('conversation-workspace-'))
+      expect(controls?.bytes).toBeGreaterThan(0)
+      expect(controls!.start, 'reader must not fetch rich controls before the SDK arrives').toBeGreaterThanOrEqual(client!.end)
+      expect(controls!.end).toBeLessThanOrEqual(cold.readingReadyMs)
+      for (const asset of cold.js.filter(({ script }) => /^workspace-(reading|editing)-/.test(script))) {
+        expect(asset.start, asset.script).toBeGreaterThanOrEqual(client!.end)
       }
       const composer = cold.js.find(({ script }) => script.startsWith('mobile-composer-editor-'))
       expect(composer?.bytes).toBeGreaterThan(0)
@@ -247,6 +260,9 @@ it('a standalone Mobile install opens a different WSS origin and returns to its 
       expect(brotli.js.find(({ script }) => script.startsWith('conversation-content-'))?.bytes).toBeGreaterThan(0)
       expect(transfer(brotli)).toBeLessThan(transfer(cold) * 0.90)
       expect(transfer(brotli)).toBeLessThan(970_000)
+      expect(brotli.answerMs, 'visible text on the accepted page, 100ms latency, 500kB/s down').toBeLessThan(2000)
+      expect(brotli.readingReadyMs, 'the real reply must remain expandable').toBeLessThan(3000)
+      expect(brotli.draftMs, 'editor and saved draft must remain usable').toBeLessThan(3000)
       const shortcuts = page.locator('.mobile-session-shortcuts')
       const back = shortcuts.locator('[data-session-back]')
       const actions = shortcuts.locator('[data-session-actions]')

@@ -737,7 +737,8 @@ app.whenReady().then(async () => {
   if (!baseline) {
     assert.equal(result.palette['--surface-1'], '#171b21', 'Original MobileApp consumes the shared Graphite palette')
     assert.equal(result.palette['--green'], '#8de3ae', 'Original MobileApp consumes the shared Mint action color')
-    assert.equal(result.palette['--fs-body'], '14px', 'Mobile typography follows the confirmed compact-mature scale')
+    const bodySize = await read('parseFloat(getComputedStyle(document.querySelector(".mobile-app")).fontSize)')
+    assert.ok(bodySize >= 13 && bodySize < 14, 'MobileApp renders compact body text at a readable size')
   }
   if (mode === 'conversation-attachments') {
     await require('./conversation-attachments.cjs')({ win, read, until, resize, tap, button, capture, result, evidence })

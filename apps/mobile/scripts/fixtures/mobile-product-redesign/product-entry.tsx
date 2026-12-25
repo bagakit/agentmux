@@ -229,7 +229,7 @@ if (densityWorkfacesFixture) {
   catalog.agentPresentation!.splice(0, catalog.agentPresentation!.length, ...sessions.map((session, index) => ({ ...row,
     agentSessionId: session.agentSessionId, name: densityTitles[index]!, project: project.name, projectGroup: project,
     group: 'working', state: 'working', stateMark: 'working', stateLabel: '执行中', detail: '正在核对原始材料',
-    recap: { text: '保留依据，核对下一步。', source: 'native-hook' }, lastActivityAt: 1,
+    recap: { text: '保留依据，核对下一步。', source: 'native-hook' }, lastActivityAt: goalCreatedAt - index * 60_000,
   })))
   catalog.spaces.splice(0, catalog.spaces.length, { spaceId: project.spaceId, kind: 'folder', name: project.name, hostId: 'host-original', directoryPath: workspacePath, projectId: null })
   catalog.zones.splice(0, catalog.zones.length, { zoneId: 'density-zone', workspaceId: 'density-workspace', kind: 'directory', hostId: 'host-original', directoryPath: workspacePath, branch: null })
@@ -563,7 +563,8 @@ const client = {
       return permissionReceipt(params)
     }
     return { agentSessionId: params.agentSessionId, operationId: params.operationId, run: params.expectedRun,
-      expectedRequest: params.expectedRequest, response: params.response, delivery: 'connection-written' as const }
+      expectedRequest: params.expectedRequest, response: params.response, delivery: 'hook-written', nativeAdoption: 'unknown'
+    } satisfies Awaited<ReturnType<AgentMuxHostedClient['respondAgentInteraction']>>
   },
   inspectAgentInteractionOperation: async (input: Parameters<AgentMuxHostedClient['inspectAgentInteractionOperation']>[0]) => {
     record('sdk.inspectAgentInteractionOperation', input)

@@ -21,7 +21,8 @@ const variants: Record<string, { file?: string; before: string; after: string; t
 if (mutant && !variants[mutant]) throw Error('Unknown startup mutation: ' + mutant)
 const mutation = mutant ? variants[mutant] : null
 const targetFile = mutation?.file ?? connection
-const owners = new Set([connection, standalone, startup, 'apps/mobile/src/mobile-client.tsx', 'apps/mobile/src/connection/load-mobile-modules.ts',
+const owners = new Set(['apps/mobile/src/conversation/mobile-conversation-reader.tsx', 'apps/mobile/src/conversation/conversation-workspace.ts',
+  'apps/mobile/src/conversation/conversation-content.tsx', 'apps/mobile/src/conversation/use-mobile-conversation-reading.tsx', connection, standalone, startup, 'apps/mobile/src/mobile-client.tsx', 'apps/mobile/src/connection/load-mobile-modules.ts',
   'apps/mobile/src/recovery/device-draft-index.ts', 'apps/mobile/src/recovery/device-draft-pages.ts',
   'apps/mobile/src/connection/load-mobile-editor.ts', 'apps/mobile/src/conversation/mobile-editor.tsx',
   'apps/mobile/src/conversation/mobile-composer-editor.ts', 'apps/mobile/src/conversation/mote-composer.tsx',

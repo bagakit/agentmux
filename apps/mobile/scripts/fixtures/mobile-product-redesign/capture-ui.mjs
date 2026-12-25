@@ -169,7 +169,7 @@ try {
       { before: '.mobile-app .mobile-mote-context .mobile-mote-source-status__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }', after: '.mobile-app .mobile-mote-context .mobile-mote-source-status__label { white-space: nowrap; }' },
       { before: '.mobile-app .mobile-mote-context .mobile-mote-source-status__subject, .mobile-app .mobile-mote-context .mobile-mote-source-status__chevron { display: none; }', after: '.mobile-app .mobile-mote-context .mobile-mote-source-status__chevron { display: none; }' }
     ] },
-    'actions-always-visible': { file: 'apps/mobile/src/conversation/chrome.css', before: '.mobile-app .mobile-conversation .log-turn:not([data-actions-revealed],', after: '.mobile-app .mobile-conversation .log-turn[data-mutation-never]:not([data-actions-revealed],' },
+    'actions-always-visible': { file: 'apps/mobile/src/conversation/chrome.css', before: ')) > .log-turn__head > .conversation-input-details > .conversation-input-details__toggle,', after: '))[data-mutation-never] > .log-turn__head > .conversation-input-details > .conversation-input-details__toggle,' },
     'receipt-reused-as-error': { file: 'apps/mobile/src/conversation/use-mobile-prompt-controller.ts', edits: [
       { before: "import { expandSemanticReferences }", after: "import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'\nimport { expandSemanticReferences }" },
       { before: "    original.message = ''", after: '    const summary = presentMessageDeliveryFailure({ error: null, inputReceipt: receipt, inputStopReceipt: input.stopReceipt })\n    original.message = `${summary.state} ${summary.action}`' }

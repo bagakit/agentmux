@@ -11,7 +11,7 @@ module.exports = async ({ read, until, tap, capture, result, phase, prefix }) =>
     assert.equal(chrome.bar, root, panel + ' owns the expected tab bar')
     assert.equal(chrome.headers.length, 1, panel + ' has exactly one visible header')
     assert.ok(chrome.headers[0].className.includes('mobile-header--session'))
-    assert.equal(Math.round(chrome.headers[0].height), 52, panel + ' keeps one 52px header')
+    assert.ok(chrome.headers[0].height >= 44 && chrome.headers[0].height <= 48, panel + ' keeps one compact touch header')
     checks.push({ panel, ...chrome })
     await capture(prefix + '-' + panel + '-' + (phase ?? 'initial'))
   }

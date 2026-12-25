@@ -106,6 +106,9 @@ async function settleConversation(element: ParentNode) {
   if (element.querySelector('.mobile-conversation-panel [aria-busy="true"][aria-label="正在加载 对话"]')) {
     await act(async () => { await import('../src/conversation/conversation-content') })
   }
+  if (element.querySelector('.mobile-conversation-opening, .mobile-conversation-panel [aria-busy="true"][aria-label="正在加载 对话"]')) {
+    await act(async () => { await import('../src/conversation/conversation-workspace') })
+  }
   if (element.querySelector('.mobile-editor-wait[aria-busy="true"]')) {
     await act(async () => { await (await import('../src/connection/load-mobile-editor')).loadMobileEditor() })
   }

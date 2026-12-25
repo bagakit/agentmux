@@ -210,7 +210,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await until(`!document.querySelector('[aria-label="当前对话操作"]').hasAttribute('data-conversation-status')`)
     await read('Promise.all(document.querySelector(".mobile-app").getAnimations({subtree:true}).filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})))')
     const normal = await geometry()
-    assert.equal(normal.header.height,52,'The existing header remains 52px')
+    assert.ok(normal.header.height >= 44 && normal.header.height <= 48, 'The header fits one compact touch row')
     assert.ok(normal.action.height>=44&&normal.action.width>=44,'The original action keeps a 44px touch target')
     for (const state of ['retired','unconfirmed','parallel']) {
       await read(`mobileProductScene.setConversationStatus(${JSON.stringify(state)})`)
