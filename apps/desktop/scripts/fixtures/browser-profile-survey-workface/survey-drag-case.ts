@@ -45,6 +45,31 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     view.getVisible() && view.webContents.getURL() === pageUrl + '?tab=two')
   assert.ok(await until(nativePage), 'The original selected Browser must be visibly mounted')
   const contents = window.webContents
+  const mouse = async (type: string, point: { x: number; y: number }, pressed: boolean, modifiers = 0) => {
+    await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type, modifiers, ...point, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }), buttons: pressed ? 1 : 0
+    })
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  }
+  const clickAt = async (at: { x: number; y: number }, modifiers = 0) => {
+    await mouse('mouseMoved', at, false)
+    await mouse('mousePressed', at, true, modifiers)
+    await mouse('mouseReleased', at, false, modifiers)
+  }
+  const taskButton = async (query: string, text?: string, operation?: string) => {
+    const position = await until(() => evaluate(`(() => {
+      const button = [...document.querySelectorAll(${JSON.stringify(query)})].find(n =>
+        !n.disabled && (${operation === undefined} ||
+          n.closest('.survey-task-entry')?.querySelector('.survey-task small:last-child')?.textContent === ${JSON.stringify(operation ?? '')}) &&
+        (${text === undefined} || n.textContent.trim() === ${JSON.stringify(text ?? '')}))
+      if (!button) return null
+      button.scrollIntoView({ block: 'nearest' })
+      const r = button.getBoundingClientRect()
+      return r.width && r.height && { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`))
+    assert.ok(position, operation ?? text ?? query)
+    await clickAt(position)
+  }
   const key = async (key: string, code: number) => {
     for (const type of ['rawKeyDown', 'keyUp']) await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
       type, key, code: key, windowsVirtualKeyCode: code
@@ -82,6 +107,33 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     assert.equal(await evaluate(`document.querySelector('${rows} strong')?.textContent`), taskName)
     await taskCount('1 / ' + total)
   }
+  const taskViews = '.survey-task-views button'
+  const bulk = (action: string) => taskButton('.survey-task-bulk button', action)
+  const selectTask = (operation: string) => taskButton('.survey-task-entry input[type=checkbox]', undefined, operation)
+  const selectVisible = () => taskButton('.survey-task-bulk input[type=checkbox]')
+  const checkedTasks = () => evaluate(`[...document.querySelectorAll('.survey-task-entry input[type=checkbox]:checked')].map(box =>
+    box.closest('.survey-task-entry').querySelector('.survey-task small:last-child')?.textContent).sort()`)
+  const taskView = async (name: 'Active' | 'Archived') => {
+    const selected = () => evaluate(`document.querySelector('${taskViews}[aria-pressed=true]')?.textContent.trim().startsWith('${name}')`)
+    if (!await selected()) await taskButton(taskViews + '[aria-pressed=false]')
+    assert.ok(await until(selected), name)
+  }
+  // Check the saved operation, not its current position. A draft is never a bulk target.
+  const organized = async (expected: Record<string, 'pinned' | 'active' | 'archived'>) => {
+    const read = () => evaluate(`[...document.querySelectorAll('.survey-task-entry')].flatMap(row => {
+      const operation = row.querySelector('.survey-task small:last-child')?.textContent
+      const box = row.querySelector('input[type=checkbox]')
+      return operation || box ? [[operation, row.dataset.organization, box?.checked]] : []
+    })`)
+    const result = await until(async () => {
+      const entries: [string, string, boolean][] = await read()
+      return entries.length === Object.keys(expected).length &&
+        entries.every(([id, state, checked]) => expected[id] === state && checked === false) && entries
+    })
+    assert.ok(result, JSON.stringify({ expected, observed: await read() }))
+    assert.deepEqual(Object.fromEntries(result), expected)
+    return result.map(([id]) => id)
+  }
   if (phase === 'restart') {
     assert.deepEqual((await group()).tabOrder, identity.order, 'Core must restore the original saved order')
     assert.deepEqual(await visibleOrder(), identity.visibleOrder)
@@ -109,6 +161,29 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     assert.equal(await evaluate(`!!document.querySelector('.survey-derive-workspace:not([hidden])')`), false)
     await open(tools)
     if (identity.tasks.length === 1) await open('[aria-label="Choose Derive task"]')
+    if (identity.tasks.length > 1) {
+      const [newer, older] = identity.tasks
+      contents.debugger.attach('1.3')
+      try {
+        await organized({ [older]: 'pinned' })
+        assert.equal(await evaluate(`document.querySelector('${taskViews}[aria-pressed=true]').textContent.trim()`), 'Active 1')
+        await frame('derive-pinned')
+        await taskView('Archived')
+        await organized({ [newer]: 'archived' })
+        assert.equal(await evaluate(`document.querySelector('${taskViews}[aria-pressed=true]').textContent.trim()`), 'Archived 1')
+        await frame('derive-archived')
+        await selectTask(newer)
+        await bulk('Restore')
+        await organized({})
+        await taskView('Active')
+        assert.deepEqual(await organized({ [older]: 'pinned', [newer]: 'active' }), [older, newer])
+        await frame('derive-restored')
+        await selectTask(older)
+        await bulk('Unpin')
+        await organized({ [newer]: 'active', [older]: 'active' })
+        receipt.recoveredOrganization = { pinned: older, archived: newer, normalized: await operationsInView() }
+      } finally { contents.debugger.detach() }
+    }
     assert.ok(await until(() => evaluate(`document.querySelectorAll('${rows}').length === ${identity.tasks.length}`)),
       await evaluate(`document.querySelector('.survey-derive-workspace')?.textContent`))
     const operations = await operationsInView()
@@ -244,12 +319,6 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     await writeFile(join(directory, file), pixels.toPNG())
     receipt.frames.push({ file, scene: name, size: pixels.getSize() })
   }
-  const mouse = async (type: string, point: { x: number; y: number }, pressed: boolean, modifiers = 0) => {
-    await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
-      type, modifiers, ...point, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }), buttons: pressed ? 1 : 0
-    })
-    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
-  }
   const point = (tab: string) => evaluate(`(() => {
     const node = document.querySelector(${JSON.stringify(selector(tab))});
     node.scrollIntoView({block:'nearest'});
@@ -344,11 +413,6 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   await capture('resting-dark')
 
   // Two ordinary pages in the actual Scratch workspace. No intermediate move after pickup.
-  const clickAt = async (at: { x: number; y: number }, modifiers = 0) => {
-    await mouse('mouseMoved', at, false)
-    await mouse('mousePressed', at, true, modifiers)
-    await mouse('mouseReleased', at, false, modifiers)
-  }
   const center = (query: string, i = 0) => evaluate(`(() => {
     const button = document.querySelectorAll(${JSON.stringify(query)})[${i}]
     if (!button) return null
@@ -668,18 +732,6 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
       assert.deepEqual(await operationsInView(), [null, ...tasks], 'The draft precedes the two original submitted operations')
       await taskCount('3 tasks')
     }
-    const taskButton = async (query: string, text?: string) => {
-      const position = await until(() => evaluate(`(() => {
-        const button = [...document.querySelectorAll(${JSON.stringify(query)})].find(n =>
-          !n.disabled && (${text === undefined} || n.textContent.trim() === ${JSON.stringify(text ?? '')}))
-        if (!button) return null
-        button.scrollIntoView({ block: 'nearest' })
-        const r = button.getBoundingClientRect()
-        return r.width && r.height && { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-      })()`))
-      assert.ok(position, text ?? query)
-      await clickAt(position)
-    }
     const filters = '[aria-label="Filter Derive tasks"] button'
     await allTasks()
     await capture('derive-tasks-light')
@@ -807,6 +859,77 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   receipt.savedIdentity = { ...identity, tasks, ...(offlineInputs ? { renamedTask: tasks[1] } : {}),
     order, visibleOrder: expected, selection: returned, pages, composed, groups, recentRows: await recentRows() }
   await writeFile(identityPath, JSON.stringify(receipt.savedIdentity))
+  if (offlineInputs) {
+    const [newer, older] = tasks
+    const active = { [newer]: 'active', [older]: 'active' } as const
+    const pinned = { [older]: 'pinned', [newer]: 'active' } as const
+    const selectBoth = async () => {
+      await selectTask(older)
+      assert.deepEqual(await checkedTasks(), [older])
+      await selectVisible()
+      assert.deepEqual(await checkedTasks(), [...tasks].sort())
+    }
+    await clickAt(await center(history))
+    assert.deepEqual(await organized(active), tasks)
+    await selectTask(older)
+    await bulk('Pin')
+    assert.deepEqual(await organized(pinned), [older, newer])
+    await capture('derive-pinned-light')
+    await selectBoth()
+    const actions = () => evaluate(`[...document.querySelectorAll('.survey-task-bulk button')].map(button => button.textContent.trim())`)
+    const mixed = await actions()
+    assert.ok(mixed.includes('Pin') && mixed.includes('Unpin'))
+    await capture('derive-mixed-light')
+    await bulk('Pin')
+    await organized({ [older]: 'pinned', [newer]: 'pinned' })
+    await selectBoth()
+    await bulk('Unpin')
+    assert.deepEqual(await organized(active), tasks)
+
+    window.setContentSize(800, 600)
+    assert.ok(await until(() => evaluate(`document.querySelector('.survey-page-content').hidden`)))
+    assert.ok(await until(() => !nativePage()))
+    await selectBoth()
+    await bulk('Remove…')
+    assert.ok((await actions()).includes('Remove 2 tasks'))
+    await capture('derive-remove-compact')
+    await bulk('Cancel')
+    assert.deepEqual(await checkedTasks(), [...tasks].sort(), 'Cancelling removal must retain both original targets')
+    assert.deepEqual(await operationsInView(), [null, ...tasks])
+    await selectVisible()
+    await organized(active)
+    await selectBoth()
+    await bulk('Archive')
+    await organized({})
+    assert.deepEqual(await operationsInView(), [null], 'The unsubmitted draft remains in Active')
+    await taskView('Archived')
+    await organized({ [older]: 'archived', [newer]: 'archived' })
+    await capture('derive-archived-compact')
+    await selectBoth()
+    await bulk('Restore')
+    await organized({})
+    await taskView('Active')
+    assert.deepEqual(await organized(active), tasks)
+    await taskCount('3 tasks')
+
+    window.setContentSize(1180, 800)
+    assert.ok(await until(threeColumns))
+    await selectTask(older)
+    await bulk('Pin')
+    await organized(pinned)
+    await selectTask(newer)
+    await bulk('Archive')
+    await organized({ [older]: 'pinned' })
+    assert.ok((await operationsInView()).includes(null))
+    await capture('derive-organized-light')
+    await clickAt(await center(hide))
+    await evaluate('profileSurveyNative.checkpoint()')
+    assert.deepEqual((await state()).surveySelection, returned)
+    assert.deepEqual(await recentRows(), receipt.savedIdentity.recentRows)
+    assert.equal(offlineInputs.filter(text => text.includes('?page=alpha') && text.includes('?page=beta')).length, 2,
+      'Organizing saved tasks does not resend the original requests')
+    receipt.savedOrganization = { pinned: older, archived: newer, cancelledRemoval: tasks }
+  }
   await evaluate(`document.querySelector('[aria-label="Settings"]').click()`)
   assert.ok(await until(() => center('[data-settings-target="derived-actions"]')))
   await evaluate(`document.querySelector('[data-settings-target="derived-actions"]').click()`)
