@@ -102,10 +102,18 @@ export function useSurveyDeriveDelivery(submission: SurveyDeriveSubmission) {
     if (positions.length > 1) return null
     if (positions.length === 1) return queue[positions[0]!]
   })
+  const live = useMemo(() => entry === undefined ? undefined : entry ? project(submission, entry) : unconfirmed, [submission, entry])
   const [checked, setChecked] = useState<{ submission: SurveyDeriveSubmission; result: Delivery }>()
+  const previous = checked?.submission === submission ? checked.result : undefined
+  const accepted = previous?.state === 'accepted'
   useEffect(() => {
-    setChecked(undefined)
-    if (!canOpen || entry !== undefined) return
+    // Archive cleanup does not retract a verified acceptance. Preserve the
+    // mounted reply, but never let an old projection override a present row.
+    if (live) {
+      setChecked(live.state === 'accepted' ? { submission, result: live } : undefined)
+      return
+    }
+    if (!canOpen || accepted) return
     const delivery = originalDelivery(submission), session = originalAgent(useAppStore.getState(), submission)
     if (!delivery?.runId || !session) return
     // A cleared archive is not an outcome. Inspect only the frozen input, once while visible.
@@ -116,9 +124,7 @@ export function useSurveyDeriveDelivery(submission: SurveyDeriveSubmission) {
       if (current && receipt) setChecked({ submission, result: project(submission, undefined, receipt) })
     }, () => { /* Keep the original conversation available for checking. */ })
     return () => { current = false }
-  }, [submission, entry, canOpen])
-  return useMemo(() => {
-    const result = entry ? project(submission, entry) : entry === undefined && checked?.submission === submission ? checked.result : unconfirmed
-    return { ...result, recipient: canOpen ? result.recipient : undefined, canOpen, open: () => openSurveyDeriveConversation(submission) }
-  }, [submission, entry, checked, canOpen])
+  }, [submission, live, canOpen, accepted])
+  const result = live ?? previous ?? unconfirmed
+  return { ...result, recipient: canOpen ? result.recipient : undefined, canOpen, open: () => openSurveyDeriveConversation(submission) }
 }
