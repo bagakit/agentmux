@@ -618,6 +618,7 @@
     "executor-creation-identity": "packages/core/test/agent-creation-operation-identity.test.ts",
     "context-search-contract": "packages/core/test/context-search.test.ts",
     "context-resolution-contract": "packages/core/test/context-resolve.test.ts",
+    "context-scan": "apps/host/test/context-scan.test.ts",
     "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
     "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
     "native-stream-reconnect": "packages/core/test/grok-heartbeat-status.test.ts",
@@ -763,7 +764,8 @@
       "executor-rotation",
       "native-stream-reconnect",
       "app-page-forwarding",
-      "captured-cold-reads"
+      "captured-cold-reads",
+      "context-scan"
     ],
     "fluency": [
       "prompt-reply-association",
@@ -914,7 +916,8 @@
       "headless-folder-save",
       "captured-process-compression",
       "storage-scan",
-      "storage-metrics-control"
+      "storage-metrics-control",
+      "context-scan"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -948,5 +951,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "41754820a2a0eac143918f261291cb21b253581dc90ba0916800904e448a8b9c"
+  "revision": "7ce3aa1e87d2ee50584f2013df7d34ba3c30bfacf8dd9badca077d01f645912e"
 }

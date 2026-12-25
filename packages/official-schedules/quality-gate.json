@@ -1,6 +1,7 @@
 {
   "checks": {
     "catalog-consumer": "packages/core/test/agent-schedule-plugin.test.ts",
+    "personal-trajectory": "apps/host/test/context-reading-cli.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts"
   },
   "coverage": {

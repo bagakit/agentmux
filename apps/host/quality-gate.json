@@ -85,6 +85,7 @@
     "configured-executor-discovery": "apps/host/test/configured-executor-discovery.test.ts",
     "saved-message-search": "apps/host/test/context-search.test.ts",
     "subscription-context": "apps/host/test/context-resolve.test.ts",
+    "context-scan": "apps/host/test/context-scan.test.ts",
     "context-reading-roles": "apps/host/test/context-reading-rpc.test.ts",
     "context-heartbeat-cli": "apps/host/test/context-reading-cli.test.ts",
     "context-channel-authority": "apps/host/test/context-channel-authority.test.ts",
@@ -156,6 +157,7 @@
       "manual-automation-cost",
       "configured-executor-discovery",
       "saved-message-search",
+      "context-scan",
       "subscription-context",
       "context-reactions",
       "context-message-presentation"
@@ -170,5 +172,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "d14a1effb84a9a4f9962794158f5bac25d91904cd7ed7c0fa13a403cc0bb2917"
+  "revision": "6bdacd20821d13519bc9fcfcd0c113469c7c1af4018434d74b3e55b49aa6936e"
 }

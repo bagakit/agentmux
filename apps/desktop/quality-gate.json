@@ -1037,6 +1037,7 @@
     "automation-fields": "apps/desktop/test/automation-defaults.test.tsx",
     "automation-calendar": "apps/desktop/test/mote-calendar.test.tsx",
     "schedule-observation": "apps/desktop/test/calendar-schedule-observation.test.tsx",
+    "schedule-admission": "apps/desktop/test/agent-schedules.test.ts",
     "schedule-occurrence-inspection": "apps/desktop/test/calendar-schedule-control.test.tsx",
     "automation-calendar-cost": "apps/desktop/test/mote-calendar-related-cost.test.tsx",
     "published-settings": "apps/desktop/test/settings-modules-control.test.ts",
@@ -2002,5 +2003,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "28973977875b9dc3309fa24aa8ad6a6efa7c1cbf1dbd6db1420df882845dc37a"
+  "revision": "efc4ec18d5b00cb971eb32154dc849159c7e95d4a42bce122ef8753e2011df8e"
 }
