@@ -71,6 +71,7 @@
       },
       {
         "id": "personal-trajectory",
+        "version": "1.1.0",
         "title": "Personal timeline",
         "description": "In the private Mote Main, trace the person’s decisions and activities from newly available context, including older history added later.",
         "defaultTiming": {

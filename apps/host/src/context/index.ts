@@ -49,6 +49,7 @@ export function createHostContext(options: {
     owner,
     automationHooks,
     readSharing,
+    qualifyMain: mote.qualify,
     heartbeat: (target: MotePreferencesTarget, loop: ContinuousProgressLoop) => mote.heartbeat(owner, automationHooks, target, loop),
     close() { runner.close(); mote.close(); owner.close() }
   }

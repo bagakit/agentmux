@@ -4023,7 +4023,7 @@ export class AgentMuxRpcService {
       }
       if (!this.ports.schedules && !this.ports.forwardControl) throw new AgentMuxError('The original Host arrangement owner is unavailable. Saved arrangements and Agents are retained.', 'CONTROL_UNAVAILABLE')
       const scheduleContext: ScheduleCallContext = scheduleViewer ? { ...context, scheduleViewer }
-        : caller && (scheduleMethod === 'schedule.result.publish' || scheduleMethod === 'schedule.result.read') ? {
+        : caller && (scheduleMethod === 'schedule.result.publish' || scheduleMethod === 'schedule.result.read' || scheduleMethod === 'schedule.timeline') ? {
         ...context,
         scheduleReporter: { hostId: caller.hostId, agentSessionId: caller.agentSessionId, runId: caller.session.run.runId },
         assertCurrent: async () => {

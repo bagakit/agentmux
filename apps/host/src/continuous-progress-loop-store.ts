@@ -1,3 +1,5 @@
+import { indexTimeline, readTimeline } from './schedule-timeline.js'
+import type { TimelineQuery } from '@agentmux/core'
 import { optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import { basename, dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -396,15 +398,24 @@ export class ContinuousProgressLoopStore {
     } finally { db.close() }
   }
 
-  async readResult(reference: ScheduleOccurrenceReference): Promise<ScheduleResultRecord | null> {
+  private async withResults<T>(read: (db?: DatabaseSync) => T): Promise<T> {
     const path = this.path + '.results.sqlite'
     try { await stat(path) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return read(); throw error }
     const db = new DatabaseSync(path, { readOnly: true })
     try {
-      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='occurrence_results'").get()) return null
-      return this.getResult(db, reference)
+      db.exec('BEGIN')
+      return read(db)
     } finally { db.close() }
+  }
+
+  async readResult(reference: ScheduleOccurrenceReference): Promise<ScheduleResultRecord | null> {
+    return this.withResults(db => db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='occurrence_results'").get()
+      ? this.getResult(db, reference) : null)
+  }
+
+  async timeline(query: TimelineQuery) {
+    return this.withResults(db => readTimeline(db, query))
   }
 
   async publishResult(record: ScheduleResultRecord, assertCurrent: () => Promise<void>): Promise<ScheduleResultRecord> {
@@ -415,12 +426,16 @@ export class ContinuousProgressLoopStore {
     await assertCurrent()
     const db = new DatabaseSync(path)
     try {
-      db.exec('PRAGMA synchronous=EXTRA; CREATE TABLE IF NOT EXISTS occurrence_results (key TEXT PRIMARY KEY, body TEXT NOT NULL)')
-      db.prepare('INSERT INTO occurrence_results (key, body) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
-        .run(continuousProgressRequestDigest(record.reference), JSON.stringify(record))
+      db.exec('PRAGMA synchronous=EXTRA; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS occurrence_results (key TEXT PRIMARY KEY, body TEXT NOT NULL)')
+      const key = continuousProgressRequestDigest(record.reference)
+      const inserted = db.prepare('INSERT INTO occurrence_results (key, body) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
+        .run(key, JSON.stringify(record))
       const saved = this.getResult(db, record.reference)
       if (!saved) throw new AgentMuxError('The original result could not be read after saving. Check the same occurrence.', 'SCHEDULE_RESULT_STORAGE_INVALID')
-      return reconcileScheduleResult(saved, record)
+      const confirmed = reconcileScheduleResult(saved, record)
+      if (inserted.changes) indexTimeline(db, key, confirmed)
+      db.exec('COMMIT')
+      return confirmed
     } finally { db.close() }
   }
 

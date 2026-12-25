@@ -55,6 +55,13 @@ export const AGENTMUX_SCHEDULE_CLI_COMMANDS: Readonly<Record<string, AgentMuxCli
 
 export const AGENTMUX_SCHEDULE_RESULT_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
   {
+    method: 'schedule.timeline', usage: '[--data <FILE|->]',
+    summary: 'Read the Personal timeline ledger in Recall by original journal day, newest first.',
+    details: 'Optional JSON {scheduleId?,from?,to?,limit?,cursor?}. Dates are inclusive YYYY-MM-DD. Limit 1–50, default 20. Continue with the same filters and nextCursor. An authorized person or device can read across arrangements. A private Main must specify its original direct scheduleId. Use the entry reference with schedule result read. Configure agentmux.builtins/personal-trajectory through schedule subscribe with the current private Main target, then pause or resume by schedule ID.',
+    flags: { '--data': 'data' },
+    parse: async args => args.length ? scheduleResultInput('schedule.timeline')(args) : {}
+  },
+  {
     method: 'schedule.result.read', usage: '--data <FILE|->', summary: 'Read a reported result for one original subscription occurrence.',
     details: 'Input: {scheduleId,occurrenceAt,inputOperationId}. A null record means no saved report at that exact address.',
     flags: { '--data': 'data' },
@@ -62,13 +69,13 @@ export const AGENTMUX_SCHEDULE_RESULT_CLI_COMMANDS: readonly AgentMuxCliCommand[
   },
   {
     method: 'schedule.result.publish', usage: '--data <FILE|->', summary: 'Save the original reporting Agent’s result for one exact subscription occurrence.',
-    details: 'Input: {reference:{scheduleId,occurrenceAt,inputOperationId},result}. The original reporting Agent uses {kind:"summary",summary,sources}, {kind:"no-candidate",reason}, or {kind:"method-candidate",problem,method,scope,falsifier,sources,replaces?}. Sources are original evidence references. The same immutable report can be retried by its original Run. Read the original result when acknowledgement is unknown.',
+    details: 'Input: {reference:{scheduleId,occurrenceAt,inputOperationId},result}. The original reporting Agent uses {kind:"summary",summary,sources}, {kind:"no-candidate",reason}, or {kind:"method-candidate",problem,method,scope,falsifier,sources,replaces?}. Personal timeline summaries may include observations (1–32), each {day:YYYY-MM-DD,kind:observation|inference|correction|withdrawal,text,sources}, with up to 1024 UTF-16 units of text and references drawn from the summary sources. Sources are original evidence references. The same immutable report can be retried by its original Run. Read the original result when acknowledgement is unknown.',
     flags: { '--data': 'data' },
     parse: scheduleResultInput('schedule.result.publish')
   }
 ]
 
-function scheduleResultInput(method: 'schedule.result.read' | 'schedule.result.publish') {
+function scheduleResultInput(method: 'schedule.timeline' | 'schedule.result.read' | 'schedule.result.publish') {
   return async (args: readonly string[]) => {
     const input = expandCliOptionAssignments(args)
     if (input.length !== 2 || input[0] !== '--data') throw new AgentMuxError('Schedule result commands accept exactly --data <FILE|->.', 'INVALID_CLI_ARGUMENT')

@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { AGENTMUX_AGENT_MESSAGING_ENTRY, AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, heldGoalInput, hasHeldLoopInput, agentPromptCondition, decideFutureProgress, matchesAutomationTarget, mintObjectId, isOriginalProgressCreation, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
 import type { createAutomationAgentOwner } from './automation-owner.js'
-import { parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
+import { isPersonalTrajectory, parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { pinSchedulePromptTarget, schedulePromptSelection, type SchedulePromptTarget, nextCalendarOccurrence, latestScheduleOccurrence, nextScheduleOccurrence, nextIntervalOccurrence, scheduleIntervalChange, editedScheduleOccurrence, isRegularScheduleOccurrence, scheduleOccurrenceTimeReserved, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
 import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, goalLoopPrompt, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
 import { reconcileScheduleResult, type ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
@@ -166,7 +166,11 @@ export class ContinuousProgressLoopManager {
   private moteScheduleScope: ((target: MotePreferencesTarget) => Promise<Omit<Extract<MoteScheduleScope, { status: 'confirmed' }>, 'status'>>) | undefined
   setMoteScheduleScope(read: NonNullable<ContinuousProgressLoopManager['moteScheduleScope']>): void { this.moteScheduleScope = read }
   private scheduleMainReader: Pick<ReturnType<typeof createHostMoteMainReader>, 'roles' | 'assertCurrent'> | undefined
-  setScheduleMainReader(reader: NonNullable<ContinuousProgressLoopManager['scheduleMainReader']>): void { this.scheduleMainReader = reader }
+  private qualifyMain?: ReturnType<typeof import('./context/index.js').createHostContext>['qualifyMain'] | undefined
+  setScheduleMainReader(reader: NonNullable<ContinuousProgressLoopManager['scheduleMainReader']>, qualifyMain?: ContinuousProgressLoopManager['qualifyMain']): void {
+    this.scheduleMainReader = reader
+    this.qualifyMain = qualifyMain
+  }
   private resolveThreadSpace: ((target: ContinuousProgressTarget) => Promise<MotePreferencesTarget>) | undefined
   setOriginalScheduleSpaceReader(resolve: NonNullable<ContinuousProgressLoopManager['resolveThreadSpace']>): void {
     this.resolveThreadSpace = resolve
@@ -948,8 +952,47 @@ export class ContinuousProgressLoopManager {
     await this.persist(loop.loopId)
   }
   // The reason is a Host-owner argument, never a public caller assertion about its actor.
+  private async timelineAccess(agent: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>, context?: ScheduleOwnerContext) {
+    const selected = this.scheduleMainReader?.roles.forAgent(agent)
+    const scheduledMain = selected?.targets?.size === 1 ? selected.targets.values().next().value : undefined
+    if (!this.qualifyMain || !scheduledMain || !selected || selected.issue || agent.hostId !== 'local')
+      throw new AgentMuxError('Choose the current private local Mote Main. Its exact role must be confirmed.', 'CONTROL_PERMISSION_DENIED')
+    const assertCurrent = async () => {
+      context?.signal?.throwIfAborted()
+      await context?.assertCurrent?.()
+      if (!selected.isCurrent() || selected.coverageIssue())
+        throw new AgentMuxError('The original private Main role changed. Check the same Mote again.', 'MOTE_MAIN_CHANGED')
+    }
+    const role = await this.qualifyMain(scheduledMain.target, { scheduledMain,
+      agent: { hostId: agent.hostId, agentSessionId: agent.agentSessionId }, assertCurrent,
+      ...(context?.signal ? { signal: context.signal } : {}) })
+    return async () => {
+      await role.recheck()
+      await assertCurrent()
+    }
+  }
+
   async call<M extends ScheduleMethod>(method: M, input: ScheduleParamsMap[M], context?: ScheduleOwnerContext, pauseReason: ContinuousProgressPauseReason = 'manual'): Promise<ScheduleResultMap[M]> {
     const params = parseScheduleRpcParams(method, input)
+    if (method === 'schedule.timeline') {
+      const query = params as ScheduleParamsMap['schedule.timeline']
+      const reporter = context?.scheduleReporter
+      const denied = () => new AgentMuxError('Use the authorized person or the original private Main and its exact scheduleId.', 'CONTROL_PERMISSION_DENIED')
+      if (!reporter && (context?.caller || !['user', 'device'].includes(context?.principal?.kind ?? ''))) throw denied()
+      let recheck = async () => { context?.signal?.throwIfAborted(); await context?.assertCurrent?.() }
+      if (reporter) {
+        if (!query.scheduleId) throw denied()
+        await this.started
+        const loop = this.scheduler.get(query.scheduleId)
+        if (!loop?.subscription || loop.subscription.definition.source !== 'official' || !isPersonalTrajectory(loop.subscription.definition.reference) ||
+            loop.moteWork || loop.threadSpace || loop.hostId !== reporter.hostId || loop.agentSessionId !== reporter.agentSessionId) throw denied()
+        recheck = await this.timelineAccess(reporter, context)
+      }
+      await recheck()
+      const page = await this.store.timeline(query)
+      await recheck()
+      return page as ScheduleResultMap[M]
+    }
     if (method === 'schedule.result.read' || method === 'schedule.result.publish') {
       const publish = method === 'schedule.result.publish'
       const request = publish ? params as ScheduleParamsMap['schedule.result.publish'] : undefined
@@ -972,6 +1015,9 @@ export class ContinuousProgressLoopManager {
       const internal = loop.moteWork?.kind === 'internal' || loop.threadSpace !== undefined
       if (reporter && (reporter.hostId !== loop.hostId || !internal && reporter.agentSessionId !== loop.agentSessionId))
         throw new AgentMuxError('Only the original Agent can report this input. The original Schedule remains available.', 'CONTROL_PERMISSION_DENIED')
+      const structured = request?.result.kind === 'summary' && request.result.observations
+      if (structured && (internal || loop.subscription.definition.source !== 'official' || !isPersonalTrajectory(loop.subscription.definition.reference)))
+        throw new AgentMuxError('Dated observations require the original direct Personal timeline subscription.', 'CONTROL_PERMISSION_DENIED')
       const saved = await this.store.readResult(reference)
       await assertCurrent()
       if (!request || !reporter) {
@@ -1002,7 +1048,8 @@ export class ContinuousProgressLoopManager {
       if (page.coverage !== 'recorded-inputs' || !input ||
           (input.delivery !== 'native-admitted' && input.delivery !== 'terminal-confirmed') || input.runId !== reporter.runId)
         throw new AgentMuxError('This result does not match a confirmed input of the original reporting Run. Inspect the original occurrence and retry the same report.', 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
-      const record = await this.store.publishResult({ ...publication, publishedAt: this.now() }, assertCurrent)
+      const checkPublication = structured ? await this.timelineAccess(reporter, context) : assertCurrent
+      const record = await this.store.publishResult({ ...publication, publishedAt: this.now() }, checkPublication)
       return { record, diskDurability: 'confirmed' } as ScheduleResultMap[M]
     }
     if (method === 'schedule.catalog') {
@@ -1067,7 +1114,17 @@ export class ContinuousProgressLoopManager {
   private async subscriptionSource(loop: ContinuousProgressLoop): Promise<MaintenanceSourceDecision> {
     const definition = loop.subscription!.definition
     if (definition.source === 'official') {
-      if (officialSchedulePlugins.scheduleDefinition(definition.reference)) return { action: 'continue' }
+      if (officialSchedulePlugins.scheduleDefinition(definition.reference)) {
+        if (isPersonalTrajectory(definition.reference)) {
+          try {
+            const check = await this.timelineAccess(loop)
+            await check()
+          } catch {
+            return { action: 'defer', reason: 'The private Main or its audience is unconfirmed. Check the original Mote. The schedule and journal are retained.' }
+          }
+        }
+        return { action: 'continue' }
+      }
     } else {
       const plugins = await this.currentSchedulePluginCatalog()
       const { coverage } = plugins
@@ -1248,6 +1305,7 @@ export class ContinuousProgressLoopManager {
       if (original.mote) return await this.createMoteSchedule(original, context) as ScheduleResultMap[M]
       let p: ScheduleParamsMap['schedule.create'] & { target: ContinuousProgressTarget }
       let subscription: ContinuousProgressLoop['subscription']
+      let privateMain: (() => Promise<void>) | undefined
       if (method === 'schedule.subscribe') {
         const request = params as ScheduleParamsMap['schedule.subscribe']
         await this.authorizeCaller(request.target!, context)
@@ -1259,6 +1317,9 @@ export class ContinuousProgressLoopManager {
         const definition = await this.offeredScheduleDefinition(request.definition)
         if (!definition) throw new AgentMuxError('The chosen Schedule definition version is unavailable. Read the Host catalog again. Existing arrangements and Agents are retained.', 'SCHEDULE_DEFINITION_UNAVAILABLE')
         this.assertSubscribableDefinition(definition.entry)
+        if (isPersonalTrajectory(definition.entry.reference)) {
+          privateMain = await this.timelineAccess(request.target!, context)
+        }
         subscription = { definition: definition.entry, requestDigest: continuousProgressRequestDigest(request) }
         p = { target: request.target!, operationId: request.operationId, ...optionalInputEpoch(request.inputEpoch),
           prompt: definition.prompt, ...(request.timing ?? definition.entry.defaultTiming) }
@@ -1279,7 +1340,8 @@ export class ContinuousProgressLoopManager {
       const nextDue = p.calendar ? nextCalendarOccurrence(p.calendar, this.now()) : this.now() + (p.afterMs ?? p.everyMs!)
       if (nextDue !== null && !isAutomationTime(nextDue)) throw new AgentMuxError('The requested delay exceeds the safe absolute schedule clock. Choose a representable delay; the Agent and manual input remain available.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
       if (nextDue === null) throw new AgentMuxError('This one-time civil occurrence is past or falls in a skipped DST gap. Choose a valid future time.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
-      const threadSpace = p.managedSource || p.checkIn || context?.moteWork || p.target.hostId !== 'local'
+      // The personal ledger needs its original Main's grants. A Thread is a different reader.
+      const threadSpace = privateMain || p.managedSource || p.checkIn || context?.moteWork || p.target.hostId !== 'local'
         ? undefined : await this.resolveThreadSpace?.(p.target)
       if (threadSpace) await this.moteThreads?.resource({ kind: 'workspace', thread: 'reuse', space: threadSpace })
       const binding = threadSpace ? await this.bindAutomationTarget(p.target) : undefined
@@ -1290,6 +1352,7 @@ export class ContinuousProgressLoopManager {
       context?.signal?.throwIfAborted()
       await context?.assertCurrent?.()
       context?.signal?.throwIfAborted()
+      await privateMain?.()
       const loop = this.scheduler.createSchedule({ ...p.target, ...(threadSpace ? { threadSpace } : {}), ...(binding ? { targetAgentId: binding.agentId } : {}),
         ...optionalInputEpoch(p.inputEpoch), prompt: p.prompt, ...(p.displayTitle !== undefined && { displayTitle: p.displayTitle }),
         nextDue, operationId: p.operationId, creationRequestDigest: continuousProgressRequestDigest(p),
@@ -1552,6 +1615,8 @@ export class ContinuousProgressLoopManager {
       return { ...scope, schedule: await this.confirmScheduleSnapshot(existing.loopId) }
     }
     await assertMain()
+    if ('definition' in request && isPersonalTrajectory(request.definition))
+      throw new AgentMuxError('Subscribe the current private Main directly. A Thread cannot read its personal context.', 'CONTROL_PERMISSION_DENIED')
     const owner = this.moteThreads
     if (!owner) throw new AgentMuxError('The original Mote Thread owner is unavailable.', 'CONTROL_UNAVAILABLE')
     const resource = await owner.resource(work)

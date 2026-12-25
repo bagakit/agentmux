@@ -1,4 +1,5 @@
 import { AgentMuxError } from './errors.js'
+import { isNoteJournalDay } from './note-format-metadata.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseScheduleDefinitionReference, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 
@@ -8,9 +9,20 @@ export type ScheduleOccurrenceReference = {
   inputOperationId: string
 }
 
+export type TimelineObservation = {
+  day: string
+  kind: 'observation' | 'inference' | 'correction' | 'withdrawal'
+  text: string
+  sources: string[]
+}
+
+export function isPersonalTrajectory(reference: ScheduleDefinitionReference): boolean {
+  return reference.pluginId === 'agentmux.builtins' && reference.scheduleId === 'personal-trajectory'
+}
+
 /** A report attributable to the original Agent. Evidence references are authored claims. */
 export type ScheduleBusinessResult =
-  | { kind: 'summary'; summary: string; sources: string[] }
+  | { kind: 'summary'; summary: string; sources: string[]; observations?: TimelineObservation[] }
   | { kind: 'no-candidate'; reason: string }
   | { kind: 'method-candidate'; problem: string; method: string; scope: string; falsifier: string; sources: string[]; replaces?: string }
 
@@ -45,11 +57,25 @@ export function parseScheduleOccurrenceReference(value: unknown, code: string): 
     inputOperationId: text(p.inputOperationId, 4096, code) }
 }
 
+export const MAX_TIMELINE_OBSERVATIONS = 32
+
+export function parseTimelineObservation(value: unknown, code: string): TimelineObservation {
+  const p = rpcRecord(value, ['day', 'kind', 'text', 'sources'], code)
+  if (!isNoteJournalDay(p.day) || (p.kind !== 'observation' && p.kind !== 'inference' &&
+      p.kind !== 'correction' && p.kind !== 'withdrawal')) invalid(code)
+  return { day: p.day, kind: p.kind, text: text(p.text, 1024, code), sources: sources(p.sources, code) }
+}
+
 function parseScheduleBusinessResult(value: unknown, code: string): ScheduleBusinessResult {
   const kind = rpcRecord(value).kind
   if (kind === 'summary') {
-    const p = rpcRecord(value, ['kind', 'summary', 'sources'], code)
-    return { kind, summary: text(p.summary, 4096, code), sources: sources(p.sources, code) }
+    const p = rpcRecord(value, ['kind', 'summary', 'sources', 'observations'], code)
+    const summary = text(p.summary, 4096, code), evidence = sources(p.sources, code)
+    if (p.observations === undefined) return { kind, summary, sources: evidence }
+    if (!Array.isArray(p.observations) || !p.observations.length || p.observations.length > MAX_TIMELINE_OBSERVATIONS) invalid(code)
+    const observations = p.observations.map(item => parseTimelineObservation(item, code))
+    if (observations.some(item => item.sources.some(source => !evidence.includes(source)))) invalid(code)
+    return { kind, summary, sources: evidence, observations }
   }
   if (kind === 'no-candidate') {
     const p = rpcRecord(value, ['kind', 'reason'], code)

@@ -281,7 +281,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
         readMessage: input => originalRuntime().client.readMessage(input),
         enqueuePublishedMoteReport: (input, assertCurrent) => originalRuntime().client.enqueuePublishedMoteReport(input, assertCurrent) } }) : undefined
   if (content && automation) automation.progress.setMoteScheduleScope(target => content.moteTargets.readTarget(target))
-  if (moteMain) automation?.progress.setScheduleMainReader(moteMain)
+  if (moteMain) automation?.progress.setScheduleMainReader(moteMain, userContext?.qualifyMain)
   if (moteDirect && moteGroups && moteMain && moteGroupStore && moteDirectStore) {
     const main = moteMain
     automation?.progress.setMoteWorkOwner({

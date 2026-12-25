@@ -15,7 +15,9 @@ import { isMoteScheduleThreadPolicy, moteScheduleInputOperationId, parseMoteSche
 import { parseScheduleCatalogEntry, parseScheduleDefinitionReference, parseSchedulePluginTiming, parseSavedScheduleSubscription, type RecurringScheduleTiming, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 import { parseScheduleOccurrenceReference, parseScheduleResultPublish, parseScheduleResultRecord, type ScheduleOccurrenceReference, type ScheduleResultActor, type ScheduleResultPublish, type ScheduleResultRecord } from './schedule-result.js'
 export type { ScheduleOccurrenceReference, ScheduleBusinessResult, ScheduleResultRecord } from './schedule-result.js'
-export { parseScheduleResultRecord } from './schedule-result.js'
+import { parseTimelineQuery, parseTimelinePage, type TimelineQuery, type TimelinePage } from './schedule-timeline.js'
+export { decodeTimelineCursor, timelinePageSize, type TimelineQuery, type TimelinePage, type TimelineEntry } from './schedule-timeline.js'
+export { parseScheduleResultRecord, isPersonalTrajectory, type TimelineObservation } from './schedule-result.js'
 import { motePresenceSourceId, parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
 import type { MoteScheduleThreadPolicy } from './mote/scheduled-work.js'
 export { moteScheduleInputOperationId } from './mote/scheduled-work.js'
@@ -176,6 +178,7 @@ export function decodeScheduleListCursor(cursor: string) {
 }
 
 export type ScheduleParamsMap = {
+  'schedule.timeline': TimelineQuery
   'schedule.result.read': ScheduleOccurrenceReference
   'schedule.result.publish': ScheduleResultPublish
   'schedule.catalog': Record<string, never>
@@ -228,6 +231,7 @@ function parseMoteScheduleScope(value: unknown, code: string): MoteScheduleScope
 }
 
 export type ScheduleResultMap = {
+  'schedule.timeline': TimelinePage
   'schedule.result.read': { record: ScheduleResultRecord | null }
   'schedule.result.publish': { record: ScheduleResultRecord; diskDurability: 'confirmed' }
   'schedule.catalog': { definitions: ScheduleCatalogEntry[]; issues: string[]; executionScope: 'connected-host' }
@@ -252,6 +256,7 @@ export interface AgentMuxRpcSchedulesOwner {
     advance?: { assertCurrent(): Promise<void> }): Promise<import('./agent-takeover.js').TakeoverAutomationReceipt | null>
 }
 export const AGENTMUX_RPC_SCHEDULE_METHODS = {
+  'schedule.timeline': 'short',
   'schedule.result.read': 'short', 'schedule.result.publish': 'long',
   'schedule.catalog': 'short', 'schedule.subscribe': 'long',
   'schedule.list': 'short', 'schedule.inspect': 'short', 'schedule.history': 'short', 'schedule.create': 'long',
@@ -329,6 +334,7 @@ function parseScheduleDestination(p: Record<string, unknown>, code: 'INVALID_CON
 }
 
 export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, value: unknown): ScheduleParamsMap[M] {
+  if (method === 'schedule.timeline') return parseTimelineQuery(value) as ScheduleParamsMap[M]
   if (method === 'schedule.history') return parseScheduleHistoryQuery(value) as ScheduleParamsMap[M]
   const code = 'INVALID_CONTROL_REQUEST'
   if (method === 'schedule.result.read') return parseScheduleOccurrenceReference(value, code) as ScheduleParamsMap[M]
@@ -606,6 +612,7 @@ export function parseProgressTaskSource(value: unknown, code: 'INVALID_CONTROL_R
   return source as Exclude<import('./continuous-progress-scheduler.js').ContinuousProgressTaskSource, { kind: 'goal' }>
 }
 export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, value: unknown, params?: ScheduleParamsMap[M], expectedViewer?: ContinuousProgressTarget): ScheduleResultMap[M] {
+  if (method === 'schedule.timeline') return parseTimelinePage(value, params as TimelineQuery | undefined) as ScheduleResultMap[M]
   if (method === 'schedule.history') return parseScheduleHistoryPage(value, params as ScheduleHistoryQuery | undefined) as ScheduleResultMap[M]
   const code = 'CONTROL_PROTOCOL_ERROR'
   if (method === 'schedule.result.read' || method === 'schedule.result.publish') {
