@@ -17,9 +17,14 @@ type Receipt = {
 export function useConversationCollection() {
   const [receipts, report] = useState(new Map<string, Receipt>())
 
+  // A link already verified one local preview. Keep only that row, separate
+  // from action receipts, until a later directory read or operation takes over.
+  const [linkedPreview, confirmPreview] = useState<Conversation>()
+
   // Keep the page cursor and every other conversation intact while this source changes.
   function remember(receipt: Receipt & { item: Conversation }) {
     const key = sourceKey(receipt.item.source)
+    confirmPreview(row => row && sourceKey(row.source) === key ? undefined : row)
     report(last => new Map(last).set(key, receipt))
     if (receipt.state === 'collecting') return
     // The receipt confirms the operation. A failed or empty lookup leaves the current settings unconfirmed.
@@ -113,6 +118,7 @@ export function useConversationCollection() {
   }
 
   function refresh(mode: 'manual' | 'live') {
+    confirmPreview(row => row === linkedPreview ? undefined : row)
     // A live directory replaces the row snapshot, not the outcome of the user's
     // last action. Never retire an operation that finished during the read.
     report(last => {
@@ -130,5 +136,5 @@ export function useConversationCollection() {
     })
   }
 
-  return { receipts, remember, collectPage, refresh, pause: (id: string) => imports.current.get(id)?.abort() }
+  return { receipts, remember, linkedPreview, confirmPreview, collectPage, refresh, pause: (id: string) => imports.current.get(id)?.abort() }
 }

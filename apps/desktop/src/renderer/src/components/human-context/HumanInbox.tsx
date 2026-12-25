@@ -82,7 +82,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const key = selected && sourceKey(selected.source)
   const [manage, settings] = useState<string>()
   const [across, searchChats] = useState<{ query: string; origin: HTMLElement }>()
-  const { receipts, remember, collectPage, pause, refresh } = useConversationCollection()
+  const { receipts, remember, linkedPreview, confirmPreview, collectPage, pause, refresh } = useConversationCollection()
   const [refreshKey, recheck] = useState(0)
   const [lookup, check] = useState<{ row: Conversation; failed?: boolean }>()
   const pinned = selected && list.next && !list.items.some(row => sourceKey(row.source) === key) ? selected : undefined
@@ -176,9 +176,10 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         ...(!item.avatarDataUrl && previous?.avatarDataUrl && { avatarDataUrl: previous.avatarDataUrl })
       })
     }
+    if (linkedPreview) loaded.set(sourceKey(linkedPreview.source), linkedPreview)
     return [...loaded.values()].sort((a, b) =>
       (b.latest?.at ?? -1) - (a.latest?.at ?? -1) || (b.latest?.sequence ?? 0) - (a.latest?.sequence ?? 0))
-  }, [list.items, pinned, key, receipts])
+  }, [list.items, pinned, key, receipts, linkedPreview])
   // Disambiguate names across the loaded directory, including filtered-out accounts.
   const { titleCounts, accountLabel } = useMemo(() => {
     const titleCounts = new Map<string, number>()
@@ -263,20 +264,28 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     event.preventDefault()
   }
 
-  useLayoutEffect(() => {
-    if (!active) return
-    return receiveHumanLinks(reading => {
-      search('')
-      filterBy('')
-      settings(undefined)
-      searchChats(undefined)
-      discover(false)
-      choose(reading.item)
-      setLink(reading)
-      reopen(n => n + 1)
-    })
-  }, [active])
   const linked = link && key === sourceKey(link.item.source) ? link : undefined
+  const openLink = useEffectEvent((reading: HumanLinkReading) => {
+    const id = sourceKey(reading.item.source)
+    if (!returning && receipts.get(id)?.state !== 'collecting') confirmPreview(reading.item)
+    // A different chat mounts its own page. Exact messages already carry a
+    // verified window, and resuming this surface already refreshes the reader.
+    if (!returning && !reading.location && !linked?.location && id === key) {
+      noteChange(id)
+      flushHistory(false)
+    }
+    search('')
+    filterBy('')
+    settings(undefined)
+    searchChats(undefined)
+    discover(false)
+    choose(reading.item)
+    setLink(reading)
+    reopen(n => n + 1)
+  })
+  useLayoutEffect(() => {
+    if (active) return receiveHumanLinks(reading => openLink(reading))
+  }, [active])
   useLayoutEffect(() => {
     if (active && linked && room.current && !across && !find && !manage) return bindHumanLinkRoom(linked, room.current)
   }, [active, linked, across, find, manage])
@@ -417,7 +426,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           </Button>}
         </div>}
       </div>
-      {(lookup?.failed && lookup.row === current || status?.refreshed === null) && <p className="hi-receipt" role="alert">
+      {(lookup?.failed && lookup.row === current || status?.refreshed === null && current !== linkedPreview) && <p className="hi-receipt" role="alert">
         Could not refresh this conversation’s settings. <Button onClick={() => {
           if (status?.item) remember({ ...status, item: status.item })
           else check({ row: current })
