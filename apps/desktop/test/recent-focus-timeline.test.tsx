@@ -363,20 +363,32 @@ describe('Recent Focus timeline', () => {
   })
 
   const words = ['已确认应用正常启动。', '签名未通过', 'Build failed', '核对时间轴内容']
-  const narrow = ['启动', '未通过', 'failed', '时间轴']
+  const narrow = ['启动', '未通过', 'Build…', '时间轴']
   const changes = ['Fix audio crash', 'Fix video crash', 'Cannot merge', 'Cannot deploy']
   const different = ['audio', 'video', 'Cannot', 'Cannot']
   it.each([
-    { name: 'words', text: words, compact: ['正常启动', ...narrow.slice(1)], narrow, markers: false },
+    { name: 'words', text: words, compact: ['正常启动', ...narrow.slice(1)], narrow, short: ['应用正常启动', '签名未通过', 'Build…', '时间轴'], markers: false },
     { name: 'under markers', text: words, compact: narrow, narrow, markers: true },
     { name: 'distinct words', text: changes, compact: ['audio', 'video', 'Cannot…', 'Cannot…'], narrow: different, markers: false },
     { name: 'distinct under markers', text: changes, compact: different, narrow: different, markers: true },
     { name: 'qualifiers', text: ['Do not merge', 'Do not publish', 'Authentication', 'Update Sidebar layout'],
-      compact: ['not…', 'not…', 'Authen…', 'Sidebar'], narrow: ['not…', 'not…', 'Authe…', 'layout'], markers: false },
+      compact: ['not…', 'not…', 'Authen…', 'Sidebar'], narrow: ['not…', 'not…', 'Authe…', 'Sideb…'], markers: false },
+    { name: 'pending and retried work', text: ['等待签名通过', '检查测试是否通过', 'Please check if tests passed', '授权失败后已重试成功'],
+      compact: ['等待…', '检查…', 'Please…', '授权…'], narrow: ['等待…', '检查…', 'Pleas…', '授权…'],
+      short: ['等待签名通过', '检查测试…', 'Please…', '授权失败后…'], markers: false },
+    { name: 'unconfirmed outcomes', text: ['Waiting for Approval', 'Waiting for Rejection', '检查是否 OK', 'Waiting for PASS'],
+      compact: ['Waitin…', 'Waitin…', '检查…', 'Waitin…'], narrow: ['Waiti…', 'Waiti…', '检查…', 'Waiti…'],
+      short: ['Waiting…', 'Waiting…', '检查是否…', 'Waiting…'], markers: false },
+    { name: 'unverified checks', text: ['Check PASS before release', 'Check PASS', 'Check if successful', 'Check if ready'],
+      compact: ['Check…', 'Check…', 'Check…', 'Check…'], narrow: ['Check…', 'Check…', 'Check…', 'Check…'],
+      short: ['Check…', 'Check PASS', 'Check if…', 'Check if…'], markers: false },
+    { name: 'conditions and shared qualifications', text: ['签名通过后再安装', '签名未通过后重试', 'Check passed', 'Check failed'],
+      compact: ['签名…', '签名未…', 'Check…', 'Check…'], narrow: ['签名…', '签名…', 'Check…', 'Check…'],
+      short: ['签名通过后…', '签名未通过…', 'Check…', 'Check…'], markers: false },
     { name: 'questions', text: ['已完成？尚未。', '通过？没有。', 'Failed to deploy', '确认通过？'],
-      compact: ['尚未', '没有', 'Failed', '？'], narrow: ['尚未', '没有', 'Failed', '？'], markers: true },
+      compact: ['尚未', '没有', 'Faile…', '？'], narrow: ['尚未', '没有', 'Faile…', '？'], markers: true },
     { name: 'qualified questions', text: ['Cannot merge?', 'Did it not pass?', 'Check 签名未通过？', 'Check 确认通过？'],
-      compact: ['?', '?', '？', '？'], narrow: ['?', '?', '？', '？'], markers: true }
+      compact: ['?', '?', '？', '？'], narrow: ['?', '?', '？', '？'], short: ['?', '?', '？', '？'], markers: true }
   ])('keeps narrow captions readable without changing the original ($name)', async sample => {
     const measure = observeRulerWidth()
     const items: AgentTimelineItem[] = sample.text.flatMap((content, i) => {
@@ -399,9 +411,9 @@ describe('Recent Focus timeline', () => {
     expect(titles()).toEqual(sample.compact)
     await act(async () => measure(180))
     expect(titles()).toEqual(sample.narrow)
-    if (sample.name === 'qualified questions') {
+    if (sample.short) {
       await act(async () => measure(400))
-      expect(titles()).toEqual(['?', '?', '？', '？'])
+      expect(titles()).toEqual(sample.short)
     }
     for (const [index, clip] of clips.entries()) {
       expect(clip.getAttribute('aria-label')).toContain(sample.text[index]!)

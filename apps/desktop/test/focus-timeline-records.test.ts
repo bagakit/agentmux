@@ -1,6 +1,6 @@
 import { focusClipCues } from '../src/renderer/src/lib/focus-work-clips'
 import { expect, it } from 'vitest'
-import { focusQuestionTrail } from '../src/renderer/src/lib/focus-question-trail'
+import { focusQuestionTrail, focusRecordAddress, resolveFocusMatches } from '../src/renderer/src/lib/focus-question-trail'
 import type { AgentConversationRecord } from '@agentmux/core/conversation'
 import type { AgentTimelineSnapshot } from '@agentmux/core'
 import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
@@ -96,8 +96,17 @@ it('traces one unambiguous native turn and revalidates a pinned group against th
   delete undated.recordedAt
   expect(focusQuestionTrail(question, [...items, undated], undefined, 100)).toBeUndefined()
   expect(focusQuestionTrail(reply, items, undefined, 100)).toBeUndefined()
+  expect(focusQuestionTrail(question, [...items, { ...question }], undefined, 100)).toBeUndefined()
+  expect(focusQuestionTrail(question, items, undefined, 100, [reply])).toBeUndefined()
   const group = [question, reply]
   const refreshed = { ...reply }
+  const hits = focusQuestionTrail(question, items, undefined, 100, group)!.records.map(focusRecordAddress)
+  expect(resolveFocusMatches(hits, [question, refreshed], true).records[1]).toBe(refreshed)
+  expect(resolveFocusMatches(hits, [question, first, refreshed, reply], true).records).toEqual([question, undefined])
+  for (const page of [[reply], [first, question, reply], [make('question', 21, true), reply]]) {
+    expect(resolveFocusMatches(hits, page, true).matches.size).toBe(0)
+  }
+  expect(resolveFocusMatches(hits, [reply], false).matches.has(reply)).toBe(true)
   expect(focusQuestionTrail(question, [question, first, refreshed], undefined, 100, group)?.records[1]).toBe(refreshed)
   expect(focusQuestionTrail(question, [question, first, make('answer', 33)], undefined, 100, group)?.records).toEqual([question])
 })

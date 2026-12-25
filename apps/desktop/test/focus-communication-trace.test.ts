@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentMuxMessageEventReference, AgentMuxRpcResult } from '@agentmux/core'
 import { collaborationSubjectKey, createCollaborationProjector } from '../src/renderer/src/lib/agent-collaboration'
 import { api } from '../src/renderer/src/lib/api'
-import { focusCommunicationTrace, focusMessageTrace, mergeTimelineMessages, projectFocusCommunication, readCollaborationMessage, readFocusOriginalMessage } from '../src/renderer/src/lib/focus-communication-trace'
+import { focusCommunicationTrace, receivedMessageTrace, focusMessageTrace, mergeTimelineMessages, projectFocusCommunication, readCollaborationMessage, readFocusOriginalMessage } from '../src/renderer/src/lib/focus-communication-trace'
 import type { FocusMessageConnection, TimelineMessage } from '../src/renderer/src/lib/focus-timeline-messages'
 
 const owner = { hostId: 'local', agentSessionId: 'a' }
@@ -36,6 +36,11 @@ it('draws each original once across opposite participant windows, ordered by tim
   expect(merged).toEqual([{ ...pair, from: 'card-b', to: 'card-a', sender: 'Reviewer', recipient: 'Author',
     messages: [answer, submitted] }])
   expect(merged[0]!.messages![1]).toBe(submitted)
+  expect(receivedMessageTrace(sources, request.key)).toBe(submitted.trace)
+  expect(receivedMessageTrace([...sources].reverse(), request.key)).toBe(submitted.trace)
+  expect(receivedMessageTrace(sources, request.key, request.trace.id)).toBe(request.trace)
+  const conflict = letter({ ...original, threadId: 'unrelated' }, 3, peer)
+  expect(receivedMessageTrace([...sources, { ...pair, messages: [conflict] }], request.key)).toBeUndefined()
   expect(mergeTimelineMessages([...sources].reverse())).toEqual(merged)
   expect(focusCommunicationTrace(sources, request.trace.id).map(step => step.message)).toEqual([delivered, answer])
 })

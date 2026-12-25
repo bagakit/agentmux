@@ -440,7 +440,11 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
         activityState: { run: control.run, state, stateEnteredAt: at, ...(previousObservationId && { previousObservationId }) } }
     }
     return [id, { agentSessionId: id, revision: 1,
-      items: [observation('a', 55, 'working'), observation('b', 41, 'done', 'a')] }]
+      items: [observation('a', 55, 'working'), {
+        id: 'reply', agentSessionId: id, kind: 'assistant_message' as const, source: 'native-hook' as const,
+        authorAgentSessionId: id, status: 'complete' as const, title: 'Reply', content: 'Update the documentation',
+        createdAt: now - 48 * 60_000, updatedAt: now - 48 * 60_000, publicContent: 'confirmed' as const
+      }, observation('b', 41, 'done', 'a')] }]
   }))
   useAppStore.setState({ ...initial, sessions, loading: false, config: composerConfig, timelines }, true)
   const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
@@ -461,12 +465,14 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
   const parked = before.at(-1)!
   expect(parked.style.width).toBe('')
   const path = () => [...host.querySelectorAll('[data-band="working"]')].map(el => el.getAttribute('d')).join('')
+  expect(renders.prepareMarker).toBeGreaterThan(0)
   const initialPath = path()
   expect(initialPath).toBeTruthy()
   await updates(i => host.querySelector<HTMLButtonElement>(`[aria-label="Zoom ${i % 2 ? 'in' : 'out'} Focus timeline"]`)!.click(),
     6, i => expect(path() === initialPath).toBe(i % 2 === 1))
   expect(renders.groupFocusTimeline ?? 0).toBe(0)
   expect(renders.TrackSurface).toBe(3 * 6)
+  expect(renders.prepareMarker ?? 0).toBe(0)
   expect(clips().every((node, i) => node === before[i])).toBe(true)
   await act(async () => parked.focus())
   expect(document.activeElement).toBe(parked)

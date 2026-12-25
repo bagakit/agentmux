@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useContext } from 'react'
+import { act, useContext, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxMessageEvent, AgentMuxMessageEventReference, AgentTimelineItem } from '@agentmux/core'
 import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
@@ -9,7 +9,8 @@ import { FocusRelations, FocusRelationScope, FocusTrackDemand } from '../src/ren
 import { focusAgentCreations, focusCreationDirectory } from '../src/renderer/src/lib/focus-agent-creations'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import { FocusTimelineConnections } from '../src/renderer/src/components/FocusTimelineConnections'
-import { FocusTimelineMatchContext } from '../src/renderer/src/components/FocusTimelineFind'
+import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
+import { FocusTimelineFind, FocusTimelineMatchContext, type FocusThreadEntry } from '../src/renderer/src/components/FocusTimelineFind'
 import { FocusTimelineMailProvider, useMailSource } from '../src/renderer/src/components/FocusTimelineMail'
 import { CollaborationBoundsIndex } from '../src/renderer/src/lib/collaboration-spatial-index'
 import { timePosition } from '../src/renderer/src/lib/timeline-scale'
@@ -988,7 +989,7 @@ it('keeps the original Runs distinct from receipt and queued facts in a repeated
   expect(lines()[0]!.parentElement!.getAttribute('aria-label')).toContain('1 observed message')
 })
 
-it('previews the keyboard target over a search match, restores the match on blur and traces the inspected line', async () => {
+it.each(['search', 'question'])('keeps the %s match separate from a keyboard preview and a recorded thread', async mode => {
   timelineGeometry()
   const from = JSON.stringify(['local', original.id]), to = JSON.stringify(['local', peer.id])
   const messages = [30, 65].map((at, i) => ({ from, at, key: 'event-' + at, messageId: 'message-' + at,
@@ -1004,26 +1005,64 @@ it('previews the keyboard target over a search match, restores the match on blur
       title: 'Request', content: 'Inspect the build', inputRef: { kind: 'message', messageId: messages[0]!.messageId,
         agentSessionId: peer.id, expectedRun: { runId: to } }
     }] } })
-  const match = { current: records[0], matches: new Set(records), read() {}, origin: { scope: 'original', runtimeId: undefined,
+  const question = projectConversationRecords({ agentSessionId: peer.id, executionHostId: 'local',
+    timeline: { agentSessionId: peer.id, revision: 1, items: [{ id: 'request', agentSessionId: peer.id, authorHuman: true,
+      publicContent: 'confirmed', kind: 'user_message', source: 'user', status: 'complete', createdAt: 10, updatedAt: 10,
+      title: 'Request', content: 'Check the release' }] } })[0]!
+  const match = { ...(mode === 'question' && { question }), current: records[0], matches: new Set(records), read() {}, origin: { scope: 'original', runtimeId: undefined,
     presentationReference: { hostId: 'local', agentSessionId: peer.id } } }
   function Rows() {
     useMailSource(from, 'local', original.id, [])
     useMailSource(to, 'local', peer.id, records)
     return <>{timelineEndpoint(from, original.id)}{timelineEndpoint(to, peer.id)}</>
   }
-  await dom.render(<FocusTimelineMailProvider now={100}>
-    <FocusRelations.Provider value={scope}><FocusTimelineMatchContext.Provider value={match}>
-      <div className="recent-focus__viewport">
-        <div className="recent-focus__time-scale" />
-        <div className="recent-focus__tracks">
-          <FocusTimelineConnections range={{ start: 0, end: 100 }} />
-          <Rows />
-        </div>
-      </div>
-    </FocusTimelineMatchContext.Provider></FocusRelations.Provider>
-  </FocusTimelineMailProvider>)
+  const exit = vi.fn(), show = vi.fn()
+  const found = {
+    trail: mode === 'question' ? 'segment' as const : undefined, runtimeId: undefined,
+    anchor: undefined, scope: 'original', source: undefined, index: 1, scrollTop: 0, trigger: dom.container,
+    hits: [question, ...records].map(record => ({ id: record.id, at: record.recordedAt!, revision: undefined }))
+  }
+  function Timeline() {
+    const [thread, setThread] = useState<FocusThreadEntry>()
+    return <section className="recent-focus">
+      <FocusTimelineMailProvider now={100}>
+        <FocusRelations.Provider value={scope}><FocusTimelineMatchContext.Provider value={{ ...match, setThread }}>
+          <div className="recent-focus__viewport">
+            <div className="recent-focus__time-scale" />
+            <div className="recent-focus__tracks">
+              <FocusTimelineConnections range={{ start: 0, end: 100 }} />
+              <Rows />
+            </div>
+          </div>
+        </FocusTimelineMatchContext.Provider></FocusRelations.Provider>
+      </FocusTimelineMailProvider>
+      <FocusTimelineFind found={found} show={show} exit={exit} thread={thread} match={match}
+        time={createFocusTimeFormatters('UTC')} describe={() => ({ name: 'Build' })} viewport={{ current: null }} visible />
+    </section>
+  }
+  await dom.render(<Timeline />)
   const inspected = () => dom.container.querySelector<SVGPathElement>('.focus-creation-edge[data-preview] [data-timeline-message-id]')?.dataset.timelineMessageId
   expect(inspected()).toBe('message-30')
+  const enter = dom.container.querySelector<HTMLButtonElement>('[aria-label="Follow message thread"]')
+  if (mode === 'question') {
+    await act(async () => enter!.click())
+    const dock = () => dom.container.querySelector<HTMLElement>('[aria-label="Trace thread"]')
+    expect(dock()?.textContent).toContain('1 / 2')
+    await act(async () => dock()!.querySelector<HTMLButtonElement>('[aria-label="Next message in thread"]')!.click())
+    expect(dock()?.textContent).toContain('2 / 2')
+    await act(async () => { dock()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(dock()).toBeNull()
+    expect(document.activeElement).toBe(enter)
+    expect(show).toHaveBeenLastCalledWith(1)
+    const press = (key: string) => act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    })
+    await press('Home')
+    expect(show).toHaveBeenLastCalledWith(0)
+    await press('Escape')
+    expect(exit).toHaveBeenCalledTimes(1)
+    expect(inspected()).toBe('message-30')
+  } else expect(enter).toBeNull()
   const second = dom.container.querySelector<SVGPathElement>('[data-timeline-message-id="message-65"]')!
   Object.defineProperties(second, {
     getTotalLength: { value: () => 28 },
