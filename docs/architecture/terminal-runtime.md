@@ -136,7 +136,11 @@ Agent 的 `writeAgent`／`pasteAgent` 与普通 Terminal 的 `writeTerminalBytes
 - ctxmux writer 决定可写状态与本条 applied range；Core 不维护第二份 cursor，也不逐笔查询状态。
 - 同一个 Core 的两个 raw 入口共享目标 Run 的短接纳边界：容量等待、最终授权与目标核对、同步写入 wire 是一个连续责任，写入 wire 后立即释放，各调用分别等待自己的 ACK。SDK 的可写通知不预留容量，因此不能在两个方法里各自排队后再争用同一个物理窗口。
 
-**普通终端仍有逐键查询。** [输入约束](../design/behavior/terminal-reading.md#输入可以等什么)要求按键不逐次读写持久 Store。目前 [`writeTerminalBytes`](../../packages/core/src/client.ts) 在派发前核对普通终端没有被 Agent 持有。内存注册表未命中时，[文件 Store 的 `hasAgentRun`](../../packages/core/src/agent-session-store.ts) 等待同 Run 已接纳的绑定写入，再检查 `run_bindings`。没有已打开的写库时，`target-resolution` 还包含读取身份标记、打开只读连接、校验和关闭。分析长尾时，须把异步文件等待和绑定 SQL 分开。优化仍须覆盖新绑定、退役 Run、原库换代与身份未确认。
+**普通终端按通道核对归属。** [按键输入](../design/behavior/terminal-reading.md#输入可以等什么)经 [`writeTerminalBytes`](../../packages/core/src/client.ts) 进入原生通道。首次使用时，[文件 Store](../../packages/core/src/agent-session-store.ts) 等待同 Run 已接纳的绑定写入，再查 `run_bindings`。仅当查证前后的[文件代次](../../packages/core/src/terminal-input-revision.ts)一致，才可在同一 Client、通道和 Run 上复用“没有 Agent 绑定”的结论。每键仍须确认容量、授权、当前注册表和连接。授权与回执均不复用。
+
+macOS 稳态路径逐键核对内核元数据，省去读取身份文件内容、打开数据库和执行 SQL。原库、迁移链接、身份标记或日志状态变化，通道更换及绑定写入都会使旧结论失效。没有可靠代次时仍逐次查证，包括其他平台和自定义 Store。外部授权等待期间若无法确认原代次，内置 Store 在派发前直接核对当前绑定。不可用超时、异步文件通知或上次成功输入推断原 Run 仍可写。
+
+**定位首键与启动。** `target-resolution` 包含归属核对。冷路径单列文件等待、首次模块装载与真实索引读。用同一请求对照 Main 的 Host 发现、连接、服务耗时和返回。若启动快照卡在 `connectRuntime`，从 Host 进程出现开始分别核对入口加载、控制端点发布、验主、Runtime 连接与投影。进程已出现不代表服务已就绪。
 
 **原生回执与到达分开计时。** 这条 raw 路径先调用 `owner.input(data)`，释放接纳后才以 `native-input` 计剩余回执等待。同步编码与提交发生在此计时之前。按同一原生请求核对写入、回执和[子进程收字节](../testing/strategy.md#装机输入与可读帧)。回执与子进程读入可以先后交错，不能相加推断回显。
 
