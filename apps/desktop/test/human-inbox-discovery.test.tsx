@@ -116,6 +116,7 @@ it.each(['automatic', 'manual', 'recent', 'unconfirmed'] as const)('offers a %s 
   await click('Enter ID')
   await type('[aria-label="Conversation ID"]', source.channelId)
   if (mode === 'unconfirmed') {
+    expect(dom.container.querySelector('.source-policy__timing')?.textContent).toContain('Automatic checks are unconfirmed')
     expect(dom.container.querySelector('[aria-label="First collection"]')).toBeNull()
     expect(dom.container.querySelector<HTMLSelectElement>('.source-policy select')?.value).toBe('on')
   } else {

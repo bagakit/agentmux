@@ -68,8 +68,6 @@ app.whenReady().then(async () => {
           win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 })
           await read('document.querySelector(\'[data-personal-source="oc_design_history"] p .source-hint\').focus()')
           await press('Tab')
-          await until('document.activeElement === document.querySelector(' + JSON.stringify(row + ' .saved-coverage > summary') + ')')
-          await press('Tab')
           await until('document.activeElement === document.querySelector(' + JSON.stringify(collect) + ') && document.querySelector("[role=tooltip]")?.id === document.activeElement.getAttribute("aria-describedby")')
           await press('Escape')
           await until('!document.querySelector("[role=tooltip]") && document.querySelector(".source-guide")')
@@ -81,6 +79,9 @@ app.whenReady().then(async () => {
           await press('Escape')
           await until('!document.querySelector("[role=tooltip]") && document.querySelector(".source-guide")')
           if (await read('document.querySelector(' + JSON.stringify(row + ' .source-more') + ').getAttribute("aria-expanded")==="false"')) await click(row + ' .source-more')
+          await read('document.querySelector(' + JSON.stringify(row + ' .source-more') + ').focus()')
+          await press('Tab')
+          await until('document.activeElement === document.querySelector(' + JSON.stringify(row + ' .saved-coverage > summary') + ')')
           await click(rowButton('Backfill dates'))
           await click(rowButton('Last 30 days'))
           const editor = 'document.querySelector(' + JSON.stringify(row + ' .context-detail') + ')'
@@ -311,7 +312,7 @@ app.whenReady().then(async () => {
             await click(button(page, 'Cancel'))
           }
           await click(panel + ' [data-personal-source=oc_design_history] .source-more')
-          await click(button(page, 'Set up background checks'))
+          await click(button(page, 'Create separate source…'))
           await bothThemes('background-source', panel + ' [data-personal-source=oc_design_history] .context-detail')
           await click(button(page, 'Cancel'))
           await click('js:[...document.querySelectorAll("' + panel + ' [data-personal-source=D2f9Proposal1] button")].find(b=>b.textContent==="Share with Mote…")')
