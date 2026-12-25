@@ -27,7 +27,7 @@
 :is(.aw-board,.aw-sheet) .icon-button { width: 32px; height: 32px; flex-shrink: 0; color: var(--aw-muted) }
 :is(.aw-board,.aw-sheet) .icon-button:hover { color: var(--text) }
 :is(.aw-board,.aw-sheet) :is(button,select,input):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px }
-:is(.aw-board,.aw-sheet) :where(input[type=search],select) {
+:is(.aw-board,.aw-sheet) :where(input[type=search],.aw-rename input,select) {
   font: inherit; color: var(--text); font-size: var(--fs-meta,13px); background: var(--surface-1);
   border: 1px solid var(--aw-line); border-radius: var(--radius); min-height: 34px;
   padding: 5px 9px; min-width: 0; max-width: 100%;
@@ -187,6 +187,14 @@
 .aw-detail .aw-sigil { float:right; margin-block-start:24px; width:44px;height:44px }
 .aw-detail :is(h2,h3) { font-weight:600; margin-block:8px 5px; line-height:1.4 }
 .aw-detail h2 { font-size:1.48em; max-width:81% }.aw-detail h3 { font-size:1em }
+.aw-rule-kind,.aw-rule-title,.aw-rename>div { display:flex; align-items:center; gap:8px }
+.aw-detail .aw-rule-kind .aw-sigil { float:none; margin:0; width:26px; height:26px }
+.aw-rule-title { justify-content:space-between }
+.aw-detail :is(.aw-rule-title,.aw-rename) h2 { max-width:none; min-width:0 }
+.aw-board .aw-rule-title button:not(.agent-button) { color:var(--green-text); flex:none; font-size:var(--aw-small); padding-inline:6px; gap:5px }
+.aw-rename input { display:block; width:100% }
+.aw-rename small { display:block; margin-block:6px 10px }
+.aw-rename>div { justify-content:flex-end; flex-wrap:wrap }
 .aw-detail dl { display:grid;grid-template-columns:auto 1fr;gap:10px 14px; margin-top:18px; font-size:var(--fs-meta,13px) }
 .aw-detail dt { color:var(--aw-muted) }
 .aw-detail section > .agent-button { margin-top:14px }

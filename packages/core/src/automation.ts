@@ -15,6 +15,7 @@ export type AutomationPort = {
 
 export const AUTOMATION_METHODS = {
   'automation.list': 'short',
+  'automation.rename': 'long',
   'automation.batch.preview': 'short',
   'automation.batch.apply': 'long',
   'automation.batch.inspect': 'short',
@@ -26,6 +27,8 @@ export function parseAutomationParams<M extends AutomationMethod>(method: M, val
   } catch {
     if (method === 'automation.list')
       throw new AgentMuxError('Check the Automation scope, view and filters. Optional window requires UTC Unix milliseconds [from,to) spanning at most 50 days.', 'INVALID_CONTROL_REQUEST')
+    if (method === 'automation.rename')
+      throw new AgentMuxError('Use the original ref, basis, expectedTitle and operationId with a public single-line title of 1–80 characters.', 'INVALID_CONTROL_REQUEST')
     throw new AgentMuxError('Use an exact Automation scope or one bounded batch of distinct original items and operation IDs.', 'INVALID_CONTROL_REQUEST')
   }
 }
@@ -36,6 +39,8 @@ export function parseAutomationResult<M extends AutomationMethod>(method: M, res
   } catch {
     if (method === 'automation.list')
       throw new AgentMuxError('Automation inventory did not match the request. Refresh the same view on the original Host.', 'CONTROL_PROTOCOL_ERROR')
+    if (method === 'automation.rename')
+      throw new AgentMuxError('The rename receipt does not match this rule. Check its title on the original Host.', 'CONTROL_PROTOCOL_ERROR')
     throw new AgentMuxError('Automation response did not match the original request. Check the original batch before taking further action.', 'CONTROL_PROTOCOL_ERROR')
   }
 }

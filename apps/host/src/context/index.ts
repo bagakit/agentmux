@@ -39,8 +39,8 @@ export function createHostContext(options: {
       const channel = owner.automationChannel(adapter)
       return isDocumentOnlyChannel(channel.capabilities) ? ['document'] : channel.automationEvents
     })
-  const readSharing: ReadSharing = after => ({
-    ...store.hookDirectory(after, adapter => owner.supportsAutomation(adapter)),
+  const readSharing: ReadSharing = (after, subscriptionId) => ({
+    ...store.hookDirectory(after, adapter => owner.supportsAutomation(adapter), subscriptionId),
     latestRecording: subscription => store.hooks.latestRecording(subscription),
     latestEvent: (subscription, rule) => store.hooks.latestEvent(subscription, rule)
   })

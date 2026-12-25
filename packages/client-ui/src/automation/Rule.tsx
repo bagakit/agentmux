@@ -5,6 +5,7 @@ import { automationRuleLabel, kindOf, needsReview, symbols, type Display } from 
 import type { CheckGroup } from './agenda.js'
 import { ScheduleListItem } from '../components/ScheduleListItem.js'
 import { Button } from '../components/Button.js'
+import { RuleTitle, type RenameEditor } from './RuleTitle.js'
 
 interface Summary {
   renderAgentLink?: ((row: Row) => ReactNode) | undefined
@@ -114,7 +115,11 @@ export function RuleDetail({
   onManage,
   children,
   occurrence,
+  editor,
+  outsideQuery,
 }: Summary & {
+  editor: RenameEditor | undefined
+  outsideQuery: boolean
   onBack(): void
   onManage(): void
   children: ReactNode
@@ -133,11 +138,12 @@ export function RuleDetail({
         <small>{host}</small>
       </div>
       <section>
-        <Sigil row={row} />
-        <small>
-          {kind} · {states[row.state]}
-        </small>
-        <h2>{row.title}</h2>
+        <div className={editor ? 'aw-rule-kind' : undefined}>
+          <Sigil row={row} />
+          <small>{kind} · {states[row.state]}</small>
+        </div>
+        {editor ? <RuleTitle row={row} editor={editor} display={display} /> : <h2>{row.title}</h2>}
+        {outsideQuery && <small role="status">{t('The new name no longer matches your search.', '新名称已不匹配当前搜索。')}</small>}
         {(!renderAgentLink || children == null) && <p>{renderAgentLink?.(row) ?? row.target.label}</p>}
         {issue && <p data-tone="warn">{issue}</p>}
       </section>

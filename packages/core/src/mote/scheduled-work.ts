@@ -1,8 +1,21 @@
+import { normalizeScheduleDisplayTitle, parseAgentScheduleTiming, type AgentScheduleTiming } from '../agent-schedule.js'
 import { continuousProgressRequestDigest } from '../continuous-progress-scheduler.js'
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './preferences.js'
 import type { ScheduleParamsMap, ScheduleResultMap } from '../public-rpc-schedules.js'
+
+export type MoteAssignmentSchedule = AgentScheduleTiming & { checkIn?: never; displayTitle?: string }
+export const moteAssignmentScheduleFields = ['calendar', 'afterMs', 'everyMs', 'displayTitle'] as const
+
+/** Normalize the public title before request matching. Never infer it from the assignment body. */
+export function parseMoteAssignmentSchedule(p: Record<string, unknown>): Record<string, unknown> {
+  parseAgentScheduleTiming({ calendar: p.calendar, afterMs: p.afterMs, everyMs: p.everyMs })
+  if (p.displayTitle === undefined) return p
+  const displayTitle = normalizeScheduleDisplayTitle(p.displayTitle)
+  if (!displayTitle) throw new AgentMuxError('Choose a single-line public schedule title of 1–80 characters.', 'INVALID_CONTROL_REQUEST')
+  return { ...p, displayTitle }
+}
 
 /** An authorized assignment follows the coordinating Mote, independently of Main rotation. */
 export type MoteScheduledRecipient = { moteId: string; generation: string }

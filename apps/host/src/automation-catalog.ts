@@ -5,7 +5,7 @@ import { AgentMuxError, automationHomeRef, canForecastSchedule, continuousProgre
 import type { HookSubscription } from './context/store.js'
 
 export type TimingSource = Pick<ContinuousProgressScheduler, 'get' | 'lastSavedOrdinal' | 'savedLoopIdAt' | 'scheduleCandidates'>
-export type ReadSharing = (after: string) => {
+export type ReadSharing = (after: string, subscriptionId?: string) => {
   items: { subscription: HookSubscription; hook: AutomationHook }[]
   next: string | null
   latestRecording(subscription: HookSubscription): Row['last']
@@ -62,7 +62,43 @@ function firstLine(text: string): string {
   return Array.from(line).slice(0, 60).join('').trimEnd()
 }
 
-function timingRow(loop: ContinuousProgressLoop, ordinal: number, now: number): Row {
+function duration(ms: number): string {
+  const h = Math.floor(ms / 3600000)
+  const m = Math.floor(ms / 60000) % 60
+  const s = (ms % 60000) / 1000
+  return [h && h + ' h', m && m + ' min', s && s + ' s'].filter(Boolean).join(' ')
+}
+
+// A title describes the original public timing rule, never the private message,
+// a storage position, an execution path or a moving countdown.
+function timingTitle(loop: ContinuousProgressLoop, calendarTime: string): string {
+  const schedule = isAgentSchedule(loop)
+  if (schedule && loop.displayTitle) return loop.displayTitle
+  if (loop.subscription?.definition.title) return firstLine(loop.subscription.definition.title)
+  const category = loop.taskSource?.kind === 'goal' ? 'Goal supervision' : loop.managedSource ? 'Mote heartbeat'
+    : loop.checkIn ? 'Quiet follow-up' : loop.moteWork?.kind === 'group' ? 'Group assignment'
+    : loop.moteWork?.kind === 'direct' ? 'Private assignment' : !schedule ? 'Continuous progress' : undefined
+  if (loop.calendar) {
+    const { kind } = loop.calendar
+    const recurrence = kind[0]!.toUpperCase() + kind.slice(1)
+    return (category ? category + ' · ' + kind : recurrence) + ' · ' + calendarTime
+  }
+  if (loop.afterMs !== undefined) {
+    const when = isAutomationTime(loop.nextCheckAt)
+      ? new Date(loop.nextCheckAt).toISOString().split('.')[0]!.replace('T', ' ') + ' UTC'
+      : 'after ' + duration(loop.afterMs)
+    return (category ?? 'Once') + ' · ' + when
+  }
+  return (category ? category + ' · every ' : 'Every ') + duration(loop.everyMs ?? loop.intervalMs)
+}
+
+type Titles = ReadonlyMap<string, string>
+function named(row: Row, titles?: Titles): Row {
+  if (titles?.size) row.title = titles.get(automationRuleKey(row.ref)) ?? row.title
+  return row
+}
+
+function timingRow(loop: ContinuousProgressLoop, now: number): Row {
   const ref = reference(loop)
   const goalId = loop.taskSource?.kind === 'goal' ? loop.taskSource.goalId : undefined
   const spaceId = loop.moteWork?.mote.spaceId ?? loop.threadSpace?.spaceId
@@ -71,12 +107,6 @@ function timingRow(loop: ContinuousProgressLoop, ordinal: number, now: number): 
     : loop.targetAgentId ? { kind: 'agent', id: loop.targetAgentId, label: loop.targetAgentId }
     : { kind: 'legacy', id: loop.agentSessionId, label: loop.agentSessionId }
   const origin = goalId ? 'goal' : loop.managedSource ? 'heartbeat' : loop.subscription ? 'subscription' : 'manual'
-  const schedule = ref.kind === 'schedule'
-  // Only explicit public labels and catalog names can replace a generated name.
-  // The first line of the instruction is private too.
-  const category = goalId ? 'Goal supervision' : loop.managedSource ? 'Mote heartbeat' : loop.checkIn ? 'Quiet follow-up'
-    : schedule ? 'Schedule' : 'Continuous progress'
-  const title = (schedule && loop.displayTitle) || (loop.subscription?.definition.title ? firstLine(loop.subscription.definition.title) : category + ' ' + (ordinal + 1))
   const { calendar, lastTickAt, lastOutcome, lastTickId } = loop
   // Preparation can fail before the first occurrence. Keep that fact separate
   // from the recorded pause state, without inventing a tick or a timestamp.
@@ -88,12 +118,13 @@ function timingRow(loop: ContinuousProgressLoop, ordinal: number, now: number): 
   const interval = loop.everyMs ?? loop.afterMs ?? loop.intervalMs
   const weekday = calendar?.weekday && ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][calendar.weekday - 1]
   const monthDay = calendar?.day && (calendar.month ? calendar.month + '/' + calendar.day : 'day ' + calendar.day)
-  const ruleLabel = calendar ? [calendar.kind, calendar.date, weekday, monthDay, calendar.time, calendar.timezone].filter(Boolean).join(' ')
+  const calendarTime = calendar ? [calendar.date, weekday, monthDay, calendar.time].filter(Boolean).join(' ') : ''
+  const ruleLabel = calendar ? calendar.kind + ' ' + calendarTime + ' ' + calendar.timezone
     : (loop.afterMs ? 'once · ' : '') + (interval % 60000 === 0 ? interval / 60000 + ' min' : interval / 1000 + ' s')
   const actions = ['inspect']
   if (!loop.managedSource && !goalId) actions.push('manage')
   for (const action of ['pause','resume-schedule'] as const) if (assess(loop, action, now).eligibility === 'ready') actions.push(action)
-  return { ref, target, title: title || (schedule ? 'Schedule' : 'Continuous progress'), ruleLabel,
+  return { ref, target, title: timingTitle(loop, calendarTime), ruleLabel,
     origin, basis: basis(loop), state: loop.status, actions, targetHostId: loop.hostId,
     ...(loop.agentSessionId && { agentSessionId: loop.agentSessionId }), ...(homeRef && { homeRef }), ...(goalId && { goalId }),
     ...(issue && { issue }),
@@ -102,12 +133,12 @@ function timingRow(loop: ContinuousProgressLoop, ordinal: number, now: number): 
       ...(lastTickId && outcome !== 'skipped' && { occurrenceRef: lastTickId }) } }) }
 }
 
-function *sharingRows(read: ReadSharing, query: Query, after = ''): Generator<Candidate> {
+function *sharingRows(read: ReadSharing, query: Query, after = '', titles?: Titles, exact?: string): Generator<Candidate> {
   // Resolve the inventory filter before consulting either receipt journal.
   // Attention and chronology still use the final row, with its own receipt.
   const filter = { ...query, view: 'all' as const }
   while (true) {
-    const page = read(after)
+    const page = read(after, exact)
     for (const { subscription, hook } of page.items) {
       const homeRef = automationHomeRef(subscription.target.spaceId)
       const { subscriptionId } = subscription
@@ -126,8 +157,8 @@ function *sharingRows(read: ReadSharing, query: Query, after = ''): Generator<Ca
           ref: { kind: 'recording', hostId, homeRef, subscriptionId },
           basis: digest([subscriptionId, subscription.deliveryRevision, hook.enabled, receiving]),
         }
-        if (matchesAutomationQuery(filter,row)) {
-          const last = page.latestRecording(subscription)
+        if (matchesAutomationQuery(filter, named(row, titles))) {
+          const last = exact === undefined && page.latestRecording(subscription)
           if (last) row.last = last
           yield { resumeAfter, position: prefix, row }
         }
@@ -144,13 +175,13 @@ function *sharingRows(read: ReadSharing, query: Query, after = ''): Generator<Ca
           ref: { kind: 'event', hostId, homeRef, subscriptionId, event },
           basis: digest([subscriptionId, subscription.deliveryRevision, receiving, event, rule.revision]),
         }
-        if (!matchesAutomationQuery(filter,row)) continue
-        const last = page.latestEvent(subscription,rule)
+        if (!matchesAutomationQuery(filter, named(row, titles))) continue
+        const last = exact === undefined && page.latestEvent(subscription,rule)
         if (last) row.last = last
         yield { resumeAfter, position: prefix + event, row }
       }
     }
-    if (!page.next) return
+    if (exact !== undefined || !page.next) return
     after = page.next
   }
 }
@@ -161,7 +192,22 @@ export class AutomationCatalog {
   private readonly cursors = new Map<string, Cursor>()
   constructor(private readonly timing: () => TimingSource | undefined, private readonly sharing?: ReadSharing) {}
 
-  list(actor: string, query: Query, asOf: number): Page {
+  /** Resolve the original reference without reading activity or projecting occurrences. */
+  current(ref: RuleRef, asOf: number, saved: (id: string) => ContinuousProgressLoop | undefined): Row | undefined {
+    if (ref.kind === 'event' || ref.kind === 'recording') {
+      if (!this.sharing) return
+      const query = { scope: { kind: 'authorized' }, view: 'all', kind: ref.kind } as const
+      for (const { row } of sharingRows(this.sharing, query, '', undefined, ref.subscriptionId))
+        if (automationRuleKey(row.ref) === automationRuleKey(ref)) return row
+      return
+    }
+    const id = ref.kind === 'schedule' ? ref.scheduleId : ref.kind === 'progress' ? ref.loopId : ref.sourceRef
+    const loop = this.timing()?.get(id)
+    const durable = loop && saved(id)
+    if (loop && durable && basis(loop) === basis(durable)) return timingRow(durable, asOf)
+  }
+
+  list(actor: string, query: Query, asOf: number, titles?: Titles): Page {
     const { cursor, ...filter } = query
     const binding = digest([actor, filter])
     const previous = cursor ? this.cursors.get(cursor) : undefined
@@ -182,7 +228,7 @@ export class AutomationCatalog {
           const scope = query.scope.kind === 'agent' ? { targetAgentId: query.scope.id } : {}
           for (const { record, ordinal } of timing.scheduleCandidates(scope, start ? Number(start.slice(2)) : -1, through)) {
             if (query.kind && reference(record).kind !== query.kind) continue
-            const row = timingRow(record, ordinal, asOf)
+            const row = named(timingRow(record, asOf), titles)
             const candidate: Candidate = { position: '0:' + String(ordinal).padStart(16, '0'), row }
             if (query.window && row.ref.kind === 'schedule') candidate.project = window => {
               const work = record.moteWork
@@ -211,7 +257,7 @@ export class AutomationCatalog {
         const status: Page['coverage'][number] = { source: 'subscriptions', state: sharing ? 'complete' : 'unavailable' }
         coverage.push(status)
         if (sharing && query.view !== 'upcoming') {
-          try { yield* sharingRows(sharing,query,previous?.resumeAfter) }
+          try { yield* sharingRows(sharing,query,previous?.resumeAfter,titles) }
           catch { status.state = 'partial'; status.issue = 'subscription-read-unconfirmed' }
         }
       }

@@ -92,6 +92,9 @@ export interface AutomationWorkbenchProps {
   onBack?: (() => void) | undefined
   onClose?: (() => void) | undefined
   onManage(row: Row): void
+  /** Rename the original rule, retaining the request identity for an uncertain reply. */
+  onRename?: ((row: Row, title: string, operationId: string) =>
+    Promise<'confirmed' | 'conflict' | 'unavailable' | 'unknown'>) | undefined
   onRefresh(): void
   onMore?: ((hostId: string) => void) | undefined
   onInspect?: ((row: Row) => void) | undefined

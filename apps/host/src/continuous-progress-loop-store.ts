@@ -13,6 +13,7 @@ import { parseScheduleRpcParams, type ScheduleOccurrenceEdit } from '@agentmux/c
 import { parseTakeoverAutomationReceipt, type TakeoverAutomationReceipt } from '@agentmux/core/agent-takeover'
 
 import { validateContinuousProgressTaskSource } from './continuous-progress-task-source.js'
+import { AutomationTitles } from './automation-titles.js'
 
 // Preserve the original writer namespace and result database address. An older
 // Host reading the same authoritative path cannot resume from an obsolete JSON copy.
@@ -52,6 +53,12 @@ function originalLoops(raw: Buffer): ContinuousProgressLoop[] {
   if (new Set(loops.map(loop => loop.loopId)).size !== loops.length)
     throw new Error('Continuous progress configuration contains duplicate identities. Its original bytes are kept.')
   return loops
+}
+
+function savedLoop(row: { id?: unknown; body?: unknown }): ContinuousProgressLoop {
+  const loop = parseLoop(JSON.parse(String(row.body)))
+  if (loop.loopId !== row.id) throw new Error('A saved arrangement does not match its original identity.')
+  return loop
 }
 
 function transaction(db: DatabaseSync, write: () => void) {
@@ -138,6 +145,8 @@ export function reconcileScheduleResult(saved: ScheduleResultRecord, request: Om
 /** Durable Host storage for loop configuration; renderer never owns scheduler truth. */
 export class ContinuousProgressLoopStore {
   private writes: Promise<void> = Promise.resolve()
+  readonly titles = new AutomationTitles(this)
+  get hasWriter() { return !!this.writer }
   constructor(private readonly path: string) {}
   static forUserData(userDataPath: string): ContinuousProgressLoopStore {
     return new ContinuousProgressLoopStore(join(userDataPath, FILE))
@@ -154,11 +163,13 @@ export class ContinuousProgressLoopStore {
       throw new AgentMuxError('Another Host owns this arrangement store. Use its existing scheduler.', 'SCHEDULE_STORAGE_WRITER_BUSY')
     }
     this.writer = handle
+    this.titles.clear()
   }
 
   async releaseWriter(): Promise<void> {
     const writer = this.writer
     this.writer = null
+    this.titles.clear()
     if (writer) await writer.close()
   }
 
@@ -251,11 +262,7 @@ export class ContinuousProgressLoopStore {
         const row = lookup.get(id)
         return row ? [row] : []
       }) : lookup.all()
-      return rows.map(row => {
-        const loop = parseLoop(JSON.parse(String(row.body)))
-        if (loop.loopId !== row.id) throw new Error('A saved arrangement does not match its original identity.')
-        return loop
-      })
+      return rows.map(savedLoop)
     } finally { db.close() }
   }
 
@@ -349,11 +356,26 @@ export class ContinuousProgressLoopStore {
     } finally { db.close() }
   }
 
-  /** Serialize acceptance and item transitions with the very same arrangement writer. */
-  async writeBatch(write: (db: DatabaseSync) => void): Promise<void> {
+  /** Read the exact durable rule under the metadata transaction, including on legacy import. */
+  readArrangement(db: DatabaseSync, id: string) {
+    const row = db.prepare('SELECT id, body FROM arrangements WHERE id=?').get(id)
+    return row && savedLoop(row)
+  }
+
+  /** Serialize Automation metadata and receipts with the original arrangement writer. */
+  async writeBatch(write: (db: DatabaseSync) => void, authorize?: () => Promise<void>): Promise<void> {
+    const writer = this.writer
+    const assertWriter = () => {
+      if (!writer || writer !== this.writer) throw new AgentMuxError('The original arrangement writer is unavailable.', 'SCHEDULE_STORAGE_WRITER_BUSY')
+    }
     const pending = this.writes.then(async () => {
-      if (!this.writer) throw new AgentMuxError('The original arrangement writer is unavailable.', 'SCHEDULE_STORAGE_WRITER_BUSY')
-      if (!this.identity) await this.commit([], [])
+      if (authorize) await authorize()
+      assertWriter()
+      if (!this.identity) {
+        await this.commit([], [])
+        if (authorize) await authorize()
+        assertWriter()
+      }
       await this.commit([], [], undefined, write)
     })
     this.writes = pending.catch(() => {})

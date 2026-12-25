@@ -2,9 +2,8 @@ import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
 import { parseMoteGroupParams, parseMoteGroupResult, type MoteGroupCallContext, type MoteGroupLocalMember, type MoteGroupMessage, type MoteGroupSummary } from './group.js'
 import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from './preferences.js'
-import { parseAgentScheduleTiming, type AgentScheduleTiming } from '../agent-schedule.js'
 import { scheduleMatchesCreation, validateScheduleRpcResult, type ScheduleResultMap } from '../public-rpc-schedules.js'
-import type { MoteScheduleContext } from './scheduled-work.js'
+import { moteAssignmentScheduleFields, parseMoteAssignmentSchedule, type MoteAssignmentSchedule, type MoteScheduleContext } from './scheduled-work.js'
 import { parseMotePrivateImageRead, parseMotePrivateImageResult, parsePrivateImageMetadata, parsePrivateImageUploads, privateImageMetadata,
   type MotePrivateImage, type MotePrivateImageRead, type MotePrivateImageResult } from './private-images.js'
 import type { FileUploadIdentity } from '../public-rpc-files.js'
@@ -33,7 +32,7 @@ export type MoteDirectParamsMap = {
   'space.mote.direct.list': Page & { mote: MotePreferencesTarget; includeLastAssignment?: true }
   'space.mote.direct.inspect': Page & { threadId: string; mote?: MotePreferencesTarget; messageId?: string; replyToMessageId?: string }
   'space.mote.direct.send': { mote: MotePreferencesTarget; peer: MotePreferencesTarget; operationId: string; body: string; replyToMessageId?: string; images?: FileUploadIdentity[]; priority?: true }
-  'space.mote.direct.schedule': Omit<MoteDirectParamsMap['space.mote.direct.send'], 'replyToMessageId' | 'images' | 'priority'> & AgentScheduleTiming & { checkIn?: never }
+  'space.mote.direct.schedule': Omit<MoteDirectParamsMap['space.mote.direct.send'], 'replyToMessageId' | 'images' | 'priority'> & MoteAssignmentSchedule
   'space.mote.direct.reply': { threadId: string; operationId: string; inputOperationId: string; body: string; images?: FileUploadIdentity[] }
   'space.mote.direct.image.read': MotePrivateImageRead & { mote?: MotePreferencesTarget }
 }
@@ -92,14 +91,15 @@ export function parseMoteDirectParams<M extends MoteDirectMethod>(method: M, val
     parseMotePrivateImageRead(image)
   } else if (method === 'space.mote.direct.send' || method === 'space.mote.direct.schedule') {
     const planned = method === 'space.mote.direct.schedule'
-    const { mote, peer, calendar, afterMs, everyMs, images, priority, ...send } = rpcRecord(value,
-      ['mote', 'peer', 'operationId', 'body', ...(planned ? ['calendar', 'afterMs', 'everyMs'] : ['replyToMessageId', 'images', 'priority'])], code)
+    const p = rpcRecord(value,
+      ['mote', 'peer', 'operationId', 'body', ...(planned ? moteAssignmentScheduleFields : ['replyToMessageId', 'images', 'priority'])], code)
+    const { mote, peer, operationId, body, replyToMessageId, images, priority } = p
     const source = parseMotePreferencesTarget(mote, code), recipient = parseMotePreferencesTarget(peer, code)
     if (source.spaceId === recipient.spaceId) return invalid(code)
-    parseMoteGroupParams('space.mote.group.send', { ...send, groupId: 'private-thread', recipientIds: [recipient.spaceId] })
+    parseMoteGroupParams('space.mote.group.send', { operationId, body, replyToMessageId, groupId: 'private-thread', recipientIds: [recipient.spaceId] })
     if (images !== undefined) parsePrivateImageUploads(images, code)
     if (priority !== undefined && priority !== true) return invalid(code)
-    if (planned) parseAgentScheduleTiming({ calendar, afterMs, everyMs }, code)
+    if (planned) return parseMoteAssignmentSchedule(p) as MoteDirectParamsMap[M]
   } else {
     const { threadId, images, ...reply } = rpcRecord(value, ['threadId', 'operationId', 'inputOperationId', 'body', 'images'], code)
     if (images !== undefined) parsePrivateImageUploads(images, code)

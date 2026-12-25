@@ -11,6 +11,13 @@ const timestamp = z.int().nonnegative().max(maxTime)
 export function isAutomationTime(at: number): boolean {
   return Number.isSafeInteger(at) && at >= 0 && at <= maxTime
 }
+/** Public label, deliberately independent of the private scheduled instruction. */
+export function normalizeAutomationTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cs}\u2028\u2029]/u.test(value)) return undefined
+  const title = value.trim()
+  return /^.{1,80}$/u.test(title) ? title : undefined
+}
+
 const hostId = key
 const ref = z.discriminatedUnion('kind', [
   z.strictObject({ hostId, kind: z.literal('schedule'), scheduleId: key }),
@@ -167,12 +174,21 @@ const receipt = z.strictObject({
     reasonCode,
   })).refine(values => new Set(values.map(value => value.operationId)).size === values.length),
 })
+// An operation confirms the whole rule, never a particular calendar occurrence.
+// Normalize only the requested name. A receipt must already match the canonical value.
+const renameReceipt = z.strictObject({
+  ref, basis: key, operationId, title: text.refine(value => normalizeAutomationTitle(value) === value),
+})
+const rename = renameReceipt.extend({
+  expectedTitle: text,
+  title: text.transform(value => normalizeAutomationTitle(value)).pipe(z.string()),
+})
 const params = {
-  'automation.list': query, 'automation.batch.preview': preview, 'automation.batch.apply': apply,
+  'automation.list': query, 'automation.rename': rename, 'automation.batch.preview': preview, 'automation.batch.apply': apply,
   'automation.batch.inspect': z.strictObject({ batchId }),
 }
 const results = {
-  'automation.list': page, 'automation.batch.preview': plan, 'automation.batch.apply': receipt,
+  'automation.list': page, 'automation.rename': renameReceipt, 'automation.batch.preview': plan, 'automation.batch.apply': receipt,
   'automation.batch.inspect': receipt.nullable(),
 }
 export type BatchPreview = z.infer<typeof preview>
@@ -194,15 +210,17 @@ export function parseAutomationResult<M extends AutomationMethod>(method: M, val
   ownerHostId?: string): AutomationResultMap[M] {
   const result = results[method].parse(value)
   // The owning connection and the execution destination can be different.
-  if (result && ownerHostId !== undefined && ('rows' in result
-    ? result.rows.some(row => row.ref.hostId !== ownerHostId)
-    : result.hostId !== ownerHostId)) mismatch()
-  if (result && 'rows' in result && 'scope' in input) {
+  if (result && 'ref' in result) {
+    if (!('expectedTitle' in input) || (ownerHostId !== undefined && result.ref.hostId !== ownerHostId) ||
+        automationRuleKey(result.ref) !== automationRuleKey(input.ref) || result.basis !== input.basis ||
+        result.operationId !== input.operationId || result.title !== input.title) mismatch()
+  } else if (result && 'rows' in result) {
+    if (!('scope' in input) || (ownerHostId !== undefined && result.rows.some(row => row.ref.hostId !== ownerHostId))) mismatch()
     if (result.rows.length > (input.limit ?? AUTOMATION_PAGE_LIMIT) ||
         new Set(result.rows.map(row => automationRuleKey(row.ref))).size !== result.rows.length ||
         result.rows.some(row => !matchesAutomationQuery(input, row) || !matchesWindow(row, input.window))) mismatch()
-  } else if (result && 'batchId' in result && 'batchId' in input) {
-    if (input.batchId !== result.batchId) mismatch()
+  } else if (result && 'batchId' in result) {
+    if (!('batchId' in input) || (ownerHostId !== undefined && result.hostId !== ownerHostId) || input.batchId !== result.batchId) mismatch()
     if ('action' in input && 'planId' in result) {
       const ids = new Set(input.items.map(item => item.itemId))
       if (input.items[0]?.ref.hostId !== result.hostId || ids.size !== result.items.length ||

@@ -112,7 +112,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks, onNavigate = 
   const calendar = useTeamCalendar()
   const filterEditor = useSavedFilterEditor()
   const { window } = calendar
-  const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory(window)
+  const { hosts, batch, refresh, rename, more, historyIssue } = useAutomationDirectory(window)
   const [saved, showSaved] = useState('')
   const [destination, preselect] = useState<Row>()
   const [editor, open] = useState<Row | 'create'>()
@@ -155,7 +155,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks, onNavigate = 
   return <>
     {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
-    <AutomationWorkbench hosts={views} renderTarget={renderTarget} renderTargetAction={targetAction} renderAgentLink={agentLink} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
+    <AutomationWorkbench hosts={views} onRename={rename} renderTarget={renderTarget} renderTargetAction={targetAction} renderAgentLink={agentLink} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
       renderSavedFilters={props => <SavedFilters {...props} editor={filterEditor} />}
       calendarTimeZone={calendar.zone} renderCalendar={props => <TeamCalendar {...props} agentLink={agentLink} calendar={calendar} />}
       renderDetail={(row, slot) => <TeamRuleFacts agentLink={agentLink} row={row} slot={slot} zone={calendar.zone} />}

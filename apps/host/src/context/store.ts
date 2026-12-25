@@ -300,19 +300,21 @@ export class ContextStore {
 
   /** Local inventory over grants, including paused grants and unavailable Homes. No account calls. */
   private sharingPage<Subscription extends HookSubscription>({source,after = ''}: UserContextParamsMap['context.sharing'],
-    supported:(adapter:string)=>boolean, read: (id: string) => Subscription) {
+    supported:(adapter:string)=>boolean, read: (id: string) => Subscription, subscriptionId?: string) {
     if (!this.exists) return {items:[],next:null}
-    const ids = source
-      ? this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND source=? AND id>? ORDER BY id LIMIT 51').all(sourceKey(source),after)
-      : this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND id>? ORDER BY id LIMIT 51').all(after)
+    const ids = subscriptionId !== undefined
+      ? this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND id=?').all(subscriptionId)
+      : source
+        ? this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND source=? AND id>? ORDER BY id LIMIT 51').all(sourceKey(source),after)
+        : this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND id>? ORDER BY id LIMIT 51').all(after)
     const subscriptions = ids.slice(0,50).map(row => read(String(row.id)))
     const hooks = this.hooks.list(subscriptions,supported)
     const items = subscriptions.map((subscription,index) => ({subscription,hook:hooks[index]!}))
     return {items,next:ids.length>50 ? subscriptions.at(-1)!.subscriptionId : null}
   }
 
-  hookDirectory(after: string, supported:(adapter:string)=>boolean) {
-    return this.sharingPage({after}, supported, id => this.subscriptionRecord(id).subscription)
+  hookDirectory(after: string, supported:(adapter:string)=>boolean, subscriptionId?: string) {
+    return this.sharingPage({after}, supported, id => this.subscriptionRecord(id).subscription, subscriptionId)
   }
 
   sharing(input: UserContextParamsMap['context.sharing'], supported:(adapter:string)=>boolean): UserContextResultMap['context.sharing'] {

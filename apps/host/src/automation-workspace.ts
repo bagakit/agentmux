@@ -40,7 +40,10 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
       await authorize()
       const run = async () => {
         if (method === 'automation.list') {
-          const page = catalog.list(actor, params as AutomationParamsMap['automation.list'], now())
+          const titles = await store.titles.read().catch(() => undefined)
+          const page = catalog.list(actor, params as AutomationParamsMap['automation.list'], now(), titles)
+          if (!titles) page.coverage.push({ source: 'titles', state: 'partial', issue: 'automation-titles-unconfirmed' })
+          else if (store.hasWriter) for (const row of page.rows) row.actions = [...row.actions, 'rename']
           const sessions = new Map<string, string | undefined>()
           if (readAgentIdentity) for (const row of page.rows) {
             if (row.target.kind !== 'agent' || row.goalId) continue
@@ -60,6 +63,10 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
             else if (sid) row.currentAgentSessionId = sid
           }
           return page
+        }
+        if (method === 'automation.rename') {
+          const input = params as AutomationParamsMap['automation.rename']
+          return store.titles.rename(actor, input, saved => catalog.current(input.ref, now(), saved), authorize)
         }
         if (method === 'automation.batch.preview') {
           const input = params as BatchPreview

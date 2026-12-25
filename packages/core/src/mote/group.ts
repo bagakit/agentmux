@@ -8,9 +8,8 @@ import { rpcRecord } from '../rpc-data.js'
 import { parseFileListParams, parseFileListResult, parseFileReadParams, parseFileReadResult,
   type FileListResult, type FileReadResult, type FileUploadIdentity } from '../public-rpc-files.js'
 import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from './preferences.js'
-import { parseAgentScheduleTiming, type AgentScheduleTiming } from '../agent-schedule.js'
 import { scheduleMatchesCreation, validateScheduleRpcResult, type ScheduleResultMap } from '../public-rpc-schedules.js'
-import type { MoteScheduleContext, MoteScheduledRecipient } from './scheduled-work.js'
+import { moteAssignmentScheduleFields, parseMoteAssignmentSchedule, type MoteAssignmentSchedule, type MoteScheduleContext, type MoteScheduledRecipient } from './scheduled-work.js'
 import { parsePrivateImageUploads } from './private-images.js'
 import { formatAmuxObjectLink } from '../sharing.js'
 import { isAgentDeliveryState, type AgentDeliveryState } from '../agent-message.js'
@@ -125,7 +124,7 @@ export type MoteGroupParamsMap = {
   'space.mote.group.send': { groupId: string; operationId: string; body: string; recipientIds: string[]; replyToMessageId?: string;
     memberMoteId?: string; participation?: 'contextual' } & GroupMainSource & GroupReceiptProjection
   'space.mote.group.discuss': { groupId: string; messageId: string; recipientMoteId: string; operationId: string; body: string }
-  'space.mote.group.schedule': { groupId: string; operationId: string; body: string; recipientIds: string[]; sourceMote: MotePreferencesTarget } & AgentScheduleTiming & { checkIn?: never }
+  'space.mote.group.schedule': { groupId: string; operationId: string; body: string; recipientIds: string[]; sourceMote: MotePreferencesTarget } & MoteAssignmentSchedule
   'space.mote.group.retry': { groupId: string; messageId: string; memberId: string }
   'space.mote.group.reply': { groupId: string; operationId: string; inputOperationId: string; body: string }
 }
@@ -231,7 +230,7 @@ const requestFields = {
   'space.mote.group.progress': ['groupId', 'messageIds', 'sourceMote'],
   'space.mote.group.send': ['groupId', 'operationId', 'body', 'recipientIds', 'replyToMessageId', 'sourceMote', 'memberMoteId', 'participation', 'receiptProjection'],
   'space.mote.group.discuss': ['groupId', 'messageId', 'recipientMoteId', 'operationId', 'body'],
-  'space.mote.group.schedule': ['groupId', 'operationId', 'body', 'recipientIds', 'sourceMote', 'calendar', 'afterMs', 'everyMs'],
+  'space.mote.group.schedule': ['groupId', 'operationId', 'body', 'recipientIds', 'sourceMote', ...moteAssignmentScheduleFields],
   'space.mote.group.retry': ['groupId', 'messageId', 'memberId'],
   'space.mote.group.reply': ['groupId', 'operationId', 'inputOperationId', 'body']
 } as const
@@ -346,7 +345,7 @@ export function parseMoteGroupParams<M extends MoteGroupMethod>(method: M, value
         ids('recipientIds', true)
         const source = target(p.sourceMote, code)
         if ((p.recipientIds as string[]).includes(source.spaceId)) return invalid(code)
-        parseAgentScheduleTiming({ calendar: p.calendar, afterMs: p.afterMs, everyMs: p.everyMs }, code)
+        return parseMoteAssignmentSchedule(p) as MoteGroupParamsMap[M]
       } else {
         ids('recipientIds', false)
         if (p.participation !== undefined) field('participation', 'A person uses contextual with an empty recipientIds list.',

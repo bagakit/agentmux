@@ -11,6 +11,7 @@ import { FilterChoice } from './FilterChoice.js'
 import { Batch, type BatchStart } from './Batch.js'
 import { CheckHeading, RuleButton, RuleDetail } from './Rule.js'
 import { Sheet } from './Sheet.js'
+import { useRuleRename } from './RuleTitle.js'
 import { Timeline, useDisplayTime } from './Timeline.js'
 import { automationRuleLabel, repeatedTitles, ruleReference, hasTime, kindOf, rowKey, views, presentation } from './display.js'
 import type { AutomationFilters, AutomationWorkbenchProps, AutomationHostView, AutomationOccurrence } from './index.js'
@@ -38,6 +39,7 @@ export function AutomationWorkbench({
   onBack,
   onClose,
   onManage,
+  onRename,
   onInspect,
   renderTarget,
   renderTargetAction,
@@ -69,7 +71,7 @@ export function AutomationWorkbench({
   const [targets, setTargets] = useState<FilterKeys>(() => new Map())
   const [ruleDay, setDay] = useState('')
   const day = calendar || checks ? '' : ruleDay
-  const [selected, setSelected] = useState<string>()
+  const [selected, setSelected] = useState<{ key: string; title: string; query: string }>()
   const [occurrence, setOccurrence] = useState<AutomationOccurrence>()
   const [sheet, setSheet] = useState<BatchStart | 'coverage'>()
   const board = useRef<HTMLDivElement>(null)
@@ -132,7 +134,17 @@ export function AutomationWorkbench({
   const watch = useMemo(() => checks ? supervision(matching, display) : undefined, [checks, matching, display])
   const rows: readonly Row[] = view === 'calendar' ? matching : view === 'checks' ? watch!.rows
     : view === 'all' ? plan!.rows : groups[view]
-  const current = selected && rows.find((row) => directory.selectionKey(row) === selected)
+  const inView = selected && rows.find(row => directory.selectionKey(row) === selected.key)
+  // An edit can remove its own match. Keep the original detail available without
+  // inserting a nonmatching rule into the calendar or changing the saved search.
+  const renamed = !inView && selected && query && query === selected.query
+    ? directory.all.find(row => row.title !== selected.title && directory.selectionKey(row) === selected.key) : undefined
+  const current = inView ?? renamed
+  // Reconnection closes the detail. Only an explicit selection on the verified
+  // original owner and receiver may recover an outstanding rename.
+  const owner = current && hosts.find(host => host.hostId === current.ref.hostId)
+  const editor = useRuleRename(current && owner
+    ? rowKey(current) + targetKey(current, filterOwner(owner) ?? liveFilterOwner(owner)) : undefined, onRename)
   const hostName = (row: Row) => names.get(row.ref.hostId) ?? row.ref.hostId
   const review = groups.attention.length
   const tabNames = Object.keys(tabs) as View[]
@@ -161,16 +173,17 @@ export function AutomationWorkbench({
     (row: Row, slot?: AutomationOccurrence) => {
       setOccurrence(slot)
       opener.current = board.current?.ownerDocument.activeElement as HTMLElement | null
-      setSelected(directory.selectionKey(row))
+      setSelected({ key: directory.selectionKey(row), title: row.title, query })
       onInspect?.(row)
     },
-    [onInspect, directory]
+    [onInspect, directory, query]
   )
   function back() {
     setSelected(undefined)
     const target = opener.current
     board.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
       if (target?.isConnected && target.offsetWidth) target.focus({ preventScroll: true })
+      else if (renamed) (search.current ?? filterButton.current)?.focus({ preventScroll: true })
       else list.current?.querySelector('button')?.focus({ preventScroll: true })
     })
   }
@@ -569,7 +582,9 @@ export function AutomationWorkbench({
         {current && (
           <RuleDetail
             renderAgentLink={renderAgentLink}
-            key={rowKey(current)}
+            key={selected?.key}
+            editor={current.actions.includes('rename') ? editor : undefined}
+            outsideQuery={!!renamed}
             occurrence={!!occurrence}
             row={current}
             display={display}

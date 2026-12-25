@@ -2307,7 +2307,7 @@ export class AgentMuxRpcService {
     }
     if (isAutomationMethod(method)) {
       if (!isOriginalLocalUser(context))
-        throw new AgentMuxError('Automation inventory and batches require the original local user.', 'CONTROL_PERMISSION_DENIED')
+        throw new AgentMuxError('Reading or managing Automation rules requires the original local user.', 'CONTROL_PERMISSION_DENIED')
       const input = parseAutomationParams(method, params)
       const owner = this.ports.automation
       if (!owner) throw new AgentMuxError('This Host does not expose the Automation inventory. Existing schedule and progress controls remain available.', 'CONTROL_UNAVAILABLE')

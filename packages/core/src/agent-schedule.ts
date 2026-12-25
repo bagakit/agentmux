@@ -19,12 +19,7 @@ export type AgentScheduleTiming =
   | { afterMs: number; calendar?: never; everyMs?: never; checkIn?: never }
   | { everyMs: number; calendar?: never; afterMs?: never; checkIn?: never }
 
-/** Public label, deliberately independent of the private scheduled instruction. */
-export function normalizeScheduleDisplayTitle(value: unknown): string | undefined {
-  if (typeof value !== 'string' || /[\p{Cc}\p{Cs}\u2028\u2029]/u.test(value)) return undefined
-  const title = value.trim()
-  return /^.{1,80}$/u.test(title) ? title : undefined
-}
+export { normalizeAutomationTitle as normalizeScheduleDisplayTitle } from '@agentmux/automation'
 
 export function parseAgentScheduleAfterMs(value: unknown, code = 'INVALID_CONTROL_REQUEST'): number {
   if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new AgentMuxError('afterMs must be a positive safe integer number of milliseconds.', code)

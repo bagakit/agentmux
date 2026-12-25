@@ -2,7 +2,7 @@ import { agentSessionPresentationIndex } from '../../lib/session-presentation'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { sameHostConnectionConfiguration, type HostConfig } from '@agentmux/host/host-configuration'
 import { AUTOMATION_PAGE_LIMIT, automationRuleKey, type Page, type Query, type Row } from '@agentmux/automation'
-import type { AutomationHostView, AutomationReceipt } from '@agentmux/client-ui/automation'
+import type { AutomationHostView, AutomationReceipt, AutomationWorkbenchProps } from '@agentmux/client-ui/automation'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
 import { observeScheduleChanges } from '../../lib/schedule-controller'
@@ -67,6 +67,23 @@ export function calendarPageMatches(page: Page, range: CalendarWindow) {
   return observed?.from === range.from && observed.to === range.to
 }
 
+// A validated receipt names the rule, not an occurrence. Keep the calendar and
+// continuation of the page it amends, even if the subsequent read fails.
+function renamedPage(page: Page, original: Row, title: string): Page {
+  const index = pageIndexes.get(page)
+  const key = automationRuleKey(original.ref)
+  const row = index?.get(key)
+  if (!row || row.basis !== original.basis || row.title !== original.title ||
+      row.target.kind !== original.target.kind || row.target.id !== original.target.id ||
+      row.targetHostId !== original.targetHostId) return page
+  const rows = new Map(index).set(key, { ...row, title })
+  const updated = { ...page, rows: [...rows.values()] }
+  pageIndexes.set(updated, rows)
+  const window = windows.get(page)
+  if (window) windows.set(updated, window)
+  return updated
+}
+
 function rejectedOwner(error: unknown) {
   return error instanceof Error && 'code' in error &&
     (error.code === 'CONTROL_PERMISSION_DENIED' || error.code === 'RUNTIME_OWNER_MISMATCH')
@@ -85,7 +102,7 @@ export function useAutomationDirectory(range?: CalendarWindow) {
   const requests = useRef(new Map<string, { appending: boolean; refresh: boolean }>())
   const depth = useRef(new Map<string, number>())
   const verified = useRef(new Map<string, string>())
-  const fetch = useCallback(async (hostId: string, previous?: Page): Promise<void> => {
+  const fetch = useCallback(async (hostId: string, previous?: Page, includeNext = false): Promise<void> => {
     const connection = connections.current.get(hostId)
     if (!connection?.connected) return
     const route = connection.host.kind === 'ssh'
@@ -101,7 +118,7 @@ export function useAutomationDirectory(range?: CalendarWindow) {
       // Refresh exactly the pages the user opened. Publish them together so
       // a failed second page cannot erase the selected rule on that page.
       const prior = depth.current.get(hostId) ?? 1
-      const limit = previous ? prior + 1 : prior
+      const limit = previous || includeNext ? prior + 1 : prior
       let count = previous ? prior : 0
       let cursor = previous?.nextCursor
       const rows = new Map(previous && pageIndexes.get(previous))
@@ -241,9 +258,34 @@ export function useAutomationDirectory(range?: CalendarWindow) {
     }, error => { if (active) setHistoryIssue(presentError(error)) })
     return () => { active = false }
   }, [hosts])
+  const rename: NonNullable<AutomationWorkbenchProps['onRename']> = async (row, title, operationId) => {
+    const { hostId } = row.ref
+    const host = hosts.find(h => h.hostId === hostId)
+    const route = automationOrigin(row.ref)
+    if (!host?.page || !row.actions.includes('rename') || !currentAutomationOwner(row.ref)) return 'unavailable'
+    const request = { ref: { ...row.ref, hostId: 'local' }, basis: row.basis, expectedTitle: row.title, title, operationId }
+    // Main validates all receipt fields against the original request and authenticates the connection.
+    try {
+      const result = await api.automation.workspace(hostId, 'automation.rename', request, route)
+      if (!currentAutomationOwner(row.ref)) return 'unavailable'
+      setHosts(values => values.map(view =>
+        view.hostId === hostId && view.connectionKey === host.connectionKey && view.page
+          ? { ...view, page: renamedPage(view.page, row, result.title) } : view))
+      return 'confirmed'
+    } catch (error) {
+      if (rejectedOwner(error)) return 'unavailable'
+      if (error instanceof Error && 'code' in error &&
+          (error.code === 'SCHEDULE_REVISION_CONFLICT' || error.code === 'CONTROL_REQUEST_CONFLICT')) return 'conflict'
+      return 'unknown'
+    } finally {
+      // Supersede any pre-rename read without losing a requested continuation.
+      if (currentAutomationOwner(row.ref)) void fetch(hostId, undefined, requests.current.get(hostId)?.appending)
+    }
+  }
+
   function more(id: string) {
     const host = hosts.find(host => host.hostId === id)
     if (host?.page?.nextCursor && !host.loading) void fetch(id, host.page)
   }
-  return { hosts, refresh, refreshHost, more, historyIssue, batch: { ...batches.controller, receipts } }
+  return { hosts, refresh, refreshHost, rename, more, historyIssue, batch: { ...batches.controller, receipts } }
 }
