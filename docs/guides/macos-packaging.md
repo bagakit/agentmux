@@ -209,6 +209,7 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 | --- | --- |
 | `retiredProjection` | 同一原本机 Runtime 有明确退役记录，当前本机空间图没有对应位置和会话，且未见原位置仍在的回执 |
 | `localSession` | 原位置、会话、执行端和当前 Run 的身份可核实。这里只报告当前状态，不证明更新前后的 Run 连续性 |
+| `remoteSession` | 外部原空间的位置回执、唯一绑定该 Runtime 的 Host 及当前 owner 实例一致，远端传输已连接，同一路由的可见目录能核对唯一 Session 和 Run。按 `remoteStates` 汇总当前状态。读到状态不代表投影已接回控制，也不能证明升级前后是同一 Run。 |
 | `connectionFailure` | 精确 Host 和配置的 Runtime 相符，传输已断开，owner 不可用且诊断明确返回连接失败或超时。按关联区域计数，Host 单独列出。仅说明该配置 Host 的传输失败，原投影可能正经其他路径读取，Session 和 Run 状态仍须另查 |
 | `unknown` | 其余证据不足或冲突，包括能确认原位置却没有运行证据的投影。辅助查询错误另见 `unavailable` |
 
@@ -220,7 +221,7 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 - `projectionWithoutCurrentReceipt` 表示外部原空间投影地址仍在，主机清单没有绑定该 Runtime 的条目，且本次返回的投影回执列表未列出该标签页。缺少当前回执不能证明原空间已离线、授权已失效或会话已结束。
 - `other` 保留其余证据不足或冲突的情况，包括未返回整份投影回执列表、主机清单缺失或对应条目有歧义。分页中断或涉及目标的本机目录错误都不能证明会话缺失。
 
-统计按区域出现次数计，`projections` 是其中属于原空间投影的数量，不能和四个分组相加。报告不替代更新前的原始回执，也不执行重连修复、清理、停止或恢复。
+统计按区域出现次数计，`projections` 是其中属于原空间投影的数量，不能和五个分组相加。报告不替代更新前的原始回执，也不执行重连修复、清理、停止或恢复。
 
 ## 必要核对与触发式补查
 
