@@ -40,6 +40,15 @@ Rows with `issue` set to `invalid-time` or `preparation-unconfirmed` need
 attention even without a first occurrence. Never infer an execution time
 from the issue.
 
+For a calendar window, `view: 'attention'` also includes a schedule paused
+for unconfirmed input, even before the first tick. The Host checks that
+fact before pagination and projects only the returned page. Consumers
+using an older validator may reject an attention page if that flag alone
+qualifies a row. Until both ends are updated, page through `view: 'all'`
+with the same window and include rows with `inputUnconfirmed` when
+filtering locally. Without a window, the existing rule-only query does
+not supply this calendar flag.
+
 For an Agent's schedule or continuous progress rule, `agentSessionId` records
 the saved address. `currentAgentSessionId`, when present, is the owning Host's
 confirmed Session for that Agent on this page. Use it to locate controls and
