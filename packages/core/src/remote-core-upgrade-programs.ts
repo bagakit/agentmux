@@ -163,20 +163,41 @@ if 'receipt' in p:
 print(json.dumps(result))
 `
 
+const VERIFIED_DEPLOYMENT = String.raw`
+const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+function verifiedDeployment(root,digest){
+ const deployment=JSON.parse(fs.readFileSync(path.join(root,'deployment.json'),'utf8'));
+ if(deployment.digest!==digest||hash(JSON.stringify(deployment.files))!==deployment.digest||!deployment.files.length)throw Error('Original producer deployment changed');
+ for(const file of deployment.files){const target=path.join(root,file.path),relative=path.relative(root,fs.realpathSync(target));
+  if(path.isAbsolute(file.path)||relative.startsWith('..')||path.isAbsolute(relative)||hash(fs.readFileSync(target))!==file.sha256||(fs.statSync(target).mode&0o777)!==file.mode)throw Error('Original producer source changed');}
+ return deployment;
+}
+`
+
+/** The same staged reader covers legacy owners and reconciliation after reconnect.
+ * Verify its deployment again on each read, before importing any candidate code. */
+export const READ_UPGRADE_AUTHORITY = String.raw`
+const fs=require('node:fs'),path=require('node:path'),url=require('node:url'),crypto=require('node:crypto');
+${VERIFIED_DEPLOYMENT}
+(async()=>{
+ const {stateDirectory,storePath,env,digest}=JSON.parse(fs.readFileSync(0,'utf8'));
+ if(!/^[a-f0-9]{64}$/.test(digest))throw Error();
+ const root=path.join(stateDirectory,'core-releases',digest),reader='dist/upgrade-authority.js';
+ const deployment=verifiedDeployment(root,digest);
+ if(!deployment.files.some(file=>file.path===reader))throw Error();
+ const {inspectUpgradeAuthority}=await import(url.pathToFileURL(path.join(root,reader)).href);
+ console.log(JSON.stringify(await inspectUpgradeAuthority({stateDirectory,storePath},env)));
+})().catch(()=>{console.error('Cannot verify the staged Core or its original upgrade authorization.');process.exitCode=1});
+`
+
 /** The exact serving producer validates its own public DTOs before projecting
  * maintenance facts. The current normal client never parses an old Hosted DTO. */
 export const READ_CORE_MAINTENANCE = String.raw`
 const { mintObjectId } = ${identityRuntimeSource};
 const fs=require('node:fs'),path=require('node:path'),url=require('node:url'),crypto=require('node:crypto'),cp=require('node:child_process'),os=require('node:os');
 const p=JSON.parse(fs.readFileSync(0,'utf8')),launch=p.launch,root=path.dirname(path.dirname(fs.realpathSync(launch.cli)));
-const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
-function source(){
- const deployment=JSON.parse(fs.readFileSync(path.join(root,'deployment.json'),'utf8'));
- if(deployment.digest!==launch.deploymentDigest||hash(JSON.stringify(deployment.files))!==deployment.digest||!deployment.files.length)throw Error('Original producer deployment changed');
- for(const file of deployment.files){const target=path.join(root,file.path),relative=path.relative(root,fs.realpathSync(target));
-  if(path.isAbsolute(file.path)||relative.startsWith('..')||path.isAbsolute(relative)||hash(fs.readFileSync(target))!==file.sha256||(fs.statSync(target).mode&0o777)!==file.mode)throw Error('Original producer source changed');}
- return deployment.digest;
-}
+${VERIFIED_DEPLOYMENT}
+const source=()=>verifiedDeployment(root,launch.deploymentDigest).digest;
 function nativeScope(){
  const base='/proc/'+launch.nativeProcessId,stat=fs.readFileSync(base+'/stat','utf8').split(')').slice(1).join(')').trim().split(/\s+/);
  if(stat[19]!==launch.nativeStartTicks||hash(fs.readFileSync(base+'/exe'))!==launch.nativeSha256)throw Error('The original Native process changed');
@@ -260,7 +281,12 @@ if(!fs.existsSync(root)){
   cp.execFileSync('tar',['-xzf',tar,'-C',staged]);fs.unlinkSync(tar);
   for(const f of p.files){const target=path.join(staged,f.path);if(path.relative(staged,target).startsWith('..')||hash(fs.readFileSync(target))!==f.sha256)throw Error('Portable file digest mismatch');fs.chmodSync(target,f.mode);}
   qualify(staged);
-  fs.writeFileSync(path.join(staged,'deployment.json'),JSON.stringify({digest:p.digest,files:p.files}));fs.renameSync(staged,root);
+  fs.writeFileSync(path.join(staged,'deployment.json'),JSON.stringify({digest:p.digest,files:p.files}));
+  // Publishing a missing target would silently activate it before upgrade admission.
+  const releases=path.dirname(root),current=path.join(releases,'current');
+  if(fs.lstatSync(current,{throwIfNoEntry:false})?.isSymbolicLink()&&path.resolve(releases,fs.readlinkSync(current))===root)
+   throw Error('Staging would activate the broken current release link. Restore the original release before retrying.');
+  fs.renameSync(staged,root);
  }finally{fs.rmSync(staged,{recursive:true,force:true});}
 }else{
  const record=JSON.parse(fs.readFileSync(path.join(root,'deployment.json'),'utf8'));if(record.digest!==p.digest)throw Error('Release identity mismatch');

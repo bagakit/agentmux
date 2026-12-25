@@ -11,7 +11,8 @@ import { SshExecutionHost, type ExecutionHost } from './execution-host.js'
 import { assertAgentMuxRuntimeCompatibility } from './ctxmux-run-adapter.js'
 import type { AgentMuxRunState, AgentMuxRuntimeCompatibilityInput } from './types.js'
 import { createPortableCoreArtifact, type PortableCoreArtifact } from './portable-core-artifact.js'
-import { INSPECT_CORE_OWNER, READ_CORE_MAINTENANCE, OWNER_GONE, STAGE_CORE, START_CORE, RELEASE_CORE_SERVICE_START, SELECT_CORE_RELEASE, REPLACE_NATIVE } from './remote-core-upgrade-programs.js'
+import { INSPECT_CORE_OWNER, READ_CORE_MAINTENANCE, READ_UPGRADE_AUTHORITY, OWNER_GONE, STAGE_CORE, START_CORE, RELEASE_CORE_SERVICE_START, SELECT_CORE_RELEASE, REPLACE_NATIVE } from './remote-core-upgrade-programs.js'
+import { assertUpgradeAuthority, parseUpgradeAuthoritySnapshot, type UpgradeAuthoritySnapshot } from './upgrade-authority.js'
 import { remoteCoreUpgradeTargetDigest, parseRemoteCoreUpgradeExpected, parseRemoteCoreMaintenanceObservation, parseRemoteCoreMaintenanceShutdown } from './remote-core-upgrade-codec.js'
 
 export type RemoteCoreUpgradeHost = { id: string; kind: 'local'; label: string; tailcat?: { enabled: boolean; keyFile: string; allowedClients: string[] } } | {
@@ -81,7 +82,7 @@ type OwnerReceiptObservation = { status: 'matching' | 'missing' | 'mismatch' | '
 type LaunchInspection = Omit<Launch, 'nativeInstanceId' | 'nativeRuntimeId' | 'nativeBuildId'>
 type Observed = RemoteCoreMaintenanceObservation & { launch: Launch; ownerReceipt: OwnerReceiptObservation }
 type OperationRecords = { values: RetainedOperation[]; unreadable: string[] }
-type RetainedOperation = { receipt: RemoteCoreUpgradeReceipt; observed?: Observed; releaseDirectory?: string }
+type RetainedOperation = { receipt: RemoteCoreUpgradeReceipt; observed?: Observed; releaseDirectory?: string; authority?: UpgradeAuthoritySnapshot }
 export type RemoteCoreUpgradeOptions = {
   stateDirectory: string; packageRoot?: string
   /** The execution port supports a headless client without Desktop ownership. */
@@ -364,7 +365,7 @@ export class RemoteCoreUpgradeManager {
         if (replacing) retained.receipt.nativeReplacement = { ...retained.receipt.nativeReplacement!, endedRunIds: this.verifyReplacement(retained.observed, next, retained.receipt.expected.candidateDigest) }
         else this.verify(retained.observed, next, retained.receipt.expected.candidateDigest)
         // A confirmed original upgrade also names its release for the next restart.
-        await this.select(retained.receipt.input, retained.observed.launch, retained.receipt.expected.candidateDigest, operationId)
+        await this.select(retained, next)
         await this.releaseServiceStart(retained.receipt.input, retained.observed.launch, next.owner.processId, operationId)
         retained.receipt.status = 'completed'; retained.receipt.stage = 'completed'
         retained.receipt.detail = replacing ? '已复查原操作：新 Core 与 Native Runtime 已运行，原 Runtime、Session 与历史保留。' : '已复查原操作：新 Core 已运行，原 Runtime 和 Session/Run 绑定保留。'
@@ -437,6 +438,7 @@ export class RemoteCoreUpgradeManager {
       const current = await this.observe(input, !replacing)
       this.admit(input, artifact, current, expected)
       if (current.launch.nativeSha256 !== observed.launch.nativeSha256 || current.launch.deploymentDigest !== observed.launch.deploymentDigest ||
+          current.launch.stateDirectory !== observed.launch.stateDirectory || current.launch.storePath !== observed.launch.storePath ||
           JSON.stringify(current.launch.service ?? null) !== JSON.stringify(observed.launch.service ?? null)) throw new AgentMuxError('The original owner or software changed while staging; no owner was stopped.', 'CONFIG_CONFLICT')
       if (replacing) {
         // Free space and the exact process are read once more before anything stops.
@@ -445,6 +447,7 @@ export class RemoteCoreUpgradeManager {
       }
       // The stop is admitted against the latest exact inventory of the same Native instance.
       value.observed = current
+      value.authority = await this.readAuthority(input, current, artifact.digest)
       value.receipt.stage = 'stopping'; value.receipt.detail = '正在停止原 Core 服务；Agent Run 保留。'; await this.save(value)
       mutation = true
       const response = parseRemoteCoreMaintenanceShutdown(await this.program(input, current.launch.node, ['-e', READ_CORE_MAINTENANCE], {
@@ -487,7 +490,7 @@ export class RemoteCoreUpgradeManager {
         const ended = this.verifyReplacement(current, next, artifact.digest)
         value.receipt.nativeReplacement = { ...value.receipt.nativeReplacement!, endedRunIds: ended }
       } else this.verify(current, next, artifact.digest)
-      await this.select(input, observed.launch, artifact.digest, operationId)
+      await this.select(value, next)
       await this.releaseServiceStart(input, observed.launch, next.owner.processId, operationId)
       value.receipt.status = 'completed'; value.receipt.stage = 'completed'
       value.receipt.detail = replacing ? `Core 与 Native Runtime 已升级；原 Runtime、Session 与历史保留，${value.receipt.nativeReplacement!.endedRunIds.length} 个运行中的进程已结束，可沿原 Session 恢复。`
@@ -558,7 +561,21 @@ export class RemoteCoreUpgradeManager {
     if (!launch.service) return
     await this.program(input, launch.node, ['-e', RELEASE_CORE_SERVICE_START], { service: launch.service, stateDirectory: launch.stateDirectory, processId, operationId })
   }
-  private async select(input: RemoteCoreUpgradeHost, launch: Launch, digest: string, operationId: string): Promise<void> {
+  private async readAuthority(input: RemoteCoreUpgradeHost, observed: Observed, digest: string): Promise<UpgradeAuthoritySnapshot> {
+    const { node, stateDirectory, storePath, env } = observed.launch
+    const snapshot = parseUpgradeAuthoritySnapshot(await this.program(input, node, ['-e', READ_UPGRADE_AUTHORITY], { stateDirectory, storePath, env, digest }))
+    // Unlike a first install, a serving SSH owner already has a confirmed Runtime.
+    if (snapshot.runtimeId !== observed.owner.runtimeId)
+      throw new AgentMuxError('The upgrade authorization does not confirm the original Runtime.', 'CORE_UPGRADE_RESPONSE_UNKNOWN')
+    return snapshot
+  }
+  private async select(value: RetainedOperation, next: Observed): Promise<void> {
+    const { input, operationId, expected: { candidateDigest: digest } } = value.receipt
+    const launch = value.observed?.launch
+    if (!launch || launch.stateDirectory !== next.launch.stateDirectory || launch.storePath !== next.launch.storePath ||
+        value.authority?.runtimeId !== next.owner.runtimeId)
+      throw new AgentMuxError('The original Store or pre-upgrade authorization is unconfirmed.', 'CORE_UPGRADE_RESPONSE_UNKNOWN')
+    assertUpgradeAuthority(value.authority, await this.readAuthority(input, next, digest))
     const selected = await this.program<{ current?: unknown }>(input, launch.node, ['-e', SELECT_CORE_RELEASE], { stateDirectory: launch.stateDirectory, digest, operationId })
     if (selected.current !== digest) throw new AgentMuxError('The restart release receipt belongs to another release.', 'CORE_UPGRADE_RESPONSE_UNKNOWN')
   }
