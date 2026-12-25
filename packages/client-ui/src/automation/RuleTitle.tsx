@@ -116,7 +116,7 @@ export function RuleTitle({ row, editor, display: { t } }: { row: Row; editor: R
         dismiss()
         setDraft({ source: row, title })
         input.current?.focus()
-      }}>{t('Use current rule', '按当前规则编辑')}</Button>
+      }}>{t('Keep my draft', '保留草稿继续编辑')}</Button>
       : <Button className="aw-rename-save" variant="primary" disabled={disabled} onClick={save}>
         {retry ? t('Retry', '重试') : t('Save', '保存')}
       </Button>}

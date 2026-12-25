@@ -26,7 +26,8 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
   const batches = new AutomationBatches(store)
   async function readSessionNames(kind?: RuleRef['kind']) {
     if (kind === 'event' || kind === 'recording') return
-    try { return await readLocalAgentDisplayNames?.() } catch { return undefined }
+    // Only a rule that needs this snapshot can make title coverage partial.
+    try { return await readLocalAgentDisplayNames?.() } catch { return null }
   }
   function read({ ref }: BatchPreview['items'][number]) {
     if (ref.hostId !== 'local') return
@@ -76,10 +77,22 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
           // Re-read inside the original writer queue so a name changed since
           // listing (or while waiting for a write) cannot satisfy expectedTitle.
           let sessionName: Awaited<ReturnType<typeof readSessionNames>>
-          return store.titles.rename(actor, input, saved => catalog.current(input.ref, now(), saved, sessionName), async () => {
+          const checkedName = (id: string) => {
+            if (sessionName && !sessionName.isCurrent())
+              throw new AgentMuxError('Refresh the original rule before renaming it.', 'SCHEDULE_REVISION_CONFLICT')
+            return sessionName?.(id)
+          }
+          const prepare = async () => {
             sessionName = await readSessionNames(input.ref.kind)
             await authorize()
-          })
+          }
+          return store.titles.rename(actor, input, (saved, hasTitle) =>
+            catalog.current(input.ref, now(), saved, hasTitle ? undefined : checkedName), async () => {
+              await prepare()
+              // Another Session can change the same spatial file. Refresh once
+              // so only a change to this rule's effective title causes conflict.
+              if (sessionName && !sessionName.isCurrent()) await prepare()
+            })
         }
         if (method === 'automation.batch.preview') {
           const input = params as BatchPreview

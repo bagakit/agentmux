@@ -1,8 +1,21 @@
-import { automationRuleKey, normalizeAutomationTitle, type AutomationParamsMap, type Row } from '@agentmux/automation'
+import { automationRuleKey, normalizeAutomationTitle, type AutomationParamsMap, type Row, type RuleRef } from '@agentmux/automation'
 import { AgentMuxError, continuousProgressRequestDigest as digest, type ContinuousProgressLoop } from '@agentmux/core'
 import type { ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
 
 type Rename = AutomationParamsMap['automation.rename']
+
+// A progress loop keeps its unique arrangement ID through handoffs, including
+// the first handoff from a legacy Session. Authority still uses the full ref.
+function progressTitleKey(ref: RuleRef): string | undefined {
+  if (ref.kind === 'progress' || ref.kind === 'legacy')
+    return JSON.stringify([ref.hostId, 'progress', ref.kind === 'progress' ? ref.loopId : ref.sourceRef])
+}
+
+/** A pre-release owner-scoped name is usable only at that exact address. */
+export function savedTimingTitle(titles: ReadonlyMap<string, string>, ref: RuleRef): string | undefined {
+  const key = progressTitleKey(ref)
+  return (key && titles.get(key)) ?? titles.get(automationRuleKey(ref))
+}
 
 // Keep current public names separate from executable rules. A retry needs only
 // the original actor and intent digest, never a history of names or messages.
@@ -37,10 +50,11 @@ export class AutomationTitles {
   }
 
   async rename(actor: string, { ref, basis, expectedTitle, title, operationId }: Rename,
-    current: (saved: (id: string) => ContinuousProgressLoop | undefined) => Row | undefined, authorize: () => Promise<void>) {
+    current: (saved: (id: string) => ContinuousProgressLoop | undefined, hasTitle: boolean) => Row | undefined, authorize: () => Promise<void>) {
     if (ref.hostId !== 'local') throw new AgentMuxError('Rename on the original Host.', 'CONTROL_PERMISSION_DENIED')
     if (normalizeAutomationTitle(title) !== title) throw new AgentMuxError('Choose a public name.', 'INVALID_CONTROL_REQUEST')
     const key = automationRuleKey(ref)
+    const titleKey = progressTitleKey(ref) ?? key
     const request = digest([key, basis, expectedTitle, title])
     let changed = false
     try {
@@ -52,15 +66,16 @@ export class AutomationTitles {
           if (prior.request !== request) throw new AgentMuxError('This operation ID already identifies another rename.', 'CONTROL_REQUEST_CONFLICT')
           return
         }
-        const row = current(id => this.store.readArrangement(db, id))
-        const saved = db.prepare('SELECT title FROM automation_titles WHERE ref=?').get(key)
+        const lookup = db.prepare('SELECT title FROM automation_titles WHERE ref=?')
+        const saved = lookup.get(titleKey) ?? (titleKey === key ? undefined : lookup.get(key))
+        const row = current(id => this.store.readArrangement(db, id), !!saved)
         if (!row || automationRuleKey(row.ref) !== key || row.basis !== basis || (saved?.title ?? row.title) !== expectedTitle)
           throw new AgentMuxError('This rule or its name changed. Refresh Automation before renaming it.', 'SCHEDULE_REVISION_CONFLICT')
-        db.prepare('INSERT INTO automation_titles VALUES (?, ?) ON CONFLICT(ref) DO UPDATE SET title=excluded.title').run(key, title)
+        db.prepare('INSERT INTO automation_titles VALUES (?, ?) ON CONFLICT(ref) DO UPDATE SET title=excluded.title').run(titleKey, title)
         db.prepare('INSERT INTO automation_renames VALUES (?, ?, ?)').run(operationId, actor, request)
         changed = true
       }, authorize)
-      if (changed && this.index) (await this.index).set(key, title)
+      if (changed && this.index) (await this.index).set(titleKey, title)
     } catch (error) {
       // An interrupted commit may already be durable. Never serve a stale cache.
       if (changed) this.clear()

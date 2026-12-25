@@ -3,10 +3,10 @@ import { selectAutomationPage, type Boundary, type Candidate } from '@agentmux/a
 import { AgentMuxError, automationHomeRef, canForecastSchedule, continuousProgressRequestDigest as digest, isAgentSchedule, mintObjectId, projectScheduleOccurrences,
   type ContinuousProgressLoop, type ContinuousProgressScheduler, type AutomationHook, type AutomationHookRule } from '@agentmux/core'
 import type { HookSubscription } from './context/store.js'
-import { automationDefaultName } from './automation-default-name.js'
+import { savedTimingTitle } from './automation-titles.js'
+import { timingTitle } from './automation-default-name.js'
 
-export type TimingSource = Pick<ContinuousProgressScheduler, 'get' | 'lastSavedOrdinal' | 'savedLoopIdAt' | 'scheduleCandidates'>
-  & Partial<Pick<ContinuousProgressScheduler, 'automationNameIndex'>>
+export type TimingSource = Pick<ContinuousProgressScheduler, 'get' | 'lastSavedOrdinal' | 'savedLoopIdAt' | 'scheduleCandidates' | 'automationNameIndex'>
 type SessionName = (agentSessionId: string) => string | undefined
 export type ReadSharing = (after: string, subscriptionId?: string) => {
   items: { subscription: HookSubscription; hook: AutomationHook }[]
@@ -60,46 +60,6 @@ export function qualify(loop: ContinuousProgressLoop | undefined, item: Item, ac
   return assess(loop, action, now)
 }
 
-function firstLine(text: string): string {
-  const line = text.trimStart().slice(0, 120).split(/[\r\n]/u, 1)[0]!
-  return Array.from(line).slice(0, 60).join('').trimEnd()
-}
-
-function duration(ms: number): string {
-  const h = Math.floor(ms / 3600000)
-  const m = Math.floor(ms / 60000) % 60
-  const s = (ms % 60000) / 1000
-  return [h && h + ' h', m && m + ' min', s && s + ' s'].filter(Boolean).join(' ')
-}
-
-// Only the saved execution Session owns this name. A creator, successor,
-// remote namesake or the coordinator of a Mote assignment cannot supply it.
-function timingTitle(loop: ContinuousProgressLoop, calendarTime: string, timing: TimingSource, sessionName?: SessionName): string {
-  const schedule = isAgentSchedule(loop)
-  if (schedule && loop.displayTitle) return loop.displayTitle
-  if (loop.subscription?.definition.title) return firstLine(loop.subscription.definition.title)
-  if (sessionName && loop.hostId === hostId && loop.agentSessionId && !loop.moteWork) {
-    const label = sessionName(loop.agentSessionId)
-    const title = label && automationDefaultName(loop, label, timing.automationNameIndex?.(loop.loopId))
-    if (title) return title
-  }
-  const category = loop.taskSource?.kind === 'goal' ? 'Goal supervision' : loop.managedSource ? 'Mote heartbeat'
-    : loop.checkIn ? 'Quiet follow-up' : loop.moteWork?.kind === 'group' ? 'Group assignment'
-    : loop.moteWork?.kind === 'direct' ? 'Private assignment' : !schedule ? 'Continuous progress' : undefined
-  if (loop.calendar) {
-    const { kind } = loop.calendar
-    const recurrence = kind[0]!.toUpperCase() + kind.slice(1)
-    return (category ? category + ' · ' + kind : recurrence) + ' · ' + calendarTime
-  }
-  if (loop.afterMs !== undefined) {
-    const when = isAutomationTime(loop.nextCheckAt)
-      ? new Date(loop.nextCheckAt).toISOString().split('.')[0]!.replace('T', ' ') + ' UTC'
-      : 'after ' + duration(loop.afterMs)
-    return (category ?? 'Once') + ' · ' + when
-  }
-  return (category ? category + ' · every ' : 'Every ') + duration(loop.everyMs ?? loop.intervalMs)
-}
-
 type Titles = ReadonlyMap<string, string>
 function named(row: Row, titles?: Titles): Row {
   if (titles?.size) row.title = titles.get(automationRuleKey(row.ref)) ?? row.title
@@ -132,7 +92,7 @@ function timingRow(loop: ContinuousProgressLoop, now: number, timing: TimingSour
   const actions = ['inspect']
   if (!loop.managedSource && !goalId) actions.push('manage')
   for (const action of ['pause','resume-schedule'] as const) if (assess(loop, action, now).eligibility === 'ready') actions.push(action)
-  const title = titles?.size ? titles.get(automationRuleKey(ref)) : undefined
+  const title = titles?.size ? savedTimingTitle(titles, ref) : undefined
   return { ref, target, title: title ?? timingTitle(loop, calendarTime, timing, sessionName), ruleLabel,
     origin, basis: basis(loop), state: loop.status, actions, targetHostId: loop.hostId,
     ...(loop.agentSessionId && { agentSessionId: loop.agentSessionId }), ...(homeRef && { homeRef }), ...(goalId && { goalId }),
@@ -218,7 +178,7 @@ export class AutomationCatalog {
     if (loop && durable && basis(loop) === basis(durable)) return timingRow(durable, asOf, timing, sessionName)
   }
 
-  list(actor: string, query: Query, asOf: number, titles?: Titles, sessionName?: SessionName): Page {
+  list(actor: string, query: Query, asOf: number, titles?: Titles, sessionName?: SessionName | null): Page {
     const { cursor, ...filter } = query
     const binding = digest([actor, filter])
     const previous = cursor ? this.cursors.get(cursor) : undefined
@@ -237,9 +197,19 @@ export class AutomationCatalog {
         coverage.push(status)
         if (timing && through !== undefined && query.scope.kind !== 'thread' && !start?.startsWith('1:')) {
           const scope = query.scope.kind === 'agent' ? { targetAgentId: query.scope.id } : {}
+          // A missing public name can hide a text match. Check scope and state
+          // first, including when the search ultimately returns no rows.
+          let missingName = false
+          let lookup = sessionName === null ? () => { missingName = true; return undefined } : sessionName
+          const scopeFilter = { ...filter, query: undefined }
           for (const { record, ordinal } of timing.scheduleCandidates(scope, start ? Number(start.slice(2)) : -1, through)) {
             if (query.kind && reference(record).kind !== query.kind) continue
-            const row = timingRow(record, asOf, timing, sessionName, titles)
+            const row = timingRow(record, asOf, timing, lookup, titles)
+            if (missingName && matchesAutomationQuery(scopeFilter, row)) {
+              coverage.push({ source: 'agent-names', state: 'partial', issue: 'agent-names-unconfirmed' })
+              lookup = undefined
+            }
+            missingName = false
             const candidate: Candidate = { position: '0:' + String(ordinal).padStart(16, '0'), row }
             if (query.window && row.ref.kind === 'schedule') candidate.project = window => {
               const work = record.moteWork

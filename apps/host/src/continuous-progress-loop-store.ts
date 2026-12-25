@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import type { FileHandle } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { mkdtemp, open, readFile, readdir, rm, stat } from 'node:fs/promises'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, continuousProgressRequestDigest, durableWriteFile, isAgentSchedule, mintObjectId, parseGoalContinuationLoop, parseScheduleRecord, parseScheduleResultRecord, validateContinuousProgressPause } from '@agentmux/core'
 import type { ContinuousProgressLoop, ScheduleOccurrenceReference, ScheduleResultRecord } from '@agentmux/core'
@@ -27,7 +27,6 @@ const schema = `CREATE TABLE arrangement_owner (slot INTEGER PRIMARY KEY CHECK(s
   CREATE TABLE arrangements (position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
   ${mutationIndex};
   CREATE TABLE occurrence_edits (operation_id TEXT PRIMARY KEY, body TEXT NOT NULL)`
-const upsert = 'INSERT INTO arrangements (id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body'
 type SavedLoop = { id: string; body: string; prepared: boolean }
 type ObservedSource = { digest: string | null; candidate?: string } | { database: string }
 const fileLocks = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
@@ -69,8 +68,16 @@ function transaction(db: DatabaseSync, write: () => void) {
   db.exec('COMMIT')
 }
 
-function writeLoops(db: DatabaseSync, records: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[] = []) {
-  const put = db.prepare(upsert)
+function writeLoops(db: DatabaseSync, records: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[] = [],
+  newPosition?: (id: string) => number) {
+  const update = newPosition && db.prepare('UPDATE arrangements SET body=? WHERE id=?')
+  let insert: StatementSync | undefined
+  function put(id: string, body: string) {
+    if (update?.run(body, id).changes) return
+    // Legacy import has unique IDs in the original order. Let SQLite number those rows.
+    insert ??= db.prepare('INSERT INTO arrangements (id, body, position) VALUES (?, ?, ?)')
+    insert.run(id, body, newPosition?.(id) ?? null)
+  }
   for (const { id, body, prepared } of records) {
     // A late tick can carry a prepared snapshot after the settlement committed but lost its reply.
     // Preserve only that exact receipt, alongside the tick's new outcome, in the same transaction.
@@ -80,12 +87,12 @@ function writeLoops(db: DatabaseSync, records: readonly SavedLoop[], edits: read
         const mutation = JSON.parse(String(saved.mutation))
         const next = JSON.parse(body)
         if (isDeepStrictEqual(mutation, { ...next.lastMutation, phase: 'settled' })) {
-          put.run(id, JSON.stringify({ ...next, lastMutation: mutation }))
+          put(id, JSON.stringify({ ...next, lastMutation: mutation }))
           continue
         }
       }
     }
-    put.run(id, body)
+    put(id, body)
   }
   if (edits.length) {
     const insert = db.prepare('INSERT INTO occurrence_edits VALUES (?, ?) ON CONFLICT(operation_id) DO NOTHING')
@@ -156,7 +163,9 @@ export class ContinuousProgressLoopStore {
   private identity: string | undefined
   private observed: ObservedSource | undefined
   private writer: FileHandle | null | undefined
-  private readonly unconfirmed = new Set<string>()
+  private readonly unconfirmed = new Map<string, number>()
+  private positionBase: number | undefined
+  private sequence = 0
 
   async claimWriter(): Promise<void> {
     const handle = await open(this.path + '.writer', 'a+', 0o600)
@@ -165,6 +174,7 @@ export class ContinuousProgressLoopStore {
       throw new AgentMuxError('Another Host owns this arrangement store. Use its existing scheduler.', 'SCHEDULE_STORAGE_WRITER_BUSY')
     }
     this.writer = handle
+    this.positionBase = undefined
     this.titles.clear()
   }
 
@@ -278,7 +288,9 @@ export class ContinuousProgressLoopStore {
         await this.commit(changes, edits, transfer, batch)
         for (const change of changes) this.unconfirmed.delete(change.id)
       } catch (error) {
-        for (const change of changes) this.unconfirmed.add(change.id)
+        // Even BEGIN can fail before an insert. Keep this turn ahead of later
+        // arrivals until the original write is confirmed.
+        for (const { id } of changes) if (!this.unconfirmed.has(id)) this.unconfirmed.set(id, ++this.sequence)
         throw error
       }
     })
@@ -288,7 +300,13 @@ export class ContinuousProgressLoopStore {
 
   async flush(): Promise<readonly string[]> {
     await this.writes
-    return [...this.unconfirmed]
+    return [...this.unconfirmed.keys()]
+  }
+
+  private newPosition(db: DatabaseSync, id: string): number {
+    // Gaps left by an earlier writer are valid. Only the first insert needs its high-water mark.
+    this.positionBase ??= Number(db.prepare('SELECT COALESCE(MAX(position), 0) AS last FROM arrangements').get()!.last)
+    return this.positionBase + (this.unconfirmed.get(id) ?? ++this.sequence)
   }
 
   private async commit(changes: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[], transfer?: TakeoverAutomationReceipt, batch?: (db: DatabaseSync) => void): Promise<void> {
@@ -313,7 +331,7 @@ export class ContinuousProgressLoopStore {
       }
       this.identity = identity
       transaction(db, () => {
-        writeLoops(db, changes, edits)
+        writeLoops(db, changes, edits, id => this.newPosition(db, id))
         if (transfer) writeAutomationTransfer(db, transfer)
         batch?.(db)
       })
@@ -335,7 +353,7 @@ export class ContinuousProgressLoopStore {
           db.exec(schema)
           db.prepare('INSERT INTO arrangement_owner VALUES (1, ?)').run(identity)
           writeLoops(db, originals.map(saveLoop))
-          writeLoops(db, changes, edits)
+          writeLoops(db, changes, edits, id => this.newPosition(db, id))
           if (transfer) writeAutomationTransfer(db, transfer)
         })
       } finally { db.close() }

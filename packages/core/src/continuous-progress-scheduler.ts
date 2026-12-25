@@ -284,6 +284,7 @@ export class ContinuousProgressScheduler {
   private readonly creationLoops = new Map<string, ScheduleOrder>()
   private readonly unnamedLoops = new Map<string, ScheduleOrder>()
   private readonly nameIndexes = new Map<string, number>()
+  private readonly pendingNameGroups = new Set<string>()
   private order: ScheduleOrder = new Map()
   private readonly orderedIndexes = new WeakMap<ScheduleOrder, SchedulePosition[]>()
 
@@ -305,6 +306,7 @@ export class ContinuousProgressScheduler {
     this.scheduledLoops.clear()
     this.unnamedLoops.clear()
     this.nameIndexes.clear()
+    this.pendingNameGroups.clear()
     this.order = new Map()
     this.orderedIndexes.set(this.order, [])
     for (const loop of this.loops.values()) {
@@ -365,7 +367,17 @@ export class ContinuousProgressScheduler {
 
   /** One-based position in saved order for rules using a numbered default.
    * Display overrides belong to the reader and leave the original position occupied. */
-  automationNameIndex(loopId: string): number | undefined { return this.nameIndexes.get(loopId) }
+  automationNameIndex(loopId: string): number | undefined {
+    if (this.pendingNameGroups.size) {
+      const loop = this.loops.get(loopId)
+      const group = loop && this.nameGroup(loop)
+      if (group && this.pendingNameGroups.delete(group)) {
+        let position = 0
+        for (const [id] of this.ordered(this.unnamedLoops.get(group))) this.nameIndexes.set(id, ++position)
+      }
+    }
+    return this.nameIndexes.get(loopId)
+  }
 
   /** Only identity positions are indexed. Callers copy a record after it qualifies for the page. */
   *scheduleCandidates(scope: ContinuousProgressScheduleScope, after: number, through: number):
@@ -464,11 +476,6 @@ export class ContinuousProgressScheduler {
     return automationNameKind(loop) + ':' + owner
   }
 
-  private renumberGroup(key: string): void {
-    let position = 0
-    for (const [id] of this.ordered(this.unnamedLoops.get(key))) this.nameIndexes.set(id, ++position)
-  }
-
   private indexLoop(loop: ContinuousProgressLoop, ordinal: number, previous?: ContinuousProgressLoop): void {
     if (loop.status === 'stopped') this.scheduledLoops.delete(loop.loopId)
     else this.scheduledLoops.add(loop.loopId)
@@ -481,16 +488,19 @@ export class ContinuousProgressScheduler {
 
     const group = this.nameGroup(loop), former = previous && this.nameGroup(previous)
     if (group === former) return
+    // A handoff can move many rules at once. Rebuild each affected group only
+    // when next read, after all moves and any intervening appends.
     if (former !== undefined) {
       this.removeIndex(this.unnamedLoops, former, loop.loopId)
       this.nameIndexes.delete(loop.loopId)
-      this.renumberGroup(former)
+      if (this.unnamedLoops.has(former)) this.pendingNameGroups.add(former)
+      else this.pendingNameGroups.delete(former)
     }
     if (group !== undefined) {
       this.addIndex(this.unnamedLoops, group, loop.loopId, ordinal)
-      // New and restored rules arrive in saved order. A transferred rule can precede existing members.
-      if (previous) this.renumberGroup(group)
-      else this.nameIndexes.set(loop.loopId, this.unnamedLoops.get(group)!.size)
+      // Ordinary creates and restores arrive in saved order.
+      if (previous) this.pendingNameGroups.add(group)
+      else if (!this.pendingNameGroups.has(group)) this.nameIndexes.set(loop.loopId, this.unnamedLoops.get(group)!.size)
     }
   }
 

@@ -5,7 +5,7 @@ import { retainProjectTopicAuthority } from './project-topic-authority.js';
 import { folderResourceIdentity, type FolderSpaceResource, type FolderDirectoryResource } from './space-folder.js';
 import { folderDirectoryFacts, folderDirectoryResourceKey, folderWorkspaceBindings, retainFolderDirectoryIdentity } from './space-folder-resources.js';
 import { mintObjectId } from './object-id.js';
-import { watch, type FSWatcher } from 'node:fs';
+import { statSync, watch, type FSWatcher } from 'node:fs';
 import { createRequire } from 'node:module';
 import { lstat, mkdir, open, readFile, type FileHandle } from 'node:fs/promises';
 import { recoveryFileRevision, snapshotRecoveryFile, restoreMissingRecoveryFile, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js';
@@ -836,10 +836,16 @@ export class AgentMuxSpatialStateStore {
   /** Resolve one page of original local Session names from the same file revision.
    * A retained label can outlive its view. A conflicting live route makes it unusable.
    * Only immutable strings escape, never the layout, label objects or name history. */
-  async readLocalAgentDisplayNames(): Promise<(agentSessionId: string) => string | undefined> {
-    return this.readNames(({ labels, nonlocal }, stable) => id => {
-      if (!stable || nonlocal.has(id)) return undefined;
-      return labels[nameTargetKey({ kind: 'agent-session', id })]?.value ?? undefined;
+  async readLocalAgentDisplayNames() {
+    return this.readNames(({ labels, nonlocal, stamp }, stable) => {
+      if (!stable) throw new AgentMuxError('Agent names changed during the read.', 'SPATIAL_STATE_READ_UNCONFIRMED');
+      const lookup = (id: string) => nonlocal.has(id) ? undefined : labels[nameTargetKey({ kind: 'agent-session', id })]?.value ?? undefined;
+      // A conditional writer can check the same document at commit without
+      // loading a second graph or taking the spatial lock inside its transaction.
+      return Object.assign(lookup, { isCurrent: () => {
+        try { return stamp === spatialFileStamp(statSync(this.path, { bigint: true })); }
+        catch { return false; }
+      } });
     });
   }
   async readAgentDisplayLabel(agentSessionId: string) {

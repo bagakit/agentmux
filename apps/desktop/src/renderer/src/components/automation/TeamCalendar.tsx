@@ -172,12 +172,13 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
     const { row, slot } = item
     const Target = row.origin === 'heartbeat' ? Heartbeat : row.target.kind === 'mote' ? Mote : row.target.kind === 'agent' ? Agent : Original
     const status = occurrenceStatus(item, now)
+    // The recipient already has a line of its own. Keep the distinguishing
+    // end visible only when the title repeats that same recipient.
+    const repeated = row.target.label && row.title.startsWith(row.target.label) && row.title.length > row.target.label.length
     return <>
       <span className="team-calendar__who"><time>{clock.format(slot.at)}</time>{!link && <><Target size={12} aria-hidden />
         <span>{row.target.label}</span></>}</span>
-      {/-\d{2,}$/u.test(row.title)
-        ? <strong className="team-calendar__numbered" title={row.title}><bdi>{row.title}</bdi></strong>
-        : <strong>{row.title}</strong>}
+      <strong title={row.title} data-repeat-target={repeated || undefined}><bdi>{row.title}</bdi></strong>
       {row.assignment && <small>{row.assignment.kind === 'direct' ? 'Direct assignment' : 'Group assignment'}</small>}
       {slot.repeat && slot.repeat.count > 1 && <small>×{slot.repeat.count}</small>}
       {status !== 'Planned' && status !== 'Next due' && <small>{status}</small>}

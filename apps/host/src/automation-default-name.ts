@@ -1,10 +1,19 @@
-import { normalizeAutomationTitle } from '@agentmux/automation'
-import { automationNameKind, usesAutomationCalendarCaption, type AutomationNameKind, type ContinuousProgressLoop } from '@agentmux/core'
+import { win32 } from 'node:path'
+import { isAutomationTime, normalizeAutomationTitle } from '@agentmux/automation'
+import { automationNameKind, isAgentSchedule, usesAutomationCalendarCaption,
+  type AutomationNameKind, type ContinuousProgressLoop, type ContinuousProgressScheduler } from '@agentmux/core'
 
-const tasks = {
-  once: '一次性任务', calendar: '日历任务', loop: 'LOOP任务', progress: '持续推进任务',
-  heartbeat: '心跳任务', 'check-in': '跟进任务', goal: '目标监督任务', group: '群组指派', direct: '私聊指派'
-} satisfies Record<AutomationNameKind, string>
+const tasks: Record<AutomationNameKind, { name: string; category?: string }> = {
+  once: { name: '一次性任务' },
+  calendar: { name: '日历任务' },
+  loop: { name: 'LOOP任务' },
+  progress: { name: '持续推进任务', category: 'Continuous progress' },
+  heartbeat: { name: '心跳任务', category: 'Mote heartbeat' },
+  'check-in': { name: '跟进任务', category: 'Quiet follow-up' },
+  goal: { name: '目标监督任务', category: 'Goal supervision' },
+  group: { name: '群组指派', category: 'Group assignment' },
+  direct: { name: '私聊指派', category: 'Private assignment' }
+}
 
 // Older Agent-created calendar entries already have a public subject and civil time.
 // Preserve the original time even for a moved occurrence.
@@ -26,13 +35,51 @@ export function automationDefaultName(loop: Readonly<ContinuousProgressLoop>, la
   if (loop.displayTitle || loop.subscription || !label) return
   const subject = label.trim()
   if (!subject || [loop.agentSessionId, loop.targetAgentId, loop.loopId, loop.workspacePath].includes(subject) ||
-      /^(?:[~/]|[A-Za-z]:[\\/]|file:|\.\.?\/)/iu.test(subject)) return
+      win32.isAbsolute(subject) || /^(?:file:|(?:~|\.{1,2})(?:[\\/]|$))/iu.test(subject)) return
   const caption = usesAutomationCalendarCaption(loop)
   if (!caption && !index) return
   const suffix = caption
     ? ' · ' + calendarCaption(loop.calendar)
-    : '的' + tasks[automationNameKind(loop)] + '-' + String(index).padStart(2, '0')
+    : '的' + tasks[automationNameKind(loop)].name + '-' + String(index).padStart(2, '0')
   const prefix = Array.from(subject)
   const budget = 80 - Array.from(suffix).length
   return normalizeAutomationTitle((prefix.length > budget ? prefix.slice(0, budget - 1).join('') + '…' : subject) + suffix)
+}
+
+function firstLine(text: string): string {
+  const line = text.trimStart().slice(0, 120).split(/[\r\n]/u, 1)[0]!
+  return Array.from(line).slice(0, 60).join('').trimEnd()
+}
+
+function duration(ms: number): string {
+  const h = Math.floor(ms / 3600000)
+  const m = Math.floor(ms / 60000) % 60
+  const s = (ms % 60000) / 1000
+  return [h && h + ' h', m && m + ' min', s && s + ' s'].filter(Boolean).join(' ')
+}
+
+// Only the saved execution Session owns this name. A creator, successor,
+// remote namesake or the coordinator of a Mote assignment cannot supply it.
+export function timingTitle(loop: ContinuousProgressLoop, calendarTime: string,
+  timing: Pick<ContinuousProgressScheduler, 'automationNameIndex'>, sessionName?: (id: string) => string | undefined): string {
+  if (isAgentSchedule(loop) && loop.displayTitle) return loop.displayTitle
+  if (loop.subscription?.definition.title) return firstLine(loop.subscription.definition.title)
+  if (sessionName && loop.hostId === 'local' && loop.agentSessionId && !loop.moteWork) {
+    const label = sessionName(loop.agentSessionId)
+    const title = label && automationDefaultName(loop, label, timing.automationNameIndex(loop.loopId))
+    if (title) return title
+  }
+  const category = tasks[automationNameKind(loop)].category
+  if (loop.calendar) {
+    const { kind } = loop.calendar
+    const recurrence = kind[0]!.toUpperCase() + kind.slice(1)
+    return (category ? category + ' · ' + kind : recurrence) + ' · ' + calendarTime
+  }
+  if (loop.afterMs !== undefined) {
+    const when = isAutomationTime(loop.nextCheckAt)
+      ? new Date(loop.nextCheckAt).toISOString().split('.')[0]!.replace('T', ' ') + ' UTC'
+      : 'after ' + duration(loop.afterMs)
+    return (category ?? 'Once') + ' · ' + when
+  }
+  return (category ? category + ' · every ' : 'Every ') + duration(loop.everyMs ?? loop.intervalMs)
 }

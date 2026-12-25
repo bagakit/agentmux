@@ -1,3 +1,4 @@
+import { nameTargetKey } from '@agentmux/core/spatial-graph'
 import { agentSessionPresentationIndex } from '../../lib/session-presentation'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { sameHostConnectionConfiguration, type HostConfig } from '@agentmux/host/host-configuration'
@@ -9,7 +10,7 @@ import { observeScheduleChanges } from '../../lib/schedule-controller'
 import { observeLocalProgressChanges } from '../../lib/launcher-state'
 import { desktopUserFragments } from '../../lib/desktop-user-state'
 import { createAutomationBatches, desktopBatchJournal, type AutomationPages, type BatchChange } from '../../lib/automation-batches'
-import { useAppStore } from '../../store'
+import { type AppState, useAppStore } from '../../store'
 import type { AutomationConnection, SessionSnapshot } from '../../../../shared/contracts'
 import { agentReference } from './automation-agents'
 
@@ -91,6 +92,7 @@ function rejectedOwner(error: unknown) {
 
 export function useAutomationDirectory(range?: CalendarWindow) {
   const requested = useRef(range)
+  const localNames = useRef(useAppStore.getState().nameLabels)
   const config = useAppStore(s => s.config?.hosts)
   const transports = useAppStore(s => s.hostTransports)
   const generation = useRef(0)
@@ -107,6 +109,7 @@ export function useAutomationDirectory(range?: CalendarWindow) {
     if (!connection?.connected) return
     const route = connection.host.kind === 'ssh'
       ? { host: connection.host, runtimeId: connection.runtimeId ?? connection.host.runtimeId ?? verified.current.get(hostId) } : undefined
+    const namesAtStart = useAppStore.getState().nameLabels
     const token = { appending: !!previous, refresh: false }
     requests.current.set(hostId, token)
     const patch = (update: Partial<AutomationHostView>) => {
@@ -158,6 +161,7 @@ export function useAutomationDirectory(range?: CalendarWindow) {
       const combined = { ...page, coverage: [...coverage.values()], rows: [...rows.values()] }
       if (window) windows.set(combined, window)
       pageIndexes.set(combined, rows)
+      if (hostId === 'local' && !token.refresh) localNames.current = namesAtStart
       patch({ page: combined, ownerRuntimeId, loading: false })
     } catch (error) {
       const denied = rejectedOwner(error)
@@ -185,6 +189,30 @@ export function useAutomationDirectory(range?: CalendarWindow) {
     if (request?.appending) request.refresh = true
     else void fetch(hostId)
   }, [fetch])
+  // The Host names rules from the original local execution Session. A later
+  // receiver, a presentation alias or a first prompt cannot rename a rule.
+  const localPage = hosts.find(host => host.hostId === 'local')?.page
+  useLayoutEffect(() => {
+    if (!localPage) return
+    const keys = new Set<string>()
+    for (const row of localPage.rows) {
+      if (row.targetHostId === 'local' && row.agentSessionId && row.origin !== 'subscription' &&
+          (row.target.kind === 'agent' || row.target.kind === 'legacy'))
+        keys.add(nameTargetKey({ kind: 'agent-session', id: row.agentSessionId }))
+    }
+    if (!keys.size) return
+    const update = ({ nameLabels }: AppState) => {
+      const before = localNames.current
+      if (before === nameLabels) return
+      localNames.current = nameLabels
+      for (const key of keys) {
+        if ((before[key]?.value ?? null) !== (nameLabels[key]?.value ?? null)) return refreshHost('local')
+      }
+    }
+    // Include a rename acknowledged while a newly loaded page was in flight.
+    update(useAppStore.getState())
+    return useAppStore.subscribe(update)
+  }, [localPage, refreshHost])
   useLayoutEffect(() => observeScheduleChanges(() => refreshHost('local')), [refreshHost])
   useLayoutEffect(() => observeLocalProgressChanges(() => refreshHost('local')), [refreshHost])
 

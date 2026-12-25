@@ -618,13 +618,15 @@ export function AutomationWorkbench({
                   )}
                   {h.page?.coverage.map((c) => (
                     <span key={c.source} data-tone={c.state === 'complete' ? 'good' : 'warn'}>
-                      {c.source} ·{' '}
+                      {c.source === 'agent-names' ? t('Agent names', 'Agent 名称') : c.source === 'titles' ? t('Rule names', '规则名称') : c.source} ·{' '}
                       {c.state === 'complete'
                         ? t('Complete', '已读取')
                         : c.state === 'partial'
                           ? t('Partial', '未读全')
                           : t('Unavailable', '暂不可用')}
-                      {c.issue && ' · ' + c.issue}
+                      {c.issue === 'agent-names-unconfirmed' || c.issue === 'automation-titles-unconfirmed'
+                        ? t(' · Refresh to search by the latest names.', ' · 刷新后可按最新名称搜索。')
+                        : c.issue && ' · ' + c.issue}
                     </span>
                   ))}
                 </div>
