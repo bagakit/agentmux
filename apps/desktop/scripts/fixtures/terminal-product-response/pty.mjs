@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { markerRecord } from './marker.mjs'
 import { nativeProbe, rendererProbe, hiddenReplyRecord } from './protocol.mjs'
 
@@ -20,8 +21,11 @@ if (background) {
   })
 } else {
   let reply, reading, line = 0
+  const receipt = process.argv[3]
+  let timings = receipt ? [] : undefined
   process.stdout.write(Array.from({ length: 240 }, (_, index) => 'PROBE_' + index + '\r\n').join(''))
   process.stdin.on('data', input => {
+    const received = performance.now()
     for (const byte of input) {
       if (reply) {
         reply.bytes.push(byte)
@@ -40,6 +44,12 @@ if (background) {
       }
       if (byte === 2 && reading) {
         clearInterval(reading)
+        // The existing end-of-reading marker orders a single private receipt
+        // after all measured keys and scrolling. No timing bytes enter the PTY.
+        if (timings) {
+          writeFileSync(receipt, JSON.stringify({ pid: process.pid, timings }), { mode: 0o600, flag: 'wx' })
+          timings = undefined
+        }
         reading = undefined
         process.stdout.write('READING_DONE\r\n')
         continue
@@ -50,7 +60,10 @@ if (background) {
         process.stdout.write(probe.query)
         continue
       }
-      process.stdout.write(markerRecord(byte))
+      const marker = markerRecord(byte)
+      const writing = performance.now()
+      process.stdout.write(marker)
+      timings?.push({ byte, received, writing, returned: performance.now() })
     }
   })
 }

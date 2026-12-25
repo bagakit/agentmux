@@ -128,6 +128,7 @@ export function correlateKeyFrames(measurement, clockBefore, clockAfter, keyFram
     for (const sample of measurement.samples) {
       if (!Number.isFinite(sample.dispatchAtMainMs)) continue
       const sinceDispatch = timestamp => [lower, upper].map(offset => timestamp - sample.dispatchAtMainMs + offset)
+      if (Number.isFinite(sample.dataAtRendererMs)) sample.dataMsBound = sinceDispatch(sample.dataAtRendererMs)
       if (Number.isFinite(sample.parsedAtRendererMs)) sample.parseMsBound = sinceDispatch(sample.parsedAtRendererMs)
       if (Number.isFinite(sample.renderedAtRendererMs)) {
         sample.renderMsBound = sinceDispatch(sample.renderedAtRendererMs)
@@ -152,6 +153,42 @@ export function correlateKeyFrames(measurement, clockBefore, clockAfter, keyFram
           sample.maxRendererFrameGapMs = maxGap
         }
       }
+    }
+  }
+}
+
+// Never subtract absolute performance.now() readings from different processes.
+// For every key, Main dispatch <= child stdin <= stdout.write <= Main SDK echo.
+// Intersect these constraints on the child-to-Main offset over a single burst.
+export function correlatePtyEcho(runs, { runId, pid }, transcript) {
+  assert.ok(runId && Number.isSafeInteger(pid) && pid > 0 && transcript.pid === pid, 'Expected the original PTY process')
+  const { timings } = transcript
+  const keys = runs.flatMap(run => run.samples.map(sample => sample.key))
+  assert.equal(new Set(keys).size, keys.length, 'Keyboard markers must be unique')
+  assert.deepEqual(timings.map(row => row.byte), keys.map(key => key.charCodeAt(0)), 'PTY marker order changed')
+  let index = 0
+  for (const run of runs) {
+    assert.ok(run.runId === runId && run.pid === pid, 'Keyboard burst changed Run or process')
+    let lower = -Infinity, upper = Infinity
+    for (const sample of run.samples) {
+      const { received, writing, returned } = timings[index++]
+      assert.ok([received, writing, returned, sample.dispatchAtMainMs, sample.rawMs].every(Number.isFinite)
+        && received <= writing && writing <= returned, 'Missing or unordered PTY timings')
+      lower = Math.max(lower, sample.dispatchAtMainMs - received)
+      upper = Math.min(upper, sample.dispatchAtMainMs + sample.rawMs - writing)
+      sample.ptyReceivedAtMs = received
+      sample.ptyWritingAtMs = writing
+      sample.ptyWriteCallMs = returned - writing
+    }
+    assert.ok(run.samples.length && lower <= upper, 'No common PTY clock offset for the original keys')
+    run.ptyClock = { lower, upper }
+    for (const sample of run.samples) {
+      const received = sample.ptyReceivedAtMs - sample.dispatchAtMainMs
+      const afterWrite = sample.dispatchAtMainMs + sample.rawMs - sample.ptyWritingAtMs
+      sample.ptyReceiveMsBound = [received + lower, received + upper]
+      if (sample.dataMsBound) sample.dataToPtyMsBound = [received + lower - sample.dataMsBound[1], received + upper - sample.dataMsBound[0]]
+      sample.ptyPrepareMs = sample.ptyWritingAtMs - sample.ptyReceivedAtMs
+      sample.ptyWriteToSdkMsBound = [afterWrite - upper, afterWrite - lower]
     }
   }
 }

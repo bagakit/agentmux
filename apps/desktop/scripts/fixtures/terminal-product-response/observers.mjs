@@ -23,6 +23,7 @@ export function findVisibleTerminalRecord(terminal, expected) {
 }
 
 export function installTerminalProbe(terminal) {
+  const input = new Map()
   const parsed = new Map()
   const rendered = new Map()
   const observe = (times, range) => {
@@ -38,14 +39,19 @@ export function installTerminalProbe(terminal) {
     const key = /^KEY_(.)$/.exec(record ?? '')?.[1]
     if (key && !times.has(key)) times.set(key, performance.now())
   }
+  const dataSubscription = terminal.onData(key => {
+    if (key.length === 1 && !input.has(key)) input.set(key, performance.now())
+  })
   const parseSubscription = terminal.onWriteParsed(() => observe(parsed))
   const renderSubscription = terminal.onRender(range => observe(rendered, range))
   return {
     read: keys => [...keys].map(key => ({
+      dataAtRendererMs: input.get(key) ?? null,
       parsedAtRendererMs: parsed.get(key) ?? null,
       renderedAtRendererMs: rendered.get(key) ?? null
     })),
     dispose() {
+      dataSubscription.dispose()
       parseSubscription.dispose()
       renderSubscription.dispose()
     }

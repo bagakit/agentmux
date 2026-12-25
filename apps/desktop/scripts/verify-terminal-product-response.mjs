@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { macosHostServiceAddress, macosHostServiceRegistration } from '../../host/dist/macos-service.js'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
-import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
+import { correlateKeyFrames, correlatePtyEcho, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { verifyActiveReading } from './fixtures/terminal-product-response/active-reading.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
 import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork, verifyRevealedWork } from './fixtures/terminal-product-response/protocol.mjs'
@@ -58,7 +58,8 @@ const receipt = {
     latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and matching pixel capture callback',
     capture: 'Main callbacks on nonempty bitmaps after dispatch. bitmapMs spans all toBitmap copies, included in priorChecksMs plus matchingCheckMs. matchingCheckMs starts at the reported callback. mainTurnMs measures the first setImmediate after dispatch.',
     keyFrames: 'Existing Renderer rAF callbacks observed via CDP. Count bounds cover the period after xterm draw through matching callback across clock uncertainty. Max gap uses only pairs fully inside it. No OS presentation or compositor timestamp.',
-    terminal: 'Renderer monotonic clock; xterm parsing and changed-row draw callbacks, with Main offsets observed around the sample window',
+    pty: 'Child monotonic ms from stdin data to stdout.write. Each burst bounds Main minus child clock using dispatch and SDK echo. Write-to-SDK includes the write call and Main scheduling. onData observes xterm emission. IPC delivery remains unmeasured.',
+    terminal: 'Renderer monotonic clock; xterm data, parsing and changed-row draw callbacks, with Main offsets observed around the sample window',
     keyboardLoad: 'Probe monotonic clock; original Run status or reader counts inside the first and last key, loopback delta writes flushed between observations',
     ...(screenRequired && { windowServer: 'macOS displayTime of first observed matching marker, in ms since private Main dispatch. Offset bounds include clock round trips. Not panel scan-out.' }),
     unmeasured: ['Desktop Raw/Renderer receipt for individual output records', screenRequired ? 'Physical panel scan-out' : 'OS presentation timestamp'] },
@@ -259,6 +260,8 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
   const measurement = { label, samples: [], ...(reader && { reader }) }
   receipt.runs.push(measurement)
   const before = await sdk.status(foreground.runId)
+  measurement.runId = before.id
+  measurement.pid = before.pid
   if (background) assert.equal(await view(background.regionId), null, 'Expected a hidden background PTY View')
   const terminal = await waitFor('the visible focused terminal', () => view(foreground.regionId))
   assert.equal(terminal.focused, true)
@@ -397,7 +400,8 @@ try {
 
   phase = 'open-real-ptys'
   const fixture = join(import.meta.dirname, 'fixtures/terminal-product-response/pty.mjs')
-  const command = mode => 'stty -echo -icanon -opost min 1 time 0 && exec ' + encode([process.execPath, fixture, mode])
+  const ptyReceipt = join(root, 'pty-timings.json')
+  const command = (...args) => 'stty -echo -icanon -opost min 1 time 0 && exec ' + encode([process.execPath, fixture, ...args])
   let chatOpened
   if (chat) {
     phase = 'open-private-chat'
@@ -424,7 +428,7 @@ try {
   }
   phase = 'open-real-ptys'
   const background = await openTerminal(command('background'))
-  const foreground = await openTerminal(command('foreground'))
+  const foreground = await openTerminal(command('foreground', ptyReceipt))
   const sdk = new CtxmuxClient({ socketPath })
   receipt.runtime = await sdk.runtimeInfo()
   receipt.daemon = await servingDaemon()
@@ -513,6 +517,10 @@ try {
   receipt.activeReading = {}
   await verifyActiveReading({ foreground, background, renderer, monitor, sdk, view, waitFor, click, assertOutput,
     receipt: receipt.activeReading })
+  if (!historyFailure) {
+    phase = 'verify-pty-timings'
+    correlatePtyEcho(receipt.runs, receipt.activeReading, await jsonFile(ptyReceipt))
+  }
   phase = 'scroll-and-return'
   await withBackgroundOutput(background, sdk, async started => {
     const originalRun = await sdk.status(foreground.runId)

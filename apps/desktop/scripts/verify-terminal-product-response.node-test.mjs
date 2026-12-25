@@ -3,13 +3,14 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { createRequire } from 'node:module'
 import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork, verifyRevealedWork } from './fixtures/terminal-product-response/protocol.mjs'
-import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
+import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
+import { correlateKeyFrames, correlatePtyEcho, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { installFrameProbe, installWindowProbe, installTerminalProbe, installHiddenProtocolProbe } from './fixtures/terminal-product-response/observers.mjs'
 import { measureHistoryScroll } from './fixtures/terminal-product-response/active-reading.mjs'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
@@ -18,7 +19,6 @@ import { measureConversationNavigation, navigationSample, readReplySources, veri
 import { attachPaneReadings, privatePaneAuthority } from './fixtures/terminal-product-response/chat-reading.mjs'
 import { contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
-import { markerBits } from './fixtures/terminal-product-response/marker.mjs'
 import { joinScreenFrames, markerArea } from './fixtures/terminal-product-response/window-server.mjs'
 
 test('restricts the WindowServer source to marker cells in the original zoomed window', () => {
@@ -130,16 +130,23 @@ for (const split of [false, true]) test(`separates hidden xterm writes, native q
 })
 
 test('times a parsed key only when xterm renders its row in the current reading viewport', () => {
-  let parse, draw, now = 10
+  let data, parse, draw, now = 10
   // The marker ends in CRLF. Its text is on line 12, one above the cursor.
   const active = { baseY: 10, cursorY: 3, viewportY: 8,
     getLine: line => ({ translateToString: () => line === 12 ? '  KEY_a' : 'history' }) }
   const terminal = { buffer: { active },
-    onWriteParsed(callback) { parse = callback },
-    onRender(callback) { draw = callback }
+    onData(callback) { data = callback; return { dispose() { data = undefined } } },
+    onWriteParsed(callback) { parse = callback; return { dispose() {} } },
+    onRender(callback) { draw = callback; return { dispose() {} } }
   }
   const probe = runInNewContext(`(${installTerminalProbe})(terminal)`, { terminal, performance: { now: () => now } })
   const timing = () => probe.read('a')[0]
+  assert.equal(timing().dataAtRendererMs, null)
+  now = 4; data('ab')
+  now = 5; data('a')
+  now = 8; data('a')
+  assert.equal(timing().dataAtRendererMs, 5)
+  now = 10
   parse()
   assert.equal(timing().parsedAtRendererMs, 10)
   now = 12
@@ -155,6 +162,56 @@ test('times a parsed key only when xterm renders its row in the current reading 
   now = 20
   draw({ start: 2, end: 2 })
   assert.equal(timing().renderedAtRendererMs, 15, 'retain the first matching render')
+  probe.dispose()
+  assert.equal(data, undefined)
+})
+
+test('collects child timings outside the PTY byte stream and stops before the hidden queries', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-echo-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'timings.json')
+  const child = spawn(process.execPath, [join(import.meta.dirname, 'fixtures/terminal-product-response/pty.mjs'), 'foreground', path],
+    { timeout: 10000 })
+  const stdout = [], stderr = []
+  child.stdout.on('data', bytes => stdout.push(bytes))
+  child.stderr.on('data', bytes => stderr.push(bytes))
+  child.stdin.end('aB\x01\x02%' + String.fromCharCode(nativeProbe.trigger) + nativeProbe.reply)
+  const [status] = await once(child, 'close')
+  assert.equal(status, 0, Buffer.concat(stderr).toString())
+  const output = Buffer.concat(stdout).toString()
+  assert.ok(output.includes('PROBE_239\r\n' + markerRecord(97) + markerRecord(66) + 'READING_0\r\n'))
+  assert.ok(output.endsWith('READING_DONE\r\n' + markerRecord(37) + nativeProbe.query + hiddenReplyRecord(nativeProbe.reply)))
+  const { pid, timings } = JSON.parse(await readFile(path, 'utf8'))
+  assert.equal(pid, child.pid)
+  assert.deepEqual(timings.map(row => row.byte), [97, 66])
+  assert.ok(timings.every(row => row.received <= row.writing && row.writing <= row.returned))
+})
+
+test('bounds child clock offset across a burst, separating 88 ms stalls before and after the write', () => {
+  const identity = { runId: 'run', pid: 3 }
+  const timings = [[10, 11], [104, 106], [151, 152], [171, 172]].map(([received, writing], i) =>
+    ({ byte: 97 + i, received, writing, returned: writing + 1 }))
+  const samples = [[1008, 4], [1020, 88], [1150, 2], [1170, 88]].map(([dispatchAtMainMs, rawMs], i) =>
+    ({ key: 'abcd'[i], dispatchAtMainMs, rawMs }))
+  samples[1].dataAtRendererMs = 22
+  const run = { ...identity, samples }
+  const clock = { lower: 999, upper: 1001, origin: 0 }
+  correlateKeyFrames(run, clock, clock, {})
+  correlatePtyEcho([run], identity, { pid: 3, timings })
+  assert.deepEqual(run.ptyClock, { lower: 999, upper: 1000 })
+  const [, before, , after] = samples
+  assert.deepEqual(before.dataMsBound, [1, 3])
+  assert.deepEqual(before.ptyReceiveMsBound, [83, 84])
+  assert.deepEqual(before.dataToPtyMsBound, [80, 83])
+  assert.deepEqual([before.ptyPrepareMs, before.ptyWriteCallMs], [2, 1])
+  assert.deepEqual(before.ptyWriteToSdkMsBound, [2, 3])
+  assert.equal(after.dataToPtyMsBound, undefined)
+  assert.deepEqual(after.ptyWriteToSdkMsBound, [86, 87])
+  const check = (data, pid = 3) => correlatePtyEcho([run], identity, { pid, timings: data })
+  assert.throws(() => check(timings, 4), /original PTY process/)
+  assert.throws(() => check(timings.toReversed()), /marker order/)
+  assert.throws(() => check([{ ...timings[0], writing: 9 }, ...timings.slice(1)]), /unordered/)
+  assert.throws(() => check([{ ...timings[0], received: 5 }, ...timings.slice(1)]), /common PTY clock/)
 })
 
 const captured = ['original', 'captured', 'record']
