@@ -484,9 +484,13 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     assert.ok(!record.includes('Website workface'))
   }
   const status = () => evaluate(`document.querySelector('.survey-derive-receipt [data-delivery]')?.dataset.delivery`)
+  // The endpoint can receive the request before the renderer observes the Core
+  // acknowledgement, including when the queue item has already been archived.
+  const expectedState = offlineInputs ? 'accepted' : 'waiting'
+  const observed = await until(async () => await status() === expectedState, 12000)
   receipt.surveyDeriveState = await status()
-  if (offlineInputs) assert.ok(['submitted', 'accepted'].includes(receipt.surveyDeriveState), receipt.surveyDeriveState)
-  else assert.equal(receipt.surveyDeriveState, 'waiting')
+  if (!observed) receipt.surveyDelivery = await delivery()
+  assert.equal(receipt.surveyDeriveState, expectedState, JSON.stringify(receipt.surveyDelivery))
   assert.ok(await evaluate(`document.querySelector('.survey-derive-receipt')?.textContent.includes(${JSON.stringify(receipt.surveyRecipient)})`))
   await capture('derive-receipt-light')
   await clickAt(await center(hide))
