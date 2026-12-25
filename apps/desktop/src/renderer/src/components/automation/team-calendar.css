@@ -102,6 +102,8 @@
 .team-calendar__source { color: var(--aw-muted); font-size: var(--aw-small); margin-inline-start: auto; }
 @container agenda (max-width: 800px) {
   .team-calendar { --axis: 38px; }
+  .team-calendar__bucket strong[data-repeat-target] { font-size: var(--fs-meta); }
+  .team-calendar :is(.team-calendar__bucket, .team-calendar__previews) strong[data-repeat-target] bdi > span { display: none; }
   .team-calendar__date > strong span { display: none; }
   .aw-board .team-calendar button.team-calendar__date { padding: 1px; gap: 2px; }
   .team-calendar__date abbr { display: inline; text-decoration: none; }

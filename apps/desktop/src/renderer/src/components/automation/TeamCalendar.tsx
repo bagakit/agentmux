@@ -172,13 +172,18 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
     const { row, slot } = item
     const Target = row.origin === 'heartbeat' ? Heartbeat : row.target.kind === 'mote' ? Mote : row.target.kind === 'agent' ? Agent : Original
     const status = occurrenceStatus(item, now)
-    // The recipient already has a line of its own. Keep the distinguishing
-    // end visible only when the title repeats that same recipient.
-    const repeated = row.target.label && row.title.startsWith(row.target.label) && row.title.length > row.target.label.length
+    // The recipient has its own line. Only collapse a whole repeated phrase,
+    // never a partial match such as "发布" in "发布说明".
+    const target = row.target.label
+    const rest = target && row.title.startsWith(target) ? row.title.slice(target.length) : ''
+    const joiner = rest.startsWith('的') ? '的' : rest.startsWith(' · ') ? ' · ' : ''
+    const compact = joiner && rest.length > joiner.length
     return <>
       <span className="team-calendar__who"><time>{clock.format(slot.at)}</time>{!link && <><Target size={12} aria-hidden />
         <span>{row.target.label}</span></>}</span>
-      <strong title={row.title} data-repeat-target={repeated || undefined}><bdi>{row.title}</bdi></strong>
+      <strong title={row.title} data-repeat-target={compact || undefined}>
+        <bdi>{compact ? <><span>{target}{joiner}</span>{rest.slice(joiner.length)}</> : row.title}</bdi>
+      </strong>
       {row.assignment && <small>{row.assignment.kind === 'direct' ? 'Direct assignment' : 'Group assignment'}</small>}
       {slot.repeat && slot.repeat.count > 1 && <small>×{slot.repeat.count}</small>}
       {status !== 'Planned' && status !== 'Next due' && <small>{status}</small>}
