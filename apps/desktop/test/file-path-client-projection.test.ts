@@ -4,9 +4,10 @@ import { spawn } from 'node:child_process'
 import { mkdir, readFile, rename, stat, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { webcrypto } from 'node:crypto'
-import { act, createElement, Fragment, useLayoutEffect, useState } from 'react'
+import { act, createElement, Fragment, useContext, useLayoutEffect, useState, type ContextType } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import type { FileDeleteParams } from '@agentmux/core/files'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { AgentMuxNotebookStore, AgentMuxNotesStorage } from '@agentmux/core/notebook-store'
@@ -14,6 +15,7 @@ import { noteHistoryRevision } from '@agentmux/core/note-history'
 import { newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { NoteFileWriter } from '../../host/src/note-file-writer.js'
 import { workspaceZoneId } from '../src/shared/space-addresses'
+import { sourceFilesQuery } from '../src/shared/source-files.js'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state.js'
 import { OrdinaryWorkspaceFiles } from '../../host/src/ordinary-files.js'
 import { sourceFilesHosts } from './helpers/source-files-hosts.js'
@@ -72,7 +74,7 @@ async function fixture(options: { sharedProject?: boolean; scratch?: boolean } =
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.readForLayout())
   vi.spyOn(api.spatial, 'commit').mockImplementation(value => spatial.commit(value))
@@ -130,8 +132,22 @@ async function connectCloseOwner(f: Awaited<ReturnType<typeof fixture>>) {
   cleanup.push(() => bridge.dispose())
   const owner = createDesktopWorkbenchCloseOwner({ store: f.user, bridge, runtime: f.runtime, closeBrowser: async () => {},
     authority: () => ({ ownerId: spaceCloseDigest(f.user.path), endpoint: 'private-desktop', documentGeneration: 'private-file-client' }) })
-  vi.spyOn(f.api.workbenchClose, 'call').mockImplementation((method, params) => owner.call(method, params, { actor: { kind: 'user', id: 'private-user' } }))
+  const actor = { kind: 'user' as const, id: 'private-user' }
+  vi.spyOn(f.api.workbenchClose, 'call').mockImplementation((method, params) => owner.call(method, params, { actor, originalContext: { principal: actor, transport: 'unix' } }))
   return owner
+}
+
+async function deleteOriginalViaCli(f: Awaited<ReturnType<typeof fixture>>, operationId: string) {
+  const locator = f.store.getState().sourceFilesInputs.selections[f.workspace.id]?.locator
+  if (!locator) throw new Error('Original Source folder is not bound')
+  const query = sourceFilesQuery(locator, 'original.txt')
+  const { hostId, reference } = locator.mount
+  const observed = (await f.bridge.files.call({ hostId, reference }, 'file.stat', { ...query, includeRevision: true })).result
+  if (!observed.resource || observed.result.status !== 'observed') throw new Error('Original file stat unavailable')
+  const { root, parent, entry, revision } = observed.result.observation
+  if (entry.kind !== 'file' || revision?.status !== 'observed') throw new Error('Original file revision unavailable')
+  const request: FileDeleteParams = { ...query, operationId, expectedResource: observed.resource, expected: { root, parent, entry }, expectedRevision: revision.revision }
+  return runCompiledObjectCli(['--endpoint', 'unix:' + f.source.socketPath, 'file', 'delete', '--input', '-'], objectCliEnvironment(f.source.state), JSON.stringify(request))
 }
 
 it.runIf(business)('original Files UI checkpoints the directory packet before registration and CLI delete retains a clean body in actual UserState', async () => {
@@ -157,14 +173,7 @@ it.runIf(business)('original Files UI checkpoints the directory packet before re
   const key = f.workspace.id + '\0original.txt', original = f.store.getState().documents[key]!
   expect(original.readSource?.target).toMatchObject({ hostId: f.source.id, expectedRuntimeId: f.source.identity.runtimeId })
   expect(original.readIdentity?.entry.inode).toBe(String((await stat(join(f.source.project, 'original.txt'), { bigint: true })).ino))
-  const locator = f.store.getState().sourceFilesInputs.selections[f.workspace.id]!.locator!, resource = locator.resource
-  const query = { zoneId: resource.zoneId, path: 'original.txt', expectedResource: { hostId: resource.hostId, workspaceId: resource.workspaceId, workspacePath: resource.workspacePath }, includeRevision: true }
-  const observed = (await f.bridge.files.call({ hostId: locator.mount.hostId, reference: locator.mount.reference }, 'file.stat', query)).result
-  if (!observed.resource || observed.result.status !== 'observed' || observed.result.observation.revision?.status !== 'observed') throw new Error('Original stat revision unavailable')
-  const o = observed.result.observation, request = { ...query, includeRevision: undefined, operationId: 'outside-delete-original', expectedResource: observed.resource,
-    expected: { root: o.root, parent: o.parent, entry: o.entry }, expectedRevision: o.revision.revision }
-  delete request.includeRevision
-  const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + f.source.socketPath, 'file', 'delete', '--input', '-'], objectCliEnvironment(f.source.state), JSON.stringify(request))
+  const cli = await deleteOriginalViaCli(f, 'outside-delete-original')
   expect(cli.code, cli.stdout + cli.stderr).toBe(0)
   await vi.waitFor(() => expect(f.store.getState().documentIssues[key]?.kind).toBe('deleted'))
   expect(f.store.getState().documents[key]?.content).toBe(original.content)
@@ -932,7 +941,10 @@ it.runIf(business)('Source text saves keep older sharing requests and cleanup se
   // The same request starts unbound, then the document is rebound while its read-only inspection waits.
   let release!: (value: any) => void
   mainInspect.mockImplementation(() => new Promise(resolve => { release = resolve }))
-  f.store.setState(state => ({ documents: { ...state.documents, [key]: { ...state.documents[key]!, readSource: undefined } } }))
+  f.store.setState(state => {
+    const { readSource: _binding, ...unbound } = state.documents[key]!
+    return { documents: { ...state.documents, [key]: unbound } }
+  })
   const continuing = f.store.getState().continueNoteShareUndo(f.workspace.id, path)
   await vi.waitFor(() => expect(release).toBeTypeOf('function'))
   f.store.setState(state => ({ documents: { ...state.documents, [key]: { ...state.documents[key]!, readSource: binding } } }))
@@ -1044,13 +1056,7 @@ it.runIf(Boolean(restartMode))('private Source workface worker preserves the ori
     const dirtyTab = Object.values(f.store.getState().tabs).find(tab => Object.values(tab.regions).some(region => region.kind === 'file' && region.path === 'unsaved.txt'))!
     f.store.getState().updateDocument(dirtyTab.id, 'Original unsaved body across OS restart', Object.values(dirtyTab.regions).find(region => region.kind === 'file')!.regionId)
     const release = await f.store.getState().observeFilesSource(f.workspace.id); cleanup.push(release)
-    const locator = f.store.getState().sourceFilesInputs.selections[f.workspace.id]!.locator!, r = locator.resource
-    const query = { zoneId: r.zoneId, path: 'original.txt', expectedResource: { hostId: r.hostId, workspaceId: r.workspaceId, workspacePath: r.workspacePath }, includeRevision: true }
-    const observed = (await f.bridge.files.call({ hostId: locator.mount.hostId, reference: locator.mount.reference }, 'file.stat', query)).result
-    if (observed.result.status !== 'observed' || !observed.resource || observed.result.observation.revision?.status !== 'observed') throw Error('Original revision unavailable')
-    const o = observed.result.observation, { includeRevision: _include, ...target } = query
-    const request = { ...target, operationId: 'restart-cli-delete', expectedResource: observed.resource, expected: { root: o.root, parent: o.parent, entry: o.entry }, expectedRevision: o.revision.revision }
-    const result = await runCompiledObjectCli(['--endpoint', 'unix:' + f.source.socketPath, 'file', 'delete', '--input', '-'], objectCliEnvironment(f.source.state), JSON.stringify(request))
+    const result = await deleteOriginalViaCli(f, 'restart-cli-delete')
     expect(result.code, result.stdout + result.stderr).toBe(0)
     await vi.waitFor(() => expect(f.store.getState().documentIssues[key]?.kind).toBe('deleted'))
     const call = f.bridge.files.call
@@ -1158,13 +1164,21 @@ it.runIf(business)('Source reference copying cannot serialize a Main capability,
   const { NoteSharedFileEditing } = await import('../src/renderer/src/components/NoteSharedFileEditing.js')
   const { NoteSharedContext } = await import('../src/renderer/src/lib/note-shared-context.js')
   const { noteKnowledge } = await import('@agentmux/client-ui/note/note-knowledge')
-  let context: any
+  let context: ContextType<typeof NoteSharedContext> = null
+  function CaptureNoteScope() {
+    const value = useContext(NoteSharedContext)
+    useLayoutEffect(() => { context = value }, [value])
+    return null
+  }
+  function currentScope(occurrence: string) {
+    if (context?.occurrence !== occurrence) throw new Error('Expected a mounted Note scope for ' + occurrence)
+    return context
+  }
   const node = document.createElement('div'), root = createRoot(node); document.body.append(node)
   cleanup.push(async () => { await act(async () => root.unmount()); node.remove() })
   await act(async () => root.render(createElement(NoteSharedFileEditing, { target: source, include: { noteId: 'original-shared', path: 'original-shared.recall.md', referenceId: 'original-include' },
-    occurrence: 'source-copy-occurrence', active: true, knowledge: noteKnowledge([]), hasIncludes: false, onOpen: () => {}, children:
-      createElement(NoteSharedContext.Consumer, null, value => { context = value; return null }) })))
-  await expect(context.copyBlock({ view: { dom: node }, getText: () => 'Original Source copy body' }, 0)).rejects.toThrow('shared reference is not confirmed')
+    occurrence: 'source-copy-occurrence', active: true, knowledge: noteKnowledge([]), hasIncludes: false, onOpen: () => {}, children: createElement(CaptureNoteScope) })))
+  await expect(currentScope('source-copy-occurrence').copyBlock(editor, 0)).rejects.toThrow('shared reference is not confirmed')
   // The details copy path can point at an embedded legacy Main file; its host occurrence remains Source-bound.
   expect(() => writeNoteShareClipboard(document, { version: 1, source: { ...source, path: 'embedded-main.recall.md' },
     block: { path: [], fingerprint: '' }, include: { noteId: 'original-shared', path: 'embedded-main.recall.md', referenceId: 'original-include' } }, 'Original text', source)).toThrow('shared reference is not confirmed')
@@ -1175,16 +1189,17 @@ it.runIf(business)('Source reference copying cannot serialize a Main capability,
   expect(plain.getData('text/plain')).toBe('Ordinary text remains usable')
   const mainRoot = join(f.root, 'legacy-paste-target'); await mkdir(mainRoot)
   const main = { id: 'legacy-paste', hostId: 'local', path: mainRoot, name: 'Original Main target', kind: 'folder' as const }
-  const body = serializeNoteDocument(newNoteDocument('Original Main target body', 'main-paste-note', 'main-paste-block', 'Main target'))
+  const targetNote = newNoteDocument('Original Main target body', 'main-paste-note', 'main-paste-block', 'Main target')
+  const body = serializeNoteDocument(targetNote)
   await writeFile(join(mainRoot, 'target.recall.md'), body)
   const writer = new NoteFileWriter(new OrdinaryWorkspaceFiles(), undefined, new AgentMuxNotebookStore(join(f.root, 'legacy-paste-notes', 'notebooks.root.json')))
   const read = await writer.read(main, 'target.recall.md'); if (read.status !== 'read') throw Error('Actual original Main body unavailable')
   f.store.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces, main] }, documents: { ...state.documents, [main.id + '\0target.recall.md']: read.document } }))
   await act(async () => root.render(createElement(NoteSharedFileEditing, { target: { hostId: main.hostId, workspaceId: main.id, workspacePath: main.path, path: 'target.recall.md', noteId: 'main-paste-note' },
-    occurrence: 'legacy-paste-occurrence', active: true, knowledge: noteKnowledge([]), hasIncludes: false, onOpen: () => {}, children:
-      createElement(NoteSharedContext.Consumer, null, value => { context = value; return null }) })))
+    occurrence: 'legacy-paste-occurrence', active: true, knowledge: noteKnowledge([]), hasIncludes: false, onOpen: () => {}, children: createElement(CaptureNoteScope) })))
+  const destination = new Editor({ extensions: noteContentExtensions(), content: targetNote.content }); cleanup.push(() => destination.destroy())
   const sharing = vi.spyOn(f.api.files, 'sharePublic')
-  expect(context.paste({ view: { dom: node } }, new ClipboardEvent('paste', { clipboardData: plain }))).toBe(false)
+  expect(currentScope('legacy-paste-occurrence').paste(destination, new ClipboardEvent('paste', { clipboardData: plain }))).toBe(false)
   const { pendingNoteShares } = await import('../src/renderer/src/lib/note-share-staging.js')
   expect(pendingNoteShares(main.id + '\0target.recall.md').size).toBe(0)
   expect(sharing).not.toHaveBeenCalled(); expect(await readFile(join(mainRoot, 'target.recall.md'), 'utf8')).toBe(body)
@@ -1439,7 +1454,9 @@ it.runIf(business)('literal Unix candidates continue through actual CLI reads, S
   expect(f.store.getState().documents[f.workspace.id + '\0' + name]).toMatchObject({ path: name, content, readSource: { resource: { path: name } } })
   const created = await f.source.rpc.call('topic.create', { topicId: mintObjectId(), title: 'Literal nested Source Zone' })
   const directory = 'inside\nfolder\\part'; await mkdir(join(created.topic.directoryPath, directory)); await writeFile(join(created.topic.directoryPath, directory, name), content)
-  const mount = { hostId: f.source.id, reference: { runtimeId: f.source.identity.runtimeId, spaceId: created.topic.categorySpaceIds[0]! }, zoneId: created.topic.zoneId!, workspaceId: created.topic.workspaceId }
+  const { categorySpaceIds: [spaceId], zoneId, workspaceId } = created.topic
+  if (!spaceId || !zoneId || !workspaceId) throw new Error('The created Topic must identify its Space, Zone and Workspace')
+  const mount = { hostId: f.source.id, reference: { runtimeId: f.source.identity.runtimeId, spaceId }, zoneId, workspaceId }
   const mapped = await f.runtime.resolveSourceFiles({ hostId: f.source.id, expectedRuntimeId: f.source.identity.runtimeId }, { kind: 'mount', mount })
   if (mapped.status !== 'located') throw new Error('An actual nested Topic Zone locator is required')
   const topic = mapped.locator.resource, nestedFlags = ['--zone', topic.zoneId, '--host', topic.hostId, '--workspace', topic.workspaceId, '--workspace-path', topic.workspacePath]
