@@ -245,7 +245,7 @@ const sideRecord: SavedSideQuestionDraft = { revision: 'draft-first', draft: { o
 const setupRecord: SavedSourceSetupDraft = { revision: 'first', draft: {
   adding: { adapterId: 'slack', accountId: 'TTEST:UTEST', fromFile: true,
     chats: [{ channelId: 'C1', name: 'One' }, { channelId: 'C2', name: 'One' }], manual: ' D3 ',
-    policy: { enabled: true, continuous: true, retention: 'metadata' } },
+    policy: { enabled: true, continuous: true, retention: 'metadata', initialHistory: 'all' } },
   selected: [{ source: { adapterId: 'feishu', accountId: 'ou_one', channelId: 'oc_four' }, retention: 'full' }]
 } }
 
