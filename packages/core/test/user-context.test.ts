@@ -99,3 +99,21 @@ it('pins the original item, scope and exact disclosure separately from a send',(
     expect(()=>parseUserContextParams('context.disclose',{...approval,origin})).toThrow()
   expect(()=>parseUserContextResult('context.approve',{...receipt,origin:{...approval.origin,sequence:9}},approval)).toThrow()
 })
+
+it('binds each scan receipt to its subscription, stream and delivered page', () => {
+  const stream = 'personal-trajectory'
+  const request = { ...ref,stream }
+  const receipt = { ...request,after:0,deliveryRevision:0,through:5,count:2,version:'a'.repeat(64) }
+  expect(requiresMoteContext('context.scan',request)).toBe(true)
+  expect(requiresMoteContext('context.commit-scan',receipt)).toBe(true)
+  expect(parseUserContextParams('context.scan',request)).toEqual(request)
+  expect(parseUserContextParams('context.commit-scan',receipt)).toEqual(receipt)
+  for (const extra of [{source},{after:-1},{stream:''},{stream:'S'},{stream:'x'.repeat(65)},{limit:21},{target:'other'}])
+    expect(()=>parseUserContextParams('context.scan',{...request,...extra})).toThrow()
+  for (const extra of [{count:0},{count:21},{through:0},{after:6},{version:'bad'},{deliveryRevision:-1},{source}])
+    expect(()=>parseUserContextParams('context.commit-scan',{...receipt,...extra})).toThrow()
+  const ack = {...request,through:5}
+  expect(parseUserContextResult('context.commit-scan',ack,receipt)).toEqual(ack)
+  for (const extra of [{stream:'other'},{through:4},{subscriptionId:'changed'}])
+    expect(()=>parseUserContextResult('context.commit-scan',{...ack,...extra},receipt)).toThrow()
+})
