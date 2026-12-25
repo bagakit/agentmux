@@ -186,7 +186,7 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
         <strong>{incomplete ? 'No matches in verified content' : 'No matching tasks'}</strong>
         {!fullText && phrase && scoped.some(row => !row.task.draft) &&
           <button type="button" className="survey-tab-view survey-task-expand" onClick={toggleText}>Search full text instead</button>}
-        <button className="survey-tab-view" type="button" onClick={clear}>Clear filters and search</button>
+        <button className="survey-tab-view survey-task-reset" type="button" onClick={clear}>Clear filters and search</button>
       </> : !work.history.failed && (archived ? 'No archived tasks.' : archivedCount ? 'All tasks are archived.' : 'No tasks in this environment.')}</div>}
       {matches.map(({ task, identity, item, count, status, operationId, saved }) => {
         const expanded = task.id === peek
