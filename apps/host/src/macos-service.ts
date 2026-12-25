@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual, promisify } from 'node:util'
-import { AgentMuxError, connectAgentMuxRpc, defaultAgentMuxMessageQueuePath, defaultAgentMuxRuntimeDirectory, defaultAgentMuxSpatialStatePath, defaultAgentMuxStateDirectory, durableWriteFile, inspectCompatibleAgentMuxRuntime, inspectInstalledRuntimeAddress, probeSocketLiveness, type AgentMuxRuntimeOwnerIdentity } from '@agentmux/core'
+import { AgentMuxError, assertUpgradeAuthority, connectAgentMuxRpc, defaultAgentMuxMessageQueuePath, defaultAgentMuxRuntimeDirectory, defaultAgentMuxSpatialStatePath, defaultAgentMuxStateDirectory, durableWriteFile, inspectCompatibleAgentMuxRuntime, inspectUpgradeAuthority, probeSocketLiveness, type AgentMuxRuntimeOwnerIdentity } from '@agentmux/core'
 
 const exec = promisify(execFile)
 const wait = (ms: number) => new Promise<void>(yes => setTimeout(yes, ms))
@@ -206,8 +206,11 @@ export async function reloadReplacedMacosHost(service: MacosHostService, expecte
     const native = await inspectCompatibleAgentMuxRuntime(signal, service.environment)
     if (!owner.ctxmux || !native || owner.ctxmux.instanceId !== native.daemonInstanceId || owner.ctxmux.buildIdentity !== native.buildId)
       throw failure('The original CtxMux Runtime could not be confirmed for the installed App.')
-    if (await inspectInstalledRuntimeAddress({ stateDirectory: dirname(service.storePath), storePath: service.storePath },
-      service.environment) !== runtimeId)
+    // Finder can replace the bundle outside the installer. Read the original
+    // Core's grants only for a real swap, while its healthy Host can still serve.
+    const location = { stateDirectory: dirname(service.storePath), storePath: service.storePath }
+    const authority = await inspectUpgradeAuthority(location, service.environment)
+    if (authority.runtimeId !== runtimeId)
       throw failure('The replacement cannot yet confirm the original Runtime address. The working Host was retained.', 'IDENTITY_SOURCE_MISSING')
     if ((await inspectMacosHostProcess(pid))?.birth !== before.birth || !sameImage(installed, await imageAtPath()))
       throw failure('The original Host or installed App changed while preparing the reload.')
@@ -222,6 +225,7 @@ export async function reloadReplacedMacosHost(service: MacosHostService, expecte
     if (next.owner.runtimeId !== runtimeId || next.owner.ownerInstanceId === ownerInstanceId ||
       !sameImage(installed, await mappedHostImage(next.process.pid, service.executable, AbortSignal.timeout(5000))))
       throw failure('The new Host has not confirmed the original Runtime.')
+    assertUpgradeAuthority(authority, await inspectUpgradeAuthority(location, service.environment))
   } finally { await rpc.dispose() }
 }
 
