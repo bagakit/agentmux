@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { sameSurveyDeriveInput, surveyDeriveRecordKey, type SurveyDeriveHistoryChange,
-  type SurveyDeriveRecord } from '../../../shared/survey-derive-history'
+import { canManageSurveyTasks, sameSurveyDeriveInput, sameSurveyTask, surveyDeriveRecordKey, surveyTaskOrganization,
+  type SurveyDeriveHistoryChange, type SurveyDeriveRecord, type SurveyTaskAction } from '../../../shared/survey-derive-history'
 import { api } from './api'
 import type { SurveyDeriveSubmission } from './survey-derive'
 import { surveyDeriveRecord } from './survey-derive-record'
@@ -12,7 +12,7 @@ const empty: Index = { records: [], request: 0 }
 const writeKey = (profileId: string | undefined, key: string) => JSON.stringify([profileId, key])
 
 // Only the Profile index is read on opening Survey. Opening one task is the
-// sole consumer of the original input, including when there are 50 records.
+// sole consumer of the original input, regardless of the number of saved tasks.
 export function useSurveyHistory(profileId: string | undefined, visible: boolean) {
   const [indexes, setIndexes] = useState(new Map<string, Index>())
   const [attempt, setAttempt] = useState(0)
@@ -30,7 +30,7 @@ export function useSurveyHistory(profileId: string | undefined, visible: boolean
     const prior = new Map(previous?.records.map(item => [surveyDeriveRecordKey(item), item]))
     const records = next.records.map(item => {
       const saved = prior.get(surveyDeriveRecordKey(item))
-      return saved && saved.title === item.title && sameSurveyDeriveInput(saved, item) ? saved : item
+      return saved && sameSurveyTask(saved, item) ? saved : item
     })
     latest.current = new Map(latest.current).set(id, { ...next, records })
     setIndexes(latest.current)
@@ -99,6 +99,29 @@ export function useSurveyHistory(profileId: string | undefined, visible: boolean
     }
     return confirmed
   }
+  async function manage(expected: readonly SurveyDeriveRecord[], action: SurveyTaskAction): Promise<boolean> {
+    if (!profileId || profileId !== active.current || !loaded || !canManageSurveyTasks(expected, action)) return false
+    // Only unchanged rows from the active Profile can be selected, never drafts or window-only tasks.
+    const current = new Set(latest.current.get(profileId)?.records)
+    if (!expected.every(item => current.has(item) && (status(surveyDeriveRecordKey(item)) ?? 'saved') === 'saved')) return false
+    const batch = [...expected]
+    let confirmed = false
+    const managing = edit(profileId, { kind: 'manage', action, expected: batch }).then(records => {
+      const actual = new Map(records.map(item => [surveyDeriveRecordKey(item), item]))
+      confirmed = batch.every(item => {
+        const saved = actual.get(surveyDeriveRecordKey(item))
+        return action === 'remove' ? !saved : !!saved && sameSurveyTask(saved, { ...item, organization: surveyTaskOrganization(action) })
+      })
+    }, () => { /* Retain the selection and the last confirmed index for retry. */ })
+    trackSurveyHistoryWrite(managing)
+    await managing
+    if (confirmed && action === 'remove') setWrites(old => {
+      const next = new Map(old)
+      for (const item of batch) next.delete(writeKey(profileId, surveyDeriveRecordKey(item)))
+      return next
+    })
+    return confirmed
+  }
   function remove(key: string, done: () => void) {
     if (!profileId || status(key) === 'window') return done()
     write(key, 'removing', async () => {
@@ -107,5 +130,5 @@ export function useSurveyHistory(profileId: string | undefined, visible: boolean
       return undefined
     })
   }
-  return { records: index.records, failed: index.failed, status, save, rename, remove, retry: () => setAttempt(n => n + 1) }
+  return { records: index.records, failed: index.failed, status, save, rename, manage, remove, retry: () => setAttempt(n => n + 1) }
 }
