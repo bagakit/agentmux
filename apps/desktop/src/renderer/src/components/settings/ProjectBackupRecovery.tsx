@@ -5,14 +5,19 @@ import { useEffect, useRef, useState } from 'react'
 import type { SshHostConfig } from '../../../../shared/contracts'
 import type { ProjectBackupItem, ProjectBackupPreview, ProjectBackupSummary } from '../../../../shared/project-backup'
 import { api } from '../../lib/api'
-import { recoverBackupItem, recoveryAction } from '../../lib/project-backup-recovery'
-import { useAppStore } from '../../store'
+import { recoverBackupItem, recoveryAction, type RecoveryAction } from '../../lib/project-backup-recovery'
+import { fileNavigationSelection, useAppStore } from '../../store'
+import { awaitDesktopPresentation, readDesktopOverlays } from '../../lib/desktop-presentation'
 import './host-project-migration.css'
 import './project-backup-recovery.css'
 
 const Disclosure = semanticIconComponent('navigation.disclosure')
 const Down = semanticIconComponent('navigation.down')
-type Props = { target: SshHostConfig; active: boolean; onClose?: (() => void) | undefined }
+type Props = {
+  target: SshHostConfig
+  active: boolean
+  onClose?: (() => void) | undefined
+}
 
 export function ProjectBackupRecovery({ target, active, onClose }: Props) {
   const [expanded, setExpanded] = useState(false)
@@ -72,10 +77,11 @@ function BackupBrowser({ target, onClose }: Omit<Props, 'active'>) {
       sequence.current++
     }
   }, [hostId, runtimeId])
-  async function restore(item: ProjectBackupItem) {
+  async function restore(item: ProjectBackupItem, action: RecoveryAction) {
     if (reading.current || pending || !preview) return
     reading.current = true
     const token = ++sequence.current
+    let handedOff = false
     setRow(item.id)
     setPending(true)
     setIssue(undefined)
@@ -87,13 +93,21 @@ function BackupBrowser({ target, onClose }: Omit<Props, 'active'>) {
       if (Array.isArray(result) || result.digest !== preview.digest) throw Error('Backup changed. Check again.')
       const selected = result.items.find((row) => row.id === item.id)
       if (!selected) throw Error('This view is no longer available in the selected backup.')
-      await recoverBackupItem(target, result.source, selected, () => token === sequence.current)
-      if (token === sequence.current) {
-        setNotice('Opened in the workbench. The backup is unchanged.')
-        onClose?.()
+      // Settings owns navigation until the overlay closes. The verified action
+      // then belongs to the workbench, even when closing unmounts this panel.
+      if (onClose) {
+        const before = fileNavigationSelection(useAppStore.getState())
+        handedOff = true
+        onClose()
+        await awaitDesktopPresentation(() => !readDesktopOverlays().settings)
+        if (readDesktopOverlays().settings || before !== fileNavigationSelection(useAppStore.getState()))
+          throw new Error('The destination changed. Open Workface backups to try again.')
       }
+      await recoverBackupItem(target, result.source, selected, action, () => handedOff || token === sequence.current)
+      if (!handedOff && token === sequence.current) setNotice('Opened in the workbench. The backup is unchanged.')
     } catch (e) {
-      if (token === sequence.current) setIssue(presentError(e))
+      if (handedOff) useAppStore.getState().reportError(e, { kind: 'indeterminate' })
+      else if (token === sequence.current) setIssue(presentError(e))
     } finally {
       reading.current = false
       if (token === sequence.current) setPending(false)
@@ -167,7 +181,7 @@ function BackupSelection({
   row: string | undefined
   feedback: React.ReactNode
   disabled: boolean
-  restore: (item: ProjectBackupItem) => Promise<void>
+  restore: (item: ProjectBackupItem, action: RecoveryAction) => Promise<void>
 }) {
   const config = useAppStore((s) => s.config),
     sessions = useAppStore((s) => s.sessions)
@@ -195,7 +209,7 @@ function BackupSelection({
                 <div>
                   <strong>{item.title}</strong>
                   {action && (
-                    <Button disabled={disabled} onClick={() => void restore(item)}>
+                    <Button disabled={disabled} onClick={() => void restore(item, action)}>
                       {action.label}
                     </Button>
                   )}

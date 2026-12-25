@@ -2,7 +2,10 @@ import { fileUploadRevision } from '@agentmux/core/files'
 import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 import type { ProjectBackupItem, ProjectBackupPreview } from '../../../shared/project-backup'
 import type { SshHostConfig } from '../../../shared/contracts'
-import { useAppStore } from '../store'
+import { setAuthoredWorkbench, useAppStore } from '../store'
+import { mainRegionReference } from './desktop-focus-navigation'
+import { fileSurface } from './file-document-bookkeeping'
+import { mainFileReaderMatches } from './file-source-workspace'
 import { fileDocumentKey } from './workbench-tabs'
 
 type State = ReturnType<typeof useAppStore.getState>
@@ -72,20 +75,26 @@ export function recoveryAction(
   }
 }
 
+export type RecoveryAction = NonNullable<ReturnType<typeof recoveryAction>>
+
 export async function recoverBackupItem(
   target: SshHostConfig,
   source: ProjectBackupPreview['source'],
   item: ProjectBackupItem,
+  action: RecoveryAction,
   isCurrent: () => boolean
 ) {
   const get = useAppStore.getState
-  const pick = () => (isCurrent() ? recoveryAction(get(), target, source, item) : undefined)
-  const action = pick()
   const changed = () => new Error('The original view or destination changed. Review the backup again.')
-  if (!action) throw changed()
+  const matches = () => {
+    const current = recoveryAction(get(), target, source, item)
+    return isCurrent() && current?.kind === action.kind && current.workspaceId === action.workspaceId
+  }
+  if (!matches()) throw changed()
   const { workspaceId } = action
   if (action.kind === 'focus') {
     if (!get().focusRegion(workspaceId, item.tabId!, item.regionId!, 'navigation')) throw changed()
+    useAppStore.setState({ mainSurface: 'workbench' })
     return
   }
   if (action.kind === 'session') {
@@ -93,9 +102,7 @@ export async function recoverBackupItem(
     return
   }
   const verify = () => {
-    const current = pick()
-    if (current?.kind !== action.kind || current.workspaceId !== workspaceId || get().activeWorkspaceId !== workspaceId)
-      throw changed()
+    if (!matches() || get().activeWorkspaceId !== workspaceId) throw changed()
   }
   await get().selectWorkspace(workspaceId)
   verify()
@@ -108,28 +115,32 @@ export async function recoverBackupItem(
     if (!tab) throw new Error('The launcher could not open. Your draft is still in the backup.')
     return
   }
-  if (!(await get().openFile(item.path!, undefined, undefined, workspaceId)))
+  if (!(await get().openFileAndReveal(item.path!, undefined, undefined, workspaceId)))
     throw new Error('The file could not open. The backup is unchanged.')
   if (item.content === undefined) return
   verify()
-  const state = get(),
-    layout = state.layouts[workspaceId]
-  const tabId = layout?.groups.find((g) => g.id === layout.activeGroupId)?.activeTabId
-  const tab = tabId && state.tabs[tabId]
-  const surface = tab && tab.regions[tab.layout.activeRegionId]
-  if (!surface || surface.kind !== 'file' || surface.workspaceId !== workspaceId || surface.path !== item.path)
-    throw changed()
+  const state = get()
+  const selected = mainRegionReference(state.workbenchSpaceSelection)
+  const surface = selected && fileSurface(state.tabs[selected.tabId], selected.regionId)
+  if (!surface || surface.workspaceId !== workspaceId || surface.path !== item.path) throw changed()
   const key = fileDocumentKey(surface)
+  const document = state.documents[key]
+  if (!document) throw new Error('Open a text file to compare this draft. The backup is unchanged.')
+  const workspace = state.config?.workspaces.find((w) => w.id === workspaceId)
+  if (!mainFileReaderMatches(workspaceId, workspace, surface.path, document.readSource, surface.documentScope))
+    throw changed()
+  const previous = state.retainedDocumentDrafts[key] ?? []
+  if (document.content === item.content || previous.some((d) => d.content === item.content)) return
   // A backup is never a write baseline. Preserve it as a separate, read-only earlier draft.
   const draft = {
     path: surface.path,
     content: item.content,
     revision: item.revision ?? fileUploadRevision(new TextEncoder().encode(item.content))
   }
-  useAppStore.setState((current) => {
-    const previous = current.retainedDocumentDrafts[key] ?? []
-    if (previous.some((d) => d.content === draft.content) || current.documents[key]?.content === draft.content)
-      return current
-    return { retainedDocumentDrafts: { ...current.retainedDocumentDrafts, [key]: [...previous, draft] } }
+  setAuthoredWorkbench({
+    retainedDocumentDrafts: {
+      ...state.retainedDocumentDrafts,
+      [key]: [...previous, draft]
+    }
   })
 }
