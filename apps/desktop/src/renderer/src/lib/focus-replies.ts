@@ -1,4 +1,4 @@
-import { publicFinalReplyText, conversationItemRef, conversationPromptReply, rereadConversationReply, conversationRevision, projectConversationWindow, type ConversationItemRef, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import { publicFinalReplyText, conversationItemRef, conversationPromptReplies, conversationPromptReply, rereadConversationReply, conversationRevision, projectConversationWindow, type ConversationItemRef, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { readTemporaryConversation } from '@agentmux/client-ui/read-conversation-frame'
 import { useAppStore, type AppState } from '../store'
@@ -92,9 +92,7 @@ export type EarlierQuery = {
   sourceHostId: string
 }
 
-function answerFor(sourceHostId: string, records: Parameters<typeof conversationPromptReply>[0],
-  key: PromptKey, result: NativeResult) {
-  const reply = conversationPromptReply(records, key, result)
+function answerFor(sourceHostId: string, key: PromptKey, reply: ReturnType<typeof conversationPromptReply>) {
   if (reply.state !== 'reply') return reply
   const record = { hostId: sourceHostId, agentSessionId: key.agentSessionId, source: reply.source }
   return { state: 'reply' as const, text: reply.text, location: { record, revision: conversationRevision([record, reply.text]) } }
@@ -168,29 +166,38 @@ export async function readQueryReply(item: QueryRecipient, sources: readonly Foc
     if (!target) return
     try {
       const record = await api.sessions.inspectSubmission(target, key)
-      if (record?.agentSessionId === sid && record.run.runId === input.runId && record.admission?.submissionId === input.operationId)
-        return record
+      if (record?.agentSessionId === sid && record.run.runId === input.runId && record.admission?.submissionId === input.operationId) {
+        const handle = record.nativeSource?.nativeHandle
+        return { result: record.nativeResult, thread: handle && { providerId: handle.providerId, nativeSessionId: handle.sessionId } }
+      }
     } catch { /* The original conversation may independently confirm its input. */ }
   }
   const shared = windows && !source && !item.reply
-  const open = () => readTemporaryConversation(port, { ...reference, ...queryWindow,
-    ...(item.reply ? { record: item.reply.record } : { processDetails: 'deferred' }) }, signal, () => {})
-  const opening = shared ? recentWindow(windows, queryWindowKey(agent), signal, open) : open()
-  const [snapshot, submission] = await Promise.all([opening, inspect()])
+  const open = (nativeSource?: NativeSource) => readTemporaryConversation(port, { ...reference, ...queryWindow,
+    ...(nativeSource && { nativeSource }), ...(item.reply ? { record: item.reply.record } : { processDetails: 'deferred' }) }, signal, () => {})
+  const inspection = inspect()
+  const opening = shared ? recentWindow(windows, queryWindowKey(agent), signal, open).catch(async error => {
+    // The current thread can fail independently of the original retained one.
+    const thread = (await inspection)?.thread
+    if (!thread || !matchesDeriveRuntime(useAppStore.getState(), agent)) throw error
+    return recentWindow(windows, queryWindowKey(agent, thread), signal, () => open(thread))
+  }) : open()
+  const [snapshot, submission] = await Promise.all([opening, inspection])
   signal.throwIfAborted()
   if (snapshot.hostId !== reference.hostId || snapshot.agentSessionId !== sid || access?.isCurrent?.() === false ||
       !source && !matchesDeriveRuntime(useAppStore.getState(), agent)) return { state: 'unavailable' }
   const { sourceHostId } = snapshot
-  const result = submission?.nativeResult
+  const result = submission?.result
   // A retained submission may belong to a previous native thread of this Agent.
-  const original = shared ? submission?.nativeSource?.nativeHandle : undefined
-  const nativeSource = original && { providerId: original.providerId, nativeSessionId: original.sessionId }
+  const current = snapshot.scope.sources.find(s => s.kind === 'native')
+  const nativeSource = submission?.thread ?? (current && {
+    providerId: current.providerId, nativeSessionId: current.nativeSessionId })
   const earlier = (): Reading => ({ state: 'unknown', earlier: { agent, key, result, nativeSource, sourceHostId,
     group: queryWindowKey(agent, nativeSource, sourceHostId) } })
-  if (nativeSource && !snapshot.scope.sources.some(s => s.kind === 'native' && s.providerId === nativeSource.providerId &&
-      s.nativeSessionId === nativeSource.nativeSessionId)) return earlier()
+  if (shared && nativeSource && (nativeSource.providerId !== current?.providerId ||
+      nativeSource.nativeSessionId !== current?.nativeSessionId)) return earlier()
   const reading = projectConversationWindow(snapshot)
-  const reply = answerFor(sourceHostId, reading.records, key, result)
+  const reply = answerFor(sourceHostId, key, conversationPromptReply(reading.records, key, result))
   if (reply.state === 'reply') return reply
   if (shared && unresolved(reply.state)) {
     if (older(snapshot)) return earlier()
@@ -221,10 +228,12 @@ export async function readEarlierReplies(queries: readonly EarlierQuery[], signa
       ...queryWindow, processDetails: 'deferred', ...(nativeSource && { nativeSource }) }, signal, undefined, snapshot => {
       if (!current() || snapshot.hostId !== agent.hostId || snapshot.agentSessionId !== first.key.agentSessionId ||
           snapshot.sourceHostId !== sourceHostId) return false
-      const { records } = projectConversationWindow(snapshot)
+      if (nativeSource && !snapshot.scope.sources.some(source => source.kind === 'native' &&
+          source.providerId === nativeSource.providerId && source.nativeSessionId === nativeSource.nativeSessionId)) return false
+      const resolve = conversationPromptReplies(projectConversationWindow(snapshot).records, first.key.agentSessionId)
       const more = older(snapshot)
       for (const query of pending) {
-        const answer = answerFor(sourceHostId, records, query.key, query.result)
+        const answer = answerFor(sourceHostId, query.key, resolve(query.key, query.result))
         if (unresolved(answer.state) && more) continue
         pending.delete(query)
         finish(query, unresolved(answer.state) && incomplete(snapshot) ? { state: 'unavailable' } : answer)

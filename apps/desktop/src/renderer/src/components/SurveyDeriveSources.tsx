@@ -94,6 +94,8 @@ function Reply({ submission, recipient, follow, location }: {
   const answer = reading.state === 'reply' ? reading : undefined
   const { citations, sources } = submission
   const matches = useMemo(() => answer && citations ? surveyCitations(answer.text, sources) : [], [answer, citations, sources])
+  const marker = useRef<HTMLElement>(null)
+  useEffect(() => { marker.current?.scrollIntoView?.({ block: 'center' }) }, [answer])
   if (!answer) return <div className="survey-derive-check">
     {reading.state === 'checking' ? <span role="status">Checking for a reply…</span> : <>
       <span role="status">{reading.state === 'ambiguous' ? 'Could not match a reply to this request.' : 'No verified reply yet.'}</span>
@@ -101,13 +103,21 @@ function Reply({ submission, recipient, follow, location }: {
     </>}
   </div>
   const parts: ReactNode[] = []
+  const range = location && request.reply && location.revision === answer.location.revision ? location : undefined
   let cursor = 0
+  function append(text: string, end: number) {
+    if (range && range.start >= cursor && range.end <= end) {
+      parts.push(text.slice(cursor, range.start),
+        <mark ref={marker} key="original-match">{text.slice(range.start, range.end)}</mark>, text.slice(range.end, end))
+    } else parts.push(text.slice(cursor, end))
+  }
   for (const { offset, token, source } of matches) {
-    parts.push(answer.text.slice(cursor, offset), <button type="button" key={offset} className="survey-derive-citation"
+    append(answer.text, offset)
+    parts.push(<button type="button" key={offset} className="survey-derive-citation"
       title={sourceName(source)} aria-label={'Show source ' + token + ' ' + sourceName(source)} onClick={() => follow(source)}>{token}</button>)
     cursor = offset + token.length
   }
-  parts.push(answer.text.slice(cursor))
+  append(answer.text, answer.text.length)
   return <div className="survey-derive-answer">
     <div className="survey-derive-check"><strong>Agent reply</strong>
       <button type="button" onClick={() => {

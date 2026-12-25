@@ -1,3 +1,4 @@
+import { conversationRecordId } from '@agentmux/core/conversation'
 import type { SurveyDeriveRecord } from '../../../shared/survey-derive-history'
 import { useAppStore } from '../store'
 import { readEarlierReplies, readQueryReply, type EarlierQuery, type QueryReplyWindows, type Reading } from './focus-replies'
@@ -21,7 +22,10 @@ type Outcome = TaskHit | 'missingInputs' | 'missingReplies' | undefined
 function answerHit(answer: Reading, phrase: string, runId?: string): Outcome {
   if (answer.state === 'reply') {
     const excerpt = hit('Reply', answer.text, phrase)
-    return excerpt && { ...excerpt, ...(runId && { location: { ...answer.location, runId } }) }
+    if (!excerpt || !runId) return excerpt
+    // Normalization may have changed the length. Only mark a literal occurrence in the original.
+    const start = answer.text.indexOf(excerpt.match)
+    return { ...excerpt, location: { ...answer.location, runId, start, end: start + excerpt.match.length } }
   }
   if (['unknown', 'ambiguous', 'unavailable', 'edited'].includes(answer.state)) return 'missingReplies'
 }
@@ -73,8 +77,22 @@ export async function searchTaskText(tasks: readonly SearchTask[], phrase: strin
   const windows: QueryReplyWindows = new Map()
   const result: TaskResults = { checked: 0, hits: new Map(), missingInputs: 0, missingReplies: 0 }
   const groups = new Map<string, Map<EarlierQuery, SearchTask>>()
+  const owners = new Map<string, string>()
   function finish(task: SearchTask, found: Outcome) {
     signal.throwIfAborted()
+    if (typeof found === 'object' && found.location) {
+      // A page with no retained input can match two separate terminal receipts.
+      // Withdraw both claims if they identify the same original reply.
+      const { record } = found.location
+      const target = (task.record ?? task.submission)!.target
+      const id = JSON.stringify([target.runtimeId ?? target.hostId, conversationRecordId(record)])
+      const owner = owners.get(id)
+      if (owner === undefined) owners.set(id, task.id)
+      else if (owner !== task.id) {
+        if (result.hits.delete(owner)) result.missingReplies++
+        found = 'missingReplies'
+      }
+    }
     if (typeof found === 'string') result[found]++
     else if (found) result.hits.set(task.id, found)
     result.checked++

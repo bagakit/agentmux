@@ -135,4 +135,4 @@
   white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
 }
 .survey-task-hit b { font-weight: 500; font-size: var(--fs-meta); color: var(--text-2); margin-right: var(--sp-1); }
-.survey-task-hit mark { color: inherit; background: color-mix(in srgb, var(--focus-line) 28%, transparent); border-radius: var(--radius-sm); }
+.survey-task-hit mark, .survey-derive-answer mark { color: inherit; background: color-mix(in srgb, var(--focus-line) 28%, transparent); border-radius: var(--radius-sm); }

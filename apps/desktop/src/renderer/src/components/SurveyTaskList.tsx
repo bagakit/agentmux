@@ -145,10 +145,10 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
             if (event.key === 'Enter' && !searching && !incomplete && matches.length === 1) { event.preventDefault(); work.show(matches[0]!.task.id, 'from-list', results?.hits.get(matches[0]!.task.id)?.location) }
           }} />
         <button type="button" className="survey-tab-view" aria-label="Search full text" aria-pressed={fullText}
-          title="Include original requests, submitted pages and available replies"
+          title="Include saved requests, submitted pages and earlier verified replies"
           onClick={toggleText}>Full text</button>
-        <small id={hint}>{fullText ? 'Requests, submitted pages and available replies.' :
-          'Also searches requests in this window.'}</small>
+        <small id={hint}>{fullText ? 'Requests, submitted pages and verified replies.' :
+          'Use Full text for saved requests and replies.'}</small>
       </div>
       {!archived && <div className="survey-task-filters" role="group" aria-label="Filter Derive tasks">
         {categories.map(name => <button key={name} type="button" aria-pressed={category === name}
