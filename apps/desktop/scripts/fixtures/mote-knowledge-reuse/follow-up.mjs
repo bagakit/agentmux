@@ -120,55 +120,33 @@ function review(pages) {
 }
 
 // Counterfactual replays are separate from observed follow-ups. Never infer a user correction from a miss.
-function* examples(open) {
-  const fixtures = file => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
-  const cases = fixtures('./daily-cases.json')
-  if (open) {
-    const notes = new Map(cases.map(r => [r.rule, r.note]))
-    for (const { rule, task, boundary, pass } of fixtures('./open-daily.json')) {
-      assert.ok(tag(notes.get(rule)) && tag(task) && tag(pass))
-      yield { rule, note: notes.get(rule), task, boundary, number: boundary ? 2 : 1 }
-    }
-    return
-  }
-  for (const { rule, note, tasks } of cases) {
-    assert.equal(tasks.length, 3)
-    for (const [i, [task, a, b, expected]] of tasks.entries()) {
-      assert.ok(tag(rule) && tag(note) && tag(task) && tag(a) && tag(b) && a !== b && ['甲', '乙'].includes(expected))
-      yield { rule, note, task: task + '\n甲 ' + a + '\n乙 ' + b, expected, boundary: i === 2, number: i + 1 }
-    }
-  }
-}
-
-function daily(answers, open = false) {
+function daily(answers) {
+  const cases = JSON.parse(readFileSync(new URL('./open-daily.json', import.meta.url), 'utf8'))
   const jobs = [], threads = new Set()
   const responses = new Map(answers?.map(row => [row.id, row]))
   const totals = {}
-  const instruction = open ? '根据所给材料直接交付，不调用工具。\n' :
-    '请做当前工作。按现有材料从两种做法中选一项，给出一句话依据。禁止调用工具。\n'
-  for (const { rule, note, task, expected, boundary, number } of examples(open)) {
-    const [before, after] = ['', '本项目早前记录：' + note + '\n'].map(context => {
-      const prompt = instruction + context + task
-      const id = ref(prompt)
-      jobs.push({ id, prompt })
-      if (!answers) return
-      const row = responses.get(id)
-      assert.ok(row && tag(row.thread) && !threads.has(row.thread), 'Missing answer, changed prompt or reused thread')
-      threads.add(row.thread)
-      if (open) {
+  for (const [rule, pair] of Object.entries(cases)) {
+    for (const group of ['apply', 'boundary']) {
+      const { task, pass } = pair[group]
+      assert.ok([rule, pair.note, task, pass].every(tag))
+      const [before, after] = ['', '本项目早前记录：' + pair.note + '\n'].map(context => {
+        const prompt = '根据所给材料直接交付，不调用工具。\n' + context + task
+        const id = ref(prompt)
+        jobs.push({ id, prompt })
+        if (!answers) return
+        const row = responses.get(id)
+        assert.ok(row && tag(row.thread) && !threads.has(row.thread), 'Missing answer, changed prompt or reused thread')
+        threads.add(row.thread)
         assert.ok(tag(row.proof) && ['right', 'wrong'].includes(row.first), 'Check the first deliverable against the rubric')
         return row.first === 'right'
-      }
-      assert.ok(['甲', '乙'].includes(row.choice))
-      return row.choice === expected
-    })
-    if (!answers) continue
-    const group = boundary ? 'boundary' : 'apply'
-    const score = totals[group] ??= { tasks: 0, baseline: 0, withNote: 0, wins: [], losses: [] }
-    score.tasks++
-    score.baseline += Number(before)
-    score.withNote += Number(after)
-    if (before !== after) (after ? score.wins : score.losses).push([rule, number])
+      })
+      if (!answers) continue
+      const score = totals[group] ??= { tasks: 0, baseline: 0, withNote: 0, wins: [], losses: [] }
+      score.tasks++
+      score.baseline += Number(before)
+      score.withNote += Number(after)
+      if (before !== after) (after ? score.wins : score.losses).push([rule, group === 'apply' ? 1 : 2])
+    }
   }
   assert.equal(new Set(jobs.map(j => j.id)).size, jobs.length)
   if (!answers) return jobs.sort((a, b) => a.id.localeCompare(b.id))
@@ -178,29 +156,20 @@ function daily(answers, open = false) {
 
 function test() {
   const jobs = daily()
-  const answers = jobs.map(({ id }) => ({ id, thread: id, choice: '甲' }))
-  const uniform = daily(answers)
-  assert.equal(uniform.apply.tasks, 24)
-  assert.equal(uniform.boundary.tasks, 12)
-  assert.deepEqual(uniform.apply.wins, [])
-  // The same preview task changes only in the history arm. Reversing the change must register a loss.
-  const probe = jobs.find(job => job.prompt.includes('本项目早前记录：') && job.prompt.includes('重新打包预览甲。'))
-  const flip = choice => answers.map(row => ({ ...row, choice: row.id === probe.id ? choice : choice === '甲' ? '乙' : '甲' }))
-  assert.deepEqual(daily(flip('乙')).apply.wins, [['preview', 1]])
-  assert.deepEqual(daily(flip('甲')).apply.losses, [['preview', 1]])
+  assert.equal(jobs.length, 48)
+  assert.ok(jobs.every(job => !('pass' in job)))
+  const answers = jobs.map(({ id, prompt }) => ({ id, thread: id, proof: ref(id),
+    first: prompt.includes('本项目早前记录：') ? 'right' : 'wrong' }))
+  const scores = daily(answers)
+  assert.equal(scores.apply.wins.length, 12)
+  assert.equal(scores.boundary.wins.length, 12)
+  const reversed = daily(answers.map(r => ({ ...r, first: r.first === 'right' ? 'wrong' : 'right' })))
+  assert.deepEqual(reversed.apply.losses, scores.apply.wins)
+  assert.deepEqual(reversed.boundary.losses, scores.boundary.wins)
   assert.throws(() => daily(answers.slice(1)), /Missing/)
   assert.throws(() => daily([{ ...answers[0], thread: answers[1].thread }, ...answers.slice(1)]), /reused/)
-
-  const open = daily(undefined, true)
-  assert.equal(open.length, 24)
-  assert.ok(open.every(job => !job.prompt.includes('\n甲 ') && !('pass' in job)))
-  const reviewed = open.map(({ id, prompt }) => ({ id, thread: id, proof: ref(id),
-    first: prompt.includes('本项目早前记录：') ? 'right' : 'wrong' }))
-  const scores = daily(reviewed, true)
-  assert.equal(scores.apply.wins.length, 8)
-  assert.equal(scores.boundary.wins.length, 4)
-  assert.throws(() => daily([{ ...reviewed[0], proof: '' }, ...reviewed.slice(1)], true), /first deliverable/)
-  assert.throws(() => daily([{ ...reviewed[0], first: undefined }, ...reviewed.slice(1)], true), /first deliverable/)
+  for (const patch of [{ proof: '' }, { first: undefined }])
+    assert.throws(() => daily([{ ...answers[0], ...patch }, ...answers.slice(1)]), /first deliverable/)
 
   const item = { agentSessionId: 's', deliveryStatus: 'complete', author: { kind: 'human' }, source: { kind: 'captured' }, content: 'private material' }
   const since = new Date(86_400_000).toISOString()
@@ -287,10 +256,10 @@ function test() {
 
 const [mode, ...args] = process.argv.slice(2)
 if (mode === '--self-test') test()
-else if (['--daily', '--open'].includes(mode) && args.length <= 1) {
+else if (mode === '--open' && args.length <= 1) {
   const answers = args.length ? JSON.parse(readFileSync(args[0], 'utf8')) : undefined
   if (args.length) assert.ok(Array.isArray(answers))
-  console.log(JSON.stringify(daily(answers, mode === '--open'), null, 2))
+  console.log(JSON.stringify(daily(answers), null, 2))
 } else if (mode === '--window' && args.length === 4) {
   const raw = readFileSync(0, 'utf8')
   let reply
@@ -298,4 +267,4 @@ else if (['--daily', '--open'].includes(mode) && args.length <= 1) {
   console.log(JSON.stringify(intake(reply, ...args), null, 2))
 } else if (mode === '--review' && args.length) {
   console.log(JSON.stringify(review(args.map(path => JSON.parse(readFileSync(path, 'utf8')))), null, 2))
-} else throw Error('Use --window HOST SESSION RULE SINCE < history, --review PAGE..., --daily [ANSWERS], --open [GRADES], or --self-test')
+} else throw Error('Use --window HOST SESSION RULE SINCE < history, --review PAGE..., --open [GRADES], or --self-test')
