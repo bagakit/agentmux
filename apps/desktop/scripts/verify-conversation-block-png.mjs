@@ -37,7 +37,7 @@ try {
     const matches = []
     for (const file of scripts) {
       const path = join(assets, file), original = await readFile(path, 'utf8')
-      if (original.includes(needle)) matches.push({path, original})
+      if (typeof needle === 'string' ? original.includes(needle) : needle.test(original)) matches.push({path, original})
     }
     assert.equal(matches.length, 1, 'one compiled mutation target: ' + needle)
     const [{path, original}] = matches
@@ -49,7 +49,9 @@ try {
     await writeFile(path, original)
   }
   await rejectMutation('previewMarkdownPng: setPng', 'previewMarkdownPng: undefined', /Original Conversation table must offer Export as PNG/)
+  await rejectMutation(/\.copy\(node\d*\.source\)/, '.copy("changed")', /Default copy preserves the selected Markdown source/)
   await rejectMutation('.map(spreadsheetCell)', '.slice(1).map(spreadsheetCell)', /Copy includes only the chosen table and preserves every cell/)
+  await rejectMutation(/\w+\.prepareMarkdownPngCopy\(block\(\), signal\)/, 'Promise.resolve(async () => true)', /Rejected image write offers image retry/)
   await rejectMutation('fillText("AMUX",', 'fillText("",', /One AMUX signature per exported block/)
   const current = probe('current')
   assert.equal(current.status,0,current.stderr)

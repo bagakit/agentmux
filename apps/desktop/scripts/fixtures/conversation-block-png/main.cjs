@@ -35,7 +35,11 @@ app.whenReady().then(async () => {
     if (outputMode==='error') return {status:'failed',message:'Destination unavailable'}
     return exportScreenshotPng(image,{capturedAt},{chooseFile:async()=>outputMode==='cancel'?null:join(out,subject+'.png'),writeFile:async(p,b)=>{await writeScreenshotFile(p,b);saves++},resize:()=>{throw Error('unexpected resize')}})
   })
-  ipcMain.handle('block-png:copy',(_event,image)=>{copied=image})
+  let imageWrites = 0, directPng
+  ipcMain.handle('block-png:copy',(_event,image)=>{
+    if (++imageWrites === 1) throw Error('Private image clipboard busy')
+    copied=image
+  })
   const writes = []
   ipcMain.handle('block-png:text', (_event, text) => {
     writes.push(text)
@@ -49,13 +53,24 @@ app.whenReady().then(async () => {
     await wait('!!window.pngScene && !!document.querySelector(".md-table")','actual Conversation renderer mounted')
     assert.ok(await run(`!!document.querySelector('[aria-label="Export table as PNG"]')`),'Original Conversation table must offer Export as PNG')
       const capture = async(name) => {if (mode !== 'current') return; await delay(70);await writeFile(join(out,name+'.png'),(await win.webContents.capturePage()).toPNG())}
-      const copy = '[aria-label="Copy table"]'
+      const copy = '[aria-label="复制 Markdown 源码"]'
       const copyState = `document.querySelector('${copy}').dataset.copyState`
+      const formats = '[aria-label="更多复制格式"]'
+      const menu = 'document.querySelector("[role=menu]")'
+      const key = async (key, windowsVirtualKeyCode) => {
+        for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+          {type,key,code:key,windowsVirtualKeyCode,...(type==='keyDown' && key==='Enter' ? {text:'\r'} : {})})
+      }
+      const openFormats = async () => {
+        await click(formats)
+        await wait(`${menu}?.querySelectorAll("[role=menuitem]").length === 3`, 'Markdown, image and spreadsheet options')
+      }
       await run('pngScene.show("comparison")')
       await wait('document.querySelectorAll(".md-table").length === 2', 'Two tables in the same reply')
       assert.equal(await run(`document.querySelectorAll('${copy}').length`), 2, 'Each table offers its own copy action')
       await run('pngScene.updateThemeSelection({appAppearance:"dark"})')
       assert.ok(await run('[...document.querySelectorAll(".md-table-scroll")].every(e=>e.scrollWidth<=e.clientWidth+1)'), 'Both examples fit the wide reading column')
+      assert.ok(await run('[...document.querySelectorAll(".md-table tbody tr")].every(row=>row.clientHeight <= row.closest("table").querySelector("thead tr").clientHeight+1)'), 'The controls do not force either example to wrap')
       await capture('comparison-dark')
       if (mode === 'current') {
         const row = '.md-table tbody tr:nth-child(3)'
@@ -67,30 +82,48 @@ app.whenReady().then(async () => {
       }
       await click(copy)
       await wait(`${copyState} === "failed"`, 'failed clipboard receipt must allow retry')
-      assert.ok(await run(`document.querySelector('${copy} [role=status]').getBoundingClientRect().left >= document.querySelector('.md-table-scroll').getBoundingClientRect().right`), 'Retry does not cover the last column')
+      assert.ok(await run(`document.querySelector('.md-table-feedback button').getBoundingClientRect().left >= document.querySelector('.md-table-scroll').getBoundingClientRect().right`), 'Retry does not cover the last column')
       await capture('copy-failed')
       await click(copy)
       await wait(`${copyState} === "copied"`, 'successful clipboard receipt')
-      const expected = '操作\t应发送\t实际发送\tmacOS\n按上键\t03 00\t03\t丢弃\n松开按键\t00 00\t00\t丢弃\n同时按两个键\t03 0B\t03 0B\t正常接收\n语音键\t独立协议\t正常\t正常接收'
-      assert.deepEqual(writes, [expected, expected], 'Copy includes only the chosen table and preserves every cell')
+      const [expected,,second] = (await run('pngScene.comparison')).split('\n\n')
+      assert.deepEqual(writes, [expected, expected], 'Default copy preserves the selected Markdown source')
       await capture('copy-confirmed')
       await click(copy, 1)
       await wait(`document.querySelectorAll('${copy}')[1].dataset.copyState === 'copied'`, 'Second table is independent')
-      assert.equal(writes[2], '方案\t可行性\n官方 OTA 升级\t可以检查，需要配对 Chromecast with Google TV\n降级到已知正常的 26.2\t未找到可靠的固件包和降级工具\n直接通过 Mac 刷写\t未找到成熟方案\n软件兼容\t值得继续，上游已有成功案例')
+      assert.equal(writes[2], second)
       await wait(`[...document.querySelectorAll('${copy}')].every(b=>b.dataset.copyState === 'idle')`, 'Both actions return to Copy')
+      await openFormats()
+      assert.ok(await run(`${menu}.getBoundingClientRect().left >= document.querySelector(".md-table-scroll").getBoundingClientRect().right`),'Use the space beside a short table')
+      await capture('formats-dark')
+      await click('[role=menuitem]', 2)
+      await wait(`!${menu} && ${copyState} === "copied"`, 'Choosing TSV dismisses the menu')
+      assert.equal(writes[3], '操作\t应发送\t实际发送\tmacOS\n按上键\t03 00\t03\t丢弃\n松开按键\t00 00\t00\t丢弃\n同时按两个键\t03 0B\t03 0B\t正常接收\n语音键\t独立协议\t正常\t正常接收', 'Copy includes only the chosen table and preserves every cell')
+      await wait(`${copyState} === "idle"`, 'TSV selection expires')
       await run('pngScene.updateThemeSelection({appAppearance:"light"})')
       await capture('comparison-light')
       win.setContentSize(390, 720)
       const scroller = 'document.querySelector(".md-table-scroll")'
       await wait(`${scroller}.hasAttribute('data-scroll-end')`, 'Narrow table should have its own keyboard scrolling')
+      assert.ok(await run(`document.querySelector(".md-table-actions").getBoundingClientRect().bottom <= ${scroller}.getBoundingClientRect().top`), 'Narrow controls leave the full width to the table')
       await capture('narrow-light')
+      await run(`document.querySelector('${formats}').focus()`)
+      await key('ArrowDown',40)
+      await wait('document.activeElement.textContent.includes("Markdown") && document.activeElement.getAttribute("role")==="menuitem"', 'Keyboard opens on Markdown')
+      await key('ArrowDown',40)
+      await wait('document.activeElement.textContent.includes("PNG")', 'Image option accessible')
+      await capture('formats-narrow-light')
+      await key('Escape',27)
+      await wait(`!${menu} && document.activeElement.matches('${formats}')`, 'Escape restores the trigger')
+      assert.equal(writes.length,4)
+      assert.equal(imageWrites,0)
       await run(`pngScene.updateThemeSelection({appAppearance:"dark"}); ${scroller}.scrollLeft = ${scroller}.scrollWidth;
         document.querySelector('${copy}').focus()`)
       await wait(`${scroller}.hasAttribute('data-scroll-start') && !${scroller}.hasAttribute('data-scroll-end')`, 'Scrolled to last column')
       await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'})
       await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
       await wait('document.activeElement.dataset.copyState === "copied"', 'Keyboard copy retains focus')
-      assert.equal(writes[3], expected, 'Hidden columns remain in the copied data')
+      assert.equal(writes[4], expected, 'Default stays Markdown after TSV including hidden columns')
       assert.ok(await run(`${scroller}.scrollLeft > 0 && document.body.scrollWidth <= innerWidth`))
       assert.equal(await run('pngScene.painted.length'), 0, 'Copying the table never renders a PNG')
       await capture('narrow-dark')
@@ -109,7 +142,41 @@ app.whenReady().then(async () => {
         if(subject==='diagram') await wait('!!document.querySelector(".md-diagram-image__thumb")?.naturalWidth','real Mermaid source must render')
         await delay(100)
         assert.equal(await run('pngScene.painted.length'),0,'No offscreen PNG text layout for unrelated messages or before action')
-        if(subject==='table' && !unrelated) await capture('conversation-before')
+        if(subject==='table' && !unrelated) {
+          await capture('conversation-before')
+          await openFormats()
+          await click('[role=menuitem]',1)
+          await wait(`!${menu} && ['copied','failed'].includes(${copyState})`, 'Image receipt')
+          assert.equal(await run(copyState),'failed','Rejected image write offers image retry')
+          assert.equal(await run('document.querySelector(".md-table-feedback button").textContent'),'重试图片')
+          await capture('image-failed')
+          if (mode === 'current') {
+            await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]})
+            await run(`document.querySelector(".md-table-copy").addEventListener("animationstart", event => {
+              const confirmation = event.target.getAnimations().find(animation=>animation.animationName==='conversation-copy-confirm')
+              if (confirmation) {
+                confirmation.pause()
+                confirmation.currentTime = confirmation.effect.getTiming().duration / 2
+                pngScene.confirmation = confirmation
+              }
+            })`)
+          }
+          await click('.md-table-feedback button')
+          await wait(`${copyState} === 'copied'`, 'Retry delivers the same format')
+          if (mode === 'current') {
+            await wait('!!pngScene.confirmation', 'Actual success animation reaches its midpoint')
+            await capture('image-confirming')
+            await run('pngScene.confirmation.play()')
+            await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+          }
+          assert.equal(imageWrites,2)
+          assert.equal(saves,0)
+          assert.equal(writes.length,5)
+          assert.ok(await run('!document.querySelector("dialog")'), 'Direct copy bypasses preview')
+          directPng = Buffer.from(copied.dataUrl.split(',')[1],'base64')
+          await capture('image-copied')
+          await run('pngScene.painted.length=0')
+        }
         if(subject==='diagram') failRender=true
         if(subject==='table') {
           await run(`document.querySelector(${JSON.stringify(action)}).focus()`)
@@ -136,6 +203,10 @@ app.whenReady().then(async () => {
         await click('dialog [aria-label="Save PNG"]')
         await wait('document.querySelector("dialog").innerText.includes("PNG saved")','authoritative file receipt')
         const bytes = await readFile(join(out,subject+'.png')), size=nativeImage.createFromBuffer(bytes).getSize()
+        if (subject==='table' && !unrelated) {
+          assert.ok(directPng.equals(bytes), 'Image menu and preview share the same PNG bytes')
+          report.directImage = {bytes:directPng.length, retried:true, preview:false}
+        }
         assert.ok(size.width>=600 && size.height>=100,'decoded PNG dimensions')
         await run(`(${findButton}).click()`)
         await wait('document.querySelector("dialog").innerText.includes("PNG copied")','clipboard receipt')

@@ -27,19 +27,31 @@ const content = '| Name | Link | Detail |\n| --- | --- | --- |\n| Original | [Op
 const open = vi.fn()
 async function render(visible = true) { await act(async () => root.render(<AgentMarkdown content={content} visible={visible} openHttpLink={open} />)) }
 
-it('copies only cell text, protects field boundaries and ignores a late receipt for the previous table', async () => {
-  let finish!: (ok: boolean) => void
-  const copyText = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve }))
-  const platform: ClientUiPlatform = { copyText, previewMarkdownPng: vi.fn(), overlayContainer: () => document.body,
+function tableControls(copyText: ClientUiPlatform['copyText'], prepareMarkdownPngCopy?: ClientUiPlatform['prepareMarkdownPngCopy']) {
+  const platform: ClientUiPlatform = { copyText, ...(prepareMarkdownPngCopy && { prepareMarkdownPngCopy }), previewMarkdownPng: vi.fn(), overlayContainer: () => document.body,
     bindComposerFocus: () => () => {}, renderMessageAvatar: () => null, renderProjectIcon: () => null,
     renderProjectLabel: () => null, renderIcon: () => null }
   const show = (value: string, readOnly = false) => act(async () => root.render(<ClientUiProvider platform={platform}>
     <AgentMarkdown content={value} exportBlocks readOnly={readOnly} openHttpLink={open} />
   </ClientUiProvider>))
-  const copy = () => host.querySelector<HTMLButtonElement>('[aria-label="Copy table"]')
-  await show('| Label | Value | Empty |\n| --- | --- | --- |\n| **[Link](https://example.com)** | a\tb"c | |')
+  const copy = () => host.querySelector<HTMLButtonElement>('[aria-label="复制 Markdown 源码"]')
+  async function choose(format: string) {
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="更多复制格式"]')!
+    await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    const option = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(item => item.textContent?.includes(format))
+    await act(async () => option!.click())
+  }
+  return { show, copy, choose, platform }
+}
+
+it('copies the original Markdown of only this table and ignores a late receipt for the previous table', async () => {
+  let finish!: (ok: boolean) => void
+  const copyText = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve }))
+  const { show, copy, platform } = tableControls(copyText)
+  const original = '| **Label** |  Value | Empty |\r\n| :--- | ---: | :---: |\r\n| [Link](https://example.com) | a\\|b `c` | |'
+  await show('Before\r\n\r\n' + original + '\r\n\r\nAfter')
   await act(async () => { copy()!.click(); copy()!.click() })
-  expect(copyText).toHaveBeenCalledExactlyOnceWith('Label\tValue\tEmpty\nLink\t"a\tb""c"\t', expect.any(Function))
+  expect(copyText).toHaveBeenCalledExactlyOnceWith(original, expect.any(Function))
   expect(copy()?.getAttribute('aria-busy')).toBe('true')
   expect(platform.previewMarkdownPng).not.toHaveBeenCalled()
   await show(content)
@@ -48,6 +60,40 @@ it('copies only cell text, protects field boundaries and ignores a late receipt 
   await show(content, true)
   expect(copy()).toBeNull()
   expect(host.querySelector('[aria-label="Export table as PNG"]')).toBeNull()
+})
+
+it('keeps a nested table usable as standalone Markdown', async () => {
+  const copyText = vi.fn(async () => true)
+  const { show, copy } = tableControls(copyText)
+  await show(content.split('\n').map(row => '> ' + row).join('\n'))
+  await act(async () => copy()!.click())
+  expect(copyText).toHaveBeenCalledExactlyOnceWith(content, expect.any(Function))
+})
+
+it('preserves spreadsheet field boundaries on request without changing the default', async () => {
+  const copyText = vi.fn(async () => true)
+  const { show, choose, copy } = tableControls(copyText)
+  const source = '| Label | Value | Empty |\n| --- | --- | --- |\n| **[Link](https://example.com)** | a\tb"c | |'
+  await show(source)
+  await choose('TSV')
+  expect(copyText).toHaveBeenCalledExactlyOnceWith('Label\tValue\tEmpty\nLink\t"a\tb""c"\t', expect.any(Function))
+  await act(async () => copy()!.click())
+  expect(copyText).toHaveBeenLastCalledWith(source, expect.any(Function))
+})
+
+it('discards a prepared image when the original table is replaced', async () => {
+  let finish!: (write: () => Promise<boolean>) => void
+  const write = vi.fn(async () => true)
+  const prepare = vi.fn(() => new Promise<() => Promise<boolean>>(resolve => { finish = resolve }))
+  const { show, choose, copy, platform } = tableControls(vi.fn(), prepare)
+  await show(content)
+  await choose('PNG')
+  expect(copy()?.dataset.copyState).toBe('copying')
+  await show(content.replace('Original', 'Updated'))
+  await act(async () => finish(write))
+  expect(write).not.toHaveBeenCalled()
+  expect(platform.previewMarkdownPng).not.toHaveBeenCalled()
+  expect(copy()?.dataset.copyState).toBe('idle')
 })
 
 it('adds native access only to an overflowing original table and retains every cell and link', async () => {

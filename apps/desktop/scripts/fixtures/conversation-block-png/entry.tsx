@@ -67,5 +67,5 @@ function show(kind: string, unrelated = 0) {
       speaker={{role:'agent', id:'reader-session'}} content={'Other message ' + i + '\n\n| Item | Result |\n| --- | --- |\n| Other | Ready |'} />)}
   </main></DesktopClientUiProvider>)
 }
-Object.assign(window, { pngScene:{ show, painted, updateThemeSelection } })
+Object.assign(window, { pngScene:{ show, painted, updateThemeSelection, comparison: samples.comparison } })
 show('table')
