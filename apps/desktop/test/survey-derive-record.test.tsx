@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { SurveyDeriveRecord } from '../src/shared/survey-derive-history'
-import { SurveyDeriveReceipt } from '../src/renderer/src/components/SurveyDeriveWorkspace'
+import { searchTaskText } from '../src/renderer/src/lib/survey-task-search'
+import { SurveyDeriveReceipt, SurveyDeriveWorkspace, useSurveyDerive, type Workspace } from '../src/renderer/src/components/SurveyDeriveWorkspace'
 import { api } from '../src/renderer/src/lib/api'
 import * as replies from '../src/renderer/src/lib/focus-replies'
 import { browserPrompt } from '../src/renderer/src/lib/survey-batch'
@@ -191,4 +192,194 @@ it('discards a late archive result when a different original operation is opened
   await act(async () => late.resolve({ entries: [{ ownerKey: id, entry: archived(submitted.prompt) }], nextCursor: null }))
   await settle()
   expect(dom.container.textContent).toBe('unavailable')
+})
+
+let workspace: Workspace
+function Tasks({ scope }: { scope: string }) {
+  workspace = useSurveyDerive(scope, scope, new Map(), scope, true)
+  return <SurveyDeriveWorkspace work={workspace} visible onPage={locate} />
+}
+const search = () => dom.container.querySelector<HTMLInputElement>('[aria-label="Search tasks"]')!
+const full = '[aria-label="Search full text"]'
+const passage = () => dom.container.querySelector('.survey-task-hit')
+const active = () => dom.container.querySelector('.survey-task-list')?.getAttribute('aria-busy')
+async function list(scope = 'profile') {
+  await dom.render(<Tasks scope={scope} />)
+  await act(async () => workspace.show('history'))
+}
+async function typeSearch(text: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search(), text)
+    search().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+async function resultsReady() {
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 12)) })
+    expect(active()).toBe('false')
+  }, { timeout: 3500 })
+}
+
+it('searches verified cold content explicitly, highlights the exact field and targets only the visible saved result', async () => {
+  const original = task('Read ＬＡＫＥ　岸边 \n  笔记 📝')
+  const record = (await surveyDeriveRecord('profile', original, 1))!
+  const history = vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValue([
+    { ...record, operationId: 'elsewhere', organization: 'archived' }, record])
+  const archive = vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({
+    entries: [{ ownerKey: id, entry: archived(original.prompt) }], nextCursor: null })
+  const reply = vi.spyOn(replies, 'readQueryReply').mockResolvedValue({ state: 'reply', text: 'Reviewed the canyon.',
+    location: { record: { hostId: target.hostId, agentSessionId: id, source: { kind: 'native', providerId: 'codex',
+      nativeSessionId: 'saved', recordId: 'answer' } }, revision: 'reviewed' } })
+  await list()
+  await typeSearch('lake 岸边  笔记')
+  expect(dom.container.querySelector('.survey-task')).toBeNull()
+  expect(archive).not.toHaveBeenCalled()
+  await dom.click(full)
+  expect(active()).toBe('true')
+  expect(dom.container.textContent).not.toContain('No matching tasks')
+  await resultsReady()
+  expect(archive).toHaveBeenCalledExactlyOnceWith({ ownerKey: id, operationId, limit: 2 })
+  expect(passage()?.textContent).toContain('Request')
+  expect(passage()?.querySelector('mark')?.textContent).toBe('LAKE 岸边 笔记')
+  expect(reply).not.toHaveBeenCalled()
+  await typeSearch('sec')
+  await typeSearch('source 2')
+  await resultsReady()
+  expect(archive).toHaveBeenCalledTimes(2)
+  expect(passage()?.textContent).toContain('Page 2')
+  expect(reply).not.toHaveBeenCalled()
+  await typeSearch('canyon')
+  await resultsReady()
+  expect(passage()?.textContent).toContain('Reply')
+  expect(passage()?.querySelector('mark')?.textContent).toBe('canyon')
+  expect(reply).toHaveBeenCalledWith(expect.objectContaining({ input: { operationId, runId } }), [], expect.anything(), expect.any(Map))
+  await dom.press('a', { ctrlKey: true }, dom.container.querySelector<HTMLElement>('.survey-task')!)
+  expect(dom.container.querySelectorAll('.survey-task-pick input:checked')).toHaveLength(1)
+  await typeSearch('Read 🦊')
+  await resultsReady()
+  expect(dom.container.querySelector('.survey-task')).toBeNull()
+  expect(dom.container.querySelectorAll('.survey-task-pick input:checked')).toHaveLength(0)
+  expect(history).toHaveBeenCalledTimes(1)
+})
+
+it('distinguishes unverified replies and mismatched inputs, retries and invalidates a changed original', async () => {
+  const original = task('Private Alps')
+  const record = (await surveyDeriveRecord('profile', original, 1))!
+  vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValue([record])
+  const archive = vi.spyOn(api.ui, 'readWorkbenchInputArchive')
+    .mockResolvedValueOnce({ entries: [{ ownerKey: id, entry: archived(original.prompt + '!') }], nextCursor: null })
+    .mockResolvedValue({ entries: [{ ownerKey: id, entry: archived(original.prompt) }], nextCursor: null })
+  const reply = vi.spyOn(replies, 'readQueryReply').mockResolvedValue({ state: 'unknown' })
+  await list()
+  await dom.click(full)
+  await typeSearch('alps')
+  await resultsReady()
+  expect(dom.container.textContent).toContain('Unavailable requests')
+  expect(passage()).toBeNull()
+  expect(reply).not.toHaveBeenCalled()
+  await dom.click('.survey-task-feedback button')
+  await resultsReady()
+  expect(passage()?.textContent).toContain('Private Alps')
+  await act(async () => useAppStore.setState({ agentSteerQueues: { unrelated: [archived('other')] } }))
+  expect(active()).toBe('false')
+  await act(async () => useAppStore.setState({ agentSteerQueues: { [id]: [archived('edited')] } }))
+  expect(passage()).toBeNull()
+  await resultsReady()
+  expect(dom.container.textContent).toContain('Unavailable requests')
+  expect(archive).toHaveBeenCalledTimes(2)
+  await act(async () => useAppStore.setState({ agentSteerQueues: {} }))
+  await typeSearch('unknown answer')
+  await resultsReady()
+  expect(dom.container.textContent).toContain('Unverified replies')
+  expect(dom.container.textContent).not.toContain('No matching tasks')
+})
+
+it('never admits a stale search or opens a provisional single result across Profiles', async () => {
+  const original = task('Orchid')
+  const record = (await surveyDeriveRecord('profile', original, 1))!
+  vi.spyOn(api.ui, 'surveyDeriveHistory').mockImplementation(async profile => profile === 'profile'
+    ? [{ ...record, operationId: 'other', title: 'Orchid' }, record] : [])
+  const page = Promise.withResolvers<Awaited<ReturnType<typeof api.ui.readWorkbenchInputArchive>>>()
+  const read = vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockReturnValue(page.promise)
+  await list()
+  await typeSearch('orchid')
+  await dom.click(full)
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+  expect(active()).toBe('true')
+  await dom.press('Enter', {}, search())
+  expect(search()).toBeTruthy()
+  await list('different')
+  await act(async () => page.resolve({ entries: [{ ownerKey: id, entry: archived(original.prompt) }], nextCursor: null }))
+  expect(search().value).toBe('')
+  expect(dom.container.textContent).not.toContain('Orchid')
+  expect(dom.container.querySelector(full)?.getAttribute('aria-pressed')).toBe('false')
+})
+
+it('bounds original reads and stops advancing a large archived result set immediately after cancellation', async () => {
+  const record = (await surveyDeriveRecord('profile', task(), 1))!
+  const tasks = Array.from({ length: 200 }, (_, i) => ({ id: String(i), submission: undefined,
+    record: { ...record, operationId: 'archived-' + i, organization: 'archived' as const } }))
+  const page = Promise.withResolvers<Awaited<ReturnType<typeof api.ui.readWorkbenchInputArchive>>>()
+  const read = vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockReturnValue(page.promise)
+  const controller = new AbortController()
+  const result = searchTaskText(tasks, 'anything', controller.signal)
+  expect(read).toHaveBeenCalledTimes(3)
+  controller.abort()
+  page.resolve({ entries: [], nextCursor: null })
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
+it('holds composition until committed and removes a stale reply when the original Agent disappears', async () => {
+  const original = task('River')
+  const record = (await surveyDeriveRecord('profile', original, 1))!
+  vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValue([record])
+  const archive = vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({
+    entries: [{ ownerKey: id, entry: archived(original.prompt) }], nextCursor: null })
+  const reply = vi.spyOn(replies, 'readQueryReply').mockResolvedValue({ state: 'reply', text: '杭州。',
+    location: { record: { hostId: target.hostId, agentSessionId: id, source: { kind: 'native', providerId: 'codex',
+      nativeSessionId: 'saved', recordId: 'answer' } }, revision: 'reviewed' } })
+  await list()
+  await dom.click(full)
+  await act(async () => { search().dispatchEvent(new Event('compositionstart', { bubbles: true })) })
+  await typeSearch('hangzhou')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 320)) })
+  expect(archive).not.toHaveBeenCalled()
+  await typeSearch('杭州')
+  await act(async () => { search().dispatchEvent(new Event('compositionend', { bubbles: true })) })
+  await resultsReady()
+  expect(passage()?.textContent).toContain('杭州')
+  await act(async () => useAppStore.setState({ sessions: [] }))
+  expect(passage()).toBeNull()
+  await resultsReady()
+  expect(reply).toHaveBeenCalledTimes(1)
+  expect(dom.container.textContent).toContain('Unverified replies')
+  await typeSearch('river')
+  await resultsReady()
+  expect(passage()?.textContent).toContain('River')
+})
+
+it('exposes partial matches, stops without losing them and never inspects late misses', async () => {
+  const original = task('Alpine')
+  const record = (await surveyDeriveRecord('profile', original, 1))!
+  vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValue([{ ...record, operationId: 'pending' }, record])
+  const page = Promise.withResolvers<Awaited<ReturnType<typeof api.ui.readWorkbenchInputArchive>>>()
+  vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockImplementation(async query => query.operationId === 'pending'
+    ? page.promise : { entries: [{ ownerKey: id, entry: archived(original.prompt) }], nextCursor: null })
+  const inspect = vi.spyOn(api.sessions, 'inspectInput')
+  await list()
+  await typeSearch('alpine')
+  await dom.click('.survey-task-empty button')
+  expect(document.activeElement).toBe(search())
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    expect(passage()?.textContent).toContain('Alpine')
+  })
+  expect(active()).toBe('true')
+  await dom.click('.survey-task-feedback button')
+  await resultsReady()
+  expect(dom.container.textContent).toContain('1 unchecked')
+  await act(async () => page.resolve({ entries: [], nextCursor: null }))
+  expect(inspect).not.toHaveBeenCalled()
+  expect(passage()?.textContent).toContain('Alpine')
 })
