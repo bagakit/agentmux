@@ -997,6 +997,7 @@
     "settings-connector-identity": "apps/desktop/test/settings-connector-groups.test.tsx",
     "settings-human-connectors": "apps/desktop/test/settings-human-connectors.test.tsx",
     "settings-human-sources": "apps/desktop/test/settings-human-sources.test.tsx",
+    "personal-source-refresh": "apps/desktop/test/personal-source-refresh.integration.test.tsx",
     "human-inbox": "apps/desktop/test/settings-human-inbox.test.tsx",
     "human-inbox-discovery": "apps/desktop/test/human-inbox-discovery.test.tsx",
     "human-message-timeline": "apps/desktop/test/human-message-timeline.test.tsx",
@@ -1404,6 +1405,7 @@
       "existing-agent-picker",
       "recall-open-recovery",
       "derive-recipient-routes",
+      "personal-source-refresh",
       "settings-human-sources",
       "settings-context-consumption",
       "settings-context-live",
@@ -1609,6 +1611,7 @@
       "work-settings-navigation",
       "settings-human-connectors",
       "settings-profile-draft",
+      "personal-source-refresh",
       "settings-human-sources",
       "human-inbox",
       "human-inbox-discovery",
@@ -1980,5 +1983,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "314ea1256f92e3fbb6d253ed1799a164ad1b0fca50eedb57b23a1b0ea193d775"
+  "revision": "c89e15a4b72962eb3f1f366f0988c6ba7b26e2e9d0fdf026e3da4d8278aef254"
 }
