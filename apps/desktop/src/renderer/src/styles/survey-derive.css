@@ -1,21 +1,100 @@
-.survey-derive-summary,
-.survey-derive-row,
-.survey-derive-recovery {
+.survey-derive-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  font-size: var(--fs-body);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.survey-derive-editor {
+  flex: 1;
+  overflow: auto;
+  padding: var(--sp-4);
+  min-height: 0;
+}
+.survey-derive-field, .survey-derive-materials, .survey-derive-details, .survey-derive-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+}
+.survey-derive-field + .survey-derive-field,
+.survey-derive-materials + .survey-derive-field { margin-top: var(--sp-4); }
+.survey-derive-panel strong { font-weight: 550; }
+.survey-derive-field .existing-agent-field { min-width: 0; padding: 0; }
+.survey-derive-field .selection-field { width: 100%; min-height: 34px; }
+.survey-derive-field textarea { width: 100%; min-height: 60px; resize: vertical; }
+.survey-derive-panel p {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.survey-derive-instruction, .survey-derive-details, .survey-derive-issue { user-select: text; }
+.survey-derive-instruction, .survey-derive-excerpt { white-space: pre-wrap; }
+.survey-derive-instruction summary { font-size: var(--fs-meta); color: var(--text-2); cursor: pointer; }
+.survey-derive-instruction p { margin-top: var(--sp-2); }
+.survey-derive-materials {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+.survey-derive-summary, .survey-derive-recovery {
   display: flex;
   align-items: baseline;
   gap: var(--sp-2);
+  flex-wrap: wrap;
 }
-.survey-derive-summary,
-.survey-derive-recovery { flex-wrap: wrap; }
 .survey-derive-summary > [role="status"],
-.survey-derive-row > span {
-  margin-left: auto;
+.survey-derive-state,
+.survey-derive-number {
   color: var(--text-2);
   font-size: var(--fs-meta);
-  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.survey-derive-row > span { flex: none; }
-.survey-derive-issue { color: var(--red-text); }
-.survey-derive-recovery { margin-top: var(--sp-2); }
-.survey-derive-excluded { list-style: none; }
+.survey-derive-summary > [role="status"] { margin-left: auto; }
+.survey-derive-materials progress {
+  appearance: none;
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+.survey-derive-materials progress::-webkit-progress-bar { background: var(--line); }
+.survey-derive-materials progress::-webkit-progress-value { background: var(--green); }
+.survey-derive-list { list-style: none; padding: 0; margin: 0; }
+.survey-derive-list > li { border-bottom: 1px solid var(--survey-edge); }
+.survey-derive-list summary {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(2ch, auto) minmax(0, 1fr) auto auto;
+  gap: var(--sp-2);
+  min-height: 40px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.survey-derive-list summary:is(:hover, :focus-visible) { background: var(--wash-2); }
+.survey-derive-list summary::-webkit-details-marker { display: none; }
+.survey-derive-list summary > svg { color: var(--text-2); }
+.survey-derive-list details[open] > summary > svg { transform: rotate(180deg); }
+.survey-derive-title { min-width: 0; }
+.survey-derive-title > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.survey-derive-title small { font-size: var(--fs-meta); color: var(--text-2); }
+.survey-derive-list [data-state="excluded"] bdi { color: var(--text-2); }
+.survey-derive-state { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.survey-derive-list [data-state="ready"] .survey-derive-state { color: var(--green); }
+.survey-derive-list :is([data-state="failed"], [data-state="changed"]) .survey-derive-state,
+.survey-derive-panel .survey-derive-issue,
+.survey-derive-footer [data-warning] { color: var(--amber); }
+.survey-derive-details, .survey-derive-recovery { padding-block: var(--sp-1) var(--sp-3); }
+.survey-derive-details button { justify-self: start; }
+.survey-derive-details .survey-derive-excerpt { color: var(--text); }
+.survey-derive-recovery { margin-top: var(--sp-1); }
+.survey-derive-footer {
+  border-top: 1px solid var(--line);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  max-height: 45%;
+  overflow: auto;
+}
+.survey-derive-footer button { min-height: 36px; }

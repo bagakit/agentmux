@@ -9,7 +9,7 @@ import { api } from './api'
 import { materialActions } from './material-derive'
 import type { SurveyCompositionSource } from './survey-tab-composition'
 import { surveyExplorationName } from './survey-exploration-name'
-import type { BrowserWorkbenchSurface } from './workbench-tabs'
+import type { BrowserWorkbenchSurface, WorkbenchTab } from './workbench-tabs'
 import { sameWorkbenchSurfaceOwner } from './workbench-view-close'
 
 export type BatchPage = { source: SurveyCompositionSource; regionId: string; page: BrowserWorkbenchSurface }
@@ -26,15 +26,29 @@ export function batchPages(sources: readonly SurveyCompositionSource[]): BatchPa
   }))
 }
 
-function samePage({ source, regionId, page }: BatchPage, tabs = useAppStore.getState().tabs) {
-  const current = tabs[source.tab.id]?.regions[regionId]
-  return current?.kind === 'browser' && current.browserId === page.browserId && current.workspaceId === page.workspaceId &&
-    current.profileId === page.profileId && current.navigationId === page.navigationId && current.url === page.url && current.objectLink === page.objectLink
+/** A changed document is reviewable only in its original Browser, Region and Profile.
+ * Cosmetic updates keep the exact snapshot the user reviewed. */
+export function reviewedBrowser(page: BrowserWorkbenchSurface, current: WorkbenchTab['regions'][string] | undefined) {
+  if (current?.kind !== 'browser' || current.browserId !== page.browserId || current.workspaceId !== page.workspaceId ||
+      current.profileId !== page.profileId || current.mode !== page.mode || current.capsuleId !== page.capsuleId) return null
+  return current.navigationId === page.navigationId && current.url === page.url && current.objectLink === page.objectLink ? page : current
+}
+
+export function currentBatchPage({ source, regionId, page }: BatchPage, tabs = useAppStore.getState().tabs) {
+  return reviewedBrowser(page, tabs[source.tab.id]?.regions[regionId])
+}
+
+function samePage(item: BatchPage, tabs = useAppStore.getState().tabs) {
+  return currentBatchPage(item, tabs) === item.page
+}
+
+export function hasPageLink(item: BatchPage) {
+  return !!pageLink(item) && pageLink(item) !== 'about:blank'
 }
 
 export function checkPage(item: BatchPage) {
   if (!samePage(item)) throw new Error(pageName(item) + ' changed. Select the current page again.')
-  if (!pageLink(item) || pageLink(item) === 'about:blank') throw new Error(pageName(item) + ' has no link yet.')
+  if (!hasPageLink(item)) throw new Error(pageName(item) + ' has no link yet.')
 }
 
 export type BrowserMaterial = { index: number; title: string; url: string; excerpt?: string }
@@ -59,14 +73,14 @@ export async function readBrowserMaterial(pages: BatchPage[], excerpts: boolean,
   return { material, issues }
 }
 
-export function browserActions(count: number) {
-  return materialActions(useAppStore.getState().config?.agentDerivedActions?.actions).filter(action => acceptsBrowserPages(action, count))
+export function browserActions(count: number, configured = useAppStore.getState().config?.agentDerivedActions?.actions) {
+  return materialActions(configured).filter(action => acceptsBrowserPages(action, count))
 }
 
-export function browserPrompt(action: AgentDerivedAction, material: BrowserMaterial[]) {
+export function browserPrompt(action: AgentDerivedAction, material: BrowserMaterial[], question: string) {
   const instruction = action.instruction + (action.inputConditions?.citations ? '\n' + getAmuxProtocolTemplate('focus-task', 'material-citations') : '')
   return renderAmuxProtocol('focus-task', action.inputConditions?.scope === 'references' ? 'referenced-material' : 'reply-material',
-    { instruction, material: JSON.stringify(material) })
+    { instruction, material: JSON.stringify(question.trim() ? { question, pages: material } : material) })
 }
 
 type Position = { value: string; label: string; workspaceId: string; groupId: string | null }
