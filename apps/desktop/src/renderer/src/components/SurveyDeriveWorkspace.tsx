@@ -1,3 +1,4 @@
+import type { TaskReply } from '../lib/survey-task-text'
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -44,7 +45,8 @@ export type Task = { id: string; scope: string; createdAt: number; title?: strin
   { draft?: never; draftId: string; submission: SurveyDeriveSubmission; record?: never } |
   { draft?: never; submission?: never; record: SurveyDeriveRecord }
 )
-type Selection = { scope: string; id: string; focus?: 'search' | 'from-list' | 'row' | 'direct' | undefined }
+type ReplyHint = { location?: TaskReply | undefined }
+type Selection = ReplyHint & { scope: string; id: string; focus?: 'search' | 'from-list' | 'row' | 'direct' | undefined }
 
 export function useSurveyDerive(scope: string, profileLabel: string, pageHints: ReadonlyMap<string, SurveyPageHint>,
   profileId: string | undefined, visible: boolean) {
@@ -71,9 +73,9 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
   const active = local.find(task => task.id === selected)
   const listing = selected === 'history'
   const previous = last.current.get(scope)
-  function show(id: string | null, focus?: Selection['focus']) {
+  function show(id: string | null, focus?: Selection['focus'], location?: TaskReply) {
     if (id && id !== 'history') last.current.set(scope, id)
-    select(id ? { scope, id, focus } : undefined)
+    select(id ? { scope, id, focus, location } : undefined)
   }
   function findTasks() {
     show('history', 'search')
@@ -180,6 +182,7 @@ type ReceiptProps = { work?: Workspace; onPage: Navigate; remove?: () => void; f
 // Keep the heading and editor mounted while an archived input is being checked.
 export function SurveyDeriveReceipt({ submission, record, onPage, remove, footer, work }: ReceiptProps) {
   const task = work?.active
+  const location = work?.current?.location
   const item = submission ?? record
   const count = submission ? submission.sources.length : record.pageCount
   return <div className="survey-derive-receipt">
@@ -192,12 +195,12 @@ export function SurveyDeriveReceipt({ submission, record, onPage, remove, footer
       {task?.title && <span>{item.label}</span>}
       <span>{item.agentName} · {item.target.hostId} · <span className="survey-page-count">{pageCount(count)}</span></span>
     </div>
-    {record ? <HistoryReceipt record={record} onPage={onPage} /> : <VerifiedInput submission={submission} onPage={onPage} />}
+    {record ? <HistoryReceipt location={location} record={record} onPage={onPage} /> : <VerifiedInput location={location} submission={submission} onPage={onPage} />}
     {footer ?? <button type="button" className="survey-tab-view" onClick={remove}>Dismiss receipt</button>}
   </div>
 }
 
-function VerifiedInput({ submission, onPage }: { submission: SurveyDeriveReceiptInput; onPage: Navigate }) {
+function VerifiedInput({ submission, onPage, location }: ReplyHint & { submission: SurveyDeriveReceiptInput; onPage: Navigate }) {
   const delivery = useSurveyDeriveDelivery(submission)
   const [navigationIssue, setNavigationIssue] = useState(false)
   const { target, question } = submission
@@ -214,13 +217,13 @@ function VerifiedInput({ submission, onPage }: { submission: SurveyDeriveReceipt
       {submission.delivery && <p>Operation · {submission.delivery.operationId}</p>}
       {submission.issue?.reason && <p>{submission.issue.reason}</p>}
     </details>
-    <SurveyDeriveSources submission={submission} recipient={delivery.recipient} onPage={onPage} />
+    <SurveyDeriveSources location={location} submission={submission} recipient={delivery.recipient} onPage={onPage} />
   </>
 }
 
-function HistoryReceipt({ record, onPage }: { record: SurveyDeriveRecord; onPage: Navigate }) {
+function HistoryReceipt({ record, onPage, location }: ReplyHint & { record: SurveyDeriveRecord; onPage: Navigate }) {
   const restored = useSurveyDeriveRestore(record)
-  if (restored.submission) return <VerifiedInput submission={restored.submission} onPage={onPage} />
+  if (restored.submission) return <VerifiedInput location={location} submission={restored.submission} onPage={onPage} />
   return <UnverifiedInput record={record} restored={restored} />
 }
 

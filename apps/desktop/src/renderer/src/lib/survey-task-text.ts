@@ -1,9 +1,11 @@
+import type { ReplyLocation } from './focus-query-rounds'
 import type { SurveyDeriveReceiptInput } from './survey-derive'
 
 export const displayText = (value: string) => value.normalize('NFKC').trim().replace(/\s+/gu, ' ')
 export const normalizeTaskText = (value: string) => displayText(value).toLowerCase()
 
-export type TaskHit = { field: string; before: string; match: string; after: string }
+export type TaskReply = ReplyLocation & { runId: string }
+export type TaskHit = { location?: TaskReply; field: string; before: string; match: string; after: string }
 
 export function hit(field: string, value: string | undefined, phrase: string): TaskHit | undefined {
   if (!value) return

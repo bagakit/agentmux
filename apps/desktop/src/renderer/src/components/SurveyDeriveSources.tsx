@@ -3,6 +3,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxSurveyPageReference } from '@agentmux/core/control'
 import { useAppStore } from '../store'
 import { openOriginalReply, readQueryReply, type Reading } from '../lib/focus-replies'
+import type { TaskReply } from '../lib/survey-task-text'
 import type { QueryRecipient } from '../lib/focus-query-rounds'
 import type { SurveyDeriveReceiptInput } from '../lib/survey-derive'
 import { surveyCitations, surveyDerivePage, type SurveyDeriveSource } from '../lib/survey-derive-source'
@@ -12,6 +13,7 @@ import '../styles/survey-derive-sources.css'
 const LocateIcon = semanticIconComponent('action.locate')
 type Props = {
   submission: SurveyDeriveReceiptInput
+  location?: TaskReply | undefined
   recipient?: QueryRecipient | undefined
   onPage(page: AgentMuxSurveyPageReference): void
 }
@@ -23,7 +25,7 @@ function sourceName(source: SurveyDeriveSource) {
   return source.label ? title + ' · ' + source.label : title
 }
 
-export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
+export function SurveyDeriveSources({ submission, recipient, onPage, location }: Props) {
   const [missing, setMissing] = useState<SurveyDeriveSource>()
   const list = useRef<HTMLOListElement>(null)
   const { target, sources, delivery } = submission
@@ -49,7 +51,7 @@ export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
   }
   return <section className="survey-derive-references" aria-label="Request sources">
     {confirmed && recipient ? <Reply key={JSON.stringify([agent.hostId, agent.runtimeId, agent.sid, agent.contextId, input.operationId, input.runId])}
-      submission={submission} recipient={recipient} follow={follow} /> : null}
+      submission={submission} recipient={recipient} follow={follow} location={location} /> : null}
     <strong>Sources</strong>
     {sources.some(source => source.page) ? <small className="survey-source-key">Select a source to locate its page.</small>
       : <small className="survey-source-key">Saved links and excerpts · Original tabs unverified</small>}
@@ -73,11 +75,13 @@ export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
   </section>
 }
 
-function Reply({ submission, recipient, follow }: {
+function Reply({ submission, recipient, follow, location }: {
+  location?: TaskReply | undefined
   submission: SurveyDeriveReceiptInput; recipient: QueryRecipient; follow: Follow
 }) {
-  // One bounded read per original operation and explicit refresh, while this panel is open.
-  const [request] = useState<QueryRecipient>(() => ({ agent: recipient.agent, receipt: recipient.receipt, input: recipient.input! }))
+  // A search result carries only a location. Re-read its original through Core.
+  const [request] = useState<QueryRecipient>(() => ({ agent: recipient.agent, receipt: recipient.receipt, input: recipient.input!,
+    ...(location && location.runId === recipient.input?.runId && location.record.agentSessionId === recipient.agent.sid && { reply: location }) }))
   const [attempt, refresh] = useState(0)
   const [reading, setReading] = useState<Reading>({ state: 'checking' })
   const [issue, setIssue] = useState('')

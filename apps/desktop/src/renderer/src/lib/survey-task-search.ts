@@ -1,6 +1,6 @@
 import type { SurveyDeriveRecord } from '../../../shared/survey-derive-history'
 import { useAppStore } from '../store'
-import { readQueryReply, type QueryReplyWindows } from './focus-replies'
+import { readEarlierReplies, readQueryReply, type EarlierQuery, type QueryReplyWindows, type Reading } from './focus-replies'
 import { originalDelivery, originalSurveyAgent, projectSurveyDelivery, surveyQueuedInput } from './survey-derive-delivery'
 import { restoreSurveyInput } from './survey-derive-record'
 import type { SurveyDeriveReceiptInput } from './survey-derive'
@@ -18,7 +18,15 @@ export function taskQueueRow({ record, submission }: SearchTask, state = useAppS
 
 type Outcome = TaskHit | 'missingInputs' | 'missingReplies' | undefined
 
-async function searchOne(task: SearchTask, phrase: string, signal: AbortSignal, windows: QueryReplyWindows): Promise<Outcome> {
+function answerHit(answer: Reading, phrase: string, runId?: string): Outcome {
+  if (answer.state === 'reply') {
+    const excerpt = hit('Reply', answer.text, phrase)
+    return excerpt && { ...excerpt, ...(runId && { location: { ...answer.location, runId } }) }
+  }
+  if (['unknown', 'ambiguous', 'unavailable', 'edited'].includes(answer.state)) return 'missingReplies'
+}
+
+async function searchOne(task: SearchTask, phrase: string, signal: AbortSignal, windows: QueryReplyWindows): Promise<Outcome | EarlierQuery> {
   const row = taskQueueRow(task)
   const input = task.submission ?? (task.record && await restoreSurveyInput(task.record, row, signal))
   signal.throwIfAborted()
@@ -39,32 +47,53 @@ async function searchOne(task: SearchTask, phrase: string, signal: AbortSignal, 
     if (!status.recipient) return
     const answer = await readQueryReply(status.recipient, [], signal, windows)
     if (!originalSurveyAgent(useAppStore.getState(), input.target)) return 'missingReplies'
-    if (answer.state === 'reply') return hit('Reply', answer.text, phrase)
-    if (['unknown', 'ambiguous', 'unavailable', 'edited'].includes(answer.state)) return 'missingReplies'
+    if (answer.state !== 'reply' && answer.earlier) return answer.earlier
+    return answerHit(answer, phrase, status.recipient.input?.runId)
   } catch {
     signal.throwIfAborted()
     return 'missingReplies'
   }
 }
 
-// Each candidate is visited at most once per query. A slow or missing original
-// cannot block other matches. New queries stop the old workers at the next await.
+async function each<T>(items: readonly T[], signal: AbortSignal, visit: (item: T) => Promise<void>) {
+  const queue = items.values()
+  async function worker() {
+    for (const item of queue) {
+      signal.throwIfAborted()
+      await visit(item)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, items.length) }, worker))
+}
+
+// Publish request and recent matches first. Keep only original prompt keys for
+// the second pass, sharing one older traversal per Agent and native thread.
 export async function searchTaskText(tasks: readonly SearchTask[], phrase: string, signal: AbortSignal,
   progress?: (results: TaskResults) => void) {
   const windows: QueryReplyWindows = new Map()
   const result: TaskResults = { checked: 0, hits: new Map(), missingInputs: 0, missingReplies: 0 }
-  const items = tasks.values()
-  async function worker() {
-    for (const task of items) {
-      signal.throwIfAborted()
-      const found = await searchOne(task, phrase, signal, windows).catch(() => 'missingInputs' as const)
-      signal.throwIfAborted()
-      if (typeof found === 'string') result[found]++
-      else if (found) result.hits.set(task.id, found)
-      result.checked++
-      progress?.(result)
-    }
+  const groups = new Map<string, Map<EarlierQuery, SearchTask>>()
+  function finish(task: SearchTask, found: Outcome) {
+    signal.throwIfAborted()
+    if (typeof found === 'string') result[found]++
+    else if (found) result.hits.set(task.id, found)
+    result.checked++
+    progress?.(result)
   }
-  await Promise.all(Array.from({ length: Math.min(3, tasks.length) }, worker))
+  await each(tasks, signal, async task => {
+    const found = await searchOne(task, phrase, signal, windows).catch(() => 'missingInputs' as const)
+    signal.throwIfAborted()
+    if (!found || typeof found === 'string' || !('key' in found)) return finish(task, found)
+    const id = found.group
+    let group = groups.get(id)
+    if (!group) groups.set(id, group = new Map())
+    group.set(found, task)
+  })
+  windows.clear()
+  await each([...groups.values()], signal, group => readEarlierReplies([...group.keys()], signal, (query, answer) => {
+    const task = group.get(query)!
+    const target = (task.record ?? task.submission)!.target
+    finish(task, originalSurveyAgent(useAppStore.getState(), target) ? answerHit(answer, phrase, query.key.expectedRun.runId) : 'missingReplies')
+  }))
   return result
 }

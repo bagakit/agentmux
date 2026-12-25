@@ -142,7 +142,7 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
           onKeyDown={event => {
             if (composing || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return
             if (event.key === 'Escape' && query && !selected.size) { event.preventDefault(); event.stopPropagation(); update({ query: '' }) }
-            if (event.key === 'Enter' && !searching && !incomplete && matches.length === 1) { event.preventDefault(); work.show(matches[0]!.task.id, 'from-list') }
+            if (event.key === 'Enter' && !searching && !incomplete && matches.length === 1) { event.preventDefault(); work.show(matches[0]!.task.id, 'from-list', results?.hits.get(matches[0]!.task.id)?.location) }
           }} />
         <button type="button" className="survey-tab-view" aria-label="Search full text" aria-pressed={fullText}
           title="Include original requests, submitted pages and available replies"
@@ -207,7 +207,7 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
           </label>}
           <button type="button" className="survey-task" aria-current={task.id === work.previous}
             aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft Home End Enter Space F2 / ?"
-            onClick={event => work.show(task.id, event.detail ? undefined : 'from-list')}>
+            onClick={event => work.show(task.id, event.detail ? undefined : 'from-list', hit?.location)}>
             <span className="survey-task-title">
               <strong title={name}>{name}</strong>
               <TaskIdentity label={identity} />

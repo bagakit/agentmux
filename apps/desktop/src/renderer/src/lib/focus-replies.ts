@@ -1,4 +1,4 @@
-import { publicFinalReplyText, conversationItemRef, conversationPromptReply, rereadConversationReply, conversationRevision, projectConversationWindow, type ConversationItemRef } from '@agentmux/core/conversation'
+import { publicFinalReplyText, conversationItemRef, conversationPromptReply, rereadConversationReply, conversationRevision, projectConversationWindow, type ConversationItemRef, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { readTemporaryConversation } from '@agentmux/client-ui/read-conversation-frame'
 import { useAppStore, type AppState } from '../store'
@@ -36,7 +36,7 @@ export function sendQuery(selection: readonly SelectedFocusAgent[], text: string
 }
 
 export type Answer = { state: 'reply'; text: string; location: ReplyLocation }
-export type Reading = Answer | { state: 'queued' | 'waiting' | 'progress' | 'ambiguous' | 'unknown' | 'no-answer' |
+export type Reading = Answer | { earlier?: EarlierQuery; state: 'queued' | 'waiting' | 'progress' | 'ambiguous' | 'unknown' | 'no-answer' |
   'failed' | 'interrupted' | 'unavailable' | 'not-queued' | 'checking' | 'manual' | 'edited' }
 
 export function originalAccess(agent: SelectedFocusAgent, sources: readonly FocusContext[]) {
@@ -80,13 +80,53 @@ export function localQueryState(item: QueryRecipient, queues: AppState['agentSte
   if (!item.input?.runId || state === 'manual') return state
 }
 
+type PromptKey = Parameters<typeof conversationPromptReply>[1]
+type NativeResult = Parameters<typeof conversationPromptReply>[2]
+type NativeSource = { providerId: string; nativeSessionId: string }
+export type EarlierQuery = {
+  group: string
+  agent: SelectedFocusAgent
+  key: PromptKey
+  result: NativeResult
+  nativeSource: NativeSource | undefined
+  sourceHostId: string
+}
+
+function answerFor(sourceHostId: string, records: Parameters<typeof conversationPromptReply>[0],
+  key: PromptKey, result: NativeResult) {
+  const reply = conversationPromptReply(records, key, result)
+  if (reply.state !== 'reply') return reply
+  const record = { hostId: sourceHostId, agentSessionId: key.agentSessionId, source: reply.source }
+  return { state: 'reply' as const, text: reply.text, location: { record, revision: conversationRevision([record, reply.text]) } }
+}
+
+function unresolved(state: Reading['state']) {
+  return state === 'unknown' || state === 'no-answer' || state === 'progress' || state === 'waiting'
+}
+
+function older(snapshot: ConversationWindowSnapshot) {
+  const nav = snapshot.window.navigation
+  return (nav.available ?? nav).older
+}
+
+// A missing continuation does not prove the native source answered.
+function incomplete(snapshot: ConversationWindowSnapshot) {
+  return snapshot.coverage.some(c => c.source.kind === 'native' &&
+    (c.current === 'unavailable' || c.current === 'unsupported' || c.earlier === 'more' || c.gaps.length > 0))
+}
+
+const queryWindow = { background: true, limit: 48, maxBytes: 256 * 1024 } as const
+
+function queryWindowKey(agent: SelectedFocusAgent, source?: NativeSource, sourceHostId?: string) {
+  return JSON.stringify([agent.hostId, agent.sid, agent.runtimeId, sourceHostId, source?.providerId, source?.nativeSessionId])
+}
+
 type WindowRead = ReturnType<typeof readTemporaryConversation>
 /** Owned by a single search. Only the recent conversation window is shared, never input evidence or replies. */
 export type QueryReplyWindows = Map<string, { signal: AbortSignal; read: WindowRead }>
 
-function recentWindow(windows: QueryReplyWindows, agent: SelectedFocusAgent, signal: AbortSignal, open: () => WindowRead) {
+function recentWindow(windows: QueryReplyWindows, id: string, signal: AbortSignal, open: () => WindowRead) {
   signal.throwIfAborted()
-  const id = JSON.stringify([agent.hostId, agent.sid, agent.runtimeId])
   const cached = windows.get(id)
   if (cached) windows.delete(id)
   if (cached?.signal === signal) {
@@ -129,21 +169,32 @@ export async function readQueryReply(item: QueryRecipient, sources: readonly Foc
     try {
       const record = await api.sessions.inspectSubmission(target, key)
       if (record?.agentSessionId === sid && record.run.runId === input.runId && record.admission?.submissionId === input.operationId)
-        return record.nativeResult
+        return record
     } catch { /* The original conversation may independently confirm its input. */ }
   }
-  const open = () => readTemporaryConversation(port, { ...reference, background: true, limit: 48, maxBytes: 256 * 1024,
+  const shared = windows && !source && !item.reply
+  const open = () => readTemporaryConversation(port, { ...reference, ...queryWindow,
     ...(item.reply ? { record: item.reply.record } : { processDetails: 'deferred' }) }, signal, () => {})
-  const opening = windows && !source && !item.reply ? recentWindow(windows, agent, signal, open) : open()
-  const [snapshot, result] = await Promise.all([opening, inspect()])
+  const opening = shared ? recentWindow(windows, queryWindowKey(agent), signal, open) : open()
+  const [snapshot, submission] = await Promise.all([opening, inspect()])
   signal.throwIfAborted()
   if (snapshot.hostId !== reference.hostId || snapshot.agentSessionId !== sid || access?.isCurrent?.() === false ||
       !source && !matchesDeriveRuntime(useAppStore.getState(), agent)) return { state: 'unavailable' }
+  const { sourceHostId } = snapshot
+  const result = submission?.nativeResult
+  // A retained submission may belong to a previous native thread of this Agent.
+  const original = shared ? submission?.nativeSource?.nativeHandle : undefined
+  const nativeSource = original && { providerId: original.providerId, nativeSessionId: original.sessionId }
+  const earlier = (): Reading => ({ state: 'unknown', earlier: { agent, key, result, nativeSource, sourceHostId,
+    group: queryWindowKey(agent, nativeSource, sourceHostId) } })
+  if (nativeSource && !snapshot.scope.sources.some(s => s.kind === 'native' && s.providerId === nativeSource.providerId &&
+      s.nativeSessionId === nativeSource.nativeSessionId)) return earlier()
   const reading = projectConversationWindow(snapshot)
-  const reply = conversationPromptReply(reading.records, key, result)
-  if (reply.state === 'reply') {
-    const record = { hostId: snapshot.sourceHostId, agentSessionId: sid, source: reply.source }
-    return { state: 'reply', text: reply.text, location: { record, revision: conversationRevision([record, reply.text]) } }
+  const reply = answerFor(sourceHostId, reading.records, key, result)
+  if (reply.state === 'reply') return reply
+  if (shared && unresolved(reply.state)) {
+    if (older(snapshot)) return earlier()
+    if (incomplete(snapshot)) return { state: 'unavailable' }
   }
   if (reply.state === 'unknown' && item.reply) {
     const text = rereadConversationReply(reading.records, item.reply.record, item.reply.revision)
@@ -153,6 +204,38 @@ export async function readQueryReply(item: QueryRecipient, sources: readonly Foc
   if (unavailable && (reply.state === 'no-answer' || reply.state === 'unknown')) return { state: 'unavailable' }
   if (reply.state !== 'unknown') return reply
   return { state: queueState(item, useAppStore.getState().agentSteerQueues) }
+}
+
+// One fresh lease for all misses on the same original. The recent read has
+// already been released, so its navigation cursors must never be reused.
+export async function readEarlierReplies(queries: readonly EarlierQuery[], signal: AbortSignal,
+  finish: (query: EarlierQuery, reading: Reading) => void) {
+  const first = queries[0]
+  if (!first) return
+  const { agent, nativeSource, sourceHostId } = first
+  const pending = new Set(queries)
+  const current = () => matchesDeriveRuntime(useAppStore.getState(), agent)
+  try {
+    if (!current() || queries.some(query => query.group !== first.group)) return
+    await readTemporaryConversation(api.conversation, { hostId: agent.hostId, agentSessionId: first.key.agentSessionId,
+      ...queryWindow, processDetails: 'deferred', ...(nativeSource && { nativeSource }) }, signal, undefined, snapshot => {
+      if (!current() || snapshot.hostId !== agent.hostId || snapshot.agentSessionId !== first.key.agentSessionId ||
+          snapshot.sourceHostId !== sourceHostId) return false
+      const { records } = projectConversationWindow(snapshot)
+      const more = older(snapshot)
+      for (const query of pending) {
+        const answer = answerFor(sourceHostId, records, query.key, query.result)
+        if (unresolved(answer.state) && more) continue
+        pending.delete(query)
+        finish(query, unresolved(answer.state) && incomplete(snapshot) ? { state: 'unavailable' } : answer)
+      }
+      return pending.size > 0
+    })
+  } catch {
+    signal.throwIfAborted()
+  } finally {
+    if (!signal.aborted) for (const query of pending) finish(query, { state: 'unavailable' })
+  }
 }
 
 /** A user-initiated picker or a single version check. Neither installs a subscription. */
