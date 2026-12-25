@@ -86,10 +86,18 @@ it('resolves the official weekly Dreaming definition as candidate-only and leave
   const registry = new AgentMuxPluginRegistry([createBuiltInAgentMuxPlugin()])
   const catalog = registry.scheduleCatalog()
   const entry = catalog.find(item => item.reference.scheduleId === 'dreaming-rsi')!
-  expect(entry).toMatchObject({ source: 'official', reference: { version: '1.7.0' }, defaultTiming: { everyMs: 7 * 86400000 } })
+  expect(entry).toMatchObject({ source: 'official', defaultTiming: { everyMs: 7 * 86400000 } })
+  // Resolve a saved subscription independently of today's catalog. Editing the playbook
+  // must not invalidate an existing weekly arrangement, even under the same version.
+  const saved = {
+    pluginId: 'agentmux.builtins', scheduleId: 'dreaming-rsi', version: '1.7.0',
+    digest: 'c3e7ecce4f6e79e3ace4060d57b4b0d31d77f058bb64d3569facd4064056b339'
+  }
+  const original = registry.scheduleDefinition(saved)
+  expect(original?.entry).toEqual(entry)
   for (const version of ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0']) expect(registry.scheduleDefinition({ ...entry.reference, version })).toBeUndefined()
   expect(registry.scheduleDefinition({ ...entry.reference, digest: '0'.repeat(64) })).toBeUndefined()
-  const prompt = registry.scheduleDefinition(entry.reference)!.prompt
+  const prompt = original!.prompt
   expect(prompt).toBe(getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi'))
   expect(prompt).toContain('amux knowledge playbook dream')
   expect(prompt).toContain('amux knowledge dream --help')
