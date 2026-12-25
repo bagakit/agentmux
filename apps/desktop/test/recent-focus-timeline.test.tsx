@@ -362,6 +362,57 @@ describe('Recent Focus timeline', () => {
     expect(document.activeElement).toBe(film)
   })
 
+  const words = ['已确认应用正常启动。', '签名未通过', 'Build failed', '核对时间轴内容']
+  const narrow = ['启动', '未通过', 'failed', '时间轴']
+  const changes = ['Fix audio crash', 'Fix video crash', 'Cannot merge', 'Cannot deploy']
+  const different = ['audio', 'video', 'Cannot', 'Cannot']
+  it.each([
+    { name: 'words', text: words, compact: ['正常启动', ...narrow.slice(1)], narrow, markers: false },
+    { name: 'under markers', text: words, compact: narrow, narrow, markers: true },
+    { name: 'distinct words', text: changes, compact: ['audio', 'video', 'Cannot…', 'Cannot…'], narrow: different, markers: false },
+    { name: 'distinct under markers', text: changes, compact: different, narrow: different, markers: true },
+    { name: 'qualifiers', text: ['Do not merge', 'Do not publish', 'Authentication', 'Update Sidebar layout'],
+      compact: ['not…', 'not…', 'Authen…', 'Sidebar'], narrow: ['not…', 'not…', 'Authe…', 'layout'], markers: false },
+    { name: 'questions', text: ['已完成？尚未。', '通过？没有。', 'Failed to deploy', '确认通过？'],
+      compact: ['尚未', '没有', 'Failed', '？'], narrow: ['尚未', '没有', 'Failed', '？'], markers: true },
+    { name: 'qualified questions', text: ['Cannot merge?', 'Did it not pass?', 'Check 签名未通过？', 'Check 确认通过？'],
+      compact: ['?', '?', '？', '？'], narrow: ['?', '?', '？', '？'], markers: true }
+  ])('keeps narrow captions readable without changing the original ($name)', async sample => {
+    const measure = observeRulerWidth()
+    const items: AgentTimelineItem[] = sample.text.flatMap((content, i) => {
+      const start = 2.75 - i * .375
+      const at = ago(start - .125)
+      return [
+        activity('run' + i, start, 'working', i ? 'done' + (i - 1) : undefined),
+        { ...message('recap' + i, 'one', at, 'assistant_message'), updatedAt: at, content,
+          source: 'native-hook' as const, ...(sample.markers && { authorAgentSessionId: 'one' }) },
+        activity('done' + i, start - .3125, 'done', 'run' + i)
+      ]
+    })
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    await render(vi.fn())
+    await act(async () => measure(300))
+    const row = container.querySelector<HTMLElement>('[data-focus-timeline-id="one"]')!
+    const clips = [...row.querySelectorAll<HTMLButtonElement>('button.recent-focus__working')]
+    const titles = () => clips.map(clip => clip.textContent)
+    expect(!!row.querySelector('[data-caption-below]')).toBe(sample.markers)
+    expect(titles()).toEqual(sample.compact)
+    await act(async () => measure(180))
+    expect(titles()).toEqual(sample.narrow)
+    if (sample.name === 'qualified questions') {
+      await act(async () => measure(400))
+      expect(titles()).toEqual(['?', '?', '？', '？'])
+    }
+    for (const [index, clip] of clips.entries()) {
+      expect(clip.getAttribute('aria-label')).toContain(sample.text[index]!)
+      await act(async () => clip.focus())
+      expect(document.getElementById(clip.getAttribute('aria-describedby')!)?.textContent).toContain(sample.text[index]!)
+    }
+    await act(async () => measure(1600))
+    expect(titles()).toEqual(sample.text)
+    expect(document.activeElement).toBe(clips.at(-1))
+  })
+
   it.each(['same', 'markdown', 'text', 'source', 'image', 'gap', 'prefix', 'long-prefix', 'acronym', 'compact'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
     const measure = observeRulerWidth()
     // At 300 px on the four-hour ruler these clips are 23.4 px wide,
