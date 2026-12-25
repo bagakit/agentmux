@@ -210,6 +210,42 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
       try {
         await findRenamedTask(identity.renamedTask, operations.length)
         await frame('derive-search')
+
+        // Search in the new Renderer before a preview or receipt can populate any task content.
+        const fullText = '[aria-label="Search full text"]'
+        const quickMiss = async (phrase: string) => {
+          assert.ok(await until(() => evaluate(`document.querySelector('${fullText}')?.getAttribute('aria-pressed') === 'false' &&
+            document.querySelector('${searchTasks}')?.value === ${JSON.stringify(phrase)} && !document.querySelector('${rows}')`)),
+            'Quick search must exclude restored content while retaining the query')
+        }
+        const findContent = async (phrase: string, expected: string, enable = false) => {
+          await taskText('Search tasks', phrase)
+          if (enable) {
+            await quickMiss(phrase)
+            await frame('derive-search-hint')
+            await taskButton(fullText)
+          }
+          const ready = await until(() => evaluate(`(() => {
+            const hit = document.querySelector('.survey-task-hit')
+            return document.querySelector('${fullText}')?.getAttribute('aria-pressed') === 'true' &&
+              document.querySelector('.survey-task-list')?.getAttribute('aria-busy') === 'false' &&
+              hit?.checkVisibility() && hit.textContent.includes(${JSON.stringify(phrase)})
+          })()`), 12000)
+          assert.ok(ready, 'Wait for a visible matching passage: ' + phrase)
+          const matches = await operationsInView()
+          assert.deepEqual(matches, [expected], 'Only the original operation owns this passage')
+          return matches[0]
+        }
+        const request = await findContent('Compare the four original pages', identity.renamedTask, true)
+        await frame('derive-search-request')
+        // Move to the other task on this Agent before searching the older task's answer.
+        const other = await findContent('List the open questions', identity.tasks[0])
+        const reply = 'Reviewed the original pages'
+        const answer = await findContent(reply, identity.renamedTask)
+        await frame('derive-search-answer')
+        await taskButton(fullText)
+        await quickMiss(reply)
+        receipt.restoredSearch = { request, other, answer }
         await taskText('Search tasks', '')
         assert.ok(await until(async () => (await operationsInView()).length === operations.length))
         assert.deepEqual(await operationsInView(), operations)
