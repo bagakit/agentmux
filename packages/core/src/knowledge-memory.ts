@@ -208,17 +208,38 @@ function routesTo(row: string, path: string) {
     const relative = target.replace(/^\.\//u, '')
     return relative === path || relative.startsWith(path + '#')
   }
-  if (links.length || row.includes('](')) return links.length === 1 && exact(links[0]!)
-  // Older indexes use bare or quoted paths. A quoted filename can contain spaces.
+  // Replacing the row consumes all its destinations, including legacy paths
+  // next to a Markdown link. A link label or title is never a second route.
+  const isRoute = (value: string) => exact(value) || /.\.md(?:#|$)/iu.test(value)
+  const quoted = code.filter(isRoute)
+  let bareRoutes = 0
+  let matchesBare = false
   for (const text of prose) {
-    const bare = text.replace(/"([^"]*)"|'([^']*)'/gu, (_, double, single) => { code.push(double ?? single); return ' ' })
-    for (let i = bare.indexOf(path); i >= 0; i = bare.indexOf(path, i + path.length)) {
-      const start = i >= 2 && bare.startsWith('./', i - 2) ? i - 2 : i
-      if ((!start || /[\s(<:（：]/u.test(bare[start - 1]!)) &&
-          /^(?:$|[\s)>#,:;，。；）：]|\.(?:\s|$))/u.test(bare.slice(i + path.length))) return true
+    // A quoted filename can contain spaces. Word-internal apostrophes
+    // cannot open or close a quoted filename.
+    const bare = text.replace(/"([^"]*)"|(?<![a-z0-9])'([^']*)'(?![a-z0-9])/giu, (_, double, single) => {
+      const value = double ?? single
+      if (isRoute(value)) quoted.push(value)
+      return ' '
+    })
+    // Opening and closing brackets can both separate a path from an annotation.
+    for (const end of bare.matchAll(/\.md(?=$|[\s\p{Ps}\p{Pe}>#,:;，。；：、]|\.(?:\s|$))/giu)) {
+      const i = end.index + end[0].length - path.length
+      if (i >= 0 && bare.startsWith(path, i)) {
+        const start = i >= 2 && bare.startsWith('./', i - 2) ? i - 2 : i
+        matchesBare = !start || /[\s(<:（：]/u.test(bare[start - 1]!)
+      } else {
+        // A bare extension is prose unless attached to a filename or
+        // preceded by a directory-qualified stem such as "refs/name .md".
+        const prefix = bare.slice(0, end.index)
+        if (!/(?<=\S|\/[^/\s]+\s+)$/u.test(prefix)) continue
+      }
+      if (++bareRoutes > 1) return false
     }
   }
-  return code.some(exact)
+  if (links.length + quoted.length + bareRoutes !== 1) return false
+  if (links.length || row.includes('](')) return links.length === 1 && exact(links[0]!)
+  return matchesBare || quoted.some(exact)
 }
 
 function editLine(body: string, previous: string | null, replacement: string, neighbors: Map<string, string>): string | null {
