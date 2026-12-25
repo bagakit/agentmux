@@ -212,8 +212,9 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 按 `actions` 看下一步的分布。`--details` 的 `action` 和 `cleanup` 按区域列出。报告只读。`keep` 保留原件，`desktopRecheck` 表示由 Desktop 核对脱离布局的本机私有投影。启动后及原空间刷新时，Desktop 只对原 Runtime、同一实例、确切 Session 和原 Run 复核退役记录。原图、布局、挂载、其他视图、待处理请求、重开、输入与草稿仍有引用时保留。清理只移除已确认脱离的展示副本，不删除会话或历史。证据不足可在原来源恢复后刷新重查。
 
-重启时，Desktop 按保存的原 Mesh Space 做一次有限时读取，同时至多两个来源。只读来源已在前台打开时由现有读取器负责。可选的 `workbench.desktop.mountedChecks` 由本次启动产生，按同次原位置回执配对，明细显示为 `restoreCheck`。它与实时 `mountedRun` 分开。
+重启时，Desktop 按保存的原 Mesh Space 做一次有限时读取，同时至多两个来源。来源已在前台打开时由现有读取器负责。可选的 `workbench.desktop.mountedChecks` 由本次启动产生，正向核对须与同次原位置回执配对，明细显示为 `restoreCheck`。它与实时 `mountedRun` 分开。
 
+- `sourceUnavailable`、`sourceTimeout` 表示没有取得原位置，先检查原设备。路由尚未发布或连接实例刚切换时，在同一 15 秒期限内最多重读一次原位置。权限拒绝不重试。
 - `matchedAtRestore` 表示在恢复时核实过同一原位置、实例、修订、Session 与 Run。查看实时状态需打开原 Space。
 - `runUnconfirmed` 表示读取未能确认原 Run。没有回执时检查原设备连接与原 Space。
 - `noRun` 表示位置上没有 Run。`creationUnknown`、`creationOpened`、`creationRetired` 是原创建操作的只读核对结果。保留原请求，到原来源检查，不自动重发。
