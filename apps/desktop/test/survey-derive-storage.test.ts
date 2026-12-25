@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
-import { surveyDeriveRecordKey, type SurveyDeriveHistoryChange, type SurveyDeriveRecord } from '../src/shared/survey-derive-history'
+import { surveyDeriveRecordKey, surveyTaskTitle, type SurveyDeriveHistoryChange, type SurveyDeriveRecord } from '../src/shared/survey-derive-history'
 import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 
 const profile = 'dRft35RmB27a', other = 'da0b33be-b86e-44ab-a53e-165768c139cb'
@@ -19,6 +19,16 @@ const root = JSON.stringify({ version: 1, state: { agentSteerQueues: {
   view: [{ operationId: task.operationId, text: 'Private input belongs only to this queue.' }]
 } } })
 
+function reopenHistory(path: string) {
+  return JSON.parse(execFileSync(process.execPath, ['--import', resolve('packages/core/scripts/helpers/core-source-loader.mjs'),
+    '--input-type=module', '-e', `
+      import { WorkbenchUserStateStore } from './apps/desktop/src/main/workbench-user-state.ts'
+      const store = new WorkbenchUserStateStore(process.argv[1])
+      const rows = await Promise.all(process.argv.slice(2).map(id => store.surveyDeriveHistory(id)))
+      process.stdout.write(JSON.stringify(rows))
+    `, '--', path, profile, other], { encoding: 'utf8' }))
+}
+
 it('recovers each Profile out of process, preserving the input queue through explicit removal and root edits', async () => {
   const store = testWorkbenchUserState()
   await store.write(root)
@@ -27,13 +37,7 @@ it('recovers each Profile out of process, preserving the input queue through exp
   await store.surveyDeriveHistory(other, add(another))
   expect(JSON.parse((await store.read())!)).toEqual(JSON.parse(root))
   await store.write(root)
-  const restored = JSON.parse(execFileSync(process.execPath, ['--import', resolve('packages/core/scripts/helpers/core-source-loader.mjs'),
-    '--input-type=module', '-e', `
-      import { WorkbenchUserStateStore } from './apps/desktop/src/main/workbench-user-state.ts'
-      const store = new WorkbenchUserStateStore(process.argv[1])
-      const rows = await Promise.all(process.argv.slice(2).map(id => store.surveyDeriveHistory(id)))
-      process.stdout.write(JSON.stringify(rows))
-    `, '--', store.path, profile, other], { encoding: 'utf8' }))
+  const restored = reopenHistory(store.path)
   expect(restored).toEqual([[task], [another]])
   const next = new WorkbenchUserStateStore(store.path)
   expect(await next.surveyDeriveHistory(profile, remove())).toEqual([])
@@ -189,4 +193,69 @@ it('keeps reads and writes local to one Profile as unrelated history grows', asy
     db.exec('COMMIT')
   } finally { db.close() }
   expect(await sample()).toEqual(base)
+})
+
+it('renames the original task across processes without replacing its action, environment, input or order', async () => {
+  const store = testWorkbenchUserState()
+  await store.write(root)
+  const newest = { ...task, operationId: 'newer', createdAt: task.createdAt + 1 }
+  const original = { ...task, title: 'First draft name' }
+  await store.surveyDeriveHistory(profile, add({ ...task, title: '  First draft name  ' }))
+  await store.surveyDeriveHistory(profile, add(newest))
+  await store.surveyDeriveHistory(other, add())
+  const rename = { kind: 'rename' as const, expected: original, title: '  结果  🧭  ' }
+  const named = { ...task, title: '结果  🧭' }
+  expect(await store.surveyDeriveHistory(profile, rename)).toEqual([newest, named])
+  expect(reopenHistory(store.path)).toEqual([[newest, named], [task]])
+  expect(await store.surveyDeriveHistory(other)).toEqual([task])
+  expect(await store.surveyDeriveHistory(profile, { kind: 'rename', expected: named, title: '   ' })).toEqual([newest, task])
+  expect(JSON.parse((await store.read())!)).toEqual(JSON.parse(root))
+})
+
+it('rejects stale renames without reviving removed tasks and accepts a lost receipt retry', async () => {
+  const store = testWorkbenchUserState(), second = new WorkbenchUserStateStore(store.path)
+  const edit = { kind: 'rename' as const, expected: task, title: 'Kept' }
+  expect(await store.surveyDeriveHistory(profile, edit)).toEqual([])
+  expect(await store.read()).toBeNull()
+  await store.surveyDeriveHistory(profile, add())
+  const named = { ...task, title: 'Kept' }
+  for (const mismatch of [
+    { ...task, createdAt: 11 }, { ...task, agentName: 'Someone else' }, { ...task, label: 'Another action' },
+    { ...task, runId: 'other' }, { ...task, citations: false }, { ...task, materialStart: 3 },
+    { ...task, pageCount: 4 }, { ...task, materialLength: 20 }, { ...task, target: { ...task.target, hostId: 'foreign' } }
+  ]) expect(await second.surveyDeriveHistory(profile, { ...edit, expected: mismatch })).toEqual([task])
+  expect(await second.surveyDeriveHistory(profile, edit)).toEqual([named])
+  expect(await store.surveyDeriveHistory(profile, edit)).toEqual([named])
+  expect(await store.surveyDeriveHistory(profile, { ...edit, title: 'Stale' })).toEqual([named])
+  expect(await second.surveyDeriveHistory(profile, add({ ...task, title: 'Stale' }))).toEqual([named])
+  await second.surveyDeriveHistory(profile, remove())
+  expect(await store.surveyDeriveHistory(profile, { ...edit, expected: named, title: 'Stale' })).toEqual([])
+  const replacement = { ...task, promptHash: 'e'.repeat(64) }
+  await second.surveyDeriveHistory(profile, add(replacement))
+  expect(await store.surveyDeriveHistory(profile, edit)).toEqual([replacement])
+  expect(await store.surveyDeriveHistory(other, edit)).toEqual([])
+})
+
+it('validates only the single-line user title and rolls back a failed rename without losing the original review', async () => {
+  const store = testWorkbenchUserState()
+  await store.surveyDeriveHistory(profile, add())
+  const edit = { kind: 'rename' as const, expected: task, title: 's'.repeat(100) }
+  expect(surveyTaskTitle('  ' + edit.title + '  ')).toBe(edit.title)
+  expect(surveyTaskTitle('   ')).toBe('')
+  for (const title of ['bad\nline', 'bad\rline', 'bad\0line', 'bad\u2028line', 'bad\u2029line', 's'.repeat(101)]) {
+    expect(surveyTaskTitle(title)).toBeUndefined()
+    await expect(store.surveyDeriveHistory(profile, { ...edit, title })).rejects.toThrow('Invalid Derive')
+    await expect(store.surveyDeriveHistory(profile, add({ ...task, title }))).rejects.toThrow('Invalid Derive')
+  }
+  const db = new DatabaseSync(store.databasePath)
+  try {
+    db.exec("CREATE TRIGGER blocked BEFORE UPDATE ON document_rows WHEN old.scope = 'recoveryRevisions' BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+    await expect(store.surveyDeriveHistory(profile, edit)).rejects.toThrow('blocked')
+    expect(await store.surveyDeriveHistory(profile)).toEqual([task])
+    db.exec('DROP TRIGGER blocked')
+    const saved = await store.surveyDeriveHistory(profile, edit)
+    expect(saved).toEqual([{ ...task, title: edit.title }])
+    db.exec("CREATE TRIGGER repeated BEFORE UPDATE ON document_rows BEGIN SELECT RAISE(ABORT, 'repeated'); END")
+    expect(await store.surveyDeriveHistory(profile, edit)).toEqual(saved)
+  } finally { db.close() }
 })

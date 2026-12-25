@@ -31,7 +31,14 @@ it('admits Derive references only from the original Desktop document without a H
     const invalid = { ...record, prompt: 'This body must stay in the original input queue.' }
     await expect(api.ui.surveyDeriveHistory(profile, { kind: 'add', record: invalid })).rejects.toThrow('Invalid Derive')
     expect(await workbenchUserState.surveyDeriveHistory(profile)).toEqual([record])
+    const rename = { kind: 'rename' as const, expected: record, title: '  A human title  ' }
+    expect(() => handler({ sender, senderFrame: {} }, profile, rename)).toThrow('Untrusted application')
+    for (const extra of [{ ...rename, prompt: 'foreign' }, { ...rename, expected: invalid }]) {
+      await expect(api.ui.surveyDeriveHistory(profile, extra)).rejects.toThrow('Invalid Derive')
+    }
+    expect(await api.ui.surveyDeriveHistory(profile, rename)).toEqual([{ ...record, title: 'A human title' }])
     expect(await api.ui.surveyDeriveHistory(profile, remove)).toEqual([])
+    expect(await api.ui.surveyDeriveHistory(profile, rename)).toEqual([])
     expect(await workbenchUserState.surveyDeriveHistory(profile)).toEqual([])
     expect(route).not.toHaveBeenCalled()
   } finally { await desktop.dispose() }

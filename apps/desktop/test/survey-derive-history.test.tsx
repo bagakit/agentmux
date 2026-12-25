@@ -104,3 +104,122 @@ it('evicted records remain local and no longer claim restart durability', async 
   })
   expect(history.status(key)).toBe('window')
 })
+
+it('saves only the user-supplied draft title, preserving it on retry and keeping private tasks local', async () => {
+  const index = vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('write failed'))
+    .mockResolvedValueOnce([{ ...item, title: 'Personal' }])
+  await open()
+  const save = async () => { history.save(key, task, 10, 'Personal'); await checkpointSurveyHistory() }
+  await act(save)
+  expect(history.status(key)).toBe('failed')
+  await act(save)
+  expect(history.status(key)).toBe('saved')
+  expect(index.mock.calls[1]).toEqual(index.mock.calls[2])
+  expect(index.mock.calls[1]?.[1]).toMatchObject({ kind: 'add', record: { title: 'Personal', label: 'Compare' } })
+  expect(JSON.stringify(index.mock.calls)).not.toContain(material.url)
+  for (const change of [{ mode: 'private' as const }, { capsuleId: 'private-capsule' }, { profileId: 'other' }]) {
+    await act(async () => {
+      const privatePage = { ...page, ...change }
+      history.save(key, { ...task, sources: [{ page: { regionId: page.regionId, page: privatePage }, material }] }, 11, 'Only here')
+      await checkpointSurveyHistory()
+    })
+    expect(history.status(key)).toBe('window')
+  }
+  expect(index).toHaveBeenCalledTimes(3)
+})
+
+it('renames through a checkpoint and reuses unrelated history references without opening any source', async () => {
+  const another = { ...item, operationId: 'other' }
+  const wait = Promise.withResolvers<SurveyDeriveRecord[]>()
+  const read = vi.spyOn(api.ui, 'readWorkbenchInputArchive')
+  const index = vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValueOnce([another, item]).mockReturnValueOnce(wait.promise)
+    .mockResolvedValueOnce(structuredClone([another, item]))
+  await open()
+  const original = history.records[0]
+  let saving!: Promise<boolean>
+  act(() => { saving = history.rename(key, '  My review  ') })
+  expect(surveyHistoryPending()).toBe(true)
+  const checkpoint = checkpointSurveyHistory()
+  expect(index).toHaveBeenLastCalledWith('work', { kind: 'rename', expected: item, title: '  My review  ' })
+  const named = { ...item, title: 'My review' }
+  await act(async () => {
+    wait.resolve(structuredClone([another, named]))
+    await checkpoint
+    expect(await saving).toBe(true)
+  })
+  expect(history.records[0]).toBe(original)
+  expect(history.records[1]).toEqual(named)
+  expect(surveyHistoryPending()).toBe(false)
+  await act(async () => { expect(await history.rename(key, '   ')).toBe(true) })
+  expect(history.records).toEqual([another, item])
+  expect(index).toHaveBeenLastCalledWith('work', { kind: 'rename', expected: named, title: '   ' })
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('returns false for uncertain edits, refreshes conflicting names, and never renames an unconfirmed or foreign task', async () => {
+  const named = { ...item, title: 'Reviewed' }, changed = { ...item, title: 'From another window' }
+  const index = vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValueOnce([item])
+    .mockRejectedValueOnce(new Error('ACK lost')).mockResolvedValueOnce([named]).mockResolvedValueOnce([changed])
+    .mockResolvedValueOnce([]).mockResolvedValueOnce([item])
+  await open()
+  await act(async () => { expect(await history.rename('unknown', 'Wrong')).toBe(false) })
+  expect(index).toHaveBeenCalledOnce()
+  await act(async () => { expect(await history.rename(key, 'Reviewed')).toBe(false) })
+  expect(history.records).toEqual([item])
+  await act(async () => { expect(await history.rename(key, 'Reviewed')).toBe(true) })
+  expect(index.mock.calls[1]).toEqual(index.mock.calls[2])
+  await act(async () => { expect(await history.rename(key, 'Different')).toBe(false) })
+  expect(history.records).toEqual([changed])
+  const stale = history.rename
+  await open('another-profile', false)
+  await act(async () => { expect(await stale(key, 'Wrong environment')).toBe(false) })
+  await open()
+  await act(async () => { expect(await history.rename(key, 'Deleted externally')).toBe(false) })
+  expect(history.records).toEqual([])
+  const before = index.mock.calls.length
+  await act(async () => { expect(await stale(key, 'Already removed')).toBe(false) })
+  expect(index).toHaveBeenCalledTimes(before)
+  await open('another-profile')
+  const count = index.mock.calls.length
+  await act(async () => { expect(await stale(key, 'Wrong environment')).toBe(false) })
+  expect(index).toHaveBeenCalledTimes(count)
+  expect(history.records).toEqual([item])
+})
+
+it('does not restore a deleted task when an earlier rename reply arrives after removal', async () => {
+  const wait = Promise.withResolvers<SurveyDeriveRecord[]>()
+  vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValueOnce([item]).mockReturnValueOnce(wait.promise).mockResolvedValueOnce([])
+  await open()
+  let saving!: Promise<boolean>
+  act(() => { saving = history.rename(key, 'Too late') })
+  const done = vi.fn()
+  await act(async () => { history.remove(key, done) })
+  expect(done).toHaveBeenCalledOnce()
+  expect(history.records).toEqual([])
+  await act(async () => {
+    wait.resolve([{ ...item, title: 'Too late' }])
+    expect(await saving).toBe(false)
+    await checkpointSurveyHistory()
+  })
+  expect(history.records).toEqual([])
+})
+
+it.each(['My title', ''])('clears an earlier conflicting add warning only after a confirmed user rename to "%s"', async title => {
+  const first = { ...item, title: 'Already saved' }
+  const index = vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValueOnce([]).mockResolvedValueOnce([first])
+    .mockRejectedValueOnce(new Error('disk unavailable')).mockResolvedValueOnce([title ? { ...item, title } : item])
+  await open()
+  await act(async () => { history.save(key, task, 10, title); await checkpointSurveyHistory() })
+  expect(history.status(key)).toBe('failed')
+  expect(history.records).toEqual([first])
+  const status = history.status
+  await open('work', false)
+  expect(history.status).toBe(status)
+  await open()
+  await act(async () => { expect(await history.rename(key, title)).toBe(false) })
+  expect(history.status(key)).toBe('failed')
+  await act(async () => { expect(await history.rename(key, title)).toBe(true) })
+  expect(index.mock.calls[2]).toEqual(index.mock.calls[3])
+  expect(history.status(key)).toBe('saved')
+  expect(history.records[0]?.title).toBe(title || undefined)
+})
