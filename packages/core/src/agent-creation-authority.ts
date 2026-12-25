@@ -4,6 +4,9 @@ import { mintObjectId } from './object-id.js'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto'
 import { link, lstat, mkdir, open, readFile, readdir, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import type { AuthorityHistory, AuthorityHistoryInput } from './agent-authority-history.js'
+import { AuthorityHistoryStore, type AuthorityObservation } from './agent-authority-history-store.js'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
 import { immutableIdentityFile, inspectImmutableIdentity } from './immutable-identity-file.js'
@@ -127,15 +130,17 @@ export function verifyMoteGroupThreadProof(value: unknown, request: MoteGroupThr
 }
 
 /** Publish a complete immutable identity/pin without replacing a concurrent winner. */
-async function publishFirst(path: string, value: unknown): Promise<void> {
+async function publishFirst(path: string, value: unknown): Promise<boolean> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const temporary = `${path}.${mintObjectId()}.pending`
   try {
     await durableWriteFile(temporary, JSON.stringify(value) + '\n', { mode: 0o600, requireDirectorySync: true })
-    try { await link(temporary, path) }
+    let published = false
+    try { await link(temporary, path); published = true }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
     const directory = await open(dirname(path), 'r')
     try { await directory.sync() } finally { await directory.close() }
+    return published
   } finally { await unlink(temporary).catch(error => { if (!absent(error)) throw error }) }
 }
 
@@ -212,6 +217,7 @@ export class AgentMuxCreationAuthority {
   private readonly trustDirectory: string
   private readonly messageTrustDirectory: string
   private readonly pinWrites = new Map<string, Promise<unknown>>()
+  private readonly history: AuthorityHistoryStore
   /** Original Runtime address, available independently of lazy signing material. */
   readonly runtimeId: string
   private readonly expectedPublicKey: () => string | undefined
@@ -225,6 +231,7 @@ export class AgentMuxCreationAuthority {
     this.trustDirectory = join(options.stateDirectory, 'agent-creation-trusted-sources')
     this.messageTrustDirectory = join(options.stateDirectory, 'agent-message-trusted-sources')
     this.runtimeId = options.runtimeId
+    this.history = new AuthorityHistoryStore(options.stateDirectory, options.runtimeId)
     const expected = options.expectedPublicKey
     this.expectedPublicKey = typeof expected === 'function' ? expected : () => expected
     this.recoveryIdentity = options.recoveryIdentity
@@ -328,14 +335,56 @@ export class AgentMuxCreationAuthority {
       signature: sign(null, Buffer.from(agentCreationIntentDigest(payload)), privateKey).toString('base64url') }] }
   }
   private trustPath(sourceRuntimeId: string): string { return join(this.trustDirectory, hash(sourceRuntimeId) + '.json') }
+  private async observeAuthority(): Promise<AuthorityObservation> {
+    const directory = dirname(this.identityPath)
+    const identity = (fingerprint: string | null) => fingerprint ? [{ sourceRuntimeId: null, fingerprint, registeredAt: null }] : []
+    const signer = async () => {
+      const value = await inspectCreationSigner(directory)
+      const expected = this.expectedPublicKey()
+      if (value && (value.runtimeId !== this.runtimeId || expected !== undefined && value.publicKey !== expected)) return null
+      return identity(value && agentSignerFingerprint(value.publicKey))
+    }
+    const mesh = async () => {
+      const { inspectMeshPeerIdentity } = await import('./mesh-network-identity.js')
+      const peer = await inspectMeshPeerIdentity(directory)
+      if (peer?.boundRuntimeId && peer.boundRuntimeId !== this.runtimeId) return null
+      return identity(peer?.peerId ?? null)
+    }
+    const pins = async (path: string, read: () => Promise<AgentMuxCreationTrust[]>) => {
+      const info = await lstat(path).catch(error => { if (absent(error)) return null; throw error })
+      if (info && !info.isDirectory()) return null
+      const sources = await read()
+      return sources.map(({ sourceRuntimeId, fingerprint, registeredAt }) => ({ sourceRuntimeId, fingerprint, registeredAt }))
+    }
+    const [signing, peer, creation, messages] = await Promise.all([
+      signer().catch(() => null), mesh().catch(() => null),
+      pins(this.trustDirectory, () => this.listTrusted()).catch(() => null),
+      pins(this.messageTrustDirectory, () => this.listTrustedMessageSources()).catch(() => null)
+    ])
+    return { signer: signing, 'mesh-peer': peer, 'agent-creation': creation, 'agent-message': messages }
+  }
+  /** Cold owner observation only. A read, attestation or upgrade check never writes evidence. */
+  async recordAuthorityObservation(): Promise<void> {
+    await this.history.observe(() => this.observeAuthority())
+  }
+  async authorityHistory(input: AuthorityHistoryInput = {}): Promise<AuthorityHistory> {
+    return this.history.read(input, () => this.observeAuthority())
+  }
   private async savePin<T extends AgentMuxCreationTrust>(path: string, requested: T, read: (path: string) => Promise<T>,
     expectedFingerprint: string | undefined, conflictCode: string): Promise<T> {
     const preceding = this.pinWrites.get(path) ?? Promise.resolve()
     const operation = preceding.catch(() => {}).then(async () => {
+      const record = async (saved: T, previousFingerprint: string | null) => {
+        if (!isDeepStrictEqual(saved, requested)) return
+        await this.history.record({ purpose: 'purpose' in requested ? 'agent-message' : 'agent-creation',
+          kind: previousFingerprint ? 'updated' : 'approved', sourceRuntimeId: saved.sourceRuntimeId,
+          previousFingerprint, fingerprint: saved.fingerprint, registeredAt: saved.registeredAt })
+      }
       let retained = await read(path).catch(error => { if (absent(error)) return null; throw error })
       if (!retained && expectedFingerprint === undefined) {
-        await publishFirst(path, requested)
+        const published = await publishFirst(path, requested)
         retained = await read(path)
+        if (published) await record(retained, null)
       }
       if (retained?.publicKey === requested.publicKey) {
         if (expectedFingerprint !== undefined) for (const target of [path, dirname(path)]) {
@@ -347,7 +396,9 @@ export class AgentMuxCreationAuthority {
       if (!retained || expectedFingerprint === undefined || retained.fingerprint !== expectedFingerprint)
         return failure('The approved source fingerprint changed. Review the saved and current fingerprints.', conflictCode)
       await durableWriteFile(path, JSON.stringify(requested) + '\n', { mode: 0o600, requireDirectorySync: true })
-      return await read(path)
+      const saved = await read(path)
+      await record(saved, retained.fingerprint)
+      return saved
     })
     this.pinWrites.set(path, operation)
     try { return await operation }

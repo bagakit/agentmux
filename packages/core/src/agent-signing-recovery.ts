@@ -5,6 +5,7 @@ import type { SessionRuntimeAddress, SessionSignerReplacement } from './runtime-
 import type { AgentMuxFileAgentSessionStore } from './agent-session-store.js'
 import { durableWriteFile } from './durable-write.js'
 import { AgentMuxError } from './errors.js'
+import { AuthorityHistoryStore } from './agent-authority-history-store.js'
 import { readProtectedIdentityFile } from './immutable-identity-file.js'
 import { readLegacyRuntimeIdentity, type SemanticRuntimeLocation } from './legacy-runtime-address.js'
 import { readRetainedSigningGeneration, retainedSignerFiles } from './runtime-address-initialization.js'
@@ -146,6 +147,10 @@ export class AgentMuxSigningRecovery {
       if (identity.publicKey !== change.publicKey) throw identityIssue()
       await syncPaths(this.signerPath, this.signerPath + '.original', dirname(this.signerPath))
       await unlink(this.stagePath)
+      await new AuthorityHistoryStore(this.location.stateDirectory, address.runtimeId).record({
+        purpose: 'signer', sourceRuntimeId: null, kind: change.previousKey ? 'updated' : 'observed',
+        previousFingerprint: fingerprint(change.previousKey), fingerprint: identity.fingerprint, registeredAt: null
+      })
       return this.readView(input.operationId)
     })
   }
