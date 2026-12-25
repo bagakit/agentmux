@@ -40,17 +40,32 @@ type Placement<T> = {
   draw: (edge: FocusMessageConnection, nextGap?: number) => T
 }
 
+// The journal is sorted by send time. Seek to the first original even when
+// several letters share a timestamp. An empty gap needs no lane measurements.
+export function firstTimelineMessage(messages: readonly TimelineMessage[], range: TimeWindow) {
+  if (!messages.length || messages[0]!.at > range.end || messages.at(-1)!.at < range.start) return -1
+  if (messages[0]!.at >= range.start) return 0
+  let low = 1, high = messages.length - 1
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (messages[mid]!.at < range.start) low = mid + 1
+    else high = mid
+  }
+  return messages[low]!.at <= range.end ? low : -1
+}
+
 // Group in screen space, but only within the same pair of actual clips.
 // Keep the first real route and its direction. Never synthesize a mean time.
-export function projectTimelineMessages<T>(pair: FocusMessageConnection, range: TimeWindow, width: number,
+export function projectTimelineMessages<T>(pair: FocusMessageConnection, first: number, range: TimeWindow, width: number,
   locate: (edge: FocusMessageConnection) => Placement<T> | undefined, selectedKey?: string): T[] {
   const { from, to, sender, recipient, coverage } = pair
   type Group = { x: number; y: number; edge: FocusMessageConnection; link: Placement<T>; members: Member[] }
   const groups: Group[] = []
   let selected: { group: Group; edge: FocusMessageConnection; link: Placement<T> } | undefined
   const position = (time: number) => timePosition(time, range) * width / 100
-  for (const message of pair.messages ?? []) {
-    if (message.at < range.start) continue
+  const messages = pair.messages ?? []
+  for (let i = first; i < messages.length; i++) {
+    const message = messages[i]!
     if (message.at > range.end) break
     const forward = message.from === from
     const edge: FocusMessageConnection = { kind: 'communication', coverage, sent: 1, received: 0, origin: { at: message.at, message },

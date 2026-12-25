@@ -11,7 +11,7 @@ import { timePosition, type TimeWindow } from '../lib/timeline-scale'
 import type { RelationPoint } from '../lib/relation-curve'
 import { TIMELINE_MARKER_RADIUS, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { indexAnchors } from '../lib/focus-timeline-anchors'
-import { projectTimelineMessages, type TimelineMessage } from '../lib/focus-timeline-messages'
+import { firstTimelineMessage, projectTimelineMessages, type TimelineMessage } from '../lib/focus-timeline-messages'
 import { timelineClipRouter, timelineObstacleIndex, timelineSeams, type TimelineObstacle, type TimelineCrossing } from '../lib/focus-timeline-route'
 
 // Work timestamps and displayed message positions already belong to the
@@ -354,28 +354,32 @@ function TrackLinks({ edges: projected, range, formatEventTime, onFrame, onRecip
     let previous: Connection[] | undefined
     const measure = () => {
       frame = 0
-      const origin = layer.getBoundingClientRect()
       const range = currentRange.current
       lanes.current.clear()
       crossings.disconnect()
-      const clips = clipPaths(range, origin, port, ruler, lanes.current, order, crossings, selected.current)
+      let geometry: ReturnType<typeof clipPaths> | undefined
       const next = edges.flatMap(edge => {
         if (edge.kind === 'path') return []
-        // The merged journal is in original send order. Reject the whole
-        // pair before touching layout, including when zooming past it.
-        if (edge.kind === 'communication' && edge.messages?.length) {
-          if (edge.messages[0]!.at > range.end || edge.messages.at(-1)!.at < range.start) return []
-        } else if (!edge.origin || edge.origin.at < range.start || edge.origin.at > range.end) return []
         const from = rows.get(edge.from), to = rows.get(edge.to)
-        if (!from || !to || !clips.inView(from, to)) return []
-        if (edge.kind === 'communication' && edge.messages?.length && clips.width > 0) {
-          return projectTimelineMessages<Connection>(edge, range, clips.width,
+        if (!from || !to) return []
+        const journal = edge.kind === 'communication' && edge.messages?.length ? edge : undefined
+        let first = 0
+        if (journal) {
+          first = firstTimelineMessage(journal.messages!, range)
+          if (first < 0) return []
+        } else if (!edge.origin || edge.origin.at < range.start || edge.origin.at > range.end) return []
+        // Read the shared geometry once, only after a pair survives the time
+        // and identity checks. Empty frames must still retire the old paths.
+        const clips = geometry ??= clipPaths(range, layer.getBoundingClientRect(), port, ruler, lanes.current, order, crossings, selected.current)
+        if (clips.width <= 0 || !clips.inView(from, to)) return []
+        if (journal) {
+          return projectTimelineMessages<Connection>(journal, first, range, clips.width,
             message => message.from === edge.from ? clips.project(message, from, to) : clips.project(message, to, from), selected.current)
         }
         const placement = clips.project(edge, from, to)
         return placement ? [placement.draw(edge)] : []
       })
-      checks = clips.checks
+      checks = geometry?.checks ?? []
       if (previous && previous.length === next.length && previous.every((path, i) => sameProjection(path, next[i]!))) return
       previous = next
       setPaths(next)

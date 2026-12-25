@@ -696,15 +696,19 @@ function FocusTimeProjection({ row, source }: ProjectionProps) {
     ? messageIndex(markerRecords).query({ start: window.start, end: Math.min(window.end, Date.now()) })
     : EMPTY_FOCUS_MESSAGES, [markerRecords, window, now, messageIndex])
   const messageGroups = useMemo(() => messages.length ? focusMessageMarkers(messages, window, scaleWidth) : EMPTY_MARKERS, [messages, window, scaleWidth])
+  // Keep the hit list with the projection. Parked controls depend on the
+  // original intervals and clipped starts, not their positions in pixels.
+  const visibleWork = source.workIndex?.query({ start: window.start, end: Math.min(now, window.end) }) ?? source.workSegments
   return <MessageTicks.Provider value={messageGroups}>
     <TrackSurface row={row} source={source} localClips={localClips} window={window} position={position}
-      messages={messages} messageGroups={messageGroups}
+      visibleWork={visibleWork} messages={messages} messageGroups={messageGroups}
       skipped={skipped} trackLayer={trackLayer} reveal={reveal}
       trackKey={participant && focusContextIdentityKey(participant.hostId, participant.id)} />
   </MessageTicks.Provider>
 }
 
 type SurfaceProps = ProjectionProps & {
+  visibleWork: ProjectionProps['source']['workSegments']
   messages: readonly ConversationRecord[]
   messageGroups: ReturnType<typeof focusMessageMarkers>
   localClips: ReturnType<ReturnType<typeof createFocusClipSelector>> | undefined
@@ -713,7 +717,7 @@ type SurfaceProps = ProjectionProps & {
   trackLayer: (node: HTMLDivElement | null) => void | (() => void)
 }
 
-const TrackSurface = memo(function TrackSurface({ row, source, localClips, messages, messageGroups, window, position, skipped, trackLayer, reveal, trackKey }: SurfaceProps) {
+const TrackSurface = memo(function TrackSurface({ row, source, localClips, visibleWork, messages, messageGroups, window, position, skipped, trackLayer, reveal, trackKey }: SurfaceProps) {
   const { track, selected, nativeMessages, retainedWork, observing, now, scaleWidth, lanePath, laneProject, laneSummary,
     time, onSelect, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence } = row
   const { originalSource, trackHost, framesFor, agent, canonicalSessionId, name, trackRecords,
@@ -721,7 +725,6 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, messa
   const { dateClock } = time
   const { current: context, identity, sessionId } = track
   const segments = useMemo(() => track.segments.map(visit => projectFocusVisit(visit, window)), [track.segments, window])
-  const visibleWork = workIndex?.query({ start: window.start, end: Math.min(now, window.end) }) ?? workSegments
   const workIntervals: Array<(typeof workSegments)[number] & NonNullable<ReturnType<typeof clipFocusWorkInterval>>> = []
   for (const { segment, identity } of visibleWork) {
     const clipped = clipFocusWorkInterval(segment, window, now)
@@ -943,10 +946,15 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, messa
   if (!before.skipped || !after.skipped || before.row !== after.row || before.source !== after.source ||
       before.localClips !== after.localClips || before.trackLayer !== after.trackLayer) return false
   if (before.position !== after.position && [before.position, after.position].some(p => p >= 0 && p <= 100)) return false
-  const { workSegments, workIndex, workHistory, currentStart } = after.source
-  if (workIndex || after.row.track.segments.length || workHistory.coverage.gaps || currentStart !== null) return false
+  const { workIndex, workHistory, currentStart } = after.source
+  if (after.row.track.segments.length || workHistory.coverage.gaps || currentStart !== null) return false
   if (!sameMessageGroups(before.messageGroups, after.messageGroups)) return false
-  for (const { segment } of workSegments) {
+  if (workIndex) {
+    const start = Math.max(before.window.start, after.window.start)
+    return before.visibleWork.length === after.visibleWork.length &&
+      after.visibleWork.every((item, i) => item === before.visibleWork[i] && item.segment.startAt >= start)
+  }
+  for (const { segment } of after.visibleWork) {
     const start = segment.startAt
     if (start > after.row.now) continue
     const end = focusWorkThrough(segment, after.row.now)
