@@ -61,7 +61,7 @@ describe('binding diagnostics follow-up', () => {
         errors: [{ hostId: 'local', agentSessionId: 'unrelated' }, { hostId: remote.id, agentSessionId: null }] }
     })
     const report = await reportBindings(query, { details: true })
-    expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, connectionFailure: 0, unknown: 5 })
+    expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, remoteSession: 0, connectionFailure: 0, unknown: 5 })
     expect(report.unknownReasons).toEqual({ localCatalogMiss: 1, missingExecution: 1, projectionWithoutConfiguredHost: 3, projectionWithoutCurrentReceipt: 0, other: 0 })
     expect(report).toHaveProperty('regions.0.unknownReason', 'localCatalogMiss')
     expect(report).toHaveProperty('regions.1.unknownReason', 'missingExecution')
@@ -96,7 +96,7 @@ describe('binding diagnostics follow-up', () => {
     const { query } = fixture({ 'agent ls --limit 500': {
       sessions: [active], unavailableSessions: [], retired: [], errors: [issue], nextCursor: 'page' } })
     const report = await reportBindings(query)
-    expect(report.counts).toMatchObject({ retiredProjection: 0, localSession: 1, connectionFailure: 2, unknown: 2 })
+    expect(report.counts).toMatchObject({ retiredProjection: 0, localSession: 1, remoteSession: 0, connectionFailure: 2, unknown: 2 })
     expect(report.unknownReasons.other).toBe(2)
   })
 
@@ -106,7 +106,7 @@ describe('binding diagnostics follow-up', () => {
     if (mixed) tabs.push(projection('a', 'different-core'))
     const { query, calls } = fixture({ 'app inspect': { observation: { workbench: { tabs, sourceTabProjections } } } })
     const report = await reportBindings(query, { details: true })
-    expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, connectionFailure: 0, unknown: tabs.length })
+    expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, remoteSession: 0, connectionFailure: 0, unknown: tabs.length })
     expect(report.unknownReasons).toEqual({ localCatalogMiss: 0, missingExecution: 0, other: 0,
       projectionWithoutCurrentReceipt: 3, projectionWithoutConfiguredHost: mixed ? 1 : 0 })
     expect(report).toHaveProperty('regions', tabs.map((tab, index) => ({ tabId: tab.id, regionId: tab.regions[0]!.regionId,
@@ -162,7 +162,7 @@ describe('binding diagnostics follow-up', () => {
     const { query, calls } = fixture()
     const result = await reportBindings(query)
     expect(result).toMatchObject({ total: 5, projections: 4, unavailable: [],
-      counts: { retiredProjection: 1, localSession: 1, connectionFailure: 2, unknown: 1 },
+      counts: { retiredProjection: 1, localSession: 1, remoteSession: 0, connectionFailure: 2, unknown: 1 },
       localStates: { running: 1, exited: 0, interrupted: 0 },
       hosts: [{ hostId: 'remote', code: 'CONTROL_TIMEOUT', regions: 2 }] })
     expect(result).not.toHaveProperty('regions')
@@ -184,7 +184,7 @@ describe('binding diagnostics follow-up', () => {
     const { query } = fixture({ 'agent ls --limit 500 --cursor=page': null,
       'settings hosts inspect --host=remote': { ...disconnected, diagnostics: { state: 'unavailable', code: 'CONTROL_CONNECTION_FAILED' } } })
     const report = await reportBindings(query, { details: true })
-    expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, connectionFailure: 2, unknown: 3 })
+    expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, remoteSession: 0, connectionFailure: 2, unknown: 3 })
     expect(report.unavailable).toEqual(['agent-catalog'])
     expect(report.unknownReasons).toMatchObject({ localCatalogMiss: 0, other: 3 })
     expect(report).toHaveProperty('regions.4', expect.objectContaining({ regionId: 'direct', hostId: 'remote', projected: false, outcome: 'connectionFailure' }))
@@ -205,7 +205,7 @@ describe('binding diagnostics follow-up', () => {
     const { tabs } = fixture()
     const sourceTabProjections = [receipt('old', local), receipt('other', remote.runtimeId)]
     const { query } = fixture({ 'app inspect': { observation: { workbench: { tabs, sourceTabProjections } } } })
-    expect((await reportBindings(query)).counts).toEqual({ retiredProjection: 0, localSession: 1, connectionFailure: 2, unknown: 2 })
+    expect((await reportBindings(query)).counts).toEqual({ retiredProjection: 0, localSession: 1, remoteSession: 0, connectionFailure: 2, unknown: 2 })
   })
 
   it('bounds transport inspections by target Host even for many occurrences and unrelated Hosts', async () => {
@@ -219,6 +219,92 @@ describe('binding diagnostics follow-up', () => {
       'settings hosts inspect --host=local', 'settings hosts inspect --host=remote'
     ])
     expect(calls).toHaveLength(5)
+  })
+
+  const observedRemote = (id: string) => {
+    const tab = receipt(id, remote.runtimeId)
+    return { ...tab, source: { ...tab.source, ownerInstanceId: 'owner' } }
+  }
+  const connected = { configuration: remote, routeHostId: remote.id, remoteTransport: { state: 'connected' },
+    owner: { state: 'available', value: { runtimeId: remote.runtimeId, ownerInstanceId: 'owner' } } }
+  const remoteRun = (id: string, state = 'exited') => ({ routeHostId: remote.id,
+    session: { hostId: 'local', agentSessionId: id, run: { runId: id + '-run' } },
+    run: { agentSessionId: id, runId: id + '-run', state } })
+  const page = { sessions: [], unavailableSessions: [], errors: [], retired: [], nextCursor: null }
+
+  it('matches remote projections to the original owner and routed catalog in one pass, independently of same-ID local Sessions', async () => {
+    const ids = Array.from({ length: 256 }, (_, i) => i === 0 ? 'current' : 'view-' + i)
+    const tabs = [projection('current'), ...ids.map(id => projection(id, remote.runtimeId))]
+    const sourceTabProjections = ids.map(observedRemote)
+    const { query, calls } = fixture({
+      'app inspect': { observation: { workbench: { tabs, sourceTabProjections } } },
+      'settings hosts inspect --host=remote': connected,
+      'agent ls --limit 500': { ...page, sessions: [active], nextCursor: 'page' },
+      'agent ls --limit 500 --cursor=page': { ...page, errors: [{ hostId: remote.id, agentSessionId: 'unrelated' }, { hostId: 'unrelated' }],
+        sessions: ids.map((id, i) => remoteRun(id, i === 1 ? 'running' : i === 2 ? 'interrupted' : 'exited')) }
+    })
+    const result = await reportBindings(query, { details: true })
+    expect(result.counts).toMatchObject({ remoteSession: 256, localSession: 1, unknown: 0, connectionFailure: 0 })
+    expect(result.remoteStates).toEqual({ running: 1, exited: 254, interrupted: 1 })
+    expect(result).toHaveProperty('regions.0', expect.objectContaining({ outcome: 'localSession', state: 'running' }))
+    expect(result).toHaveProperty('regions.1', expect.objectContaining({ outcome: 'remoteSession', state: 'exited', hostId: remote.id }))
+    expect(calls.filter(c => c.startsWith('agent '))).toEqual(['agent ls --limit 500', 'agent ls --limit 500 --cursor=page'])
+    expect(calls.filter(c => c.includes('--host=remote'))).toHaveLength(1)
+    expect(calls).toHaveLength(7)
+  })
+
+  const originalRemote = remoteRun('other')
+  it.each([
+    { sessions: [active] },
+    { sessions: [{ ...originalRemote, routeHostId: 'unrelated' }] },
+    { sessions: [{ ...originalRemote, session: { ...originalRemote.session, hostId: 'unrelated' } }] },
+    { sessions: [{ ...originalRemote, run: { ...originalRemote.run, agentSessionId: 'wrong' } }] },
+    { sessions: [{ ...originalRemote, run: { ...originalRemote.run, runId: 'previous' } }] },
+    { sessions: [remoteRun('other', 'unknown')] },
+    { sessions: [originalRemote, originalRemote] },
+    { unavailableSessions: [{ routeHostId: remote.id, session: originalRemote.session }] },
+    { sessions: [], unavailableSessions: [originalRemote] },
+    { retired: [{ ...retired, routeHostId: remote.id, agentSessionId: 'other' }] },
+    { errors: [{ hostId: remote.id, agentSessionId: null }] },
+    { errors: [{ hostId: remote.id, agentSessionId: 'other' }] },
+    { errors: undefined },
+    { nextCursor: '' }
+  ])('requires a unique confirmed visible remote Run and complete routed page %j', async patch => {
+    const workbench = { tabs: [projection('other', remote.runtimeId)], sourceTabProjections: [observedRemote('other')] }
+    const { query } = fixture({ 'app inspect': { observation: { workbench } },
+      'settings hosts inspect --host=remote': connected,
+      'agent ls --limit 500': { ...page, sessions: [originalRemote], ...patch }
+    })
+    const result = await reportBindings(query)
+    expect(result.counts).toMatchObject({ remoteSession: 0, unknown: 1 })
+    expect(result.unknownReasons.localCatalogMiss).toBe(0)
+  })
+
+  it.each([
+    { configuration: { ...remote, runtimeId: 'other-core' } }, { routeHostId: 'elsewhere' },
+    { owner: { state: 'available', value: { ...connected.owner.value, runtimeId: 'other-core' } } },
+    { owner: { state: 'available', value: { ...connected.owner.value, ownerInstanceId: 'replacement' } } },
+    { owner: { state: 'unavailable' } }, { remoteTransport: { state: 'disconnected' } }
+  ])('does not attach an original projection to another owner or an unconfirmed route %j', async patch => {
+    const workbench = { tabs: [projection('other', remote.runtimeId)], sourceTabProjections: [observedRemote('other')] }
+    const { query } = fixture({ 'app inspect': { observation: { workbench } },
+      'settings hosts inspect --host=remote': { ...connected, ...patch },
+      'agent ls --limit 500': { ...page, sessions: [originalRemote] }
+    })
+    const result = await reportBindings(query)
+    expect(result.counts.unknown).toBe(1)
+  })
+
+  it('does not substitute a connected Host and matching SID for a current projection receipt', async () => {
+    for (const projections of [[], [receipt('other', remote.runtimeId)], [observedRemote('other'), observedRemote('other')]]) {
+      const workbench = { tabs: [projection('other', remote.runtimeId)], sourceTabProjections: projections }
+      const { query, calls } = fixture({ 'app inspect': { observation: { workbench } },
+        'settings hosts inspect --host=remote': connected,
+        'agent ls --limit 500': { ...page, sessions: [originalRemote] }
+      })
+      expect((await reportBindings(query)).counts.unknown).toBe(1)
+      expect(calls.filter(c => c.startsWith('agent '))).toHaveLength(0)
+    }
   })
 
   it('makes no follow-up queries on a confirmed workspace and never reports missing input as zero', async () => {
