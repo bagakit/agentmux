@@ -336,3 +336,72 @@ it('clears a stale removal confirmation in a single step after a selected receip
   expect(names()).toEqual(['Updated receipt', first.title])
   expect(history.mock.calls.map(([, change]) => change?.kind)).toEqual([undefined, 'rename'])
 })
+
+const markers = () => [...dom.container.querySelectorAll('.survey-task .survey-task-identity')].map(node => node.textContent)
+
+it('keeps namesake markers with the original task across filtering, pinning, archival and cold remount without fetching inputs', async () => {
+  const left = { ...first, title: 'Study A', operationId: 'one-0123' }
+  const right = { ...left, title: 'ＳＴＵＤＹ   a', operationId: 'two-0123' }
+  let records: SurveyDeriveRecord[] = [right, left]
+  vi.spyOn(api.ui, 'surveyDeriveHistory').mockImplementation(async (_, change) => {
+    if (change) records = updateSurveyDeriveHistory(records, change)
+    return records
+  })
+  const archive = vi.spyOn(api.ui, 'readWorkbenchInputArchive')
+  const inspect = vi.spyOn(api.sessions, 'inspectInput')
+  await open()
+  const initial = markers()
+  expect(initial).toHaveLength(2)
+  expect(new Set(initial).size).toBe(2)
+  await type(search, initial[1]!)
+  expect(names()).toEqual([left.title])
+  expect(markers()).toEqual([initial[1]])
+  await type(search, '')
+  await dom.click('.survey-task-entry:last-child input[type="checkbox"]')
+  await bulk('Pin')
+  expect(markers()).toEqual([...initial].reverse())
+  await dom.click(checks)
+  await bulk('Archive')
+  expect(markers()).toEqual([initial[0]])
+  await dom.render(null)
+  records.reverse()
+  await open()
+  expect(markers()).toEqual([initial[0]])
+  await dom.click(archived)
+  expect(markers()).toEqual([initial[1]])
+  expect(archive).not.toHaveBeenCalled()
+  expect(inspect).not.toHaveBeenCalled()
+  await dom.click('.survey-task')
+  expect(work.active?.record?.operationId).toBe(left.operationId)
+  expect(input('.survey-derive-receipt .survey-task-identity').textContent).toBe(initial[1])
+})
+
+it('distinguishes identical operations on different targets and drops both markers when a rename removes the ambiguity', async () => {
+  const other = { ...first, target: second.target }
+  let records = [first, other]
+  vi.spyOn(api.ui, 'surveyDeriveHistory').mockImplementation(async (_, change) => {
+    if (change) records = updateSurveyDeriveHistory(records, change)
+    return records
+  })
+  await open()
+  expect(new Set(markers()).size).toBe(2)
+  await dom.click(rename)
+  await type(editor, 'Another title')
+  await dom.press('Enter', {}, input(editor))
+  expect(names()).toEqual(['Another title', first.title])
+  expect(markers()).toEqual([])
+})
+
+it('disambiguates a draft and an unconfirmed window task without adding a history entry', async () => {
+  const history = vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValue([{ ...first, title: 'Continue draft' }])
+  await open()
+  await act(async () => work.start([]))
+  const id = work.active!.id
+  await act(async () => work.show('history'))
+  expect(markers()).toEqual(['Draft 1', 'irst'])
+  await act(async () => work.submitted(id, { target: first.target, agentName: 'Reader', label: 'Continue draft',
+    question: 'Check those pages', prompt: 'Original prompt', citations: false, sources: [] }))
+  await act(async () => work.show('history'))
+  expect(markers()).toEqual(['Local 1', 'irst'])
+  expect(history).toHaveBeenCalledOnce()
+})
