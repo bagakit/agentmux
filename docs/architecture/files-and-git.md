@@ -44,6 +44,8 @@ Desktop 的 Source 文件工作台统一处理发送前的本地检查点。发�
 
 ## Renderer 侧的文档簿记
 
+重新打开文件、恢复工作面和改名时，Renderer 以格式目录的 `sourceEditable` 决定是否接回文本监听。文件改成只读格式后，保留已有草稿，由可见预览按需读取原件。改回支持源码编辑的格式时，恢复文本监听。
+
 [`file-document-bookkeeping.ts`](../../apps/desktop/src/renderer/src/lib/file-document-bookkeeping.ts) 持有打开中文件文档的进程内簿记，不随 store 快照持久化：
 
 - `documentLifetime`／`advanceDocumentLifetime`：文档代次。关闭文档面时代次加一，迟到的读写结果先比对代次，代次变了就丢弃，不落到新打开的同路径文档上。
