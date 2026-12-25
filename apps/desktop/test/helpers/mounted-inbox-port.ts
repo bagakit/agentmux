@@ -15,7 +15,7 @@ export function mountedInboxPort(runtime: RuntimeController, target: SpaceMountR
   const state = { config: null, activeWorkspaceId: null, tabs: {}, layouts: {},
     mountedSpaceInputs: { [key]: { target, drafts: {} } }, mountedSpaceObservations: { [key]: { snapshot, reading: false } } }
   Object.assign(state, reconcileOriginalSourceProjection(state, target, snapshot))
-  const [projection] = observeSourceTabProjections(state)
+  const [projection] = observeSourceTabProjections(state).sourceTabProjections
   if (!projection?.regions.length) throw Error('Missing mounted Agent projection')
   const region = projection.regions[0]!.regionId
   const tab = projection.tabId
