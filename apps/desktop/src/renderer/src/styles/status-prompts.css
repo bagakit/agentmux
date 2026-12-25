@@ -48,7 +48,8 @@
 .composer-follow-ups:not([data-stack='0']) { min-inline-size: min(100%, 12rem); }
 @media (hover: hover) and (pointer: fine) and (forced-colors: none) {
   .composer-follow-ups:not(:hover):not(:has(:focus-visible, [aria-busy='true'], [role='status'])) {
-    opacity: .14;
+    opacity: .65;
+    .composer-follow-ups__row::before, .composer-follow-ups__row::after { opacity: .25; }
     @media (prefers-reduced-motion: no-preference) { transition: opacity var(--dur-fast) ease-out; }
   }
 }
@@ -85,12 +86,12 @@
 .composer-follow-ups button {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
   min-height: var(--sp-7); padding: 2px var(--sp-2);
-  color: var(--text-2); background: var(--surface-1); border: 0;
+  color: var(--text-1); background: var(--surface-1); border: 0;
   border-radius: var(--radius); text-align: start; font: inherit; font-size: var(--fs-meta); cursor: pointer;
 }
 .composer-follow-ups li button { border: 1px solid var(--line-soft); }
 .composer-follow-ups__choice { flex: 1; min-width: 0; width: 100%; }
-.composer-follow-ups button.composer-follow-ups__more { flex: none; justify-content: center; gap: var(--sp-1); min-inline-size: var(--sp-8); border-inline-start: 1px solid var(--line-soft); border-start-start-radius: 0; border-end-start-radius: 0; font-size: var(--fs-micro); color: var(--text-3); }
+.composer-follow-ups button.composer-follow-ups__more { flex: none; justify-content: center; gap: var(--sp-1); min-inline-size: var(--sp-8); border-inline-start: 1px solid var(--line-soft); border-start-start-radius: 0; border-end-start-radius: 0; font-size: var(--fs-micro); }
 .composer-follow-ups__more svg { transform: rotate(-90deg); }
 .composer-follow-ups__more[aria-expanded='true'] svg { transform: rotate(90deg); }
 .composer-follow-ups button:hover, .composer-follow-ups button:focus-visible { background: var(--surface-3); }
