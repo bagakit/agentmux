@@ -58,7 +58,7 @@ export function HostProjectMigration({ config, target, active }: { config: AppCo
     setExpanded(!expanded)
   }
 
-  return <section className="host-migration">
+  return <section className="host-migration" data-project-migration>
     <button type="button" className="host-migration__toggle" aria-expanded={expanded} onClick={toggle}>
       {expanded ? <Down size={13} /> : <Disclosure size={13} />}Migrate projects from another host
     </button>

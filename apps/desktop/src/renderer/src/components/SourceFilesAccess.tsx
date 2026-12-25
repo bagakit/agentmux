@@ -132,7 +132,7 @@ export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZ
     </div>)}
     {retainedCreations.map(([key, creation]) => <div key={key} className="file-operation-service__request">
       <span>Create file · {creation.request.path}</span>
-      <p>{creation.issue ?? 'The original creation reply is unconfirmed. This API has no creation operation ID; checking the current file does not repeat it.'}</p>
+      <p>{creation.issue ?? 'Creation is unconfirmed. Check the file without creating it again.'}</p>
       <button className="small-button" disabled={busy} onClick={() => { setBusy(true); void useAppStore.getState().inspectFileCreation(key).catch(cause => setIssue(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false)) }}>Check original file</button>
     </div>)}
     {retainedFolders.map(([key, folder]) => key === sourceProjectKey(folder.packet.runtimeId, folder.packet.directory.workspacePath)

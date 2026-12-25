@@ -1,0 +1,20 @@
+.project-backups__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.project-backups li > div { flex-wrap: wrap; align-items: center; }
+.project-backups li button { white-space: normal; height: auto; min-height: var(--control-height, 28px); }
+.project-backups summary { cursor: pointer; color: var(--green-text); }
+.project-backups pre {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 12em;
+  user-select: text;
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  background: var(--bg-2);
+  padding: var(--sp-4);
+}

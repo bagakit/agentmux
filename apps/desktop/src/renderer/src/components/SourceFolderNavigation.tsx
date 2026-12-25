@@ -30,7 +30,8 @@ export type DirectoryCatalog = {
   choose(entry: DirectoryEntry, group?: boolean): void
 }
 export const isBound = (entry: DirectoryEntry): entry is OriginalFolderSpace => 'zoneId' in entry.target
-type DirectoryProject = SpaceProject & { source?: SourceProject; entry?: DirectoryEntry }
+type OriginalProject = SpaceProject & { source?: SourceProject; entry?: DirectoryEntry }
+type DirectoryProject = OriginalProject & { mesh?: OriginalProject }
 const empty: SpaceProject[] = []
 
 function pathHost(fact: SourceFolderFact) {
@@ -151,17 +152,70 @@ export function useSourceFolderNavigation(query: string, actions?: {
     settings, icons), [config?.workspaces, settings, icons])
   return { settings, preferences, icons, byHost, forHost, byWorkspace, actions, memberships, originals: sourceFacts.originals, issues: sourceFacts.issues, carrier, query }
 }
+// A single display row is not a new project or binding. Each route keeps its own
+// menu, authorization, workspace identity and open action, even after a failure.
+export function deviceProjects(byHost: ReturnType<typeof useSourceFolderNavigation>['byHost'], hostId: string | readonly string[],
+  configured: SpaceProject[], catalog?: DirectoryCatalog, meshRoutes?: readonly string[], runtimeId?: string): DirectoryProject[] {
+  // Most devices have no loaded Mesh directory. Reuse their existing array so
+  // ordinary Sidebar updates do not invalidate the memoized project tree.
+  if (typeof hostId === 'string' && !byHost.has(hostId) && !meshRoutes?.length && !catalog?.entries.length) return configured
+  const projects: DirectoryProject[] = [...configured]
+  const routes = typeof hostId === 'string' ? [hostId, ...meshRoutes ?? []] : hostId
+  const seen = new Set<string>()
+  for (const route of routes) {
+    for (const source of byHost.get(route)?.values() ?? []) {
+      if (seen.has(source.key)) continue
+      seen.add(source.key)
+      const first = source.folders[0]!
+      const { resource } = first
+      const host = sourceHost(first, typeof hostId === 'string' ? hostId : undefined, runtimeId)
+      projects.push({ source, id: JSON.stringify([source.key, first.zoneId]), name: resource.name,
+        hostId: host, repoPath: resource.repoPath ?? resource.path, workspaces: [] })
+    }
+  }
+  for (const entry of catalog?.entries ?? []) {
+    const { resource, target } = entry
+    const id = JSON.stringify([spaceMountKey(target.reference), 'zoneId' in target ? target.zoneId : null])
+    const address = entryDirectory(entry, typeof hostId === 'string' ? hostId : undefined, runtimeId)
+    projects.push({ entry, id, name: resource.name, ...address, workspaces: [] })
+  }
+  if (!configured.length || !runtimeId || typeof hostId !== 'string' || hostId === 'local' || projects.length === configured.length) return projects
+  const local = new Map<string, DirectoryProject | null>(), remote = new Map<string, DirectoryProject | null>()
+  for (const project of projects) {
+    if (project.hostId !== hostId) continue
+    const map = project.folder ? local : remote
+    const path = project.repoPath
+    map.set(path, map.has(path) ? null : project)
+  }
+  const paired = new Map<DirectoryProject, DirectoryProject>()
+  for (const [path, ssh] of local) {
+    const mesh = remote.get(path)
+    if (!ssh || !mesh || ssh.workspaces.length !== 1 || ssh.workspaces[0]?.path !== path) continue
+    if (mesh.source) {
+      const [first] = mesh.source.folders
+      if (mesh.source.folders.length !== 1 || first?.runtimeId !== runtimeId || first.resource.hostId !== 'local' ||
+          !first.carrierHostId || !meshRoutes?.includes(first.carrierHostId) || first.resource.path !== path) continue
+    } else if (!mesh.entry || !isBound(mesh.entry) || (mesh.entry.resource.repoPath ?? path) !== path) continue
+    paired.set(ssh, mesh)
+  }
+  if (!paired.size) return projects
+  const joined = new Set(paired.values())
+  return projects.filter(project => !joined.has(project)).map(project => {
+    const mesh = paired.get(project)
+    return mesh ? { ...project, mesh } : project
+  })
+}
+
 /** One tree for a confirmed device. The tree key is a resource Host, never the
  * connection path. Only a matching runtime can join its configured SSH host. */
-export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostId = 'local', parentId = 'space:folders', context: deviceContext = '',
-  configured = empty, deviceLabel = deviceContext, catalog, configuredRow, visible = false, meshRoutes, runtimeId }: {
+export function SourceFolderNavigation({ navigation, onOpen, onOpenSsh, onChangeIcon, hostId = 'local', parentId = 'space:folders', context: deviceContext = '',
+  directory, deviceLabel = deviceContext, catalog, configuredRow, visible = false }: {
   deviceLabel?: string
   catalog?: DirectoryCatalog | undefined
-  configured?: SpaceProject[]
-  configuredRow?(node: ProjectRailNode<SpaceProject>, parent: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, match: ProjectPathMatch): ReactNode
+  directory?: DirectoryProject[]
+  configuredRow?(node: ProjectRailNode<SpaceProject>, parent: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, match: ProjectPathMatch, access?: ReactNode): ReactNode
+  onOpenSsh?(project: SpaceProject): void
   visible?: boolean
-  meshRoutes?: readonly string[] | undefined
-  runtimeId?: string | undefined
   navigation: ReturnType<typeof useSourceFolderNavigation>
   onChangeIcon?(target: SpaceIconTarget): void
   onOpen?(folder: OriginalFolderSpace): void
@@ -176,39 +230,21 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   const selection = useAppStore(state => state.workbenchSpaceSelection)
   const reportError = useAppStore(state => state.reportError)
   const { tree, projects } = useMemo(() => {
-    const projects: DirectoryProject[] = [...configured]
-    const routes = typeof hostId === 'string' ? [hostId, ...meshRoutes ?? []] : hostId
-    const seen = new Set<string>()
-    for (const route of routes) {
-      for (const source of navigation.byHost.get(route)?.values() ?? []) {
-        if (seen.has(source.key)) continue
-        seen.add(source.key)
-        const first = source.folders[0]!
-        const { resource } = first
-        const host = sourceHost(first, typeof hostId === 'string' ? hostId : undefined, runtimeId)
-        projects.push({ source, id: JSON.stringify([source.key, first.zoneId]), name: resource.name,
-          hostId: host, repoPath: resource.repoPath ?? resource.path, workspaces: [] })
-      }
-    }
-    for (const entry of catalog?.entries ?? []) {
-      const { resource, target } = entry
-      const id = JSON.stringify([spaceMountKey(target.reference), 'zoneId' in target ? target.zoneId : null])
-      const address = entryDirectory(entry, typeof hostId === 'string' ? hostId : undefined, runtimeId)
-      projects.push({ entry, id, name: resource.name, ...address, workspaces: [] })
-    }
+    const projects = directory ?? deviceProjects(navigation.byHost, hostId, empty, catalog)
     const rows = projects.map(project => {
       const hint = preferences.get(railDirectoryKey(project.hostId, project.repoPath))
       return hint?.label || hint?.automatic ? { ...project, name: hint.label || project.name, builtIn: !!hint.automatic } : project
     })
     return { tree: projectRailTree(rows, preferences), projects: rows }
-  }, [navigation.byHost, configured, hostId, meshRoutes, runtimeId, catalog?.entries, preferences])
+  }, [directory, navigation.byHost, hostId, catalog?.entries, preferences])
   const hints = useMemo(() => projectPathHints(projects.flatMap(project => project.source
     ? project.source.folders.map(fact => ({ name: fact.resource.name, path: displayPath(fact.resource.path, pathHost(fact)) }))
     : [{ name: project.name, path: displayPath(project.repoPath, project.hostId) }])), [projects, displayPath])
   const filtering = Boolean(navigation.query.trim())
   const matching = (context: string) => filterProjectRail(tree, (project, group) => project.source
     ? matchesSourceProject(displayPath, navigation.query, context + ' ' + project.name, project.source, group)
-    : project.overview?.matches === true || matchesProjectQuery(navigation.query, context, project, project.entry ? [project.entry.resource] : project.workspaces, group, path => displayPath(path, project.hostId)))
+    : project.mesh && matchesProjectQuery(navigation.query, context, project.mesh, [], group, path => displayPath(path, project.hostId)) ||
+      project.overview?.matches === true || matchesProjectQuery(navigation.query, context, project, project.entry ? [project.entry.resource] : project.workspaces, group, path => displayPath(path, project.hostId)))
   // A Host ID can contain a project name. Prefer direct results on this device,
   // falling back to the device context for Host-only and mixed queries.
   const direct = filtering ? matching('') : tree
@@ -231,18 +267,30 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
     <RailDirectoryEditor>
     <ProjectRailGroups groups={groups} preferences={preferences}
       current={project => project.source ? project.source.folders.some(isCurrentSource)
-        : project.workspaces.some(item => item.id === activeWorkspaceId) || !selection?.sourceRuntimeId && project.id === currentProject}
+        : !!project.mesh?.source?.folders.some(isCurrentSource) || project.workspaces.some(item => item.id === activeWorkspaceId) || !selection?.sourceRuntimeId && project.id === currentProject}
       icons={icons} onChangeIcon={onChangeIcon} parentKey={parentId} filtering={filtering} visible={visible}
       row={(node, parent, disclosure) => {
         const { project, depth } = node
-        const source = project.source
+        const alternate = project.mesh
+        const retained = alternate?.source?.folders[0]
+        const meshActive = retained && isCurrentSource(retained)
+        const access = alternate && <span className="project-access" role="group" aria-label={project.name + ' connection'}>
+          <button type="button" aria-pressed={!meshActive && project.workspaces[0]?.id === activeWorkspaceId}
+            aria-label={'Open ' + project.name + ' via SSH'} onClick={() => onOpenSsh?.(project)}>SSH</button>
+          <button type="button" aria-pressed={!!meshActive} aria-busy={!!alternate.entry && catalog?.selected === alternate.entry}
+            aria-label={'Open ' + project.name + ' via Mesh'} onClick={() => {
+              if (retained) open(retained)
+              else if (alternate.entry) catalog?.choose(alternate.entry)
+            }}>Mesh</button>
+        </span>
+        const source = meshActive ? alternate?.source : project.source
         if (!source) {
           const display = (path: string) => displayPath(path, project.hostId)
           const path = display(project.repoPath)
           const match = projectPathMatch(navigation.query, context, { name: project.name, path: project.repoPath },
             path, hints, project.workspaces, display)
           const { entry } = project
-          if (!entry || !catalog) return configuredRow?.(node, parent, disclosure, deviceLabel, match)
+          if (!entry || !catalog) return configuredRow?.(node, parent, disclosure, deviceLabel, match, access)
           const { target, resource } = entry
           const choose = !isBound(entry) && navigation.byHost.get(target.hostId)?.has(spaceMountKey(target.reference))
           const folder = { name: choose ? 'Choose workspace…' : project.name,
@@ -262,13 +310,13 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           const actions = navigation.actions
           const memberships = original ? navigation.memberships.get(original.id) ?? [] : []
           const folder = original ?? { hostId: pathHost(fact), name: resource.name, repoPath: resource.repoPath ?? resource.path }
-          const label = preferences.get(railDirectoryKey(project.hostId, project.repoPath))?.label
+          const label = alternate ? project.name : preferences.get(railDirectoryKey(project.hostId, project.repoPath))?.label
           const path = displayPath(resource.path, pathHost(fact))
           const carrier = fact.carrierHostId ?? navigation.carrier?.id
           return <ProjectRailRow key={fact.zoneId} directory={project} folder={label ? { ...folder, name: label } : folder} builtIn={project.builtIn} path={path} deviceLabel={deviceLabel}
             {...(carrier ? { original: { target: targetFor(fact, carrier), resource } } : {})}
             pathHint={projectPathMatch(navigation.query, context, resource, path, hints).hint} branch={resource.branch ?? null} icons={icons}
-            navigationId={JSON.stringify([source.key, fact.zoneId])} parentId={parent} depth={depth}
+            aria-label={label ?? folder.name} accessory={access} navigationId={alternate ? project.id : JSON.stringify([source.key, fact.zoneId])} parentId={parent} depth={depth}
             active={active} disabled={!carrier}
             disclosure={index === 0 ? disclosure : undefined} workspaceId={originalSourceWorkspaceId(targetFor(fact))}
             onChangeIcon={onChangeIcon}

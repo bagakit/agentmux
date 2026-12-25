@@ -3,7 +3,7 @@ import { directorySearchContext } from '../lib/rail-directories'
 import { navigationProjectId } from '../lib/inbox-navigation'
 import { type ProjectDisclosure } from './ProjectRailGroups'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
-import { SourceFolderNavigation, useSourceFolderNavigation, sourceFolderMatchesWorkspace } from './SourceFolderNavigation'
+import { deviceProjects, SourceFolderNavigation, useSourceFolderNavigation, sourceFolderMatchesWorkspace } from './SourceFolderNavigation'
 import { TextInput } from '@agentmux/client-ui/input'
 import { HostBadge, HostIcon } from './HostBadge'
 import { useHostConnectionHint } from './HostConnectionTooltip'
@@ -262,7 +262,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     }
   }
 
-  function projectRow({ project, depth, children }: ProjectRailNode<SpaceProject>, parentKey: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, match: ProjectPathMatch) {
+  function projectRow({ project, depth, children }: ProjectRailNode<SpaceProject>, parentKey: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, match: ProjectPathMatch, access?: React.ReactNode) {
     const collapsed = disclosure?.expanded === false
     return <ProjectPresence key={project.id} project={project} hidden={collapsed ? children : undefined} visible={visible}>{(projectSessions, lastActivityAt) => {
       const sessionCount = projectSessions.length
@@ -334,7 +334,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           {...(activity.working > 0 ? { 'data-running': 'true' } : {})}
           onClick={folder ? () => void openProject(folder, match.workspaceId) : openOverview}
           badge={folder ? null : topics}
-          accessory={<>{folder && topics}{related.length > 0 ? <IconButton type="button" className="project-association"
+          accessory={<>{access}{folder && topics}{related.length > 0 ? <IconButton type="button" className="project-association"
             aria-label={`Related projects for ${project.name}`} title={`Related Git projects\n${related.map(id => {
               const candidate = projects.find(candidate => candidate.id === id)!
               return `${candidate.name} · ${hosts?.get(candidate.hostId)?.label ?? candidate.hostId} · ${displayPath(candidate.repoPath, candidate.hostId)}`
@@ -369,19 +369,20 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const renderHost: ComponentProps<typeof SpaceDeviceSection>['renderHost'] = (hostId, paths, meshAction, linked) => {
     const section = folderSections.get(hostId)!
     const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
-    const sourceProjectCount = [hostId, ...linked?.opened ?? []].reduce((count, route) => count + (sourceFolders.byHost.get(route)?.size ?? 0), 0)
+    const directory = deviceProjects(sourceFolders.byHost, hostId, section.projects, linked?.catalog, linked?.opened, linked?.runtimeId)
     return <nav className="project-list host-folders" aria-label={`${section.label} Projects · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
-      <ConfiguredDeviceHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount + (linked?.catalog?.entries.length ?? 0)} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, hosts?.get(section.hostId))} /> : <HostIcon kind="local" size={14} />}
+      <ConfiguredDeviceHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={directory.length} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, hosts?.get(section.hostId))} /> : <HostIcon kind="local" size={14} />}
         expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
         openHome={() => openHostHome(section.hostId)}
         createLabel={section.hostId === 'local' ? 'Open Folder' : `Open Folder on ${section.label}`} onCreate={async () => { if (section.hostId === 'local') await chooseFolder(); else setFolderHost({ hostId: section.hostId, label: section.label }) }}
         activity={foldersCollapsed ? <DirectoryActivity projects={section.projects} visible={visible} /> : undefined} />
       {paths}
       {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon}
-        hostId={section.hostId} parentId={section.key} context={section.context} configured={section.projects}
-        deviceLabel={section.label} catalog={linked?.catalog} configuredRow={projectRow} visible={visible} meshRoutes={linked?.opened} runtimeId={linked?.runtimeId}
+        hostId={section.hostId} parentId={section.key} context={section.context} directory={directory}
+        deviceLabel={section.label} catalog={linked?.catalog} configuredRow={projectRow} visible={visible}
+        onOpenSsh={project => { if (project.folder) void openProject(project.folder) }}
         {...(linked ? { onOpen: linked.open } : {})} /> : null}
-      {section.hostId === 'local' && section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
+      {section.hostId === 'local' && directory.length === 0 && !filtering && !foldersCollapsed ? (
         <div className="workspace-list__empty"><span>Open a folder or create a project to get started.</span></div>
       ) : null}
     </nav>

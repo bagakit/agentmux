@@ -6,7 +6,8 @@ import type { FileWorkbenchState } from './file-workbench-state'
 import type { SourceFileReadPointer, SourceFilesInputs } from './source-files-workbench'
 import { documentKey, fileDocumentWorkspace, fileViewPointerKey, type FileWorkbenchSurface, type WorkbenchTab } from './workbench-tabs'
 
-const prefix = 'file-source-workspace:'
+import { fileSourceScopePrefix, fileSourceDisplayWorkspaceId, sourceWorkspaceParts } from '../../../shared/file-source-scope'
+export { fileSourceDisplayWorkspaceId } from '../../../shared/file-source-scope'
 
 /** Browsing Files on a different Runtime does not move the library's original Note. */
 export function ambientFileSource(inputs: SourceFilesInputs, workspaceId: string, path: string) {
@@ -32,7 +33,7 @@ export function fileSourceWorkspaceId(workspaceId: string, { target, resource }:
   const runtimeId = 'reference' in target ? target.reference.runtimeId : target.expectedRuntimeId
   const mapped = mappedRoot(resource.path, path)
   const root = mapped === undefined ? ['exact', resource.path] : ['relative', mapped]
-  return prefix + JSON.stringify([workspaceId, target.hostId, runtimeId, resource.hostId, resource.workspaceId,
+  return fileSourceScopePrefix + JSON.stringify([workspaceId, target.hostId, runtimeId, resource.hostId, resource.workspaceId,
     resource.workspacePath, resource.zoneId, resource.zonePath, JSON.stringify([resource.logicalDirectory ?? null, ...root])])
 }
 
@@ -41,19 +42,6 @@ export function relatedFileSource(source: SourceFileReadLocation, currentPath: s
   if (resourceRoot === undefined || requestRoot === undefined) return undefined
   const join = (root: string) => root ? root + '/' + path : path
   return { target: source.target, resource: { ...source.resource, path: join(resourceRoot) }, query: { ...source.query, path: join(requestRoot) } }
-}
-
-function sourceWorkspaceParts(workspaceId: string): string[] | undefined {
-  if (!workspaceId.startsWith(prefix)) return undefined
-  try {
-    const parts: unknown = JSON.parse(workspaceId.slice(prefix.length))
-    return Array.isArray(parts) && parts.length === 9 && parts.every(part => typeof part === 'string') ? parts : undefined
-  } catch { return undefined }
-}
-
-/** Core topology keeps the original display resource. The renderer keys its file buffer separately. */
-export function fileSourceDisplayWorkspaceId(workspaceId: string): string {
-  return sourceWorkspaceParts(workspaceId)?.[0] ?? workspaceId
 }
 
 export function unassignedFileDocumentKey(workspaceId: string, path: string): string {

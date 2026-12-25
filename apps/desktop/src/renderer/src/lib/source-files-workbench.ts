@@ -214,6 +214,18 @@ export function createSourceFilesWorkbench(ports: {
     return { type: 'path-mutation', action: 'delete', request: mutation.request,
       receipt: (await ports.api.call(target, 'file.delete', mutation.request, signal)).result }
   }
+  // A request can only have reached the Source after this boundary. Never leave
+  // a check-only operation behind for a request we know was not sent.
+  const beforeDispatch = async (input: FileMutationLocation, owns: () => boolean, release: () => boolean) => {
+    try { await ports.checkpoint() }
+    catch (error) {
+      release()
+      throw error
+    }
+    if (input.current() && owns()) return
+    if (release()) await ports.checkpoint()
+    throw new Error('The folder selection changed. Nothing was sent.')
+  }
   const dispatch = async (input: FileMutationLocation, mutation: Mutation, exactFile?: true) => {
     const operationId = mutation.request.operationId
     if (Object.values(ports.get().pending).some(item => sameOwner(item, input) && item.action === mutation.action &&
@@ -221,10 +233,8 @@ export function createSourceFilesWorkbench(ports: {
     const pending: SourceFilesPending = structuredClone({ ...mutation, workspace: input.workspace, target: input.target,
       ...(exactFile ? { exactFile } : {}),
       ...(input.displayRoot ? { objectDirectory: input.displayRoot } : {}) })
-    ports.set(state => ({ ...state, pending: { ...state.pending, [operationId]: pending } }))
     const consumeEffect = ports.prepareEffect(input)
-    await ports.checkpoint()
-    if (!input.current() || ports.get().pending[operationId]?.request !== pending.request) throw new Error('The original request was saved. Later selection was preserved; no mutation was sent.')
+    ports.set(state => ({ ...state, pending: { ...state.pending, [operationId]: pending } }))
     let ownedPending = pending
     const saved = (next?: SourceFilesPending) => {
       let adopted = false
@@ -239,6 +249,7 @@ export function createSourceFilesWorkbench(ports: {
       })
       return adopted
     }
+    await beforeDispatch(input, () => ports.get().pending[operationId]?.request === pending.request, saved)
     let acceptInspection!: (effect: PathMutationEffect) => void
     const inspection = new Promise<PathMutationEffect>(resolve => { acceptInspection = resolve })
     const reader = new AbortController()
@@ -338,16 +349,38 @@ export function createSourceFilesWorkbench(ports: {
       if (Object.values(ports.get().creations).some(item => sameOwner(item, input) && item.request.path === request.path)) throw new Error('The original file creation is retained. Check that exact file without creating it again.')
       const key = mintObjectId(), retained = structuredClone({ workspace: input.workspace, target: input.target, request,
         ...(input.displayRoot ? { objectDirectory: input.displayRoot } : {}) })
-      ports.set(state => ({ ...state, creations: { ...state.creations, [key]: retained } }))
       const consume = ports.prepareEffect(input)
-      await ports.checkpoint()
-      if (!input.current() || ports.get().creations[key] !== retained) throw new Error('The original file creation was saved. Later selection was preserved; no creation was sent.')
-      const response = (await ports.api.call(input.target, 'file.create', request)).result
-      if (response.result.status === 'written' && response.resource) {
-        await consume({ type: 'created-file', resource: response.resource, revision: response.result.revision })
-        ports.set(state => state.creations[key] !== retained ? state : { ...state, creations: Object.fromEntries(Object.entries(state.creations).filter(([id]) => id !== key)) })
-        await ports.checkpoint()
-      } else throw new Error('The original file creation is retained. This API has no creation operation ID; checking the current file cannot prove the missing original ACK.')
+      // Inspection annotates the same request. A later request must never be settled here.
+      const owns = () => ports.get().creations[key]?.request === retained.request
+      const release = () => {
+        if (!owns()) return false
+        ports.set(state => {
+          const { [key]: _settled, ...creations } = state.creations
+          return { ...state, creations }
+        })
+        return true
+      }
+      ports.set(state => ({ ...state, creations: { ...state.creations, [key]: retained } }))
+      await beforeDispatch(input, owns, release)
+      // Past dispatch only the original receipt resolves custody. A read of the
+      // same name cannot prove which request wrote it, even if the name is free.
+      const { result: response } = await ports.api.call(input.target, 'file.create', request)
+      const receipt = response.result
+      if (receipt.status === 'unknown') throw new Error(receipt.message)
+      if (!release()) return
+      // Checkpoint failures are reported by the persistence owner. They cannot
+      // invalidate a confirmed outcome or suppress the live tree update.
+      const saved = ports.checkpoint().catch(() => false)
+      if (receipt.status !== 'written') {
+        await saved
+        throw new Error(receipt.status === 'conflict' ? 'A file with that name already exists. Choose another name or refresh the folder.' : receipt.message)
+      }
+      try {
+        if (!response.resource) throw new Error('The created file location is unconfirmed.')
+        await consume({ type: 'created-file', resource: response.resource, revision: receipt.revision })
+      } catch (cause) {
+        throw new Error('File created. Refresh the original folder to see it.', { cause })
+      } finally { await saved }
     },
     async inspectCreation(key: string) {
       const held = ports.get().creations[key]
@@ -355,7 +388,7 @@ export function createSourceFilesWorkbench(ports: {
       const observed = (await ports.api.call(held.target, 'file.read', { zoneId: held.request.zoneId, path: held.request.path,
         expectedResource: { hostId: held.request.expectedResource.hostId, workspaceId: held.request.expectedResource.workspaceId, workspacePath: held.request.expectedResource.workspacePath } })).result
       ports.set(state => state.creations[key] !== held ? state : { ...state, creations: { ...state.creations, [key]: { ...held,
-        issue: `Current file: ${observed.result.status}. The original creation ACK remains unconfirmed; the saved request was not repeated.` } } })
+        issue: `Current file: ${observed.result.status}. The original creation is still unconfirmed. No new request was sent.` } } })
       await ports.checkpoint()
       return observed
     },

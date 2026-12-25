@@ -144,3 +144,22 @@ details.mesh-space-origin[open] { display: grid; gap: var(--sp-2); }
   background: var(--surface-2);
   color: var(--text);
 }
+
+.project-access {
+  display: inline-flex;
+  flex: none;
+  gap: var(--sp-1);
+  align-items: center;
+}
+.project-access button {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+.project-access button:hover, .project-access button:focus-visible { color: var(--text); background: var(--surface-2); }
+.project-access button[aria-pressed="true"] { color: var(--green-text); background: var(--surface-2); }

@@ -605,6 +605,7 @@ const mockApi: AgentMuxDesktopApi = {
     list: async () => [...mockDemands.values()].map(demand => structuredClone(demand))
   },
   workspaces: {
+    projectBackups: async () => { throw new Error('Workface backups require the original Desktop host.') },
     migrateProjects: async () => { throw new Error('Project migration requires the original Desktop host.') },
     createZoneResource: async () => { throw new Error('Zone resource creation requires the Desktop host.') },
     appearance: async () => ({ kind: 'directory', icon: null }),

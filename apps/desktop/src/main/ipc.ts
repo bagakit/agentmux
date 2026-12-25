@@ -374,6 +374,7 @@ import { sessionSnapshotPayload } from './session-snapshot-payload.js'
 import { rebindLocalFolder } from './workspace-rebind.js'
 import { checkLocalFolder } from './workspace-folder-location.js'
 import { projectMigrations } from './project-migration.js'
+import { readProjectBackups } from './project-backup-reader.js'
 import { backUpProjectWorkface } from './project-migration-backup.js'
 import { executeSettingsWorkspaceAddControl, registerWorkspace } from './settings-workspace-add-control.js'
 import { GitService } from './git-service.js'
@@ -1307,6 +1308,17 @@ export async function registerIpc(args: {
     return result.workspace
   })
   handle('workspaces:checkLocalFolder', (workspaceId: string) => checkLocalFolder(workspaceId, configOwner))
+  handle('workspaces:projectBackups', async (input: import('../shared/project-backup.js').ProjectBackupQuery) => {
+    const verify = () => configOwner.inspect(config => {
+      if (!config.hosts.some(h => h.kind === 'ssh' && h.id === input.hostId && h.runtimeId && h.runtimeId === input.runtimeId)) {
+        throw new Error('The saved device changed. Select it again.')
+      }
+    })
+    await verify()
+    const result = await readProjectBackups(join(app.getPath('userData'), 'project-backups'), input.digest)
+    await verify()
+    return result
+  })
   handle('workspaces:migrateProjects', async (input: import('../shared/project-migration.js').ProjectMigrationRequest) => migrateProjects(input))
   handle('workspaces:add', async (input: CreateWorkspaceInput) =>
     (await registerWorkspace(input, configOwner, id => args.runtime.executionHost(id))).workspace)

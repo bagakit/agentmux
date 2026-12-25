@@ -1,3 +1,4 @@
+import { fileSourceDisplayWorkspaceId } from '../shared/file-source-scope.js'
 import { createHash } from 'node:crypto'
 import { mkdir, open, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -24,13 +25,20 @@ export function captureProjectWorkface(source: SshHostConfig, workspaces: Worksp
   const regions = graph.regions.filter(region => tabIds.has(region.tabId))
   const regionIds = new Set(regions.map(r => r.regionId))
   const sessions = new Set(regions.flatMap(r => r.agentSessionId ? [r.agentSessionId] : []))
+  for (const region of regions) {
+    const data = graph.resources?.['region:' + region.regionId]
+    if (!object(data)) continue
+    const view = data.agentPresentation
+    if (object(view) && view.agentSessionId === region.agentSessionId && view.hostId === source.id &&
+        typeof view.sessionId === 'string') sessions.add(view.sessionId)
+  }
   const belongs = (key: string) => workspaceIds.has(key) || tabIds.has(key) || regionIds.has(key) || spaceIds.has(key) || zoneIds.has(key)
   const bound = (v: unknown) => object(v) && (v.hostId === source.id || v.executionHostId === source.id ||
     ['workspaceId','executionWorkspaceId','sourceWorkspaceId','regionId','tabId','zoneId','spaceId'].some(k => typeof v[k] === 'string' && belongs(v[k])))
   const ownedKey = (key: string) => {
     if (belongs(key) || sessions.has(key)) return true
     const delimiter = key.indexOf('\0')
-    if (delimiter >= 0) return workspaceIds.has(key.slice(0, delimiter))
+    if (delimiter >= 0) return workspaceIds.has(fileSourceDisplayWorkspaceId(key.slice(0, delimiter)))
     if (!key.startsWith('[')) return false
     try {
       const parts: unknown = JSON.parse(key)
