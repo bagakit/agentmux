@@ -11,6 +11,18 @@ import { rpcRecord } from '../rpc-data.js'
 import { contextCapabilities, contextEvents, hookStatuses, checkContextPreviews, id, integer, invalid, parseContextSource, parsePublicContextSignal,
   parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSenderProfile, type ContextSignal, type ContextSource } from './human.js'
 
+/** Observation of the original Host's automatic checks. Dates are Unix milliseconds.
+ * A pending manual date window is independent of this progress. */
+export type HumanCheckStatus = {
+  nextAt?: number
+  startedAt?: number
+  lastSuccessAt?: number
+  issue?: string
+  more?: boolean
+  received?: number
+  written?: number
+}
+
 /** Local personal archive. Its collection and retention do not confer a Mote grant. */
 export type HumanSource = {
   source: ContextSource
@@ -63,7 +75,7 @@ export type HumanSourceParamsMap = {
   'context.accounts': { adapterId: string }
   'context.account': { adapterId: string; accountId?: string }
   'context.connectors': { acceptCapabilities?: string[] }
-  'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { acceptCapabilities?: string[]; includeCapabilities?: true; previews?: true; order?: 'sent'; rich?: ContextHistoryFormat }
+  'context.sources': ({ after?: ContextSource; source?: never } | { source: ContextSource; after?: never }) & { acceptCapabilities?: string[]; includeCapabilities?: true; includeCheckStatus?: true; previews?: true; order?: 'sent'; rich?: ContextHistoryFormat }
   'context.source': SourceMutation & SourcePolicy & { displayName?: string; createOnly?: true; initialHistory?: 'all'; continuous?: boolean; expectedPolicy?: SourcePolicy; cancelRange?: ContextRange }
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true; topic?: { anchor: number; restart?: true } }
@@ -82,7 +94,7 @@ export type HumanSourceResultMap = {
   'context.accounts': { adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
-  'context.sources': { sources: (HumanSource & { capabilities?: ContextCapability[]; latest?: Preview & { projected?: true }; avatarDataUrl?: string })[]; next: ContextSource | null }
+  'context.sources': { sources: (HumanSource & { checkStatus?: HumanCheckStatus; capabilities?: ContextCapability[]; latest?: Preview & { projected?: true }; avatarDataUrl?: string })[]; next: ContextSource | null }
   'context.source': HumanSource & { existing?: true }
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
@@ -108,7 +120,7 @@ const fields = {
   'context.accounts': ['adapterId'],
   'context.account': ['adapterId', 'accountId'],
   'context.connectors': ['acceptCapabilities'],
-  'context.sources': ['after', 'source', 'includeCapabilities', 'acceptCapabilities', 'previews', 'order', 'rich'],
+  'context.sources': ['after', 'source', 'includeCapabilities', 'acceptCapabilities', 'includeCheckStatus', 'previews', 'order', 'rich'],
   'context.source': ['source', 'displayName', 'createOnly', 'initialHistory', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
@@ -183,6 +195,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       break
     case 'context.sources':
       if ('includeCapabilities' in p && p.includeCapabilities !== true) invalid(code)
+      if ('includeCheckStatus' in p && p.includeCheckStatus !== true) invalid(code)
       if ('previews' in p && p.previews !== true) invalid(code)
       if ('order' in p && (p.order !== 'sent' || !p.previews)) invalid(code)
       if ('source' in p) {
@@ -269,6 +282,19 @@ export function parseHumanSource(value: unknown, rich?: ContextHistoryFormat): H
   if (p.issue !== null) id(p.issue)
   if (p.range !== null) parseContextRange(p.range)
   return { ...p, source } as HumanSource
+}
+
+function checkAutomaticProgress(value: unknown) {
+  const check = rpcRecord(value, ['nextAt', 'startedAt', 'lastSuccessAt', 'issue', 'more', 'received', 'written'], protocol)
+  for (const name of ['nextAt', 'startedAt', 'lastSuccessAt']) {
+    if (name in check && integer(check[name]) > 8_640_000_000_000_000) invalid()
+  }
+  if ('issue' in check) id(check.issue)
+  if ('more' in check && typeof check.more !== 'boolean') invalid()
+  if ('received' in check || 'written' in check) {
+    const received = integer(check.received)
+    if (!('lastSuccessAt' in check) || received > 50 || integer(check.written) > received) invalid()
+  }
 }
 
 function checkCapabilities(capabilities: unknown, accept?: string[]) {
@@ -370,14 +396,14 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
   } else if (method === 'context.sources') {
     const p = rpcRecord(value, ['sources', 'next'], protocol)
     if (!Array.isArray(p.sources) || p.sources.length > 50) invalid()
-    const { after, source, previews, order, rich, includeCapabilities, acceptCapabilities } = input as HumanSourceParamsMap['context.sources']
+    const { after, source, previews, order, rich, includeCapabilities, includeCheckStatus, acceptCapabilities } = input as HumanSourceParamsMap['context.sources']
     if (source && (p.sources.length > 1 || p.next !== null)) invalid()
     const seen = new Set<string>()
     let last: ContextSource | undefined
     let avatarBytes = 0
     for (const row of p.sources) {
       const entry = rpcRecord(row, undefined, protocol)
-      const { latest, avatarDataUrl, capabilities, ...metadata } = entry
+      const { latest, avatarDataUrl, capabilities, checkStatus, ...metadata } = entry
       if ('capabilities' in entry) {
         if (!includeCapabilities) invalid()
         checkCapabilities(capabilities, acceptCapabilities)
@@ -386,6 +412,10 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
         !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u.test(avatarDataUrl))) invalid()
       if (typeof avatarDataUrl === 'string' && (avatarBytes += avatarDataUrl.length) > 256 * 1024) invalid()
       const saved = parseHumanSource(metadata, rich)
+      if ('checkStatus' in entry) {
+        if (!includeCheckStatus || !saved.enabled || !saved.continuous) invalid()
+        checkAutomaticProgress(checkStatus)
+      }
       if (!rich && (saved.canReadRichHistory || saved.canPreviewImages)) invalid()
       if (saved.canReadRichHistory === 'styled' && !isStyledHistory(rich)) invalid()
       if ('latest' in entry) {

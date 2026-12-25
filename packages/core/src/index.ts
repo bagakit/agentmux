@@ -1,5 +1,5 @@
 export { CONTEXT_PRESENTATION_BYTES, CONTEXT_PRESENTATION_PAGE_BYTES, parseContextMessagePresentation, parseContextMessageDetail, type ContextMessagePresentation, type ContextMessageDetail } from './context/message-presentation.js'
-export { type HumanSource, type HumanSourceMethod, isHumanSourceMethod } from './context/human-sources.js'
+export { type HumanCheckStatus, type HumanSource, type HumanSourceMethod, isHumanSourceMethod } from './context/human-sources.js'
 export { CONTEXT_RESOURCE_LIMIT, legacyContextParts, contextTableText, isDetailedHistory, isStyledHistory, type ContextMessagePart, type ContextMessageStyle, type ContextHistoryFormat } from './context/message-content.js'
 export { CONTEXT_REACTION_PAGE_BYTES, parseContextMessageReactions, type ContextMessageReactions, type ContextReaction } from './context/reactions.js'
 export { contextCapabilitiesForReader, contextSystemSender, hasContextAuthor, isDocumentOnlyChannel, supportsPersonalChecks } from './context/capabilities.js'
