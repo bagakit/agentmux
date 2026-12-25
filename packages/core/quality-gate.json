@@ -641,7 +641,8 @@
     "headless-folder-save": "packages/core/test/headless-folder-save.test.ts",
     "captured-process-compression": "packages/core/test/captured-process-compression.test.ts",
     "storage-scan": "packages/core/test/storage-scan.test.ts",
-    "storage-metrics-control": "packages/core/test/storage-metrics-control.test.ts"
+    "storage-metrics-control": "packages/core/test/storage-metrics-control.test.ts",
+    "context-access": "packages/core/test/context-access.test.ts"
   },
   "coverage": {
     "performance": [
@@ -951,5 +952,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "2b9e27389fdeeda0a838cb7478a0b0c361b0ba4680e2194922421fac1cd34091"
+  "revision": "0e74e12cd762c9a140c1791b5104f1068a1a63d43d76511977bee2a21f77cf2b"
 }
