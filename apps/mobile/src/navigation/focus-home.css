@@ -1,4 +1,4 @@
-/* Focus home: the needs-you strip and the grouped list with its 64px row anatomy. Loaded with the
+/* Focus home: the needs-you strip and the grouped list with the shared row rhythm. Loaded with the
  * directory chunk; the count badge it reuses is first-screen shell styling. */
 
 /* Needs-you strip: one card per waiting Agent. The header opens the conversation; a request that fits
@@ -25,6 +25,10 @@
 .mobile-ticket-answer { display: grid; gap: var(--sp-3); padding: 0 12px 12px; animation: mobile-ticket-answer-in var(--dur-enter) var(--ease-enter) both; }
 .mobile-ticket-answer__title { margin: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   color: var(--text-2); font-size: var(--fs-meta); line-height: 1.4; }
+/* Keep the original question and its choices together. Long requests scroll inside the ticket. */
+.mobile-ticket-answer__question { min-width: 0; max-block-size: min(18lh, 45dvh); overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.mobile-ticket-answer__question .mobile-ticket-answer__title { display: block; margin-bottom: var(--sp-1); }
+.mobile-ticket-answer__prompt { margin: 0 0 var(--sp-3); color: var(--text); font-size: var(--fs-body); line-height: 1.45; }
 .mobile-ticket-answer .agent-interaction__tool-description { font-size: var(--fs-meta); }
 .mobile-ticket-answer .agent-interaction__tool { font-size: var(--fs-micro); }
 .mobile-ticket-answer pre { min-width: 0; margin: 0; max-block-size: 7lh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -37,6 +41,10 @@
   transition: transform var(--dur-fast) ease, background-color var(--dur-fast) ease, opacity var(--dur-fast) ease; }
 .mobile-ticket-answer__choices > button.is-primary { border-color: transparent; background: var(--mobile-accent); color: var(--bg); }
 .mobile-ticket-answer__choices > button:has(.agent-interaction__grant-text) { flex-basis: 116px; border-radius: var(--mobile-radius); padding-block: var(--sp-2); white-space: normal; }
+.mobile-ticket-answer__question .mobile-ticket-answer__choices > button { flex-basis: auto; max-width: 100%; padding-block: var(--sp-3);
+  border-radius: var(--mobile-radius); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-body); line-height: 1.4; }
+.mobile-ticket-answer__question .mobile-ticket-answer__choices:has(small) > button { flex-basis: 100%; text-align: start; }
+.mobile-ticket-answer__question small { display: block; margin-top: var(--sp-1); color: var(--text-2); font-size: var(--fs-meta); font-weight: 400; }
 .mobile-ticket-answer__choices > button:active:not(:disabled) { transform: scale(.96); }
 .mobile-ticket-answer__choices > button:disabled { opacity: .5; }
 .mobile-ticket-answer__choices > button[aria-pressed='true']:disabled { opacity: 1; }

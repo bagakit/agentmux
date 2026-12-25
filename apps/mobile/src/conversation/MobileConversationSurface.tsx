@@ -1,7 +1,5 @@
 import { ComposerFollowUps, composerFollowUpReading, followUpInsertion, type ComposerFollowUpSource } from '@agentmux/client-ui/components/ComposerFollowUps'
 import { mobileFollowUpTarget } from './mobile-follow-ups'
-import './composer-options.css'
-import './session-shortcuts.css'
 import { useMobileCommands } from './use-mobile-commands'
 import { chineseConversationToolLabels } from '@agentmux/client-ui/platform'
 import { useMobileAgentReferences } from './use-mobile-agent-references'
@@ -29,7 +27,8 @@ import { conversationInputReading, type InputHistoryRead } from '@agentmux/clien
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
-import { AgentInteractionCard, PermissionOptionText } from '@agentmux/client-ui/components/AgentInteractionCard'
+import { PermissionOptionText } from '@agentmux/client-ui/components/AgentInteractionCard'
+import { MobileInteractionCard } from './MobileInteractionCard'
 import { NativeProcessObservation } from '@agentmux/client-ui/components/NativeProcessObservation'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import type { ConversationMessageProps } from '@agentmux/client-ui/components/ConversationMessage'
@@ -39,7 +38,7 @@ import type { PromptAttempt, ResponseAttempt } from './local-drafts'
 import { useMobileLocalDrafts } from './local-drafts-owner'
 import type { MobileConnection } from './use-hosted-conversation'
 import { useMobileReadingGesture } from './use-mobile-reading-gesture'
-import { useMobileConversationReading } from './use-mobile-conversation-reading'
+import { withMobileConversationReading, type MobileConversationBodyProps } from './mobile-conversation-reader'
 import { MobileMessageTools, MobilePosturePicker } from './MobileMessageTools'
 import { MobileModelPicker } from './MobileModelPicker'
 import { MobileSkillsPicker } from './MobileSkillsPicker'
@@ -58,7 +57,6 @@ import { mobileMoteMainInputIssue, promptWaitControl, retainMobileMoteMain, type
 import { MobileMoteSpeakerAvatar } from './MobileMoteSpeakerAvatar'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import type { AgentMuxSpaceAppearance } from '@agentmux/core/control'
-import './conversation.css'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import { NoticeDetails, NoticeDiagnostics } from '@agentmux/client-ui/components/Notice'
 import { DELIVERY_DISMISSAL_STORAGE, MobileNotice, MobileNoticeScope, useMobileNotices } from '../notices/MobileNotice'
@@ -182,8 +180,8 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   attachmentOwner?: AttachmentPageOwner | undefined
 }
 /** A first-party SDK reader and input client. Core owns ordering, authorship and admission. */
-export function MobileConversationSurface({ client, agentSessionId, preferFirstPage = false, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onMailboxBackChange, onShowTerminal, onShowGoals, onShowConversationActions, toolbarTarget, statusTarget, noticeTarget, visible = true, composerPresented = visible, sessionShortcuts, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, moteThreadNavigationRevision, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
-  openWorkspaceFile, readPastedImage, openHttpLink }: MobileConversationSurfaceProps) {
+export function MobileConversationBody({ reader, client, agentSessionId, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onMailboxBackChange, onShowTerminal, onShowGoals, onShowConversationActions, toolbarTarget, statusTarget, noticeTarget, visible = true, composerPresented = visible, sessionShortcuts, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, moteThreadNavigationRevision, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
+  openWorkspaceFile, readPastedImage, openHttpLink }: MobileConversationBodyProps) {
   const conversationIoPlatform = useMemo(() => ({ ...platform,
     readA2AMessage: async (reference: { hostId: string; agentSessionId: string }, messageId: string, notificationId?: string) => {
       // The selected hosted client owns the local namespace; it cannot route another Host or participant.
@@ -192,9 +190,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
       return mobileCapability(client, 'readMessage')({ messageId, ...(notificationId === undefined ? {} : { notificationId }) })
     }
   }), [platform, client, agentSessionId])
-  const feed = useRef<HTMLDivElement>(null)
-  const { reading, readers, follow, presentation, presentationIntent, readingKey } = useMobileConversationReading(
-    client, agentSessionId, moteTarget, visible && connection.state === 'connected', feed, preferFirstPage)
+  const { feed, reading, follow, presentation, presentationIntent, readingKey } = reader
   const physicalScroll = useRef<ScrollGeometry | null>(null)
   useLayoutEffect(() => { physicalScroll.current = null }, [readingKey, visible])
   const gesture = useMobileReadingGesture(reading, readingKey, visible && connection.state === 'connected' &&
@@ -485,7 +481,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
     return <aside key={key} className="mobile-send-status" data-phase={attempt.phase} data-original-response={input.operationId} data-original-request={request.id}>
       <MobileNotice identity={[input.operationId, attempt.phase, attempt.message]} role="status" dismissible={!active}>
         <div className="mobile-send-status__subject">
-          {!active ? <strong>{typeof title === 'string' && title || mobileInteractionLabels.question}</strong> : null}
+          {!active ? <strong>此前的请求 · {typeof title === 'string' && title || mobileInteractionLabels.question}</strong> : null}
           <span className="mobile-send-status__line">{attempt.message}</span>
           {attempt.phase === 'unknown' && originalQuestionAnswer(input)}
         </div>
@@ -730,8 +726,6 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   )
 
   return <ClientUiProvider platform={conversationPlatform}><MobileNoticeScope owner={client} identity={[ agentSessionId, session?.run.runId]}>
-    <section className="mobile-conversation" aria-label="会话" data-agent-surface-mode="activity" data-agent-session-id={agentSessionId ?? ''}>
-      {readers}
       {questionCapability.issue ? <MobileNotice identity={[questionCapability.issue]} className="mobile-conversation__notice mobile-compact-notice" role="status">
         <NoticeDetails key={agentSessionId} summary={<><SemanticIcon name="status.info" size={15} />异步答题待核对 · 仍可输入</>}>
           <p>异步问题能力观察未确认，普通输入照常可用。</p>
@@ -824,7 +818,10 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
         </MobileNotice>
       </aside> : null}
       {request && requestKey && !focusRequestChanged ? <div className="mobile-conversation__interaction" data-kind={request.kind} data-review-answer={reviewQuestion || undefined}>
-        <AgentInteractionCard key={requestKey} request={request} labels={questionHeading ? { ...mobileInteractionLabels, question: questionHeading } : mobileInteractionLabels} disabled={responseDisabled} questionMarker={<SemanticIcon name="action.confirm" size={12} />}
+        <MobileInteractionCard key={requestKey} request={request} local={local} session={conversationStatus.session} runtimeId={requestRuntimeId}
+          onDraftNotice={() => { if (mounted.current) redraw(value => value + 1) }}
+          confirmedResponse={responseAttempt?.phase === 'confirmed' ? originalResponse : undefined}
+          labels={questionHeading ? { ...mobileInteractionLabels, question: questionHeading } : mobileInteractionLabels} disabled={responseDisabled} questionMarker={<SemanticIcon name="action.confirm" size={12} />}
           operationIdForResponse={operationIdForResponse}
           getMoteSource={() => moteSource}
           responseUnavailableReason={responseUnavailableReason}
@@ -971,6 +968,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
         {posture.feedback}
         </div>
       </div>
-    </section>
   </MobileNoticeScope></ClientUiProvider>
 }
+
+export const MobileConversationSurface = withMobileConversationReading(MobileConversationBody)

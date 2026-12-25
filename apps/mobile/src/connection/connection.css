@@ -1,9 +1,9 @@
 /* Connect page: brand, the three-step progress from the typed connection state, then details. */
-.mobile-app .mobile-connect-page { max-width: 400px; min-height: 100%; margin: 0 auto; padding: var(--sp-7) var(--sp-6) var(--sp-8); display: flex; flex-direction: column; align-items: stretch; justify-content: center; text-align: left; }
-.mobile-app .mobile-connect-page .mobile-connect-dragon { align-self: center; width: 72px; height: 72px; margin: 0; border-radius: calc(var(--mobile-radius-group) * 1.1); object-fit: contain; }
-.mobile-app .mobile-connect-page h1 { margin: var(--sp-6) 0 var(--sp-7); text-align: center; font-size: var(--fs-display); font-weight: 700; letter-spacing: -.02em; }
-.mobile-connect-steps { display: grid; margin: 0; padding: var(--sp-2) var(--sp-6); list-style: none; border-radius: var(--mobile-radius-group); background: var(--mobile-group); }
-.mobile-connect-step { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: var(--sp-5); min-height: 52px; padding: var(--sp-4) 0; color: var(--text-2); font-size: var(--fs-body); }
+.mobile-app .mobile-connect-page { max-width: 400px; min-height: 100%; margin: 0 auto; padding: var(--sp-6) var(--sp-5); display: flex; flex-direction: column; align-items: stretch; justify-content: center; text-align: left; }
+.mobile-app .mobile-connect-page .mobile-connect-dragon { align-self: center; width: 64px; height: 64px; margin: 0; border-radius: calc(var(--mobile-radius-group) * 1.1); object-fit: contain; }
+.mobile-app .mobile-connect-page h1 { margin: var(--mobile-gutter) 0 var(--sp-2); text-align: center; font-size: var(--fs-display); font-weight: 700; letter-spacing: -.02em; }
+.mobile-connect-steps { display: grid; margin: var(--sp-4) 0 0; padding: var(--sp-2) var(--sp-5); list-style: none; border-radius: var(--mobile-radius-group); background: var(--mobile-group); }
+.mobile-connect-step { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: var(--sp-5); min-height: var(--mobile-row); padding: var(--sp-3) 0; color: var(--text-2); font-size: var(--fs-body); }
 .mobile-connect-step + .mobile-connect-step::before { content: ''; position: absolute; top: 0; right: 0; left: calc(24px + var(--sp-5)); border-top: 1px solid var(--mobile-hairline); }
 .mobile-connect-step__text { display: grid; gap: var(--sp-1); min-width: 0; line-height: 1.4; overflow-wrap: anywhere; }
 .mobile-connect-step__text small { color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
@@ -22,15 +22,16 @@
 .mobile-connect-gateway { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
 .mobile-connect-panel button.mobile-secondary { background: var(--mobile-group); color: var(--text); }
 .mobile-connect-panel code { overflow-wrap: anywhere; }
-.mobile-app .mobile-connect-page .mobile-connect-details { margin-top: var(--sp-5); }
+.mobile-app .mobile-connect-page .mobile-connect-details { margin-top: var(--sp-2); background: transparent; color: var(--text-2); box-shadow: none; font-weight: 500; }
+.mobile-app .mobile-connect-page .mobile-connect-details:active:not(:disabled) { background: var(--mobile-group-press); }
 
 /* Drawer connection card: brand, Mac address and the status dot, leading the menu. */
-.mobile-drawer-connection { display: grid; grid-template-columns: 36px minmax(0, 1fr) 16px; align-items: center; gap: var(--sp-5); width: 100%; min-height: 64px; margin: 0 0 var(--sp-5); padding: var(--sp-5) var(--sp-6);
+.mobile-drawer-connection { display: grid; grid-template-columns: 32px minmax(0, 1fr) 16px; align-items: center; gap: var(--sp-4); width: 100%; min-height: 56px; margin: 0 0 var(--sp-4); padding: var(--sp-4) var(--mobile-gutter);
   border: 0; border-radius: var(--mobile-radius-group); background: var(--mobile-group); color: var(--text); text-align: left; font: inherit; cursor: pointer;
   transition: background-color var(--dur-fast) ease, transform var(--dur-fast) ease; }
 .mobile-drawer-connection:active { transform: scale(.98); background: var(--mobile-group-press); transition-duration: 0s; }
 .mobile-drawer-connection:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
-.mobile-drawer-connection__icon { width: 36px; height: 36px; border-radius: var(--mobile-radius); object-fit: contain; }
+.mobile-drawer-connection__icon { width: 32px; height: 32px; border-radius: var(--mobile-radius); object-fit: contain; }
 .mobile-drawer-connection__text { display: grid; gap: var(--sp-1); min-width: 0; }
 .mobile-drawer-connection__address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--fs-body) var(--font-mono); letter-spacing: -.01em; }
 .mobile-drawer-connection__state { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-3); font-size: var(--fs-meta); }
@@ -45,7 +46,7 @@
 .mobile-gateway { display: grid; gap: var(--sp-3); min-width: 0; font-size: var(--fs-meta); color: var(--text-2); }
 .mobile-gateway form, .mobile-gateway label { display: grid; gap: var(--sp-3); min-width: 0; }
 .mobile-gateway label { color: var(--text); font-size: var(--fs-body); font-weight: 600; }
-.mobile-gateway input { min-width: 0; width: 100%; min-height: 46px; padding: 0 var(--sp-5); border-radius: var(--mobile-radius);
+.mobile-gateway input { min-width: 0; width: 100%; min-height: 44px; padding: 0 var(--mobile-gutter); border-radius: var(--mobile-radius);
   border: 1px solid var(--mobile-hairline); background: var(--mobile-group); color: var(--text); font: inherit; font-size: 16px; font-weight: 400; }
 .mobile-gateway input:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
 .mobile-gateway p, .mobile-gateway code { overflow-wrap: anywhere; margin: 0; line-height: 1.5; }
@@ -54,7 +55,7 @@
 .mobile-gateway summary { min-height: 44px; line-height: 44px; text-align: center; color: var(--text); cursor: pointer; }
 .mobile-gateway button:disabled { opacity: .55; }
 .mobile-gateway [role='status']:empty { display: none; }
-.mobile-gateway form { margin-bottom: var(--sp-5); }
+.mobile-gateway form { margin-bottom: var(--sp-3); }
 .mobile-connect-page:has(.mobile-gateway) { justify-content: safe center; }
 .mobile-app.mobile-gateway-start { display: block; overflow: auto; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); color: var(--text); font-family: var(--font-sans); }
 .mobile-gateway-start .mobile-connect-page { justify-content: safe center; }

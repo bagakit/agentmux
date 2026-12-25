@@ -1,0 +1,22 @@
+.mobile-conversation-opening {
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+  height: 100%;
+  padding: var(--mobile-gutter);
+  gap: var(--sp-4);
+  color: var(--mobile-muted);
+  font-size: var(--fs-meta);
+}
+.mobile-conversation-opening blockquote {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-prose);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}

@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxAgentSession, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxPermissionOption } from '@agentmux/core'
+import { agentInteractionRequestDigest } from '@agentmux/core/connections'
 import { isAffirmative, permissionPlan, questionPlan } from '@agentmux/client-ui/agent-interaction-plan'
 import { PermissionOptionText, PermissionRequestContent } from '@agentmux/client-ui/components/AgentInteractionCard'
 import { mobileInteractionLabels } from '../presentation/interaction'
@@ -15,10 +16,10 @@ import { useMobileWebUpdateSafetyOwner } from '../mobile-web/update-safety'
 const MAX_PERMISSION_OPTIONS = 3, MAX_QUESTION_OPTIONS = 4
 export const MobileTicketVisibility = createContext(true)
 
-export type MobileTicketChoice = { id: string; label: string; permission?: AgentMuxPermissionOption; primary: boolean; response: AgentMuxInteractionResponse }
+export type MobileTicketChoice = { id: string; label: string; description?: string; permission?: AgentMuxPermissionOption; primary: boolean; response: AgentMuxInteractionResponse }
 
 /** The open request's choices from the shared answer plan; null when one tap cannot hold them. */
-export function mobileTicketChoices(request: AgentMuxInteractionRequest | undefined): { title: string; choices: MobileTicketChoice[] } | null {
+export function mobileTicketChoices(request: AgentMuxInteractionRequest | undefined): { title: string; prompt?: string; choices: MobileTicketChoice[] } | null {
   if (!request || request.responseUnavailableReason) return null
   if (request.kind === 'permission') {
     if (!request.options.length || request.options.length > MAX_PERMISSION_OPTIONS) return null
@@ -29,7 +30,9 @@ export function mobileTicketChoices(request: AgentMuxInteractionRequest | undefi
   if (request.canDecline || request.questions.length !== 1 || request.questions[0]?.acceptsText) return null
   const { question, choices } = questionPlan(request)
   if (!choices.length || choices.length > MAX_QUESTION_OPTIONS) return null
-  return { title: question.title || question.prompt, choices: choices.map(({ option, response }) => ({ id: option.id, label: option.label, primary: false, response })) }
+  return { title: question.title || question.prompt, prompt: question.prompt,
+    choices: choices.map(({ option, response }) => ({ id: option.id, label: option.label,
+      ...(option.description ? { description: option.description } : {}), primary: false, response })) }
 }
 
 function readSession(client: AgentMuxHostedClient, id: string): AgentMuxAgentSession | null {
@@ -49,16 +52,20 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
   const visible = useContext(MobileTicketVisibility)
   const [observed, observe] = useState<{ client: AgentMuxHostedClient; session: AgentMuxAgentSession; checking?: boolean } | null>(null)
   const session = observed?.client === client && observed.session.agentSessionId === agentSessionId ? observed.session : null
-  const [chosen, setChosen] = useState<{ requestKey: string | null; choiceId: string } | null>(null)
+  const [chosen, setChosen] = useState<{ formKey: string | null; choiceId: string } | null>(null)
   const { request, requestKey, runtimeId, responseAttempt, responseDisabled, respond, operationIdForResponse } = useMobileInteractionController({ local, client, agentSessionId, session, available: connected && Boolean(session) && !observed?.checking })
   const plan = mobileTicketChoices(request)
+  // A form revision can keep the same request ID. Reset its scroll and button
+  // identity together so a pointer cannot release over a replacement answer.
+  const formKey = request?.kind === 'question' && plan
+    ? JSON.stringify([requestKey, agentInteractionRequestDigest(request)]) : requestKey
   // The controller owns the answer's phase, including a receipt that is unknown or a call that threw.
   const phase = responseAttempt?.phase
   const settled = phase === 'confirmed'
   const sending = phase === 'sending'
   // A chosen answer may still be in preflight. Follow it through confirmation
   // and closure even after leaving Focus. Idle tickets refresh only on reveal.
-  const observing = visible || sending || settled || Boolean(requestKey && chosen?.requestKey === requestKey && !phase)
+  const observing = visible || sending || settled || Boolean(requestKey && chosen?.formKey === formKey && !phase)
   useLayoutEffect(() => {
     if (!client || !observing) return
     let reading: AbortController | undefined
@@ -97,7 +104,7 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
   }, [settled, request, requestKey, onAnswered])
   async function choose(choice: MobileTicketChoice) {
     if (responseDisabled || sending || !request) return
-    setChosen({ requestKey, choiceId: choice.id })
+    setChosen({ formKey, choiceId: choice.id })
     // A refused or unknown outcome is recorded by the controller; this view only reads it back.
     const moteSource = mobileMoteInputSource(identity ?? null, agentSessionId, agentSessionId)
     await respond(choice.response, { operationId: operationIdForResponse(choice.response), expectedRequest: structuredClone(request),
@@ -113,17 +120,22 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
     </div>
     if (phase === 'confirmed') return <div className="mobile-ticket-answer" data-phase="confirmed"><p role="status"><SemanticIcon name="action.confirm" size={13} />已答复</p></div>
     if (!plan || !request) return null
-    const controls = <div className="mobile-ticket-answer__choices" role="group" aria-label={plan.title}>
+    const controls = <div className="mobile-ticket-answer__choices" role="group" aria-label={plan.prompt ?? plan.title}>
         {plan.choices.map(choice => <button key={choice.id} type="button" className={choice.primary ? 'is-primary' : undefined}
-          aria-pressed={phase !== 'rejected' && chosen?.requestKey === requestKey && chosen?.choiceId === choice.id} disabled={responseDisabled || sending} onClick={() => { void choose(choice) }}>
-          {choice.permission ? <PermissionOptionText option={choice.permission} labels={mobileInteractionLabels} /> : choice.label}
+          aria-pressed={phase !== 'rejected' && chosen?.formKey === formKey && chosen?.choiceId === choice.id} disabled={responseDisabled || sending} onClick={() => { void choose(choice) }}>
+          {choice.permission ? <PermissionOptionText option={choice.permission} labels={mobileInteractionLabels} />
+            : <><span>{choice.label}</span>{choice.description && <small>{choice.description}</small>}</>}
         </button>)}
       </div>
     return <div className="mobile-ticket-answer" data-phase={sending ? 'sending' : 'idle'} data-request-id={request.id}>
-      <p className="mobile-ticket-answer__title">{plan.title}</p>
-      {request.kind === 'permission'
-        ? <PermissionRequestContent request={request} labels={mobileInteractionLabels}>{controls}</PermissionRequestContent>
-        : controls}
+      {request.kind === 'permission' ? <>
+        <p className="mobile-ticket-answer__title">{plan.title}</p>
+        <PermissionRequestContent request={request} labels={mobileInteractionLabels}>{controls}</PermissionRequestContent>
+      </> : <div key={formKey} className="mobile-ticket-answer__question">
+        {plan.title !== plan.prompt && <p className="mobile-ticket-answer__title">{plan.title}</p>}
+        <p className="mobile-ticket-answer__prompt">{plan.prompt}</p>
+        {controls}
+      </div>}
       {phase === 'rejected' && <p className="mobile-ticket-answer__issue" role="status">没能答复，可以再试一次</p>}
     </div>
   }

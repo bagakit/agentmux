@@ -18,12 +18,12 @@
   --text-muted: var(--text-3);
   --status-warning-text: var(--amber-text);
   --fs-micro: 11.5px;
-  --fs-meta: 12.5px;
-  --fs-body: 14px;
-  --fs-prose: 14px;
-  --fs-lead: 15px;
-  --fs-title: 16px;
-  --fs-display: 24px;
+  --fs-meta: 12px;
+  --fs-body: 13px;
+  --fs-prose: var(--fs-body);
+  --fs-lead: 14px;
+  --fs-title: 15px;
+  --fs-display: 20px;
   --sp-1: 2px;
   --sp-2: 4px;
   --sp-3: 6px;
@@ -32,10 +32,11 @@
   --sp-6: 16px;
   --sp-7: 24px;
   --sp-8: 32px;
-  --mobile-gutter: var(--sp-5);
-  --mobile-row: 52px;
-  --mobile-menu-row: 48px;
-  --mobile-tab-bar: 56px;
+  --mobile-gutter: 10px;
+  --mobile-row: 48px;
+  --mobile-menu-row: 44px;
+  --mobile-top-bar: 48px;
+  --mobile-tab-bar: 48px;
   --dur-fast: 120ms;
   --dur-2: 180ms;
   --dur-enter: 240ms;
@@ -53,10 +54,10 @@
  * resolve their var() references at computed-value time on the declaring element, so these
  * derivations follow the user theme; sheets portaled outside .mobile-app inherit them too. */
 :root {
-  --mobile-radius-sm: calc(var(--radius, 9px) * .9);
-  --mobile-radius: calc(var(--radius, 9px) * 1.33);
-  --mobile-radius-group: calc(var(--radius, 9px) * 1.78);
-  --mobile-radius-sheet: calc(var(--radius, 9px) * 2.45);
+  --mobile-radius-sm: calc(var(--radius, 9px) * .67);
+  --mobile-radius: calc(var(--radius, 9px) * 1.11);
+  --mobile-radius-group: calc(var(--radius, 9px) * 1.33);
+  --mobile-radius-sheet: calc(var(--radius, 9px) * 2);
   --mobile-page: var(--bg);
   --mobile-group: var(--surface-1);
   --mobile-group-press: var(--surface-2);
@@ -147,7 +148,7 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-session-list button > svg { flex: 0 0 auto; color: var(--text-3); }
 .mobile-session-list button > svg:last-child { margin-left: auto; }
 .mobile-session-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 auto; border: 1px solid var(--line); border-radius: var(--mobile-radius-group); color: var(--text-2); background: var(--surface-1); }
-.mobile-text-button { min-height: 44px; display: flex; align-items: center; gap: 5px; padding: 0; color: var(--green); background: transparent; font-size: var(--fs-meta); }
+.mobile-text-button { min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); padding: 0; color: var(--green); background: transparent; font-size: var(--fs-meta); }
 .mobile-sheet-backdrop { position: fixed; inset: 0; background: var(--scrim-3); }
 .mobile-sheet { position: fixed; bottom: max(0px, calc(100dvh - var(--mobile-viewport-height, 100dvh) - var(--mobile-viewport-top, 0px))); left: 50%; transform: translateX(-50%); width: min(100%, 720px); max-height: calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top) - 20px); overflow-y: auto; background: var(--surface-1); border: 0; box-shadow: var(--elev-3), var(--hl-strong); padding: 6px 12px max(12px, env(safe-area-inset-bottom)); border-radius: var(--mobile-radius-group) var(--mobile-radius-group) 0 0; }
 .mobile-sheet-handle { height: 3px; width: 30px; background: var(--neutral-2); border-radius: 2px; margin: 0 auto 9px; }
@@ -173,6 +174,10 @@ button:disabled { opacity: .5; cursor: default; }
   border-radius: var(--mobile-radius-group); background-color: var(--surface-1); background-clip: padding-box;
 }
 .mobile-app label.mobile-spatial-search input { padding-inline-start: 36px; }
+/* Align the painted search surface with the list. The transparent edge
+ * remains available to touch without narrowing the first or last field. */
+.mobile-app :is(.mobile-spatial-search, .mobile-goals-filters) { margin-inline: calc((var(--mobile-control-surface) - 44px) / 2); }
+.mobile-app :is(.mobile-spatial-search, .mobile-goals-filters, .mobile-topics-search, .mobile-gateway) input::placeholder { font-size: var(--fs-body); }
 :is(.mobile-app .mobile-spatial-search input, .mobile-app form.mobile-topics-search input, .mobile-app .mobile-goals-filters input, .mobile-app .mobile-goals-filters select, .mobile-home-select select):focus-visible { outline-offset: -6px; }
 .mobile-sheet p { color: var(--text-2); margin: 4px 0 18px; font-size: var(--fs-meta); line-height: 1.6; }
 .mobile-address-label { display: block; font-size: var(--fs-meta); color: var(--text-2); margin: 25px 0 9px; }
@@ -469,7 +474,7 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-session-diagnostic .mobile-text-button { min-height: 44px; }
 .mobile-session-diagnostic code { display: block; padding-block: var(--sp-3); overflow-wrap: anywhere; }
 
-.mobile-chat-start { display: grid; place-items: center; gap: 10px; padding: 28px 18px; margin: auto; text-align: center; color: var(--text-2); }
+.mobile-chat-start { display: grid; place-items: center; gap: var(--sp-3); padding: var(--sp-6) var(--mobile-gutter); margin: auto; text-align: center; color: var(--text-2); }
 .mobile-chat-start > svg { color: var(--text-3); }
 .mobile-chat-start h1 { margin: 0; font-size: var(--fs-title); font-weight: 550; }
 .mobile-chat-start p { margin: 0; font-size: var(--fs-body); line-height: 1.6; }

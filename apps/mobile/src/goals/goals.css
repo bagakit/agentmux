@@ -53,7 +53,7 @@
 /* Grouped list: compact surfaces with readable titles and original touch targets. */
 .mobile-app .mobile-goals-list { margin-block: var(--sp-4); border-radius: var(--mobile-radius-group); background: var(--mobile-group); overflow: hidden; }
 .mobile-app .mobile-goals-list li + li { margin-top: 0; border-top: 1px solid var(--mobile-hairline); }
-.mobile-app .mobile-goals-list button { min-height: var(--mobile-row, 52px); padding: 4px 10px; border-radius: 0; gap: 2px 8px; }
+.mobile-app .mobile-goals-list button { min-height: var(--mobile-row); padding: 4px var(--mobile-gutter); border-radius: 0; gap: 2px 8px; }
 .mobile-app .mobile-goals-list button:active { background: var(--mobile-group-press); }
 .mobile-app .mobile-goals-list strong { font-size: var(--fs-lead); font-weight: 600; line-height: 1.35; }
 

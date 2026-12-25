@@ -32,10 +32,26 @@ export function draftSessionId(parts: unknown[]): string | undefined {
         (contextSpace === null || deviceId(contextSpace)) && deviceId(tab) && deviceId(contextRegion))) return
   return member[8]
 }
+export function isInteractionDraftKey(key: unknown): boolean {
+  if (typeof key !== 'string' || !key.startsWith('["interaction",')) return false
+  const parts = addressParts(key)
+  return !!parts && parts.length === 4 && deviceId(parts[1]) && deviceId(parts[2]) &&
+    typeof parts[3] === 'string' && /^[a-f0-9]{64}$/u.test(parts[3])
+}
+// A page overlay may replace the text of an already committed conflict slot.
+// The original key is mandatory so a slot cannot be read against another form.
+export function interactionCopyPage(key: unknown) {
+  if (typeof key !== 'string' || !key.startsWith('["interaction-copy",')) return
+  const parts = addressParts(key)
+  if (parts?.length === 3 && typeof parts[1] === 'string' && isInteractionDraftKey(parts[1]) &&
+      typeof parts[2] === 'number' && Number.isSafeInteger(parts[2]) && parts[2] >= 0) return { key: parts[1], index: parts[2] }
+}
 export function validAddress(bucket: unknown, key: unknown): boolean {
   if (!isTextBucket(bucket)) return false
   if (deviceId(key)) return true
-  const parts = bucket === 'drafts' && addressParts(key)
+  if (bucket !== 'drafts') return false
+  if (isInteractionDraftKey(key) || interactionCopyPage(key)) return true
+  const parts = addressParts(key)
   return Boolean(parts && draftSessionId(parts))
 }
 export const unreadable = () => new Error('设备工作面的草稿索引或原始数据页暂不可读。')

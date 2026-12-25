@@ -52,13 +52,21 @@
 .mobile-conversation__input-state p { margin: 4px 0; }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true'] { border: 0; box-shadow: none; font-size: var(--fs-body); }
 .mobile-app .mobile-conversation .agent-interaction__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer[data-agent-composer] { border: 0; background: var(--surface-2); background-image: none; margin: 0; padding: 2px 4px 0; box-shadow: none; border-radius: 12px; --composer-input-pad-top: 2px; --composer-input-pad-bottom: 2px; }
+.mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer[data-agent-composer] { border: 0; background: var(--surface-2); background-image: none; margin: 0; padding: 2px 4px 0; box-shadow: none; border-radius: var(--mobile-radius-group); --composer-input-pad-top: 2px; --composer-input-pad-bottom: 2px; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) { display: grid; grid-template-columns: minmax(0,1fr) auto; min-height: 44px; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) .composer-completion-editor { grid-column: 1 / -1; grid-row: 1; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > :is(.composer__tool-strip, .composer__session-strip) { grid-row: 2; padding: 0; }
 /* The shared narrow grid reserves row 2 for Interrupt and delivery. Keep tools beside the model on row 3. */
 @container composer (max-width: 420px) {
   .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']):has(.composer__delivery-actions) > .composer__toolbar > .composer__tool-strip { grid-row: 3; }
+}
+/* Four compact tools and three full-size targets fit together at this width.
+ * Keep the shared extra row for smaller widths and additional controls. */
+@container composer (min-width: 350px) and (max-width: 420px) {
+  .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']):has(.composer__delivery-actions):not(:has(.composer-session-controls, .composer__mailbox, .composer-delivery-action)) {
+    & > .composer__toolbar > .composer__tool-strip { grid-row: 2; margin: 0; }
+    & .composer__delivery-actions { grid-column: 2; grid-row: 2; margin: 0; }
+  }
 }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) .composer__tool-strip > .composer-tool { display: inline-flex; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer:has(.composer-tools[data-mode='collapsed']) .composer__tool-strip > .composer-tool .composer-tool__label { display: none; }
@@ -72,6 +80,14 @@
 .mobile-app .mobile-conversation .md-conversation-image__retry { min-width: 44px; justify-content: center; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer__feedback { font-size: var(--fs-meta); }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer-send { min-width: 44px; padding: 0 8px; }
+/* Inset the standalone arrow's fill inside its original touch box. The joined
+ * delivery controls keep their shared borders and the caption keeps its width. */
+.mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer__session-strip > .composer-send:not([data-caption], .composer-send--working) {
+  --send-inset: calc((44px - var(--mobile-control-surface)) / 2);
+  min-height: 44px; padding: 0; border: var(--send-inset) solid transparent;
+  border-radius: calc(var(--mobile-radius) + var(--send-inset)); background-clip: padding-box;
+  outline-offset: calc(-1 * var(--send-inset));
+}
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer-session-controls { box-shadow: none; background: transparent; }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer__editor .tiptap { font-size: 16px; line-height: 1.4; }
 .mobile-app .mobile-conversation__composer[data-input-receipt] .composer__editor[data-empty='true'] .tiptap::before { color: var(--text-2); }
@@ -221,7 +237,7 @@
 
 /* Retain the shared identities and full provenance in details; give the reading itself the room. */
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] { background: transparent; }
-.mobile-app .mobile-conversation .conversation-coverage { padding-inline: 12px; font-size: var(--fs-meta); color: var(--text-3); }
+.mobile-app .mobile-conversation .conversation-coverage { padding-inline: var(--mobile-gutter); font-size: var(--fs-meta); color: var(--text-3); }
 .mobile-app .mobile-conversation .conversation-coverage > summary { min-height: 44px; display: flex; align-items: center; gap: 5px; }
 .mobile-app .mobile-conversation .conversation-coverage > summary::before { content: '›'; font-size: var(--fs-body); }
 .mobile-app .mobile-conversation .conversation-coverage[open] > summary::before { transform: rotate(90deg); }

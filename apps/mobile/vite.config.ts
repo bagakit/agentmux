@@ -30,6 +30,11 @@ function startupChunks(standalone: boolean): Rollup.OutputOptions {
         if (gateway.has(file) || client.has(file) || shell.has(file)) continue
         names.set(file, reading.has(file) ? 'mobile-reading' : editing.has(file) ? 'mobile-editing' : 'conversation-content')
       }
+      // Keep the optional controls together without pulling them into the Reader.
+      for (const file of dependencies('conversation/conversation-workspace.ts')) {
+        if (gateway.has(file) || names.has(file)) continue
+        names.set(file, reading.has(file) ? 'workspace-reading' : editing.has(file) ? 'workspace-editing' : 'conversation-workspace')
+      }
       return names.get(id)
     }
   }

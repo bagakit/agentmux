@@ -11,7 +11,7 @@ import { parseAgentInputMoteSource } from '@agentmux/core/mote-input-source'
 import { sameOriginalInputWait } from '@agentmux/core/input-receipt-projection'
 import { parseMobileMoteMainInput } from '../conversation/mote-main-input'
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
-import { deviceId as id, addressParts, draftSessionId, validAddress } from './device-draft-index'
+import { deviceId as id, addressParts, draftSessionId, interactionCopyPage, isInteractionDraftKey, validAddress } from './device-draft-index'
 import { isTextBucket, collectDraftGeneration, confirmDraftPublication, draftPageIndex, hasPreparedDrafts, publishDraftPages, readDraftPage, storedDraftPages, unconfirmedDraftText, type DeviceStorage, type DraftPageIndex, type TextBucket, type TextValue, type PreparedDraft } from './device-draft-pages'
 import { DeviceProjectionError, withDeviceStorageLock, DEVICE_WORKFACE_KEY } from './device-storage-lock'
 import { hasConversationReference, MAX_DEVICE_RECORD_BYTES as MAX_BYTES, type StartupWorkface } from './startup-workface'
@@ -595,6 +595,16 @@ export class DeviceWorkfaceStore {
     const adjacent = sameBase && this.durable!.index!.publication === index.parent
     let conversation = adjacent ? this.durable!.record.conversation : base.conversation
     for (const [bucket, key, token] of adjacent ? index.changes : storedDraftPages(storage, index)) {
+      const copy = bucket === 'drafts' && interactionCopyPage(key)
+      if (copy) {
+        const slot = base.conversation.conflicts?.[copy.index]
+        const value: unknown = token === null ? slot?.value : JSON.parse(readDraftPage(storage, token))
+        if (slot?.bucket !== bucket || slot.key !== copy.key || !body(value)) throw invalid()
+        const conflicts = conversation.conflicts!.slice()
+        conflicts[copy.index] = { ...slot, value }
+        conversation = { ...conversation, conflicts }
+        continue
+      }
       const value: unknown = token === null ? base.conversation[bucket]?.find(([id]) => id === key)?.[1] : JSON.parse(readDraftPage(storage, token))
       if (value != null && typeof value !== 'string') throw invalid()
       conversation = this.setText(conversation, bucket, key, value ?? undefined)
@@ -785,13 +795,27 @@ export class DeviceWorkfaceStore {
     if (latest.conversation === next.conversation) return
     const storage = this.storage(), original = this.durable
     if (this.preparing) this.preparing.text = edits.map(edit => ({ bucket: edit.bucket as TextBucket, key: edit.key, value: edit.next as string ?? null }))
-    if (!storage.removeItem || !storage.key || storage.length === undefined || !original || latest.conversation.conflicts !== next.conversation.conflicts) { this.write(next); return }
+    const beforeCopies = latest.conversation.conflicts, afterCopies = next.conversation.conflicts
+    const copy = beforeCopies !== afterCopies && edits.length === 1 && edits[0]!.bucket === 'drafts' &&
+      isInteractionDraftKey(edits[0]!.key) ? beforeCopies?.findIndex((slot, i) => slot !== afterCopies?.[i]) ?? -1 : -1
+    if (!storage.removeItem || !storage.key || storage.length === undefined || !original ||
+        beforeCopies !== afterCopies && copy < 0) { this.write(next); return }
     const base = original.index ? undefined : this.encodeRecord(original.base)
     const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
     let bytes = original.index?.bytes ?? new TextEncoder().encode(base!).byteLength
     const changes: TextValue[] = []
     for (const edit of edits) {
       const bucket = edit.bucket as TextBucket, key = edit.key
+      // The first conflict publishes the new slot in a full transaction. Later
+      // edits only replace that slot's string, preserving the primary draft.
+      if (copy >= 0) {
+        const before = beforeCopies![copy]!, after = afterCopies![copy]!
+        if (before.key !== key || after.key !== key || after.bucket !== bucket || typeof after.value !== 'string') throw invalid()
+        bytes += size(after.value) - size(before.value)
+        changes.push({ bucket, key: JSON.stringify(['interaction-copy', key, copy]), value: after.value,
+          restoreBase: after.value === original.base.conversation.conflicts?.[copy]?.value })
+        continue
+      }
       const from = latest.conversation[bucket], to = next.conversation[bucket]
       const before = from?.find(([id]) => id === key), after = to?.find(([id]) => id === key)
       if (!from && to) bytes += size(bucket) + 4 // comma, colon, empty array
@@ -1168,7 +1192,7 @@ export class DeviceWorkfaceStore {
       const at = items.findIndex(([key]) => key === edit.key), current = at < 0 ? undefined : items[at]![1]
       // A queued keystroke may have been captured before its predecessor's receipt.
       // Recheck branch ownership under the same lock as the primary row.
-      const answer = edit.bucket === 'questionDrafts'
+      const answer = edit.bucket === 'questionDrafts' || edit.bucket === 'drafts' && isInteractionDraftKey(edit.key)
       const copy = answer ? branch?.index(edit.key) ?? edit.answerCopy : undefined
       if (copy === undefined && sameConversationValue(current, edit.next) &&
           (!answer || sameConversationValue(current, edit.expected))) continue
@@ -1255,7 +1279,13 @@ export class DeviceWorkfaceStore {
       let conversation = value.conversation
       for (const edit of pageEdits) {
         const bucket = edit.bucket as TextBucket, current = conversation[bucket]?.find(([id]) => id === edit.key)?.[1]
-        if (current !== edit.expected && current !== edit.next) return this.applyConversationEdits(value, pending, recordId)
+        // A live form uses a text page until another editor owns the primary row.
+        // Its retained copy then follows the same branch rules as other answer drafts.
+        const answer = bucket === 'drafts' && isInteractionDraftKey(edit.key)
+        if (current !== edit.expected && (current !== edit.next || answer) ||
+            answer && (save?.answerBranch?.index(edit.key) ?? edit.answerCopy) !== undefined) {
+          return this.applyConversationEdits(value, pending, recordId, copies, save?.answerBranch)
+        }
         conversation = this.setText(conversation, bucket, edit.key, edit.next as string | undefined)
       }
       return { ...value, conversation }

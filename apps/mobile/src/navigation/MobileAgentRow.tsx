@@ -94,8 +94,10 @@ export function MobileAgentRowContent({ title, presentation, providerId, detail,
   return <>
     <span className="mobile-row-avatar mobile-executor-avatar"><AgentAvatarFace providerId={providerId} appearance={presentation?.avatar} size={24} />
       <span className="mobile-row-status" title={label}><FocusStateMark kind={state} presenceUnknown={presentation?.presenceUnknown} /></span></span>
-    <span className="mobile-row-copy mobile-session-copy"><span className="mobile-row-title"><strong>{title}</strong>{recovery && <small className="mobile-agent-recovery" data-agent-recovery={presentation?.recovery}>{recovery}</small>}</span>
-      <span className="mobile-row-detail">{(summary || !creation) && <span className="mobile-session-recap" data-state={reason ?? undefined} title={summary}>{summary}</span>}
+    <span className="mobile-row-copy mobile-session-copy"><span className="mobile-row-title"><strong>{title}</strong></span>
+      <span className="mobile-row-detail">
+        {recovery && <small className="mobile-agent-recovery" data-agent-recovery={presentation?.recovery}>{recovery}</small>}
+        {(summary || !creation) && <span className="mobile-session-recap" data-state={reason ?? undefined} title={summary}>{summary}</span>}
         {creation && <time dateTime={new Date(createdAt!).toISOString()}>创建于 {creation}</time>}
         {clock && <time dateTime={new Date(presentation!.lastActivityAt!).toISOString()}>{clock}</time>}</span>
       <small className="mobile-visually-hidden">{label}{!provider ? ' · 元信息未确认' : availableSession ? ' · 名称待确认' : ` · ${provider}`}</small>

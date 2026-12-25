@@ -8,11 +8,11 @@
 }
 
 /* Tab bar: exactly five equal workfaces, labels always visible, no menu. */
-.mobile-navigation-bar { grid-row: 5; display: block; padding: 4px max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+.mobile-navigation-bar { grid-row: 5; display: block; padding: var(--sp-1) max(8px, env(safe-area-inset-right)) max(var(--sp-1), env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   border-top: 1px solid var(--mobile-hairline); box-shadow: none; }
-.mobile-navigation { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; min-height: calc(var(--mobile-tab-bar) - 8px); }
-.mobile-navigation button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  min-width: 0; min-height: 48px; padding: 4px 0 2px; border-radius: var(--mobile-radius); background: transparent; color: var(--text-3);
+.mobile-navigation { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; min-height: calc(var(--mobile-tab-bar) - 2 * var(--sp-1)); }
+.mobile-navigation button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-1);
+  min-width: 0; min-height: 44px; padding: 1px 0; border-radius: var(--mobile-radius); background: transparent; color: var(--text-3);
   font-size: var(--fs-micro); font-weight: 500; letter-spacing: .01em;
   transition: color var(--dur-fast) ease, transform var(--dur-fast) ease; }
 .mobile-navigation button > span:not(.mobile-tab-badge) { line-height: 1.1; }
@@ -29,8 +29,7 @@
 /* Directory header: menu at the top-left, a large title, actions on the right. */
 .mobile-app[data-page-header='inline'] .mobile-main { padding-top: 0; }
 .mobile-app[data-page-header='inline'] .mobile-page-header { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: var(--sp-2);
-  min-height: 52px; margin: 0 calc(-1 * var(--mobile-gutter)); padding: max(4px, env(safe-area-inset-top)) var(--sp-3) 4px var(--sp-3);
-  border-bottom: 1px solid transparent; }
+  min-height: var(--mobile-top-bar); margin: 0 calc(-1 * var(--mobile-gutter)); padding: max(var(--sp-1), env(safe-area-inset-top)) var(--sp-3) var(--sp-1); }
 .mobile-app[data-page-header='inline'] .mobile-page-header :is(h1, .mobile-topics-heading > h1) { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-display); font-weight: 700; letter-spacing: -.02em; line-height: 1.15;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-app[data-page-header='inline'] .mobile-page-header > div:not(.mobile-section-actions) { flex: 1; min-width: 0; }
@@ -43,7 +42,7 @@
 .mobile-app .mobile-header-menu .mobile-status-dot, .mobile-header-menu .mobile-status-dot { position: absolute; right: 8px; top: 9px; width: 7px; height: 7px; }
 
 /* Directory pages share the reading gutter. */
-.mobile-spatial-panel, .mobile-goals, .mobile-topics, .mobile-survey { padding-inline: var(--mobile-gutter); }
+.mobile-spatial-panel, .mobile-app :is(.mobile-goals, .mobile-topics, .mobile-survey) { padding-inline: var(--mobile-gutter); }
 
 @media (prefers-reduced-motion: reduce) {
   .mobile-navigation button, .mobile-header-menu { transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease; }
@@ -51,21 +50,20 @@
 }
 
 /* A directory's loading state keeps its header and menu so the shell is never menu-less. */
-.mobile-deferred-header { display: flex; align-items: center; gap: var(--sp-2); min-height: 52px; margin: calc(-1 * var(--sp-5)) calc(-1 * var(--sp-5)) var(--sp-4); padding: max(4px, env(safe-area-inset-top)) var(--sp-3) 4px; }
+.mobile-deferred-header { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--mobile-top-bar); margin: calc(-1 * var(--sp-5)) calc(-1 * var(--sp-5)) var(--sp-4); padding: max(var(--sp-1), env(safe-area-inset-top)) var(--sp-3) var(--sp-1); }
 .mobile-deferred-header h1 { margin: 0; font-size: var(--fs-display); font-weight: 700; letter-spacing: -.02em; }
 
 
 /* Drawer: a titled sheet with grouped rows that match the directory list. */
 .mobile-drawer { width: min(86vw, 320px); padding: max(10px, env(safe-area-inset-top)) var(--mobile-gutter) max(16px, env(safe-area-inset-bottom)); border-right: 0;
   background: var(--mobile-page); box-shadow: var(--elev-3); }
-.mobile-drawer .mobile-sheet-title h2 { margin: 6px 0 2px; font-size: var(--fs-display); font-weight: 700; letter-spacing: -.02em; }
-.mobile-drawer > p { margin: 0 0 var(--sp-6); color: var(--text-3); font-size: var(--fs-meta); }
-.mobile-drawer :is(.mobile-drawer-workfaces, .mobile-drawer-settings) { display: grid; margin: 0 0 var(--sp-5); padding: 0 var(--sp-5); border-radius: var(--mobile-radius-group); background: var(--mobile-group); }
+.mobile-drawer .mobile-sheet-title h2 { margin: 0; font-size: var(--fs-display); font-weight: 700; letter-spacing: -.02em; }
+.mobile-drawer > p { margin: 0 0 var(--sp-4); color: var(--text-3); font-size: var(--fs-meta); }
+.mobile-drawer :is(.mobile-drawer-workfaces, .mobile-drawer-settings) { display: grid; margin: 0 0 var(--sp-4); padding: 0 var(--mobile-gutter); border-radius: var(--mobile-radius-group); background: var(--mobile-group); }
 .mobile-drawer :is(.mobile-drawer-workfaces, .mobile-drawer-settings) > * + * { border-top: 1px solid var(--mobile-hairline); }
-.mobile-drawer .mobile-menu-row { min-height: var(--mobile-row); padding: 8px 0; gap: var(--sp-5); font-size: var(--fs-body); font-weight: 550; }
+.mobile-drawer .mobile-menu-row { min-height: var(--mobile-row); padding: var(--sp-2) 0; gap: var(--sp-4); font-size: var(--fs-body); font-weight: 550; }
 .mobile-drawer .mobile-menu-row small { font-weight: 400; }
-.mobile-drawer .mobile-home-select { min-height: 52px; font-size: var(--fs-body); font-weight: 550; }
-.mobile-drawer .mobile-home-select select { height: 36px; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--mobile-radius); background-color: var(--mobile-group-press); font-size: 16px; }
+.mobile-drawer .mobile-home-select { min-height: var(--mobile-row); font-size: var(--fs-body); font-weight: 550; }
 
 /* Screen motion, declared by navigation only: push slides the next layer in from the right,
  * pop returns from the left. Mounted workfaces are never remounted to animate. */
@@ -109,5 +107,3 @@
 /* Short viewports retain labels and touch targets while releasing chrome padding. */
 .mobile-app[data-short] .mobile-page-header { min-height: 44px; padding-block: env(safe-area-inset-top, 0px) 0; }
 .mobile-app[data-short] .mobile-navigation-bar { padding-top: 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
-.mobile-app[data-short] .mobile-navigation { min-height: 44px; }
-.mobile-app[data-short] .mobile-navigation button { min-height: 44px; padding-block: 1px; gap: 2px; }

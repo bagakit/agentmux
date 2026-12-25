@@ -1,3 +1,5 @@
+import { agentInteractionRequestDigest } from '@agentmux/core/connections'
+import type { AgentMuxQuestionAnswer, AgentMuxQuestionRequest } from '@agentmux/core'
 import { ClientDeliveryDiagnostics } from '@agentmux/client-ui/delivery-diagnostics'
 import type { MobileQuestionReplyAttempt } from './question-replies'
 import type { MobileMoteMainInput } from './mote-main-input'
@@ -6,6 +8,7 @@ import type { AgentPromptCondition } from '@agentmux/core/prompt-condition'
 import { sessionInputGroupId } from '@agentmux/core/conversation'
 import { adoptConfirmedPrompt } from '../recovery/conversation-delivery'
 import { DeviceProjectionError } from '../recovery/device-storage-lock'
+import { isInteractionDraftKey } from '../recovery/device-draft-index'
 import { isTextBucket, type TextBucket } from '../recovery/device-draft-pages'
 import { readAttachmentDraft, DeviceConversationCapacityError, DeviceWorkfaceRecordChangedError, getDeviceWorkface, conversationBuckets, conversationStopNotice, sameConversationValue, type ConversationCommit, type ConversationConflict, type ConversationEdit, type ConversationValue, type DraftRecord, type DeviceWorkface, type UnstoredConversationDraft } from '../recovery/device-workface'
 
@@ -56,6 +59,40 @@ export type ResponseAttempt = { phase: PromptAttempt['phase']; message: string;
   receipt?: AgentMuxInteractionOperationReceipt;
   /** Frozen device intent only. Cold readers query Core; they never restore dispatch authority. */
   original?: { input: AgentMuxAgentInteractionInput; hostId: string; runtimeId: string | null } }
+
+// Core binds the Session, Run, request, source evidence and full form version.
+export function interactionDraftKey(request: AgentMuxQuestionRequest, runtimeId: string, hostId: string) {
+  return JSON.stringify(['interaction', runtimeId, hostId, agentInteractionRequestDigest(request)])
+}
+
+// Keep option IDs distinct from identical typed text, including an empty edit
+// over a native default. One live form occupies one incremental text page.
+export function readInteractionDraft(request: AgentMuxQuestionRequest, value: string | undefined) {
+  const answers = new Map<string, AgentMuxQuestionAnswer>()
+  if (value === undefined) return answers
+  let rows: unknown
+  try { rows = JSON.parse(value) } catch { return null }
+  if (!Array.isArray(rows)) return null
+  const questions = new Map(request.questions.map(question => [question.id, question]))
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 3 || typeof row[0] !== 'string' || typeof row[2] !== 'string') return null
+    const [questionId, kind, input] = row
+    const question = questions.get(questionId)
+    if (!question || answers.has(questionId)) return null
+    if (kind === 'text' && question.acceptsText) answers.set(questionId, { questionId, text: input })
+    else if (kind === 'option' && question.options.some(option => option.id === input)) answers.set(questionId, { questionId, optionId: input })
+    else return null
+  }
+  return answers
+}
+
+export function draftMatchesAnswers(draft: ReadonlyMap<string, AgentMuxQuestionAnswer>, sent: ReadonlyMap<string, AgentMuxQuestionAnswer>) {
+  for (const [id, answer] of draft) {
+    const original = sent.get(id)
+    if (!original || original.text !== answer.text || original.optionId !== answer.optionId) return false
+  }
+  return true
+}
 
 export function mobileManualInputKey(operationId: string, input: NonNullable<PromptAttempt['manualInput']>) {
   return { kind: 'prompt' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: operationId }
@@ -216,10 +253,17 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   // primary text as the precondition for the next keystroke.
   const answerCopies = new Map<string, { index: number; value: AgentSessionHistoryQuestionAnswer[] }>()
   const questionDraft = (key: string) => answerCopies.get(key)?.value ?? questionDrafts.get(key)
+  const liveCopies = new Map<string, { index: number; value: string }>()
+  const interactionDraft = (key: string) => liveCopies.get(key)?.value ?? drafts.get(key)
   const answerBranch = {
-    index: (key: string) => answerCopies.get(key)?.index,
+    index: (key: string) => answerCopies.get(key)?.index ?? liveCopies.get(key)?.index,
     retain(key: string, index: number) {
       // Keep the latest edit, including typing queued behind the first conflict.
+      if (isInteractionDraftKey(key)) {
+        const value = interactionDraft(key)
+        if (value !== undefined) liveCopies.set(key, { index, value })
+        return
+      }
       const value = questionDraft(key)
       if (value) answerCopies.set(key, { index, value })
     }
@@ -245,7 +289,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     // A retained operation belongs to the record opened by this page, even if
     // another page has already replaced the device record before the click.
     isOriginalRecord: () => owner.recordIdentity() === recordId,
-    drafts, moteTextSources, attachmentDrafts, saveAttachmentDraft, savePrompt, saveReply, saveQuestionDraft, questionDraft, questionDraftCopyIndex: answerBranch.index, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
+    drafts, moteTextSources, attachmentDrafts, saveAttachmentDraft, savePrompt, saveReply, saveQuestionDraft, questionDraft, interactionDraft, saveInteractionDraft, questionDraftCopyIndex: answerBranch.index, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
     get saveIssue(): string | null { return owner.snapshotIssue() ?? (failed.size ? state.notice : null) },
     get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision || unconfirmedFullRevision !== undefined || failed.size > 0 } }
   let baseline: DraftRecord = { version: 1, drafts: [], attempts: [], responses: [] }
@@ -362,7 +406,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       for (const key of new Set([...before.keys(), ...after.keys()])) {
         const expected = before.get(key), next = after.get(key)
         if (!sameConversationValue(expected, next)) edits.push({ bucket, key, expected, next,
-          ...(bucket === 'questionDrafts' && answerCopies.has(key) ? { answerCopy: answerCopies.get(key)!.index } : {}) })
+          ...(bucket === 'questionDrafts' && answerCopies.has(key) || bucket === 'drafts' && liveCopies.has(key) ? { answerCopy: answerBranch.index(key)! } : {}) })
       }
     }
     return edits
@@ -465,7 +509,38 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     const value = replyValue(bucket, key)
     if (!value) return Promise.resolve(false)
     const expected = baseline[bucket]?.find(([id]) => id === key)?.[1]
-    return saveRows([{ bucket, key, expected, next: structuredClone(value) }], 'durable')
+    const edits: ConversationEdit[] = [{ bucket, key, expected, next: structuredClone(value) }]
+    if (bucket === 'responses') {
+      const attempt = responses.get(key)
+      const released = attempt && answeredDraft(attempt)
+      if (released) {
+        drafts.delete(released.key)
+        edits.push(released)
+      }
+    }
+    return saveRows(edits, 'durable')
+  }
+  // Only a matched Core receipt confirms a write. Release the identical primary
+  // draft with that response, leaving a newer edit or another page's copy intact.
+  function answeredDraft(attempt: ResponseAttempt): ConversationEdit | undefined {
+    if (attempt.phase !== 'confirmed' || !attempt.receipt || !attempt.original) return
+    const { input, runtimeId, hostId } = attempt.original
+    const { expectedRequest: request, response } = input
+    if (!runtimeId || request.kind !== 'question' || response.kind !== 'question' || response.outcome !== 'answered' ||
+        request.evidence.run?.runId !== input.expectedRun.runId || request.agentSessionId !== input.agentSessionId) return
+    const key = interactionDraftKey(request, runtimeId, hostId), expected = drafts.get(key)
+    if (expected === undefined || liveCopies.has(key)) return
+    const answers = readInteractionDraft(request, expected)
+    if (!answers?.size) return
+    const sent = new Map(response.answers.map(answer => [answer.questionId, answer]))
+    if (!draftMatchesAnswers(answers, sent)) return
+    return { bucket: 'drafts', key, expected, next: undefined }
+  }
+  function saveInteractionDraft(key: string, next: string) {
+    const expected = interactionDraft(key), copy = liveCopies.get(key)
+    if (copy) copy.value = next
+    drafts.set(key, next)
+    return saveRows([{ bucket: 'drafts', key, expected, next, ...(copy ? { answerCopy: copy.index } : {}) }], 'durable')
   }
   function saveQuestionDraft(key: string, answers: AgentSessionHistoryQuestionAnswer[]) {
     const expected = questionDraft(key), next = structuredClone(answers)

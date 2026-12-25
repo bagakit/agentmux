@@ -2,18 +2,18 @@
  * docked composer. First-screen styling, imported by MobileApp; shared components keep their
  * Desktop defaults and are adapted only under .mobile-app. */
 
-/* Conversation header: one 52px row. Back is the chevron alone (its name says where it goes), then
+/* Conversation header: one compact row. Back is the chevron alone (its name says where it goes), then
  * a 30px identity whose lower-right corner carries the status dot, the name and one meta line,
  * then the icon group. A Mote strip below shares the header's material and takes its hairline. */
 .mobile-app .mobile-header--session { position: relative; z-index: 3; border-bottom: 0; box-shadow: inset 0 -1px 0 var(--mobile-hairline); }
 .mobile-app .mobile-header--session:has(+ .mobile-mote-context) { box-shadow: none; }
-.mobile-app .mobile-session-toolbar { min-height: 52px; padding-block: 4px; border-bottom: 0; gap: var(--sp-1); }
+.mobile-app .mobile-session-toolbar { min-height: var(--mobile-top-bar); padding-block: var(--sp-1); border-bottom: 0; gap: var(--sp-1); }
 .mobile-app .mobile-session-toolbar > .mobile-session-origin { position: relative; justify-content: center; gap: 0; width: 44px; min-width: 44px; padding: 0; border-radius: var(--mobile-radius);
   color: var(--text); transition: transform var(--dur-fast) ease, background-color var(--dur-fast) ease; }
 .mobile-app .mobile-session-toolbar > .mobile-session-origin:active { transform: scale(.94); background: var(--mobile-group); }
 .mobile-app .mobile-session-toolbar > .mobile-session-origin > .mobile-back-badge { position: absolute; top: 4px; left: 25px; margin: 0; box-shadow: 0 0 0 2px var(--mobile-page); }
-.mobile-app .mobile-session-toolbar > .mobile-session-identity { position: relative; display: flex; align-items: center; gap: 10px; flex: 1; width: auto; min-width: 0; min-height: 44px;
-  padding: 0 6px 0 2px; border: 0; border-radius: var(--mobile-radius); background: transparent; color: inherit; text-align: left; transition: background-color var(--dur-fast) ease; }
+.mobile-app .mobile-session-toolbar > .mobile-session-identity { position: relative; display: flex; align-items: center; gap: var(--sp-3); flex: 1; width: auto; min-width: 0; min-height: 44px;
+  padding: 0 var(--sp-1); border: 0; border-radius: var(--mobile-radius); background: transparent; color: inherit; text-align: left; transition: background-color var(--dur-fast) ease; }
 .mobile-app .mobile-session-toolbar > button.mobile-session-identity:active { background: var(--mobile-group); }
 .mobile-app .mobile-session-heading { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; }
 .mobile-app .mobile-session-toolbar .mobile-session-title { display: block; flex: none; overflow: hidden; color: var(--text); font-size: var(--fs-lead); font-weight: 650;
@@ -82,11 +82,11 @@
 /* Composer dock: the measured composer geometry stays with conversation.css; the dock only adds a
  * hairline and lets the editor read as one rounded field on the group surface. */
 .mobile-app .mobile-conversation__composer { border-top: 1px solid var(--mobile-hairline); background: var(--mobile-page); }
-.mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer[data-agent-composer] { border-radius: calc(var(--mobile-radius-group) + 2px); background-color: var(--mobile-group); }
+.mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer[data-agent-composer] { background-color: var(--mobile-group); }
 .mobile-app :is(.mobile-conversation, .mobile-mote-composer) .composer[data-agent-composer]:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-line) 38%, transparent); }
 
 /* Reading chrome inside the conversation stays quiet: the coverage disclosure and the live work
- * line sit on the 16px gutter at the meta tier, so speech remains the first thing read. */
+ * line sit on the reading gutter at the meta tier, so speech remains the first thing read. */
 .mobile-app .mobile-conversation .conversation-coverage { margin: 0; padding-inline: var(--mobile-gutter); }
 .mobile-app .mobile-conversation .conversation-coverage > summary { min-height: 44px; gap: var(--sp-2); font-size: var(--fs-micro); }
 .mobile-app .mobile-conversation .conversation-coverage > summary::before { flex: none; width: 16px; text-align: center; }
@@ -94,9 +94,9 @@
 .mobile-app .mobile-active-state > svg { width: 6px; height: 6px; }
 
 /* Decision card: a request is the one thing that needs the person, so it sits above the composer
- * with the needs-you accent, a grouped surface and full-width 48px answers. */
-.mobile-app .mobile-conversation__interaction { max-height: 45%; padding: 0 var(--sp-5) var(--sp-3); }
-.mobile-app .mobile-conversation__interaction .agent-interaction { margin: var(--sp-2) 0 0; padding: var(--sp-4) var(--sp-5) var(--sp-2); border-radius: var(--mobile-radius-group);
+ * with the needs-you accent, a grouped surface and thumb-sized answers. */
+.mobile-app .mobile-conversation__interaction { max-height: 45%; padding: 0 var(--sp-3) var(--sp-2); }
+.mobile-app .mobile-conversation__interaction .agent-interaction { margin: var(--sp-2) 0 0; padding: var(--sp-3) var(--sp-4) var(--sp-2); border-radius: var(--mobile-radius-group);
   border: 0; background: var(--mobile-attention-wash); box-shadow: none; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__body { padding: 0; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__summary-text {
@@ -114,8 +114,8 @@
 .mobile-permission-answer > span:first-child { flex: none; color: var(--text-3); }
 .mobile-app .mobile-conversation__interaction .agent-interaction pre { max-height: 120px; border-radius: var(--mobile-radius); background: var(--mobile-page); font-size: var(--fs-meta); }
 .mobile-app .mobile-conversation__interaction .agent-interaction__parameters > summary { min-block-size: 44px; align-content: center; }
-.mobile-app .mobile-conversation__interaction .agent-interaction__options { gap: var(--sp-3); }
-.mobile-app .mobile-conversation__interaction .agent-interaction__options button { min-height: 48px; padding: 10px 14px; border-radius: var(--mobile-radius); font-size: var(--fs-body); }
+.mobile-app .mobile-conversation__interaction .agent-interaction__options { gap: var(--sp-2); }
+.mobile-app .mobile-conversation__interaction .agent-interaction__options button { min-height: 44px; padding: var(--sp-3) var(--sp-4); border-radius: var(--mobile-radius-sm); font-size: var(--fs-body); }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions button { min-height: 44px; border-radius: var(--mobile-radius); }
 .mobile-app .mobile-conversation__interaction .agent-question__unanswered button { min-width: 44px; min-height: 44px; border-radius: var(--mobile-radius); }
 /* Verdicts share one row with the primary answer first; dismissing is not a verdict, so it is a
@@ -134,7 +134,7 @@
   overscroll-behavior: contain;
 }
 .mobile-conversation__interaction[data-kind="question"] .agent-interaction {
-  margin: 0; padding: var(--sp-4) var(--sp-5) var(--sp-2); background: var(--question-surface);
+  margin: 0; background: var(--question-surface);
 }
 .mobile-conversation__interaction[data-kind="question"]:has([data-original-response]:is([data-phase="unknown"], [data-phase="confirmed"])) form > .agent-interaction__actions { display: none; }
 /* The frozen answer holds the original prompts and choices. Keep the form
@@ -149,9 +149,12 @@
 .mobile-conversation__interaction[data-kind="question"] .agent-interaction__summary .agent-interaction__status { color: var(--text-2); }
 .mobile-conversation__interaction[data-kind="question"] .conversation-disclosure__clip { overflow: clip; }
 .mobile-conversation__interaction[data-kind="question"] .agent-question__field { margin-block-start: var(--sp-3); }
-.mobile-app .mobile-conversation__interaction[data-kind="question"] .agent-interaction__options { gap: var(--sp-2); margin-block-start: var(--sp-3); }
-.mobile-app .mobile-conversation__interaction[data-kind="question"] .agent-interaction__options button {
-  min-height: 44px; padding: var(--sp-3) var(--sp-4); border-radius: var(--mobile-radius-sm);
+.mobile-app .mobile-conversation__interaction[data-kind="question"] .agent-interaction__options { margin-block-start: var(--sp-2); }
+/* Quick answers can share a row when both labels fit. Detailed choices and
+ * multi-field forms keep their natural reading order and full width. */
+.mobile-conversation__interaction[data-kind="question"] .agent-interaction__heading + .agent-interaction__options:has(> button:nth-child(2):last-child):not(:has(small)) {
+  display: flex; flex-wrap: wrap;
+  > button { flex: 1 1 max-content; min-width: 44px; justify-content: center; text-align: center; }
 }
 .mobile-app .mobile-conversation__interaction[data-kind="question"] form > .agent-interaction__actions {
   position: sticky; bottom: 0; z-index: 2; margin: 0; padding-block: var(--sp-2);
@@ -228,20 +231,20 @@
 .mobile-sheet .mobile-menu-row { min-height: var(--mobile-menu-row); }
 
 /* Reading column. Short conversations rest on the composer instead of floating at the top; every
- * message shares one 16px gutter, and the Agent's speech starts on the same column as the person's. */
+ * message shares the reading gutter, and the Agent's speech starts on the same column as the person's. */
 .mobile-app .mobile-conversation__reading { display: flex; flex-direction: column; }
 .mobile-app .mobile-conversation__reading > :first-child { margin-top: auto; }
 .mobile-app .mobile-conversation__reading > .mobile-reading-action:first-child + * { margin-top: 0; }
 /* A Mote discussion wraps the same thread; it fills the reader and rests its content on the composer. */
 .mobile-app .mobile-conversation__reading > .mote-conversation { flex: 1 0 auto; display: flex; flex-direction: column; }
 .mobile-app .mobile-conversation__reading > .mote-conversation > :first-child { margin-top: auto; }
-.mobile-app .mobile-conversation .conversation-native-thread { padding: var(--sp-3) var(--mobile-gutter) var(--sp-4); }
+.mobile-app .mobile-conversation .conversation-native-thread { padding: var(--sp-2) var(--mobile-gutter); }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true'] { margin-block: var(--sp-1); padding: 0; border-radius: 0; }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] { width: 100%; margin-inline: 0; }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true'][data-speaker-role='agent'] > .log-turn__body { margin-top: 0; font-size: var(--fs-body); line-height: 1.55; }
 /* The person's message is the one bubble: right-aligned, no avatar column, soft group surface. */
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']):where(:not(.conversation-submission-reader *)) {
-  max-width: calc(100% - var(--sp-4)); margin-inline: auto 0; padding: var(--sp-2) var(--sp-4);
+  max-width: calc(100% - var(--sp-4)); margin-inline: auto 0; padding: var(--sp-1) var(--sp-4);
   border-radius: var(--mobile-radius-group) var(--mobile-radius-group) var(--mobile-radius-sm) var(--mobile-radius-group);
   background: color-mix(in srgb, var(--blue) var(--conversation-input-bubble-tint, 8%), var(--mobile-group)); box-shadow: none; }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']) > .log-turn__body { line-height: 1.55; }
