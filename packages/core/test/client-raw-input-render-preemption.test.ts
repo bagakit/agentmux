@@ -1,3 +1,4 @@
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { fixturePath } from './helpers/fixture-values.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -129,8 +130,11 @@ it('sends a fresh current-terminal message from the live cursor after an unrelat
       const receipt = await h.client.inspectAgentInput({ key })
       return { status: receipt?.status, waiting: receipt?.control.waiting?.failure }
     }).toEqual({ status: 'terminal-confirmed', waiting: undefined })
-    expect(h.writes.map(write => write.data)).toEqual([reply, payload, '\r'])
     const record = await h.client.inspectAgentPromptSubmission(key)
+    const messageId = record?.admission?.intent?.messageId
+    expect(messageId).toBeTruthy()
+    const human = '\x1b[200~' + renderHumanMessage(messageId!, 'hello') + '\x1b[201~'
+    expect(h.writes.map(write => write.data)).toEqual([reply, human, '\r'])
     expect(record?.admission?.acknowledged).toBe(true)
     expect(record?.terminalPromptSubmission?.payload.inputByteRange.startByte).toBe(Buffer.byteLength(reply))
   } finally { release.resolve(); await send }

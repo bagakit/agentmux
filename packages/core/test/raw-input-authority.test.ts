@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { AgentMuxError } from '../src/errors.js'
 import { agentPromptCondition } from '../src/agent-prompt-condition.js'
 import { AgentMuxRpcService, type AgentMuxRpcCallContext } from '../src/public-rpc-service.js'
@@ -266,7 +267,9 @@ it.each(['ack', 'unknown'] as const)('disconnect preserves typed completion orde
   held.resolve(); const originalResult = await original, staleResult = await stale
   await fresh; await h.settled(typed)
   expect(before).toEqual(['in-flight', 'fresh'])
-  expect(h.bytes()).toEqual(['in-flight', 'fresh', pasted('typed-after-reconnect'), '\r'])
+  const messageId = (await h.client.inspectAgentPromptSubmission(typed.key))?.admission?.intent?.messageId
+  expect(messageId).toBeTruthy()
+  expect(h.bytes()).toEqual(['in-flight', 'fresh', pasted(renderHumanMessage(messageId!, 'typed-after-reconnect')), '\r'])
   expect(staleResult.error).toMatchObject({ code: 'CTXMUX_DISCONNECTED' })
   if (result === 'ack') expect(originalResult.value).toMatchObject({ appliedByteRange: { startByte: 0, endByte: 9 } })
   else expect(originalResult.error).toMatchObject({ code: 'CTXMUX_CONNECTION_LOST' })
