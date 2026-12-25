@@ -310,3 +310,42 @@
   .context-settings .source-grant-actions { padding: var(--sp-2); }
   .source-grant-actions .context-line, .source-grant-actions .context-actions { gap: var(--sp-1); }
 }
+
+.source-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.source-grant-actions .source-timing-actions {
+  gap: var(--sp-1);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.source-timing-actions .small-button:first-child { color: var(--green-text); }
+.source-timing-actions [aria-disabled=true] { opacity: .6; cursor: progress; }
+.context-settings .source-offpage { margin-inline: var(--sp-3); font-size: var(--fs-meta); }
+.context-settings [data-timing-result] {
+  margin-block: var(--sp-3);
+  padding-inline-start: var(--sp-4);
+  border-inline-start: 2px solid var(--green-line);
+}
+.context-settings [data-timing-result]:has([role=alert]) { border-color: var(--red-text); }
+.context-settings [data-timing-result] ul {
+  max-height: min(15rem, 30vh);
+  overflow: auto;
+  margin-top: 0;
+  font-size: var(--fs-meta);
+}
+.context-settings [data-timing-result] li { overflow-wrap: anywhere; }
+.context-settings [data-timing-result] [role=status]:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+@container context (max-width: 41rem) {
+  .source-grant-actions > .context-line { justify-content: flex-start; }
+  .source-grant-actions .source-timing-actions { flex-wrap: nowrap; }
+  .source-grant-actions .small-button { padding-inline: var(--sp-3); }
+}

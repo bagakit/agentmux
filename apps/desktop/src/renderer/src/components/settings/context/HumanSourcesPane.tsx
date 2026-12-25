@@ -12,6 +12,8 @@ import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { grantSelection } from './grantReview'
+import { useSourceTimingBatch } from './SourceTimingBatch'
+import type { ListedSource } from './source-timing-batch'
 import { SourceGuide } from './SourceGuide'
 import { SourceAction, SourceHint, SourceHintScope } from './SourceHint'
 import { ConversationIdentity, repeatedNames } from './ContextConversation'
@@ -41,7 +43,6 @@ function selections(rows: readonly Selection[] = []) {
   return new Map(rows.map(item => [sourceKey(item.source), item]))
 }
 
-type ListedSource = UserContextResultMap['context.sources']['sources'][number]
 type Check = UserContextResultMap['context.collect']
 
 function PageResult({ received, written }: NonNullable<Check['page']>) {
@@ -82,7 +83,8 @@ function SourceTitle({ item, distinguish, document }: { item: HumanSource; disti
   </ConversationIdentity>
 }
 
-function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
+function SourceRow({ changingTiming, selecting, distinguish, item, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
+  changingTiming: boolean
   selecting: boolean
   distinguish: boolean
   item: ListedSource
@@ -93,8 +95,8 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
   onCommitted(before: ListedSource, after: HumanSource): void
   onSelect(item: HumanSource, selected: boolean): void
   visible: boolean
-  pinned: boolean
-  retain(item: HumanSource, keep: boolean): void
+  pinned: { busy: boolean } | undefined
+  retain(item: HumanSource, keep: boolean, busy: boolean): void
   onGrant(item: HumanSource): void
 }) {
   const outlet = useRef<HTMLDivElement>(null)
@@ -115,10 +117,11 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
   const [base, setBase] = useState(item.revision)
   const editing = !!editor || tool === 'range' || tool === 'background'
   const changed = editing && item.revision !== base
-  const keep = editing || action.saving || !!action.error
+  const busy = editing || action.saving || tool === 'cancel'
+  const keep = busy || !!action.error
   useLayoutEffect(() => {
-    if (visible && keep !== pinned) retain(item, keep)
-  }, [visible, item, keep, pinned, retain])
+    if (keep !== !!pinned || pinned && pinned.busy !== busy) retain(item, keep, busy)
+  }, [item, keep, busy, pinned, retain])
   // The keyed row stays mounted only for a draft or an outstanding operation. Hidden
   // rows render no account, history or capability readers.
   if (!visible) return null
@@ -221,11 +224,11 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
       <strong className="context-source-state" aria-live="polite" data-enabled={scheduled && !issue && !pendingRange && automatic}>
         {enabled && (automatic || scheduled) && <Switch checked={scheduled} aria-label={'Automatic collection · ' + subject}
           title={editing ? 'Finish editing this source first.' : scheduled ? 'Switch to on-demand collection' : automaticCheckHelp}
-          disabled={editing || tool === 'cancel'} aria-disabled={action.saving || undefined}
-          onChange={() => { if (!action.saving) save({ enabled, continuous: !scheduled, retention }) }} />}
+          disabled={editing || tool === 'cancel'} aria-disabled={action.saving || changingTiming || undefined}
+          onChange={() => { if (!action.saving && !changingTiming) save({ enabled, continuous: !scheduled, retention }) }} />}
         <SourceAction detail={timingHelp + ' Edit collection timing for this source.'}
           aria-label={'Edit collection timing · ' + timing + ' · ' + subject}
-          aria-expanded={tool === 'policy'} disabled={action.saving || changed}
+          aria-expanded={tool === 'policy'} disabled={action.saving || changed || changingTiming}
           onClick={() => choose('policy')}>{timing}</SourceAction>
       </strong>
       <p className="source-policy-line"><SourceHint label={document ? 'Latest edit' : retentionTitles[retention]} detail={keepHint} /></p>
@@ -234,7 +237,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
       </span>
       <fieldset disabled={action.saving || changed} className="context-actions source-row-actions" data-expanded={expanded || undefined}>
         {enabled && <SourceAction detail={issue ? 'Retry the original check. ' + checkHint : checkHint}
-          icon="action.download" className="source-collect" data-short={issue ? 'Retry' : more ? 'Next' : pendingRange ? 'Resume' : undefined}
+          disabled={changingTiming} icon="action.download" className="source-collect" data-short={issue ? 'Retry' : more ? 'Next' : pendingRange ? 'Resume' : undefined}
           aria-label={collectLabel + ' · ' + subject} data-attention={!!issue || !!pendingRange || undefined} onClick={() => collect()}>
           {collectLabel}
         </SourceAction>}
@@ -274,15 +277,15 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
       <div className="context-actions source-extra" hidden={!expanded}>
         {issue && accountPage && <SourceAction detail="Verify the original account without changing this source."
           aria-expanded={tool === 'account'} onClick={() => choose('account')}>Review account</SourceAction>}
-        {enabled && issue && more && <SourceAction detail="Read the same period again from its first page. Keep saved records."
+        {enabled && issue && more && <SourceAction disabled={changingTiming} detail="Read the same period again from its first page. Keep saved records."
           onClick={() => collect({ restartWindow: true })}>Restart this window</SourceAction>}
-        {pendingRange ? <SourceAction detail="Review before stopping this date range. Saved records and regular progress stay in place."
+        {pendingRange ? <SourceAction disabled={changingTiming} detail="Review before stopping this date range. Saved records and regular progress stay in place."
           aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</SourceAction> :
-          canBackfill && enabled && item.coverage !== 'partial' && <SourceAction detail="Choose any start and end time or fill the last 7 or 30 days. Read one page at a time. Regular progress is unchanged."
+          canBackfill && enabled && item.coverage !== 'partial' && <SourceAction disabled={changingTiming} detail="Choose any start and end time or fill the last 7 or 30 days. Read one page at a time. Regular progress is unchanged."
           ref={backfill.trigger} aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</SourceAction>}
-        <SourceAction icon="action.edit" detail="Change the name, collection timing or what gets saved. Existing records stay in place."
+        <SourceAction disabled={changingTiming} icon="action.edit" detail="Change the name, collection timing or what gets saved. Existing records stay in place."
           aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</SourceAction>
-        {target && <SourceAction detail={`Verify ${humanConnectorName(target.adapterId)} for this chat. The new source keeps details only and needs its own sharing permissions.`}
+        {target && <SourceAction disabled={changingTiming} detail={`Verify ${humanConnectorName(target.adapterId)} for this chat. The new source keeps details only and needs its own sharing permissions.`}
           aria-expanded={tool === 'background'} onClick={() => choose('background')}>Create separate source…</SourceAction>}
         {item.savedSpan === undefined && <SavedSpan span={item.savedSpan} />}
       </div>
@@ -416,14 +419,16 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     })
   }, [page, active, saved])
   // Edits and collection update the same page used for filtering, even if the row unmounts.
-  function committed(before: ListedSource, item: HumanSource) {
+  function committed(before: ListedSource, item: HumanSource, original = before) {
+    // A retry can observe a newer revision. Replace only the snapshot present
+    // at the click, never an independent change made while awaiting the Host.
     const current = before.capabilities ? { ...item, capabilities: before.capabilities } : item
     const key = sourceKey(item.source)
     update(list => ({ ...list, sources: list.sources.map(row =>
-      row.revision === before.revision && sourceKey(row.source) === key ? { ...item, ...(row.capabilities && { capabilities: row.capabilities }) } : row) }))
+      row.revision === original.revision && sourceKey(row.source) === key ? current : row) }))
     setSaved(previous => {
       const receipt = previous.get(key)
-      if (!receipt || receipt.current && receipt.current.revision !== before.revision) return previous
+      if (!receipt || receipt.current && receipt.current.revision !== original.revision) return previous
       const retention = before.retention !== item.retention ? item.retention : receipt.retention
       return new Map(previous).set(key, observedReceipt(receipt, current, retention))
     })
@@ -441,18 +446,20 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       reload()
     }
   }, [active])
-  const [retained, setRetained] = useState(new Map<string, HumanSource>())
-  const retain = useCallback((item: HumanSource, keep: boolean) => {
+  const [retained, setRetained] = useState(new Map<string, { item: ListedSource; busy: boolean }>())
+  const retain = useCallback((item: ListedSource, keep: boolean, busy: boolean) => {
     const key = sourceKey(item.source)
     setRetained(current => {
-      if (keep ? current.get(key) === item : !current.has(key)) return current
+      if (!keep && !current.has(key)) return current
       const next = new Map(current)
-      if (keep) next.set(key, item)
+      if (keep) next.set(key, { item, busy })
       else next.delete(key)
       return next
     })
   }, [])
-  const visible = new Map<string, HumanSource>()
+  const timing = useSourceTimingBatch(selected, key => listed.get(key) ?? saved.get(key)?.current,
+    key => !!retained.get(key)?.busy, committed)
+  const visible = new Map<string, ListedSource>()
   if (active) for (const [key, { current }] of saved) if (current) visible.set(key, current)
   if (active) for (const [key, item] of listed) visible.set(key, item)
   const terms = query.toLowerCase().trim().split(/\s+/u)
@@ -460,9 +467,22 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     const text = [displayName, humanConnectorName(source.adapterId), source.accountId, source.channelId].join(' ').toLowerCase()
     if (!terms.every(word => text.includes(word))) visible.delete(key)
   }
+  const selectedHere = [...visible.keys()].filter(key => selected.has(key)).length
+  const allVisible = selectedHere === visible.size
+  function toggleVisible() {
+    setSelected(current => {
+      const next = new Map(current)
+      for (const [key, row] of visible) {
+        if (allVisible) next.delete(key)
+        else if (!next.has(key)) next.set(key, grantSelection(row))
+      }
+      return next
+    })
+    if (allVisible && selected.size === selectedHere) expand(false)
+  }
   const duplicate = repeatedNames(Array.from(visible.values(), sourceLabel))
   const rows = new Map(visible)
-  for (const [key, item] of retained) if (!visible.has(key)) rows.set(key, item)
+  for (const [key, { item }] of retained) if (!visible.has(key)) rows.set(key, item)
   const batch = [...saved.values()].filter(item => item.inBatch)
   const existing = batch.filter(item => item.existing).length
   function created(values: SavedReceipt[], inBatch = false) {
@@ -525,8 +545,11 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         </SourceHintScope.Provider>
       </div>
       <div className="source-help" ref={headerHelp} />
-      {!adding && (query || visible.size > 0) && <SearchInput aria-label="Filter personal sources" placeholder="Filter this page by name, ID or account"
-        value={query} onValueChange={filter} clearLabel="Clear filter" />}
+      {!adding && (query || visible.size > 0) && <div className="source-filter">
+        <SearchInput aria-label="Filter personal sources" placeholder="Filter by name, ID or account"
+          value={query} onValueChange={filter} clearLabel="Clear filter" />
+        {!!visible.size && <Button onClick={toggleVisible}>{allVisible ? 'Deselect visible' : 'Select visible'}</Button>}
+      </div>}
       {batch.length > 1 && !query.trim() && <div className="context-line context-detail" data-saved-batch>
         <details>
           <summary>{batch.length - existing} new · {existing} already saved</summary>
@@ -547,11 +570,15 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       {selected.size > 0 && <div className="source-grant-actions">
         <div className="context-line">
           <Button aria-expanded={expanded} onClick={() => expand(!expanded)}>Selected sources ({selected.size})</Button>
+          {timing.controls}
           <div className="context-actions">
             <Button onClick={() => { expand(false); setSelected(new Map()) }}>Clear selection</Button>
             <Button variant="primary" onClick={grant}><SemanticIcon name="toolkit.key" size={14} aria-hidden="true" />Review access</Button>
           </div>
         </div>
+        {selectedHere < selected.size && <p className="source-offpage">
+          Includes {selected.size - selectedHere} selected outside this view.
+        </p>}
         {expanded && <div className="source-selection__items" role="group" aria-label="Selected sources">
           {[...selected].map(([key, { source, displayName }]) => <button type="button" key={key}
             aria-label={['Remove', displayName, humanConnectorName(source.adapterId), source.accountId, source.channelId].filter(Boolean).join(' ')}
@@ -562,6 +589,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
           </button>)}
         </div>}
       </div>}
+      {timing.feedback}
       {!active ? null : error ? <p role="alert" className="context-notice">{error}</p> : !page ? <p role="status">Loading personal sources…</p> :
         !visible.size && !adding && <p>{query.trim() ? 'No matching sources on this page.' : after ? 'No more sources.' : 'Add a source from a personal account to get started.'}</p>}
       {!!visible.size && <details className="context-home">
@@ -574,7 +602,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         <span>Source</span><span>Auto collect</span><span>Keep</span><span>Last check</span><span>Actions</span>
       </div>}
       <ul>{[...rows].map(([key, item]) =>
-        <SourceRow distinguish={duplicate.has(sourceLabel(item))} selecting={selected.size > 0} key={key} item={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
+        <SourceRow distinguish={duplicate.has(sourceLabel(item))} selecting={selected.size > 0} key={key} item={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.get(key)} retain={retain} changingTiming={!!timing.pending?.has(key)}
           onCreated={value => { filter(''); created([savedReceipt(value)]) }}
           openAccounts={() => {
             const page = item.backgroundSource && humanConnectorPage(item.backgroundSource.adapterId)
