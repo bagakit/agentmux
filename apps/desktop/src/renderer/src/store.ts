@@ -17719,7 +17719,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const admission = admitAgentSteer(sessionId, text, reject, operationId, origin, agentMuxNote,
       closeoutSession ? { ...options, originalSession: closeoutSession, awaitingExplicitSend: true } : options, binding)
     if (admission === false) return false
-    if (options?.taskDelivery === 'focus') {
+    if (options?.taskDelivery) {
       const runId = admission === 'existing'
         ? findSteer(get().agentSteerQueues[sessionId], operationId)?.directInputBinding?.expectedRun.runId : binding?.expectedRun.runId
       options.onAdmitted?.(operationId, sessionId, runId)
