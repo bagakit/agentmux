@@ -14,6 +14,7 @@ import { ensureScratchStorageRoot, resolveScratchTopicDirectory, scratchDirector
 import { DirectoryIdentityUpgradeRequiredError, normalizeDirectoryIdentity, retainDirectoryIdentity, inspectDirectoryIdentity, moteDirectoryName, type DirectoryIdentityWriteOptions } from './mote-directory-identity.mjs'
 import { AgentMuxError } from '@agentmux/core/control'
 import type { AgentProviderId, AgentExecutorConfig } from '@agentmux/core'
+import { WORKSPACE_FILE_MAX_BYTES } from './workspace-file-bytes.js'
 import { OrdinaryWorkspaceFiles, revisionFor } from './ordinary-files.js'
 export type ScratchWorkspace = { id: string; hostId: string; path: string }
 type WorkspaceRecord = ScratchWorkspace
@@ -111,24 +112,38 @@ async function ensureRegularFile(path: string, content: string): Promise<boolean
     return true
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') throw error
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    try {
-      if (!(await handle.stat()).isFile()) throw new Error(`Scratch Topic path is not a file: ${path}`)
-    } finally {
-      await handle.close()
-    }
+    // Existing files need no second open. The reader checks its own handle.
+    if (!(await lstat(path)).isFile()) throw new Error(`Scratch Topic path is not a file: ${path}`)
     return false
   }
 }
 
-async function readRegularFile(path: string): Promise<string> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+// Choosing a missing instruction template needs the original kind, not a
+// second copy of topic.md, SOUL, Wiki, collaborators and settings.
+async function soulKind(directory: string) {
+  try { return (await lstat(join(directory, MOTE_SOUL_PATH))).isFile() ? 'mote' : undefined }
+  catch (error) { return errorCode(error) === 'ENOENT' ? 'topic' : undefined }
+}
+
+async function readRegularFile(path: string, maxBytes = KNOWLEDGE_FILE_MAX_BYTES): Promise<string> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    if (!(await handle.stat()).isFile()) throw new Error(`Scratch Topic path is not a file: ${path}`)
-    return await handle.readFile('utf8')
-  } finally {
-    await handle.close()
-  }
+    const before = await handle.stat()
+    if (!before.isFile() || before.size > maxBytes)
+      throw new Error(`Expected a regular context file of at most ${maxBytes / 1024} KiB; open the original file to inspect it.`)
+    const bytes = Buffer.alloc(before.size + 1)
+    let length = 0
+    while (length < bytes.length) {
+      const read = await handle.read(bytes, length, bytes.length - length, length)
+      if (!read.bytesRead) break
+      length += read.bytesRead
+    }
+    const after = await handle.stat()
+    if (length !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs)
+      throw new Error('The original context file changed during reading; read it again before relying on it.')
+    // Keep a leading BOM so revisions and title-only edits describe the original bytes.
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, length))
+  } finally { await handle.close() }
 }
 
 /** Optional initial context is bounded and observational; failure never replaces user input. */
@@ -142,24 +157,7 @@ async function initialFileContext(directory: string, fileName: string): Promise<
   const memory = fileName === MOTE_MEMORY_PATH
   const maxBytes = memory ? KNOWLEDGE_FILE_MAX_BYTES : AGENT_LAUNCH_CONTEXT_BUDGET_BYTES
   try {
-    const handle = await open(join(directory, fileName), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    let content: string
-    try {
-      const before = await handle.stat()
-      if (!before.isFile() || before.size > maxBytes) throw new Error(`Expected a regular context file of at most ${maxBytes / 1024} KiB; open the original file to inspect it.`)
-      const bytes = Buffer.alloc(Math.min(before.size + 1, maxBytes + 1))
-      let length = 0
-      while (length < bytes.length) {
-        const read = await handle.read(bytes, length, bytes.length - length, length)
-        if (!read.bytesRead) break
-        length += read.bytesRead
-      }
-      const after = await handle.stat()
-      if (length !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) {
-        throw new Error('The original context file changed during reading; read it again before relying on it.')
-      }
-      content = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))
-    } finally { await handle.close() }
+    const content = await readRegularFile(join(directory, fileName), maxBytes)
     const version = wikiVersion(content)
     const text = memory
       ? renderAmuxProtocol('topic-context', 'memory-overview', {
@@ -175,48 +173,26 @@ async function initialFileContext(directory: string, fileName: string): Promise<
   }
 }
 
-async function writeRegularFile(path: string, content: string): Promise<void> {
-  const handle = await open(path, constants.O_WRONLY | constants.O_NOFOLLOW)
+async function readWikiSetting(path: string): Promise<{ enabled: boolean; issue?: string }> {
   try {
-    if (!(await handle.stat()).isFile()) throw new Error(`Scratch Topic path is not a file: ${path}`)
-    await handle.truncate(0)
-    await handle.writeFile(content, 'utf8')
-  } finally {
-    await handle.close()
-  }
-}
-
-type TopicWikiState = { enabled: boolean }
-
-async function readWikiState(path: string): Promise<TopicWikiState> {
-  try {
-    const parsed = JSON.parse(await readRegularFile(path)) as Partial<TopicWikiState>
-    return { enabled: parsed.enabled !== false }
+    const state: { enabled?: unknown } = JSON.parse(await readRegularFile(path))
+    if (typeof state?.enabled !== 'boolean') throw new Error('Expected a boolean enabled setting.')
+    return { enabled: state.enabled }
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return { enabled: true }
-    if (error instanceof SyntaxError) return { enabled: true }
-    throw error
+    const reason = error instanceof SyntaxError ? 'Invalid JSON.' : error instanceof Error ? error.message : String(error)
+    return { enabled: false, issue: `Check ${path}: ${reason}` }
   }
 }
 
-async function writeWikiState(path: string, state: TopicWikiState): Promise<void> {
-  try {
-    await writeRegularFile(path, `${JSON.stringify(state)}\n`)
-  } catch (error) {
-    if (errorCode(error) !== 'ENOENT') throw error
-    const handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
-    try { await handle.writeFile(`${JSON.stringify(state)}\n`, 'utf8') } finally { await handle.close() }
-  }
-}
-
-async function readOptionalWiki(path: string, statePath: string, defaultContent: string): Promise<{ content: string; updatedAt: number | null; source: 'default' | 'user'; enabled: boolean }> {
-  const state = await readWikiState(statePath)
+async function readOptionalWiki(path: string, statePath: string, defaultContent: string) {
+  const setting = await readWikiSetting(statePath)
   try {
     const [content, info] = await Promise.all([readRegularFile(path), stat(path)])
-    return { content, updatedAt: info.mtimeMs, source: content === defaultContent ? 'default' : 'user', enabled: state.enabled }
+    return { content, updatedAt: info.mtimeMs, source: content === defaultContent ? 'default' as const : 'user' as const, ...setting }
   } catch (error) {
     if (errorCode(error) !== 'ENOENT') throw error
-    return { content: defaultContent, updatedAt: null, source: 'default', enabled: state.enabled }
+    return { content: defaultContent, updatedAt: null, source: 'default' as const, ...setting }
   }
 }
 
@@ -232,9 +208,11 @@ function renamedTopicContent(content: string, title: string): string {
     throw new Error(`Scratch Topic title cannot exceed ${SCRATCH_TOPIC_TITLE_MAX_LENGTH} characters`)
   }
   const heading = /^#[^\S\r\n]+[^\r\n]*(?=\r?$)/m
-  if (heading.test(content)) return content.replace(heading, `# ${normalized}`)
+  const bom = content.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const body = content.slice(bom.length)
+  if (heading.test(body)) return bom + body.replace(heading, () => `# ${normalized}`)
   const newline = content.includes('\r\n') ? '\r\n' : '\n'
-  return `# ${normalized}${newline}${newline}${content}`
+  return `${bom}# ${normalized}${newline}${newline}${body}`
 }
 
 function topicCopy(content: string): { title: string; summary: string } {
@@ -487,7 +465,7 @@ export class ScratchTopics {
     if (!resolved) return null
     const directory = await scratchDirectoryAddress(workspace.path, topicId, resolved)
     const identity = await this.identityFact(workspace, topicId, directory)
-    return { id: topicId, ...identity, ...topicCopy(await readRegularFile(join(resolved, 'topic.md'))) }
+    return { id: topicId, ...identity, ...topicCopy(await readRegularFile(join(resolved, 'topic.md'), WORKSPACE_FILE_MAX_BYTES)) }
   }
 
   async read(workspace: WorkspaceRecord, topicId: string, options?: { requireTopicFile: boolean }): Promise<ScratchTopicSnapshot | null> {
@@ -504,8 +482,9 @@ export class ScratchTopics {
     }
     // Resource identity, personality, collaborator plaques and display copy are
     // independent observations. A failed plaque read cannot hide a known Mote.
+    let wikiIssue: string | undefined
     const [content, agentFiles, soulFact, wiki, confirmedDirectoryPaths] = await Promise.all([
-      observe('topic.md', () => readRegularFile(join(resolved, 'topic.md'))),
+      observe('topic.md', () => readRegularFile(join(resolved, 'topic.md'), WORKSPACE_FILE_MAX_BYTES)),
       observe('.agents', () => readdir(join(resolved, '.agents'))),
       observe(MOTE_SOUL_PATH, async () => {
         try {
@@ -515,19 +494,21 @@ export class ScratchTopics {
           if (errorCode(error) === 'ENOENT') return { kind: 'topic' as const }
           // Only the original regular SOUL file confirms kind when its contents
           // are unavailable. A directory, symlink or failed stat proves nothing.
-          const info = await lstat(join(resolved, MOTE_SOUL_PATH)).catch(() => null)
-          if (info?.isFile() && !info.isSymbolicLink()) {
-            issues.push(`${MOTE_SOUL_PATH}: ${error instanceof Error ? error.message : String(error)}`)
-            return { kind: 'mote' as const }
+          if (await soulKind(resolved) === 'mote') {
+            return { kind: 'mote' as const, issue: `${MOTE_SOUL_PATH}: ${error instanceof Error ? error.message : String(error)}` }
           }
           throw error
         }
       }),
-      observe('Topic Wiki', () => readOptionalWiki(
+      readOptionalWiki(
         join(resolved, SCRATCH_TOPIC_WIKI_PATH), join(resolved, SCRATCH_TOPIC_WIKI_STATE_PATH),
-        topicId === PMO_TEAMS_TOPIC_ID ? DEFAULT_PMO_TEAMS_TOPIC_WIKI : DEFAULT_TOPIC_WIKI)),
+        topicId === PMO_TEAMS_TOPIC_ID ? DEFAULT_PMO_TEAMS_TOPIC_WIKI : DEFAULT_TOPIC_WIKI).catch(error => {
+          wikiIssue = 'Topic Wiki: ' + (error instanceof Error ? error.message : String(error))
+          return undefined
+        }),
       observe('directory addresses', () => scratchConfirmedDirectoryPaths(workspace.path, topicId, resolved))
     ])
+    wikiIssue ??= wiki?.issue
     // resolveScratchTopicDirectory verified the full identity record of this short Mote directory.
     const moteDirectory = basename(resolved) === moteDirectoryName(topicId)
     const kind = topicId === PMO_TEAMS_TOPIC_ID ? 'mote' : soulFact?.kind
@@ -539,14 +520,16 @@ export class ScratchTopics {
       topicPath: `${directoryName}/topic.md`,
       ...(content === undefined ? { title: topicId, summary: '' } : topicCopy(content)),
       ...(kind ? { kind } : {}),
+      ...(soulFact?.issue ? { motePersonalityIssue: soulFact.issue } : {}),
       ...(soulFact?.soul ? { soul: soulFact.soul } : {}),
       ...(moteDirectory || kind === 'mote' ? { moteArchive: await this.readMoteArchive(resolved, topicId) } : {}),
       ...(kind === 'mote' ? { quickMode: await this.readMoteQuickMode(resolved) } : {}),
       ...(issues.length ? { readError: issues.join('\n') } : {}),
       collaborators: (agentFiles ?? []).flatMap((fileName) => collaborator(fileName) ?? []),
+      ...(wikiIssue ? { wikiIssue } : {}),
       ...(wiki ? { wiki: {
-        path: `${directoryName}/${SCRATCH_TOPIC_WIKI_PATH}`, content: wiki.content,
-        version: wikiVersion(wiki.content), source: wiki.source, enabled: wiki.enabled, updatedAt: wiki.updatedAt
+        path: `${directoryName}/${SCRATCH_TOPIC_WIKI_PATH}`, content: wiki.content, version: wikiVersion(wiki.content),
+        source: wiki.source, enabled: wiki.enabled, updatedAt: wiki.updatedAt
       } } : {})
     }
   }
@@ -573,7 +556,7 @@ export class ScratchTopics {
     // directory or topic.md from a template after preflight read the original.
     if (originalPath && (!existing || await scratchDirectoryAddress(workspace.path, topicId, existing) !== originalPath))
       throw new AgentMuxError(`The directory for Topic ${topicId} changed. Restore the original directory and retry with the same ID.`, 'TOPIC_CONTENT_UNAVAILABLE')
-    const contextKind = mote ? 'mote' : existing ? (await this.read(workspace, topicId))?.kind : 'topic'
+    const contextKind = mote ? 'mote' : existing ? await soulKind(existing) : 'topic'
     const absolutePath = existing ?? join(root, mote ? moteDirectoryName(topicId) : directoryName)
     let created = false
     if (!existing && mote) {
@@ -626,8 +609,12 @@ export class ScratchTopics {
         pendingBehaviorScaffolds.delete(scaffoldKey)
       }
     }
-    await ensureRegularFile(join(absolutePath, SCRATCH_TOPIC_WIKI_PATH), topicId === PMO_TEAMS_TOPIC_ID ? DEFAULT_PMO_TEAMS_TOPIC_WIKI : DEFAULT_TOPIC_WIKI)
-    await ensureRegularFile(join(absolutePath, SCRATCH_TOPIC_WIKI_STATE_PATH), '{"enabled":true}\n')
+    try {
+      await ensureRegularFile(join(absolutePath, SCRATCH_TOPIC_WIKI_PATH), topicId === PMO_TEAMS_TOPIC_ID ? DEFAULT_PMO_TEAMS_TOPIC_WIKI : DEFAULT_TOPIC_WIKI)
+      await ensureRegularFile(join(absolutePath, SCRATCH_TOPIC_WIKI_STATE_PATH), '{"enabled":true}\n')
+    } catch (error) {
+      contextIssues.push('Topic Wiki could not be prepared: ' + (error instanceof Error ? error.message : String(error)))
+    }
     const snapshot = await this.read(workspace, topicId, { requireTopicFile: Boolean(originalPath) })
     if (!snapshot) throw new AgentMuxError(`Topic ${topicId} is unavailable. Restore the original directory before retrying.`, 'TOPIC_CONTENT_UNAVAILABLE')
     return contextIssues.length ? { ...snapshot, readError: [snapshot.readError, ...contextIssues].filter(Boolean).join('\n') } : snapshot
@@ -662,6 +649,18 @@ export class ScratchTopics {
     return await this.ensure(workspace, topicId, 'Untitled Mote', true)
   }
 
+  private async saveTopicFile(workspace: WorkspaceRecord, topicId: string, file: string, before: string | null, content: string) {
+    const saved = await this.files.writeContent(workspace, {
+      path: join(scratchTopicDirectoryName(topicId), file), content,
+      expectedRevision: before === null ? null : revisionFor(Buffer.from(before)),
+      ...(before === null ? { exclusive: true as const, createMode: 0o600 } : {})
+    })
+    if (saved.status === 'conflict') throw new Error(file + ' changed. Review the original before retrying.')
+    if (saved.status !== 'written') throw Object.assign(new Error(file + ' write is unconfirmed: ' + saved.message), {
+      code: saved.code, ...(saved.status === 'unknown' ? { writeOutcomeUnknown: true } : {})
+    })
+  }
+
   async renameTitle(
     workspace: WorkspaceRecord,
     topicId: string,
@@ -672,13 +671,13 @@ export class ScratchTopics {
       const snapshot = await this.read(workspace, topicId)
       if (!snapshot) throw new Error('Scratch Topic no longer exists')
       const topicPath = join(snapshot.physicalDirectoryPath!, 'topic.md')
-      const content = await readRegularFile(topicPath)
+      const content = await readRegularFile(topicPath, WORKSPACE_FILE_MAX_BYTES)
       const replacement = renamedTopicContent(content, title)
       const change = { target: { kind: 'topic', id: JSON.stringify([workspace.id, topicId]) },
         location: { workspaceId: workspace.id, hostId: workspace.hostId, cwd: workspace.path, topicPath }, before: topicCopy(content).title,
         requested: topicCopy(replacement).title, ownerRevision: wikiVersion(content) }
       const apply = async (): Promise<ScratchTopicSnapshot> => {
-        await writeRegularFile(topicPath, replacement)
+        await this.saveTopicFile(workspace, topicId, 'topic.md', content, replacement)
         return (await this.read(workspace, topicId))!
       }
       return this.nameAudit ? await this.nameAudit.run([change], apply,
@@ -690,19 +689,37 @@ export class ScratchTopics {
   }
 
   async setWikiEnabled(workspace: WorkspaceRecord, topicId: string, enabled: boolean): Promise<ScratchTopicSnapshot> {
-    const snapshot = await this.read(workspace, topicId)
-    if (!snapshot) throw new Error('Scratch Topic no longer exists')
-    await writeWikiState(join(snapshot.physicalDirectoryPath!, SCRATCH_TOPIC_WIKI_STATE_PATH), { enabled })
-    return (await this.read(workspace, topicId))!
+    return this.updateWiki(workspace, topicId, enabled)
   }
 
   async resetWiki(workspace: WorkspaceRecord, topicId: string): Promise<ScratchTopicSnapshot> {
+    return this.updateWiki(workspace, topicId, 'reset')
+  }
+
+  private async updateWiki(workspace: WorkspaceRecord, topicId: string, intent: boolean | 'reset') {
     const snapshot = await this.read(workspace, topicId)
     if (!snapshot) throw new Error('Scratch Topic no longer exists')
     const directory = snapshot.physicalDirectoryPath!
-    await ensureDirectory(join(directory, '.agentmux'))
-    await writeRegularFile(join(directory, SCRATCH_TOPIC_WIKI_PATH), topicId === PMO_TEAMS_TOPIC_ID ? DEFAULT_PMO_TEAMS_TOPIC_WIKI : DEFAULT_TOPIC_WIKI)
-    await writeWikiState(join(directory, SCRATCH_TOPIC_WIKI_STATE_PATH), { enabled: true })
+    const state = await readRegularFile(join(directory, SCRATCH_TOPIC_WIKI_STATE_PATH)).catch(error => {
+      if (errorCode(error) === 'ENOENT') return null
+      throw error
+    })
+    const enabled = intent === 'reset' || intent
+    const desired = JSON.stringify({ enabled }) + '\n'
+    if (intent === 'reset') {
+      if (!snapshot.wiki) throw new Error('Read the original Wiki before resetting it.')
+      await this.saveTopicFile(workspace, topicId, SCRATCH_TOPIC_WIKI_PATH,
+        snapshot.wiki.updatedAt === null ? null : snapshot.wiki.content,
+        topicId === PMO_TEAMS_TOPIC_ID ? DEFAULT_PMO_TEAMS_TOPIC_WIKI : DEFAULT_TOPIC_WIKI)
+    }
+    if (state !== desired) {
+      try {
+        await this.saveTopicFile(workspace, topicId, SCRATCH_TOPIC_WIKI_STATE_PATH, state, desired)
+      } catch (error) {
+        if (intent !== 'reset') throw error
+        throw new Error('Wiki content was reset. Check its enabled setting before retrying. ' + String(error), { cause: error })
+      }
+    }
     return (await this.read(workspace, topicId))!
   }
 
@@ -731,6 +748,7 @@ export class ScratchTopics {
     const instructions = await initialFileContext(absolutePath, TOPIC_AGENT_INSTRUCTIONS_PATH)
     const memoryContext = snapshot.kind === 'mote' ? await initialFileContext(absolutePath, MOTE_MEMORY_PATH) : null
     const behaviorContext = snapshot.kind === 'mote' ? await this.behaviorContext(absolutePath) : null
+    const diagnostic = [snapshot.readError, snapshot.motePersonalityIssue, snapshot.wikiIssue].filter(Boolean).join('\n')
     const identityPath = join(
       absolutePath,
       '.agents',
@@ -772,9 +790,9 @@ export class ScratchTopics {
       prompt: [
         ...(snapshot.kind === 'mote' ? [renderAmuxProtocol('topic-context', 'mote-identity', { mote: topicId, directory: absolutePath })] : []),
         ...(snapshot.kind === 'mote' ? [MOTE_COORDINATION_ROLE] : snapshot.kind === 'topic' ? [TOPIC_KNOWLEDGE_GUIDANCE] : []),
-        ...(snapshot.readError ? [renderAmuxProtocol('topic-context', 'partial', { diagnostic: snapshot.readError })] : []),
+        ...(diagnostic ? [renderAmuxProtocol('topic-context', 'partial', { diagnostic })] : []),
         topicPrompt(absolutePath, snapshot.kind),
-        ...(snapshot.wiki?.enabled ? [] : [getAmuxProtocolTemplate('topic-context', snapshot.wiki ? 'wiki-disabled' : 'wiki-unknown')])
+        ...(snapshot.wiki?.enabled ? [] : [getAmuxProtocolTemplate('topic-context', snapshot.wiki && !snapshot.wikiIssue ? 'wiki-disabled' : 'wiki-unknown')])
       ].join('\n\n'),
       identityPath,
       identityCreated

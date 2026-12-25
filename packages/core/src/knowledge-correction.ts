@@ -119,6 +119,14 @@ function unique(body: string, part: string) {
   const at = body.indexOf(part)
   return at !== -1 && body.indexOf(part, at + 1) === -1
 }
+/** Reconstruct only a literal edit that could have passed the original write guards. */
+export function priorKnowledgeText(current: string, edit: KnowledgeEdit): string | undefined {
+  const { before, after } = edit
+  if (!before || !after || !unique(current, after)) return
+  const original = current.replace(after, () => before)
+  if (unique(original, before) && (edit.keep ?? []).every(part => unique(original, part))) return original
+}
+
 function wholeLines(body: string, part: string) {
   const at = body.indexOf(part)
   const end = at + part.length

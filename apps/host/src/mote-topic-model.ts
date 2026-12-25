@@ -84,6 +84,7 @@ export type ScratchTopicSnapshot = {
   moteArchiveIssue?: string
   readError?: string
   collaborators: ScratchTopicCollaborator[]
+  wikiIssue?: string
   wiki?: TopicWikiSnapshot
 }
 
@@ -99,6 +100,7 @@ export type TopicWikiSnapshot = {
   content: string
   version: string
   source: 'default' | 'user'
+  /** Effective injection. An unknown setting is reported separately, never persisted as off. */
   enabled: boolean
   updatedAt: number | null
 }
@@ -214,7 +216,7 @@ export function workspaceOwnsSessionPath(
 
 /** Saved public topic copy only. Missing title stays unknown; UI may add a display fallback. */
 export function topicPublicCopy(content: string): { title: string | null; summary: string } {
-  const lines = content.split(/\r?\n/)
+  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/)
   const title = lines.find(line => /^#\s+\S/.test(line))?.replace(/^#\s+/, '').trim() || null
   const summary = lines.find(line => { const value = line.trim(); return !!value && !value.startsWith('#') })?.trim() ?? ''
   return { title, summary }

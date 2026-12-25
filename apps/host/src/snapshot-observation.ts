@@ -46,14 +46,15 @@ export async function observeClientRpcSnapshot(configuration: { workspaces: read
     const topics: AgentMuxRpcTopic[] = snapshots.flatMap((snapshot, index) => {
       if (params.topicId && snapshot.id !== params.topicId) return []
       const spaceId = contentIds[index] ?? null
-      if (snapshot.readError) unavailable('TOPIC_FILESYSTEM_UNAVAILABLE', `${snapshot.id}: ${snapshot.readError}`,
+      const issue = [snapshot.readError, snapshot.motePersonalityIssue, snapshot.wikiIssue].filter(Boolean).join('\n')
+      if (issue) unavailable('TOPIC_FILESYSTEM_UNAVAILABLE', `${snapshot.id}: ${issue}`,
         'Read this exact Topic again after its original files are available.')
       return [{ id: snapshot.id, topicId: snapshot.id, workspaceId: workspace.id, hostId: workspace.hostId,
         directoryPath: snapshot.directoryPath, topicPath: snapshot.topicPath, title: snapshot.title,
         summary: snapshot.summary, collaborators: snapshot.collaborators,
         ...(snapshot.readError !== undefined ? { readError: snapshot.readError } : {}),
         ...(snapshot.soul !== undefined ? { soul: snapshot.soul } : {}),
-        ...(snapshot.wiki !== undefined ? { wiki: snapshot.wiki } : {}),
+        ...(snapshot.wiki !== undefined && !snapshot.wikiIssue ? { wiki: snapshot.wiki } : {}),
         ...(snapshot.moteArchive !== undefined ? { moteArchive: snapshot.moteArchive } : {}),
         path: scratchTopicPhysicalPath(workspace, snapshot), spaceId: spaceId !== null && claims.get(spaceId) === 1 ? spaceId : null,
         kind: !isKnowledgeTopic(snapshot) ? 'mote' : snapshot.readError ? 'unknown' : 'topic' }]

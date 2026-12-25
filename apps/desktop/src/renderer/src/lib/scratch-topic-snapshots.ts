@@ -52,7 +52,7 @@ export function scratchMoteTopics(topics: readonly ScratchTopicSnapshot[] | null
 
 export function scratchTopicReadIssues(topic: ScratchTopicSnapshot): string[] {
   const archive = moteArchiveIssue(topic)
-  return [topic.readError, topic.motePersonalityIssue, archive && 'Archive state unconfirmed · ' + archive]
+  return [topic.readError, topic.motePersonalityIssue, topic.wikiIssue, archive && 'Archive state unconfirmed · ' + archive]
     .flatMap(message => message ? [topic.title + ': ' + message] : [])
 }
 

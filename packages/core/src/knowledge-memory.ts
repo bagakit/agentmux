@@ -3,7 +3,7 @@ import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { spaceIdFromHomeZone } from './space-identity.js'
 import { AgentMuxError } from './errors.js'
-import { observeKnowledgeFile, reconcile, withinMemoryScope, isolatedMemoryEntry, parseKnowledgeCorrection, publishKnowledgeFile, sameKnowledgeZone,
+import { observeKnowledgeFile, priorKnowledgeText, reconcile, withinMemoryScope, isolatedMemoryEntry, parseKnowledgeCorrection, publishKnowledgeFile, sameKnowledgeZone,
   type KnowledgeEdit, type KnowledgeObservation, type MemoryNeighbor } from './knowledge-correction.js'
 import { isNoteMarkdownPath } from './note-format-metadata.js'
 import { fileUploadRevision, parseFileReadResource, type FileReadResource } from './public-rpc-files.js'
@@ -27,7 +27,8 @@ export type MemoryResult = {
 }
 
 type Marker = { scope: string; path: string; ticket: string; kind: Kind; source: string; target: string; omitted: boolean; revision: string | null }
-const prefix = '<!-- amux-memory:v1 '
+const markerStart = '<!-- amux-memory:'
+const prefix = markerStart + 'v1 '
 const hash = (value: unknown) => fileUploadRevision(new TextEncoder().encode(JSON.stringify(value)))
 const fail = (message: string): never => { throw new AgentMuxError(message, 'INVALID_CONTROL_REQUEST') }
 const digest = (v: unknown) => typeof v === 'string' && /^sha256:[a-f0-9]{64}$/u.test(v) ? v : fail('Expected an exact revision or ticket.')
@@ -73,19 +74,31 @@ function line(m: Marker) {
 }
 function markers(rows: readonly string[]) {
   const entries = new Map<string, Marker>()
+  const ordered: Marker[] = []
+  const disputed = new Set<string>()
   for (const row of rows) {
-    const at = row.indexOf('<!-- amux-memory:')
+    const at = row.indexOf(markerStart)
     if (at < 0) continue
     if (!row.startsWith(prefix, at) || !row.endsWith(' -->')) fail('Unsupported or incomplete memory marker.')
     const raw = rpcRecord(JSON.parse(row.slice(at + prefix.length, -4)), ['scope', 'path', 'ticket', 'kind', 'source', 'target', 'omitted', 'revision'])
     if (typeof raw.omitted !== 'boolean' || (raw.omitted && raw.revision !== null)) return fail('Invalid completion state.')
     const m: Marker = { scope: scope(raw.scope), path: pathOf(raw.path), ticket: digest(raw.ticket), kind: kindOf(raw.kind),
       source: digest(raw.source), target: digest(raw.target), omitted: raw.omitted, revision: raw.revision === null ? null : digest(raw.revision) }
-    if (entries.has(m.scope) || line(m) !== row) fail('Ambiguous memory marker.')
+    if (line(m) !== row) fail('Ambiguous memory marker.')
+    // A duplicate can implicate several originals. Never select a winner or
+    // publish a new revision for any of them through a neighboring scope.
+    const earlier = entries.get(m.scope)
+    if (earlier) {
+      disputed.add(earlier.path)
+      disputed.add(m.path)
+    }
+    ordered.push(m)
     entries.set(m.scope, m)
   }
-  return entries
+  return { entries, ordered, disputed }
 }
+
+const withdrawalAnchor = (m: Marker) => '<!-- amux-withdrawn:' + m.ticket + ' -->'
 
 function launchStatus(m: Marker) {
   return m.kind === 'withdraw' ? 'withdrawn' : m.revision ? 'inspect' : m.omitted ? 'omitted' : 'pending'
@@ -95,31 +108,37 @@ function launchStatus(m: Marker) {
  * Only complete status sets are shown. A missing scope in an overview grants no authority. */
 export function projectMemoryIndex(text: string): { text: string; compact: string } {
   const statuses: string[] = []
+  let warning = ''
   const counts = { withdrawn: 0, pending: 0, omitted: 0, inspect: 0 }
   const paths = new Set<string>()
   const rows = text.split(/\r?\n/u)
   let projected = text
-  if (text.includes('<!-- amux-memory:')) {
+  if (text.includes(markerStart)) {
+    const unknown = '[memory status unknown]'
     try {
-      const entries = markers(rows).values()
+      const { ordered, disputed } = markers(rows)
+      let next = 0
       projected = rows.map(row => {
-        if (!row.includes(prefix)) return row
-        const m = entries.next().value!
+        if (!row.includes(markerStart)) return row
+        const m = ordered[next++]!
+        if (disputed.has(m.path)) return unknown
         const status = launchStatus(m)
         counts[status]++
         const item = '- ' + m.scope + ' [' + status + ']'
         statuses.push(item)
         return item
       }).join('\n')
+      if (disputed.size) warning = unknown
     } catch {
-      const unknown = '[memory status unknown]'
-      return { text: rows.map(row => row.includes('<!-- amux-memory:') ? unknown : row).join('\n'), compact: unknown }
+      // Unknown syntax can conceal a withdrawal of any scope.
+      projected = rows.map(row => row.includes(markerStart) ? unknown : row).join('\n')
+      warning = unknown
     }
   }
   // Hints only. Do not resolve links, read targets or infer the meaning of a title.
   for (const row of rows) {
     if (paths.size === 12) break
-    if (row.includes(prefix)) continue
+    if (row.includes(markerStart)) continue
     for (const link of row.matchAll(/(?<![!`])\[[^\[\]\n]{0,256}\]\((?:\.\/)?([\p{L}\p{N}_-][\p{L}\p{N}_.\/-]{0,115}\.md)(?:#[^\s)]{0,128})?\)/giu)) {
       if (!link[1]!.split('/').includes('..')) paths.add(link[1]!)
       if (paths.size === 12) break
@@ -128,7 +147,7 @@ export function projectMemoryIndex(text: string): { text: string; compact: strin
   const managed = statuses.join('\n')
   const compact = new TextEncoder().encode(managed).length <= 8192 ? managed :
     Object.entries(counts).map(([key, count]) => '[' + key + '] × ' + count).join(', ')
-  return { text: projected, compact: [compact, ...paths].filter(Boolean).join('\n') }
+  return { text: projected, compact: [compact, warning, ...paths].filter(Boolean).join('\n') }
 }
 
 export function memoryIndexForLaunch(text: string): string {
@@ -151,7 +170,7 @@ export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: 
   if (action === 'begin') {
     const path = pathOf(p.path)
     const previousLine = p.previousLine === null ? null : rpcString(p.previousLine, 'Exact old index line')
-    if (previousLine !== null && (!previousLine.trim() || previousLine.includes('<!-- amux-memory:') || !previousLine.includes(path))) fail('Use one exact line pointing to the path, or previousTicket for a managed line.')
+    if (previousLine !== null && (!previousLine.trim() || previousLine.includes(markerStart) || !previousLine.includes(path))) fail('Use one exact line pointing to the path, or previousTicket for a managed line.')
     if (p.keepLines !== undefined && (!Array.isArray(p.keepLines) || p.previousTicket !== undefined))
       return fail('Only first registration can distinguish ordinary sibling navigation.')
     const keepLines = (p.keepLines as unknown[] | undefined)?.map(item => rpcString(item, 'Exact neighboring line'))
@@ -228,8 +247,10 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     if (index.revision === null) return { ...result, code: 'MISSING_INDEX' }
     result.indexRevision = index.revision
     const rows = index.content.split(/\r?\n/u)
-    const entries = markers(rows)
+    const { entries, disputed } = markers(rows)
     const previous = entries.get(q.scopeRef)
+    if ((previous && disputed.has(previous.path)) || (q.action === 'begin' && disputed.has(q.path)))
+      return { ...result, code: 'AMBIGUOUS_MEMORY' }
     const targets = previous ? targetKeys(q, previous.path) : []
     if (previous) {
       if (!targets.includes(previous.target)) return { ...result, code: 'CHANGED_ORIGINAL' }
@@ -260,7 +281,7 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
           return conflict('AMBIGUOUS_NAVIGATION')
         let hits = 0
         for (const row of rows) {
-          if (row.includes(prefix) || !row.includes(q.path)) continue
+          if (row.includes(markerStart) || !row.includes(q.path)) continue
           if (row === selected) hits++
           else if (!siblings.delete(row)) return conflict('AMBIGUOUS_NAVIGATION')
         }
@@ -290,7 +311,16 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
         if (!row) return { ...current, code: 'ENTRY_NOT_ISOLATED' }
         return { ...current, content: row }
       }
-      return q.includeContent ? { ...current, content: doc.content } : current
+      if (!q.includeContent) return current
+      // A current entry is not evidence for the whole file. A completed
+      // withdrawal may outlive its revision if only its receipt remains.
+      for (const sibling of entries.values()) {
+        if (sibling.path !== previous.path || sibling.revision === doc.revision) continue
+        if (!sibling.revision || sibling.kind !== 'withdraw' ||
+          !doc.content.includes(withdrawalAnchor(sibling)) || doc.content.includes('- `memory:' + sibling.scope + '`'))
+          return { ...current, code: 'ENTRY_NOT_ISOLATED' }
+      }
+      return { ...current, content: doc.content }
     }
     if (previous.ticket !== q.ticket || previous.revision !== null) return conflict('STALE_TICKET')
     if (!q.draft) {
@@ -305,7 +335,7 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     if (previous.kind === 'withdraw') {
       if (!entry.before || entry.after !== '') return conflict('REMOVE_EXACT_TEXT')
       // Keep the exact anchor for retries, including any line breaks separating adjacent entries.
-      const marker = '<!-- amux-withdrawn:' + previous.ticket + ' -->'
+      const marker = withdrawalAnchor(previous)
       entry.after = entry.before.replace(entry.before.trim(), marker)
     } else if (!entry.after.trim()) return conflict('WITHDRAWAL_REQUIRED')
     // A same-file edit changes its revision for everyone. Carry only explicitly
@@ -314,13 +344,26 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     for (const { scopeRef } of q.preserve ?? []) {
       const sibling = entries.get(scopeRef)
       if (!sibling || sibling === previous || sibling.path !== previous.path || !targets.includes(sibling.target) ||
-        !sibling.revision || sibling.revision !== entry.expectedRevision || sibling.kind === 'withdraw' ||
+        !sibling.revision || sibling.kind === 'withdraw' ||
         siblings.includes(sibling)) return conflict('UNCONFIRMED_NEIGHBOR')
       siblings.push(sibling)
     }
+    const lagging = siblings.some(m => m.revision !== entry.expectedRevision)
     const change = await reconcile(client, {
       mode: 'apply', sourceRef: previous.ticket, scopeRef: q.scopeRef, ...(q.spaceId ? { spaceId: q.spaceId } : {}), entry
-    }, entry, (body, candidate) => withinMemoryScope(previous.scope, previous.kind, entry, body, candidate, q.preserve))
+    }, entry, (body, candidate) => {
+      if (lagging) {
+        // After a partial save only the index may lag. Undo the unique edit
+        // in memory and require the exact original revision for every neighbor.
+        const original = body === candidate ? priorKnowledgeText(candidate, entry) : undefined
+        if (original === undefined) return false
+        body = original
+        const prior = fileUploadRevision(new TextEncoder().encode(original))
+        if (siblings.some(m => m.revision !== prior)) return false
+      }
+      return withinMemoryScope(previous.scope, previous.kind, entry, body, candidate, q.preserve)
+    })
+    if (lagging && change.status === 'guard-failed') return conflict('UNCONFIRMED_NEIGHBOR')
     result.entry = change
     const revision = change.status === 'verified' ? change.savedRevision :
       change.status === 'current' ? change.observedRevision : null
