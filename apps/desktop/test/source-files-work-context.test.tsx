@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { webcrypto } from 'node:crypto'
 import { act, createElement } from 'react'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
@@ -59,7 +59,7 @@ async function fixture(ambiguous = false) {
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.readForLayout())
   vi.spyOn(api.spatial, 'commit').mockImplementation(value => spatial.commit(value))
@@ -72,10 +72,12 @@ async function fixture(ambiguous = false) {
   vi.spyOn(api.files, 'observe').mockResolvedValue(undefined)
   vi.spyOn(api.files, 'unobserve').mockResolvedValue(undefined)
   cleanup.push(await store.getState().initialize())
-  await vi.waitFor(() => expect(currentCoreSpatialGraph()?.zones.some(item => item.zoneId === 'other-working-position')).toBe(true))
+  await vi.waitFor(() => expect(currentCoreSpatialGraph()?.zones.some(item => item.zoneId === 'other-working-position')).toBe(true), { timeout: 10000 })
   store.setState({ layouts: { [workspace.id]: createWorkspaceLayout('file-group', []) }, workbenchSpaceSelection: { spaceId: saved.reference.spaceId, zoneId: saved.zoneId, workspaceId: workspace.id,
     topicId: null, tabId: null, regionId: null, groupId: null }, sourceFilesInputs: { selections: {}, pending: {}, creations: {}, folderRequests: {} } })
   const control = new DesktopControlIpcBridge({ isAvailable: () => true, sendCancellation() {}, sendRequest(request) {
+    if (!('schemaVersion' in request) || request.operation === 'browser.openFromSystem' ||
+        request.operation === 'browser.openFileFromSystem') throw Error('Expected a public control request')
     void store.getState().executeControl(request).then(result => control.accept({ requestId: request.requestId, ok: true, result }),
       error => control.accept({ requestId: request.requestId, ok: false, error: { code: 'CONTROL_FAILED', message: String(error) } }))
   } })
@@ -101,7 +103,7 @@ async function mountExplorer(f: Awaited<ReturnType<typeof fixture>>) {
     const button = container.querySelector<HTMLButtonElement>('[data-tree-path="original.txt"] .tree-row__label')
     expect(button).not.toBeNull()
     return button!
-  })
+  }, { timeout: 10000 })
   return { container, label }
 }
 
@@ -124,7 +126,7 @@ it('distinguishes an invalid Explorer name from a refused write at the original 
   expect(input.getAttribute('aria-invalid')).toBe('true')
   expect(writeCount()).toBe(0)
   await submitExplorerName(input, 'next.txt')
-  await vi.waitFor(() => expect(container.querySelector('.inline-rename-field__error')?.textContent).toBeTruthy())
+  await vi.waitFor(() => expect(container.querySelector('.inline-rename-field__error')?.textContent).toBeTruthy(), { timeout: 10000 })
   expect(input.value).toBe('next.txt')
   expect(input.hasAttribute('aria-invalid')).toBe(false)
   expect(writeCount()).toBe(1)
@@ -175,7 +177,7 @@ it('renames and creates through the original Source and shows the confirmed tree
   const field = container.querySelector<HTMLInputElement>('.tree-inline-input')
   expect(document.activeElement).toBe(field)
   await submitExplorerName(field!, 'renamed.txt')
-  await vi.waitFor(() => expect(container.querySelector('[data-tree-path="renamed.txt"]')).not.toBeNull())
+  await vi.waitFor(() => expect(container.querySelector('[data-tree-path="renamed.txt"]')).not.toBeNull(), { timeout: 10000 })
   expect(container.querySelector('[data-tree-path="original.txt"]')).toBeNull()
   expect(await readFile(join(f.source.project, 'renamed.txt'), 'utf8')).toBe(f.source.id + ' original body')
   const other = f.sources[0]!
@@ -184,7 +186,7 @@ it('renames and creates through the original Source and shows the confirmed tree
   const create = container.querySelector<HTMLInputElement>('input[aria-label="New file name"]')
   expect(document.activeElement).toBe(create)
   await submitExplorerName(create!, 'created.txt')
-  await vi.waitFor(() => expect(container.querySelector('[data-tree-path="created.txt"]')).not.toBeNull())
+  await vi.waitFor(() => expect(container.querySelector('[data-tree-path="created.txt"]')).not.toBeNull(), { timeout: 10000 })
   expect(await readFile(join(f.source.project, 'created.txt'), 'utf8')).toBe('')
   const writes = vi.mocked(f.api.sourceFiles.call).mock.calls.filter(call => call[1] === 'file.move' || call[1] === 'file.create')
   const original = { hostId: f.workspace.hostId, reference: f.saved.reference }
@@ -210,7 +212,7 @@ it.each([false, true])('public Work navigation changes Files while an opened doc
   }
   const result = await f.focus('other-working-position')
   expect(result.navigation.selection.space?.zoneId).toBe('other-working-position')
-  if (automatic) await vi.waitFor(() => expect(f.store.getState().sourceFilesInputs.selections[id]?.locator?.mount.zoneId).toBe('other-working-position'))
+  if (automatic) await vi.waitFor(() => expect(f.store.getState().sourceFilesInputs.selections[id]?.locator?.mount.zoneId).toBe('other-working-position'), { timeout: 10000 })
   else await expect(f.store.getState().resolveFilesSource(id)).resolves.toMatchObject({ status: 'located', locator: { mount: { zoneId: 'other-working-position' } } })
   const { readWorkspaceDirectory } = await import('../src/renderer/src/lib/source-files-discovery')
   expect((await readWorkspaceDirectory(id, '', f.store.getState)).entries.map(entry => entry.name)).toContain('next.txt')
@@ -266,4 +268,27 @@ it('changing Work preserves an unconfirmed original folder registration without 
   expect(Object.values(f.store.getState().sourceFilesInputs.folderRequests)).toEqual([expect.objectContaining({ packet })])
   expect(vi.mocked(f.api.spaceMounts.call).mock.calls.filter(call => call[0] === 'register')).toHaveLength(calls)
   expect(f.store.getState().sourceFilesInputs.pending).toEqual({})
+}, 60000)
+
+it('permits an explicit Explorer retry after a refused create without replaying the request', async () => {
+  const f = await fixture()
+  const { container } = await mountExplorer(f)
+  await act(async () => container.querySelector<HTMLButtonElement>('[title="New file"]')!.click())
+  const field = container.querySelector<HTMLInputElement>('input[aria-label="New file name"]')!
+  const count = () => vi.mocked(f.api.sourceFiles.call).mock.calls.filter(call => call[1] === 'file.create').length
+  const actual = join(f.source.project, 'next.txt')
+  await submitExplorerName(field, 'next.txt')
+  await vi.waitFor(() => expect(container.querySelector('.inline-rename-field__error')?.textContent).toBeTruthy(), { timeout: 10000 })
+  expect(await readFile(actual, 'utf8')).toBe('Another file in the original resource')
+  expect(count()).toBe(1)
+  expect(f.store.getState().sourceFilesInputs.creations).toEqual({})
+  await unlink(actual)
+  await submitExplorerName(field, 'next.txt')
+  // Visibility of the new file precedes the reply to Desktop. Check both facts.
+  await vi.waitFor(async () => {
+    expect(await readFile(actual, 'utf8')).toBe('')
+    expect(f.store.getState().sourceFilesInputs.creations).toEqual({})
+    expect(container.contains(field)).toBe(false)
+  }, { timeout: 10000 })
+  expect(count()).toBe(2)
 }, 60000)

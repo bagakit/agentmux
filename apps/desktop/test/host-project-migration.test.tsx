@@ -20,7 +20,7 @@ const preview: ProjectMigrationResult = { planId: 'checked', items: [
   { name: 'Editor', path, status: 'ready' },
   { name: 'Docs', path: path + '/docs', status: 'skipped', detail: 'Folder unavailable' }
 ] }
-const toggle = '.host-migration__toggle', apply = '.host-migration .primary-button'
+const toggle = '[data-project-migration] .host-migration__toggle', apply = '.host-migration .primary-button'
 const render = (saved = config, id = target.id) => dom.render(
   <HostProjectsPane config={saved} hostId={id} active hidden={false} connectionChanged={false} />)
 beforeEach(() => {
@@ -35,7 +35,7 @@ it('previews the unique matching saved source on demand and confirms the entire 
   expect(migrate).not.toHaveBeenCalled()
   await dom.click(toggle)
   expect(migrate).toHaveBeenCalledExactlyOnceWith({ source: original, target, step: 'preview' })
-  const panel = dom.container.querySelector('.host-migration')!
+  const panel = dom.container.querySelector('[data-project-migration]')!
   for (const text of [original.id, target.id, 'Editor', 'Folder unavailable', 'Back up & migrate']) expect(panel.textContent).toContain(text)
   const button = dom.container.querySelector<HTMLButtonElement>(apply)!
   await act(async () => { button.click(); button.click() })
@@ -100,7 +100,7 @@ it('ignores a late preview for the first source after a different source is sele
   const choices = [...document.querySelectorAll<HTMLButtonElement>('[role=option]')]
   await act(async () => choices.find(choice => choice.textContent?.includes(other.id))!.click())
   await act(async () => finish(preview))
-  const panel = dom.container.querySelector('.host-migration')!
+  const panel = dom.container.querySelector('[data-project-migration]')!
   expect(panel.textContent).toContain('Second source')
   expect(panel.textContent).not.toContain('Editor')
   await dom.click(apply)

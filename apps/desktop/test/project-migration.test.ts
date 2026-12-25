@@ -132,3 +132,48 @@ describe('Project migration through the original directory and durable configura
   expect(f.conf.save).toHaveBeenCalledTimes(1)
  })
 })
+
+it('opens only a verified original backup after migration and never projects private configuration or pending actions',async()=>{
+  const {readProjectBackups}=await import('../src/main/project-backup-reader.js')
+  const f=await fixture()
+  const plan=await f.migrate(preview)
+  const {backupPath}=await f.migrate(apply(plan.planId))
+  const directory=join(f.root,'backups')
+  const original=await readFile(backupPath!,'utf8')
+  const digest=JSON.parse(original).digest
+  await symlink(backupPath!,join(directory,'1'.repeat(64)+'.json'))
+  await writeFile(join(directory,'unrelated.json'),'not a backup')
+  const list=await readProjectBackups(directory)
+  expect(list).toEqual([{digest,bytes:Buffer.byteLength(original),savedAt:expect.any(Number)}])
+  const result=await readProjectBackups(directory,digest)
+  expect(result).toMatchObject({digest,source:{id:source.id,runtimeId:source.runtimeId},projectCount:3,tabCount:1,
+    items:[{kind:'launcher',workspacePath:f.path,regionId:'editor'},{kind:'draft',content:'preserve'},{kind:'draft',content:'saved'}]})
+  expect(JSON.stringify(result)).not.toMatch(/build.invalid|pendingAgentLaunches|agentComposerHistory|other work/)
+  await expect(readProjectBackups(directory,'../'+digest)).rejects.toThrow()
+  await expect(readProjectBackups(directory,'1'.repeat(64))).rejects.toThrow()
+  expect(await readFile(backupPath!,'utf8')).toEqual(original)
+  await writeFile(backupPath!,original.replace('preserve','modified'))
+  await expect(readProjectBackups(directory,digest)).rejects.toThrow(/verified/)
+  await writeFile(backupPath!,'{ "private"')
+  await expect(readProjectBackups(directory,digest)).rejects.toThrow(/verified/)
+  expect(await readProjectBackups(directory)).toHaveLength(1)
+})
+
+it('recovers Core-only file descriptors and retained Source drafts without importing the old save request',async()=>{
+  const {readProjectBackups}=await import('../src/main/project-backup-reader.js')
+  const f=await fixture()
+  const graph=f.copy!.graph
+  const id='original-0', path='todo.md'
+  const sourceKey='file-source-workspace:'+ JSON.stringify([id,source.id,source.runtimeId,'local','work',f.path,'zone',f.path,'[]'])+'\0'+path
+  graph.regions[0]!.kind='file'
+  graph.resources['region:editor']={workspaceId:id,path}
+  const doc={path,content:'First draft',revision:'old',noteEditing:{attempt:'sensitive'}}
+  const state={documents:{[sourceKey]:doc},dirtyDocuments:{[sourceKey]:true},
+    retainedDocumentDrafts:{[sourceKey]:[doc,{...doc,content:'Earlier draft'}]}}
+  const directory=join(f.root,'drafts')
+  const backup=await backUpProjectWorkface(directory,source,[{id,hostId:source.id,name:'Editor',kind:'folder',path:f.path}],
+    {read:async()=>f.copy},{read:async()=>JSON.stringify({state})})
+  const result=await readProjectBackups(directory,JSON.parse(await readFile(backup,'utf8')).digest)
+  expect(result).toMatchObject({items:[{kind:'file',path},{kind:'draft',content:'First draft',revision:'old'},{kind:'draft',content:'Earlier draft'}]})
+  expect(JSON.stringify(result)).not.toContain('sensitive')
+})

@@ -9,6 +9,7 @@ import { ProjectFilesTool } from '../src/renderer/src/components/ProjectFilesToo
 import { originalSpaceWorkspace } from '../src/renderer/src/lib/original-space-navigation'
 import { MeshAccessHelp } from '../src/renderer/src/components/MeshAccessHelp'
 import { SettingsNavigation, meshDomainSettingsTarget } from '../src/renderer/src/components/SettingsNavigation'
+import { deviceProjects } from '../src/renderer/src/components/SourceFolderNavigation'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -1333,4 +1334,65 @@ it('withdraws a stale SSH shortcut without losing the native fingerprint when a 
   expect(dom.container.textContent).toContain(fingerprint)
   expect(open).not.toHaveBeenCalled()
   expect(read).toHaveBeenCalledTimes(1)
+})
+
+it('offers SSH and Mesh once per exact directory without transferring a destination or permission', async () => {
+  const ssh = { id:'saved', label:'Studio', kind:'ssh' as const, runtimeId, hostname:'studio.invalid' }
+  const workspace = { id:'ssh-folder', name:'My project', kind:'folder' as const, hostId:ssh.id, path:resource.path }
+  const selectWorkspace = vi.fn().mockResolvedValue(undefined)
+  useAppStore.setState({config:{...composerConfig,hosts:[...composerConfig.hosts,ssh],workspaces:[workspace]},selectWorkspace})
+  vi.spyOn(api.mesh,'call').mockImplementation(async method => method==='mesh.networks'
+    ? {owner,networks:[{domain,mode:'signed'}]} as never
+    : {owner,domain,network:{identity:{peerId:own},membership:{members:[own,peerId]},records:[],routes:[route],
+        publishedNodes:[{peerId,runtimeId,displayName:'Studio'}]}} as never)
+  const bound = {...target,hostId}
+  let refused = true
+  const mount = vi.spyOn(api.spaceMounts,'call').mockImplementation(async method=>{
+    if (method==='pathStyle') return {runtimeId,home:fixturePath('workspace/example')} as never
+    if (method==='meshFolders') return [{target:bound,resource}] as never
+    if (method==='snapshot') {
+      if (refused) throw Error('Permission missing')
+      return snapshot as never
+    }
+    throw Error('No other requests expected')
+  })
+  await dom.render(<WorkspaceSidebar/>)
+  const host = '[data-folder-host="saved"] '
+  const rows = () => dom.container.querySelectorAll(host+'.project-rail-row-shell')
+  const action = (via:string) => host+'.project-access button[aria-label$="via '+via+'"]'
+  expect(rows()).toHaveLength(1)
+  await dom.click(host+'.mesh-trigger')
+  expect(rows()).toHaveLength(1)
+  await dom.click(action('Mesh'))
+  expect(selectWorkspace).not.toHaveBeenCalled()
+  expect(mount.mock.calls.filter(([m])=>m==='snapshot')).toHaveLength(1)
+  await dom.click(action('SSH'))
+  expect(selectWorkspace).toHaveBeenLastCalledWith(workspace.id)
+  refused=false
+  await dom.click(action('Mesh'))
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({sourceRuntimeId:runtimeId,spaceId:reference.spaceId,zoneId})
+  expect(rows()).toHaveLength(1)
+  expect(dom.container.querySelector(action('Mesh'))?.getAttribute('aria-pressed')).toBe('true')
+  await dom.click(action('SSH'))
+  expect(selectWorkspace.mock.calls).toEqual([[workspace.id],[workspace.id]])
+})
+
+it.each([0,512])('joins only unique original folders and never reads other devices (%i unrelated routes)',extra=>{
+  const ssh={id:'ssh',name:'Editor',hostId:'saved',path:resource.path,kind:'folder' as const}
+  const folder={...ssh,preferredWorkspaceId:ssh.id,repoPath:ssh.path,workspaces:[ssh]}
+  const project={...folder,folder}
+  const entry={target,resource}
+  const catalog={entries:[entry],selected:undefined,choose:vi.fn()}
+  const byHost=new Map(Array.from({length:extra},(_,i)=>['other-'+i,new Map()] as const))
+  const reads=vi.spyOn(byHost,'get')
+  const plan=(runtime:string)=>deviceProjects(byHost,ssh.hostId,[project],catalog,[],runtime)
+  expect(plan(runtimeId)).toMatchObject([{id:ssh.id,mesh:{entry}}])
+  expect(reads).toHaveBeenCalledExactlyOnceWith(ssh.hostId)
+  expect(plan('a-different-owner')).toHaveLength(2)
+  expect(deviceProjects(byHost,ssh.hostId,[project,{...project,id:'other'}],catalog,[],runtimeId)).toHaveLength(3)
+  expect(deviceProjects(byHost,ssh.hostId,[project],{...catalog,entries:[{target:{hostId,reference},resource}]},[],runtimeId)).toHaveLength(2)
+  expect(deviceProjects(byHost,ssh.hostId,[project],{...catalog,entries:[{target,resource:{...resource,hostId:'nested'}}]},[],runtimeId)).toHaveLength(2)
+  catalog.entries.push({...entry,target:{...target,zoneId:'secondary'}})
+  expect(plan(runtimeId)).toHaveLength(3)
+  expect(catalog.choose).not.toHaveBeenCalled()
 })
