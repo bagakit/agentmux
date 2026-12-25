@@ -80,8 +80,31 @@ export function localQueryState(item: QueryRecipient, queues: AppState['agentSte
   if (!item.input?.runId || state === 'manual') return state
 }
 
+type WindowRead = ReturnType<typeof readTemporaryConversation>
+/** Owned by a single search. Only the recent conversation window is shared, never input evidence or replies. */
+export type QueryReplyWindows = Map<string, { signal: AbortSignal; read: WindowRead }>
+
+function recentWindow(windows: QueryReplyWindows, agent: SelectedFocusAgent, signal: AbortSignal, open: () => WindowRead) {
+  signal.throwIfAborted()
+  const id = JSON.stringify([agent.hostId, agent.sid, agent.runtimeId])
+  const cached = windows.get(id)
+  if (cached) windows.delete(id)
+  if (cached?.signal === signal) {
+    windows.set(id, cached)
+    return cached.read
+  }
+  const read = open()
+  if (windows.size >= 3) windows.delete(windows.keys().next().value!)
+  windows.set(id, { signal, read })
+  void read.catch(() => {
+    if (windows.get(id)?.read === read) windows.delete(id)
+  })
+  return read
+}
+
 /** Reads never drive the input queue. Mounted readers must keep their original scoped port. */
-export async function readQueryReply(item: QueryRecipient, sources: readonly FocusContext[], signal: AbortSignal): Promise<Reading> {
+export async function readQueryReply(item: QueryRecipient, sources: readonly FocusContext[], signal: AbortSignal,
+  windows?: QueryReplyWindows): Promise<Reading> {
   const { input, agent } = item
   if (!input && item.reply) return (await readMaterialReplies(agent, sources, signal, item.reply))[0] ?? { state: 'unavailable' }
   const state = useAppStore.getState()
@@ -109,10 +132,10 @@ export async function readQueryReply(item: QueryRecipient, sources: readonly Foc
         return record.nativeResult
     } catch { /* The original conversation may independently confirm its input. */ }
   }
-  const [snapshot, result] = await Promise.all([
-    readTemporaryConversation(port, { ...reference, background: true, limit: 48, maxBytes: 256 * 1024,
-      ...(item.reply ? { record: item.reply.record } : { processDetails: 'deferred' }) }, signal, () => {}), inspect()
-  ])
+  const open = () => readTemporaryConversation(port, { ...reference, background: true, limit: 48, maxBytes: 256 * 1024,
+    ...(item.reply ? { record: item.reply.record } : { processDetails: 'deferred' }) }, signal, () => {})
+  const opening = windows && !source && !item.reply ? recentWindow(windows, agent, signal, open) : open()
+  const [snapshot, result] = await Promise.all([opening, inspect()])
   signal.throwIfAborted()
   if (snapshot.hostId !== reference.hostId || snapshot.agentSessionId !== sid || access?.isCurrent?.() === false ||
       !source && !matchesDeriveRuntime(useAppStore.getState(), agent)) return { state: 'unavailable' }
