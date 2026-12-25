@@ -345,6 +345,8 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 4. **区分输入和绘制。** 可信按键到输入事件和到草稿更新帧分别记录。导航点击到首键更新含脚本操作时间，跨包对照保持入口顺序。对同一准确 App、隔离 profile 和原 Run，终端分别记录真实 Chromium 键入到 PTY 回显、xterm 解析和对应行绘制回调、首次匹配像素的被动采集回调。[回显探针测试](../../apps/desktop/scripts/verify-terminal-product-response.node-test.mjs)随快速验证运行。向上阅读时，只有绘制范围包含回显在当前视口中的行，才记为绘制。历史重绘和解析成功都不能代替可见回显。跨进程时钟给出区间，缺测保留。报告各场成功分母、回显及采集回调 p50/p95/p99、后台实际进展、Renderer 忙时与慢帧。
 5. **核对连续性。** 核对已应用输入与连续原字节，以及滚轮到达原历史读位后后台 PTY 仍推进、切回原 Run 保留读位。各场按原失败阶段报告。导航超时在清理前保留该次已观察到的点击、可编辑、正文、按键和草稿帧时点，未观察到的阶段留空。单独报告失败次数，不能把部分时点当成完整打开。帧时点均无操作系统呈现时间戳。
 
+**归因像素采集长尾。** 逐键对照[对应行绘制与首个非空采集回调](../../apps/desktop/scripts/fixtures/terminal-product-response/observers.mjs)。若第一帧就匹配，先查绘制后等帧的时间。若多帧才匹配，再查旧帧和匹配检查的开销。对齐[跨进程时钟和帧间隔](../../apps/desktop/scripts/fixtures/terminal-product-response/response-window.mjs)后，可在独立实例另录 Chromium `gpu.capture`，沿同一订阅检查 `FpsRateLimited`、`Capture` 的触发来源与起止时间。只有采集回调晚，无法判定用户看到的画面停顿了同样久。改变键间隔的对照单列，保留原负载的结果。
+
 ### 移动与跨工作区竞争
 
 - **Main。** 在确认目标缺席后、最终系统调用前制造竞争目标，覆盖 no-follow、no-replace 与 typed unsupported。提交后分别替换来源与目标，覆盖移回、两处都缺失、目标父目录或 Workspace Root 换代、修改与读取交错。回执保持 `unknown`，不按路径占用推断对象身份。
