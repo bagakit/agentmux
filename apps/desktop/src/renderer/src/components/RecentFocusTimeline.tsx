@@ -1,4 +1,4 @@
-import { FocusTrackMessages, type InspectTimelineEvent, type InspectTimelineMessage } from './FocusTrackMessages'
+import { FocusTrackMessages, sameMessageGroups, type InspectTimelineEvent, type InspectTimelineMessage } from './FocusTrackMessages'
 import { focusSpeakerResolver, useFocusSpeakerResolver } from './FocusTimelineSpeaker'
 import { distinctExcerpt, narrowClipCaption } from '../lib/focus-clip-caption'
 import { focusQuestionTrail } from '../lib/focus-question-trail'
@@ -641,8 +641,20 @@ const FocusTimeTrack = memo(function FocusTimeTrack(props: FocusTimeTrackProps) 
   return <FocusTimeProjection row={props} source={source} />
 })
 
+// Text below a marker spans the whole clip. Only a film still needs the
+// changing left/right offsets of the free space on the upper line.
+const BELOW_MARKERS = { left: 0, right: 0, captionBelow: true }
 const NO_PLACEMENT = { left: '', width: '' }
 const EMPTY_MARKERS: ReturnType<typeof focusMessageMarkers> = []
+
+// The miniature belongs to the project even when a row is outside the
+// scrollport. Keep the moving ticks independent of its parked buttons.
+const MessageTicks = createContext(EMPTY_MARKERS)
+
+function MessageBand() {
+  const groups = useContext(MessageTicks)
+  return <path data-band="messages" d={groups.map(group => `M${group.anchorFraction * 100} 1v6`).join('')} />
+}
 
 type ProjectionProps = { row: FocusTimeTrackProps; source: ReturnType<typeof useTrackSource> }
 
@@ -676,19 +688,32 @@ function FocusTimeProjection({ row, source }: ProjectionProps) {
     if (row.observing) return layer(node, setSkipped, participant)
   }, [layer, row.observing, row.revealMatch, participant])
   const reveal = useCallback(() => setSkipped(false), [])
-  return <TrackSurface row={row} source={source} localClips={localClips} window={window} position={position}
-    skipped={skipped} trackLayer={trackLayer} reveal={reveal}
-    trackKey={participant && focusContextIdentityKey(participant.hostId, participant.id)} />
+  const markerRecords = localClips?.messages ?? source.trackRecords
+  const { now, scaleWidth } = row
+  // Record facts are checked when observed; the slowly refreshed playhead is not their arrival fence.
+  const messageIndex = useMemo(createFocusMessageIndex, [])
+  const messages = useMemo(() => markerRecords.length
+    ? messageIndex(markerRecords).query({ start: window.start, end: Math.min(window.end, Date.now()) })
+    : EMPTY_FOCUS_MESSAGES, [markerRecords, window, now, messageIndex])
+  const messageGroups = useMemo(() => messages.length ? focusMessageMarkers(messages, window, scaleWidth) : EMPTY_MARKERS, [messages, window, scaleWidth])
+  return <MessageTicks.Provider value={messageGroups}>
+    <TrackSurface row={row} source={source} localClips={localClips} window={window} position={position}
+      messages={messages} messageGroups={messageGroups}
+      skipped={skipped} trackLayer={trackLayer} reveal={reveal}
+      trackKey={participant && focusContextIdentityKey(participant.hostId, participant.id)} />
+  </MessageTicks.Provider>
 }
 
 type SurfaceProps = ProjectionProps & {
+  messages: readonly ConversationRecord[]
+  messageGroups: ReturnType<typeof focusMessageMarkers>
   localClips: ReturnType<ReturnType<typeof createFocusClipSelector>> | undefined
   trackKey: string | undefined
   window: FocusTimeWindow; position: number; skipped: boolean; reveal: () => void
   trackLayer: (node: HTMLDivElement | null) => void | (() => void)
 }
 
-const TrackSurface = memo(function TrackSurface({ row, source, localClips, window, position, skipped, trackLayer, reveal, trackKey }: SurfaceProps) {
+const TrackSurface = memo(function TrackSurface({ row, source, localClips, messages, messageGroups, window, position, skipped, trackLayer, reveal, trackKey }: SurfaceProps) {
   const { track, selected, nativeMessages, retainedWork, observing, now, scaleWidth, lanePath, laneProject, laneSummary,
     time, onSelect, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence } = row
   const { originalSource, trackHost, framesFor, agent, canonicalSessionId, name, trackRecords,
@@ -708,12 +733,6 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, windo
   const tracing = !!trackKey && recipients?.has(trackKey)
   const markerRecords = localClips?.messages ?? trackRecords
   useMailSource(trackKey, context?.access?.executionHostId ?? trackHost, canonicalSessionId ?? sessionId, markerRecords)
-  // Record facts are checked when observed; the slowly refreshed playhead is not their arrival fence.
-  const messageIndex = useMemo(createFocusMessageIndex, [])
-  const messages = useMemo(() => markerRecords.length
-    ? messageIndex(markerRecords).query({ start: window.start, end: Math.min(window.end, Date.now()) })
-    : EMPTY_FOCUS_MESSAGES, [markerRecords, window, now, messageIndex])
-  const messageGroups = useMemo(() => messages.length ? focusMessageMarkers(messages, window, scaleWidth) : EMPTY_MARKERS, [messages, window, scaleWidth])
   // Same-fact window replies must not cancel a pending hover. Only the displayed group's facts matter.
   const messageGroupVersion = useMemo(() => messageGroups.length && JSON.stringify(messageGroups.map(group => [group.startAt, group.endAt,
     group.records.map(record => [record.id, record.role, record.author?.kind, Boolean(record.input)])])), [messageGroups])
@@ -806,13 +825,13 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, windo
     }
     // Use the continuous strip below the markers if sharing their widest
     // gap with the poster would reduce the recap to a couple of letters.
-    if (insets && localClips && !clip?.cover) return { ...insets, captionBelow: true }
-    if (insets && clip && !clip.attachmentOnly) {
-      const pixels = width * scaleWidth / 100
-      const gap = pixels - insets.left - insets.right
-      if (pixels >= 52 && gap < (clip.cover ? 126 : 76)) return { ...insets, captionBelow: true }
-    }
-    return insets
+    if (!insets) return
+    const pixels = width * scaleWidth / 100
+    const gap = pixels - insets.left - insets.right
+    const below = localClips && !clip?.cover ||
+      clip && !clip.attachmentOnly && pixels >= 52 && gap < (clip.cover ? 126 : 76)
+    if (!below) return insets
+    return clip?.frames?.length ? { ...insets, captionBelow: true } : BELOW_MARKERS
   }
   const currentInsets = work ? labelInsets(work.left, work.width, currentCue) : undefined
   // A zoom can add or remove the first clip. Keep the same local origin
@@ -844,7 +863,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, windo
     {(segments.length > 0 || messageGroups.length > 0 || gapPosition !== undefined) && <TimelineBand>
       {segments.length > 0 && <path data-band="visits" d={segments.map(({ left, width }) =>
         width ? `M${left} 14h${width}` : `M${left} 12v4`).join('')} />}
-      {messageGroups.length > 0 && <path data-band="messages" d={messageGroups.map(group => `M${group.anchorFraction * 100} 1v6`).join('')} />}
+      {messageGroups.length > 0 && <MessageBand />}
       {gapPosition !== undefined && <path data-band="gap" d={`M${gapPosition} 8v5`} />}
     </TimelineBand>}
     <div className="recent-focus__track-content" ref={trackLayer} onFocusCapture={skipped ? reveal : undefined}>
@@ -924,15 +943,9 @@ const TrackSurface = memo(function TrackSurface({ row, source, localClips, windo
   if (!before.skipped || !after.skipped || before.row !== after.row || before.source !== after.source ||
       before.localClips !== after.localClips || before.trackLayer !== after.trackLayer) return false
   if (before.position !== after.position && [before.position, after.position].some(p => p >= 0 && p <= 100)) return false
-  const { workSegments, workIndex, trackRecords, workHistory, currentStart } = after.source
+  const { workSegments, workIndex, workHistory, currentStart } = after.source
   if (workIndex || after.row.track.segments.length || workHistory.coverage.gaps || currentStart !== null) return false
-  // A lone marker cannot split or merge. Its parked control only depends
-  // on membership in the window, including the exact boundary.
-  const markers = after.localClips?.messages ?? trackRecords
-  if (markers.length > 1) return false
-  const at = markers[0]?.recordedAt
-  if (at !== undefined && (at > after.row.now ||
-    (before.window.start <= at && at <= before.window.end) !== (after.window.start <= at && at <= after.window.end))) return false
+  if (!sameMessageGroups(before.messageGroups, after.messageGroups)) return false
   for (const { segment } of workSegments) {
     const start = segment.startAt
     if (start > after.row.now) continue

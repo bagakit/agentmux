@@ -4,7 +4,7 @@ import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
 import { EMPTY_FOCUS_MESSAGES } from '../lib/focus-timeline-records'
 import { TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { conversationItemRef } from '@agentmux/core/conversation'
-import { focusMessageVoice, focusMarkerLabelSpace, focusMessageMarkers } from '../lib/focus-message-markers'
+import { focusMessageVoice, focusMarkerLabelSpace, type FocusMessageMarker } from '../lib/focus-message-markers'
 import { memo, useContext, useMemo } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { conversationMessageEvidence, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
@@ -49,14 +49,6 @@ function messageDetails(records: readonly ConversationRecord[], byId: ReadonlyMa
   return story ? focusClipDetails(story, time) : undefined
 }
 
-// The speaker and its resolver are independent of the marker position.
-const TimelineAvatar = memo(function TimelineAvatar({ speaker, describe }: {
-  speaker: NonNullable<ConversationRecord['speaker']>; describe: FocusDescribeSpeaker
-}) {
-  return <FocusSpeakerAvatar speaker={speaker} identity={describe(speaker)} size={16} />
-})
-
-// Only mounted message controls need speaker and avatar subscriptions.
 function markerInput(record: ConversationRecord) {
   return !!record.input || record.kind === 'user-message'
 }
@@ -97,7 +89,7 @@ function markerLabel(message: ConversationRecord, name: string, clock: string, d
 type Cues = ReturnType<typeof focusMessageCues> | undefined
 
 // A marker's identity and reading text depend on its ordered members, never
-// on its x position. Retain only one projection. Overlapping groups from
+// on its x position. Retain only one projection. Groups from
 // successive windows must not accumulate against a still-live reader page.
 function createMarkerReader(name: string, time: FocusTimeFormatters, describe: FocusDescribeSpeaker, messagesById: Cues) {
   function prepareMarker(records: readonly ConversationRecord[], startAt: number, endAt: number) {
@@ -128,31 +120,47 @@ function createMarkerReader(name: string, time: FocusTimeFormatters, describe: F
     const image = messagesById?.size ? records.find(record => messagesById.get(record.id)?.image) : undefined
     const shot = image && messagesById?.get(image.id)
 
+    // Reuse the actual avatar and glyph subtree until its source or members
+    // change. The attachment cover still depends on this frame's geometry.
+    const Voice = voice && voiceIcon[voice]
+    const speaker = message.speaker!
+    const face = records.length === 2 ? <MessagePair records={records} /> : multiple ?
+      <span className="recent-focus__message-count" aria-hidden="true">{records.length > 99 ? '99+' : records.length}</span> : <>
+        {!shot && <span className="recent-focus__message-avatar">
+          <FocusSpeakerAvatar speaker={speaker} identity={describe(speaker)} size={16} />
+        </span>}
+        {Voice && <span className="recent-focus__voice-icon" aria-hidden="true"><Voice size={8} /></span>}
+      </>
     const aria = multiple
       ? `${records.length} conversation records in ${name} ${recordedRange}, including ${counts()}. Open recorded messages.`
       : markerLabel(message, name, time.clock(startAt), describe)
     return {
-      records, voice, groupVoice, action, direct, entry, shot, recordKind, recordedRange, aria,
+      records, voice, groupVoice, action, direct, entry, shot, recordKind, recordedRange, aria, face,
       ids: JSON.stringify(records.map(record => record.id)),
       rawIds: JSON.stringify(records.map(record => record.rawId)),
       refs: JSON.stringify(records.map(conversationItemRef))
     } as const
   }
   let previous = new Map<ConversationRecord, ReturnType<typeof prepareMarker>>()
-  return (groups: ReturnType<typeof focusMessageMarkers>) => {
+  return (groups: readonly FocusMessageMarker[]) => {
     const next = new Map<ConversationRecord, ReturnType<typeof prepareMarker>>()
-    for (const { records, startAt, endAt } of groups) {
+    const views = groups.map(({ records, startAt, endAt }) => {
       const key = records[0]!, prior = previous.get(key)
-      if (prior && sameMembers(prior.records, records)) next.set(key, prior)
-      else next.set(key, prepareMarker(records, startAt, endAt))
-    }
+      const view = prior && sameMembers(prior.records, records) ? prior : prepareMarker(records, startAt, endAt)
+      next.set(key, view)
+      return view
+    })
     previous = next
-    return next
+    return views
   }
 }
 
 function sameMembers(a: readonly ConversationRecord[], b: readonly ConversationRecord[]) {
   return a.length === b.length && a.every((record, i) => record === b[i])
+}
+
+export function sameMessageGroups(a: readonly FocusMessageMarker[], b: readonly FocusMessageMarker[]) {
+  return a === b || (a.length === b.length && a.every(({ records }, i) => sameMembers(records, b[i]!.records)))
 }
 
 export const FocusTrackMessages = memo(function FocusTrackMessages({ row, name, originalSource, messages, messageGroups, needsCues, messagesById, coverEdges, skipped }: {
@@ -164,7 +172,7 @@ export const FocusTrackMessages = memo(function FocusTrackMessages({ row, name, 
     onDismiss(id: string, exit?: React.MouseEvent<HTMLElement>): void
   }
   name: string; originalSource: boolean; messages: readonly ConversationRecord[]
-  messageGroups: ReturnType<typeof focusMessageMarkers>; needsCues: boolean
+  messageGroups: readonly FocusMessageMarker[]; needsCues: boolean
   messagesById: Cues; coverEdges: ReadonlyMap<string, number> | undefined
 }) {
   const { track, time, scaleWidth, observing, onPreview, onDismiss, onEvent } = row
@@ -192,10 +200,9 @@ export const FocusTrackMessages = memo(function FocusTrackMessages({ row, name, 
       data-message-id={message.id} data-timeline-at={startAt} data-message-at={startAt} data-message-through={endAt}
       aria-label={`${records.length} conversation records in ${name} at ${clock(startAt)}`}
       data-timeline-match={match} onClick={open} />
-    const view = views.get(message)!
+    const view = views[index]!
     const { recordedRange, recordKind, action, voice, groupVoice, direct, entry, shot } = view
     const speaker = message.speaker!
-    const Voice = voice && voiceIcon[voice]
     const anchorOffset = (anchorFraction - fraction) * scaleWidth
     // Share the empty space between markers. Labels never expand the
     // hit area or feed back into grouping and timestamp placement.
@@ -239,14 +246,11 @@ export const FocusTrackMessages = memo(function FocusTrackMessages({ row, name, 
         inspect(event.currentTarget, true, event.key === 'ArrowUp' ? -1 : 1)
       } : undefined}
       data-timeline-match={match} onClick={open}>
-      {records.length === 2 ? <MessagePair records={records} /> : multiple ?
-        <span className="recent-focus__message-count" aria-hidden="true">{records.length > 99 ? '99+' : records.length}</span> : <>
-        {shot && <span className="recent-focus__image-cut" aria-hidden="true">
-          {!sharedStill && shot.frames?.length ? <TimelineFilmStrip frames={shot.frames} /> : <ThemeFileImageIcon size={13} />}
-        </span>}
-        {!shot && <span className="recent-focus__message-avatar"><TimelineAvatar speaker={speaker} describe={describeMessageSpeaker} /></span>}
-        {Voice && <span className="recent-focus__voice-icon" aria-hidden="true"><Voice size={8} /></span>}
-      </>}{label && <span className="recent-focus__marker-label" data-side={label.side}
+      {!multiple && shot && <span className="recent-focus__image-cut" aria-hidden="true">
+        {!sharedStill && shot.frames?.length ? <TimelineFilmStrip frames={shot.frames} /> : <ThemeFileImageIcon size={13} />}
+      </span>}
+      {view.face}
+      {label && <span className="recent-focus__marker-label" data-side={label.side}
         aria-hidden="true" style={{ maxWidth: label.width }}>
         {entry?.text ? <FocusExcerpt text={entry.text} /> : action}
       </span>}
@@ -256,10 +260,6 @@ export const FocusTrackMessages = memo(function FocusTrackMessages({ row, name, 
 }, (before, after) => {
   // Park geometry only. Native Tab stops follow the exact current grouping.
   // The track reveals its visuals synchronously on focus or before scrolling in.
-  if (!before.skipped || !after.skipped || before.row !== after.row || before.name !== after.name ||
-      before.messagesById !== after.messagesById || before.messageGroups.length !== after.messageGroups.length) return false
-  return before.messageGroups.every(({ records }, index) => {
-    const next = after.messageGroups[index]!.records
-    return sameMembers(records, next)
-  })
+  return before.skipped && after.skipped && before.row === after.row && before.name === after.name &&
+    before.messagesById === after.messagesById && sameMessageGroups(before.messageGroups, after.messageGroups)
 })
