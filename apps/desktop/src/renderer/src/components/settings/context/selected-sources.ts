@@ -1,10 +1,13 @@
-import type { ContextSource, HumanSource } from '@agentmux/core'
+import type { ContextSource } from '@agentmux/core'
 import { readContext } from '../../../lib/context-observation'
-import { api } from '../../../lib/api'
+import { readContextPage } from './useContextRead'
 import { sourceKey } from '../../../lib/context-source'
 
-export async function readSavedSource(source: ContextSource): Promise<HumanSource> {
-  const { sources } = await api.userContext.call('context.sources', { source })
+// Only pinned source rows need timing capabilities. Grant previews keep the basic read.
+export async function readSavedSource(source: ContextSource, timingReader?: () => boolean) {
+  const { sources } = await readContextPage('context.sources', {
+    source, ...(timingReader && { includeCapabilities: true, acceptCapabilities: ['scheduled-history'] })
+  }, timingReader ?? (() => true))
   const current = sources[0]
   if (!current || sourceKey(current.source) !== sourceKey(source)) throw new Error('Saved source unavailable.')
   return current

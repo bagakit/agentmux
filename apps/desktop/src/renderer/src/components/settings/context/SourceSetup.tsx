@@ -109,6 +109,7 @@ export function PolicyControls({ confirmed, value, onChange, creating, document 
       <small>{mode === 'off' ? 'Pause personal collection. Keep saved history.' :
         mode === 'background' ? !automatic ? 'This Host has not confirmed automatic checks.' :
           document ? 'This Host checks the latest edit automatically.' : automaticCheckHelp :
+        creating && !confirmed?.length ? 'Automatic checks are unconfirmed. Saving now uses On demand.' :
         immediate ? 'Collect once now. Use Collect now when you want an update.' :
         automatic ? 'Use Collect now, or choose Automatic to check about once a minute while this Host runs.' :
           archiveOnly ? 'Use Collect now or the CLI. Automatic checks are unavailable on this Host.' :
@@ -178,6 +179,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   const draftOwner = useRef<VerifiedAccount | undefined>(original ?
     { account: { adapterId: original.adapterId, accountId: original.accountId }, fromFile: original.fromFile } : previous)
   const [mismatch, setMismatch] = useState(false)
+  const editedDraft = useRef<PendingSourceSetup | null>(null)
   function retain(next: { document?: boolean; chats?: Map<string, Conversation>; manual?: string | undefined; policy?: NewSourcePolicy }, flush = false) {
     if (!verified) return
     const choices = next.chats ?? chats
@@ -191,9 +193,10 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
     const settings = newSourcePolicy(preferences, asDocument ? documentCapabilities : connector?.capabilities)
     const hasEdit = choices.size || !!input || asDocument || settings.retention !== defaultPolicy.retention ||
       !settings.enabled || preferences.continuous !== undefined || preferences.initialHistory !== undefined
-    edit(hasEdit ? { ...verified.account, fromFile: verified.fromFile, policy: settings,
+    editedDraft.current = hasEdit ? { ...verified.account, fromFile: verified.fromFile, policy: settings,
       ...(asDocument && { document: true as const }), ...(input && { manual: input }),
-      chats: Array.from(choices.values(), ({ channelId, name }) => ({ channelId, ...(name && { name }) })) } : null, flush)
+      chats: Array.from(choices.values(), ({ channelId, name }) => ({ channelId, ...(name && { name }) })) } : null
+    edit(editedDraft.current, flush)
   }
   useLayoutEffect(() => {
     if (active) return
@@ -210,6 +213,7 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
     setConfirmed(new Map())
     setMismatch(false)
     draftOwner.current = undefined
+    editedDraft.current = null
     edit(null, true)
   }
   const { connectors, error, reload, observe } = useContext(PolicyCatalog)!
@@ -225,6 +229,15 @@ export function AddSource({ active, previous, initialAdapter, initialAccountId, 
   const sourceAdapterId = document ? declaration?.id : account?.adapterId
   const documentCapabilities = supportsDocuments ? connectors?.find(item => item.adapterId === declaration?.id)?.capabilities : undefined
   const capabilities = document ? documentCapabilities : connector?.capabilities
+  // An ID may be entered before the Host replies. Keep this editor's draft in
+  // sync with the defaults it now shows, never a restored or superseding draft.
+  useLayoutEffect(() => {
+    if (!active || !verified || action.saving || !capabilities || !pending || pending !== editedDraft.current) return
+    const settings = newSourcePolicy(policy, capabilities)
+    if (settings.continuous === pending.policy.continuous && settings.initialHistory === pending.policy.initialHistory) return
+    editedDraft.current = { ...pending, policy: settings }
+    edit(editedDraft.current)
+  }, [active, verified, action.saving, capabilities, pending, policy, edit])
   const valid = document ? supportsDocuments && (!id || declaration.channel.test(id)) &&
     [...chats.keys()].every(token => declaration.channel.test(token)) :
     !id || account && validChannelId(account.adapterId, id)

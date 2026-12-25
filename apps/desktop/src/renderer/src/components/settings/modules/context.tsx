@@ -26,7 +26,8 @@ export const humanAdapterSettingsModules = humanAdapters.map(adapter => ({
 
 export const contextSourcesSettingsModule = {
   id: 'context-sources', branch: 'Human Context', group: 'human-context', archetype: 'console',
-  title: 'Sources', description: 'Manage sources on this Host and choose what to collect.',
+  title: 'Sources', wideContent: true,
+  description: 'New sources collect automatically when supported. Existing sources keep their settings.',
   icon: semanticIconComponent('object.human-context'),
   keywords: 'human sources context channels sync collection history backfill retention 个人上下文 回填 留存 个人数据源 来源 同步 采集 渠道',
   savedSummary: () => 'Personal sources, retention and saved history',

@@ -5,9 +5,26 @@ import { isTransientContextError, readContext } from '../../../lib/context-obser
 import { invalidRequest, sourceKey } from '../../../lib/context-source'
 import { api } from '../../../lib/api'
 
+type ReadMethod = 'context.events' | 'context.read' | 'context.connectors' | 'context.accounts' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item'
+
+export function readContextPage<M extends ReadMethod>(method: M, input: UserContextParamsMap[M], current: () => boolean) {
+  return api.userContext.call(method, input).catch(error => {
+    // An older directory reader may reject the projection. Keep the exact filter and cursor.
+    if (!invalidRequest(error) || !current()) throw error
+    if (method === 'context.item' && 'presentation' in input) {
+      const { presentation: _, ...original } = input
+      return api.userContext.call(method, original as UserContextParamsMap[M])
+    }
+    if (method === 'context.connectors' && 'acceptCapabilities' in input) return api.userContext.call(method, {} as UserContextParamsMap[M])
+    if (method !== 'context.sources' || !('includeCapabilities' in input)) throw error
+    const { acceptCapabilities, includeCapabilities, ...original } = input
+    return api.userContext.call(method, original as UserContextParamsMap[M])
+  })
+}
+
 /** Retire late replies when leaving a page or choosing another source, filter or record. */
 // Subscription inventory has delivery revisions and is read through useDeliveryPage.
-export function useContextRead<M extends 'context.events' | 'context.read' | 'context.connectors' | 'context.accounts' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item'>(
+export function useContextRead<M extends ReadMethod>(
   active: boolean, method: M, input: UserContextParamsMap[M] | undefined,
   options?: { refreshKey?: number; source?: ContextSource }
 ) {
@@ -35,18 +52,7 @@ export function useContextRead<M extends 'context.events' | 'context.read' | 'co
         (change.kind === 'activity' && method === 'context.history' && 'recent' in input && input.recent === true)
     } : undefined, async current => {
       try {
-        const page = await api.userContext.call(method, input).catch(error => {
-          // An older directory reader may reject the projection. Keep the exact filter and cursor.
-          if (!invalidRequest(error) || !current()) throw error
-          if (method === 'context.item' && 'presentation' in input) {
-            const { presentation: _, ...original } = input
-            return api.userContext.call(method, original as UserContextParamsMap[M])
-          }
-          if (method === 'context.connectors' && 'acceptCapabilities' in input) return api.userContext.call(method, {} as UserContextParamsMap[M])
-          if (method !== 'context.sources' || !('includeCapabilities' in input)) throw error
-          const { acceptCapabilities, includeCapabilities, ...original } = input
-          return api.userContext.call(method, original as UserContextParamsMap[M])
-        })
+        const page = await readContextPage(method, input, current)
         if (!current(directory && 'sources' in page ? page.sources.map(row => sourceKey(row.source)) : undefined)) return
         if ('subscription' in page) source = sourceKey(page.subscription.source)
         setResult({ key, page })

@@ -62,7 +62,7 @@ export function SourceAction({ detail, children, icon, ...button }: ButtonProps 
   const hint = useHint(children, detail)
   return <>
     <Button {...button} {...hint.props} onClick={event => { hint.close(); button.onClick?.(event) }}>
-      {icon && <SemanticIcon name={icon} size={14} aria-hidden="true" />}{children}
+      {icon && <SemanticIcon name={icon} size={14} aria-hidden="true" />}<span>{children}</span>
     </Button>
     {hint.content}
   </>

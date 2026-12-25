@@ -3,7 +3,7 @@ import { ContextSyncStatus } from '../../ContextSyncStatus'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
-import { SearchInput, TextInput } from '@agentmux/client-ui/input'
+import { SearchInput, Switch, TextInput } from '@agentmux/client-ui/input'
 import { supportsPersonalChecks } from '@agentmux/core/context-capabilities'
 import type { ContextSource, HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import type { PendingSourceSetup } from '../../../../../shared/source-setup-draft'
@@ -41,12 +41,20 @@ function selections(rows: readonly Selection[] = []) {
   return new Map(rows.map(item => [sourceKey(item.source), item]))
 }
 
+type ListedSource = UserContextResultMap['context.sources']['sources'][number]
 type Check = UserContextResultMap['context.collect']
 
 function PageResult({ received, written }: NonNullable<Check['page']>) {
   return <strong data-collection-page>{!received ? <SourceHint label="No records returned"
     detail="This page was empty. The source may have older records. Check earlier dates where supported." />
     : received + ' received · ' + (written ? written + ' new or updated' : 'No changes')}</strong>
+}
+
+function shortCheck(at: number) {
+  const date = new Date(at)
+  if (Number.isNaN(date.getTime())) return 'Unknown'
+  const pair = (n: number) => String(n).padStart(2, '0')
+  return pair(date.getMonth() + 1) + '/' + pair(date.getDate()) + ' ' + pair(date.getHours()) + ':' + pair(date.getMinutes())
 }
 
 function sourceLabel({ displayName, source: { channelId } }: HumanSource) {
@@ -62,13 +70,13 @@ function SourceCoordinates({ source }: { source: ContextSource }) {
 
 function SourceTitle({ item, distinguish, document }: { item: HumanSource; distinguish: boolean; document: boolean }) {
   const { source, displayName } = item
-  const connector = <><HumanConnectorIcon adapterId={source.adapterId} size={13} />{humanConnectorName(source.adapterId)}</>
+  const connector = <><HumanConnectorIcon adapterId={source.adapterId} size={14} /><span>{humanConnectorName(source.adapterId)}</span></>
   return <ConversationIdentity source={source} mark={<ConversationAvatar name={displayName} />}
-    title={displayName ? <bdi>{displayName}</bdi> : <>
+    title={displayName ? <bdi title={displayName}>{displayName}</bdi> : <>
       {document ? 'Document' : 'Conversation'} <bdi className="source-id">{sourceLabel(item)}</bdi>
     </>}>
     {distinguish ? <div className="source-provider">{connector}</div> : <details>
-      <summary>{connector}</summary>
+      <summary aria-label={humanConnectorName(source.adapterId)} title={humanConnectorName(source.adapterId)}>{connector}</summary>
       <SourceCoordinates source={source} />
     </details>}
   </ConversationIdentity>
@@ -77,12 +85,12 @@ function SourceTitle({ item, distinguish, document }: { item: HumanSource; disti
 function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
   selecting: boolean
   distinguish: boolean
-  item: UserContextResultMap['context.sources']['sources'][number]
+  item: ListedSource
   receipt: SavedReceipt | undefined
   selected: boolean
   onCreated(item: SavedSource): void
   openAccounts(): void
-  onCommitted(before: HumanSource, after: HumanSource): void
+  onCommitted(before: ListedSource, after: HumanSource): void
   onSelect(item: HumanSource, selected: boolean): void
   visible: boolean
   pinned: boolean
@@ -189,6 +197,10 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
     : retention === 'metadata' ? 'Keep sender, time, ID and type. To keep text, choose Full message in Edit source before collecting.'
     : !canBackfill ? 'Keep the text of newly collected messages.'
     : 'Keep the text of newly collected messages. Use Backfill dates to collect earlier messages again.'
+  const subject = sourceLabel(item) + (distinguish ? ' · ' + source.channelId + ' · ' + source.accountId : '')
+  const collectLabel = issue ? 'Retry page' : more ? 'Collect next page' : pendingRange ? 'Resume backfill' : 'Collect now'
+  const historyLabel = tool === 'history' ? 'Close history' : 'History'
+  const moreLabel = expanded ? 'Less' : selecting ? 'Manage' : 'More'
   const checkHint = pendingRange ? 'Read one page of the pending date range. Regular collection keeps its place.'
     : document ? 'Check the most recent edit. No document text is read.'
     : more ? 'Read the next page for the same period. A page can be empty even when more are available.'
@@ -206,45 +218,53 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
           checked={selected} onChange={event => onSelect(item, event.target.checked)} />
         <SourceTitle item={item} document={document} distinguish={distinguish} />
       </div>
-      <div className="source-facts">
-        {distinguish && <SourceCoordinates source={source} />}
-        <strong className="context-source-state" data-enabled={scheduled && !issue && !pendingRange && automatic}>
-          <SourceAction icon="action.edit" detail={timingHelp + ' Edit collection timing for this source.'}
-            aria-label={'Edit collection timing · ' + timing + ' · ' + sourceLabel(item) + (distinguish ? ' · ' + source.channelId + ' · ' + source.accountId : '')}
-            aria-expanded={tool === 'policy'} disabled={action.saving || changed}
-            onClick={() => choose('policy')}>{timing}</SourceAction>
-        </strong>
-        <p className="source-policy-line"><SourceHint label={retentionTitles[retention]} detail={keepHint} /></p>
-        <p data-collection-status role="status" hidden={selecting && !issue && !page && !more && !pendingRange && !unconfirmed}>
-          {page && <><PageResult {...page} /> · </>}
-          {unconfirmed && 'Automatic checks unconfirmed · '}
-          {scheduled && pendingRange && 'Waiting for backfill · '}
-          {item.collectedAt === null ? 'No successful check yet' : <>Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
-          {document && ' · Latest edit only'}{more && ' · More available'}
-        </p>
-        {item.savedSpan && <details className="saved-coverage">
-          <summary>{savedSpanLabel(item.savedSpan, true)}</summary>
-          <SavedSpan span={item.savedSpan} />
-        </details>}
-        {item.savedSpan === null && <SavedSpan span={null} />}
-      </div>
+      <strong className="context-source-state" aria-live="polite" data-enabled={scheduled && !issue && !pendingRange && automatic}>
+        {enabled && (automatic || scheduled) && <Switch checked={scheduled} aria-label={'Automatic collection · ' + subject}
+          title={editing ? 'Finish editing this source first.' : scheduled ? 'Switch to on-demand collection' : automaticCheckHelp}
+          disabled={editing || tool === 'cancel'} aria-disabled={action.saving || undefined}
+          onChange={() => { if (!action.saving) save({ enabled, continuous: !scheduled, retention }) }} />}
+        <SourceAction detail={timingHelp + ' Edit collection timing for this source.'}
+          aria-label={'Edit collection timing · ' + timing + ' · ' + subject}
+          aria-expanded={tool === 'policy'} disabled={action.saving || changed}
+          onClick={() => choose('policy')}>{timing}</SourceAction>
+      </strong>
+      <p className="source-policy-line"><SourceHint label={document ? 'Latest edit' : retentionTitles[retention]} detail={keepHint} /></p>
+      <span className="source-checked" title={item.collectedAt === null ? 'No successful check yet' : 'Last successful check ' + new Date(item.collectedAt).toLocaleString()}>
+        {item.collectedAt === null ? 'Not yet' : shortCheck(item.collectedAt)}
+      </span>
       <fieldset disabled={action.saving || changed} className="context-actions source-row-actions" data-expanded={expanded || undefined}>
         {enabled && <SourceAction detail={issue ? 'Retry the original check. ' + checkHint : checkHint}
-          icon="action.download" className="source-collect" data-attention={!!issue || !!pendingRange || undefined} onClick={() => collect()}>
-          {issue ? 'Retry page' : more ? 'Collect next page' : pendingRange ? 'Resume backfill' : 'Collect now'}
+          icon="action.download" className="source-collect" data-short={issue ? 'Retry' : more ? 'Next' : pendingRange ? 'Resume' : undefined}
+          aria-label={collectLabel + ' · ' + subject} data-attention={!!issue || !!pendingRange || undefined} onClick={() => collect()}>
+          {collectLabel}
         </SourceAction>}
-        <SourceAction icon="object.history" detail={tool === 'history' ? 'Close the local history viewer.' : 'Read saved records on this Host without contacting the platform.'}
-          aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</SourceAction>
-        <SourceAction icon="toolkit.key" detail={onDemand
+        <SourceAction icon="object.history" aria-label={historyLabel + ' · ' + subject} detail={tool === 'history' ? 'Close the local history viewer.' : 'Read saved records on this Host without contacting the platform.'}
+          aria-expanded={tool === 'history'} onClick={() => choose('history')}>{historyLabel}</SourceAction>
+        <SourceAction icon="toolkit.key" aria-label={'Share with Mote… · ' + subject} detail={onDemand
           ? `Share saved history for chosen dates. ${humanConnectorName(source.adapterId)} cannot run live Hooks.`
           : 'Review the Mote, reading level and dates before granting access. Hooks are configured separately.'}
           onClick={() => onGrant(item)}>Share with Mote…</SourceAction>
-        <Button className="source-more" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-          {expanded ? 'Less' : selecting ? 'Manage' : 'More'}
+        <Button className="source-more" aria-label={moreLabel + ' · ' + subject} title={moreLabel} aria-expanded={expanded} onClick={() => expand(!expanded)}>
+          <SemanticIcon name="action.more" size={16} aria-hidden="true" /><span>{moreLabel}</span>
         </Button>
       </fieldset>
     </div>
-    {range && <p>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
+    {distinguish && <SourceCoordinates source={source} />}
+    <div className="source-facts" hidden={!expanded && !page && !issue && !pendingRange && !unconfirmed && !receipt && !changed}>
+      <p data-collection-status role="status" hidden={selecting && !expanded && !issue && !page && !more && !pendingRange && !unconfirmed}>
+        {page && <><PageResult {...page} /> · </>}
+        {unconfirmed && 'Automatic checks unconfirmed · '}
+        {scheduled && pendingRange && 'Waiting for backfill · '}
+        {item.collectedAt === null ? 'No successful check yet' : <>Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
+        {document && ' · Latest edit only'}{more && ' · More available'}
+      </p>
+      {item.savedSpan && <details className="saved-coverage">
+        <summary>{savedSpanLabel(item.savedSpan, true)}</summary>
+        <SavedSpan span={item.savedSpan} />
+      </details>}
+      {item.savedSpan === null && <SavedSpan span={null} />}
+    </div>
+    {range && <p hidden={!pendingRange && !expanded}>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
     {issue && <p role="alert">{issue}</p>}
     {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
       <Button onClick={() => { setBase(item.revision); action.resolve() }}>Keep draft on current revision</Button>
@@ -311,7 +331,7 @@ function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, ret
     {action.error && <p role="alert">{action.error}</p>}
     <div className="source-help" ref={outlet} />
     {action.saving && <p role="status">Waiting for the Host…</p>}
-    {action.state === 'saved' && !issue && !check && <p role="status">Updated on this Host.</p>}
+    {action.state === 'saved' && expanded && !issue && !check && <p role="status">Updated on this Host.</p>}
     </li>
   </SourceHintScope.Provider>
 }
@@ -396,7 +416,8 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     })
   }, [page, active, saved])
   // Edits and collection update the same page used for filtering, even if the row unmounts.
-  function committed(before: HumanSource, item: HumanSource) {
+  function committed(before: ListedSource, item: HumanSource) {
+    const current = before.capabilities ? { ...item, capabilities: before.capabilities } : item
     const key = sourceKey(item.source)
     update(list => ({ ...list, sources: list.sources.map(row =>
       row.revision === before.revision && sourceKey(row.source) === key ? { ...item, ...(row.capabilities && { capabilities: row.capabilities }) } : row) }))
@@ -404,7 +425,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       const receipt = previous.get(key)
       if (!receipt || receipt.current && receipt.current.revision !== before.revision) return previous
       const retention = before.retention !== item.retention ? item.retention : receipt.retention
-      return new Map(previous).set(key, observedReceipt(receipt, item, retention))
+      return new Map(previous).set(key, observedReceipt(receipt, current, retention))
     })
     if (before.retention !== item.retention || before.displayName !== item.displayName)
       setSelected(previous => previous.has(key) ? new Map(previous).set(key, grantSelection(item)) : previous)
@@ -466,7 +487,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         if (!entry || !current()) return
         let result: Receipt
         try {
-          result = observedReceipt(entry, await readSavedSource(entry.source))
+          result = observedReceipt(entry, await readSavedSource(entry.source, current))
         } catch (cause) { result = { ...entry, error: presentError(cause) } }
         if (current()) setSaved(previous => previous.get(key) === entry ? new Map(previous).set(key, result) : previous)
       })
@@ -477,7 +498,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     filter('')
     move(cursor)
   }
-  return <SourcePolicies><div className="settings-pane-stack context-settings">
+  return <SourcePolicies><div className="settings-pane-stack context-settings" data-source-directory={!adding || undefined}>
     {issue && <div role="alert">{issue} <Button onClick={() => void session.retry().catch(() => {})}>Retry draft</Button></div>}
     {adding ? <AddSource active={active} edit={edit} pending={draft?.adding ?? null} initialAdapter={navigationRequest?.field} initialAccountId={navigationRequest?.humanAccountId}
       initialFile={navigationRequest?.humanAccountFile} previous={recent}
@@ -549,6 +570,9 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         <p>The first check uses your starting range. When available, choose all history or the last 7 days. Each check reads one page. A successful check can return no records. Counts apply to that page only.
           Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>
       </details>}
+      {!!visible.size && <div className="source-columns" aria-hidden="true">
+        <span>Source</span><span>Auto collect</span><span>Keep</span><span>Last check</span><span>Actions</span>
+      </div>}
       <ul>{[...rows].map(([key, item]) =>
         <SourceRow distinguish={duplicate.has(sourceLabel(item))} selecting={selected.size > 0} key={key} item={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
           onCreated={value => { filter(''); created([savedReceipt(value)]) }}
