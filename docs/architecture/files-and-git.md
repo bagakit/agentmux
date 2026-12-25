@@ -21,6 +21,8 @@ Mote 归档由 [`ScratchTopics`](../../apps/host/src/mote-resources.ts) 从同�
 
 归档与恢复经 [ScratchTopics](../../apps/host/src/mote-resources.ts)使用同一物理目录下稳定的 `.agentmux/mote-state.lock`。归档文件仍沿上面的 File CAS 原子发布，目录读取直接观察原文件。[空间受理](spatial-state.md#mote-目录视图与晋升受理)说明这把锁何时与 Core 提交交接。
 
+Desktop 的 Source 文件工作台统一处理发送前的本地检查点。发送后只由对应请求的原回执结清，检查过程补充信息不能改变原请求归属。文件新建没有可回查的操作 ID，路径操作沿用既有的 operationId 和原件检查。文件来源的文档键由共享解析器还原展示工作区，备份导出和编辑器使用同一规则。恢复旧文稿只把正文加入已有的草稿列表，当前编辑器继续持有读写来源与修订。
+
 ## 移动与改名
 
 - **本机原子移动。** `WorkspaceFiles.move` 在 macOS 上调用随 Desktop 分发的 helper `resources/bin/agentmux-workspace-move`。
