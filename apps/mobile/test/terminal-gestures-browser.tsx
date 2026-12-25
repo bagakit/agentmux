@@ -1,12 +1,14 @@
 import { fixtureEpoch as _tailRefreshFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { createRoot } from 'react-dom/client'
 import { Terminal } from '@xterm/xterm'
+import { mountThemeRuntime } from '@agentmux/client-ui/theme'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxClientEvent, AgentMuxRunAttachment, AgentMuxAgentWriteInput } from '@agentmux/core'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { MobileTerminalViewer } from '../src/terminal/MobileTerminalViewer'
 import '../src/mobile.css'
+import '../src/navigation/shell.css'
 import '@agentmux/client-ui/styles.css'
 
 // Only the SDK transport is controlled; production Viewer, reader, control,
@@ -49,12 +51,16 @@ const client = {
   },
   async resizeAgent(...args: unknown[]) { calls.push({ method: 'resizeAgent', args }); throw new Error('A reading gesture must not resize the PTY') }
 } as unknown as AgentMuxHostedClient
+const releaseTheme = mountThemeRuntime(window)
 const root = createRoot(document.getElementById('root')!)
-const render = (visible = true) => root.render(<div className="mobile-app"><header className="mobile-header"><span /><div className="mobile-brand">AgentMux</div><span /></header>
-  <div className="mobile-context">会话 / 终端</div><main className="mobile-terminal-panel" hidden={!visible}>
+const render = (visible = true) => root.render(<div className="mobile-app"><div className="mobile-primary-pane">
+  <header className="mobile-header"><span /><div className="mobile-brand">AgentMux</div><span /></header>
+  <main className="mobile-main"><section className="mobile-terminal-panel" hidden={!visible}>
     <MobileTerminalViewer client={client} agentSessionId={session.agentSessionId} connection={{ state: 'connected', message: 'Connected' }}
       platform={createBrowserPlatform({ clipboard: { async writeText(text) { copies.push(text) } } })} visible={visible} />
-  </main><nav className="mobile-navigation"><button>Goals</button><button>Topics</button><button>Mote</button><button>Focus</button><button>Space</button></nav></div>)
+  </section></main>
+  <div className="mobile-navigation-bar"><nav className="mobile-navigation"><button>Goals</button><button>Topics</button><button>Mote</button><button>Focus</button><button>Space</button></nav></div>
+</div></div>)
 render()
 const facts = () => {
   const canvas = document.querySelector<HTMLElement>('.mobile-terminal-canvas')!, screen = document.querySelector<HTMLElement>('.xterm-screen')!
@@ -95,7 +101,7 @@ Object.assign(window, { terminalGestureScene: {
   select() { terminal!.select(0, terminal!.buffer.active.viewportY, 12) },
   output: () => output('Additional live output\r\n'),
   hide: () => render(false), show: () => render(true),
-  unmount() { if (mounted) root.unmount(); mounted = false },
+  unmount() { if (mounted) { root.unmount(); releaseTheme() }; mounted = false },
   // Mutable counters are only fixture observation. No terminal operation is invoked here.
   clearCalls() { calls.length = 0 }
 } })

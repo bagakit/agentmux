@@ -485,3 +485,56 @@ it('leaf callback failure reports its original error after releasing all indepen
   await expect.poll(() => f.inFlight()).toBe(0)
   carrierFact({ kind: 'leaf-throw-cleanup', originalError: originalError.message, beforeDispose: 3, afterDispose: 0 })
 })
+
+it('prepares a single authenticated Relay with no RPC until the original Hosted reader takes it', async () => {
+  const f = await actualRelayOwner()
+  const before = f.handshakes(), requests = f.requests.length
+  const relayOpening = relayLeaf.prepareAgentMuxRpcRelay(f.options)
+  f.cleanup(() => relayOpening.dispose())
+  await expect.poll(f.handshakes).toBe(before + 1)
+  expect(f.requests).toHaveLength(requests)
+  const port = new HostedRelayRpcPort({ ...f.options, relayOpening })
+  f.cleanup(() => port.dispose())
+  const { owner } = await port.forward('runtime.owner.identity', {})
+  relayOpening.dispose()
+  expect((await port.forward('runtime.owner.identity', {})).owner).toEqual(owner)
+  expect(f.handshakes()).toBe(before + 1)
+  expect(f.requests.slice(requests).map(r => r.frame.method)).toEqual(['runtime.owner.identity', 'runtime.owner.identity'])
+  const next = new HostedRelayRpcPort({ ...f.options, relayOpening })
+  f.cleanup(() => next.dispose())
+  await next.forward('runtime.owner.identity', {})
+  expect(f.handshakes()).toBe(before + 2)
+})
+
+it('discards a prepared Relay on device replacement and on cancellation before dispatch', async () => {
+  const f = await actualRelayOwner()
+  const requests = f.requests.length
+  const relayOpening = relayLeaf.prepareAgentMuxRpcRelay(f.options)
+  f.cleanup(() => relayOpening.dispose())
+  const pending = f.sockets.at(-1)!
+  await expect.poll(() => pending.readyState).toBe(WebSocket.OPEN)
+  const port = new HostedRelayRpcPort({ ...f.options, keyPair: generateKeyPair(), relayOpening })
+  f.cleanup(() => port.dispose())
+  await port.forward('runtime.owner.identity', {})
+  await expect.poll(() => pending.readyState).toBe(WebSocket.CLOSED)
+  const unused = new HostedRelayRpcPort({ ...f.options, relayOpening: relayLeaf.prepareAgentMuxRpcRelay(f.options) })
+  const last = f.sockets.at(-1)!
+  await expect.poll(() => last.readyState).toBe(WebSocket.OPEN)
+  await unused.dispose()
+  await expect.poll(() => last.readyState).toBe(WebSocket.CLOSED)
+  expect(f.requests.slice(requests)).toHaveLength(1)
+})
+
+it('retires a stale speculative Relay before the first dispatch even if the page timer was suspended', async () => {
+  const f = await actualRelayOwner(), before = f.handshakes()
+  const relayOpening = relayLeaf.prepareAgentMuxRpcRelay(f.options)
+  f.cleanup(() => relayOpening.dispose())
+  await expect.poll(f.handshakes).toBe(before + 1)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6_000)
+  const port = new HostedRelayRpcPort({ ...f.options, relayOpening })
+  f.cleanup(() => port.dispose())
+  try {
+    await port.forward('runtime.owner.identity', {})
+    expect(f.handshakes()).toBe(before + 2)
+  } finally { clock.mockRestore() }
+})

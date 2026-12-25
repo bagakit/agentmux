@@ -1,9 +1,11 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
+import { SearchAddon } from '@xterm/addon-search'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { deferred, session } from './conversation-fixture'
 import { hasMobileTerminal } from '../src/conversation/mobile-conversation-client'
+import { createBrowserPlatform } from '../src/platform/browser'
 import { MobileTerminalViewer } from '../src/terminal/MobileTerminalViewer'
 
 // Keep the production viewer, reader, queue and input owner together. Expose
@@ -59,7 +61,7 @@ afterEach(async () => {
 function viewer() {
   const node = document.createElement('div'); document.body.appendChild(node)
   const root = createRoot(node); roots.push(root)
-  const platform = { copyText: async () => true, overlayContainer: () => document.body } as Parameters<typeof MobileTerminalViewer>[0]['platform']
+  const platform = createBrowserPlatform({ overlayContainer: () => document.body, clipboard: { async writeText() {} } })
   const render = async (client: Partial<ReturnType<typeof port>> | null, id: string, visible = true, targetRuntimeId?: string | null) =>
     act(async () => root.render(<MobileTerminalViewer client={client as unknown as AgentMuxHostedClient | null} agentSessionId={id}
       platform={platform} visible={visible} targetRuntimeId={targetRuntimeId} connection={{ state: 'connected', message: '原连接' }} />))
@@ -85,6 +87,31 @@ it('starts B while A opens, then serializes only the returning A behind its own 
   expect(view.frame()).toBe('sourceA')
   expect(c.reattachAgent.mock.calls.map(([id]) => id)).toEqual(['A', 'B', 'A'])
   expect(c.listeners.size).toBe(1)
+})
+
+it('keeps search input local on failure and never carries the query to a namesake member', async () => {
+  const source = port(), member = port('member'), view = viewer()
+  await view.render(source, 'A')
+  await view.click('.mobile-terminal-mode')
+  await view.click('[aria-label="查找终端输出"]')
+  const field = () => view.node.querySelector<HTMLInputElement>('input[type="search"]')
+  vi.spyOn(SearchAddon.prototype, 'findNext').mockImplementationOnce(() => { throw new Error('unavailable') })
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), 'sourceA')
+    field()!.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => { field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(view.node.querySelector('output')?.textContent).toBe('查找失败')
+  expect(view.frame()).toBe('sourceA')
+  expect(view.node.querySelector('[aria-label="终端输入"]')).toBeTruthy()
+  expect(source.reattachAgent).toHaveBeenCalledOnce()
+  expect(source.writeAgent).not.toHaveBeenCalled()
+  expect(source.resizeAgent).not.toHaveBeenCalled()
+  await view.render(member, 'A', true, 'member')
+  expect(field()).toBeNull()
+  await view.click('[aria-label="查找终端输出"]')
+  expect(field()?.value).toBe('')
+  expect(view.frame()).toBe('memberA')
 })
 
 it('separates namesake member bytes and unknown input from the disconnected Source', async () => {

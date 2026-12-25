@@ -392,3 +392,65 @@ it('actual main clears an old update metadata observation when explicit retry se
   expect(owner.snapshot().record).toEqual(record)
   expect(document.querySelector('.mobile-app')).toBeNull()
 })
+
+it.each(['take', 'focus', 'storage', 'different gateway', 'download failure'] as const)(
+  'standalone bounds the original handshake while the SDK is held (%s)', async scenario => {
+    const prepare = vi.fn(() => ({ dispose: vi.fn() }))
+    vi.doMock('@agentmux/core/public-rpc-relay', async original => ({ ...await original<object>(), prepareAgentMuxRpcRelay: prepare }))
+    const here = new URL('https://mobile.example.test/')
+    vi.stubGlobal('location', here)
+    try {
+      const { getDeviceWorkface } = await import('../src/recovery/device-workface')
+      const owner = getDeviceWorkface()
+      await owner.confirmHost({ origin: here.origin, hostId: offer().serverId, runtimeId: 'original-runtime',
+        deviceKeyFingerprint: fileUploadRevision(ports.pair.publicKey) })
+      if (scenario !== 'focus') await owner.updateNavigation({ selectedSessionId: 'session-original', panel: 'conversation', hostUrl: '' })
+      const route = offer()
+      if (scenario === 'different gateway') route.relay.endpoint = 'other.example.test'
+      localStorage.setItem(OFFER, JSON.stringify(route))
+      vi.resetModules()
+      connected()
+      vi.doMock('../src/mobile-client', async original => {
+        await clientGate.promise
+        if (scenario === 'download failure') throw Error('interrupted download')
+        return original()
+      })
+      document.body.innerHTML = '<div id="root"></div><div id="mobile-overlays"></div>'
+      await act(async () => { await import('../src/standalone') })
+      if (scenario !== 'different gateway') await wait(() => expect(prepare).toHaveBeenCalledOnce())
+      expect(ports.connect).not.toHaveBeenCalled()
+      const opening = prepare.mock.results[0]?.value
+      if (scenario === 'storage') {
+        window.dispatchEvent(new StorageEvent('storage', { key: DEVICE_WORKFACE_KEY }))
+        expect(opening.dispose).toHaveBeenCalled()
+      }
+      await act(async () => clientGate.resolve())
+      if (scenario === 'download failure') {
+        await wait(() => expect(opening.dispose).toHaveBeenCalled())
+        expect(ports.connect).not.toHaveBeenCalled()
+        return
+      }
+      await wait(() => expect(ports.connect).toHaveBeenCalledOnce())
+      if (scenario === 'different gateway') expect(prepare).not.toHaveBeenCalled()
+      expect(ports.connect.mock.calls[0]![0].relayOpening).toBe(scenario === 'take' || scenario === 'focus' ? opening : undefined)
+    } finally {
+      vi.doUnmock('@agentmux/core/public-rpc-relay')
+    }
+  })
+
+it('stops before using a superseded single gateway when the offer changes during the device key read', async () => {
+  const { getDeviceWorkface } = await import('../src/recovery/device-workface')
+  const store = getDeviceWorkface()
+  await store.confirmHost({ origin: location.origin, hostId: offer().serverId, runtimeId: 'original-runtime',
+    deviceKeyFingerprint: fileUploadRevision(ports.pair.publicKey) })
+  localStorage.setItem(OFFER, JSON.stringify(offer()))
+  const keys = await import('../src/connection/relay-identity')
+  vi.spyOn(keys, 'existingDeviceRelayIdentity').mockImplementationOnce(async () => {
+    localStorage.removeItem(OFFER)
+    return ports.pair
+  })
+  await entry(location.origin + '/')
+  await wait(() => expect(document.body.textContent).toContain('原工作面或连接记录已变化'))
+  expect(ports.connect).not.toHaveBeenCalled()
+  expect(localStorage.getItem(OFFER)).toBeNull()
+})
