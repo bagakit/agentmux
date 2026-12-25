@@ -1,3 +1,4 @@
+import { hostStartupFiles } from './host-startup.mjs'
 import { access, lstat, mkdir, readFile, readdir, readlink, realpath, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -48,6 +49,10 @@ export async function assemblePortableHost(directory, nodePath, packageRoot = re
   // only the verified executable bits in this new artifact.
   await promisify(execFile)(nodePath, [join(core, 'bin', 'install-ctxmux.mjs')])
   await access(join(host, 'resources', 'bin', 'agentmux-workspace-move'))
+  const coreDist = join(core, 'dist')
+  const prepared = await hostStartupFiles({ entry: join(directory, hostEntry), target: hostEntry,
+    coreDist, coreTarget: relative(directory, coreDist) })
+  for (const file of prepared) await writeFile(join(directory, file.target), file.contents, { flag: file.target === hostEntry ? 'w' : 'wx' })
   const files = []
   const visit = async directoryPath => {
     for (const entry of (await readdir(directoryPath)).sort()) {
