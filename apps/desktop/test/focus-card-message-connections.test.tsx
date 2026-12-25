@@ -534,6 +534,51 @@ it.each([4, 80])('skips layout for %i out-of-window correspondents and restores 
   expect([...reads.entries()]).toEqual([[original.id, 2], ['b0', 2], ['b1', 2]])
 })
 
+it('skips empty journal gaps before layout and seeks into the original sorted messages on zoom', async () => {
+  const { reads } = timelineGeometry()
+  let timestamps = 0
+  const messages = Array.from({ length: 4096 }, (_, i) => ({
+    get at() { timestamps++; return i < 4094 ? 20 : 75 },
+    from: 'a', key: 'event-' + i, messageId: 'letter-' + i, senderSessionId: original.id, recipientSessionId: peer.id
+  }))
+  const scope = { edges: [{ kind: 'communication' as const, from: 'a', to: 'b', sender: 'A', recipient: 'B',
+    sent: messages.length, received: 0, coverage: 'original messages', messages }], cards: true, notice: null, setTracks() {} }
+  const show = async (start: number, end: number, mounted = true) => {
+    timestamps = 0
+    reads.clear()
+    await dom.render(<FocusRelations.Provider value={scope}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={{ start, end }} />
+          {timelineEndpoint('a', original.id)}
+          {mounted && timelineEndpoint('b', peer.id)}
+        </div>
+      </div>
+    </FocusRelations.Provider>)
+    return dom.container.querySelector<SVGPathElement>('[data-timeline-message-id]')
+  }
+  expect((await show(65, 80))?.dataset.timelineMessageId).toBe('letter-4094')
+  const layer = dom.container.querySelector<SVGSVGElement>('.recent-focus__connections')!
+  const port = dom.container.querySelector<HTMLElement>('.recent-focus__viewport')!
+  const ruler = dom.container.querySelector<HTMLElement>('.recent-focus__time-scale')!
+  const layout = [layer, port, ruler].map(node => vi.spyOn(node, 'getBoundingClientRect'))
+  for (const [start, end, mounted] of [[40, 60, true], [80, 90, true], [65, 80, false]] as const) {
+    expect(await show(start, end, mounted)).toBeNull()
+    expect(reads.size).toBe(0)
+    for (const measure of layout) expect(measure).not.toHaveBeenCalled()
+    expect(timestamps).toBeLessThan(40)
+  }
+  // Include every record exactly on either boundary, retaining the first original.
+  for (const [start, end] of [[60, 75], [75, 90]] as const) {
+    const path = await show(start, end)
+    expect(path?.dataset.timelineMessageId).toBe('letter-4094')
+    expect(path?.dataset.timelineCount).toBe('2')
+    expect(timestamps).toBeLessThan(40)
+    for (const measure of layout) { expect(measure).toHaveBeenCalledTimes(1); measure.mockClear() }
+  }
+})
+
 it.each([false, true])('routes across a third lane without reading its clips or moving the arrow in time (up=%s)', async up => {
   const { reads } = timelineGeometry(true)
   const edge = { kind: 'communication' as const, sender: 'Sender', recipient: 'Recipient', sent: 1, received: 0,

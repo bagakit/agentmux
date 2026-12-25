@@ -446,8 +446,13 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
       authorAgentSessionId: id, status: 'complete' as const, title: 'Reply', content: 'Update the documentation',
       createdAt: now - minutes * 60_000, updatedAt: now - minutes * 60_000, publicContent: 'confirmed' as const
     })
+    // Mix indexed and short histories. The extra intervals enter only in the 8h window.
+    const older = i % 2 ? Array.from({ length: 32 }, (_, j) => [
+      observation('start-' + j, 352 - j * 2, 'working', j ? 'end-' + (j - 1) : undefined),
+      observation('end-' + j, 351 - j * 2, 'done', 'start-' + j)
+    ]).flat() : []
     return [id, { agentSessionId: id, revision: 1,
-      items: [observation('a', 55, 'working'), reply('first', 48), ...(i % 2 ? [reply('last', 43)] : []), observation('b', 41, 'done', 'a')] }]
+      items: [...older, observation('a', 55, 'working', older.at(-1)?.id), reply('first', 48), ...(i % 2 ? [reply('last', 43)] : []), observation('b', 41, 'done', 'a')] }]
   }))
   useAppStore.setState({ ...initial, sessions, loading: false, config: composerConfig, timelines }, true)
   const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
@@ -521,6 +526,11 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
     }
     expect(markers()).toHaveLength(direction === 'in' ? 0 : stops.length)
   }
+  for (const [direction, hours] of [['out', '6'], ['out', '8'], ['in', '6'], ['in', '4']]) {
+    await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="Zoom ${direction} Focus timeline"]`)!.click())
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="Focus window size"]')!.value).toBe(hours)
+    expect(clips()).toHaveLength(hours === '8' ? 24 + 12 * 32 : 24)
+  }
   const old = port()
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Collapse focus history"]')!.click())
   expect(old.isConnected).toBe(false)
@@ -528,6 +538,27 @@ it('projects only visible surfaces during zoom and reconnects the actual scrollp
   expect(roots.at(-1)).toBe(port())
   await mark(0)
   expect(clips().every(b => !b.style.width)).toBe(true)
+  // The same number of hits is insufficient when a pan swaps the oldest
+  // interval, or when the same leading interval is clipped at another time.
+  await act(async () => { vi.advanceTimersByTime(200) })
+  const past = async (minutes: number) => {
+    const start = now - minutes * 60_000
+    await act(async () => useAppStore.setState({ focusTimelineWindow: { hours: 0.5, anchor: start + 22.5 * 60_000 } }))
+    const row = host.querySelector<HTMLElement>('[data-focus-timeline-id="zoom-1"]')!
+    expect(row.hasAttribute('data-clips-deferred')).toBe(true)
+    return [...row.querySelectorAll<HTMLButtonElement>('[data-working-entered-at]')]
+  }
+  const firstPage = await past(352.5)
+  const shifted = await past(350.5)
+  expect(firstPage).toHaveLength(15)
+  expect(shifted).toHaveLength(firstPage.length)
+  expect(shifted[0]).toBe(firstPage[1])
+  expect(firstPage[0]!.isConnected).toBe(false)
+  for (const minutes of [349.75, 349.5]) {
+    const [leading] = await past(minutes)
+    expect(leading).toBe(shifted[0])
+    expect(Number(leading!.dataset.timelineStart)).toBe(now - minutes * 60_000)
+  }
   await mark(24)
   expect(clips().every(b => b.style.width)).toBe(true)
 })
