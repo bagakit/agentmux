@@ -7,9 +7,9 @@ import { api } from './api'
 import { matchesDeriveRuntime } from './derive-source-identity'
 import type { QueryRecipient } from './focus-query-rounds'
 import { requestAgentConversationFloatingOpen } from './pmo-teams-topic-floating'
-import { selectedAgentSession } from './session-presentation'
+import { selectedAgentSession, type ExistingAgentTarget } from './session-presentation'
 import { confirmedResumeInputDelivery } from './steer-queue-delivery'
-import type { SurveyDeriveSubmission } from './survey-derive'
+import type { SurveyDeriveReceiptInput } from './survey-derive'
 
 type Delivery = {
   state: 'queued' | 'waiting' | 'submitted' | 'accepted' | 'retained' | 'unconfirmed'
@@ -17,59 +17,89 @@ type Delivery = {
   recipient?: QueryRecipient
 }
 
-function originalAgent(state: AppState, { target }: SurveyDeriveSubmission) {
+function originalAgent(state: AppState, target: ExistingAgentTarget) {
   if (matchesDeriveRuntime(state, target)) return selectedAgentSession(state.sessions, target)
 }
 
 /** The original conversation is still useful without a delivery receipt. */
-export function openSurveyDeriveConversation(submission: SurveyDeriveSubmission) {
-  if (!originalAgent(useAppStore.getState(), submission)) return false
-  const { sessionId, hostId } = submission.target
+export function openSurveyDeriveConversation({ target }: Pick<SurveyDeriveReceiptInput, 'target'>) {
+  if (!originalAgent(useAppStore.getState(), target)) return false
+  const { sessionId, hostId } = target
   requestAgentConversationFloatingOpen(sessionId, hostId)
   return true
 }
 
+export function useSurveyDeriveConversation(target: ExistingAgentTarget) {
+  const canOpen = useAppStore(state => !!originalAgent(state, target))
+  return { canOpen, open: () => openSurveyDeriveConversation({ target }) }
+}
+
+export function surveyQueuedInput(state: AppState, target: ExistingAgentTarget, operationId: string | undefined) {
+  const queue = state.agentSteerQueues[target.presentationSessionId]
+  if (!operationId || !queue) return
+  const positions = steerPositions(queue, operationId)
+  if (positions.length > 1) return null
+  if (positions.length === 1) return queue[positions[0]!]
+}
+
+export function inspectSurveyInput(target: ExistingAgentTarget, operationId: string, runId: string) {
+  const session = originalAgent(useAppStore.getState(), target)
+  if (!session) return
+  return api.sessions.inspectInput(session.control, { kind: 'prompt', agentSessionId: target.sessionId,
+    expectedRun: { runId }, submissionId: operationId })
+}
+
 const unconfirmed: Delivery = { state: 'unconfirmed', detail: 'Check the original conversation before sending again.' }
 
-function originalDelivery({ target, delivery }: SurveyDeriveSubmission) {
+export function originalDelivery({ target, delivery }: SurveyDeriveReceiptInput) {
   const ref = delivery?.reference
   if (delivery?.operationId && ref && 'presentationSessionId' in ref && ref.presentationSessionId === target.presentationSessionId &&
       ref.hostId === target.hostId && ref.sessionId === target.sessionId && ref.runtimeId === target.runtimeId) return delivery
 }
 
-function project(submission: SurveyDeriveSubmission, entry?: AgentSteerQueueEntry, inspected?: AgentInputSubmissionReceipt): Delivery {
+/** Address the reviewed queue row independently of its later delivery evidence. */
+export function originalSurveyRow({ target, operationId, runId }: { target: ExistingAgentTarget; operationId: string; runId?: string | undefined },
+  entry: AgentSteerQueueEntry) {
+  if (entry.operationId !== operationId || entry.taskDelivery !== true || entry.originalMember || entry.taskRuntimeId !== target.runtimeId ||
+      entry.directInputControl?.hostId !== target.hostId || entry.directInputControl.agentSessionId !== target.sessionId) return false
+  if (!runId) return true
+  return entry.runId === runId && (!!entry.resumeInputReceipt || entry.directInputControl.run.runId === runId &&
+    (!entry.directInputBinding || entry.directInputBinding.expectedRun.runId === runId))
+}
+
+/** Undefined means the evidence belongs to another input or is internally inconsistent. */
+export function projectSurveyDelivery(submission: SurveyDeriveReceiptInput, entry?: AgentSteerQueueEntry, inspected?: AgentInputSubmissionReceipt): Delivery | undefined {
   const { target, issue, agentName, prompt } = submission
   const delivery = originalDelivery(submission)
-  if (!delivery || !entry && !inspected) return unconfirmed
+  if (!delivery || !entry && !inspected) return
   const { operationId } = delivery
-  if (entry && (entry.taskDelivery !== true || entry.originalMember || entry.taskRuntimeId !== target.runtimeId ||
-      entry.directInputControl?.hostId !== target.hostId || entry.directInputControl.agentSessionId !== target.sessionId)) return unconfirmed
+  if (entry && !originalSurveyRow({ target, ...delivery }, entry)) return
   // An edit retains the operation ID. Body equality alone never identifies an input.
   if (entry && (entry.text !== prompt || entry.inputImages?.length))
     return { state: 'unconfirmed', detail: 'The queued input was edited. Check the original conversation.' }
   const input = entry?.inputReceipt ?? inspected, resume = entry?.resumeInputReceipt
   const key = resume?.key ?? input?.key
   if (key && (key.kind !== 'prompt' || key.submissionId !== operationId || key.agentSessionId !== target.sessionId ||
-      entry && key.expectedRun.runId !== entry.runId || delivery.runId && key.expectedRun.runId !== delivery.runId)) return unconfirmed
+      entry && key.expectedRun.runId !== entry.runId || delivery.runId && key.expectedRun.runId !== delivery.runId)) return
   if (input) {
     if (resume || entry && (input.key.expectedRun.runId !== entry.directInputControl?.run.runId ||
         input.key.expectedRun.runId !== entry.directInputBinding?.expectedRun.runId) ||
         !sameOriginalInputWait({ ...input.ref, key: input.key }, input.ref) ||
-        !sameOriginalInputWait(input.ref, input.control.ref)) return unconfirmed
+        !sameOriginalInputWait(input.ref, input.control.ref)) return
     const record = input.admission, claim = record?.admission
     // A retry can have its own Core attempt ID. Keep the original logical operation.
     if (claim?.inputKey && (claim.inputKey.kind !== 'prompt' || claim.inputKey.agentSessionId !== target.sessionId ||
-        claim.inputKey.submissionId !== operationId || claim.inputKey.expectedRun.runId !== input.key.expectedRun.runId)) return unconfirmed
-    if (claim?.inputDispatch && !sameOriginalInputWait(claim.inputDispatch.ref, input.ref)) return unconfirmed
+        claim.inputKey.submissionId !== operationId || claim.inputKey.expectedRun.runId !== input.key.expectedRun.runId)) return
+    if (claim?.inputDispatch && !sameOriginalInputWait(claim.inputDispatch.ref, input.ref)) return
     if (record && (record.agentSessionId !== target.sessionId || record.run.runId !== input.key.expectedRun.runId ||
-        claim && claim.submissionId !== operationId)) return unconfirmed
+        claim && claim.submissionId !== operationId)) return
     // Without the retained row only the original admission can rule out an edit.
     const body = claim?.intent?.message?.userContent
-    if ((!entry || body !== undefined) && body !== prompt) return unconfirmed
+    if ((!entry || body !== undefined) && body !== prompt) return
   }
   if (resume && (resume.input.submissionId !== operationId || resume.input.prompt !== prompt ||
       entry?.resumeInputIntent?.control.hostId !== target.hostId ||
-      entry.resumeInputIntent.control.agentSessionId !== target.sessionId)) return unconfirmed
+      entry.resumeInputIntent.control.agentSessionId !== target.sessionId)) return
 
   const accepted = originalInputAcceptance(input) || resume?.state === 'native-admitted'
   if (key && (accepted || originalInputDeliveryConfirmed(input) || confirmedResumeInputDelivery(resume))) {
@@ -92,18 +122,16 @@ function project(submission: SurveyDeriveSubmission, entry?: AgentSteerQueueEntr
   return { state: 'queued', detail: 'Queued in the original conversation.' }
 }
 
-export function useSurveyDeriveDelivery(submission: SurveyDeriveSubmission) {
-  const canOpen = useAppStore(state => !!originalAgent(state, submission))
-  const entry = useAppStore(state => {
-    const queue = state.agentSteerQueues[submission.target.presentationSessionId]
-    const id = submission.delivery?.operationId
-    if (!id || !queue) return
-    const positions = steerPositions(queue, id)
-    if (positions.length > 1) return null
-    if (positions.length === 1) return queue[positions[0]!]
-  })
-  const live = useMemo(() => entry === undefined ? undefined : entry ? project(submission, entry) : unconfirmed, [submission, entry])
-  const [checked, setChecked] = useState<{ submission: SurveyDeriveSubmission; result: Delivery }>()
+export function useSurveyDeriveDelivery(submission: SurveyDeriveReceiptInput) {
+  const { target, restored } = submission
+  const conversation = useSurveyDeriveConversation(target)
+  const entry = useAppStore(state => surveyQueuedInput(state, target, submission.delivery?.operationId))
+  const live = useMemo(() => {
+    if (entry === null) return unconfirmed
+    if (entry) return projectSurveyDelivery(submission, entry) ?? unconfirmed
+    if (restored) return projectSurveyDelivery(submission, restored.entry, restored.receipt) ?? unconfirmed
+  }, [submission, restored, entry])
+  const [checked, setChecked] = useState<{ submission: SurveyDeriveReceiptInput; result: Delivery }>()
   const previous = checked?.submission === submission ? checked.result : undefined
   const accepted = previous?.state === 'accepted'
   useEffect(() => {
@@ -113,18 +141,16 @@ export function useSurveyDeriveDelivery(submission: SurveyDeriveSubmission) {
       setChecked(live.state === 'accepted' ? { submission, result: live } : undefined)
       return
     }
-    if (!canOpen || accepted) return
-    const delivery = originalDelivery(submission), session = originalAgent(useAppStore.getState(), submission)
-    if (!delivery?.runId || !session) return
+    if (!conversation.canOpen || accepted) return
+    const delivery = originalDelivery(submission)
+    if (!delivery?.runId) return
     // A cleared archive is not an outcome. Inspect only the frozen input, once while visible.
     let current = true
-    const key = { kind: 'prompt' as const, agentSessionId: submission.target.sessionId,
-      expectedRun: { runId: delivery.runId }, submissionId: delivery.operationId }
-    void api.sessions.inspectInput(session.control, key).then(receipt => {
-      if (current && receipt) setChecked({ submission, result: project(submission, undefined, receipt) })
+    void inspectSurveyInput(target, delivery.operationId, delivery.runId)?.then(receipt => {
+      if (current && receipt) setChecked({ submission, result: projectSurveyDelivery(submission, undefined, receipt) ?? unconfirmed })
     }, () => { /* Keep the original conversation available for checking. */ })
     return () => { current = false }
-  }, [submission, live, canOpen, accepted])
+  }, [submission, target, live, conversation.canOpen, accepted])
   const result = live ?? previous ?? unconfirmed
-  return { ...result, recipient: canOpen ? result.recipient : undefined, canOpen, open: () => openSurveyDeriveConversation(submission) }
+  return { ...result, recipient: conversation.canOpen ? result.recipient : undefined, ...conversation }
 }

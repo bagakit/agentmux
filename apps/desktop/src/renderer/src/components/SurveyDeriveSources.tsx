@@ -1,27 +1,31 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxSurveyPageReference } from '@agentmux/core/control'
 import { useAppStore } from '../store'
 import { openOriginalReply, readQueryReply, type Reading } from '../lib/focus-replies'
 import type { QueryRecipient } from '../lib/focus-query-rounds'
-import type { SurveyDeriveSubmission } from '../lib/survey-derive'
+import type { SurveyDeriveReceiptInput } from '../lib/survey-derive'
 import { surveyCitations, surveyDerivePage, type SurveyDeriveSource } from '../lib/survey-derive-source'
 import { surveyPageTitle } from '../lib/survey-page-labels'
 import '../styles/survey-derive-sources.css'
 
+const LocateIcon = semanticIconComponent('action.locate')
 type Props = {
-  submission: SurveyDeriveSubmission
+  submission: SurveyDeriveReceiptInput
   recipient?: QueryRecipient | undefined
   onPage(page: AgentMuxSurveyPageReference): void
 }
 type Follow = (source: SurveyDeriveSource) => void
 
 function sourceName(source: SurveyDeriveSource) {
+  if (!source.page) return source.material.title.includes('://') ? 'Webpage' : source.material.title
   const title = surveyPageTitle(source.page.page)
   return source.label ? title + ' · ' + source.label : title
 }
 
 export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
   const [missing, setMissing] = useState<SurveyDeriveSource>()
+  const list = useRef<HTMLOListElement>(null)
   const { target, sources, delivery } = submission
   const input = recipient?.input, agent = recipient?.agent
   // The delivery owner withdraws the recipient after an edit. Never carry a pinned
@@ -31,6 +35,14 @@ export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
     (!delivery.runId || delivery.runId === input.runId) && agent?.sid === target.sessionId &&
     agent.contextId === target.presentationSessionId && agent.hostId === target.hostId && agent.runtimeId === target.runtimeId
   function follow(source: SurveyDeriveSource) {
+    if (!source.page) {
+      const details = list.current?.children[sources.indexOf(source)]?.querySelector('details')
+      if (details) {
+        details.open = true
+        details.querySelector('summary')?.focus()
+      }
+      return
+    }
     const page = surveyDerivePage(source, useAppStore.getState().tabs)
     setMissing(page ? undefined : source)
     if (page) onPage(page)
@@ -40,16 +52,17 @@ export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
       submission={submission} recipient={recipient} follow={follow} /> : null}
     <strong>Sources</strong>
     {missing && sources.includes(missing) ? <p role="status">The original page [{missing.material.index}] changed or is unavailable. Review the saved material below.</p> : null}
-    <ol>{sources.map(source => {
+    <ol ref={list}>{sources.map(source => {
       const { index, excerpt, url } = source.material
       return <li key={index}>
-        <button type="button" className="survey-derive-source" onClick={() => follow(source)}
-          title={sourceName(source)} aria-label={'Show source [' + index + '] ' + sourceName(source)}>
+        {source.page && <button type="button" className="survey-derive-source" onClick={() => follow(source)}
+          title={'Locate original page · ' + sourceName(source)} aria-label={'Show source [' + index + '] ' + sourceName(source)}>
           <span>[{index}]</span><span className="survey-derive-name">{surveyPageTitle(source.page.page)}</span>
           {source.label ? <small>{source.label}</small> : null}
-        </button>
+          <LocateIcon size={12} aria-hidden="true" />
+        </button>}
         <details>
-          <summary>{excerpt ? 'Link and excerpt' : 'Link'}</summary>
+          <summary>{source.page ? excerpt ? 'Link and excerpt' : 'Link' : '[' + index + '] ' + sourceName(source)}</summary>
           <div>{url}</div>
           {excerpt ? <p>{excerpt}</p> : null}
         </details>
@@ -59,7 +72,7 @@ export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
 }
 
 function Reply({ submission, recipient, follow }: {
-  submission: SurveyDeriveSubmission; recipient: QueryRecipient; follow: Follow
+  submission: SurveyDeriveReceiptInput; recipient: QueryRecipient; follow: Follow
 }) {
   // One bounded read per original operation and explicit refresh, while this panel is open.
   const [request] = useState<QueryRecipient>(() => ({ agent: recipient.agent, receipt: recipient.receipt, input: recipient.input! }))

@@ -77,10 +77,14 @@ export function browserActions(count: number, configured = useAppStore.getState(
   return materialActions(configured).filter(action => acceptsBrowserPages(action, count))
 }
 
+export function browserMaterialJSON(material: BrowserMaterial[], question: string) {
+  return JSON.stringify(question.trim() ? { question, pages: material } : material)
+}
+
 export function browserPrompt(action: AgentDerivedAction, material: BrowserMaterial[], question: string) {
   const instruction = action.instruction + (action.inputConditions?.citations ? '\n' + getAmuxProtocolTemplate('focus-task', 'material-citations') : '')
   return renderAmuxProtocol('focus-task', action.inputConditions?.scope === 'references' ? 'referenced-material' : 'reply-material',
-    { instruction, material: JSON.stringify(question.trim() ? { question, pages: material } : material) })
+    { instruction, material: browserMaterialJSON(material, question) })
 }
 
 type Position = { value: string; label: string; workspaceId: string; groupId: string | null }

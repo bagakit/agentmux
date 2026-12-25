@@ -3,16 +3,18 @@ import type { Root, RootContent } from 'mdast'
 import remarkParse from 'remark-parse'
 import remarkGfm from 'remark-gfm'
 import { unified } from 'unified'
-import type { SurveyDeriveSubmission } from './survey-derive'
+import type { SurveyDeriveReceiptInput } from './survey-derive'
 import { reviewedBrowser } from './survey-batch'
 import { surveyPageOwner } from './survey-page-references'
 import type { WorkbenchTab } from './workbench-tabs'
 
-export type SurveyDeriveSource = SurveyDeriveSubmission['sources'][number]
+export type SurveyDeriveSource = SurveyDeriveReceiptInput['sources'][number]
 
 /** A Tab can move. The original document cannot be inferred from its current title or address. */
-export function surveyDerivePage({ page: { regionId, page }, material }: SurveyDeriveSource,
+export function surveyDerivePage({ page: reviewed, material }: SurveyDeriveSource,
   tabs: Readonly<Record<string, WorkbenchTab>>): AgentMuxSurveyPageReference | undefined {
+  if (!reviewed) return
+  const { regionId, page } = reviewed
   const ref = { regionId, browserId: page.browserId }
   const current = surveyPageOwner(tabs, ref)?.surface
   if (!current || page.regionId !== regionId || !page.navigationId || reviewedBrowser(page, current) !== page ||
