@@ -12,6 +12,12 @@ function projection(id: string, runtimeId = local) {
   return { id: originalSourceTabProjectionId(target, id), workspaceId,
     regions: [agent(originalSourceRegionProjectionId(target, id), originalSourceSessionId(target, id, id, id), workspaceId)] }
 }
+function receipt(id: string, runtimeId: string) {
+  const tab = projection(id, runtimeId)
+  return { tabId: tab.id, workspaceId: tab.workspaceId,
+    regions: [{ regionId: tab.regions[0]!.regionId, sourceRegionId: id }],
+    source: { tabId: id, spaceId: 'space', zoneId: 'zone', workspaceId: 'original', runtimeId } }
+}
 const location = (id: string, hostId = 'local') => ({ kind: 'agent', regionId: id, tabId: id, agentSessionId: id, execution: { hostId } })
 const retired = { routeHostId: 'local', hostId: 'local', agentSessionId: 'old', state: 'retired' }
 const active = { routeHostId: 'local', session: { agentSessionId: 'current', hostId: 'local', run: { runId: 'new' } },
@@ -46,9 +52,7 @@ describe('binding diagnostics follow-up', () => {
   it('separates a catalog miss, absent execution and unconfigured original projections without probing other routes', async () => {
     const ids = ['a', 'b', 'c']
     const tabs = ids.map(id => projection(id, 'another-core'))
-    const sourceTabProjections = tabs.map((tab, i) => ({ tabId: tab.id, workspaceId: tab.workspaceId,
-      regions: [{ regionId: tab.regions[0]!.regionId, sourceRegionId: ids[i] }],
-      source: { tabId: ids[i], spaceId: 'space', zoneId: 'zone', workspaceId: 'original', runtimeId: 'another-core' } }))
+    const sourceTabProjections = ids.map(id => receipt(id, 'another-core'))
     const direct = ['first', 'second'].map(id => ({ id, workspaceId: 'desktop', regions: [agent(id, id)] }))
     const { query, calls } = fixture({
       'app inspect': { observation: { workbench: { tabs: [...direct, ...tabs], sourceTabProjections } } },
@@ -58,7 +62,7 @@ describe('binding diagnostics follow-up', () => {
     })
     const report = await reportBindings(query, { details: true })
     expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, connectionFailure: 0, unknown: 5 })
-    expect(report.unknownReasons).toEqual({ localCatalogMiss: 1, missingExecution: 1, projectionWithoutConfiguredHost: 3, other: 0 })
+    expect(report.unknownReasons).toEqual({ localCatalogMiss: 1, missingExecution: 1, projectionWithoutConfiguredHost: 3, projectionWithoutCurrentReceipt: 0, other: 0 })
     expect(report).toHaveProperty('regions.0.unknownReason', 'localCatalogMiss')
     expect(report).toHaveProperty('regions.1.unknownReason', 'missingExecution')
     expect(report).toHaveProperty('regions.4.unknownReason', 'projectionWithoutConfiguredHost')
@@ -96,17 +100,62 @@ describe('binding diagnostics follow-up', () => {
     expect(report.unknownReasons.other).toBe(2)
   })
 
+  it.each([false, true])('separates three foreign addresses without current receipts, even with another observed Tab (%s)', async mixed => {
+    const tabs = ['a', 'b', 'c'].map(id => projection(id, 'another-core'))
+    const sourceTabProjections = mixed ? [receipt('a', 'different-core')] : []
+    if (mixed) tabs.push(projection('a', 'different-core'))
+    const { query, calls } = fixture({ 'app inspect': { observation: { workbench: { tabs, sourceTabProjections } } } })
+    const report = await reportBindings(query, { details: true })
+    expect(report.counts).toEqual({ retiredProjection: 0, localSession: 0, connectionFailure: 0, unknown: tabs.length })
+    expect(report.unknownReasons).toEqual({ localCatalogMiss: 0, missingExecution: 0, other: 0,
+      projectionWithoutCurrentReceipt: 3, projectionWithoutConfiguredHost: mixed ? 1 : 0 })
+    expect(report).toHaveProperty('regions', tabs.map((tab, index) => ({ tabId: tab.id, regionId: tab.regions[0]!.regionId,
+      projected: true, outcome: 'unknown', unknownReason: index < 3 ? 'projectionWithoutCurrentReceipt' : 'projectionWithoutConfiguredHost' })))
+    expect(calls.sort()).toEqual(['app inspect', 'settings hosts inspect --host=local', 'settings hosts ls', 'space state'])
+  })
+
+  const original = receipt('other', remote.runtimeId)
   it.each([
-    { hosts: null, confirmed: true },
-    { hosts: { hosts: [remote, { ...remote, id: 'alias' }] }, confirmed: true },
-    { hosts: { hosts: [] }, confirmed: false }
-  ])('requires both a source receipt and an unambiguous Host lookup for an unconfigured projection %j', async ({ hosts, confirmed }) => {
-    const tab = projection('other', remote.runtimeId)
-    const sourceTabProjections = confirmed ? [{ tabId: tab.id, workspaceId: tab.workspaceId,
-      regions: [{ regionId: tab.regions[0]!.regionId, sourceRegionId: 'other' }],
-      source: { tabId: 'other', spaceId: 'space', zoneId: 'zone', workspaceId: 'original', runtimeId: remote.runtimeId } }] : []
-    const { query } = fixture({ 'settings hosts ls': hosts, 'app inspect': { observation: { workbench: { tabs: [tab], sourceTabProjections } } } })
-    expect((await reportBindings(query)).unknownReasons).toMatchObject({ projectionWithoutConfiguredHost: 0, other: 1 })
+    { hosts: null, receipts: [original] },
+    { hosts: null, receipts: [] },
+    { hosts: {}, receipts: [] },
+    { hosts: { hosts: [] }, receipts: undefined },
+    { hosts: { hosts: [] }, receipts: [original, original] },
+    { hosts: { hosts: [] }, receipts: [{ ...original, regions: [] }] },
+    { hosts: { hosts: [] }, receipts: [{ ...original, workspaceId: 'conflict' }] },
+    { hosts: { hosts: [remote, { ...remote, id: 'alias' }] }, receipts: [original] },
+    { hosts: { hosts: [remote, { ...remote, id: 'alias' }] }, receipts: [] },
+    { hosts: { hosts: [remote, { ...remote, runtimeId: 'different-core' }] }, receipts: [] }
+  ])('keeps missing directories and ambiguous evidence separate from a missing current receipt %j', async ({ hosts, receipts }) => {
+    const workbench = { tabs: [projection('other', remote.runtimeId)], sourceTabProjections: receipts }
+    const { query, calls } = fixture({ 'settings hosts ls': hosts, 'app inspect': { observation: { workbench } } })
+    const report = await reportBindings(query, { details: true })
+    expect(report.unknownReasons).toMatchObject({ projectionWithoutConfiguredHost: 0, projectionWithoutCurrentReceipt: 0, other: 1 })
+    expect(report).toHaveProperty('regions.0.unknownReason', 'other')
+    expect(calls).toHaveLength(4)
+  })
+
+  it('does not substitute a local or unverified Runtime for a foreign address without a receipt', async () => {
+    for (const [tab, owner] of [[projection('missing'), local], [projection('missing', 'elsewhere'), null]] as const) {
+      const { query } = fixture({
+        'app inspect': { observation: { workbench: { tabs: [tab], sourceTabProjections: [] } } },
+        'settings hosts inspect --host=local': owner && { routeHostId: 'local', owner: { state: 'available', value: { runtimeId: owner } } }
+      })
+      expect((await reportBindings(query)).unknownReasons).toMatchObject({ projectionWithoutCurrentReceipt: 0, other: 1 })
+    }
+  })
+
+  it('preserves direct Host evidence when the current receipt is absent', async () => {
+    const workbench = { tabs: [projection('other', remote.runtimeId)], sourceTabProjections: [] }
+    for (const connected of [true, false]) {
+      const { query } = fixture({ 'app inspect': { observation: { workbench } },
+        'settings hosts inspect --host=remote': connected
+          ? { ...disconnected, owner: { state: 'available' }, remoteTransport: { state: 'connected' } } : disconnected })
+      const report = await reportBindings(query, { details: true })
+      expect(report.unknownReasons.projectionWithoutCurrentReceipt).toBe(0)
+      expect(report).toHaveProperty('regions.0', expect.objectContaining(connected
+        ? { outcome: 'unknown', unknownReason: 'other' } : { outcome: 'connectionFailure', hostId: remote.id }))
+    }
   })
 
   it('counts occurrences separately from projections, deduplicates routes and follows exact catalog cursors', async () => {
@@ -154,11 +203,7 @@ describe('binding diagnostics follow-up', () => {
 
   it('does not infer retirement or transport health from an observed original position', async () => {
     const { tabs } = fixture()
-    const sourceTabProjections = [tabs[0]!, tabs[3]!].map((tab, index) => {
-      const tabId = index ? 'other' : 'old'
-      return { tabId: tab.id, workspaceId: tab.workspaceId, regions: [{ regionId: tab.regions[0]!.regionId, sourceRegionId: tabId }],
-        source: { tabId, spaceId: 'space', zoneId: 'zone', workspaceId: 'original', runtimeId: index ? remote.runtimeId : local } }
-    })
+    const sourceTabProjections = [receipt('old', local), receipt('other', remote.runtimeId)]
     const { query } = fixture({ 'app inspect': { observation: { workbench: { tabs, sourceTabProjections } } } })
     expect((await reportBindings(query)).counts).toEqual({ retiredProjection: 0, localSession: 1, connectionFailure: 2, unknown: 2 })
   })

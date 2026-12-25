@@ -23,7 +23,11 @@ const receipt = { tabId, workspaceId, source: { ...target.reference, zoneId: tar
 describe('binding diagnostics', () => {
   it('round trips the renderer address without upgrading a display identity to Run evidence', () => {
     const row = { tabId, regionId, workspaceId, kind: 'agent', sessionId, projection }
-    for (const sourceTabProjections of [undefined, [], [receipt]]) {
+    const elsewhere = { ...target, reference: { ...target.reference, runtimeId: 'another-core' } }
+    const sameName = { tabId: originalSourceTabProjectionId(elsewhere, raw.tabId), workspaceId: originalSourceWorkspaceId(elsewhere),
+      source: { ...receipt.source, runtimeId: elsewhere.reference.runtimeId },
+      regions: [{ regionId: originalSourceRegionProjectionId(elsewhere, raw.regionId), sourceRegionId: raw.regionId }] }
+    for (const sourceTabProjections of [undefined, [], [sameName], [receipt]]) {
       const workbench = { tabs: [projected, ordinary], sourceTabProjections }
       expect(unconfirmedBindings(workbench)).toEqual([row, { tabId: ordinary.id, regionId: local.regionId,
         workspaceId: local.workspaceId, kind: 'agent', sessionId: local.sessionId }])
@@ -65,7 +69,7 @@ describe('binding diagnostics', () => {
       expect(report?.originalSpaceProjections).toEqual([])
       expect(report?.otherRegions).toHaveLength(2)
     }
-    for (const sourceTabProjections of [[receipt, receipt], [{ ...receipt, source: { ...receipt.source, workspaceId: 'other' } }],
+    for (const sourceTabProjections of [[receipt, receipt], [{ ...receipt, regions: [] }], [{ ...receipt, source: { ...receipt.source, workspaceId: 'other' } }],
       [{ ...receipt, regions: [...receipt.regions, ...receipt.regions] }], [{ ...receipt, regions: [{ regionId, sourceRegionId: 'other' }] }]]) {
       const workbench = { tabs: [projected], sourceTabProjections }
       expect(unconfirmedBindings(workbench)[0]).not.toHaveProperty('projection')
