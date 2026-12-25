@@ -32,6 +32,8 @@ export class WorkbenchCloseOwner implements SpaceClosePort {
   private readonly observed = new Map<string, SpaceCloseReceipt>()
   private readonly acknowledgedImages = new Map<string, string>()
   private readonly writes = new Map<string, Promise<void>>()
+  /** One Renderer reservation per Tab, shared by all close entry points. */
+  private readonly tabCloses = new Map<string, Promise<void>>()
   private readonly observationVersions = new Map<string, number>()
   /** Observed existence is separate from any writer/directory-sync acknowledgement. */
   private readonly knownMembers = new Set<string>()
@@ -290,7 +292,7 @@ export class WorkbenchCloseOwner implements SpaceClosePort {
   }
   private async apply(input: SpaceCloseApply, context: SpaceCloseContext): Promise<SpaceCloseReceipt> {
     if (context.actor.kind === 'agent') throw new AgentMuxError('A managed Agent cannot approve discard, Stop or Browser close.', 'CONTROL_PERMISSION_DENIED')
-    let record = await this.read(input.operationId)
+    const record = await this.read(input.operationId)
     if (!record || record.planDigest !== input.expectedPlanDigest) throw unavailable('The exact original prepared plan is unavailable or has another digest.')
     const sorted = (values: unknown[]) => values.map(spaceCloseDigest).sort()
     if (!same(sorted(input.decisions), sorted(spaceCloseDecisions(record.plan)))) throw new AgentMuxError('Confirm every exact original draft and resource decision, without duplicates or substitutions.', 'WORKBENCH_CLOSE_DECISIONS_REQUIRED')
@@ -298,6 +300,17 @@ export class WorkbenchCloseOwner implements SpaceClosePort {
       if (record.approvedBy && (!same(record.approvedBy, context.actor) || !same(sorted(record.decisions), sorted(input.decisions)))) throw new AgentMuxError('The original apply belongs to another actor or decision. Read its original receipt.', 'WORKBENCH_CLOSE_CONFLICT')
       return record
     }
+    // Wait before the durable claim. The previous close may have changed the
+    // document, target or last View. Never renew the plan on the caller's behalf.
+    const tabId = record.plan.target.tabId
+    const previous = this.tabCloses.get(tabId) ?? Promise.resolve()
+    const operation = previous.then(() => this.applyPrepared(record, input, context))
+    const tail = operation.then(() => {}, () => {})
+    this.tabCloses.set(tabId, tail)
+    try { return await operation }
+    finally { if (this.tabCloses.get(tabId) === tail) this.tabCloses.delete(tabId) }
+  }
+  private async applyPrepared(record: SpaceCloseReceipt, input: SpaceCloseApply, context: SpaceCloseContext): Promise<SpaceCloseReceipt> {
     await context.assertCurrent?.(); context.signal?.throwIfAborted()
     if (!same(record.plan.authority, this.ports.authority())) throw new AgentMuxError(
       'The workface document changed. The current document cannot apply this plan. Review its current position.', 'WORKBENCH_CLOSE_DOCUMENT_CHANGED')
@@ -312,7 +325,7 @@ export class WorkbenchCloseOwner implements SpaceClosePort {
       record.approvedBy = context.actor; record.decisions = input.decisions; record.phase = 'applying'; record.outcome = 'unknown'
       await this.save(record)
       if (record.diskDurability !== 'confirmed') return structuredClone(record)
-    try {
+      try {
         await this.ports.reserve(record)
         await Promise.all(record.plan.children.map(async child => {
           const index = record.resources.findIndex(r => r.key === child.key), resource = record.plan.projection.resources.find(r => r.key === child.key)!
