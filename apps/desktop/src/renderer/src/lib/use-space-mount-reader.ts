@@ -54,7 +54,7 @@ export function useMountedSpaceReader(target: SpaceMountRecord | undefined, acti
     const observed = () => { failed.delete('sessions'); sessionsGeneration = generation }
     observeSpaceSource(signal, (publish: (event: SpaceMountSessionsEvent) => void) => api.spaceMounts.sessions(source, publish, signal),
       opening => { observeSessions(target, { opening }); observed() },
-      event => { observeSessions(target, { observation: event.observation }); observed() },
+      (event, isCurrent) => { observeSessions(target, { observation: event.observation, isCurrent }); observed() },
       error => fail('sessions', error))
     return () => { controller.abort(); unsubscribe() }
   }, [id, active, foreground, refresh])

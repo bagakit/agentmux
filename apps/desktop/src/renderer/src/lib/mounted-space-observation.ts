@@ -1,14 +1,36 @@
 import type { DesktopWorkbenchObservation } from '../../../shared/client-observation'
-import { acceptsMountedSnapshot, mountedSpaceRegions, mountedSpaceTarget, mountedSpaceInput, projectMountedSpaceView } from './space-mount-view'
+import type { SpaceSnapshot } from '@agentmux/core'
+import { acceptsMountedSnapshot, mountedSpaceRegions, mountedSpaceTarget, mountedSpaceInput, projectMountedSpaceView, type MountedSpaceRegion } from './space-mount-view'
+import { mountedSessionFact, type MountedSessionObservation } from './space-mount-sessions'
 import { originalSourceEntryForSelection, originalSourceProjectionAt, originalSourceSessionId, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId,
   type OriginalSpaceSelectionState } from './original-space-navigation'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { sourceRegionProjectionReference } from './workbench-tabs'
 import { desktopElementVisible } from './desktop-presentation'
 
+/** Compare only an already open reader's exact Source-local member. Expose
+ * one match bit, never the source's Run ID, status, history or transport. */
+function matchesMountedRun(snapshot: SpaceSnapshot, metadata: MountedSessionObservation | undefined, item: MountedSpaceRegion) {
+  const { region } = item, { runtimeId, ownerInstanceId } = snapshot.source
+  const opening = metadata?.opening
+  if (!opening || metadata?.error !== undefined || opening.revision !== snapshot.revision || opening.source.ownerInstanceId !== ownerInstanceId ||
+      region.execution?.hostId !== 'local' || (region.execution.runtimeId ?? runtimeId) !== runtimeId ||
+      region.association || !region.agentSessionId || !region.runId) return false
+  // occurrence requires a non-stale, unique Region/creation on this exact owner and revision.
+  const fact = mountedSessionFact(snapshot, metadata, item.key)
+  const current = fact?.current, state = current?.state
+  return fact?.occurrence?.agentRuntimeId === runtimeId && current?.isCurrent?.() &&
+    state?.status === 'observed' && state.authority.runtimeId === runtimeId && state.authority.ownerInstanceId === ownerInstanceId &&
+    state.session.hostId === 'local' && state.session.agentSessionId === region.agentSessionId && state.session.run.runId === region.runId
+}
+
+type SourceObservation = Pick<OriginalSpaceSelectionState, 'tabs' | 'mountedSpaceObservations'> &
+  { mountedSpaceSessions?: Readonly<Record<string, MountedSessionObservation>> }
+
 /** Read only confirmed occurrences from the already-observed original Core, even for a hidden Source. */
-export function observeSourceTabProjections(input: Pick<OriginalSpaceSelectionState, 'tabs' | 'mountedSpaceObservations'>): NonNullable<DesktopWorkbenchObservation['sourceTabProjections']> {
-  const result: NonNullable<DesktopWorkbenchObservation['sourceTabProjections']> = []
+export function observeSourceTabProjections(input: SourceObservation) {
+  const sourceTabProjections: NonNullable<DesktopWorkbenchObservation['sourceTabProjections']> = []
+  const mountedRunMatches: NonNullable<DesktopWorkbenchObservation['desktop']['mountedRunMatches']> = []
   const indexes = new Map<string, Map<string, ReturnType<typeof mountedSpaceRegions>[number]>>()
   const occurrence = (tabId: string, regionId: string) => JSON.stringify([tabId, regionId])
   for (const tab of Object.values(input.tabs ?? {})) {
@@ -21,7 +43,7 @@ export function observeSourceTabProjections(input: Pick<OriginalSpaceSelectionSt
       index = new Map(mountedSpaceRegions(snapshot).map(item => [occurrence(item.tab.tabId, item.region.regionId), item]))
       indexes.set(key, index)
     }
-    const surfaces = Object.values(tab.regions), regions = []
+    const surfaces = Object.values(tab.regions), regions = [], matches = []
     for (const surface of surfaces) {
       const reference = sourceRegionProjectionReference(surface)
       if (!reference || spaceMountKey(reference.reference) !== key || reference.zoneId !== source.zoneId ||
@@ -34,15 +56,20 @@ export function observeSourceTabProjections(input: Pick<OriginalSpaceSelectionSt
           original.tab.regionIds.length !== surfaces.length || !original.tab.regionIds.includes(reference.regionId) || projectedKind !== original.region.kind ||
           (original.region.agentSessionId ?? undefined) !== reference.agentSessionId ||
           (original.region.runId ?? undefined) !== reference.runId) break
+      const matched = observed?.error === undefined && surface.kind === 'agent' && surface.phase === 'attached' && reference.agentSessionId &&
+        surface.sessionId === originalSourceSessionId(source, source.tabId, reference.regionId, reference.agentSessionId) &&
+        matchesMountedRun(snapshot, input.mountedSpaceSessions?.[key], original)
+      if (matched) matches.push({ tabId: tab.id, regionId: surface.regionId })
       regions.push({ regionId: surface.regionId, sourceRegionId: reference.regionId })
     }
     if (!regions.length || regions.length !== surfaces.length || new Set(regions.map(region => region.sourceRegionId)).size !== regions.length) continue
     const { runtimeId, spaceId } = source.reference
-    result.push({ tabId: tab.id, workspaceId: tab.workspaceId,
+    for (const match of matches) mountedRunMatches.push(match)
+    sourceTabProjections.push({ tabId: tab.id, workspaceId: tab.workspaceId,
       source: { runtimeId, spaceId, ownerInstanceId: snapshot.source.ownerInstanceId, revision: snapshot.revision,
         zoneId: source.zoneId, workspaceId: source.workspaceId, tabId: source.tabId }, regions })
   }
-  return result
+  return { sourceTabProjections, mountedRunMatches }
 }
 
 /** Display facts only. The original Core selection and Session authority remain separate. */

@@ -3,9 +3,11 @@ import type { SpaceSnapshot } from '@agentmux/core'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
 import { mountedRegionKey } from './space-mount-view'
 
-export type MountedSessionFact = { member: SpaceSessionMember; state: SpaceSessionState; cut?: SpaceSessionsOpening; occurrences?: SpaceSessionOccurrence[] }
+/** An ended reader can leave a useful descriptor, never a current diagnostic. */
+type ReaderLifetime = { isCurrent?: () => boolean }
+export type MountedSessionFact = ReaderLifetime & { member: SpaceSessionMember; state: SpaceSessionState; cut?: SpaceSessionsOpening; occurrences?: SpaceSessionOccurrence[] }
 export type MountedSessionObservation = { opening?: SpaceSessionsOpening; members: Record<string, MountedSessionFact>; lastConfirmed: Record<string, MountedSessionFact>; reading: boolean; error?: string | undefined }
-export type MountedSessionUpdate = { begin?: boolean; opening?: SpaceSessionsOpening; observation?: SpaceSessionsObservation; error?: string }
+export type MountedSessionUpdate = ReaderLifetime & { begin?: boolean; opening?: SpaceSessionsOpening; observation?: SpaceSessionsObservation; error?: string }
 export type MountedRegionSessionFact = { current: MountedSessionFact | undefined; last: MountedSessionFact | undefined; stale: boolean; occurrence?: SpaceSessionOccurrence }
 /** Last confirmed metadata remains a descriptor, never current Native readiness. */
 export function confirmedMountedSessionState(current?: MountedSessionFact, last?: MountedSessionFact, stale = false): Extract<SpaceSessionState, { status: 'observed' }> | undefined {
@@ -22,21 +24,24 @@ export function observeMountedSessions(target: SpaceMountRecord, previous: Mount
   if (!opening || event?.type === 'runtime') return before // No PTY/output/history or unrelated Runtime payload is stored.
   if (opening.reference.runtimeId !== target.reference.runtimeId || opening.reference.spaceId !== target.reference.spaceId || opening.source.runtimeId !== target.reference.runtimeId) throw Error('Session metadata belongs to another original Space source. Existing members are kept.')
   if (before.opening?.source.ownerInstanceId === opening.source.ownerInstanceId && before.opening.revision > opening.revision) return before
-  const next: MountedSessionObservation = { ...before, opening: { reference: opening.reference, source: opening.source, revision: opening.revision }, reading: false, error: undefined }
+  const observedCut = { reference: opening.reference, source: opening.source, revision: opening.revision }
+  const next: MountedSessionObservation = { ...before, opening: observedCut, reading: false, error: undefined }
   if (event?.type === 'member') {
     if ((event.state.status === 'observed' || event.state.status === 'missing') && event.state.authority.runtimeId !== event.member.runtimeId) throw Error('Session metadata belongs to another original Session Runtime. Its reference is kept.')
-    const key = spaceSessionMemberKey(event.member), fact: MountedSessionFact = { member: event.member, state: event.state, cut: { reference: event.reference, source: event.source, revision: event.revision }, ...(event.occurrences ? { occurrences: event.occurrences } : {}) }
+    const key = spaceSessionMemberKey(event.member), fact: MountedSessionFact = {
+      member: event.member, state: event.state, cut: observedCut,
+      ...(event.occurrences ? { occurrences: event.occurrences } : {}), ...(update.isCurrent ? { isCurrent: update.isCurrent } : {})
+    }
     next.members = { ...before.members, [key]: fact }
     if (event.state.status === 'observed') next.lastConfirmed = { ...before.lastConfirmed, [key]: fact }
   } else if (event?.type === 'membership-complete') {
     // B has finished this exact roster/occurrence cut. The retained D state is
     // unchanged; a source label/order edit does not require another D event.
-    const completedCut = { reference: opening.reference, source: opening.source, revision: opening.revision }
     next.members = Object.fromEntries(Object.entries(before.members).map(([key, fact]) => {
       const cut = fact.cut
       return [key, cut && cut.reference.runtimeId === opening.reference.runtimeId && cut.reference.spaceId === opening.reference.spaceId &&
         cut.source.runtimeId === opening.source.runtimeId && cut.source.ownerInstanceId === opening.source.ownerInstanceId && cut.revision < opening.revision
-        ? { ...fact, cut: completedCut } : fact]
+        ? { ...fact, cut: observedCut } : fact]
     }))
   } else if (event?.type === 'removed') {
     const key = spaceSessionMemberKey(event.member)

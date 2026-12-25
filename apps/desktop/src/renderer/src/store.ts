@@ -10746,6 +10746,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const selection = desktopSelection(state, spatialCatalog(state, topics))
       const presentation = readDesktopPresentation(selection, state.tabs)
       const sessions = sessionPresentationById(state.sessions)
+      const { sourceTabProjections, mountedRunMatches } = observeSourceTabProjections(state)
       const observation: DesktopWorkbenchObservation = {
         loading: state.loading, startupProgress: state.startupProgress, startupAgentAvailability: state.startupAgentAvailability,
         activeWorkspaceId: state.activeWorkspaceId, mainSurface: state.mainSurface,
@@ -10758,10 +10759,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             aligned: !!coreSpatialPersistence?.ready && !coreSpatialPersistence.pendingChanges &&
               sameSpatialValue(captureSpatialWorkbench(coreSpatialPersistence), coreSpatialPersistence.current!.graph),
             ...(coreSpatialPersistence ? coreSpatialPersistence.saveObservation : {}) } },
-        desktop: { selection, ...presentation,
+        desktop: { selection, ...presentation, ...(mountedRunMatches.length ? { mountedRunMatches } : {}),
           focus: { executionSessionId: state.agentFocus.execution.sessionId, pmoSessionId: state.agentFocus.pmo.sessionId, agent: readFocusAgentPresentation(state.focusAgentReveal) } },
         mountedSpace: observeMountedSpaceWindow(state),
-        sourceTabProjections: observeSourceTabProjections(state),
+        sourceTabProjections,
         layouts: state.layouts,
         tabs: Object.values(state.tabs).map(tab => ({
           id: tab.id, workspaceId: tab.workspaceId, titleRegionId: tab.titleRegionId,

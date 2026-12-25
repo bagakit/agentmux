@@ -32,7 +32,13 @@ const desktopSelectionSchema = z.object({ surface: z.enum(['space', 'focus', 'go
   survey: surveySelectionSchema.optional() }).strict().superRefine((value, context) => {
   if ((value.surface === 'focus') !== (value.focusView !== null)) context.addIssue({ code: 'custom', message: 'Focus view belongs only to the Focus Surface.' })
 }).transform(({ survey, ...selection }) => survey === undefined ? selection : { ...selection, survey })
-export const desktopObservationSchema: z.ZodType<AgentMuxDesktopObservation> = z.object({
+// These positions qualify already observed projections for diagnostics only.
+// Older installers treat desktop as auxiliary and retain their strict projection schema.
+const mountedRunMatch = z.object({ tabId: id, regionId: id }).strict()
+export const desktopObservationSchema: z.ZodType<AgentMuxDesktopObservation & {
+  mountedRunMatches?: z.infer<typeof mountedRunMatch>[] | undefined
+}> = z.object({
+  mountedRunMatches: z.array(mountedRunMatch).nonempty().optional(),
   selection: desktopSelectionSchema,
   presentation: z.object({ provenance, ...windowIdentity, state: z.enum(['main-visible', 'floating', 'window', 'covered', 'pending', 'unknown']),
     tabId: nullableId, regionId: nullableId, blockers: z.array(z.enum(['settings', 'quick-switcher'])) }).strict().superRefine(exactWindowPair).transform(omitMissingWindow),

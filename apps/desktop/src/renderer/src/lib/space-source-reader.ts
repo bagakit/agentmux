@@ -10,7 +10,7 @@ export function observeSpaceSource<E extends Observation, T>(
   signal: AbortSignal,
   open: (publish: (event: E) => void) => Promise<{ initial: T; dispose(): void }>,
   accept: (value: T, renewed: boolean) => void,
-  update: (event: Exclude<E, Lost>) => void,
+  update: (event: Exclude<E, Lost>, isCurrent: () => boolean) => void,
   fail: (reason: unknown) => void
 ) {
   let dispose: (() => void) | undefined
@@ -39,7 +39,7 @@ export function observeSpaceSource<E extends Observation, T>(
         } else reject(message)
         return
       }
-      try { update(event as Exclude<E, Lost>) } catch (error) { reject(error) }
+      try { update(event as Exclude<E, Lost>, current) } catch (error) { reject(error) }
     }).then(reader => {
       if (!current()) { reader.dispose(); return }
       dispose = reader.dispose

@@ -90,7 +90,7 @@ function observeRoute(target, report) {
 export async function reportBindings(query = read, { details = false } = {}) {
   const { observation } = await query('app', 'inspect')
   const rows = unconfirmedBindings(observation.workbench)
-  const counts = { retiredProjection: 0, localSession: 0, remoteSession: 0, connectionFailure: 0, unknown: 0 }
+  const counts = { retiredProjection: 0, localSession: 0, remoteSession: 0, mountedSession: 0, connectionFailure: 0, unknown: 0 }
   const unknownReasons = { localCatalogMiss: 0, missingExecution: 0,
     projectionWithoutConfiguredHost: 0, projectionWithoutCurrentReceipt: 0, other: 0 }
   const report = { observedAt: new Date().toISOString(), total: rows.length,
@@ -117,6 +117,8 @@ export async function reportBindings(query = read, { details = false } = {}) {
   // An omitted receipt list supplies no evidence about which Tabs were observed.
   const receipts = observation.workbench.sourceTabProjections
   const observedTabs = Array.isArray(receipts) ? indexUnique(receipts, tab => tab.tabId) : undefined
+  const matches = observation.workbench.desktop?.mountedRunMatches
+  const matchingPositions = Array.isArray(matches) ? indexUnique(matches, m => position(m?.tabId, m?.regionId)) : undefined
   const hosts = settings?.hosts ?? []
   const byHost = indexUnique(hosts, h => h.id)
   const byRuntime = indexUnique(hosts.filter(h => h.runtimeId), h => h.runtimeId)
@@ -141,8 +143,13 @@ export async function reportBindings(query = read, { details = false } = {}) {
         return { target: targetFor(host), id: p.agentSessionId, ownerInstanceId }
       }
       // A different route (e.g. a mounted Mesh Space) may still be healthy.
-      if (observedTabs && Array.isArray(settings?.hosts) && !byRuntime.has(p.runtimeId))
+      if (observedTabs && Array.isArray(settings?.hosts) && !byRuntime.has(p.runtimeId)) {
+        const tab = observedTabs.get(row.tabId)
+        if (matchingPositions?.get(position(row.tabId, row.regionId)) && typeof tab?.source?.ownerInstanceId === 'string' &&
+            tab.source.ownerInstanceId && Number.isSafeInteger(tab.source.revision) && tab.source.revision >= 0)
+          return { mounted: true }
         return { reason: seen ? 'projectionWithoutConfiguredHost' : 'projectionWithoutCurrentReceipt' }
+      }
       return {}
     }
     const key = position(p?.tabId ?? row.tabId, p?.regionId ?? row.regionId)
@@ -176,11 +183,12 @@ export async function reportBindings(query = read, { details = false } = {}) {
     wanted.add(sessionKey(item.route, id))
   }
   const catalog = await optional('agent-catalog', () => sessionCatalog(query, wanted))
-  for (const [index, { id, absent, target, route, reason }] of evidence.entries()) {
+  for (const [index, { id, absent, target, route, reason, mounted }] of evidence.entries()) {
     const current = route && catalog?.(route, id)
     const link = target?.failure
     let outcome = 'unknown'
-    if (link) {
+    if (mounted) outcome = 'mountedSession'
+    else if (link) {
       outcome = 'connectionFailure'
       link.regions++
     } else if (absent && current?.state === 'retired' && current.confirmed) outcome = 'retiredProjection'
