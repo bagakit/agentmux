@@ -40,7 +40,7 @@ async function privateFile(path: string) {
   return file
 }
 
-async function openPrivateFile(path: string) {
+export async function openPrivateFile(path: string) {
   const original = await privateFile(path)
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {

@@ -285,6 +285,11 @@ export type AgentProvider = {
   /** Only a retained locator supplied by Core. Never enumerate, read a transcript body or attempt resume. */
   checkOriginalSession?(context: Pick<AgentProviderSessionHistoryContext, 'source' | 'workspacePath' | 'env' | 'signal'> &
     { transcriptPath: string }): Promise<AgentOriginalSessionProbe>
+  /** Offline JSONL history only. A record may omit identity, but malformed or conflicting identities reject the archive. */
+  archivedHistory?: {
+    roots(env: NodeJS.ProcessEnv): readonly string[]
+    identity(record: Record<string, unknown>): string | undefined | null
+  }
   /** Recheck only this exact selected source before starting its native resume. */
   assertNativeResumeSource?(context: AgentProviderNativeResumeContext): Promise<void>
   /** Original native recovery cohort; this read grants neither input nor resume authority. */
@@ -379,6 +384,7 @@ export type AgentProviderDefinition = {
   discoverNativeSession?: (context: AgentProviderNativeSessionDiscoveryContext) => Promise<AgentProviderNativeSessionDiscovery | null>
   nativeCatalogSource?: AgentProvider['nativeCatalogSource']
   listNativeSessions?: AgentProvider['listNativeSessions']
+  archivedHistory?: AgentProvider['archivedHistory']
   checkOriginalSession?: AgentProvider['checkOriginalSession']
   assertNativeResumeSource?: AgentProvider['assertNativeResumeSource']
   recoveryFiles?: AgentProvider['recoveryFiles']
@@ -632,6 +638,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.discoverNativeSession ? { discoverNativeSession: definition.discoverNativeSession } : {}),
     ...(definition.nativeCatalogSource ? { nativeCatalogSource: definition.nativeCatalogSource } : {}),
     ...(definition.listNativeSessions ? { listNativeSessions: definition.listNativeSessions } : {}),
+    ...(definition.archivedHistory ? { archivedHistory: definition.archivedHistory } : {}),
     ...(definition.checkOriginalSession ? { checkOriginalSession: definition.checkOriginalSession } : {}),
     ...(definition.assertNativeResumeSource ? { assertNativeResumeSource: definition.assertNativeResumeSource } : {}),
     ...(definition.recoveryFiles ? { recoveryFiles: definition.recoveryFiles } : {}),

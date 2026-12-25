@@ -57,6 +57,10 @@ export function createClaudeProvider(defineAgentProvider: ProviderFactory): Agen
     prepareNativeInput: prepareClaudeNativeInput,
     nativeCatalogSource: claudeTranscriptRoot,
     listNativeSessions: listClaudeNativeSessions,
+    archivedHistory: {
+      roots: env => [claudeTranscriptRoot(env)],
+      identity: record => record.sessionId === undefined || typeof record.sessionId === 'string' ? record.sessionId : null
+    },
     async checkOriginalSession({ transcriptPath, env, signal, source }) {
       if (basename(transcriptPath) !== `${source.nativeSessionId}.jsonl` || transcriptPath.split(sep).includes('subagents')) return 'unconfirmed'
       return checkOriginalNativeFile(transcriptPath, [claudeTranscriptRoot(env)], signal)

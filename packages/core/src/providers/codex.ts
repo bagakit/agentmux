@@ -65,6 +65,14 @@ export function createCodexProvider(defineAgentProvider: ProviderFactory): Agent
     discoverNativeSession: context => discoverAppServerNativeSession(context, 'codex', codexMainNativeRecord),
     nativeCatalogSource: codexHome,
     listNativeSessions: listCodexNativeSessions,
+    archivedHistory: {
+      roots: codexTranscriptRoots,
+      identity(record) {
+        if (record.type !== 'session_meta') return undefined
+        const payload = record.payload as Record<string, unknown> | undefined
+        return payload && typeof payload.id === 'string' && codexMainNativeRecord(payload) ? payload.id : null
+      }
+    },
     async checkOriginalSession({ transcriptPath, env, signal }) {
       const file = basename(transcriptPath)
       if (!isCodexRollout(file)) return 'unconfirmed'

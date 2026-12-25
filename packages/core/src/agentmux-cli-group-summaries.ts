@@ -158,7 +158,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'storage.restore': 'Preflight and apply a restore, or check its receipt by operation ID.',
   'storage.retention': 'Preview which recovery points would be removed and confirm the plan.',
   'storage.session': 'Archive one Session, inspect storage or reclaim space with the original owner offline.',
-  'storage.session.archive': 'Keep and read compressed Session history separately from full recovery points.',
+  'storage.session.archive': 'Save, read and recover private Session history separately from full recovery points.',
   'storage.signing': 'Inspect the Agent signing key or confirm replacement of a missing key.',
   'storage.source': 'Inspect, export or restore individual source members.',
 
