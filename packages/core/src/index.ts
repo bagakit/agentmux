@@ -7,6 +7,7 @@ export { parseContextRange, type ContextRange, type ContextCapability, parseCont
 export * from './automation-hooks.js'
 export * from './automation.js'
 export * from './automation-conversation.js'
+export type { ContextAccessQuery, ContextAccessResult } from './context/access.js'
 export * from './context/amux.js'
 export * from './context/query.js'
 export type { ContextSearch, ContextSearchResult } from './context/search.js'

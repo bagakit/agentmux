@@ -66,6 +66,7 @@ import { MOTE_DIRECT_METHODS, parseMoteDirectParams, type MoteDirectMethod } fro
 import { AGENT_CONTEXT_DEFAULT_LIMIT, AGENT_CONTEXT_MAX_LIMIT } from './agent-context.js'
 import { AUTOMATION_METHODS, parseAutomationParams, type AutomationMethod } from './automation.js'
 import { parseAutomationHookParams } from './automation-hooks.js'
+import { parseContextAccessQuery } from './context/access.js'
 import { parseUserContextParams } from './context/amux.js'
 import { MOTE_CHAT_UNREVIEWED_BOUND, parseMoteChatParams } from './mote/chat-codec.js'
 import { parseAgentLearningParams } from './agent-learning.js'
@@ -1244,6 +1245,10 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
   ] as const).map(([action, summary, details, fields]) => command(`automation.${action}`, '--input FILE|-', summary,
     { '--input': 'data' }, async f => parseAutomationHookParams(`automation.${action}`, await readControlJsonInput(value(f, '--input', true)!, 'Automation input')),
     `JSON {target:${MOTE_TARGET_INPUT},${fields}}. ${details}`)),
+  command('context.access', '--method METHOD [--with-context]', 'Explain the caller requirement for one Context operation without reading private data.',
+    { '--method': 'value', '--with-context': 'boolean' },
+    f => parseContextAccessQuery({ method: value(f, '--method', true), ...(f.booleans.has('--with-context') && { withContext: true }) }),
+    'Original local user or local Agent. Use a full name such as context.sources or context.scan. Only context.events accepts --with-context. A denied decision identifies the required caller. An unverified Agent must confirm its current private Main role and grant with context ls. Eligible only addresses caller identity. This never checks accounts, resolves links, grants access or runs the requested operation.'),
   { ...command('context.watch', '[--review]', 'Local user only. Watch saved source, subscription, Hook and activity changes.',
     { '--review': 'boolean' }, f => f.booleans.has('--review') ? { review: true } : {},
     'Use --review to receive review progress separately from subscription changes. Read the original page on opening, on matching changes and after reconnecting. Cancelling stops only this reader.'), stream: true },

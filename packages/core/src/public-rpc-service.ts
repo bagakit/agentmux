@@ -102,6 +102,7 @@ import { MOTE_GROUP_DISCUSSION_SCHEMA, isMoteGroupMethod, parseMoteGroupParams, 
   type MoteGroupCallContext, type MoteGroupPort, type MoteGroupMethod } from './mote/group.js'
 import { isAutomationMethod, parseAutomationParams, parseAutomationResult, type AutomationMethod, type AutomationPort } from './automation.js'
 import { isAutomationHookMethod, parseAutomationHookParams, parseAutomationHookResult, type AutomationHookMethod, type AutomationHookPort } from './automation-hooks.js'
+import { accessFields, contextAccess, contextCaller, parseContextAccessQuery } from './context/access.js'
 import { isUserContextMethod, parseUserContextChange, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext, type ContextReplyCheck, type UserContextMethod, type UserContextPort } from './context/amux.js'
 import { isMoteChatMethod, parseMoteChatParams, parseMoteChatResult } from './mote/chat-codec.js'
 import { isAgentLearningMethod, parseAgentLearningParams, parseAgentLearningResult,
@@ -569,6 +570,7 @@ const NATIVE_FIELDS = {
   'goal.plan.review-request': ['hostId', 'expectedOwner', 'goalId', 'nodeId', 'delegationOperationId', 'deliveryHash', 'operationId', 'review'],
   'goal.plan.revise': ['goalId', 'revision', 'expectedOwner'], 'goal.plan.review': ['goalId', 'review'],
   'goal.participation.confirm': ['goalId','creationOperationId','hostId','agentSessionId','expectedRun','evidence','operationId'],
+  'context.access': accessFields,
   'context.watch': ['review'],
   'goal.watch': [],
   'settings.appearance.watch': [],
@@ -2359,13 +2361,18 @@ export class AgentMuxRpcService {
       await assertCurrent()
       return parseAutomationHookResult(method, result, input) as unknown as AgentMuxRpcResult<M>
     }
-    if (isUserContextMethod(method)) {
-      const caller = await this.authenticated(context, true)
-      const allowed = caller
-        ? context.transport === 'unix' && !context.routeDelegation && caller.hostId === 'local' && !requiresLocalContextUser(method)
-        : isOriginalLocalUser(context)
-      if (!allowed) {
-        throw new AgentMuxError('Use the original local user for account checks, grants and approvals, or an authorized local Mote for access.', 'CONTROL_PERMISSION_DENIED')
+    if (method === 'context.access' || isUserContextMethod(method)) {
+      const caller = await this.authenticated(context, method === 'context.access' ? 'local' : true)
+      const actor = contextCaller(context, caller)
+      if (method === 'context.access') {
+        const query = parseContextAccessQuery(params)
+        context.signal?.throwIfAborted()
+        await context.assertCurrent?.()
+        await this.assertRuntimeFence(context)
+        return contextAccess(query, actor) as AgentMuxRpcResult<M>
+      }
+      if (caller && requiresLocalContextUser(method)) {
+        throw new AgentMuxError(method + ' requires the original local user. An Agent, even a subscribed Main, cannot act as that user. Check with amux context access --method ' + method, 'CONTROL_PERMISSION_DENIED')
       }
       if (!this.ports.userContext) throw new AgentMuxError('Use the original local User Context Host. Other conversations remain available.', 'CONTROL_UNAVAILABLE')
       const input = parseUserContextParams(method,params)

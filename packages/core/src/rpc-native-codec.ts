@@ -67,6 +67,7 @@ import { parseExternalConversationReceipt } from './external-conversation.js'
 import { isAgentLearningMethod, parseAgentLearningParams, parseAgentLearningResult } from './agent-learning.js'
 import { isAutomationMethod, parseAutomationParams, parseAutomationResult } from './automation.js'
 import { isAutomationHookMethod, parseAutomationHookParams, parseAutomationHookResult } from './automation-hooks.js'
+import { parseContextAccessQuery, parseContextAccessResult } from './context/access.js'
 import { isUserContextMethod, parseUserContextParams, parseUserContextResult } from './context/amux.js'
 import { isMoteChatMethod, parseMoteChatParams, parseMoteChatResult } from './mote/chat-codec.js'
 import { parseCapsuleInputRequest, parseCapsuleInputResult } from './capsule-input.js'
@@ -496,6 +497,7 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
     if (isAgentLearningMethod(method)) return parseAgentLearningResult(method, value, parseAgentLearningParams(method, params)) as unknown as Record<string, unknown>
     if (isAutomationMethod(method)) return parseAutomationResult(method, value, parseAutomationParams(method, params)) as unknown as Record<string, unknown>
     if (isAutomationHookMethod(method)) return parseAutomationHookResult(method, value, parseAutomationHookParams(method, params)) as unknown as Record<string, unknown>
+    if (method === 'context.access') return parseContextAccessResult(value, parseContextAccessQuery(params))
     if (isUserContextMethod(method)) return parseUserContextResult(method, value, parseUserContextParams(method, params)) as unknown as Record<string, unknown>
     if (isMoteChatMethod(method)) return parseMoteChatResult(method, value, parseMoteChatParams(method, params)) as unknown as Record<string, unknown>
     if (isMoteDialogueMethod(method)) return parseMoteDialogueResult(method,value,parseMoteDialogueParams(method,params)) as unknown as Record<string,unknown>

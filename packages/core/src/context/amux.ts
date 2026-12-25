@@ -108,9 +108,15 @@ export const isUserContextMethod = (value: unknown): value is UserContextMethod 
 export const requiresLocalContextUser = (method: UserContextMethod) =>
   isHumanSourceMethod(method) || method === 'context.sharing' || method === 'context.delivery' || method === 'context.subscribe' || method === 'context.revoke' || method === 'context.disclose' || method === 'context.approve'
 
+export function contextAudience(method: UserContextMethod | 'context.watch', withContext = false) {
+  if (method === 'context.watch' || requiresLocalContextUser(method)) return 'local-user'
+  if (method === 'context.scan' || method === 'context.commit-scan' || method === 'context.resolve' ||
+    method === 'context.events' && withContext) return 'private-main'
+  return 'local-user-or-private-main'
+}
+
 export function requiresMoteContext(method: UserContextMethod, input: UserContextParamsMap[UserContextMethod]) {
-  return method === 'context.scan' || method === 'context.commit-scan' ||
-    method === 'context.resolve' || method === 'context.events' && 'withContext' in input && input.withContext === true
+  return contextAudience(method, 'withContext' in input && input.withContext === true) === 'private-main'
 }
 
 function readScope(value: unknown, code: Code) {

@@ -311,6 +311,7 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   [MOTE_GROUP_THREAD_CALL]: MoteGroupThreadCall
   'system.metrics.host-profile.capture': import('./runtime-v8-profile.js').HostV8ProfileInput
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationConfirm
+  'context.access': import('./context/access.js').ContextAccessQuery & { operationId?: never }
   /** Distinguish review progress from grant changes. Omit for a combined subscription hint. */
   'context.watch': { review?: true }
   'goal.watch': Record<string, never>
@@ -481,6 +482,7 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   [MOTE_GROUP_THREAD_CALL]: MoteGroupThreadResult
   'system.metrics.host-profile.capture': import('./runtime-v8-profile.js').RuntimeV8ProfileResult
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationReceipt
+  'context.access': import('./context/access.js').ContextAccessResult
   'context.watch': never
   'goal.watch': never
   'settings.appearance.watch': never
@@ -712,6 +714,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   ...AGENTMUX_HOSTED_RPC_METHODS,
   'goal.input.epoch': 'short',
   'goal.participation.confirm': 'short',
+  'context.access': 'short',
   'context.watch': 'long',
   'goal.watch': 'long',
   'settings.appearance.watch': 'long',
