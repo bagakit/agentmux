@@ -105,7 +105,8 @@ async function run() {
   const home = join(directory, 'survey-native-home')
   await mkdir(home, { recursive: true, mode: 0o700 })
   surveyEndpoint = await offlineEndpoint(home, surveyInputs, join(directory, 'legacy-workspace'),
-   input => input.includes('Compare the four original pages.') ? 'Reviewed the original pages [2].' : 'Initial conversation ready.')
+   input => ({ phase: 'final_answer', text: input.includes('Compare the four original pages.')
+    ? 'Reviewed the original pages [2].' : 'Initial conversation ready.' }))
   const path = join(home, 'config.toml')
   await writeFile(path, privateCodexConfigArgs.filter(value => value !== '--config').join('\n') +
    '\ncheck_for_update_on_startup=false\n' + await readFile(path, 'utf8'))
@@ -302,12 +303,13 @@ async function run() {
    assert.ok(pressureWorkface.references.every(page => references.get(page.regionId) === page.browserId),
      'The original Renderer must restore every saved Browser reference')
    receipt.pressure.restored = { tabs: Object.keys(persisted.tabs).length, matchedSeededTabs: restored, savedPages: references.size }
+   const surveyWindow = window
    const frame = async (name: string, theme: 'light' | 'dark', width: number, height: number, browserId: string) => {
-    window.setContentSize(width, height)
+    surveyWindow.setContentSize(width, height)
     await contents.executeJavaScript(`profileSurveyNative.appearance(${JSON.stringify(theme)})`)
     await contents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
-    await verifySelectedSurveyRow(window, browserId)
-    await writeFile(join(directory, phase + '-survey-' + name + '.png'), (await window.capturePage()).toPNG())
+    await verifySelectedSurveyRow(surveyWindow, browserId)
+    await writeFile(join(directory, phase + '-survey-' + name + '.png'), (await surveyWindow.capturePage()).toPNG())
    }
    await frame('current', 'light', 1180, 800, saved.browserId)
    const sections = await contents.executeJavaScript(`[...document.querySelectorAll(
