@@ -78,7 +78,9 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 `document` 且无 `history` 表示只采集文档编辑详情。兼有二者的通道保留聊天历史能力。按需通道即使挂载了发送方法，也不能代发或启用实时事件。无原生发送者的系统通知沿用协议保留值 `senderId="system"`，与已删除、仅保留详情的记录及文档一样，不投影发言人资料。
 
-`context.sources` 按来源键每页最多 50 项，非空 `next` 传给 `after`。指定 `source` 则返回零或一项，不能传 `after`。加 `previews:true` 时可带会话头像 `avatarDataUrl` 和 `latest`，取本机序号最大的当前记录。再加 `order:"sent"` 改取发送时间最新的记录，同毫秒取较大序号。预览含序号与截断标记，正文最多 240 个 UTF-16 代码单元，省略资源和提及列表。无记录则无 `latest`。
+`context.sources` 按来源键每页最多 50 项，非空 `next` 传给 `after`。指定 `source` 则返回零或一项，不能传 `after`。加 `includeCheckStatus:true` 时，已开启自动采集的来源可返回 `checkStatus`。开始时间 `startedAt` 只在执行期间出现，`nextAt` 为预计下次检查时间。最近一次自动检查成功后，`lastSuccessAt` 和该页的 `received`、`written`、`more` 独立于手动日期回填。时间均为 Unix 毫秒。失败用 `issue` 说明，不改写上次成功。缺少状态不能推断未执行。旧 Host 明确拒绝新参数时去掉该字段重读。
+
+加 `previews:true` 时可带会话头像 `avatarDataUrl` 和 `latest`，取本机序号最大的当前记录。再加 `order:"sent"` 改取发送时间最新的记录，同毫秒取较大序号。预览含序号与截断标记，正文最多 240 个 UTF-16 代码单元，省略资源和提及列表。无记录则无 `latest`。
 
 协商 `rich:"styled"` 后，最多 8192 个代码单元的原文可先提取可见文字，再压缩空白并截断。`latest.projected:true` 表明 `text` 已是可直接显示和检索的摘要，保留开头的括号。超出预算或无法提取时保留原预览，省略该标记。预览不改变原件、目录顺序或来源修订。
 
