@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { fixtureEpoch, fixtureDay } from '../../../test/fixture-values.mjs'
+import { fixtureEpoch, fixtureDay, fixtureClock } from '../../../test/fixture-values.mjs'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -880,4 +880,51 @@ it('previews the dated rule counts from calendar and checks, then opens undated 
   expect(all('.aw-rule')).toHaveLength(1)
   expect(find('.aw-rule').textContent).toContain('Team mention')
   expect(props.onRefresh).not.toHaveBeenCalled()
+})
+
+it('formats elapsed intervals exactly without rewriting calendar, event or unfamiliar labels', () => {
+  const hostId = 'local'
+  const rows = [
+    rule('Pulse', hostId, { origin: 'heartbeat', ruleLabel: '1440 min' }),
+    rule('Continue', hostId, { ref: { kind: 'progress', hostId, agentId: 'a', loopId: 'loop' }, ruleLabel: '90 min' }),
+    rule('Original', hostId, { ref: { kind: 'legacy', hostId, scopeRef: 'session', sourceRef: 'legacy' },
+      target: { kind: 'legacy', id: 'session', label: 'Session' }, ruleLabel: '120 min' }),
+    rule('Precise', hostId, { ruleLabel: '3600.001 s' }),
+    rule('Weekly', hostId, { ruleLabel: `weekly Fri ${fixtureClock(9, 0)} UTC` }),
+    rule('Custom', hostId, { ruleLabel: '90 min after approval' }),
+    rule('Subscription', hostId, { ref: { kind: 'event', hostId, homeRef: 'team', subscriptionId: 'custom', event: '120 min' },
+      ruleLabel: '120 min' }),
+  ]
+  props.hosts = [host(hostId, rows)]
+  draw()
+  expect(all('.aw-rule .aw-identity').map(el => el.textContent?.split(' · ').at(-1))).toEqual([
+    '24 h', '1 h 30 min', '2 h', '1 h 0.001 s', `weekly Fri ${fixtureClock(9, 0)} UTC`, '90 min after approval', '120 min',
+  ])
+})
+
+it('finds the original one-shot rule by both labels and keeps its trigger intact through batch preview', async () => {
+  const original = 'once · 151526.329 s'
+  const formatted = 'once · 42 h 5 min 26.329 s'
+  const once = rule('Release', 'local', { ruleLabel: original })
+  const controller = batch([once])
+  props.hosts = [host('local', [once, rule('Unrelated', 'local')])]
+  props.batch = controller
+  draw()
+  await click(action('Search and filter'))
+  for (const label of [original, formatted]) {
+    filterRules(find('input[type=search]') as HTMLInputElement, label)
+    expect(all('.aw-rule')).toHaveLength(1)
+    expect(find('.aw-identity').textContent).toContain(formatted)
+    expect(find('.aw-rule').title).toContain(formatted)
+  }
+  await click(find('.aw-rule'))
+  expect(find('.aw-detail dd').textContent).toBe(formatted)
+  key(find('.aw-detail button'), 'Escape')
+  await click(action('Batch actions'))
+  expect(find('.aw-item').textContent).toContain(formatted)
+  await click(action('Select all'))
+  await click(action('Preview · 1'))
+  expect(controller.preview).toHaveBeenCalledWith('pause', [once])
+  expect(once.ruleLabel).toBe(original)
+  expect(controller.apply).not.toHaveBeenCalled()
 })

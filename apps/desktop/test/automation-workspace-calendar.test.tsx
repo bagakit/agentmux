@@ -55,6 +55,18 @@ function withPeer(connected: boolean) {
       fallback: false, observedAt: 1, establishedAt: 1 } } : {} })
 }
 
+it('shows a precise one-shot duration consistently in the agenda and the original rule', async () => {
+  const once = { ...schedule('one', 'Hand off', from + 12 * hour), ruleLabel: 'once · 151342.243 s' }
+  const read = await open(() => page([once]))
+  await mode('agenda')
+  const label = 'once · 42 h 2 min 22.243 s'
+  expect(text('.team-calendar__source')).toContain(label)
+  await dom.click('.team-calendar__event')
+  expect(text('.aw-detail')).toContain(label)
+  expect(once.ruleLabel).toBe('once · 151342.243 s')
+  expect(read).toHaveBeenCalledOnce()
+})
+
 it('keeps a drilled hour across workspaces and returns focus from the toolbar one level at a time', async () => {
   const at = from + 11 * hour
   const read = await open(() => page([schedule('a', 'Editorial plan', at), schedule('b', 'Launch', at)]))

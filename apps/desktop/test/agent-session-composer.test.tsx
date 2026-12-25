@@ -2,7 +2,7 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import type { ComposerInsert, ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import { renderComponentBoundary as captureComponentBoundary } from './helpers/render-component-boundary'
-import { act, Children, createElement, isValidElement, type ComponentProps, type ReactElement } from 'react'
+import { act, Children, createElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 import { createClientUiRoot, renderClientUiMarkup as renderToStaticMarkup } from './helpers/client-ui-render'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { AgentCatalogEntry } from '@agentmux/core'
@@ -92,6 +92,7 @@ vi.mock('../src/renderer/src/lib/workbench-window-registry', () => ({ useWorkben
 
 vi.mock('../src/renderer/src/lib/api.js', () => ({
   api: { ui: nativeApi, connections: { hostingTarget: vi.fn() },
+    moteDialogue: { read: vi.fn(() => { throw new Error('No Mote thread read is expected during server rendering') }) },
     schedule: { list: vi.fn(async () => ({ schedules: [], executionScope: 'connected-host' })), create: vi.fn() } }
 }))
 
@@ -116,15 +117,17 @@ function mailboxBoundary(props: ComponentProps<typeof AgentSessionComposer>): Re
 function renderComponentBoundary(Component: typeof AgentSessionComposer, props: ComponentProps<typeof AgentSessionComposer>): ReactElement<AgentComposerProps> {
   if (Component !== AgentSessionComposer) throw new Error('Unexpected adapter under test')
   const mailbox = mailboxBoundary(props)
-  return captureComponentBoundary((mailboxProps: ComponentProps<typeof SessionMailbox>) => {
+  const result = captureComponentBoundary((mailboxProps: ComponentProps<typeof SessionMailbox>) => {
     const composer = SessionMailbox(mailboxProps)
-    if (!isValidElement<AgentComposerProps>(composer)) throw new Error('Expected SessionMailbox to render its Composer surface')
+    if (!isValidElement<{ children?: ReactNode }>(composer)) throw new Error('Expected SessionMailbox to render its Composer surface')
     if (composer.type === AgentComposer) return composer
     const surfaces = Children.toArray(composer.props.children).filter(isValidElement<AgentComposerProps>)
     if (surfaces.length !== 1) throw new Error('Expected one concrete SessionComposerSurface')
     const surface = surfaces[0]!
     return captureComponentBoundary(surface.type as (surfaceProps: AgentComposerProps) => ReactElement<AgentComposerProps>, surface.props)
   }, mailbox.props)
+  if (!isValidElement<AgentComposerProps>(result) || result.type !== AgentComposer) throw new Error('Expected the AgentComposer surface')
+  return result
 }
 
 function posturePicker(composer: ReactElement<AgentComposerProps>): ReactElement<ComponentProps<typeof PosturePicker>> | undefined {
@@ -159,6 +162,7 @@ function agentSession(overrides: Partial<Extract<SessionSnapshot, { kind: 'agent
     label: 'Codex',
     createdAt: 1,
     updatedAt: 1,
+    agentSessionUpdatedAt: 1,
     processState: 'running',
     status: { state: 'working', source: 'native-hook', observedAt: 1 },
     latestOutputBytes: 0,
