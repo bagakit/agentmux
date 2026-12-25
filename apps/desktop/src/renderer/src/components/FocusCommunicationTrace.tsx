@@ -1,3 +1,4 @@
+import { focusBodyExcerpt } from '../lib/focus-work-clips'
 import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { createPortal } from 'react-dom'
@@ -23,7 +24,7 @@ const Arrow = semanticIconComponent('conversation.outgoing')
 const arrival = { input: 'Input', delivered: 'Delivered', submitted: 'Notification submitted', concurrent: 'Both working' }
 type Format = (at: number, compact?: boolean) => string
 
-function Original({ step, time, target }: { step: FocusCommunicationStep; time: Format; target: MessageTarget | undefined }) {
+function Original({ step, time, target, onRead }: { onRead: (body: string | undefined) => void; step: FocusCommunicationStep; time: Format; target: MessageTarget | undefined }) {
   const [result, setResult] = useState<{ body?: string; error?: string } | null>(null)
   const pending = useRef<object | null>(null)
   useLayoutEffect(() => () => { pending.current = null }, [])
@@ -35,7 +36,9 @@ function Original({ step, time, target }: { step: FocusCommunicationStep; time: 
     setResult({})
     const current = () => pending.current === request
     void readFocusOriginalMessage(message, current).then(record => {
-      if (current()) setResult(record ? { body: record.envelope.body } : { error: 'Original message unavailable' })
+      if (!current()) return
+      onRead(record?.envelope.body)
+      setResult(record ? { body: record.envelope.body } : { error: 'Original message unavailable' })
     }, error => {
       if (current()) setResult({ error: error instanceof Error ? error.message : 'Could not read the original message' })
     })
@@ -125,7 +128,9 @@ const TraceBar = memo(function TraceBar({ selection, steps, index, time, kind, r
 }) {
   const dock = useRef<HTMLDivElement>(null)
   const step = steps[index]
-  const excerpt = useTraceExcerpt(step)
+  // Only the open step may reuse its explicitly read letter. Never prefetch a thread.
+  const [opened, setOpened] = useState<{ key: string; thread: string; text: string }>()
+  const excerpt = useTraceExcerpt(step) ?? (opened && opened.key === step?.message.key && opened.thread === selection.thread ? opened.text : undefined)
   const markdown = useClipMarkdown(excerpt)
   useLayoutEffect(() => { dock.current?.focus({ preventScroll: true }) }, [selection])
   const end = () => {
@@ -183,7 +188,10 @@ const TraceBar = memo(function TraceBar({ selection, steps, index, time, kind, r
       </span>
       {previous && previous !== steps[index - 1] && <button type="button" className="focus-trace__parent" onClick={() => show(previous)}>In reply to #{steps.indexOf(previous) + 1}</button>}
       {canFrame && <IconButton type="button" title="Zoom to message" aria-label="Zoom to message" onClick={() => show(step)}><Locate size={14} /></IconButton>}
-      <Original step={step} key={step.message.key} time={time} target={endpoint ?? step.message.arrival} />
+      <Original step={step} key={step.message.key} time={time} target={endpoint ?? step.message.arrival} onRead={body => {
+        const text = body && focusBodyExcerpt(body)
+        setOpened(text ? { key: step.message.key, thread: selection.thread, text } : undefined)
+      }} />
     </> : <span role="status">Message outside the loaded thread</span>}
     <IconButton type="button" aria-label="Exit thread trace" title="Exit thread trace (Esc)" onClick={end}><Close size={14} /></IconButton>
   </div>

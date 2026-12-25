@@ -1,3 +1,4 @@
+import type { FocusNotices, FocusNoticeIndex } from '../lib/focus-record-summary'
 import { createContext, useContext, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { collaborationSubjectKey, createCollaborationProjector } from '../lib/agent-collaboration'
 import { api } from '../lib/api'
@@ -25,6 +26,7 @@ export const FocusRelations = createContext<{
   edges: readonly FocusCardConnection[]
   cardEdges?: readonly FocusCardConnection[]
   originals?: readonly FocusCardConnection[]
+  notices?: FocusNotices
   mailEdges?: readonly FocusCardConnection[]
   pin?: (keys: ReadonlySet<string> | null) => void
   unplaced?: readonly FocusCommunicationStep[]
@@ -153,13 +155,14 @@ export function FocusRelationScope({ creation, timeline, creations, contexts, se
   const origins = useMemo(() => focusTimelineCreations(creation, visible), [creation, visible])
   const projection = useMemo(() => {
     const originals = [], unplaced = []
+    const notices: FocusNoticeIndex = new Map()
     const cardEdges: FocusCardConnection[] = [...creations?.edges ?? []]
     for (const { source, relations, coverage } of windows) {
       const subject = source.subject, key = collaborationSubjectKey(subject)
       const card = participants.get(key)
       if (!card) continue
       const owner = { card, subject, runtimeId: confirmedRuntimes.get(subject.hostId) }
-      const group = projectFocusCommunication(relations, owner, endpoints, coverage)
+      const group = projectFocusCommunication(relations, owner, endpoints, coverage, tracks ? notices : undefined)
       if (key === selectedKey) cardEdges.push(...(endpoints === originalCards ? group :
         projectFocusCommunication(relations, owner, originalCards, coverage)).messages)
       if (tracks) {
@@ -169,7 +172,7 @@ export function FocusRelationScope({ creation, timeline, creations, contexts, se
     }
     const mailEdges = mergeTimelineMessages(originals)
     const drawable = mailEdges.filter(pair => visible.has(pair.from) && visible.has(pair.to))
-    return { edges: [...origins, ...drawable], mailEdges, originals, cardEdges, unplaced }
+    return { edges: [...origins, ...drawable], mailEdges, notices, originals, cardEdges, unplaced }
   }, [creations, windows, participants, confirmedRuntimes, originalCards, endpoints, selectedKey, tracks, origins, visible])
   const failures = reading.sources.filter(source => source.issues.events)
   const notice = failures.length ? <div className="focus-message-connection-notice" role="status" title={failures.map(s => s.issues.events).join('\n')}>

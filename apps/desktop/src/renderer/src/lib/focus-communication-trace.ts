@@ -1,3 +1,4 @@
+import { noticeKey, type FocusNoticeIndex } from './focus-record-summary'
 import type { AgentMuxMessageEventReference } from '@agentmux/core'
 import { collaborationSubjectKey, type CollaborationEvidence, type CollaborationRelation, type CollaborationSubject } from './agent-collaboration'
 import { api } from './api'
@@ -57,7 +58,7 @@ type CardIndex = ReadonlyMap<string, Card | null>
 /** A missing or ambiguous peer loses its route, but the original still belongs to the selected participant. */
 export function projectFocusCommunication(relations: readonly CollaborationRelation[],
   owner: { card: Card; subject: CollaborationSubject; runtimeId: string | undefined },
-  cards: { hosts: CardIndex; runtimes: CardIndex }, coverage: string) {
+  cards: { hosts: CardIndex; runtimes: CardIndex }, coverage: string, notices?: FocusNoticeIndex) {
   const { card, subject } = owner
   const ownCard = focusContextIdentityKey(card.hostId, card.id)
   const isOwn = (id: string, runtimeId: string | undefined) => id === subject.agentSessionId && (runtimeId === undefined || runtimeId === owner.runtimeId)
@@ -75,6 +76,18 @@ export function projectFocusCommunication(relations: readonly CollaborationRelat
       const id = outgoing ? recipientSessionId : senderSessionId, runtimeId = outgoing ? recipientRuntimeId : senderRuntimeId
       const peer = runtimeId === undefined ? cards.hosts.get(collaborationSubjectKey({ hostId: subject.hostId, agentSessionId: id }))
         : cards.runtimes.get(JSON.stringify([runtimeId, id]))
+      // A participant may see just its own letter from a larger batch.
+      // Attribute a notice only from the recipient's confirmed journal.
+      if (notices && incoming && evidence.incarnation) {
+        for (const event of evidence.events) {
+          if (!event.notificationId || !(event.kind === 'a2a-notification' ||
+            event.kind === 'a2a-notification-result' && event.state === 'submitted')) continue
+          const key = noticeKey(subject.hostId, recipientSessionId, event.notificationId)
+          let letters = notices.get(key)
+          if (!letters) notices.set(key, letters = new Map())
+          letters.set(evidence.message.messageId, { id: senderSessionId, name: peer?.name || senderSessionId })
+        }
+      }
       if (!peer) {
         if (message?.trace) {
           const from = outgoing ? ownCard : undefined

@@ -3,7 +3,7 @@ import type { FocusMessageLine } from '../lib/focus-message-context'
 import { FocusSpeakerAvatar } from './FocusSpeakerAvatar'
 import { FocusExcerpt } from './FocusExcerpt'
 
-const headings = { earlier: 'Earlier in this conversation', later: 'Later in this conversation', group: 'Conversation excerpts' }
+const headings = { earlier: 'Earlier in this conversation', later: 'Later in this conversation' }
 
 export function FocusMessageContext({ lines }: { lines: readonly FocusMessageLine[] }) {
   return <div className="recent-focus__message-context">

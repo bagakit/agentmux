@@ -114,11 +114,12 @@
 }
 
 /* Summary markers leave the baseline free for even the shortest clips. */
-.recent-focus__message[data-excerpt] > :is(.recent-focus__message-avatar, .recent-focus__message-count, .recent-focus__image-cut) {
+.recent-focus__message[data-excerpt] > :is(.recent-focus__message-avatar, .recent-focus__image-cut) {
   scale: .8;
   transform-origin: top center;
 }
-.recent-focus__message[data-excerpt] :is(.recent-focus__voice-icon, .recent-focus__message-direction) { bottom: 6px; }
+.recent-focus__message[data-excerpt] .recent-focus__voice-icon { bottom: 6px; }
+.recent-focus__message--group[data-excerpt] { padding-bottom: 6px; }
 .recent-focus__working > .recent-focus__clip-body[data-plain][data-caption-below] {
   max-height: 11px;
   line-height: 11px;

@@ -1,13 +1,17 @@
+import { looksLikeMarkdown } from '@agentmux/client-ui/agent-markdown'
 import { PointerRestGateContext } from '../lib/pointer-rest-gate'
 import { holdRevealedCard } from '../lib/focus-preview-transit'
 import { FocusRelationKey } from './FocusRelationMark'
 import type { QuestionTrail } from '../lib/focus-question-trail'
 import { focusMessageVoice } from '../lib/focus-message-markers'
-import { focusClipCues, focusPeerExcerpt } from '../lib/focus-work-clips'
+import { focusExcerptLabel, hasHiddenParts } from '../lib/focus-work-clips'
+import { focusReaderExcerpt, focusRecordSummary, focusRecordTitle, matchesNotice } from '../lib/focus-record-summary'
+import { FocusRelations } from './FocusCardRelations'
+import { FocusExcerpt } from './FocusExcerpt'
 import { FocusMessageContext } from './FocusMessageContext'
-import type { FocusMessageLine } from '../lib/focus-message-context'
+import { sameFocusTrack, type FocusMessageLine } from '../lib/focus-message-context'
 import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
-import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
+import { COLLECTED_REPLY_TITLE, describeCapturedConversationSource } from '@agentmux/client-ui/conversation-sources'
 import { ConversationCoverage } from '@agentmux/client-ui/components/ConversationCoverage'
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { AgentSessionHistoryResourceRequest } from '@agentmux/core'
@@ -107,6 +111,7 @@ export function FocusMessagePreview({ follow, nearby, headerRef, initialBounds, 
     return () => { ++revealGeneration.current }
   }, [message, originalSource, recipient?.access?.identity.runtimeId])
   const insidePointer = useRef<PointerEvent | null>(null)
+  const notices = useContext(FocusRelations)?.notices
   const speaker = message?.speaker
   const reply = message?.kind === 'assistant-message'
   const system = speaker?.role === 'system'
@@ -117,7 +122,10 @@ export function FocusMessagePreview({ follow, nearby, headerRef, initialBounds, 
   const branch = sender?.workspace?.branch ?? hierarchy?.worktrees.find(item => item.hostId === sender?.hostId && item.path === sender.workspacePath)?.branch
   const project = lane?.projectWorkspaceId ? lane.labels[0] : sender?.workspace?.name
   const targetName = recipient?.name ?? recipientName ?? message?.agentSessionId ?? 'Context'
-  const roleName = speaker?.nativeCollaboration ? 'Native collaboration' : message?.role === 'interaction' ? 'Recorded interaction' : message?.role === 'observation' ? COLLECTED_REPLY_TITLE : system ? 'System message' : speaker?.role === 'external' ? 'External message' : speaker?.role === 'human' ? 'Human message' : agent ? reply ? 'Agent reply' : 'Agent input' : 'Prompt · Sender not recorded'
+  const hoverText = !interactive && message ? focusReaderExcerpt(message, notices) : undefined
+  const observation = message?.role === 'observation' && message.original.kind === 'captured'
+    ? describeCapturedConversationSource(message.original.item.source).label : undefined
+  const roleName = speaker?.nativeCollaboration ? 'Native collaboration' : message?.role === 'interaction' ? 'Recorded interaction' : observation ? 'Author unknown' : system ? 'System message' : speaker?.role === 'external' ? 'External message' : speaker?.role === 'human' ? 'Human message' : agent ? reply ? 'Agent reply' : 'Agent input' : 'Prompt · Sender not recorded'
   const executionHostId = message?.executionHostId, agentSessionId = message?.agentSessionId
   const originalResource = recipient?.access?.conversationPort?.resource
   const readHistoryResource = useCallback(async (input: AgentSessionHistoryResourceRequest) => {
@@ -244,15 +252,15 @@ export function FocusMessagePreview({ follow, nearby, headerRef, initialBounds, 
     data-record-list={reader && reader.messages.length > 1 ? '' : undefined}
     data-preview-message-id={message?.id} data-message-author={speaker?.role}
     onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave} onPointerDownCapture={event => { insidePointer.current = event.nativeEvent }} role={interactive ? 'dialog' : 'tooltip'} aria-label="Message">
-    <header>{!interactive && speaker ? <FocusSpeakerAvatar speaker={speaker} identity={described!} size={20} /> : <ThemeObjectConversationIcon size={14} aria-hidden="true" />}<strong>{interactive ? reader ? 'Conversation records' : targetName : described?.name ?? 'Input'}</strong>
+    <header>{!interactive && speaker ? <FocusSpeakerAvatar speaker={speaker} identity={described!} size={20} /> : <ThemeObjectConversationIcon size={14} aria-hidden="true" />}<strong>{interactive ? reader ? 'Conversation records' : targetName : message ? focusRecordTitle(message, described?.name ?? 'Input', notices) : 'Input'}</strong>
       {!interactive ? <span className="recent-focus__author-kind">{roleName}</span> : null}
       {interactive ? <button type="button" className="icon-button" aria-label="Close message" onClick={event => closePreview(event.detail === 0)}><ThemeActionCloseIcon size={12} /></button> : null}</header>
     {reader && <FocusRecordBrowser key={reader.selectionOnly ? JSON.stringify([reader.scope, anchor.dataset.messageId]) : reader.scope}
       reader={reader} overview={expanded && !message} selectedId={reader.selectionOnly ? message?.id : reader.selectedId}
       describeSpeaker={reader.selectionOnly ? describeSpeaker : reader.describeSpeaker} time={time} />}
     {message ? !interactive ? <>
-      <p className="recent-focus__message-caption">{message.role === 'observation' ? `${COLLECTED_REPLY_TITLE} · ` : system ? 'System record in ' : reply ? 'Reply in ' : <><ThemeConversationOutgoingIcon size={11} role="img" aria-hidden="false" aria-label="To" /> </>}{targetName}</p>
-      <p className="recent-focus__message-excerpt">{message.content.trim() || (resources.length ? resources.join(' · ') : system ? 'System message has no recorded text' : 'Input has no recorded text')}</p>
+      <p className="recent-focus__message-caption">{observation ? `${observation} · ` : system ? 'System record in ' : reply ? 'Reply in ' : <><ThemeConversationOutgoingIcon size={11} role="img" aria-hidden="false" aria-label="To" /> </>}{targetName}</p>
+      <p className="recent-focus__message-excerpt">{hoverText ? <FocusExcerpt text={hoverText} /> : (message.content ? 'Open original' : resources.length ? resources.join(' · ') : system ? 'System message has no recorded text' : 'Input has no recorded text')}</p>
       <footer className="recent-focus__message-meta"><span title={describeConversationRecordSource(message).title}>{describeConversationRecordSource(message).caption}</span><time title="Record time, not a verified sender time">{message.recordedAt !== undefined && Number.isFinite(message.recordedAt) ? time.dateClock(message.recordedAt) : 'Record time unknown'}</time></footer>
       {hasContext && <FocusMessageContext lines={nearby} />}
       <span className="recent-focus__message-hint">Click or press Enter to keep reading</span>
@@ -263,7 +271,7 @@ export function FocusMessagePreview({ follow, nearby, headerRef, initialBounds, 
         <strong>{described!.name}</strong><FocusRelationKey kind="communication" />
         <strong>{targetName}</strong>
       </div>}
-    <p className="recent-focus__message-caption" title={describeConversationRecordSource(message).title}>{reply || system ? 'In' : 'To'} {targetName} · {roleName}{message.recordedAt === undefined || !Number.isFinite(message.recordedAt) ? ' · Record time unknown' : ''}</p>
+    <p className="recent-focus__message-caption" title={describeConversationRecordSource(message).title}>{reply || system ? 'In' : 'To'} {targetName} · {observation && `${COLLECTED_REPLY_TITLE} · ${observation} · `}{roleName}{message.recordedAt === undefined || !Number.isFinite(message.recordedAt) ? ' · Record time unknown' : ''}</p>
     {agent ? <details className="recent-focus__sender-details"><summary>Sender Context · {sender?.name ?? 'Unavailable'}</summary><dl className="recent-focus__sender">
       <dt>Sender</dt><dd>{sender?.name ?? 'Context unavailable'}<small title={authorId}>{authorId}</small></dd>
       <dt>Current project</dt><dd>{project ?? 'Not recorded'}</dd>
@@ -329,8 +337,8 @@ function FocusSourceStatus({ reader }: { reader: FocusMessageReader }) {
 type RecordLink = { item: ConversationRecord; text: string }
 
 function recordLink(item: ConversationRecord) {
-  if (!item.speaker) return
-  const text = focusPeerExcerpt(item) ?? focusClipCues([item], item.agentSessionId)[0]?.text
+  if (!item.speaker || conversationA2ANotificationId(item)) return
+  const text = focusRecordSummary(item)
   return text ? { item, text } : undefined
 }
 
@@ -360,13 +368,10 @@ function RecordLinks({ reader, selected, describe, time, messages = reader.messa
   const selectedId = reader.selectionOnly ? selected?.id : reader.selectedId
   const groups = useMemo(() => {
     if (!selected) return recordOverview(messages)
-    const index = messages.findIndex(item => item.id === selected.id &&
-      item.agentSessionId === selected.agentSessionId && item.executionHostId === selected.executionHostId &&
-      item.sourceHostId === selected.sourceHostId)
+    const index = messages.findIndex(item => item.id === selected.id && sameFocusTrack(selected, item))
     if (index < 0 || selectedId !== selected.id) return []
     const links = messages.slice(Math.max(0, index - 2), index + 3).flatMap(item => {
-      if (item === messages[index] || item.agentSessionId !== selected.agentSessionId ||
-          item.executionHostId !== selected.executionHostId || item.sourceHostId !== selected.sourceHostId) return []
+      if (item === messages[index] || !sameFocusTrack(selected, item)) return []
       return recordLink(item) ?? []
     })
     return [{ title: 'Nearby records', links }]
@@ -382,9 +387,9 @@ function RecordLinks({ reader, selected, describe, time, messages = reader.messa
         reader.onMessage(item)
       }}>
         <FocusSpeakerAvatar speaker={speaker} identity={identity} size={22} />
-        <strong>{identity.name}</strong>
+        <strong>{focusRecordTitle(item, identity.name)}</strong>
         {item.recordedAt !== undefined && <time>{time.dateClock(item.recordedAt)}</time>}
-        <span dir="auto">{text}</span>
+        <span dir="auto"><FocusExcerpt text={text} /></span>
       </button>
     })}
   </section>)}</>
@@ -394,16 +399,31 @@ function FocusRecordBrowser({ reader, overview, selectedId, describeSpeaker, tim
   reader: FocusMessageReader; overview: boolean; selectedId: string | undefined
   describeSpeaker: FocusDescribeSpeaker; time: FocusTimeFormatters
 }) {
+  const notices = useContext(FocusRelations)?.notices
   const [query, setQuery] = useState('')
   const [peers, setPeers] = useState(false)
   const needle = query.trim().toLocaleLowerCase()
   const { messages } = reader
+  const captions = useMemo(() => new WeakMap<ConversationRecord, string>(), [messages])
   const results = useMemo(() => !needle && !peers ? messages : messages.filter(item => {
     const speaker = item.speaker
     if (peers && focusMessageVoice(item) !== 'a2a') return false
-    return !needle || item.content.toLocaleLowerCase().includes(needle) || !!speaker &&
-      (speaker.id.toLocaleLowerCase().includes(needle) || describeSpeaker(speaker).name.toLocaleLowerCase().includes(needle))
-  }), [messages, needle, peers, describeSpeaker])
+    if (!needle) return true
+    const notice = conversationA2ANotificationId(item)
+    if (notice) return matchesNotice(item, notice, needle, notices)
+    if (speaker && (speaker.id.toLocaleLowerCase().includes(needle) || describeSpeaker(speaker).name.toLocaleLowerCase().includes(needle))) return true
+    // Search the reader's projected text only. Process details are separate
+    // parts and may coexist with an ordinary public answer on the same row.
+    if (item.original.kind === 'captured' && hasHiddenParts(item)) return false
+    if (item.content.toLocaleLowerCase().includes(needle)) return true
+    if (item.role === 'observation' && COLLECTED_REPLY_TITLE.includes(needle)) return true
+    let caption = captions.get(item)
+    if (caption === undefined) {
+      caption = looksLikeMarkdown(item.content) ? focusExcerptLabel(focusReaderExcerpt(item) ?? '').toLocaleLowerCase() : ''
+      captions.set(item, caption)
+    }
+    return caption.includes(needle)
+  }), [messages, needle, peers, describeSpeaker, notices, captions])
   return <>
     <div className="recent-focus__input-reader" data-single-result={results.length === 1 || undefined}>
       {!reader.selectionOnly ? <select aria-label="Conversation records Context" value={reader.contextId ?? ''} onChange={event => reader.onContext(event.target.value)}><option value="" disabled>Choose a Context</option>{reader.contexts.map(context => <option key={context.id} value={context.id} title={context.details}>{context.name} · {context.workspaceName}</option>)}</select> : null}
@@ -415,6 +435,8 @@ function FocusRecordBrowser({ reader, overview, selectedId, describeSpeaker, tim
         {reader.onLocate && (needle || peers) && results.length > 0 &&
           <ShowOnTimeline results={results} selectedId={selectedId} now={reader.onLocate.now} onLocate={reader.onLocate.begin} />}
       </div>
+      {results.length > 0 && results !== messages && selectedId && !results.some(item => item.id === selectedId) &&
+        <p role="status">Open record outside results</p>}
       {messages.length && !results.length ? <p role="status">No matches in loaded records.</p> : null}
       <FocusRecordList messages={results} selectedId={selectedId} describeSpeaker={describeSpeaker} onMessage={reader.onMessage} time={time} />
       {!reader.loading && !messages.length ? <p>No conversation records read in this view. Coverage may be incomplete.</p> : null}
@@ -441,6 +463,7 @@ function FocusRecordList({ messages, selectedId, describeSpeaker, onMessage, tim
   messages: readonly ConversationRecord[]; selectedId: string | undefined; describeSpeaker: FocusDescribeSpeaker
   onMessage(message: ConversationRecord): void; time: FocusTimeFormatters
 }) {
+  const notices = useContext(FocusRelations)?.notices
   const viewport = useRef<HTMLDivElement>(null)
   const [focused, setFocused] = useState<{ id: string; index: number }>()
   const moving = useRef(false)
@@ -460,6 +483,11 @@ function FocusRecordList({ messages, selectedId, describeSpeaker, onMessage, tim
       return indexes
     }
   })
+  useLayoutEffect(() => {
+    if (!selectedId || !viewport.current?.clientHeight) return
+    const index = messages.findIndex(item => item.id === selectedId)
+    if (index !== -1) list.scrollToIndex(index, { align: 'auto' })
+  }, [selectedId, list, messages])
   useLayoutEffect(() => {
     if (focused && focusedIndex < 0) setFocused(undefined)
     if (!moving.current) return
@@ -497,14 +525,15 @@ function FocusRecordList({ messages, selectedId, describeSpeaker, onMessage, tim
         const itemIdentity = describeSpeaker(itemSpeaker)
         const ref = conversationItemRef(item), source = describeConversationRecordSource(item)
         const authorLabel = itemSpeaker.nativeCollaboration ? `Native collaboration from ${itemIdentity.name}` : item.role === 'interaction' ? 'Recorded interaction' : item.role === 'observation' ? COLLECTED_REPLY_TITLE : itemSpeaker.role === 'external' ? `External message from ${itemIdentity.name}` : itemSpeaker.role === 'system' ? `System message from ${itemSpeaker.id}` : itemSpeaker.role === 'human' ? 'Human message' : itemSpeaker.role === 'agent' ? `${item.kind === 'assistant-message' ? 'Agent reply' : 'Agent input'} from ${itemIdentity.name} · Sender ${itemSpeaker.id}` : 'Input, sender not recorded'
-        const excerpt = item.content || (item.kind === 'system-message' ? 'System message with resources' : 'Input with resources')
+        const title = focusRecordTitle(item, itemIdentity.name, notices)
+        const excerpt = focusReaderExcerpt(item, notices) || (item.content ? 'Open original' : item.kind === 'system-message' ? 'System message with resources' : 'Input with resources')
         return <div key={item.id} ref={list.measureElement} data-index={index} role="listitem"
           aria-posinset={index + 1} aria-setsize={messages.length} style={{ position: 'absolute', top: start, width: '100%' }}>
-          <button type="button" onFocus={() => { if (focusedIndex !== index) setFocused({ id: item.id, index }) }} onKeyDown={event => move(event, index)} data-input-message-id={item.input?.id} data-input-source={item.input?.source.kind} data-conversation-record-id={item.id} data-conversation-role={item.role} data-record-kind={item.kind} data-record-source={item.source.kind} data-record-raw-id={item.rawId} data-conversation-item-ref={ref ? JSON.stringify(ref) : undefined} data-message-author={itemSpeaker.role} aria-label={`${authorLabel}: ${excerpt}`} aria-description={source.caption} aria-pressed={selectedId === item.id} onClick={() => onMessage(item)}>
+          <button type="button" onFocus={() => { if (focusedIndex !== index) setFocused({ id: item.id, index }) }} onKeyDown={event => move(event, index)} data-input-message-id={item.input?.id} data-input-source={item.input?.source.kind} data-conversation-record-id={item.id} data-conversation-role={item.role} data-record-kind={item.kind} data-record-source={item.source.kind} data-record-raw-id={item.rawId} data-conversation-item-ref={ref ? JSON.stringify(ref) : undefined} data-message-author={itemSpeaker.role} aria-label={`${authorLabel}${conversationA2ANotificationId(item) ? " · " + title : ""}: ${excerpt}`} aria-description={source.caption} aria-pressed={selectedId === item.id} onClick={() => onMessage(item)}>
             <FocusSpeakerAvatar speaker={itemSpeaker} identity={itemIdentity} size={22} />
-            <strong>{itemIdentity.name}</strong>
+            <strong>{title}</strong>
             <time>{item.recordedAt === undefined || !Number.isFinite(item.recordedAt) ? 'Time unknown' : time.dateClock(item.recordedAt)}</time>
-            <span dir="auto" title={source.title}>{excerpt}</span>
+            <span dir="auto" title={source.title}><FocusExcerpt text={excerpt} /></span>
           </button>
         </div>
       })}

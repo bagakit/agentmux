@@ -1,4 +1,4 @@
-import { createContext, useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { createContext, useContext, useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import type { QuestionTrail, TimedRecord } from '../lib/focus-question-trail'
 import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
@@ -6,7 +6,9 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusDescribeSpeaker } from '../lib/conversation-sender-details'
 import { EMPTY_FOCUS_MESSAGES, type PreviewOrigin } from '../lib/focus-timeline-records'
 import type { FocusTimeFormatters } from '../lib/focus-timeline-ruler'
-import { focusClipCues, focusPeerExcerpt } from '../lib/focus-work-clips'
+import { focusReaderExcerpt, focusRecordTitle } from '../lib/focus-record-summary'
+import { FocusRelations } from './FocusCardRelations'
+import { FocusExcerpt } from './FocusExcerpt'
 import '../styles/focus-timeline-find.css'
 
 const Search = semanticIconComponent('action.search')
@@ -148,8 +150,9 @@ export function FocusTimelineFind({ found, match, show, exit, time, describe, vi
     const frame = requestAnimationFrame(reveal)
     return () => cancelAnimationFrame(frame)
   }, [visible, index, viewport, current])
-  const excerpt = useMemo(() => current && (focusPeerExcerpt(current) ?? focusClipCues([current], current.agentSessionId)[0]?.text), [current])
-  const speaker = current?.speaker && describe(current.speaker).name
+  const notices = useContext(FocusRelations)?.notices
+  const excerpt = useMemo(() => current && focusReaderExcerpt(current, notices), [current, notices])
+  const speaker = current?.speaker && focusRecordTitle(current, describe(current.speaker).name, notices)
   const at = hits[index]!.at
   const label = found.trail === 'turn' ? 'Same turn' : found.trail === 'segment' ? 'Same segment' : undefined
   return <div className="focus-find" ref={bar} role="group" aria-label={label ? "Question trail" : "Timeline search"} tabIndex={-1}
@@ -172,7 +175,7 @@ export function FocusTimelineFind({ found, match, show, exit, time, describe, vi
     <div className="focus-find__result" aria-live="polite" aria-atomic="true">
       {current ? <>
         {speaker && <strong title={speaker}>{speaker}</strong>}
-        <span dir="auto">{missingRow ? 'Track not in view · Open the record' : excerpt || 'View original in records'}</span>
+        <span dir="auto">{missingRow ? 'Track not in view · Open the record' : excerpt ? <FocusExcerpt text={excerpt} /> : 'View original in records'}</span>
       </> : <span>Match no longer in loaded records</span>}
       <time title={time.detailed(at)}><span>{time.shortDate(at)} </span>{time.clock(at)}</time>
     </div>

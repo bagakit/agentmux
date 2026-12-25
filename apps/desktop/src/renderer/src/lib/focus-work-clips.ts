@@ -37,14 +37,21 @@ export function focusClipText(body: string) {
   return splitPastedImageReferences(body.slice(0, 16384)).flatMap(part => part.kind === 'text' ? [part.text] : []).join(' ').trim()
 }
 
-function hasHiddenParts({ contentParts, input, original, records }: AgentConversationRecord) {
+export function hasHiddenParts({ contentParts, input, original, records }: AgentConversationRecord) {
   const hidden = (part: typeof contentParts[number]) => part.contentRole !== undefined ||
     part.contentEligibility === 'private' || part.contentEligibility === 'unconfirmed'
-  return contentParts.some(hidden) || input?.contentParts.some(hidden) ||
+  return (original.kind === 'captured' && (original.item.contentEligibility === 'private' || original.item.contentEligibility === 'unconfirmed')) ||
+    contentParts.some(hidden) || input?.contentParts.some(hidden) ||
     (original.kind === 'native' && original.item.contentParts.some(hidden)) ||
     records?.some(({ original: source }) => source.kind === 'native'
       ? source.item.contentParts.some(hidden)
       : source.item.contentEligibility === 'private' || source.item.contentEligibility === 'unconfirmed')
+}
+
+/** The caller must establish reading eligibility before extracting text. */
+export function focusBodyExcerpt(content: string) {
+  const body = parseAgentMuxMessagePrefix(content)?.body ?? content
+  return capturedTimelineExcerpt(focusClipText(body))?.trim()
 }
 
 // A peer can speak in the conversation. This excerpt alone never establishes
@@ -55,13 +62,12 @@ export function focusPeerExcerpt(record: AgentConversationRecord) {
     original.kind === 'deferred' || input?.declaredTrigger || hasHiddenParts(record)) return
   if (original.kind === 'captured') {
     const item = original.item
-    if (item.contentEligibility === 'private' || item.contentEligibility === 'unconfirmed' ||
-        item.a2aNotificationId || capturedClipHints(item)?.displaySkipClip) return
+    if (item.a2aNotificationId || capturedClipHints(item)?.displaySkipClip) return
   }
   if ((original.kind === 'native' && original.item.conversation?.adoptedInput?.trigger) ||
       record.records?.some(({ original: source }) => source.kind === 'captured' &&
         (source.item.a2aNotificationId || capturedClipHints(source.item)?.displaySkipClip))) return
-  return capturedTimelineExcerpt(focusClipText(parseAgentMuxMessagePrefix(record.content)?.body ?? record.content))?.trim()
+  return focusBodyExcerpt(record.content)
 }
 
 export function focusClipInput({ original, input }: AgentConversationRecord) {
@@ -91,8 +97,7 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
     if (!query && !reply && !observation) continue
     const native = original.kind === 'native' ? original.item : undefined
     const { key, hints, runId } = focusClipInput(record)
-    if (captured?.contentEligibility === 'private' || captured?.contentEligibility === 'unconfirmed' ||
-        hints?.displaySkipClip || captured?.a2aNotificationId || native?.conversation?.adoptedInput?.trigger ||
+    if (hints?.displaySkipClip || captured?.a2aNotificationId || native?.conversation?.adoptedInput?.trigger ||
         (assistant && (captured && captured.status !== 'complete' || native?.messagePhase === 'progress'))) continue
     if (hasHiddenParts(record)) continue
     if (key && key.agentSessionId !== sessionId) continue
@@ -101,10 +106,9 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
       contentParts.some(part => part.kind === 'resource' && part.resourceType === 'image'))
     // Parse the complete reading envelope before clipping. Its declaration
     // is presentation only and never supplies missing author or Run evidence.
-    const body = parseAgentMuxMessagePrefix(record.content)?.body ?? record.content
     // Preserve block boundaries in the bounded source until Markdown has
     // been read. Only mounted captions need the actual parser.
-    const excerpt = capturedTimelineExcerpt(focusClipText(body))?.trim()
+    const excerpt = focusBodyExcerpt(record.content)
     const normalized = excerpt?.replace(/\s+/gu, ' ')
     const text = excerpt?.includes('\n') && looksLikeMarkdown(excerpt) ? excerpt : normalized
     if (text || image) cues.push({ recordId: record.id, at, runId, source: query ? 'Query' : reply ? 'Reply' : 'Observation',

@@ -251,14 +251,34 @@
   background: var(--surface-1);
   box-shadow: 0 0 0 1px var(--line);
 }
-.recent-focus__message-direction { position: absolute; right: 0; bottom: 3px; display: grid; place-items: center; width: 7px; height: 7px; border-radius: 2px; background: var(--surface-1); color: var(--text-2); font: 8px/1 var(--font-mono); }
-.recent-focus__message-count { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--surface-3); font: 600 9px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.recent-focus__message-pair { position: relative; width: 20px; height: 18px; }
+.recent-focus__message-pair > span {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  color: color-mix(in srgb, var(--voice, var(--text-2)) 78%, var(--text));
+  background: var(--surface-1);
+}
+.recent-focus__message-pair > span + span { inset: auto 0 0 auto; }
+.recent-focus__message-count {
+  min-width: 15px;
+  border-radius: 8px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+  font: 550 11px/15px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.recent-focus__message--group[aria-expanded] { background: var(--surface-3); }
 .recent-focus__message:hover, .recent-focus__message:focus-visible { background: var(--surface-3); color: var(--text); outline: none; box-shadow: inset 0 0 0 1px var(--line); }
 .recent-focus__message:focus-visible { box-shadow: var(--focus-ring); }
 @media (prefers-reduced-motion: no-preference) {
   .recent-focus__working { transition: background-color .13s ease; }
-  .recent-focus__message-avatar, .recent-focus__voice-icon, .recent-focus__message-count { transition: transform .13s ease-out; }
-  .recent-focus__message:is(:hover, :focus-visible) :is(.recent-focus__message-avatar, .recent-focus__voice-icon, .recent-focus__message-count) { transform: translateY(-1px); }
+  .recent-focus__message-avatar, .recent-focus__voice-icon, .recent-focus__message-count, .recent-focus__message-pair { transition: transform .13s ease-out; }
+  .recent-focus__message:is(:hover, :focus-visible) :is(.recent-focus__message-avatar, .recent-focus__voice-icon, .recent-focus__message-count, .recent-focus__message-pair) { transform: translateY(-1px); }
 }
 /* Project presence already accounts for collapsed rows. A descendant
    :has() on the track container invalidates every row when a clip moves. */

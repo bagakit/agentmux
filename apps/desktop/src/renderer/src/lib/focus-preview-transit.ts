@@ -28,8 +28,10 @@ const closeDelay = 160
 // Sample layout once per crossing. No overlay, hit interception or per-move timers.
 function watchTransit({ currentTarget, clientX: x, clientY: y }: MarkerExit) {
   const doc = currentTarget.ownerDocument
-  const popup = doc.getElementById(currentTarget.getAttribute('aria-describedby') ?? '')
-  if (!popup || popup.getAttribute('role') !== 'tooltip') return
+  const controlled = currentTarget.getAttribute('aria-controls')
+  const popup = controlled ? doc.getElementById(controlled)?.closest('.recent-focus__event-preview')
+    : doc.getElementById(currentTarget.getAttribute('aria-describedby') ?? '')
+  if (!popup || (!controlled && popup.getAttribute('role') !== 'tooltip')) return
   const { bottom, left, right, height } = popup.getBoundingClientRect()
   if (!height || bottom >= y) return
   let highest = y, until = 0

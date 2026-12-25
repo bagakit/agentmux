@@ -13,14 +13,15 @@ export const EMPTY_FOCUS_MESSAGES: readonly ConversationRecord[] = []
 
 /** A compact marker owns only captured addresses. Resolve the entire
  * group against the chosen reader, never by speaker, text or native ID. */
-export function focusMarkerSelection(context: FocusContext, records: readonly ConversationRecord[]) {
-  const session = records[0]!.agentSessionId
-  return { key: focusContextIdentityKey(context.hostId, context.id), session, runtimeId: context.access?.identity.runtimeId,
+export function focusMarkerSelection(context: FocusContext, selected: ConversationRecord, records: readonly ConversationRecord[] = [selected]) {
+  return { key: focusContextIdentityKey(context.hostId, context.id), session: selected.agentSessionId,
+    runtimeId: context.access?.identity.runtimeId, selected: selected.rawId,
     targets: new Map(records.map(record => [record.rawId, record.recordedAt])) }
 }
 
 export function focusMarkerOriginals(selection: ReturnType<typeof focusMarkerSelection>, messages: readonly ConversationRecord[]) {
   const found = new Set<string>(), group: ConversationRecord[] = []
+  let selected: ConversationRecord | undefined
   for (const record of messages) {
     if (record.role !== 'message' || record.agentSessionId !== selection.session) continue
     let matches = false
@@ -29,11 +30,13 @@ export function focusMarkerOriginals(selection: ReturnType<typeof focusMarkerSel
           selection.targets.get(original.item.id) !== original.item.createdAt) continue
       if (found.has(original.item.id)) return
       found.add(original.item.id)
+      // The original can be one contribution to a merged record with a different public ID.
+      if (original.item.id === selection.selected) selected = record
       matches = true
     }
     if (matches) group.push(record)
   }
-  if (found.size === selection.targets.size) return group
+  if (selected && found.size === selection.targets.size) return { selected, group }
 }
 
 /** One accepted immutable frame. Live and historical views share its records, status and actions. */
