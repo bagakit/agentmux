@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { createHash } from 'node:crypto'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -384,4 +385,102 @@ it('exposes partial matches, stops without losing them and never inspects late m
   await act(async () => page.resolve({ entries: [], nextCursor: null }))
   expect(inspect).not.toHaveBeenCalled()
   expect(passage()?.textContent).toContain('Alpine')
+})
+
+it('finds a verified cold reply past the recent window and reopens its exact record from the match', async () => {
+  const original = task('Original request')
+  const saved = (await surveyDeriveRecord('profile', original, 1))!
+  vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValue([saved])
+  vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({
+    entries: [{ ownerKey: id, entry: archived(original.prompt) }], nextCursor: null })
+  const source = { providerId: 'codex', nativeSessionId: 'review-thread' }
+  const { agentSessionId, run } = control
+  const reader = await conversationPagePortFixture(control, source, async (_, input = {}) => {
+    const earlier = !!input.cursor
+    return { source, agentSessionId, nextCursor: earlier ? null : 'review-archive',
+      items: Array.from({ length: earlier ? 1 : 48 }, (_, i) => ({
+        id: earlier ? 'original-answer' : 'unrelated-' + i, kind: 'assistant-message' as const, messagePhase: 'final' as const,
+        turnId: earlier ? 'review-turn' : 'turn-' + i,
+        contentParts: [{ kind: 'text' as const, contentEligibility: 'public' as const,
+          text: earlier ? 'x'.repeat(270 * 1024) + ' Lake Baikal [2]' : 'Other task' }]
+      })) }
+  })
+  try {
+    vi.spyOn(api.sessions, 'inspectSubmission').mockResolvedValue({ agentSessionId, run,
+      admission: { operationId, submissionId: operationId, startByte: 0, endByte: 1 },
+      nativeResult: { state: 'completed', run, promptSubmissionId: operationId, nativeTurnId: 'review-turn',
+        nativeSessionId: source.nativeSessionId, sourceId: JSON.stringify([source.providerId, source.nativeSessionId]),
+        recordId: 'turn-end', observedAt: 1, correlation: { kind: 'native-ack', clientCorrelation: operationId } } })
+    await list()
+    await dom.click(full)
+    await typeSearch('baikal')
+    await resultsReady()
+    expect(passage()?.querySelector('mark')?.textContent).toBe('Baikal')
+    expect(passage()!.textContent!.length).toBeLessThan(110)
+    expect(api.conversation.releaseConversationView).toHaveBeenCalledTimes(2)
+    await dom.click('.survey-task')
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+      expect(dom.container.querySelector('.survey-derive-answer')?.textContent?.endsWith('[2]')).toBe(true)
+    })
+    expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) =>
+      input.record?.source.kind === 'native' && input.record.source.recordId === 'original-answer')).toBe(true)
+    expect(api.conversation.releaseConversationView).toHaveBeenCalledTimes(3)
+    expect(reader.controls.every(control => !control.mock.calls.length)).toBe(true)
+  } finally { await reader.close() }
+}, 15000)
+
+it.each(['complete', 'gap', 'cancel'] as const)('shares the older traversal across original tasks and handles %s', async mode => {
+  const controller = new AbortController()
+  const names = ['first', 'second', 'conflict']
+  const tasks = names.map(operationId => {
+    const submission = task('Read the pages')
+    return { id: operationId, record: undefined, submission: { ...submission, delivery: { operationId, runId, reference: target } } }
+  })
+  useAppStore.setState({ agentSteerQueues: { [id]: tasks.map(({ id: operationId, submission }) => {
+    const entry = archived(submission.prompt)
+    const input = entry.inputReceipt!
+    const updated = { ...ref, key: { ...key, submissionId: operationId } }
+    return { ...entry, operationId, inputReceipt: { ...input, key: updated.key, ref: updated, control: { ...input.control, ref: updated } } }
+  }) } })
+  const source = { providerId: 'codex', nativeSessionId: 'same-native-thread' }
+  const { agentSessionId, run } = control
+  const reader = await conversationPagePortFixture(control, source, async (_, input = {}) => {
+    const cursor = input.cursor
+    if (cursor === 'second' && mode === 'gap') throw new Error('Archive unavailable')
+    const turns = cursor === 'second' ? ['second', 'conflict', 'conflict'] : [cursor ?? 'other']
+    return { source, agentSessionId, nextCursor: cursor === 'second' ? null : cursor ? 'second' : 'first',
+      items: turns.map((turnId, i) => ({ id: turnId + '-' + i, kind: 'assistant-message', messagePhase: 'final', turnId,
+        contentParts: [{ kind: 'text', contentEligibility: 'public', text: 'Answer for ' + turnId }] })) }
+  })
+  try {
+    const inspect = vi.spyOn(api.sessions, 'inspectSubmission').mockImplementation(async (_, input) => {
+      if (input.kind !== 'prompt') return null
+      const { submissionId } = input
+      return { agentSessionId, run, admission: { operationId: submissionId, submissionId, startByte: 0, endByte: 1 },
+        nativeResult: { state: 'completed', run, promptSubmissionId: submissionId, nativeTurnId: submissionId,
+          nativeSessionId: source.nativeSessionId, sourceId: JSON.stringify([source.providerId, source.nativeSessionId]),
+          recordId: 'end-' + submissionId, observedAt: 1, correlation: { kind: 'native-ack', clientCorrelation: submissionId } } }
+    })
+    const seen: string[] = []
+    const search = searchTaskText(tasks, 'answer for', controller.signal, results => {
+      seen.push([...results.hits.keys()].join(','))
+      if (mode === 'cancel' && results.hits.has('first')) controller.abort()
+    })
+    if (mode === 'cancel') {
+      await expect(search).rejects.toMatchObject({ name: 'AbortError' })
+      expect(seen).toEqual(['first'])
+    } else {
+      const results = await search
+      expect(results.checked).toBe(3)
+      expect(results.hits.get('first')?.after).toBe(' first')
+      expect(results.hits.get('second')?.after).toBe(mode === 'gap' ? undefined : ' second')
+      expect(results.hits.has('conflict')).toBe(false)
+      expect(results.missingReplies).toBe(mode === 'gap' ? 2 : 1)
+    }
+    expect(inspect).toHaveBeenCalledTimes(3)
+    expect(api.conversation.releaseConversationView).toHaveBeenCalledTimes(2)
+    expect(reader.nativeRead.mock.calls.filter(([, request]) => request?.cursor === 'first')).toHaveLength(1)
+    expect(reader.nativeRead.mock.calls.filter(([, request]) => request?.cursor === 'second')).toHaveLength(mode === 'cancel' ? 0 : 1)
+  } finally { await reader.close() }
 })
