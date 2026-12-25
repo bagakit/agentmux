@@ -22,6 +22,12 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 [Core 调用校验](../../packages/core/src/public-rpc-service.ts)要求原 Host 上未经路由委托的 Unix 调用。**个人来源的发现、保存、采集与查阅仅限原本机用户**，无需 Mote。Agent 只能沿[订阅](#授权与订阅读取)或[事件命中](#human-context-事件规则)取得相应授权内的内容。个人来源的方法与字段见 [parseHumanSourceParams 和结果校验](../../packages/core/src/context/human-sources.ts)为准。
 
+### 核对当前调用者
+
+原 Host 上的本机用户或本机 Agent 可调用 `context.access`，传 `{method}`，例如 `amux context access --method context.sources`。方法名须完整，允许 `context.watch`，不能查询诊断本身。仅 `context.events` 可加 `withContext:true`，对应 `--with-context`。原调用的身份校验、Unix 通路和禁止路由委托的条件保持不变。
+
+回执保留方法和选项，另给出 `caller`、`required`、`decision` 和 `next`。`denied` 表示需要本人或当前私有 Main。`unverified` 要求 Agent 在原 Home 用 `context.ls` 核验当前私有 Main、订阅范围与接收状态。`eligible` 仅表示本人通过调用者检查。诊断不接受链接、账号、来源、订阅或授权参数，不查询这些对象，不执行目标操作。实际访问仍核实原对象、权限和必要批准。诊断成功不证明原账号可用，也不能判断来源是否已采集。
+
 ### 核验账号与发现会话
 
 `context.connectors` 分身份列出适配器能力。先核对 human 身份，再用 `context.accounts` 离线列举该适配器的已保存账号 ID、自定义和默认文件配置状态。自定义文件覆盖的账号不列出。不返回令牌或文件路径，录入个人令牌只走受信的本机 Desktop 入口。

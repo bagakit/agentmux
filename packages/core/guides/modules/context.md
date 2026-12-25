@@ -1,6 +1,6 @@
 ---
 summary: "Personal sources, user profile, subscribed channel signals and approved messages"
-roles: "Local users and their authorized private Mote Main Sessions"
+roles: "Local users, local Agents checking access, and authorized private Mote Main Sessions"
 when: "Manage personal history, inspect subscribed user channels or act on a specific user approval"
 ---
 
@@ -12,9 +12,26 @@ connector authenticates the original account. AMUX grants a specific Mote access
 subscription. Mote Context keeps that Mote's own work, conversations and review position.
 For the Mote's Agent identity (Bot), use [connection](connection.md "amux:ref code").
 Neither identity grants access to the other.
-Use `--input FILE|-` for JSON requests. The local watch takes flags directly.
+Use `--input FILE|-` for JSON requests. Access checks and the local watch take flags directly.
 
 To watch future arrivals and give private advice, use [mote-watch](../actions/mote-watch.md "amux:ref code").
+
+## Explain a caller error
+
+<!-- amux:generated command:context.access -->
+
+Use `amux context access --method context.sources` or replace the method with
+`context.resolve-link`, `context.scan` or another Context operation. Only
+`context.events` accepts `--with-context`. Do not pass a URL, account or grant.
+Read `decision` and `next`. A successful diagnostic never authorizes the operation.
+
+- `denied` means the caller type cannot use that method. Ask the original
+  local user to check personal sources in Settings. A chat link grants no access.
+- `unverified` means the Agent still needs the current private Main role
+  and the correct grant. Use `context ls` for the original Home, then check
+  receiving and scope. A send also needs the person's explicit approval.
+- `eligible` means only the caller check passed. The original request must
+  still satisfy its own requirements. No connector or account was checked.
 
 ## Watch local changes
 
