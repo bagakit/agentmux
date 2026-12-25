@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useShallow } from 'zustand/react/shallow'
 import { createPortal } from 'react-dom'
 import { useWorkbenchDocument } from '../lib/workbench-document'
-import { surveyRowKeys, type SurveyContentDrag, type SurveyPageDrop, type SurveyTabDrop, type SurveyContentReference, type SurveyCompositionDropTarget } from '../lib/survey-composition-drag'
+import { surveyRowKeys, surveyRowSelector, visibleSurveyRows, type SurveyContentDrag, type SurveyPageDrop, type SurveyTabDrop, type SurveyContentReference, type SurveyCompositionDropTarget } from '../lib/survey-composition-drag'
 import type { SurveyListOrganizationModel } from '../hooks/useSurveyListOrganization'
 import { surveyCount, useSurveySelection } from '../lib/survey-selection'
 import { moveSurveyListItem } from '../lib/survey-list'
@@ -88,7 +88,6 @@ class SurveyPointerSensor extends PointerSensor {
   }
 }
 
-const rowSelector = 'button[data-survey-content-key], .survey-list-group-toggle'
 const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
@@ -351,7 +350,7 @@ export function SurveyItemList({ recent, selectionScope, groupActions, groupPage
         onCancelSelection?.()
       }
     } else {
-      if (event.altKey || target !== list.ownerDocument.activeElement || !target.matches(rowSelector) || target.closest('[hidden],[inert]')) return
+      if (event.altKey || target !== list.ownerDocument.activeElement || !target.matches(surveyRowSelector) || target.closest('[hidden],[inert]')) return
       const modified = event.metaKey || event.ctrlKey || event.shiftKey
       if (event.key === 'Enter' && modified) {
         if (!event.repeat) {
@@ -364,8 +363,7 @@ export function SurveyItemList({ recent, selectionScope, groupActions, groupPage
         if (event.repeat || !onDeriveKey?.(event.key, selectedZones)) return
       } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         // Read current order only on a navigation gesture. No location or page is activated.
-        const rows = [...list.querySelectorAll<HTMLElement>(rowSelector)].filter(row =>
-          !row.closest('[hidden],[inert]') && !(sidebarCollapsed && row.closest('.survey-item-tabs')))
+        const rows = visibleSurveyRows(list)
         const index = rows.indexOf(target)
         if (index < 0) return
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : index + (event.key === 'ArrowUp' ? -1 : 1)

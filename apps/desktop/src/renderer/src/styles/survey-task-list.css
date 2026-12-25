@@ -43,12 +43,13 @@
 }
 .survey-task-preview {
   border-left: 2px solid var(--survey-edge); padding-inline-start: var(--sp-3); line-height: 1.45;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  max-height: 10em; overflow: auto; white-space: pre-wrap; user-select: text;
 }
 .survey-task[aria-current="true"] { background: var(--wash-2); }
 .survey-task[aria-current="true"] strong { text-decoration: underline; text-underline-offset: var(--sp-1); }
 .survey-task:hover { background: var(--wash-1); }
-.survey-task:focus-visible, .survey-task-filters button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.survey-task:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+.survey-task-filters button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .survey-task > span, .survey-task strong { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .survey-task-title { display: flex; align-items: center; gap: var(--sp-2); width: calc(100% - 28px); }
 .survey-task strong { min-width: 0; font-weight: 600; line-height: 1.45; }

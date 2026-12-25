@@ -37,5 +37,5 @@ export function taskIdentities(tasks: readonly Task[]) {
 }
 
 export function TaskIdentity({ label }: { label?: string | undefined }) {
-  return label ? <span className="survey-task-identity">{label}</span> : null
+  return label ? <span className="survey-task-identity" title="Search this short label to find the same task">{label}</span> : null
 }

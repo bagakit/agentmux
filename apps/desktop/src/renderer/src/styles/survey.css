@@ -399,3 +399,6 @@
 .survey-batch-list li > span { display: block; color: var(--text-2); }
 .survey-batch-list li > span + span { margin-top: var(--sp-1); color: var(--text-3); }
 .survey-batch-list p { margin: var(--sp-1) 0 0; }
+.survey-page-list :is(button[data-survey-content-key], .survey-list-group-toggle):focus-visible {
+  outline: 2px solid var(--focus-line); outline-offset: -2px;
+}

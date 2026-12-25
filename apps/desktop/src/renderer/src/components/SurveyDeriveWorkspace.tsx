@@ -10,6 +10,7 @@ import { useSurveyDeriveConversation, useSurveyDeriveDelivery } from '../lib/sur
 import { useSurveyDeriveRestore } from '../lib/survey-derive-record'
 import { useSurveyHistory } from '../lib/use-survey-history'
 import { batchPages, reviewedBrowser, type BatchPage } from '../lib/survey-batch'
+import { visibleSurveyRows } from '../lib/survey-composition-drag'
 import type { SurveyCompositionSource } from '../lib/survey-tab-composition'
 import { surveyPageKey } from '../lib/survey-page-organization'
 import type { SurveyPageHint } from '../lib/survey-page-labels'
@@ -154,11 +155,11 @@ export function SurveyDeriveTools({ work, sources, collapsed, visible, resume }:
   const problem = work.history.failed || work.local.some(t => work.history.status(t.id)?.endsWith('failed'))
   if (!count && !total && !problem) return null
   return <div className="survey-derive-tools" data-collapsed={collapsed}>
-    {offerDraft ? <button type="button" aria-label="Derive selected pages" title={(held ? 'Resume draft · ' : 'Draft a request with Agent · ') + pageCount(count)}
+    {offerDraft ? <button type="button" aria-label="Derive selected pages" title={(held ? 'Resume draft · ' : 'Draft a request with Agent · ') + pageCount(count) + ' (D)'}
       onClick={() => { resume(); work.start(sources) }}>
       <DeriveIcon size={15} />{!collapsed && <span>{held ? 'Resume draft' : 'Derive · ' + pageCount(count) + '…'}</span>}
     </button> : null}
-    {(total > 0 || problem) && <button type="button" title="Review Derive tasks" aria-label="Review Derive tasks"
+    {(total > 0 || problem) && <button type="button" title="Review Derive tasks (T)" aria-label="Review Derive tasks"
       aria-expanded={expanded} data-warning={!!problem} onClick={event => {
         resume()
         const only = !expanded && total === 1 && !work.history.failed ? work.local[0] : undefined
@@ -308,7 +309,20 @@ export function SurveyDeriveWorkspace({ work, visible, onPage }: {
   </>
   return <TaskNameState.Provider value={names}><aside ref={panel} tabIndex={-1} className="survey-derive-workspace" hidden={!work.open || !visible} aria-label="Survey Derive"
     onKeyDown={event => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !isImeOwnedKeyboardEvent(event) && event.currentTarget.contains(event.target as Node)) {
+      const target = event.target as HTMLElement
+      if (event.defaultPrevented || isImeOwnedKeyboardEvent(event) || !event.currentTarget.contains(target)) return
+      if (event.key === 'ArrowLeft' && listing && target.matches('.survey-task') &&
+        !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        const list = target.closest('.global-survey-surface')?.querySelector<HTMLElement>('.survey-page-list')
+        if (!list) return
+        const rows = visibleSurveyRows(list)
+        const next = origin.current && rows.includes(origin.current) ? origin.current : rows[0]
+        if (next) {
+          event.preventDefault(); event.stopPropagation()
+          next.focus()
+        }
+      }
+      if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation()
         if (event.repeat) return
         if (work.current?.focus === 'from-list') work.show('history', 'row')

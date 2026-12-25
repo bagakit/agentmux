@@ -11,17 +11,18 @@ function TaskKeyHelp() {
   const primary = isMacPlatform() ? '⌘' : 'Ctrl'
   return <section className="survey-task-help" aria-label="Survey shortcuts">
     <strong>Task list</strong>
-    <span>Find tasks</span><kbd>/</kbd>
+    <span>Find tasks · Enter results</span><kbd>/ · ↓</kbd>
+    <span>Return to pages and groups</span><kbd>←</kbd>
     <span>Move through results</span><kbd>↑ ↓ · Home End</kbd>
     <span>Open · Return</span><kbd>Enter · Esc</kbd>
-    <span>Rename · Preview saved request</span><kbd>F2 · P</kbd>
+    <span>Rename · Preview request</span><kbd>F2 · P</kbd>
     <span>Select · Select all saved results</span><kbd>Space · {primary} A</kbd>
     <span>Go to batch actions</span><kbd>B</kbd>
     <strong>Pages and groups</strong>
     <span>Move focus</span><kbd>↑ ↓ · Home End</kbd>
     <span>Toggle selection</span><kbd>{primary} Enter</kbd>
     <span>Select range</span><kbd>Shift Enter</kbd>
-    <span>Draft with selected pages · Tasks</span><kbd>D · T</kbd>
+    <span>Start or resume draft · Tasks</span><kbd>D · T</kbd>
   </section>
 }
 

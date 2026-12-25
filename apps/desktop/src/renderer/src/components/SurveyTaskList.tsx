@@ -1,5 +1,5 @@
+import type { SurveyDeriveReceiptInput } from '../lib/survey-derive'
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { SurveyDeriveRecord } from '../../../shared/survey-derive-history'
@@ -27,6 +27,10 @@ function TaskPreview({ record }: { record: SurveyDeriveRecord }) {
   if (!submission) return <div role="status">{state === 'loading' ? 'Checking the original input…' : <>
     Could not verify the original input. <button type="button" className="survey-tab-view" onClick={retry}>Try again</button>
   </>}</div>
+  return <RequestSummary submission={submission} />
+}
+
+function RequestSummary({ submission }: { submission: SurveyDeriveReceiptInput }) {
   return <div className="survey-task-preview">{submission.question.trim() ||
     submission.sources.map(source => source.material.title || source.material.url).join(' · ')}</div>
 }
@@ -103,7 +107,7 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
         autoComplete="off" clearLabel="Clear task search" value={query}
         onValueChange={value => update({ query: value })}
         onKeyDown={event => {
-          if (event.defaultPrevented || isImeOwnedKeyboardEvent(event) || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return
+          if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return
           if (event.key === 'Escape' && query && !selected.size) { event.preventDefault(); event.stopPropagation(); update({ query: '' }) }
           if (event.key === 'Enter' && matches.length === 1) { event.preventDefault(); work.show(matches[0]!.task.id, 'from-list') }
         }} />
@@ -137,7 +141,7 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
       {matches.map(({ task, identity, item, count, status, operationId, saved }) => {
         const expanded = task.id === peek
         const name = taskDisplayName(task)
-        const question = task.submission?.question
+        const question = !expanded && task.submission?.question
         const organization = saved?.organization ?? 'active'
         const checked = !!saved && selected.has(saved)
         return <article className="survey-task-entry" key={task.id} data-organization={organization} data-checked={checked}>
@@ -151,7 +155,7 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
               }} />
           </label>}
           <button type="button" className="survey-task" aria-current={task.id === work.previous}
-            aria-keyshortcuts="ArrowUp ArrowDown Home End Enter Space F2 / ?"
+            aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft Home End Enter Space F2 / ?"
             onClick={event => work.show(task.id, event.detail ? undefined : 'from-list')}>
             <span className="survey-task-title">
               <strong title={name}>{name}</strong>
@@ -167,14 +171,15 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
             </span>
           </button>
           {(!checked || edits.has(task.id)) && <TaskNameEditor work={work} task={task} saved={() => remember(task.id)} />}
-          {saved && <footer className="survey-task-links">
-            {task.record && <button type="button" className="survey-tab-view survey-task-toggle" aria-keyshortcuts="P" aria-expanded={expanded}
+          {!task.draft && <footer className="survey-task-links">
+            <button type="button" className="survey-tab-view survey-task-toggle" aria-keyshortcuts="P" aria-expanded={expanded}
               onClick={() => preview(expanded ? undefined : task.id)}>
               <Down size={13} />{expanded ? 'Hide preview' : 'Preview request'}
-            </button>}
-            {eligible.has(saved) && <TaskShortcuts state={batches} record={saved} />}
+            </button>
+            {saved && eligible.has(saved) && <TaskShortcuts state={batches} record={saved} />}
           </footer>}
           {expanded && task.record && <TaskPreview record={task.record} />}
+          {expanded && task.submission && <RequestSummary submission={task.submission} />}
         </article>
       })}
     </section>
