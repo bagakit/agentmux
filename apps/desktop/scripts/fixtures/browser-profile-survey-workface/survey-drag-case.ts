@@ -70,9 +70,12 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     assert.ok(position, operation ?? text ?? query)
     await clickAt(position)
   }
-  const key = async (key: string, code: number) => {
-    for (const type of ['rawKeyDown', 'keyUp']) await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-      type, key, code: key, windowsVirtualKeyCode: code
+  const primary = process.platform === 'darwin' ? 4 : 2
+  const key = async (key: string, virtual: number, code = key, modifiers = 0) => {
+    // Include the character event for an unmodified Return so native button activation is exercised.
+    const enter = key === 'Enter' && !modifiers
+    for (const type of [enter ? 'keyDown' : 'rawKeyDown', 'keyUp']) await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type, key, code, modifiers, windowsVirtualKeyCode: virtual, ...(type === 'keyDown' ? { text: '\r' } : {})
     })
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   }
@@ -81,6 +84,18 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   const taskName = 'Reading list A'
   const operationsInView = (): Promise<(string | null)[]> =>
     evaluate(`[...document.querySelectorAll('${rows}')].map(row => row.querySelector('small:last-child')?.textContent ?? null)`)
+  const searchTasks = '[aria-label="Search tasks"]'
+  const focusedTask = () => evaluate(`document.activeElement.matches('${rows}') ?
+    document.activeElement.querySelector('small:last-child')?.textContent ?? null : false`)
+  const visitByKeyboard = async (operation: string, marker?: string) => {
+    assert.equal(await focusedTask(), operation)
+    await key('Enter', 13)
+    assert.ok(await until(() => evaluate(`document.querySelector('.survey-receipt-meta p:nth-of-type(2)')?.textContent.split(' · ').at(-1) === ${JSON.stringify(operation)}`)),
+      'Return must open the focused original request')
+    if (marker) assert.equal(await evaluate(`document.querySelector('.survey-derive-receipt .survey-task-identity')?.textContent.trim()`), marker)
+    await key('Escape', 27)
+    assert.ok(await until(async () => await focusedTask() === operation), 'Escape returns to the same task in the list')
+  }
   const taskCount = async (count: string) => {
     const summary = await evaluate(`document.querySelector('.survey-task-summary [role="status"]')?.textContent`)
     assert.equal(summary?.split(' · ')[0], count)
@@ -199,6 +214,23 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
         assert.ok(await until(async () => (await operationsInView()).length === operations.length))
         assert.deepEqual(await operationsInView(), operations)
         await taskCount('2 tasks')
+        await key('ArrowDown', 40)
+        assert.equal(await focusedTask(), operations[0])
+        await key('ArrowDown', 40)
+        assert.equal(await focusedTask(), identity.renamedTask)
+        await key('ArrowUp', 38)
+        assert.equal(await focusedTask(), operations[0])
+        await key('End', 35)
+        assert.equal(await focusedTask(), identity.renamedTask)
+        await key('p', 80, 'KeyP')
+        assert.ok(await until(() => evaluate(`document.querySelector('${oldest} .survey-task-preview')?.textContent === 'Compare the four original pages.'`)))
+        assert.equal(await evaluate(`document.querySelectorAll('.survey-task-preview').length`), 1)
+        await frame('derive-keys-preview')
+        await key('p', 80, 'KeyP')
+        assert.equal(await evaluate(`document.querySelectorAll('.survey-task-preview').length`), 0)
+        await visitByKeyboard(identity.renamedTask)
+        await frame('derive-keys-return')
+        receipt.restoredKeys = { preview: identity.renamedTask, returned: await focusedTask() }
       } finally { contents.debugger.detach() }
     }
     await open(oldest + ' .survey-task-toggle')
@@ -734,6 +766,50 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     const filters = '[aria-label="Filter Derive tasks"] button'
     await allTasks()
     await capture('derive-tasks-light')
+    const submittedNames = () => evaluate(`[...document.querySelectorAll('${rows}')].slice(1).map(row => {
+      const marker = row.closest('.survey-task-entry').querySelector('.survey-task-identity')
+      return { operation: row.querySelector('small:last-child').textContent, title: row.querySelector('strong').textContent,
+        identity: marker?.checkVisibility() && marker.textContent.trim() }
+    })`)
+    const names = await submittedNames()
+    assert.deepEqual(names.map((name: { operation: string }) => name.operation), tasks)
+    assert.ok(names[0].title && names[0].title === names[1].title, 'Exercise two submissions with the same action name')
+    assert.ok(names[0].identity && names[1].identity && names[0].identity !== names[1].identity,
+      'Identical action names need distinguishable visible identities')
+    await taskButton(searchTasks)
+    await key('ArrowDown', 40)
+    assert.equal(await focusedTask(), null, 'Search enters the first row, including the unsent draft')
+    await key('End', 35)
+    assert.equal(await focusedTask(), tasks[1])
+    await key(' ', 32, 'Space')
+    assert.deepEqual(await checkedTasks(), [tasks[1]])
+    await key('a', 65, 'KeyA', primary)
+    const selectedTasks = await checkedTasks()
+    assert.deepEqual(selectedTasks, [...tasks].sort(), 'Select all excludes this window’s draft')
+    await capture('derive-keys-selected-light')
+    await key('Escape', 27)
+    assert.deepEqual(await checkedTasks(), [])
+    assert.equal(await focusedTask(), tasks[1])
+    await key('F2', 113)
+    assert.ok(await until(() => evaluate(`document.activeElement.matches('${oldest} [aria-label="Task name"]')`)))
+    await contents.debugger.sendCommand('Input.insertText', { text: 'Cancelled edit' })
+    assert.equal(await evaluate('document.activeElement.value'), 'Cancelled edit')
+    await key('Escape', 27)
+    assert.equal(await evaluate(`document.querySelectorAll('[aria-label="Task name"]').length`), 0)
+    assert.deepEqual(await submittedNames(), names)
+    await key('/', 191, 'Slash')
+    assert.ok(await evaluate(`document.activeElement.matches('${searchTasks}') && !document.activeElement.value`))
+    await key('ArrowDown', 40)
+    await key('End', 35)
+    await key('?', 191, 'Slash', 8)
+    const shortcutsVisible = () => evaluate(`!!document.querySelector('.survey-task-help')?.checkVisibility()`)
+    assert.ok(await until(shortcutsVisible))
+    await capture('derive-keys-help-light')
+    await key('Escape', 27)
+    assert.equal(await shortcutsVisible(), false)
+    await visitByKeyboard(tasks[1], names[1].identity)
+    receipt.taskKeys = { names, selected: selectedTasks, returned: await focusedTask() }
+    await allTasks()
     await taskButton(oldest + ' [aria-label="Rename task"]')
     await taskText('Task name', taskName)
     await capture('derive-rename-light')
@@ -820,9 +896,27 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   assert.ok(await until(async () => await evaluate(`document.querySelector('${currentGroup}')?.getAttribute('aria-expanded') === 'true'`) &&
     JSON.stringify(await groupOrder()) === JSON.stringify(original)))
   assert.deepEqual((await state()).surveySelection, returned)
+  const picked = () => evaluate(`document.querySelectorAll('.survey-list-group-toggle[aria-pressed="true"]').length`)
+  // Start with the first heading. Traverse the visible children rather than assuming a fixed group size.
+  const focusHeading = () => evaluate(`[...document.querySelectorAll('${heading}')].indexOf(document.activeElement)`)
+  await evaluate(`document.querySelector('${heading}').focus()`)
+  assert.equal(await focusHeading(), 0)
+  await key('Enter', 13, 'Enter', primary)
+  assert.equal(await picked(), 1)
+  const rowCount = await evaluate(`document.querySelectorAll('.survey-page-list :is([data-survey-content-key], .survey-list-group-toggle)').length`)
+  for (let step = 0; step < rowCount && await focusHeading() !== 1; step++) await key('ArrowDown', 40)
+  assert.equal(await focusHeading(), 1)
+  await key('Enter', 13, 'Enter', 8)
+  const groupRange = await evaluate(`[...document.querySelectorAll('${heading}')].map(row => row.getAttribute('aria-pressed'))`)
+  assert.deepEqual(groupRange, ['true', 'true', 'false'])
+  await capture('group-keys-light')
+  await key('Escape', 27)
+  assert.equal(await picked(), 0)
+  assert.deepEqual(await groupOrder(), original)
+  assert.deepEqual((await state()).surveySelection, returned)
+  receipt.groupKeys = { range: groupRange, focus: await focusHeading() }
   await clickAt(await until(() => center(heading)), 4)
   await clickAt(await center(heading, 1), 8)
-  const picked = () => evaluate(`document.querySelectorAll('.survey-list-group-toggle[aria-pressed="true"]').length`)
   assert.equal(await picked(), 2)
   await mouse('mouseMoved', await center(heading, 2), false)
   await key('Tab', 9)
