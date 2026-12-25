@@ -18,6 +18,34 @@ import { measureConversationNavigation, navigationSample, readReplySources, veri
 import { attachPaneReadings, privatePaneAuthority } from './fixtures/terminal-product-response/chat-reading.mjs'
 import { contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
+import { markerBits } from './fixtures/terminal-product-response/marker.mjs'
+import { joinScreenFrames, markerArea } from './fixtures/terminal-product-response/window-server.mjs'
+
+test('restricts the WindowServer source to marker cells in the original zoomed window', () => {
+  const target = { pid: 7, window: 80, display: 5, bounds: { x: -1500, y: 10, width: 1200, height: 900 }, zoom: 1.5 }
+  const box = { cols: 90, x: 30, y: 20, width: 720, height: 500, viewportWidth: 800, viewportHeight: 600 }
+  assert.deepEqual(markerArea(target, box), { pid: 7, window: 80, display: 5, x: -1455, y: 40, width: 264, height: 750 })
+  for (const changed of [{ cols: 21 }, { x: 710 }, { viewportWidth: 900 }, { y: -1 }]) {
+    assert.throws(() => markerArea(target, { ...box, ...changed }), /geometry/)
+  }
+  assert.throws(() => markerArea({ ...target, window: 0 }, box), /geometry/)
+})
+
+test('joins each original display timestamp across clock brackets without substituting a capture callback', () => {
+  const clocks = [{ before: 1, native: 1000, after: 3 }, { before: 202, native: 1200, after: 203 }]
+  const samples = [...'aBCd'].map((key, i) => ({ key, dispatchAtMainMs: 20 + i * 40, matchingFrameCallbackMs: 500 }))
+  const code = key => parseInt(markerBits(key.charCodeAt(0)).join(''), 2)
+  const frames = { frames: 20, seen: { [code('a')]: 1040, [code('B')]: 1045, [code('d')]: 1320 } }
+  const runs = [{ samples }]
+  const result = joinScreenFrames(runs, frames, clocks)
+  assert.deepEqual(result.offsetMs, [-998, -997])
+  assert.equal(result.matched, 1)
+  assert.equal(result.requested, 4)
+  assert.deepEqual(samples.map(s => s.windowServerMsBound), [[22, 23], null, null, null])
+  assert.throws(() => joinScreenFrames(runs, frames, [clocks[0], { ...clocks[1], native: 1210 }]), /clock/)
+  assert.throws(() => joinScreenFrames(runs, { ...frames, frames: 0 }, clocks), /No WindowServer/)
+  assert.throws(() => joinScreenFrames([...runs, ...runs], frames, clocks), /one key/)
+})
 
 const background = { id: 'background', pid: 123 }
 const chatRun = { id: 'chat', pid: 456 }

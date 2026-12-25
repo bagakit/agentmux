@@ -21,10 +21,12 @@ import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-pro
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
 import { findVisibleTerminal, findVisibleTerminalRecord, installFrameProbe, installWindowProbe, installHiddenProtocolProbe, installTerminalProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
+import { beginScreenProbe, buildScreenProbe } from './fixtures/terminal-product-response/window-server.mjs'
 
 const foregroundRequired = process.argv[2] === '--foreground'
-const [application, output, codexExecutable = process.env.AGENTMUX_REAL_CODEX_COMMAND] = process.argv.slice(foregroundRequired ? 3 : 2)
-assert.ok(application && output, 'Usage: node verify-terminal-product-response.mjs [--foreground] APP_BUNDLE RECEIPT_JSON [CODEX_EXECUTABLE]')
+const screenRequired = foregroundRequired && process.argv[3] === '--screen'
+const [application, output, codexExecutable = process.env.AGENTMUX_REAL_CODEX_COMMAND] = process.argv.slice(screenRequired ? 4 : foregroundRequired ? 3 : 2)
+assert.ok(application && output && !application.startsWith('--'), 'Usage: node verify-terminal-product-response.mjs [--foreground [--screen]] APP_BUNDLE RECEIPT_JSON [CODEX_EXECUTABLE]')
 const payload = await realpath(join(application, 'Contents/Resources/app'))
 const exec = promisify(execFile)
 const hashFile = async file => createHash('sha256').update(await readFile(file)).digest('hex')
@@ -50,7 +52,7 @@ async function unregisterPrivateHost() {
 }
 const receipt = {
   schema: 'agentmux.desktop-terminal-product-response.v3',
-  runs: [], foregroundRequired,
+  runs: [], foregroundRequired, screenRequired,
   clocks: {
     frames: 'Renderer monotonic callback arrivals. frames counts positive intervals, framesOver50Ms excludes boundaries, maxFrameGapMs includes both boundaries.',
     latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and matching pixel capture callback',
@@ -58,8 +60,11 @@ const receipt = {
     keyFrames: 'Existing Renderer rAF callbacks observed via CDP. Count bounds cover the period after xterm draw through matching callback across clock uncertainty. Max gap uses only pairs fully inside it. No OS presentation or compositor timestamp.',
     terminal: 'Renderer monotonic clock; xterm parsing and changed-row draw callbacks, with Main offsets observed around the sample window',
     keyboardLoad: 'Probe monotonic clock; original Run status or reader counts inside the first and last key, loopback delta writes flushed between observations',
-    unmeasured: ['Desktop Raw/Renderer receipt for individual output records', 'OS presentation timestamp'] },
+    ...(screenRequired && { windowServer: 'macOS displayTime of first observed matching marker, in ms since private Main dispatch. Offset bounds include clock round trips. Not panel scan-out.' }),
+    unmeasured: ['Desktop Raw/Renderer receipt for individual output records', screenRequired ? 'Physical panel scan-out' : 'OS presentation timestamp'] },
 }
+const bursts = ['abcdefghijklmnopqrst', 'ABCDEFGHIJKLMNOPQRST', '0123456789uvwxyzUVWX']
+let screenProbe
 let completed = false
 const children = new Set(), connections = new Set()
 let desktop, main, renderer, monitor, control, chat, phase = 'prepare'
@@ -343,6 +348,7 @@ try {
     appearance: { terminalTheme: 'graphite' }, notifications: { mode: 'off' },
     browser: { agentAutomation: false, toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } },
   }))
+  const binaryForScreen = screenRequired && await buildScreenProbe(root)
   const executable = await realpath(join(application, 'Contents/MacOS/AgentMux'))
   phase = 'open-private-desktop'
   receipt.launchObservations = []
@@ -434,12 +440,17 @@ try {
   await main.evaluate(`probe.attachFrames(${installFrameProbe}, ${JSON.stringify({
     sdkPath, socketPath, runId: foreground.runId,
   })})`)
+  if (screenRequired) {
+    phase = 'window-server'
+    screenProbe = await beginScreenProbe({ binary: binaryForScreen, main, electron: electronApp.slice(0, -4),
+      activation: receipt.activation, box: readyTerminal.box, keys: bursts.join('') })
+  }
   phase = 'idle'
-  await runCase('idle', 'abcdefghijklmnopqrst', foreground, sdk)
+  await runCase('idle', bursts[0], foreground, sdk)
   phase = 'background-pty'
   await withBackgroundOutput(background, sdk, async original => {
     const originalChat = chat && await sdk.status(receipt.chat.runId)
-    await runCase(chat ? 'background-pty-and-chat' : 'background-pty', 'ABCDEFGHIJKLMNOPQRST', foreground, sdk, {
+    await runCase(chat ? 'background-pty-and-chat' : 'background-pty', bursts[1], foreground, sdk, {
       background: { regionId: background.regionId, original: { id: original.id, pid: original.pid },
         ...(chat && { chat: { original: { id: originalChat.id, pid: originalChat.pid }, release: chat.release, readDeltas: chat.readDeltas } }) }
     })
@@ -483,13 +494,21 @@ try {
       history.push(await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(runtime, 'control.sock') } }))
     }
     await contendWithProviderReads(history, { hostId: 'local', executorId: 'probe-history', workspacePath: workspace },
-      nativeSessionId, reader => runCase('background-public-history', '0123456789uvwxyzUVWX', foreground, sdk, { reader }))
+      nativeSessionId, reader => runCase('background-public-history', bursts[2], foreground, sdk, { reader }))
   } catch (error) {
     historyFailure = error
     receipt.historyFailure = error.stack
   } finally { await Promise.all(history.map(connection => connection.dispose())) }
 
   await renderer.evaluate('productTerminalProbe.dispose()')
+  if (screenProbe) {
+    phase = 'window-server'
+    receipt.windowServer = await screenProbe.finish(receipt.runs, (await view(foreground.regionId)).box)
+    for (const run of receipt.runs) {
+      run.windowServerMs = { lower: stats(run.samples.map(s => s.windowServerMsBound?.[0])),
+        upper: stats(run.samples.map(s => s.windowServerMsBound?.[1])) }
+    }
+  }
   phase = 'active-terminal-reading'
   receipt.activeReading = {}
   await verifyActiveReading({ foreground, background, renderer, monitor, sdk, view, waitFor, click, assertOutput,
@@ -535,6 +554,10 @@ try {
     phase = 'foreground-coverage'
     verifyForegroundCoverage(receipt)
   }
+  if (screenRequired) {
+    phase = 'window-server-coverage'
+    assert.equal(receipt.windowServer.matched, bursts.join('').length, 'Missing original WindowServer markers')
+  }
   completed = true
 } catch (error) {
   const stderr = await readFile(join(root, 'product-desktop.stderr.txt'), 'utf8').catch(error =>
@@ -549,7 +572,7 @@ try {
     })()`).catch(error => ({ error: error.message }))
   }
 } finally {
-  const disposals = await Promise.allSettled([chat?.close(), control?.dispose()])
+  const disposals = await Promise.allSettled([screenProbe?.dispose(), chat?.close(), control?.dispose()])
   const errors = disposals.flatMap(result => result.status === 'rejected' ? [String(result.reason)] : [])
   if (errors.length) {
     receipt.failure ??= { phase: 'close-private-clients', error: errors.join(' | ') }
