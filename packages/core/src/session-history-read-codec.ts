@@ -61,7 +61,7 @@ export type AgentSessionHistoryReadPage = AgentSessionContextReference & {
   /** Text queries retain original items; user-message queries project only original inputs. */
   kind?: 'user-message' | 'text' | 'follow-ups' | 'model-usage'
   modelUsage?: AgentModelUsage
-  followUpReply?: { recordId: string; turnId?: string; atHead: boolean; prompts: string[] }
+  followUpReply?: { recordId: string; turnId?: string; throughTurnId?: string; atHead: boolean; prompts: string[] }
   userMessages?: AgentSessionUserMessage[]
   scan?: { examined: number; complete: boolean }
 }
@@ -135,8 +135,9 @@ export function parseAgentSessionHistoryReadPage(value: unknown, input: AgentSes
     if (page.kind !== input.kind || page.items.length || page.nextCursor !== null ||
         (page.availability === 'available') !== (page.followUpReply !== undefined)) return bad()
     if (page.followUpReply !== undefined) {
-      const reply = rpcRecord(page.followUpReply, ['recordId', 'turnId', 'atHead', 'prompts'], 'CONTROL_PROTOCOL_ERROR')
+      const reply = rpcRecord(page.followUpReply, ['recordId', 'turnId', 'throughTurnId', 'atHead', 'prompts'], 'CONTROL_PROTOCOL_ERROR')
       if (!text(reply.recordId) || reply.turnId !== undefined && !text(reply.turnId) || typeof reply.atHead !== 'boolean' ||
+          reply.throughTurnId !== undefined && (!text(reply.throughTurnId) || reply.atHead) ||
           !sameOriginal(reply.prompts, normalizeFollowUpPrompts(reply.prompts)) || reply.prompts === undefined) return bad()
     }
   } else if (page.kind !== undefined || page.followUpReply !== undefined) return bad()

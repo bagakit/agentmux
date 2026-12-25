@@ -1,3 +1,4 @@
+import { parseAgentMuxMessagePrefix } from './agent-message-render.js'
 import { renderAmuxProtocol } from './amux-protocol.js'
 import { splitPastedImageReferences } from './pasted-images.js'
 import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem } from './types.js'
@@ -71,13 +72,68 @@ export function projectFollowUpPage<Page extends { items: AgentSessionHistoryIte
   return Buffer.byteLength(JSON.stringify(projected)) <= maxBytes ? projected : page
 }
 
-/** The original native page is chronological. Choose before its wire fragments are made. */
+const backgroundTurnLimit = 3
+
+/** A declared sender alone cannot distinguish a peer from a pasted envelope. */
+function confirmedBackgroundInput(item: AgentSessionHistoryItem): boolean {
+  const input = item.conversation?.adoptedInput
+  if (!input || item.conversation?.inputContentDifference || item.conversationDiagnostic) return false
+  if (input.purpose === 'a2a-notification' || input.trigger) return true
+  if (input.key.kind !== 'message') return false
+  const first = item.contentParts[0]
+  const frame = first?.kind === 'text' && parseAgentMuxMessagePrefix(first.text)
+  return !!frame && frame.kind === 'content' && !!frame.declaredAgentSessionId && frame.declaredMessageId === input.key.messageId
+}
+
+/** Some native histories attach the confirmed input to a separate observation. */
+function backgroundTurn(turn: readonly AgentSessionHistoryItem[]): boolean {
+  const first = turn[0]!
+  if (first.kind !== 'user-message' && first.kind !== 'system-message' &&
+      first.collaboration?.kind !== 'message' && !confirmedBackgroundInput(first)) return false
+  const linked = new Set<string>()
+  for (const item of turn) {
+    if (item.kind !== 'activity' || item.collaboration?.kind === 'message') continue
+    if (!confirmedBackgroundInput(item)) return false
+    const target = item.conversation?.sameEvent?.source
+    if (target?.kind === 'native' && target.recordId === item.conversation?.nativeInput?.userMessageRecordId)
+      linked.add(target.recordId)
+  }
+  return turn.every(item => item.kind !== 'user-message' || confirmedBackgroundInput(item) || linked.has(item.id))
+}
+
+function interruptsFollowUps(item: AgentSessionHistoryItem): boolean {
+  return !!(item.questionRequest || item.questionAnswers?.length || item.turnOutcome && item.turnOutcome.status !== 'completed')
+}
+
+/** Select from one chronological page before fragmentation. Only a shared
+ * native turn can tie an assistant acknowledgement to a background input. */
 export function latestFollowUpReply(items: readonly AgentSessionHistoryItem[]) {
-  for (let index = items.length - 1; index >= 0; index--) {
-    const item = items[index]!
-    if (item.kind === 'user-message' || item.questionRequest || item.turnOutcome && item.turnOutcome.status !== 'completed') return
-    if (item.kind !== 'assistant-message') continue
-    if (item.messagePhase === 'progress' || !item.followUpPrompts?.length) return
-    return { item, prompts: item.followUpPrompts, atHead: index === items.length - 1 }
+  const records = items.filter(item => item.kind !== 'activity' || item.collaboration?.kind === 'message' ||
+    item.conversation?.adoptedInput || interruptsFollowUps(item))
+  let skipped = 0, throughTurnId: string | undefined, backgroundInputAt: number | undefined
+  for (let end = records.length; end > 0;) {
+    let start = end - 1
+    const turnId = records[start]!.turnId
+    while (turnId && start > 0 && records[start - 1]!.turnId === turnId) start--
+    const turn = records.slice(start, end)
+    end = start
+    const last = turn.filter(item => item.kind === 'user-message' ||
+      item.kind === 'assistant-message' && item.collaboration?.kind !== 'message').at(-1)
+    if (last?.messagePhase === 'progress') return
+    const background = backgroundTurn(turn)
+    // A resolved question earlier in the original turn does not hide its final answer.
+    const tail = background || !last ? turn : turn.slice(turn.lastIndexOf(last))
+    if (tail.some(interruptsFollowUps)) return
+    if (background) {
+      if (++skipped > backgroundTurnLimit) return
+      throughTurnId ??= turnId
+      for (const item of turn) {
+        if ((item.kind === 'user-message' || item.conversation?.adoptedInput) && item.startedAt !== undefined)
+          backgroundInputAt = Math.max(backgroundInputAt ?? 0, item.startedAt)
+      }
+      continue
+    }
+    if (last?.kind !== 'assistant-message' || !last.followUpPrompts?.length) return
+    return { item: last, prompts: last.followUpPrompts, atHead: last === items.at(-1), throughTurnId, backgroundInputAt }
   }
 }

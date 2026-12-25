@@ -3960,12 +3960,12 @@ export class AgentMuxClient {
             return { ...captured, stream: { ...captured.stream, ...(inputJournal ? { inputJournal } : {}),
               gaps: [...captured.stream.gaps, ...(failure ? [failure] : [])] } }
           },
-          ...(input.expectedRun ? { qualifyFollowUp: (item, source, atHead) => this.currentFollowUpReply(input, item, source, atHead) } : {}) })
+          ...(input.expectedRun ? { qualifyFollowUp: (item, source, atHead, backgroundInputAt) => this.currentFollowUpReply(input, item, source, atHead, backgroundInputAt) } : {}) })
       return descriptor ? { ...page, hostId: input.hostId } : page
     })
   }
 
-  private async currentFollowUpReply(input: AgentSessionHistoryReadInput, item: AgentSessionHistoryItem, source: AgentSessionHistorySource, atHead: boolean): Promise<boolean> {
+  private async currentFollowUpReply(input: AgentSessionHistoryReadInput, item: AgentSessionHistoryItem, source: AgentSessionHistorySource, atHead: boolean, backgroundInputAt?: number): Promise<boolean> {
     const session = await this.store.readMetadata(input.agentSessionId)
     if (!session || !input.expectedRun || !sameRun(session.run, input.expectedRun) ||
         session.nativeHandle?.kind !== 'provider' || session.nativeHandle.providerId !== source.providerId ||
@@ -3977,9 +3977,12 @@ export class AgentMuxClient {
     const inputObservedAt = prompt && sameRun(prompt.run, session.run) && prompt.nativeSessionId === source.nativeSessionId ? prompt.observedAt : 0
     const continuity = session.continuity, runAdmittedAt = continuity?.newRun && sameRun(session.run, continuity.newRun)
       ? continuity.admittedAt : session.reopenedFrom?.observedAt ?? 0
-    const lowerBound = Math.max(inputObservedAt, runAdmittedAt)
-    // Older native logs record whole seconds. Only known ordering excludes a reply.
-    return lowerBound === 0 || item.startedAt !== undefined && item.startedAt >= Math.floor(lowerBound / 1000) * 1000
+    // A confirmed background submission can account for the prompt hook, but
+    // cannot move a pre-recovery answer into a new Run. Native logs may use whole seconds.
+    const atOrAfter = (time: number | undefined, bound: number) =>
+      bound === 0 || time !== undefined && time >= Math.floor(bound / 1000) * 1000
+    return atOrAfter(item.startedAt, runAdmittedAt) &&
+      (atOrAfter(item.startedAt, inputObservedAt) || atOrAfter(backgroundInputAt, inputObservedAt))
   }
 
   /** Read or reconcile this exact record, without a Start, Stop or deletion replay. */
