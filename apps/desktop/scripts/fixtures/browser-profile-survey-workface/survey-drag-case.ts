@@ -243,6 +243,9 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
         const reply = 'Reviewed the original pages'
         const answer = await findContent(reply, identity.renamedTask)
         await frame('derive-search-answer')
+        await key('ArrowDown', 40)
+        await visitByKeyboard(identity.renamedTask)
+        assert.equal(await evaluate(`document.querySelector('${searchTasks}').value`), reply)
         await taskButton(fullText)
         await quickMiss(reply)
         receipt.restoredSearch = { request, other, answer }
