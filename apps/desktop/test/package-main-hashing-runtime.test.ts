@@ -5,7 +5,6 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import ts from 'typescript'
 import { build } from 'vite'
 import { expect, it } from 'vitest'
 
@@ -177,15 +176,11 @@ it('the production Desktop copying block supplies Main hashing, avatars, Host an
       console.log('connection_factory_outputs=' + JSON.stringify(factory.map(chunk => chunk.fileName)))
     `], { cwd: desktopRoot, env: childEnvironment, encoding: 'utf8', timeout: 20_000 })
     const compiledHost = join(mainDirectory, 'agentmux-host.js'), compiled = await readFile(compiledHost, 'utf8')
-    const compiledTree = ts.createSourceFile(compiledHost, compiled, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
-    const compiledImports = compiledTree.statements.filter(ts.isImportDeclaration).map(statement =>
-      ts.isStringLiteral(statement.moduleSpecifier) ? statement.moduleSpecifier.text : null)
-    expect(compiledImports).toContain('@agentmux/identity')
     expect(compiled).not.toContain(repositoryRoot)
     if (process.env.AGENTMUX_PACKAGE_HASHING_EVIDENCE) {
       const artifact = process.env.AGENTMUX_PACKAGE_HASHING_EVIDENCE + '.compiled-host.js'
       await writeFile(artifact, compiled)
-      evidence.compiledHostArtifact = { path: artifact, sha256: digest(compiled), imports: compiledImports }
+      evidence.compiledHostArtifact = { path: artifact, sha256: digest(compiled) }
       const factoryOutputs = JSON.parse((evidence.hostBuild as string).split('\n')
         .find(line => line.startsWith('connection_factory_outputs='))!.slice('connection_factory_outputs='.length)) as string[]
       expect(factoryOutputs, 'Preserve the actual source factory identified by production Rollup module ownership').toHaveLength(1)
@@ -206,7 +201,19 @@ it('the production Desktop copying block supplies Main hashing, avatars, Host an
       expect(inheritedModules, 'The standalone fixture has no ancestor node_modules').toBeNull()
       if (directory === dirname(directory)) break
     }
-    const host = spawnSync(process.execPath, [compiledHost], { cwd: temporary, encoding: 'utf8', env: childEnvironment, timeout: 5000 })
+    // Observe Node's actual dependency edge even when Rollup moves the importing module.
+    const observer = join(temporary, 'observe-identity.mjs'), resolutions = join(temporary, 'identity.jsonl')
+    await writeFile(observer, `
+      import { registerHooks } from 'node:module'
+      import { appendFileSync } from 'node:fs'
+      registerHooks({ resolve(id, context, next) {
+        const result = next(id, context)
+        if (id === '@agentmux/identity' || id === '@agentmux/core/object-id') appendFileSync(${JSON.stringify(resolutions)},
+          JSON.stringify({ parent: context.parentURL, url: result.url }) + '\\n')
+        return result
+      } })
+    `)
+    const host = spawnSync(process.execPath, ['--import', observer, compiledHost], { cwd: temporary, encoding: 'utf8', env: childEnvironment, timeout: 5000 })
     const files = [scriptPath, configFile, join(desktopRoot, 'package.json'), hostEntry, compiledHost, join(coreRuntime, 'package.json'),
       join(coreRuntime, 'dist/index.js'), join(coreRuntime, 'dist/object-id.js'), join(coreRuntime, 'src/ctxmux-artifact-contract.json'), nestedIdentity]
     evidence.host = { status: host.status, signal: host.signal, error: host.error?.message, stdout: host.stdout, stderr: host.stderr,
@@ -214,6 +221,15 @@ it('the production Desktop copying block supplies Main hashing, avatars, Host an
     expect(host.error).toBeUndefined(); expect(host.signal).toBeNull(); expect(host.status).toBe(1)
     expect(host.stderr, 'The production-config compiled Host must reach its original Store guard').toContain('The Host requires the original absolute Agent Session Store path.')
     expect(host.stderr).not.toContain('ERR_MODULE_NOT_FOUND'); expect(host.stdout).toBe('')
+
+    const resolved = (await readFile(resolutions, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    const coreIdentity = pathToFileURL(await realpath(join(coreRuntime, 'dist/object-id.js'))).href
+    expect(resolved).toContainEqual({ parent: pathToFileURL(await realpath(compiledHost)).href, url: coreIdentity })
+    expect(resolved).toContainEqual({
+      parent: coreIdentity,
+      url: pathToFileURL(await realpath(nestedIdentity)).href
+    })
+    evidence.hostIdentity = resolved
 
     const connection = spawnSync(process.execPath, [join(mainDirectory, 'connection-consumer.js'), join(temporary, 'connection-owner')], {
       cwd: temporary, encoding: 'utf8', env: childEnvironment, timeout: 15_000

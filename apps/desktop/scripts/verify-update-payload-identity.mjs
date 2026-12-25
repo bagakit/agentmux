@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { verifyPackageBuild } from '../../../scripts/package-build-identity.mjs'
 import { prepareCandidate } from './fixtures/update-payload-identity/candidate.mjs'
 import { copyDirectoryContents, inspectRuntimeApplicationPayload, copyRuntimeFiles, writeGeneratedRuntimeFiles } from './runtime-application-payload.mjs'
 import { hashElectronArtifact, inspectElectronApplication } from './electron-application.mjs'
@@ -27,7 +28,7 @@ const sourcePaths = ['apps/desktop/package.json', 'apps/desktop/electron.vite.co
   'apps/desktop/test/runtime-artifact-identity.test.ts', 'apps/desktop/test/package-main-hashing-runtime.test.ts',
   portablePublicationTest, 'apps/desktop/scripts/package-smoke-context.mjs',
   'scripts/package-dependencies.mjs', ...['runtime-application-payload', 'update-identity', 'build-desktop', 'build-renderer-release',
-    'copy-mobile', 'embedded-core-cli', 'electron-application', 'macos-application-brand', 'package-macos', 'package-identity',
+    'copy-mobile', 'build-runtime-repair', 'embedded-core-cli', 'electron-application', 'macos-application-brand', 'package-macos', 'package-identity',
     'static-avatar-runtime', 'prepare-browser-extension-identity', 'verify-update-payload-identity'].map(name => `apps/desktop/scripts/${name}.mjs`),
   'apps/desktop/scripts/fixtures/update-payload-identity/candidate.mjs']
 const binding = async () => Object.fromEntries(await Promise.all(sourcePaths.map(async path => [path, sha(await readFile(join(repository, path)))])))
@@ -107,17 +108,17 @@ async function scenario(kind) {
 try {
   receipt.borrowed = await prepareCandidate(repository, candidate)
   await mkdir(snapshots)
-  const coreInputPaths = ['packages/core/src', 'packages/core/guides', 'packages/core/native', 'packages/core/package.json',
+  const coreInputPaths = ['pnpm-lock.yaml', 'scripts/package-build-identity.mjs', 'packages/official-schedules',
+    'packages/providers/src', 'packages/identity/src', 'packages/core/protocols', 'packages/core/bin',
+    'packages/core/src', 'packages/core/guides', 'packages/core/native', 'packages/core/package.json',
     'packages/core/tsconfig.json', 'packages/core/tsconfig.build.json', 'tsconfig.base.json',
-    ...['build', 'clean-build', 'generate-guides', 'check-guides'].map(name => 'packages/core/scripts/' + name + '.mjs')]
+    ...['build', 'build-cli', 'build-hook-worker', 'clean-build', 'generate-guides', 'generate-amux-protocols', 'check-guides'].map(name => 'packages/core/scripts/' + name + '.mjs')]
   const coreInputs = await hashes(candidate, coreInputPaths)
   assert.deepEqual(coreInputs, await hashes(repository, coreInputPaths), 'The private Core recipe receives exact current sources')
   const coreRequire = createRequire(join(repository, 'packages/core/package.json'))
   const tools = { tsc: coreRequire.resolve('typescript/bin/tsc'), esbuild: coreRequire.resolve('esbuild/bin/esbuild') }
-  const toolRoot = join(candidate, '.tools'); await mkdir(toolRoot)
-  await writeFile(join(toolRoot, 'pnpm'), '#!/usr/bin/env node\nconst{execFileSync}=require("node:child_process"),tools=' + JSON.stringify(tools) + ';const[a,b,...rest]=process.argv.slice(2);if(a!=="exec"||!Object.hasOwn(tools,b))throw Error("Unexpected private Core build command");execFileSync(b==="tsc"?process.execPath:tools[b],b==="tsc"?[tools[b],...rest]:rest,{stdio:"inherit"});\n', { mode: 0o700 })
-  await command('original-core-target-build', process.execPath, ['packages/core/scripts/build.mjs'], candidate,
-    { timeout: 0, env: { ...env, PATH: toolRoot + ':' + env.PATH } })
+  await command('original-core-target-build', process.execPath, ['packages/core/scripts/build.mjs'], candidate, { timeout: 0 })
+  await verifyPackageBuild(join(candidate, 'packages/core'))
   const coreOutputs = await hashes(candidate, ['packages/core/dist'])
   assert.ok(Object.keys(coreOutputs).length > 100 && coreOutputs['packages/core/dist/mote/dialogue.js'], 'Complete original Core output includes the actually consumed public entry')
   assert.deepEqual(await hashes(repository, coreInputPaths), coreInputs, 'Private build must not write back to original Core sources')
@@ -237,7 +238,9 @@ await import('@agentmux/demand');`, appResources)
 const original={execFile:cp.execFile,spawn:cp.spawn,copy:fs.cp,write:fs.writeFile},root=process.cwd(),releasePath=join(root,'apps/desktop/out/renderer/release.json'),mobile=join(root,'apps/mobile/dist');let phase,events=[];
 cp.execFile=function(command,args,options,callback){if(command===process.execPath&&args[0].endsWith('/electron/install.js')){events.push('electron');queueMicrotask(()=>callback(phase==='electron'?Error('PRIVATE_BUILD_FAILURE'):null,'',''));return}return original.execFile.apply(this,arguments)};
 cp.execFile[promisify.custom]=async(command,args,options)=>{if(command===process.execPath&&args[0].endsWith('/electron/install.js')){events.push('electron');if(phase==='electron')throw Error('PRIVATE_BUILD_FAILURE');return{stdout:'',stderr:''}}return await promisify(original.execFile)(command,args,options)};
-cp.spawn=(command,args)=>{const child=new EventEmitter(),step=command==='pnpm'?'mobile':'main';assert.deepEqual([command,args],step==='mobile'?['pnpm',['--filter','@agentmux/mobile','build']]:['electron-vite',['build']]);events.push(step);queueMicrotask(async()=>{try{if(step==='mobile'&&phase!=='missing-mobile'){await fs.mkdir(mobile,{recursive:true});await original.write(join(mobile,'index.html'),'actual mobile copy marker')}child.emit('exit',phase===step?19:0,null)}catch(error){child.emit('error',error)}});return child};
+cp.spawn=function(command,args){
+  if(command!=='pnpm' && command!=='electron-vite')return original.spawn.apply(this,arguments)
+  const child=new EventEmitter(),step=command==='pnpm'?'mobile':'main';assert.deepEqual([command,args],step==='mobile'?['pnpm',['--filter','@agentmux/mobile','build']]:['electron-vite',['build']]);events.push(step);queueMicrotask(async()=>{try{if(step==='mobile'&&phase!=='missing-mobile'){await fs.mkdir(mobile,{recursive:true});await original.write(join(mobile,'index.html'),'actual mobile copy marker')}child.emit('exit',phase===step?19:0,null)}catch(error){child.emit('error',error)}});return child};
 fs.cp=async(...args)=>{if(args[1]===join(root,'apps/desktop/out/mobile'))events.push('copy-mobile');return original.copy(...args)};
 fs.writeFile=async(...args)=>{if(args[0]===releasePath)events.push('release');return original.write(...args)};syncBuiltinESMExports();
 try{const{buildDesktop}=await import('./apps/desktop/scripts/build-desktop.mjs');const results=[];for(phase of ['electron','mobile','main','missing-mobile','success']){events=[];await fs.rm(mobile,{recursive:true,force:true});const before=await fs.readFile(releasePath);let failure;try{await buildDesktop(root)}catch(error){failure=error}if(phase==='success'){assert.equal(failure,undefined);assert.deepEqual(events,['electron','mobile','main','copy-mobile','release']);assert.equal(await fs.readFile(join(root,'apps/desktop/out/mobile/index.html'),'utf8'),'actual mobile copy marker')}else{assert.ok(failure);assert.deepEqual(await fs.readFile(releasePath),before);assert.ok(!events.includes('release'));if(phase==='missing-mobile')assert.equal(failure.code,'ENOENT')}results.push({phase,events:[...events],error:failure?.message??null})}console.log(JSON.stringify(results))}finally{cp.execFile=original.execFile;cp.spawn=original.spawn;fs.cp=original.copy;fs.writeFile=original.write;syncBuiltinESMExports()}`)
@@ -268,7 +271,7 @@ const copied={...payload,copies:[{source:app,target:'',clone:true}]};const paths
   await command('affected-consumer-smoke', process.execPath, [join(repository, 'node_modules/vitest/vitest.mjs'), 'run', '--config', join(candidate, 'proof.config.mjs'), '--reporter=json', '--outputFile=' + smokeReport], repository,
     { env: { ...env, AGENTMUX_PACKAGE_HASHING_EVIDENCE: hashingEvidence, AGENTMUX_PACKAGE_HASHING_SOURCE: join(candidate, 'apps/desktop/scripts/runtime-application-payload.mjs') } })
   const smoke = JSON.parse(await readFile(smokeReport, 'utf8')), assertions = smoke.testResults.flatMap(suite => suite.assertionResults)
-  assert.equal(smoke.numTotalTests, 18); assert.equal(assertions.length, 18); assert.equal(smoke.numFailedTests, 0)
+  assert.equal(smoke.numTotalTests, 19); assert.equal(assertions.length, 19); assert.equal(smoke.numFailedTests, 0)
   assert.equal(smoke.numPendingTests, 0); assert.equal(smoke.numTodoTests, 0)
   for (const file of smokeFiles) assert.equal(smoke.testResults.filter(suite => suite.name === join(repository, file)).length, 1, 'Every directly affected consumer loaded')
   assert.ok(assertions.every(value => value.status === 'passed'))

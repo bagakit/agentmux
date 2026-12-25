@@ -15,6 +15,7 @@ export async function prepareCandidate(repository, candidate) {
     await cp(join(repository, path), join(candidate, path), { recursive: true })
   }
   for (const path of ['package.json', 'tsconfig.base.json', 'THIRD_PARTY_NOTICES.md', 'scripts/package-dependencies.mjs', 'scripts/package-artifact-publisher.mjs',
+    'pnpm-lock.yaml', 'scripts/package-build-identity.mjs', 'packages/official-schedules', 'packages/core/protocols',
     'apps/desktop/scripts', 'apps/desktop/package.json', 'apps/desktop/electron.vite.config.ts',
     'apps/desktop/src/shared', 'apps/desktop/browser-extension', 'apps/host/src', 'apps/host/package.json', 'apps/host/scripts/host-startup.mjs', 'apps/host/scripts/host-startup-loader.mjs',
     'packages/git/src', 'packages/git/package.json', 'packages/git/tsconfig.json', 'packages/git/tsconfig.build.json',
@@ -22,6 +23,8 @@ export async function prepareCandidate(repository, candidate) {
     'packages/core/native', 'packages/core/tsconfig.json', 'packages/core/tsconfig.build.json',
     'packages/demand/package.json', 'packages/connectors/package.json']) await copy(path)
   for (const path of ['apps/desktop/src/main', 'apps/desktop/resources', 'apps/host/node_modules', 'apps/host/dist',
+    'packages/automation', 'packages/cadence', 'packages/capsule', 'packages/diagnostic-evidence',
+    'packages/identity', 'packages/providers', 'packages/relay',
     'packages/client-ui', 'packages/git/node_modules', 'packages/core/node_modules',
     'packages/demand/node_modules', 'packages/demand/dist', 'packages/connectors/node_modules']) await link(path, await realpath(join(repository, path)))
   // Clone the already built unaffected outputs; Main/Host and Git are rebuilt below.

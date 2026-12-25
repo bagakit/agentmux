@@ -13,6 +13,9 @@ const declarations = ['writeProgress', 'reportPackageStage', 'main'].map(name =>
   if (selected.length !== 1 || !selected[0]!.body?.statements.length) throw new Error(`Expected one nonempty original ${name}`)
   return selected[0]!.getText(ast)
 }).join('\n')
+// Lower main's lazy imports to an injectable require. The original entry still
+// owns staging, error propagation and cleanup, with no access to real signing.
+const entry = ts.transpile(declarations, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS })
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
 async function fixture() {
@@ -41,15 +44,22 @@ async function executeOriginalMain(appOnly: boolean, evidenceUnavailable = false
     assert: (value: unknown, message: string) => { if (!value) throw new Error(message) },
     process: { argv: [], platform: 'darwin', arch: 'arm64', execPath: join(root, 'bin/node'),
       stderr: { write: (value: string) => { output += value } }, stdout: { write: () => {} } },
-    preflightMacosSigning: async () => ({ kind: 'certificate' }), sourceIdentity: async () => ({ commit: 'original-source', tree: 'original-tree', status: '' }),
+    require(specifier: string) {
+      if (specifier === './macos-signing.mjs') {
+        const certificate = async () => ({ kind: 'certificate' })
+        return { preflightMacosSigning: certificate, signAndVerifyMacosApplication: certificate }
+      }
+      if (specifier === './native-desktop-package.mjs') return { verifyNativeDesktopCopy: noop, verifyNativeDesktopSigning: noop }
+      throw new Error(`Unexpected package import ${specifier}`)
+    },
+    sourceIdentity: async () => ({ commit: 'original-source', tree: 'original-tree', status: '' }),
     inspectElectronApplication: async () => ({ application: join(root, 'electron/dist/Electron.app') }), dirname, join, mkdir, mkdtemp,
     tmpdir: () => root, run: async () => ({ stdout: '', stderr: '' }), pathExists: async () => true,
     repositoryRoot, desktopRoot: join(repositoryRoot, 'apps/desktop'), releaseRoot: join(root, 'release'),
     PRODUCT_NAME: 'AgentMux', manifest: { version: '0.1.0' }, appOnly, installRequested: false,
     brandApplication: noop, copyRuntimeApplication: noop, verifyIdentity: noop, verifyThirdPartyNotices: noop,
-    verifyNativeDesktopCopy: noop, verifyNativeDesktopSigning: noop,
     auditBundle: noop, verifyWorkspaceMoveHelper: noop,
-    signAndVerifyMacosApplication: async () => ({ kind: 'certificate' }), sha256: async () => 'original-digest',
+    sha256: async () => 'original-digest',
     verifyPackagedRuntime: noop, createDmg: noop, verifyLaunchServices: verification, verifyDmg: verification,
     rm: async (...args: Parameters<typeof rm>) => {
       if (options.stagingRemovalFails && args[0] === staging) throw stagingRemovalError
@@ -60,7 +70,7 @@ async function executeOriginalMain(appOnly: boolean, evidenceUnavailable = false
       return receipt = await preservePackageSmokeFailure(...args)
     }
   }
-  const consume = new Function(...Object.keys(ports), `${declarations}\nreturn main`)(...Object.values(ports))
+  const consume = new Function(...Object.keys(ports), `${entry}\nreturn main`)(...Object.values(ports))
   const error = await consume().then(() => { throw new Error('The failed smoke must stay failed') }, (error: unknown) => error)
   return { root, repositoryRoot, staging, receipt, failure, error, output, originalLog, stagingRemovalError }
 }
