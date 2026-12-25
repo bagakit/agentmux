@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentMuxError, connectAgentMuxRpc } from '@agentmux/core'
+import { AgentMuxError, connectAgentMuxRpc, mintObjectId } from '@agentmux/core'
 import { connectionOfferUrl } from '@agentmux/relay/offer'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
 import { registerConversationReadIpc } from '../src/main/conversation-read-ipc'
@@ -46,10 +46,11 @@ async function fixture() {
   })
   cleanup.push(() => bridge.dispose())
   const api = createConversationReadApi(createPreloadConversationRead(ipc))
+  const readOriginal = b.core.readAgentConversation.bind(b.core)
   const original = vi.spyOn(b.core, 'readAgentConversation'), other = vi.spyOn(d.core, 'readAgentConversation')
   const changes = vi.spyOn(b.core, 'readConversationChanges'), release = vi.spyOn(b.core, 'releaseConversationView')
   const watch = vi.spyOn(b.core, 'observeConversation')
-  return { b, d, desktop, ref, primary, configured, saved, open, connect, api, original, other, changes, watch, release }
+  return { b, d, desktop, ref, primary, configured, saved, open, connect, api, readOriginal, original, other, changes, watch, release }
 }
 
 it('keeps inspect, changes, watch and release on the original device after SSH transport loss', async () => {
@@ -93,6 +94,144 @@ it('keeps local Sessions on the local transport and never adopts an unrelated vi
   expect(f.saved).not.toHaveBeenCalled()
   expect(f.open).not.toHaveBeenCalled()
   expect(f.original).not.toHaveBeenCalled()
+})
+
+it('rejects malformed IPC requests before selecting a Host or reading saved devices', async () => {
+  const f = await fixture()
+  const invalid = { ...f.ref, agentSessionId: '' }
+  await expect(f.api.readAgentConversation(invalid)).rejects.toThrow()
+  await expect(f.api.readAgentConversation({ ...f.ref, limit: -1 })).rejects.toThrow()
+  await expect(f.api.observeConversation(invalid, () => {})).rejects.toThrow()
+  await expect(f.desktop.ipc.invoke('conversation:changes', mintObjectId(), f.ref)).resolves.toMatchObject({ ok: false })
+  await expect(f.api.releaseConversationView({ ...f.ref, view: '' })).rejects.toThrow()
+  expect(f.configured).not.toHaveBeenCalled()
+  expect(f.primary).not.toHaveBeenCalled()
+  expect(f.saved).not.toHaveBeenCalled()
+  expect(f.connect).not.toHaveBeenCalled()
+})
+
+async function connectedFixture() {
+  const f = await fixture()
+  const { hostId } = f.ref
+  // The public desktop service has a healthy configured route to the same
+  // original Session. Opening on this route issues ordinary Core positions.
+  f.d.coreClients.mockImplementation(id => [{ hostId, client: f.b.core }].filter(entry => !id || id === entry.hostId))
+  const identity = vi.fn(async () => ({ owner: f.b.owner }))
+  const client = f.desktop.routes.get(hostId)!.client
+  Object.assign(client, {
+    forwardRpc: identity,
+    runtimeOwnerIdentity: () => f.b.owner,
+    remoteTransportObservation: () => ({ state: 'connected' })
+  })
+  return { ...f, client, identity }
+}
+
+it('keeps overlapping SSH and device windows of one document on their respective original readers', async () => {
+  const f = await connectedFixture()
+  const ssh = await f.api.readAgentConversation(f.ref)
+  const previous = { ...f.ref, view: ssh.window.view! }
+  expect(f.connect).toHaveBeenCalledTimes(1)
+  expect(f.saved).not.toHaveBeenCalled()
+  f.client.forwardRpc = f.primary
+  const device = await f.api.readAgentConversation(f.ref)
+  const current = { ...f.ref, view: device.window.view! }
+  expect(device.window.id).not.toBe(ssh.window.id)
+  expect(f.open).toHaveBeenCalledTimes(1)
+  Object.assign(f.client, { forwardRpc: f.identity })
+  f.connect.mockClear()
+  const sshWatch = await f.api.observeConversation(previous, () => {})
+  try {
+    const replay = await f.api.readAgentConversation({ ...f.ref, cursor: ssh.window.replay })
+    expect(replay.window.id).toBe(ssh.window.id)
+    const update = await f.api.readConversationChanges({ ...previous, checkpoint: ssh.window.checkpoint })
+    expect(update.window.id).toBe(ssh.window.id)
+  } finally { sshWatch.dispose() }
+  await expect(f.api.releaseConversationView(previous)).resolves.toMatchObject({ viewId: ssh.window.id, released: true })
+  expect(f.connect).toHaveBeenCalledTimes(4)
+  f.connect.mockClear()
+  const replay = await f.api.readAgentConversation({ ...f.ref, cursor: device.window.replay })
+  expect(replay.window.id).toBe(device.window.id)
+  const update = await f.api.readConversationChanges({ ...current, checkpoint: device.window.checkpoint })
+  expect(update.window.id).toBe(device.window.id)
+  await expect(f.api.releaseConversationView(current)).resolves.toMatchObject({ viewId: device.window.id, released: true })
+  expect(f.connect).not.toHaveBeenCalled()
+  expect(f.release).toHaveBeenCalledTimes(2)
+  expect(f.open).toHaveBeenCalledTimes(1)
+  expect(f.identity).toHaveBeenCalledTimes(1)
+  expect(f.primary).toHaveBeenCalledTimes(1)
+  expect(f.other).not.toHaveBeenCalled()
+})
+
+it('shares one fresh identity check between the opening watch and page despite a stale connected observation', async () => {
+  const f = await connectedFixture()
+  f.client.forwardRpc = f.primary
+  const [watch, page] = await Promise.all([f.api.observeConversation(f.ref, () => {}), f.api.readAgentConversation(f.ref)])
+  try {
+    expect(f.primary).toHaveBeenCalledTimes(1)
+    expect(f.primary).toHaveBeenCalledWith('runtime.owner.identity', { expectedRuntimeId: f.b.owner.runtimeId }, expect.anything(), undefined)
+    expect(f.connect).not.toHaveBeenCalled()
+    expect(f.open).toHaveBeenCalledTimes(1)
+    expect(f.original).toHaveBeenCalledTimes(1)
+  } finally {
+    watch.dispose()
+    await f.api.releaseConversationView({ ...f.ref, view: page.window.view! })
+  }
+})
+
+it('preserves the original conversation on a Host without the optional identity method', async () => {
+  const f = await connectedFixture()
+  f.identity.mockRejectedValue(new AgentMuxError('Unsupported', 'RPC_METHOD_NOT_FOUND'))
+  const page = await f.api.readAgentConversation(f.ref)
+  await f.api.releaseConversationView({ ...f.ref, view: page.window.view! })
+  expect(f.identity).toHaveBeenCalledTimes(1)
+  expect(f.saved).not.toHaveBeenCalled()
+  expect(f.open).not.toHaveBeenCalled()
+  expect(f.connect).toHaveBeenCalledTimes(2)
+})
+
+it('preserves a healthy configured service when the owner probe is interrupted and no paired route exists', async () => {
+  const f = await connectedFixture()
+  f.client.forwardRpc = f.primary
+  f.saved.mockResolvedValue([])
+  const page = await f.api.readAgentConversation(f.ref)
+  await f.api.releaseConversationView({ ...f.ref, view: page.window.view! })
+  expect(f.primary).toHaveBeenCalledTimes(1)
+  expect(f.saved).toHaveBeenCalledTimes(1)
+  expect(f.open).not.toHaveBeenCalled()
+  expect(f.original).toHaveBeenCalledTimes(1)
+})
+
+it('never replays an opening after dispatch when its reply is lost', async () => {
+  const f = await connectedFixture()
+  let returned: string | undefined
+  f.original.mockImplementationOnce(async (input, options) => {
+    const page = await f.readOriginal(input, options)
+    returned = page.window.view!
+    throw new AgentMuxError('Reply lost after opening', 'CONTROL_UNAVAILABLE')
+  })
+  try {
+    await expect(f.api.readAgentConversation(f.ref)).rejects.toThrow('Reply lost after opening')
+    expect(returned).toBeTruthy()
+    expect(f.original).toHaveBeenCalledTimes(1)
+    expect(f.saved).not.toHaveBeenCalled()
+    expect(f.open).not.toHaveBeenCalled()
+  } finally {
+    if (returned) await f.b.core.releaseConversationView({ ...f.ref, hostId: 'local', view: returned })
+  }
+})
+
+it('returns an admitted device window from an intermediate view after further updates, exactly once', async () => {
+  const f = await fixture()
+  const first = await f.api.readAgentConversation(f.ref)
+  const middle = await f.api.readConversationChanges({ ...f.ref, view: first.window.view!, checkpoint: first.window.checkpoint })
+  const latest = await f.api.readConversationChanges({ ...f.ref, view: middle.window.view!, checkpoint: middle.window.checkpoint })
+  expect(new Set([first.window.view, middle.window.view, latest.window.view]).size).toBe(3)
+  expect(latest.window.id).toBe(first.window.id)
+  await expect(f.api.releaseConversationView({ ...f.ref, view: middle.window.view! })).resolves.toMatchObject({ viewId: first.window.id, released: true })
+  await expect(f.api.releaseConversationView({ ...f.ref, view: latest.window.view! })).rejects.toThrow()
+  expect(f.release).toHaveBeenCalledTimes(1)
+  expect(f.connect).not.toHaveBeenCalled()
+  expect(f.open).toHaveBeenCalledTimes(1)
 })
 
 it.each(['CONTROL_PERMISSION_DENIED', 'RUNTIME_OWNER_MISMATCH'])('does not open a saved device after %s', async code => {
