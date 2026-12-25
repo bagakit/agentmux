@@ -44,6 +44,44 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   const nativePage = () => window.contentView.children.find((view): view is WebContentsView => view instanceof WebContentsView &&
     view.getVisible() && view.webContents.getURL() === pageUrl + '?tab=two')
   assert.ok(await until(nativePage), 'The original selected Browser must be visibly mounted')
+  const contents = window.webContents
+  const key = async (key: string, code: number) => {
+    for (const type of ['rawKeyDown', 'keyUp']) await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type, key, code: key, windowsVirtualKeyCode: code
+    })
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  }
+  const rows = '.survey-task-list .survey-task'
+  const oldest = '.survey-task-entry:last-of-type'
+  const taskName = 'Reading list A'
+  const operationsInView = (): Promise<(string | null)[]> =>
+    evaluate(`[...document.querySelectorAll('${rows}')].map(row => row.querySelector('small:last-child')?.textContent ?? null)`)
+  const taskCount = async (count: string) => {
+    const summary = await evaluate(`document.querySelector('.survey-task-summary [role="status"]')?.textContent`)
+    assert.equal(summary?.split(' · ')[0], count)
+  }
+  const taskText = async (label: 'Task name' | 'Search tasks', text: string) => {
+    const input = `[aria-label="${label}"]`
+    assert.ok(await until(() => evaluate(`(() => {
+      const field = document.querySelector('${input}')
+      if (!field || field.disabled) return false
+      field.scrollIntoView({block:'nearest'})
+      field.focus()
+      field.select()
+      return document.activeElement === field
+    })()`)), label)
+    if (text) await contents.debugger.sendCommand('Input.insertText', { text })
+    else await key('Backspace', 8)
+    assert.ok(await until(() => evaluate(`document.querySelector('${input}')?.value === ${JSON.stringify(text)}`)), label)
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  }
+  const findRenamedTask = async (operation: string, total: number) => {
+    await taskText('Search tasks', 'rEADING lIST a')
+    assert.ok(await until(async () => (await operationsInView()).length === 1), 'The renamed task must be searchable regardless of case')
+    assert.deepEqual(await operationsInView(), [operation])
+    assert.equal(await evaluate(`document.querySelector('${rows} strong')?.textContent`), taskName)
+    await taskCount('1 / ' + total)
+  }
   if (phase === 'restart') {
     assert.deepEqual((await group()).tabOrder, identity.order, 'Core must restore the original saved order')
     assert.deepEqual(await visibleOrder(), identity.visibleOrder)
@@ -68,17 +106,30 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
       })()`)), selector)
     }
     const tools = '[aria-label="Review Derive tasks"]'
-    const rows = '.survey-task-list .survey-task'
     assert.equal(await evaluate(`!!document.querySelector('.survey-derive-workspace:not([hidden])')`), false)
     await open(tools)
     if (identity.tasks.length === 1) await open('[aria-label="Choose Derive task"]')
     assert.ok(await until(() => evaluate(`document.querySelectorAll('${rows}').length === ${identity.tasks.length}`)),
       await evaluate(`document.querySelector('.survey-derive-workspace')?.textContent`))
-    const operations = await evaluate(`[...document.querySelectorAll('${rows}')].map(row => row.querySelector('small:last-child')?.textContent)`)
+    const operations = await operationsInView()
     assert.deepEqual(operations, identity.tasks, 'Only submitted tasks return, newest first')
-    const oldest = '.survey-task-entry:last-child'
+    // Only the first process has a loopback endpoint. Its two submitted operations identify this scenario.
+    if (identity.tasks.length > 1) {
+      assert.equal(identity.renamedTask, operations.at(-1))
+      assert.ok(await evaluate(`document.querySelector('${oldest} .survey-task')?.textContent.includes(${JSON.stringify(taskName)})`))
+      contents.debugger.attach('1.3')
+      try {
+        await findRenamedTask(identity.renamedTask, operations.length)
+        await frame('derive-search')
+        await taskText('Search tasks', '')
+        assert.ok(await until(async () => (await operationsInView()).length === operations.length))
+        assert.deepEqual(await operationsInView(), operations)
+        await taskCount('2 tasks')
+      } finally { contents.debugger.detach() }
+    }
     await open(oldest + ' .survey-task-toggle')
     assert.ok(await until(() => evaluate(`document.querySelector('.survey-task-preview')?.textContent === 'Compare the four original pages.'`)))
+    await evaluate(`document.querySelector('.survey-task-preview').scrollIntoView({ block: 'nearest' })`)
     await frame('derive-tasks')
     const browser = nativePage()!
     const file = 'restart-derive-native.png'
@@ -92,14 +143,14 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     assert.equal(await evaluate(`document.querySelectorAll('.survey-derive-source').length`), 0)
     assert.ok(await evaluate(`document.querySelector('.survey-receipt-meta')?.textContent.includes(${JSON.stringify(identity.tasks.at(-1))})`))
     const restored = await receiptState()
-    if (identity.tasks.length > 1) assert.equal(restored, 'accepted')
-    else assert.ok(['waiting', 'retained', 'unconfirmed'].includes(restored))
     if (identity.tasks.length > 1) {
+      assert.equal(restored, 'accepted')
+      assert.equal(await evaluate(`document.querySelector('.survey-receipt-head h3')?.textContent`), taskName)
       const answer = await until(() => evaluate(`document.querySelector('.survey-derive-answer p')?.textContent ||
         document.querySelector('.survey-derive-check button')?.textContent`))
       receipt.restoredAnswer = answer
       assert.equal(answer, 'Reviewed the original pages [2].')
-    }
+    } else assert.ok(['waiting', 'retained', 'unconfirmed'].includes(restored))
     await frame('derive-receipt')
     await open(identity.tasks.length > 1 ? '.survey-derive-citation' : '.survey-derive-references li:nth-child(2) summary')
     assert.ok(await evaluate(`document.querySelector('.survey-derive-references li:nth-child(2) details[open]')?.textContent.includes('?tab=three')`))
@@ -183,7 +234,6 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     return
   }
 
-  const contents = window.webContents
   contents.debugger.attach('1.3')
   const initial = await group(), selection = (await state()).surveySelection
   assert.ok(initial.tabOrder.includes(identity.unrelated))
@@ -383,12 +433,6 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   await clickAt(await point(expected[1]), 8)
   assert.equal(await checked(), 2, 'Cmd and Shift select a range without navigation')
   await mouse('mouseMoved', await point(expected[2]), false)
-  const key = async (key: string, code: number) => {
-    for (const type of ['rawKeyDown', 'keyUp']) await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
-      type, key, code: key, windowsVirtualKeyCode: code
-    })
-    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
-  }
   await key('Tab', 9)
   assert.equal(await checked(), 2)
   await capture('tab-selection-dark')
@@ -619,29 +663,87 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     await clickAt(await center(newTask))
     assert.ok(await until(async () => await readyExcerpts() === 4))
     await clickAt(await center(history))
-    const row = '.survey-task-list .survey-task'
-    assert.ok(await until(() => evaluate(`document.querySelectorAll('${row}').length === 3`)))
+    const allTasks = async () => {
+      assert.ok(await until(async () => (await operationsInView()).length === 3))
+      assert.deepEqual(await operationsInView(), [null, ...tasks], 'The draft precedes the two original submitted operations')
+      await taskCount('3 tasks')
+    }
+    const taskButton = async (query: string, text?: string) => {
+      const position = await until(() => evaluate(`(() => {
+        const button = [...document.querySelectorAll(${JSON.stringify(query)})].find(n =>
+          !n.disabled && (${text === undefined} || n.textContent.trim() === ${JSON.stringify(text ?? '')}))
+        if (!button) return null
+        button.scrollIntoView({ block: 'nearest' })
+        const r = button.getBoundingClientRect()
+        return r.width && r.height && { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })()`))
+      assert.ok(position, text ?? query)
+      await clickAt(position)
+    }
+    const filters = '[aria-label="Filter Derive tasks"] button'
+    await allTasks()
     await capture('derive-tasks-light')
+    await taskButton(oldest + ' [aria-label="Rename task"]')
+    await taskText('Task name', taskName)
+    await capture('derive-rename-light')
+    await taskButton('[aria-label="Save task name"]')
+    assert.ok(await until(() => evaluate(`!document.querySelector('[aria-label="Task name"]') &&
+      document.querySelector('${oldest} .survey-task')?.textContent.includes(${JSON.stringify(taskName)})`)), 'Rename the first submitted task in place')
+    await allTasks()
+    await findRenamedTask(tasks[1], 3)
+    await capture('derive-search-light')
+    await taskText('Search tasks', '')
+    await allTasks()
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('${filters}')].map(n => n.textContent.trim())`),
+      ['All', 'Saved', 'Drafts', 'This window'])
+    await taskButton(filters, 'Saved')
+    assert.deepEqual(await operationsInView(), tasks)
+    await taskCount('2 / 3')
+    await taskButton(filters, 'This window')
+    assert.deepEqual(await operationsInView(), [])
+    await taskCount('0 / 3')
+    await taskButton(filters, 'Drafts')
+    assert.deepEqual(await operationsInView(), [null])
+    await taskCount('1 / 3')
+    assert.ok(await evaluate(`document.querySelector('${rows}')?.textContent.includes('Draft')`))
+    await capture('derive-drafts-light')
+    await taskButton(filters, 'All')
+    await allTasks()
     window.setContentSize(800, 600)
     await evaluate('profileSurveyNative.appearance("dark")')
     assert.ok(await until(() => evaluate(`document.querySelector('.survey-page-content').hidden`)))
     await capture('derive-tasks-compact')
-    await clickAt(await center(row, 2))
+    await taskText('Search tasks', 'Reading list Z')
+    assert.ok(await until(async () => (await operationsInView()).length === 0))
+    await taskCount('0 / 3')
+    assert.ok(await center('.survey-task-empty button'), 'The empty result offers a way back to all tasks')
+    await capture('derive-empty-compact')
+    await taskText('Search tasks', '')
+    await allTasks()
+    await taskButton(oldest + ' .survey-task')
     assert.ok(await until(() => evaluate(`document.querySelector('.survey-receipt-question')?.textContent === 'Compare the four original pages.'`)))
+    assert.equal(await savedTask(), tasks[1])
+    assert.equal(await evaluate(`document.querySelector('.survey-receipt-head h3')?.textContent`), taskName)
+    assert.ok(await until(async () => await status() === 'accepted'), 'Reopening the renamed task must resolve its original acceptance')
     // Wait for the asynchronous answer before measuring a source underneath it.
     assert.ok(await until(() => center('.survey-derive-answer .survey-derive-citation')))
     await follow(0)
     assert.ok(await until(() => nativePage()?.webContents.id === originalBrowser))
     await clickAt(await center(history))
-    assert.ok(await until(() => center(row + '[aria-current="true"]')))
-    assert.ok(await evaluate(`document.querySelector('${row}[aria-current="true"]').textContent.includes(${JSON.stringify(tasks[1])})`))
+    await allTasks()
+    const current = rows + '[aria-current="true"]'
+    assert.ok(await until(() => center(current)))
+    assert.equal(await evaluate(`document.querySelector('${current} small:last-child').textContent`), tasks[1])
+    assert.ok(await evaluate(`document.querySelector('${current}').textContent.includes(${JSON.stringify(taskName)})`))
+    await evaluate(`document.querySelector('${current}').scrollIntoView({ block: 'nearest' })`)
     await capture('derive-return-compact')
-    await clickAt(await center(row + '[aria-current="true"]'))
+    await taskButton(current)
     assert.ok(await until(() => evaluate(`document.querySelector('.survey-receipt-question')?.textContent === 'Compare the four original pages.'`)))
     window.setContentSize(1180, 800)
     await evaluate('profileSurveyNative.appearance("light")')
     assert.ok(await until(threeColumns))
-    assert.equal(offlineInputs.filter(text => text.includes('?page=alpha') && text.includes('?page=beta')).length, 2)
+    assert.equal(offlineInputs.filter(text => text.includes('?page=alpha') && text.includes('?page=beta')).length, 2,
+      'Rename, search, filtering and reopening the older task must not resend either request')
   }
   await clickAt(await center(hide))
   assert.equal(await checked(), 4)
@@ -699,7 +801,8 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   assert.deepEqual(await groupOrder(), groups, 'Manual organization is independent of recent presentation')
   await settledRows('recent-groups-light')
   await evaluate('profileSurveyNative.checkpoint()')
-  receipt.savedIdentity = { ...identity, tasks, order, visibleOrder: expected, selection: returned, pages, composed, groups, recentRows: await recentRows() }
+  receipt.savedIdentity = { ...identity, tasks, ...(offlineInputs ? { renamedTask: tasks[1] } : {}),
+    order, visibleOrder: expected, selection: returned, pages, composed, groups, recentRows: await recentRows() }
   await writeFile(identityPath, JSON.stringify(receipt.savedIdentity))
   await evaluate(`document.querySelector('[aria-label="Settings"]').click()`)
   assert.ok(await until(() => center('[data-settings-target="derived-actions"]')))
