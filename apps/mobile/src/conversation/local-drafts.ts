@@ -55,6 +55,8 @@ export type PromptAttempt = {
   movedToDraft?: true
 }
 export type ResponseAttempt = { phase: PromptAttempt['phase']; message: string;
+  /** Current observation only. Device drafts retain only the phase and original intent. */
+  diagnostic?: string
   /** Live Core evidence. Cold readers inspect the original intent again. */
   receipt?: AgentMuxInteractionOperationReceipt;
   /** Frozen device intent only. Cold readers query Core; they never restore dispatch authority. */
@@ -104,6 +106,7 @@ export function mobilePromptInputGroupId(attempt: PromptAttempt, runtimeId: stri
   if (runtimeId && runtimeId === originalRuntimeId && attempt.originalHostId && key) return sessionInputGroupId(attempt.originalHostId, key)
 }
 function restoredMessage(value: PromptAttempt['phase'], interaction = false): string {
+  if (interaction && value === 'confirmed') return '答复已送达。'
   if (value === 'unknown') return interaction
     ? '重启前的答复还没确认送达，不会重复发送。可以打开对话查看。'
     : '重启前的消息还没确认送达，不会自动重发。可以刷新对话查看。'

@@ -90,8 +90,12 @@ function originalQuestionAnswer({ expectedRequest: request, response }: AgentMux
   if (request.kind !== 'question' || response.kind !== 'question' || response.outcome !== 'answered') return null
   if (!Array.isArray(request.questions) || !Array.isArray(response.answers)) return <span>原答复内容不完整</span>
   const questions = new Map(request.questions.map(question => [question?.id, question]))
+  // Show the original choice even after a reload. Long text stays folded.
+  const single = response.answers.length === 1 ? response.answers[0] : undefined
+  const choices = single?.optionId ? questions.get(single.questionId)?.options : undefined
+  const selection = Array.isArray(choices) ? choices.find(option => option?.id === single?.optionId)?.label : undefined
   return <details className="mobile-send-status__diagnosis">
-    <summary>查看原答复</summary>
+    <summary>{typeof selection === 'string' && selection ? <span className="mobile-send-status__choice">我的选择 · {selection}</span> : '查看原答复'}</summary>
     {response.answers.map((answer, index) => {
       const question = questions.get(answer?.questionId)
       const title = question?.title
@@ -281,7 +285,7 @@ export function MobileConversationBody({ reader, client, agentSessionId, draftSc
   mainObservation.current = moteMain
   const moteMainIssue = moteDirectAgent ? undefined : mobileMoteMainInputIssue(moteDialogue?.page?.main, moteTarget, agentSessionId, Boolean(moteDialogue?.unavailable))
     ?? ((moteTarget || moteDirectAgent === false) && !moteMain ? '主对话角色还没核对。可以重新核对，或从 Threads 打开之前的 Agent。' : undefined)
-  const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts: promptConflicts, available, diagnostics, setDraft, submit, deliveredDraft, repeatDraft, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
+  const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts: promptConflicts, available, diagnostics, setDraft, submit, deliveredDraft, checkDraft, repeatDraft, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
     historyLocalEntries, promptGroupId, clearedInput, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
       client, agentSessionId, draftScope, moteSource, moteMain, ...(moteThreadClient ? { moteThreadClient } : {}), moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired, threadNavigationRevision: moteThreadNavigationRevision, ...(onMoteThreadSetup ? { onThreadSetup: onMoteThreadSetup } : {}),
@@ -303,6 +307,7 @@ export function MobileConversationBody({ reader, client, agentSessionId, draftSc
   const [hasPendingAttachments, setHasPendingAttachments] = useState(false)
   // An unchanged, saved manual input can only wake its original wait. A new body or
   // attachment keeps the normal Send affordance and its own operation.
+  const checkingDraft = hasPendingAttachments ? undefined : checkDraft
   const pendingDraft = attemptKey === draftKey && attempt?.manualInput && !attempt.moteMain && !attempt.movedToDraft &&
     attempt.phase === 'unknown' && attempt.draft === draft && !hasPendingAttachments &&
     attempt.inputReceipt?.persistence === 'confirmed' && attempt.inputReceipt.status === 'waiting' &&
@@ -483,7 +488,10 @@ export function MobileConversationBody({ reader, client, agentSessionId, draftSc
         <div className="mobile-send-status__subject">
           {!active ? <strong>此前的请求 · {typeof title === 'string' && title || mobileInteractionLabels.question}</strong> : null}
           <span className="mobile-send-status__line">{attempt.message}</span>
-          {attempt.phase === 'unknown' && originalQuestionAnswer(input)}
+          {(!active || attempt.phase === 'unknown' || attempt.phase === 'confirmed') && originalQuestionAnswer(input)}
+          {attempt.diagnostic && <details className="mobile-send-status__diagnosis">
+            <summary>连接详情</summary><pre>{attempt.diagnostic}</pre>
+          </details>}
         </div>
         {active && resumeQuestion ? <div className="mobile-question-review-actions">
           {inspect}
@@ -659,7 +667,7 @@ export function MobileConversationBody({ reader, client, agentSessionId, draftSc
           </div>}
           {controlledInput ? <>
             {original.phase === 'sending' && !original.inputReceipt ? <p role="status">{progress}</p>
-              : <MobileDeliveryDetails key={original.operationId} actionKey={actions.selection} body={original.draft} {...diagnostic}
+              : <MobileDeliveryDetails key={original.operationId} actionKey={actions.selection} checkLabel={actions.checkLabel} body={original.draft} {...diagnostic}
                 onRetry={actions.stopped || wakeThread ? undefined : retry}
                 originalActions={<>
                   {actions.stopped && retry ? <button type="button" onClick={retry}>恢复原投递</button> : null}
@@ -900,17 +908,18 @@ export function MobileConversationBody({ reader, client, agentSessionId, draftSc
           } : {})}
           {...(isWorking && available ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})}
           {...(deliveredDraft && !hasPendingAttachments ? { submitCaption: '已发过', submitLabel: '已发过，查看发送选项' } :
+            checkingDraft ? { submitCaption: '核对结果', submitLabel: '核对原消息的发送结果' } :
             pendingDraft ? { submitCaption: '继续确认', submitLabel: '继续确认原投递' } : {})}
-          {...(!pendingDraft && isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
+          {...(!pendingDraft && !checkingDraft && isWorking && available && !reading.session?.pendingInteraction ? { enterActionLabel: 'Send if ready' } : {})}
           value={draft} disabled={false} placeholder={connection.state !== 'connected' || reading.disconnected ? '离线草稿' : conversationStatus.metadata.state === 'retired' || conversationStatus.metadata.state === 'deleted' ? '保留一份草稿' : receiptHint ?? '发消息'}
           hasPendingContent={hasPendingAttachments}
           onChange={setDraft} {...(conversationStatus.metadata.state !== 'retired' && conversationStatus.metadata.state !== 'deleted' && attempt?.phase !== 'sending' && !preparing ? {
-            onSubmit: () => void submit(true, attachmentControls.current?.captureForSend()),
-            onQueue: () => {
+            onSubmit: checkingDraft ?? (() => void submit(true, attachmentControls.current?.captureForSend())),
+            onQueue: checkingDraft ?? (() => {
               const preparation = attachmentControls.current?.captureForSend()
               void submit(Boolean(moteDirectAgent === false && !isWorking && !reading.session?.pendingInteraction && !preparation),
                 preparation)
-            }
+            })
           } : {})}
           onAttach={onAttach ?? (() => { void attachmentControls.current?.choose() })}
           onPasteImage={file => { void attachmentControls.current?.stageFile(file) }}

@@ -211,6 +211,9 @@
 .mobile-app .mobile-send-status[data-original-response] > .mobile-notice { align-items: center; }
 .mobile-app .mobile-send-status[data-original-response] .mobile-notice__body { display: flex; align-items: center; gap: var(--sp-3); }
 .mobile-app .mobile-send-status__subject { display: grid; flex: 1 1 auto; min-width: 0; gap: var(--sp-1); overflow-wrap: anywhere; font-size: var(--fs-meta); }
+.mobile-app .mobile-send-status__subject summary { min-height: 44px; align-content: center; color: var(--text-2); }
+.mobile-app .mobile-send-status__choice { color: var(--text); }
+.mobile-app .mobile-send-status__subject details:not([open]) > summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-app .mobile-send-status__subject > strong { color: var(--text-2); font-weight: 550; }
 .mobile-app .mobile-send-status[data-original-response] .mobile-notice__body > button { flex: 0 0 auto; padding: 0 4px; color: var(--green); font-size: var(--fs-meta); background: transparent; }
 

@@ -45,6 +45,16 @@ export function originalPromptNeedsCheck(original: PromptAttempt): boolean {
     : original.phase === 'unknown' && original.inputRequested !== false
 }
 
+// The composer previews the same first matching operation that Submit will
+// select again from live attempts, including an older retained draft.
+function unresolvedPrompt(entries: [string, PromptAttempt][], body: string, ownsThreadTextEdit?: (value: PromptAttempt) => boolean) {
+  let expanded: string | undefined
+  return entries.find(([, value]) =>
+    (ownsThreadTextEdit ? Boolean(value.mainThread || value.moteMain) && ownsThreadTextEdit(value) : !value.mainThread) &&
+    !value.movedToDraft && value.phase === 'unknown' &&
+    (value.draft === body || expandSemanticReferences(value.draft) === (expanded ??= expandSemanticReferences(body))))
+}
+
 function originalWaitStatus(original: PromptAttempt) {
   const receipt = original.inputReceipt
   if (receipt?.status === 'waiting' && isOriginalInputWaitStopped(receipt, promptWaitControl(original).stopReceipt)) return 'stopped'
@@ -188,6 +198,9 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   const dispatched = useMobileWebDispatchedOperations()
   const preparingKeys = useRef(new Map<string, { cancelled: boolean; retaining: boolean; cancel?: (() => void) | undefined }>())
   const pendingActions = useRef({ retry: new WeakMap<PromptAttempt, PendingInputAction>(), stop: new WeakMap<PromptAttempt, PendingInputAction>() })
+  // A read can leave the receipt unchanged. Acknowledge the tap locally,
+  // without recording a new delivery state or persisting check history.
+  const lastCheck = useRef<{ visit: object; selection: string; label: string } | null>(null)
   const threadExecutions = useRef(new WeakMap<PromptAttempt, string | null>())
   const pendingThreadEvents = useRef(new WeakMap<PromptAttempt, Map<string, Set<MobileConversationClient>>>())
   const onThreadRoute = useRef<((original: PromptAttempt, route: MoteDialogueInputRoute) => void) | null>(null)
@@ -544,6 +557,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       if (observationSave && !await observationSave || action.cancelled || !heldPrompt(key, original)) return
       if (readOnly) {
         if (!observed) throw new Error('暂未读到原输入回执，投递结果仍待核实。')
+        if (current.current.visit === visit) lastCheck.current = { visit, selection: promptSelection(original), label: '已核对，仍待确认' }
         return
       }
       // A click authorizes the displayed wait, not a newer generation or a
@@ -592,6 +606,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         new Error('返回的是另一条消息的确认，没有采用。'), { code: 'CONTROL_PROTOCOL_ERROR' })
     } catch (error) {
       if (action.cancelled) return
+      if (readOnly && current.current.visit === visit) lastCheck.current = { visit, selection: action.selection, label: '核对未果，待确认' }
       await retainFailure(original, inputSeed(original), error, action.dispatched ? 'core-submit' : 'input-observation',
         client, key, previousPhase)
     } finally {
@@ -666,8 +681,12 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       return { label: action.kind === 'check' ? '取消核对' : `取消未发起的${actionNames[action.kind]}`,
         run: () => cancelPendingAction(original, kind, action) }
     }
+    const pending = pendingActions.current.retry.get(original)
+    const checked = lastCheck.current
     return {
       selection,
+      checkLabel: pending?.kind === 'check' && !pending.cancelled ? '核对中…'
+        : checked?.visit === visit && checked.selection === selection ? checked.label : undefined,
       cancelRetry: cancel('retry'),
       cancelStop: cancel('stop'),
       stopped: status === 'stopped',
@@ -917,6 +936,15 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     await submit(explicit, undefined, draftKey, preparation, bodyOnly)
   }
   const deliveredDraft = exactAttempt && restoredDelivery(exactAttempt)
+  const checkTarget = draft && !deliveredDraft && !moteMain && !moteMainIssue ? unresolvedPrompt(allAttempts, draft) : undefined
+  const checkDraft = checkTarget && !checkTarget[1].moteMain && originalPromptNeedsCheck(checkTarget[1])
+    ? () => {
+        const [key, original] = checkTarget
+        if (current.current.visit !== visit || !mounted.current || textDrafts.get(textDraftKey) !== draft ||
+            scopedAttempt(key) !== original || !originalPromptNeedsCheck(original)) return
+        return checkOriginalPrompt(key)
+      }
+    : undefined
   const repeatDraft = repeat && repeat.visit === visit && repeat.original === deliveredDraft && visible && !preparingKeys.current.has(draftKey) ? {
     bodyOnly: repeat.bodyOnly, explicit: repeat.explicit,
     send() {
@@ -1032,9 +1060,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       if (originalBody && !refused) return
       // An identical unresolved input keeps its original identity, even after another
       // draft became active. A distinct explicit body is a new intent for Core to qualify.
-      const unresolved = !originalBody && scopedAttempts().find(([, value]) =>
-        (logicalQuestion ? Boolean(value.mainThread || value.moteMain) && ownsThreadTextEdit(value) : !value.mainThread) &&
-        !value.movedToDraft && value.phase === 'unknown' && expandSemanticReferences(value.draft) === expandSemanticReferences(body))
+      const unresolved = !originalBody && unresolvedPrompt(scopedAttempts(), body, logicalQuestion ? ownsThreadTextEdit : undefined)
       if (unresolved) {
         const pending = unresolved[1]
         // Switching the active draft from Enter to Send is not a retry of an
@@ -1416,7 +1442,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   }
   return { draftKey, textDraftKey, draft, attemptKey, attempt, clearedInput,
     conflicts: local.conflicts.filter(item => mobilePromptConflictVisible(item, [draftKey, textDraftKey], scope)), available, diagnostics, setDraft, submit: submitDraft, repeatDraft, promptActions,
-    confirmedAttachmentPrompt, deliveredDraft: Boolean(deliveredDraft),
+    confirmedAttachmentPrompt, deliveredDraft: Boolean(deliveredDraft), checkDraft,
     sendBodyOnly: () => submitDraft(true, undefined, true),
     preparing: Boolean(preparingKeys.current.get(draftKey) && !preparingKeys.current.get(draftKey)!.cancelled),
     hasAnyPreparation: () => [...preparingKeys.current.values()].some(item => !item.cancelled),

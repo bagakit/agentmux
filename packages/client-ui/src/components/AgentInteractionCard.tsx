@@ -236,7 +236,7 @@ export function AgentInteractionCard({
       {activeReceipt && renderReceipt ? renderReceipt(activeReceipt) : null}
     </div>}
     {!hostRecovering && retainedReceipt === null && receiptUnconfirmed ? <p className="agent-interaction__error" role="status" aria-live="polite">{labels.receiptUnconfirmed ?? defaultRecoveryLabels.receiptUnconfirmed}</p> : null}
-    {!hostRecovering && failure && permissionAnswer == null ? <p className="agent-interaction__error" role="status" aria-live="polite">{failure}
+    {responseStatus == null && failure && permissionAnswer == null ? <p className="agent-interaction__error" role="status" aria-live="polite">{failure}
       {phase === 'idle' && retryHint ? <><br />{retryHint}</> : null}
     </p> : null}
     {needsInspection ? <div className="agent-interaction__actions">

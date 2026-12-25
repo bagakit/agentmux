@@ -44,6 +44,16 @@ function permissionRestriction(client: MobileConversationClient | null, request?
     ? '此成员连接只能回答问题。请在原执行端处理权限请求。' : undefined
 }
 
+function setResponseMessage(attempt: ResponseAttempt, message: string, diagnostic?: string) {
+  if (diagnostic && attempt.original?.input.response.kind === 'question') {
+    attempt.message = message
+    attempt.diagnostic = diagnostic
+  } else {
+    delete attempt.diagnostic
+    attempt.message = message + (diagnostic ?? '')
+  }
+}
+
 /** Synchronous request operations keep their original Core identity independently of prompt and async-question input. */
 export function useMobileInteractionController({ local, client, agentSessionId, session, available }: MobileInteractionControllerOptions) {
   const responses = useMemo(() => ({ current: local.responses }), [local])
@@ -151,7 +161,7 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
     let dispatched = false
     try {
       if (resume && !local.isOriginalRecord()) {
-        resume.message = '设备记录已替换，没有继续发送。仍可查询原答复结果。'
+        setResponseMessage(resume, '设备记录已替换，没有继续发送。仍可查询原答复结果。')
         return
       }
       const target = await mobileCapability(client, 'readAgentSession')(input.agentSessionId)
@@ -188,7 +198,7 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
       // Keep a refused choice retryable only on its original page and record.
       if (!dispatched && stillOriginal()) {
         if (resume) {
-          resume.message = `答复已保存，未能继续发送。${errorMessage(error)}`
+          setResponseMessage(resume, '答复已保存，未能继续发送。', errorMessage(error))
           report('preflight')
           return
         }
@@ -201,9 +211,9 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
         previous: resume || original.receipt?.delivery === 'saved' ? 'saved' : original.phase === 'unknown' ? 'unknown' : undefined }).phase
       report(dispatched ? original.phase : 'preflight')
       if (original.receipt) return original.receipt
-      original.message = original.phase === 'unknown'
-        ? `还没确认答复是否送达，不会重复发送。可以打开对话查看。${errorMessage(error)}`
-        : `${dispatched ? 'Core 已拒绝答复。' : '这次没有发送答复。'}${errorMessage(error)}`
+      setResponseMessage(original, original.phase === 'unknown'
+        ? '还没确认答复是否送达，不会重复发送。' + (input.response.kind === 'permission' ? '可以打开对话查看。' : '')
+        : dispatched ? 'Core 已拒绝答复。' : '这次没有发送答复。', errorMessage(error))
       throw error
     } finally {
       // The page owns this attempt beyond the ticket's lifetime. Only painting depends on its view.
@@ -217,9 +227,9 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
     const phase = interactionReceiptPhase(receipt)
     attempt.receipt = receipt
     attempt.phase = phase === 'unknown' || phase === 'saved' ? 'unknown' : 'confirmed'
-    attempt.message = phase === 'completed' ? '这个请求已完成。'
+    setResponseMessage(attempt, phase === 'completed' ? '这个请求已完成。'
       : phase === 'saved' ? '答复已保存，送达待确认'
-      : phase === 'unknown' ? '还没确认答复是否送达' : '答复已送达，Agent 是否采用待查看。'
+      : phase === 'unknown' ? '还没确认答复是否送达' : '答复已送达，Agent 是否采用待查看。')
   }
   async function inspectResponse(key: string, attempt: ResponseAttempt) {
     if (!client || !attempt.original || responses.current.get(key) !== attempt) return
@@ -228,7 +238,7 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
     const sameOwner = () => responseOwnerMatches(attempt) && sameConnection?.() !== false &&
       client.runtimeOwnerIdentity?.()?.runtimeId === original.runtimeId
     if (!sameOwner()) {
-      attempt.message = (attempt.phase === 'confirmed' ? '答复已送达。' : '') + '当前连接的不是这条答复所在的 Mac。'
+      setResponseMessage(attempt, (attempt.phase === 'confirmed' ? '答复已送达。' : '') + '当前连接的不是这条答复所在的 Mac。')
       redraw(value => value + 1)
       return
     }
@@ -244,11 +254,11 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
     original: NonNullable<ResponseAttempt['original']>, sameOwner: () => boolean) {
     const current = () => responses.current.get(key) === attempt && sameOwner()
     const before = attempt.receipt
-    function failed(message: string) {
+    function failed(message: string, diagnostic?: string) {
       if (!current() || before !== attempt.receipt || interactionReceiptPhase(before) === 'completed') return
       const saved = canResumeSavedQuestion(original.input, before)
       if (saved) delete attempt.receipt
-      attempt.message = (saved ? '答复已保存。' : '') + message
+      setResponseMessage(attempt, (saved ? '答复已保存。' : '') + message, diagnostic)
     }
     try {
       // The original operation remains readable after its request or Run ends.
@@ -258,10 +268,11 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
       const previous = attempt.phase
       if (receipt) adoptResponseReceipt(attempt, receipt)
       else if (attempt.phase === 'unknown') failed('还没查到确认结果，答复是否送达仍未知。')
+      else if (attempt.phase === 'confirmed' && attempt.diagnostic) failed('答复已送达，暂未查到新进展。')
       if (attempt.phase !== previous) await local.saveReply('responses', key)
       return receipt ?? undefined
     } catch (error) {
-      failed((attempt.phase === 'confirmed' ? '答复已送达，最新进展查询失败。' : '没有查到答复结果。') + errorMessage(error))
+      failed(attempt.phase === 'confirmed' ? '答复已送达，最新进展查询失败。' : '没有查到答复结果。', errorMessage(error))
       throw error
     }
   }
