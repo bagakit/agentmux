@@ -12,6 +12,7 @@ import { desktopUserFragments } from '../../lib/desktop-user-state'
 import { createAutomationBatches, desktopBatchJournal, type AutomationPages, type BatchChange } from '../../lib/automation-batches'
 import { type AppState, useAppStore } from '../../store'
 import type { AutomationConnection, SessionSnapshot } from '../../../../shared/contracts'
+import { createNamingController } from './automation-naming'
 import { agentReference } from './automation-agents'
 
 const changed = new Set<BatchChange>()
@@ -62,9 +63,10 @@ type Connection = { host: HostConfig; connected: boolean; runtimeId: string | un
 
 type CalendarWindow = NonNullable<Query['window']>
 // Cursor scope and occurrence scope travel with the exact page, including after a failed refresh.
-const windows = new WeakMap<Page, CalendarWindow>()
+type Projection = Pick<Query, 'window' | 'includeCheckPause'>
+const projections = new WeakMap<Page, Projection>()
 export function calendarPageMatches(page: Page, range: CalendarWindow) {
-  const observed = windows.get(page)
+  const observed = projections.get(page)?.window
   return observed?.from === range.from && observed.to === range.to
 }
 
@@ -80,8 +82,8 @@ function renamedPage(page: Page, original: Row, title: string): Page {
   const rows = new Map(index).set(key, { ...row, title })
   const updated = { ...page, rows: [...rows.values()] }
   pageIndexes.set(updated, rows)
-  const window = windows.get(page)
-  if (window) windows.set(updated, window)
+  const projection = projections.get(page)
+  if (projection) projections.set(updated, projection)
   return updated
 }
 
@@ -128,18 +130,29 @@ export function useAutomationDirectory(range?: CalendarWindow) {
       const coverage = new Map(previous?.coverage.map(entry => [entry.source, entry]))
       let ownerRuntimeId: string | undefined
       let page: Page
-      let window = previous ? windows.get(previous) : requested.current
+      // A later page cannot confirm the state of earlier rows at its own read time.
+      let asOf = previous?.asOf
+      let projection: Projection = previous ? projections.get(previous) ?? {} : { window: requested.current, includeCheckPause: true }
       const read = (query: Query) => route ? api.automation.workspace(hostId, 'automation.list', query, route)
         : api.automation.workspace(hostId, 'automation.list', query)
       do {
         const query = { scope: { kind: 'authorized' }, view: 'all', limit: AUTOMATION_PAGE_LIMIT, cursor } as const
         // A peer may still support only the rule inventory. Never replay a mutation,
         // downgrade an owner check, or mix a window cursor into an unscoped request.
-        const result = window ? await read({ ...query, window }).catch(error => {
+        const request = () => read({ ...query, ...projection })
+        const result = await request().catch(error => {
           if (cursor || rejectedOwner(error) || requests.current.get(hostId) !== token) throw error
-          window = undefined
-          return read(query)
-        }) : await read(query)
+          if (projection.includeCheckPause && error?.code === 'INVALID_CONTROL_REQUEST') {
+            // Strict pre-supervision peers can still return calendar occurrences.
+            projection = { window: projection.window }
+            return request()
+          }
+          throw error
+        }).catch(error => {
+          if (!projection.window || cursor || rejectedOwner(error) || requests.current.get(hostId) !== token) throw error
+          projection = {}
+          return request()
+        })
         if (requests.current.get(hostId) !== token) return
         if (route && result.ownerRuntimeId) {
           route.runtimeId ??= result.ownerRuntimeId
@@ -147,6 +160,7 @@ export function useAutomationDirectory(range?: CalendarWindow) {
         }
         ownerRuntimeId = result.ownerRuntimeId ?? route?.runtimeId
         page = result
+        asOf = asOf === undefined ? page.asOf : Math.min(asOf, page.asOf)
         // A complete tail cannot certify an earlier page with missing evidence.
         for (const entry of page.coverage) {
           const priorStatus = coverage.get(entry.source)
@@ -158,8 +172,8 @@ export function useAutomationDirectory(range?: CalendarWindow) {
         count++
       } while (cursor && count < limit)
       depth.current.set(hostId, count)
-      const combined = { ...page, coverage: [...coverage.values()], rows: [...rows.values()] }
-      if (window) windows.set(combined, window)
+      const combined = { ...page, asOf, coverage: [...coverage.values()], rows: [...rows.values()] }
+      projections.set(combined, projection)
       pageIndexes.set(combined, rows)
       if (hostId === 'local' && !token.refresh) localNames.current = namesAtStart
       patch({ page: combined, ownerRuntimeId, loading: false })
@@ -315,5 +329,6 @@ export function useAutomationDirectory(range?: CalendarWindow) {
     const host = hosts.find(host => host.hostId === id)
     if (host?.page?.nextCursor && !host.loading) void fetch(id, host.page)
   }
-  return { hosts, refresh, refreshHost, rename, more, historyIssue, batch: { ...batches.controller, receipts } }
+  const naming = createNamingController(automationOrigin, currentAutomationOwner, rejectedOwner, refreshHost)
+  return { hosts, refresh, refreshHost, rename, naming, more, historyIssue, batch: { ...batches.controller, receipts } }
 }

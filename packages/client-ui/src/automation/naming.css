@@ -1,0 +1,67 @@
+.aw-header button.aw-name-trigger:not(.agent-button) {
+  min-height: 32px;
+  padding-inline: var(--sp-2);
+  font-size: var(--aw-small);
+  white-space: nowrap;
+}
+.aw-naming-tools, .aw-naming-tools [role=group] {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.aw-naming-tools { justify-content: space-between }
+.aw-naming-tools [role=group] {
+  border-radius: var(--radius);
+  background: var(--wash-2);
+  gap: 2px;
+  padding: 2px;
+}
+.aw-naming-tools [role=group] button:not(.agent-button,.icon-button) {
+  min-height: 28px;
+  padding-inline: var(--sp-2);
+  border-radius: var(--radius);
+  font-size: var(--aw-small);
+}
+.aw-naming-tools [role=group] button[aria-pressed=true] {
+  color: var(--text);
+  background: var(--surface-0);
+  box-shadow: var(--elev-1);
+}
+.aw-sheet .aw-naming-tools button.aw-name-select:not(.agent-button) {
+  color: var(--green-text);
+  font-size: var(--aw-small);
+}
+.aw-naming-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 80px;
+  max-height: 55dvh;
+  border-block: 1px solid var(--aw-line);
+}
+.aw-naming-list details, .aw-naming-list > p { padding: var(--sp-3) var(--sp-2) }
+.aw-naming-list summary { cursor: pointer; color: var(--aw-muted); font-size: var(--aw-small) }
+.aw-naming-list details p { margin-block-start: var(--sp-2) }
+.aw-naming-item {
+  display: flex;
+  align-items: start;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-2);
+}
+.aw-naming-item:not(:last-child) { border-bottom: 1px solid var(--line-soft) }
+.aw-naming-item[data-selected] { background: var(--aw-tint) }
+.aw-naming-item > div { display: grid; gap: var(--sp-1); flex: 1; min-width: 0 }
+.aw-naming-item input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--green) }
+.aw-naming-item input[type=text] {
+  min-width: 0;
+  padding: 7px var(--sp-2);
+  color: var(--text);
+  background: var(--surface-0);
+  border: 1px solid var(--aw-line);
+  border-radius: var(--radius);
+  font: inherit;
+}
+.aw-sheet .aw-naming-next { color: var(--green-text); font-size: var(--aw-body) }
+@container aw (max-width:760px) {
+  .aw-name-trigger span { display: none }
+}

@@ -28,22 +28,43 @@ function calendarCaption(calendar: NonNullable<ContinuousProgressLoop['calendar'
   }
 }
 
-/** A default is a presentation of the original rule. It never edits the
- * creation payload and cannot overwrite a user name or a subscribed title. */
-export function automationDefaultName(loop: Readonly<ContinuousProgressLoop>, label: string | undefined,
-  index: number | undefined): string | undefined {
+function subjectTitle(loop: Readonly<ContinuousProgressLoop>, label: string | undefined, suffix: string): string | undefined {
   if (loop.displayTitle || loop.subscription || !label) return
   const subject = label.trim()
   if (!subject || [loop.agentSessionId, loop.targetAgentId, loop.loopId, loop.workspacePath].includes(subject) ||
       win32.isAbsolute(subject) || /^(?:file:|(?:~|\.{1,2})(?:[\\/]|$))/iu.test(subject)) return
-  const caption = usesAutomationCalendarCaption(loop)
-  if (!caption && !index) return
-  const suffix = caption
-    ? ' · ' + calendarCaption(loop.calendar)
-    : '的' + tasks[automationNameKind(loop)].name + '-' + String(index).padStart(2, '0')
   const prefix = Array.from(subject)
   const budget = 80 - Array.from(suffix).length
+  if (budget < 2) return
   return normalizeAutomationTitle((prefix.length > budget ? prefix.slice(0, budget - 1).join('') + '…' : subject) + suffix)
+}
+
+/** A default is a presentation of the original rule. It never edits the
+ * creation payload and cannot overwrite a user name or a subscribed title. */
+export function automationDefaultName(loop: Readonly<ContinuousProgressLoop>, label: string | undefined,
+  index: number | undefined): string | undefined {
+  if (usesAutomationCalendarCaption(loop)) return subjectTitle(loop, label, ' · ' + calendarCaption(loop.calendar))
+  if (index) return subjectTitle(loop, label, '的' + tasks[automationNameKind(loop)].name + '-' + String(index).padStart(2, '0'))
+}
+
+function singleTime(at: number) {
+  if (isAutomationTime(at)) return new Date(at).toISOString().split('.')[0]!.replace('T', ' ') + ' UTC'
+}
+
+/** A suggestion uses the same verified public recipient as the default.
+ * A heartbeat describes a check, never the private work it might trigger. */
+export function automationNameSuggestion(loop: ContinuousProgressLoop, label: string | undefined) {
+  const kind = automationNameKind(loop)
+  const calendar = loop.calendar
+  const instant = loop.afterMs !== undefined ? singleTime(loop.nextCheckAt) : undefined
+  const when = calendar ? calendarCaption(calendar) + ' ' + calendar.timezone
+    : loop.afterMs !== undefined ? instant ?? '延时 ' + duration(loop.afterMs)
+    : '间隔 ' + duration(loop.everyMs ?? loop.intervalMs)
+  const category = calendar && (kind === 'once' || kind === 'calendar') ? '' : tasks[kind].name + ' · '
+  const suggestedTitle = subjectTitle(loop, label, ' · ' + category + when)
+  return suggestedTitle
+    ? { reason: calendar || instant ? 'target-time' : 'target-kind', suggestedTitle } as const
+    : { reason: 'needs-purpose' } as const
 }
 
 function firstLine(text: string): string {
@@ -76,9 +97,7 @@ export function timingTitle(loop: ContinuousProgressLoop, calendarTime: string,
     return (category ? category + ' · ' + kind : recurrence) + ' · ' + calendarTime
   }
   if (loop.afterMs !== undefined) {
-    const when = isAutomationTime(loop.nextCheckAt)
-      ? new Date(loop.nextCheckAt).toISOString().split('.')[0]!.replace('T', ' ') + ' UTC'
-      : 'after ' + duration(loop.afterMs)
+    const when = singleTime(loop.nextCheckAt) ?? 'after ' + duration(loop.afterMs)
     return (category ?? 'Once') + ' · ' + when
   }
   return (category ? category + ' · every ' : 'Every ') + duration(loop.everyMs ?? loop.intervalMs)

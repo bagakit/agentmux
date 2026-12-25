@@ -59,6 +59,7 @@ const query = z.strictObject({
   kind: z.enum(['schedule', 'progress', 'recording', 'event', 'legacy']).optional(),
   query: text.optional(),
   window: occurrenceWindow.optional(),
+  includeCheckPause: z.literal(true).exactOptional(),
   limit: z.int().min(1).max(AUTOMATION_PAGE_LIMIT).optional(),
   cursor: key.optional(),
 })
@@ -76,6 +77,8 @@ const row = z.strictObject({
   occurrences: z.array(occurrence).optional(),
   forecastBlocked: z.boolean().optional(),
   inputUnconfirmed: z.literal(true).optional(),
+  checkPause: z.enum(['manual', 'source-disabled', 'source-changed', 'goal-wait', 'execution-ended',
+    'preparation', 'input-unconfirmed', 'persistence-unconfirmed', 'timing-unrepresentable']).exactOptional(),
   assignment: z.strictObject({ kind: z.enum(['direct', 'group']), publishedAt: timestamp.optional() }).optional(),
   last: z.strictObject({ at: timestamp, kind: key, reasonCode: key.optional(), occurrenceRef: key.optional() }).optional(),
   actions: z.array(key),
@@ -103,7 +106,7 @@ function matchesWindow({ ref, occurrences, forecastBlocked, inputUnconfirmed, as
   if (assignment && (!window || ref.kind !== 'schedule' || target.kind !== 'mote' ||
       assignment.publishedAt !== undefined && !occurrences?.some(item =>
         item.kind === 'last-accepted' && item.at === assignment.publishedAt))) return false
-  if (inputUnconfirmed && (state !== 'paused' || !forecastBlocked)) return false
+  if (inputUnconfirmed && ref.kind === 'schedule' && (state !== 'paused' || !forecastBlocked)) return false
   if (occurrences === undefined && forecastBlocked === undefined) return true
   if (!window || ref.kind !== 'schedule') return false
   if (!occurrences) return forecastBlocked === true
@@ -127,7 +130,17 @@ function matchesWindow({ ref, occurrences, forecastBlocked, inputUnconfirmed, as
   return true
 }
 
+function matchesCheckPause(row: Row, query: Query): boolean {
+  const initial = row.inputUnconfirmed && row.ref.kind !== 'schedule'
+  if (!initial && !row.checkPause) return true
+  return query.includeCheckPause === true && row.state === 'paused' &&
+    (row.ref.kind === 'progress' || row.ref.kind === 'legacy') &&
+    (!initial || row.origin === 'goal' && !!row.goalId)
+}
+
 export function isAutomationAttention(row: Row): boolean {
+  if (row.checkPause && ['input-unconfirmed', 'persistence-unconfirmed', 'source-changed', 'execution-ended'].includes(row.checkPause))
+    return true
   return !!row.inputUnconfirmed || row.issue !== undefined || row.state === 'unknown' ||
     !!row.last && ['failed', 'unknown', 'blocked'].includes(row.last.kind)
 }
@@ -177,19 +190,45 @@ const receipt = z.strictObject({
 })
 // An operation confirms the whole rule, never a particular calendar occurrence.
 // Normalize only the requested name. A receipt must already match the canonical value.
-const renameReceipt = z.strictObject({
-  ref, basis: key, operationId, title: text.refine(value => normalizeAutomationTitle(value) === value),
+const publicTitle = text.refine(value => normalizeAutomationTitle(value) === value)
+const requestedTitle = text.transform(value => normalizeAutomationTitle(value)).pipe(z.string())
+const renameReceipt = z.strictObject({ ref, basis: key, operationId, title: publicTitle })
+const nameTarget = z.strictObject({ ref, basis: key, expectedTitle: text })
+const rename = nameTarget.extend({ operationId, title: requestedTitle })
+
+// A naming selection follows the original owner, not calendar occurrences.
+// Keep results in input order so a partial response cannot shift suggestions.
+const naming = <T extends z.ZodType<z.infer<typeof nameTarget>>>(schema: T) => z.strictObject({
+  items: z.array(schema).min(1).max(AUTOMATION_PAGE_LIMIT)
+    .refine(rows => rows.every(row => row.ref.hostId === rows[0]?.ref.hostId))
+    .refine(rows => new Set(rows.map(row => automationRuleKey(row.ref))).size === rows.length)
+    .refine(rows => {
+      const ids = rows.flatMap(row => 'operationId' in row ? [row.operationId] : [])
+      return new Set(ids).size === ids.length
+    }),
 })
-const rename = renameReceipt.extend({
-  expectedTitle: text,
-  title: text.transform(value => normalizeAutomationTitle(value)).pipe(z.string()),
-})
+const undoTarget = nameTarget.extend({ appliedOperationId: operationId, defaultTitle: text })
+const namePreview = naming(z.discriminatedUnion('status', [
+  nameTarget.extend({ status: z.literal('ready'), reason: z.enum(['target-time', 'target-kind', 'needs-purpose']),
+    suggestedTitle: publicTitle.exactOptional() }),
+  undoTarget.extend({ status: z.literal('undoable') }),
+  nameTarget.extend({ status: z.enum(['protected', 'conflict', 'unavailable']) }),
+]))
+const nameReceipt = naming(nameTarget.extend({
+  operationId, status: z.enum(['confirmed', 'unchanged', 'denied', 'conflict', 'unknown']),
+}))
 const params = {
   'automation.list': query, 'automation.rename': rename, 'automation.batch.preview': preview, 'automation.batch.apply': apply,
+  'automation.naming.preview': naming(nameTarget),
+  'automation.naming.apply': naming(rename),
+  'automation.naming.undo': naming(undoTarget.extend({ operationId })),
   'automation.batch.inspect': z.strictObject({ batchId }),
 }
 const results = {
   'automation.list': page, 'automation.rename': renameReceipt, 'automation.batch.preview': plan, 'automation.batch.apply': receipt,
+  'automation.naming.preview': namePreview,
+  'automation.naming.apply': nameReceipt,
+  'automation.naming.undo': nameReceipt,
   'automation.batch.inspect': receipt.nullable(),
 }
 export type BatchPreview = z.infer<typeof preview>
@@ -219,7 +258,17 @@ export function parseAutomationResult<M extends AutomationMethod>(method: M, val
     if (!('scope' in input) || (ownerHostId !== undefined && result.rows.some(row => row.ref.hostId !== ownerHostId))) mismatch()
     if (result.rows.length > (input.limit ?? AUTOMATION_PAGE_LIMIT) ||
         new Set(result.rows.map(row => automationRuleKey(row.ref))).size !== result.rows.length ||
-        result.rows.some(row => !matchesAutomationQuery(input, row) || !matchesWindow(row, input.window))) mismatch()
+        result.rows.some(row => !matchesAutomationQuery(input, row) || !matchesWindow(row, input.window) ||
+          !matchesCheckPause(row, input))) mismatch()
+  } else if (result && !('batchId' in result)) {
+    if (!('items' in input) || 'batchId' in input || input.items.length !== result.items.length) mismatch()
+    for (const [index, row] of result.items.entries()) {
+      const original = input.items[index]
+      if (!original || (ownerHostId !== undefined && row.ref.hostId !== ownerHostId) ||
+          automationRuleKey(row.ref) !== automationRuleKey(original.ref) ||
+          row.basis !== original.basis || row.expectedTitle !== original.expectedTitle ||
+          ('operationId' in original && (!('operationId' in row) || row.operationId !== original.operationId))) mismatch()
+    }
   } else if (result && 'batchId' in result) {
     if (!('batchId' in input) || (ownerHostId !== undefined && result.hostId !== ownerHostId) || input.batchId !== result.batchId) mismatch()
     if ('action' in input && 'planId' in result) {

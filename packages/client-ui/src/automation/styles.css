@@ -1,3 +1,5 @@
+@import './naming.css';
+
 .aw-board, .aw-sheet {
   --aw-muted: color-mix(in srgb, var(--text-2) 84%, var(--text-3));
   --aw-tint: color-mix(in srgb, var(--green) 11%, transparent);
@@ -197,7 +199,9 @@
 .aw-rename>div { justify-content:flex-end; flex-wrap:wrap }
 .aw-detail dl { display:grid;grid-template-columns:auto 1fr;gap:10px 14px; margin-top:18px; font-size:var(--fs-meta,13px) }
 .aw-detail dt { color:var(--aw-muted) }
-.aw-detail section > .agent-button { margin-top:14px }
+.aw-check-actions { display:flex; flex-wrap:wrap; gap:var(--sp-2); margin-top:14px }
+.aw-check-due { margin-top:var(--sp-3); font-size:var(--aw-small); color:var(--aw-muted) }
+.aw-check-due strong { display:block; color:var(--blue); font-weight:560 }
 .aw-scrim { position:fixed;inset:0;background:var(--scrim-3); backdrop-filter:blur(4px) }
 .aw-sheet {
   position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);

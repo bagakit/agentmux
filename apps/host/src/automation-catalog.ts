@@ -170,12 +170,22 @@ export class AutomationCatalog {
         if (automationRuleKey(row.ref) === automationRuleKey(ref)) return row
       return
     }
+    return this.currentTiming(ref, asOf, sessionName, saved)?.row
+  }
+
+  /** Preview via the live index. The writer additionally checks the durable row. */
+  currentTiming(ref: RuleRef, asOf: number, sessionName?: SessionName, saved?: (id: string) => ContinuousProgressLoop | undefined) {
+    if (ref.kind === 'event' || ref.kind === 'recording') return
     const id = ref.kind === 'schedule' ? ref.scheduleId : ref.kind === 'progress' ? ref.loopId : ref.sourceRef
     const timing = this.timing()
     if (!timing) return
     const loop = timing.get(id)
-    const durable = loop && saved(id)
-    if (loop && durable && basis(loop) === basis(durable)) return timingRow(durable, asOf, timing, sessionName)
+    if (!loop) return
+    const original = saved ? saved(id) : loop
+    if (!original || (saved && basis(loop) !== basis(original))) return
+    let label: string | undefined
+    const row = timingRow(original, asOf, timing, id => label = sessionName?.(id))
+    return { row, loop: original, label }
   }
 
   list(actor: string, query: Query, asOf: number, titles?: Titles, sessionName?: SessionName | null): Page {
@@ -205,6 +215,11 @@ export class AutomationCatalog {
           for (const { record, ordinal } of timing.scheduleCandidates(scope, start ? Number(start.slice(2)) : -1, through)) {
             if (query.kind && reference(record).kind !== query.kind) continue
             const row = timingRow(record, asOf, timing, lookup, titles)
+            // The cause of an existing pause is independent of the outcome of a later receipt check.
+            if (query.includeCheckPause && record.status === 'paused' && row.ref.kind !== 'schedule') {
+              if (record.pause) row.checkPause = record.pause.reason
+              if (row.goalId && record.initialDelivery?.state === 'unknown') row.inputUnconfirmed = true
+            }
             const calendar = query.window && row.ref.kind === 'schedule'
             // A held input can precede the first tick. Select on the saved pause
             // before paging, while projecting occurrences only for the returned page.

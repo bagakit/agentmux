@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react'
-import type { BatchPreview, Page, Row } from '@agentmux/automation'
+import type { AutomationParamsMap, AutomationResultMap, BatchPreview, Page, Row } from '@agentmux/automation'
 
 export { automationRuleLabel } from './display.js'
 export { automationTargetRole } from './filters.js'
@@ -85,7 +85,24 @@ export interface AutomationCalendarProps {
   onViewRules(kind?: 'event' | 'progress' | 'goal' | 'heartbeat'): void
 }
 
+export type AutomationNameOffer = AutomationResultMap['automation.naming.preview']['items'][number]
+  | { status: 'unsupported' | 'unavailable' }
+type NameTarget = AutomationParamsMap['automation.naming.preview']['items'][number]
+export type AutomationNameChange = {
+  row: Row
+  request: Omit<AutomationParamsMap['automation.naming.apply']['items'][number], keyof NameTarget>
+    | Omit<AutomationParamsMap['automation.naming.undo']['items'][number], keyof NameTarget>
+}
+export type AutomationNameStatus = AutomationResultMap['automation.naming.apply']['items'][number]['status']
+
+/** Keep original rows for owner routing. Results follow selection order, including unavailable items. */
+export interface AutomationNamingController {
+  preview(rows: readonly Row[]): Promise<AutomationNameOffer[]>
+  publish(changes: readonly AutomationNameChange[]): Promise<AutomationNameStatus[]>
+}
+
 export interface AutomationWorkbenchProps {
+  naming?: AutomationNamingController | undefined
   /** ref.hostId must be the same stable connection key as hostId. */
   hosts: readonly AutomationHostView[]
   onCreate(target?: Row): void

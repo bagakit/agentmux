@@ -1232,9 +1232,15 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
   ...(Object.keys(AUTOMATION_METHODS) as AutomationMethod[]).map(method => {
     const [summary, details] = ({
       'automation.list': ['Read authorized arrangements and coverage on this Host.',
-        'JSON {scope:{kind:"authorized"},view:"all"}. Or scope {kind:"agent"|"mote"|"thread",id}. Other views: attention, upcoming, latest. Optional kind, query, limit (1–100), cursor. Add window:{from,to} in UTC Unix milliseconds [from,to), up to 50 days, for schedule occurrences on this page. Keep the same filters and window with nextCursor. Check coverage before treating an empty list as complete.'],
+        'JSON {scope:{kind:"authorized"},view:"all"}. Or scope {kind:"agent"|"mote"|"thread",id}. Other views: attention, upcoming, latest. Optional kind, query, limit (1–100), cursor. Add window:{from,to} in UTC Unix milliseconds [from,to), up to 50 days, for schedule occurrences on this page. Use includeCheckPause:true for the saved cause of paused progress checks. Keep the same filters and projection with nextCursor. Check coverage before treating an empty list as complete.'],
       'automation.rename': ['Rename a rule across all occurrences without changing its instructions or timing.',
         'JSON {ref,basis,expectedTitle,title,operationId}. Copy ref, basis and the current title as expectedTitle from automation list on this Host. Look for rename in actions. Choose a public single-line title of 1–80 characters. Re-read the original rule after a conflict. For a lost reply check automation list and keep the exact request and operationId on retry.'],
+      'automation.naming.preview': ['Review public title suggestions and reversible names on one Host.',
+        'JSON {items:[{ref,basis,expectedTitle}]}. Select 1–100 distinct rules with naming in actions from automation list. Copy the current title into expectedTitle. Review ready suggestions, supply a public purpose when needed, and leave protected names alone. No writes.'],
+      'automation.naming.apply': ['Name explicitly selected rules that still have a default title.',
+        'JSON {items:[{ref,basis,expectedTitle,title,operationId}]}. Keep only ready rows from naming preview. Supply a public single-line title of 1–80 characters and a new unique operationId per rule. Check each status. On a lost reply retry only the identical item and operationId.'],
+      'automation.naming.undo': ['Remove selected naming overrides and return to dynamic titles.',
+        'JSON {items:[{ref,basis,expectedTitle,appliedOperationId,defaultTitle,operationId}]}. Copy undoable items from a fresh naming preview without status. Add a new unique operationId per item. Later manual edits are protected. On a lost reply keep the identical item and operationId.'],
       'automation.batch.preview': ['Check a fixed selection without changing any rule.',
         'JSON {batchId,action:"pause"|"resume-schedule",items:[{itemId,ref,basis}]}. Copy ref and basis from automation list. Use 1–100 distinct items on one Host. Review effects and exclusions before confirming.'],
       'automation.batch.apply': ['Apply only the explicitly confirmed ready items of one preview.',

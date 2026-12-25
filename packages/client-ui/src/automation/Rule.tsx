@@ -1,7 +1,7 @@
 import { memo, type ReactNode } from 'react'
 import type { Row } from '@agentmux/automation'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
-import { automationRuleLabel, kindOf, needsReview, symbols, type Display } from './display.js'
+import { automationRuleLabel, kindOf, needsReview, progressCheckDue, symbols, type Display } from './display.js'
 import type { CheckGroup } from './agenda.js'
 import { ScheduleListItem } from '../components/ScheduleListItem.js'
 import { Button } from '../components/Button.js'
@@ -13,6 +13,7 @@ interface Summary {
   host: string
   display: Display
   now: number
+  observedAt?: number | undefined
 }
 function Sigil({ row }: { row: Row }) {
   return (
@@ -31,6 +32,7 @@ export function CheckHeading({ group }: { group: CheckGroup }) {
 
 export const RuleButton = memo(function RuleButton({
   supervised,
+  observedAt,
   row,
   host,
   display,
@@ -44,6 +46,7 @@ export const RuleButton = memo(function RuleButton({
   const issue = display.issue(row)
   const attention = needsReview(row)
   const when = next(row, now)
+  const due = progressCheckDue(row, observedAt) ? t('Check due', '已到检查时间') : undefined
   const last = row.last ? stamp(row.last.at, now) : ''
   const tone = attention ? 'warn' : row.last?.kind === 'delivered' ? 'good' : 'neutral'
   const kind = kindOf(row)
@@ -63,13 +66,14 @@ export const RuleButton = memo(function RuleButton({
       aria-pressed={selected}
       aria-description={[target && row.target.label, !showType && type].filter(Boolean).join(' · ') || undefined}
       onClick={() => onChoose(row)}
-      title={[row.title, reference, row.target.label, host, type, trigger, issue, decision(row), when]
+      title={[row.title, reference, row.target.label, host, type, trigger, issue, decision(row), when, due]
         .filter(Boolean)
         .join(' · ')}
       when={
         <span className="aw-eta" data-state={row.state}>
           {row.state === 'paused' && <Icon name="status.paused" />}
           {when}
+          {due && <small data-tone="info">{due}</small>}
           {showType && <small>{type}</small>}
         </span>
       }
@@ -107,6 +111,8 @@ export const RuleButton = memo(function RuleButton({
 
 export function RuleDetail({
   row,
+  observedAt,
+  refreshChecks,
   host,
   display,
   now,
@@ -122,12 +128,15 @@ export function RuleDetail({
   outsideQuery: boolean
   onBack(): void
   onManage(): void
+  refreshChecks?: (() => void) | undefined
   children: ReactNode
   occurrence?: boolean
 }) {
   const { t, stamp, next, decision, states, types } = display
   const kind = types[kindOf(row)]
   const issue = display.issue(row)
+  const due = progressCheckDue(row, observedAt)
+  const hint = display.reviewHint(row)
   return (
     <aside className="aw-detail" aria-label={row.title}>
       <div className="aw-detail-back">
@@ -146,6 +155,7 @@ export function RuleDetail({
         {outsideQuery && <small role="status">{t('The new name no longer matches your search.', '新名称已不匹配当前搜索。')}</small>}
         {(!renderAgentLink || children == null) && <p>{renderAgentLink?.(row) ?? row.target.label}</p>}
         {issue && <p data-tone="warn">{issue}</p>}
+        {issue && hint && <p>{hint}</p>}
       </section>
       {children}
       <section>
@@ -158,23 +168,32 @@ export function RuleDetail({
           <dt>{t('Time zone', '显示时区')}</dt>
           <dd>{display.timeZone}</dd>
         </dl>
+        {due && observedAt !== undefined && (
+          <p className="aw-check-due">
+            <strong>{t('Check due', '已到检查时间')}</strong>
+            {t('Eligible as of ', '截至 ') + stamp(observedAt, now) +
+              t('. Refresh to see whether a new check was recorded.', ' 已满足时间条件。刷新可查看是否已有新的检查记录。')}
+          </p>
+        )}
       </section>
       <section>
-        <h3>{t('Last check', '最近一次')}</h3>
-        <p data-tone={needsReview(row) ? 'warn' : 'neutral'}>
+        <h3>{t('Latest record', '最近记录')}</h3>
+        <p data-tone={row.last && ['failed', 'blocked', 'unknown'].includes(row.last.kind) ? 'warn' : 'neutral'}>
           {decision(row)}
           {row.last && ' · ' + stamp(row.last.at, now)}
         </p>
-        {row.last?.kind === 'unknown' && !issue && (
-          <p>{t('Check the original record before retrying. The action may have taken effect.',
-            '请先核对原记录再决定是否重试。上次操作可能已经生效。')}</p>
-        )}
+        {!issue && hint && <p>{hint}</p>}
         {row.last?.reasonCode && <small>{row.last.reasonCode}</small>}
         {row.last?.occurrenceRef && <small className="aw-receipt">{t('Reference', '记录标识')} · {row.last.occurrenceRef}</small>}
-        <Button onClick={onManage}>
-          {t('Manage at source', '在原目标管理')}
-          <Icon name="navigation.next" />
-        </Button>
+        <div className="aw-check-actions">
+          {refreshChecks && (due || needsReview(row)) && (
+            <Button onClick={refreshChecks}>{t('Refresh checks', '刷新检查记录')}</Button>
+          )}
+          <Button onClick={onManage}>
+            {refreshChecks && !row.actions.includes('manage') ? t('View source', '查看原目标') : t('Manage at source', '在原目标管理')}
+            <Icon name="navigation.next" />
+          </Button>
+        </div>
       </section>
     </aside>
   )

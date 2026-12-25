@@ -71,6 +71,13 @@ export function hasTime(row: Row): row is Row & { nextEligibleAt: number } {
 }
 export { needsReview }
 
+/** Eligibility is a fact about this Host's snapshot, independent of the last
+ * receipt. A timer cannot tell us whether the Agent's work has stalled. */
+export function progressCheckDue(row: Row, observedAt: number | undefined) {
+  return observedAt !== undefined && (row.ref.kind === 'progress' || row.ref.kind === 'legacy') &&
+    hasTime(row) && row.nextEligibleAt <= observedAt
+}
+
 export function views(rows: readonly Row[], now: number) {
   return {
     all: rows,
@@ -117,6 +124,16 @@ export function presentation(locale = 'en', timeZone?: string) {
     ['completed', t('Turn ended', '回合已结束')],
     ['cancelled', t('Cancelled', '已取消')],
   ])
+  const pauses = new Map<NonNullable<Row['checkPause']>, readonly [string, string]>([
+    ['input-unconfirmed', [t('Check input', '核对输入'),
+      t('Check the original input receipt before sending again.', '再次发送前，请核对原输入的接纳回执。')]],
+    ['persistence-unconfirmed', [t('Save unconfirmed', '保存结果未确认'),
+      t('Refresh to verify what the original Host saved before editing again.', '再次修改前，请刷新并核对原主机实际保存的内容。')]],
+    ['source-changed', [t('Source changed', '来源已变更'),
+      t('Review the changes at the original source before resuming.', '恢复前，请到原目标确认来源发生了哪些变化。')]],
+    ['execution-ended', [t('Run ended', '运行已结束'),
+      t('Open the original Session to check recovery options.', '请打开原会话查看可用的恢复方式。')]],
+  ])
   const day = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone })
   const dayKey = (at: number) => day.format(at)
   function stamp(at: number, now: number) {
@@ -142,20 +159,42 @@ export function presentation(locale = 'en', timeZone?: string) {
       return parts.filter(Boolean).join(' ') + t(' away', '后')
     },
     next(row: Row, now: number) {
+      if (row.state === 'paused' && row.checkPause === 'manual') return t('Paused manually', '手动暂停')
+      if (row.state === 'paused' && row.checkPause === 'goal-wait') return t('Waiting on Goal', '等待目标')
+      if (row.state === 'paused' && row.checkPause === 'source-disabled') return t('Source disabled', '来源已停用')
       if (row.state !== 'active') return states[row.state]
       if (row.ref.kind === 'event' || row.ref.kind === 'recording') return t('On event', '事件触发')
       return hasTime(row) ? stamp(row.nextEligibleAt, now) : t('Not known', '时间未确认')
     },
     issue(row: Row) {
-      const schedule = row.issue === 'preparation-unconfirmed' ? t('Preparation unconfirmed', '准备结果未确认')
-        : row.issue === 'invalid-time' ? t('Check timing', '请核对时间') : undefined
-      if (!row.inputUnconfirmed) return schedule
-      const input = row.assignment ? t('Publication unconfirmed', '发布结果未确认') : t('Input unconfirmed', '接纳结果未确认')
-      return schedule ? schedule + ' · ' + input : input
+      const issue = row.issue === 'preparation-unconfirmed' ? t('Preparation unconfirmed', '准备结果未确认')
+        : row.issue === 'invalid-time' ? t('Check timing', '请核对时间')
+        : row.checkPause ? pauses.get(row.checkPause)?.[0] : undefined
+      if (!row.inputUnconfirmed) return issue
+      const input = row.origin === 'goal' ? t('Initial input unconfirmed', '首次输入待核对')
+        : row.assignment ? t('Publication unconfirmed', '发布结果未确认') : t('Input unconfirmed', '接纳结果未确认')
+      return issue ? issue + ' · ' + input : input
     },
     decision(row: Row) {
       if (row.assignment && row.last?.kind === 'submitted') return t('Assignment submitted', '指派已提交')
       return row.last ? (decisions.get(row.last.kind) ?? row.last.kind) : t('No record', '暂无记录')
+    },
+    reviewHint(row: Row) {
+      if (row.issue === 'invalid-time')
+        return t('Check the timing on the original rule before changing it.', '先到原规则核对检查时间，再决定是否修改。')
+      if (row.inputUnconfirmed && row.origin === 'goal')
+        return t('Open the original Goal to verify the first input before sending again.', '再次发送前，请先打开原目标核对首次输入。')
+      const pause = row.checkPause && pauses.get(row.checkPause)
+      if (pause) return pause[1]
+      if (row.last?.kind === 'unknown' && !row.issue && !row.inputUnconfirmed)
+        return t('Check the original record before retrying. The action may have taken effect.',
+          '请先核对原记录再决定是否重试。上次操作可能已经生效。')
+      if (row.state === 'unknown')
+        return t('Refresh to confirm whether this rule is enabled.', '刷新以核对这条规则是否启用。')
+      if (row.last?.kind === 'failed')
+        return t('Review the failed attempt at its source before retrying.', '重试前请到原目标查看上次失败的原因。')
+      if (row.last?.kind === 'blocked')
+        return t('Check the original rule for the condition that blocked the last attempt.', '请到原规则核对上次操作受阻的条件。')
     },
     tabs: {
       all: t('All', '全部规则'),

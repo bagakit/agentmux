@@ -10,6 +10,7 @@ import { automationTargetRole, filterOwner, liveFilterOwner, savedScope, type Fi
 import { FilterChoice } from './FilterChoice.js'
 import { Batch, type BatchStart } from './Batch.js'
 import { CheckHeading, RuleButton, RuleDetail } from './Rule.js'
+import { Naming } from './Naming.js'
 import { Sheet } from './Sheet.js'
 import { useRuleRename } from './RuleTitle.js'
 import { Timeline, useDisplayTime } from './Timeline.js'
@@ -40,6 +41,7 @@ export function AutomationWorkbench({
   onClose,
   onManage,
   onRename,
+  naming,
   onInspect,
   renderTarget,
   renderTargetAction,
@@ -73,7 +75,7 @@ export function AutomationWorkbench({
   const day = calendar || checks ? '' : ruleDay
   const [selected, setSelected] = useState<{ key: string; title: string; query: string }>()
   const [occurrence, setOccurrence] = useState<AutomationOccurrence>()
-  const [sheet, setSheet] = useState<BatchStart | 'coverage'>()
+  const [sheet, setSheet] = useState<BatchStart | 'coverage' | 'naming'>()
   const board = useRef<HTMLDivElement>(null)
   const filterButton = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -99,10 +101,12 @@ export function AutomationWorkbench({
     Array.from(targets.values()).every(id => !!id && !selectedHosts.has(id)), [selectedHosts, targets])
   const directory = useMemo(() => {
     const keys = new Map(hosts.map((host) => [host.hostId, liveFilterOwner(host)]))
+    const observed = new Map(hosts.map(host => [host.hostId, host.issue ? undefined : host.page?.asOf]))
     const all = hosts.flatMap((host) => host.page?.rows ?? [])
     const keyFor = (row: Row) => targetKey(row, keys.get(row.ref.hostId))
     return {
       all,
+      observed,
       keyFor,
       index: targetIndex(all, keyFor),
       repeated: repeatedTitles(all),
@@ -349,6 +353,10 @@ export function AutomationWorkbench({
           ) : null}
           <Icon name="navigation.down" />
         </button>
+        {naming && (
+          <Naming controller={naming} display={display} rows={rows} partial={partial} hostName={hostName}
+            open={sheet === 'naming'} onOpenChange={show => setSheet(show ? 'naming' : undefined)} />
+        )}
         <Button
           variant="primary"
           className="aw-create"
@@ -505,7 +513,7 @@ export function AutomationWorkbench({
               {t('Original host unavailable. Clear filters to choose another host.', '原主机暂不可用。清除筛选后可重新选择主机。')}
             </div>}
             {checks && <div className="aw-check-heading">
-              <h3>{t('Next check from now', '从现在算起的下次检查')} · {display.timeZone}</h3>
+              <h3>{t('Next check', '下次检查')} · {display.timeZone}</h3>
               <span>{t('Latest result', '最近结果')}</span>
             </div>}
             {calendar ? renderCalendar({
@@ -530,6 +538,7 @@ export function AutomationWorkbench({
                 {plan?.headings.has(row) && <h3 className="aw-day">{plan.headings.get(row)}</h3>}
                 <RuleButton
                   supervised={checks}
+                  observedAt={checks ? directory.observed.get(row.ref.hostId) : undefined}
                   renderAgentLink={renderAgentLink}
                   row={row}
                   reference={directory.repeated.has(row.title) ? ruleReference(row) : undefined}
@@ -582,6 +591,8 @@ export function AutomationWorkbench({
         {current && (
           <RuleDetail
             renderAgentLink={renderAgentLink}
+            observedAt={checks ? directory.observed.get(current.ref.hostId) : undefined}
+            refreshChecks={checks ? onRefresh : undefined}
             key={selected?.key}
             editor={current.actions.includes('rename') ? editor : undefined}
             outsideQuery={!!renamed}
@@ -612,7 +623,7 @@ export function AutomationWorkbench({
                   {!h.page && !h.issue && !h.loading && <span data-tone="warn">{t('Unavailable', '暂不可用')}</span>}
                   {h.page && (
                     <small>
-                      {t('Read at ', '读取于 ')}
+                      {t('Earliest read ', '最早读取于 ')}
                       {display.stamp(h.page.asOf, now)}
                     </small>
                   )}
@@ -636,7 +647,7 @@ export function AutomationWorkbench({
           <Button onClick={onRefresh}>{t('Refresh', '刷新')}</Button>
         </Sheet>
       )}
-      {sheet && sheet !== 'coverage' && batch && (
+      {sheet && sheet !== 'coverage' && sheet !== 'naming' && batch && (
         <Batch
           hostName={hostName}
           start={sheet}

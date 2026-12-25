@@ -1,6 +1,7 @@
 import type { AutomationMethod, AutomationParamsMap, AutomationResultMap, BatchPreview, RuleRef } from '@agentmux/automation'
 import { AutomationPlans, type Selection } from '@agentmux/automation/runtime'
 import { AgentMuxError, continuousProgressRequestDigest as digest, mintObjectId, type AgentMuxClient, type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore, type AutomationPort } from '@agentmux/core'
+import { changeNames, previewNames } from './automation-naming.js'
 import { AutomationBatches, type BatchMutation } from './automation-batches.js'
 import { AutomationCatalog, executionTarget, qualify, type ReadSharing } from './automation-catalog.js'
 import type { ContinuousProgressLoopManager } from './continuous-progress-loop-manager.js'
@@ -51,7 +52,7 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
             query.scope.kind === 'thread' ? undefined : readSessionNames(query.kind)])
           const page = catalog.list(actor, query, now(), titles, sessionName)
           if (!titles) page.coverage.push({ source: 'titles', state: 'partial', issue: 'automation-titles-unconfirmed' })
-          else if (store.hasWriter) for (const row of page.rows) row.actions = [...row.actions, 'rename']
+          else if (store.hasWriter) for (const row of page.rows) row.actions = [...row.actions, 'rename', 'naming']
           const sessions = new Map<string, string | undefined>()
           if (readAgentIdentity) for (const row of page.rows) {
             if (row.target.kind !== 'agent' || row.goalId) continue
@@ -72,27 +73,42 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
           }
           return page
         }
-        if (method === 'automation.rename') {
-          const input = params as AutomationParamsMap['automation.rename']
+        if (method === 'automation.rename' || method === 'automation.naming.preview' ||
+            method === 'automation.naming.apply' || method === 'automation.naming.undo') {
+          const input = params as AutomationParamsMap['automation.rename' | 'automation.naming.preview' |
+            'automation.naming.apply' | 'automation.naming.undo']
+          if ('items' in input && input.items.some(item => item.ref.hostId !== 'local'))
+            throw new AgentMuxError('Name rules on the original Host.', 'CONTROL_PERMISSION_DENIED')
           // Re-read inside the original writer queue so a name changed since
           // listing (or while waiting for a write) cannot satisfy expectedTitle.
           let sessionName: Awaited<ReturnType<typeof readSessionNames>>
+          // Each selection runs synchronously in one snapshot. Check its
+          // revision once at first use instead of statting the file per row.
+          let current: boolean | undefined
           const checkedName = (id: string) => {
-            if (sessionName && !sessionName.isCurrent())
+            if (sessionName === null && method !== 'automation.rename')
+              throw new AgentMuxError('Original Agent names are unavailable.', 'CONTROL_UNAVAILABLE')
+            if (sessionName && !(current ??= sessionName.isCurrent()))
               throw new AgentMuxError('Refresh the original rule before renaming it.', 'SCHEDULE_REVISION_CONFLICT')
             return sessionName?.(id)
           }
-          const prepare = async () => {
-            sessionName = await readSessionNames(input.ref.kind)
+          const refresh = async () => {
+            current = undefined
+            sessionName = await readSessionNames('ref' in input ? input.ref.kind : undefined)
             await authorize()
+            context.signal?.throwIfAborted()
           }
-          return store.titles.rename(actor, input, (saved, hasTitle) =>
-            catalog.current(input.ref, now(), saved, hasTitle ? undefined : checkedName), async () => {
-              await prepare()
-              // Another Session can change the same spatial file. Refresh once
-              // so only a change to this rule's effective title causes conflict.
-              if (sessionName && !sessionName.isCurrent()) await prepare()
-            })
+          const prepare = async () => {
+            await refresh()
+            // Another Session can change the same spatial file. Refresh once
+            // so only a change to this rule's effective title causes conflict.
+            if (sessionName && !sessionName.isCurrent()) await refresh()
+          }
+          if ('ref' in input) return store.titles.rename(actor, input, (saved, hasTitle) =>
+            catalog.current(input.ref, now(), saved, hasTitle ? undefined : checkedName), prepare)
+          const naming = { actor, store, catalog, now, name: checkedName, prepare }
+          if (method === 'automation.naming.preview') return previewNames(naming, input.items)
+          return changeNames(naming, (params as AutomationParamsMap['automation.naming.apply' | 'automation.naming.undo']).items)
         }
         if (method === 'automation.batch.preview') {
           const input = params as BatchPreview

@@ -100,7 +100,8 @@ function goalCollectionGuidance(result: GoalDelegationResult, input: GoalDelegat
   return composeOutboundMessage({ amux: renderAmuxProtocol('goal-task', 'collection-result', { handoff: JSON.stringify(handoff) }) })
 }
 function partial(method: AgentMuxRpcMethod, result: unknown): boolean {
-  if (method === 'automation.batch.apply' || method === 'automation.batch.inspect') {
+  if (method === 'automation.batch.apply' || method === 'automation.batch.inspect' ||
+      method === 'automation.naming.apply' || method === 'automation.naming.undo') {
     const receipt = result as AgentMuxRpcResult<typeof method>
     return !receipt || receipt.items.some(item => item.status !== 'confirmed' && item.status !== 'unchanged')
   }
