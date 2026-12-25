@@ -1,6 +1,6 @@
 import type { Task } from './SurveyDeriveWorkspace'
+import { normalizeTaskText } from '../lib/survey-task-text'
 
-export const normalizeTaskText = (value: string) => value.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
 export const taskDisplayName = (task: Task) => task.title || task.record?.label || task.submission?.label || 'Continue draft'
 
 function marker(task: Task) {

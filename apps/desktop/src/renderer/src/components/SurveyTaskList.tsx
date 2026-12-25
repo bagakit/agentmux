@@ -1,5 +1,5 @@
 import type { SurveyDeriveReceiptInput } from '../lib/survey-derive'
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { SurveyDeriveRecord } from '../../../shared/survey-derive-history'
@@ -7,7 +7,9 @@ import { batchPages } from '../lib/survey-batch'
 import { useSurveyDeriveRestore } from '../lib/survey-derive-record'
 import type { Task, Workspace } from './SurveyDeriveWorkspace'
 import { SurveyTaskBatch, TaskShortcuts, type TaskBatches } from './SurveyTaskBatch'
-import { normalizeTaskText, taskDisplayName, TaskIdentity } from './SurveyTaskIdentity'
+import { normalizeTaskText } from '../lib/survey-task-text'
+import { useSurveyTaskSearch } from '../lib/use-survey-task-search'
+import { taskDisplayName, TaskIdentity } from './SurveyTaskIdentity'
 import { useTaskKeys } from './SurveyTaskKeys'
 import { TaskNameEditor, TaskNameState } from './SurveyTaskName'
 import '../styles/survey-task-list.css'
@@ -17,11 +19,10 @@ const Down = semanticIconComponent('navigation.down')
 const time = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const precise = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
 const categories = ['All', 'Saved', 'Drafts', 'This window'] as const
-export type TaskFilters = { archived: boolean; query: string; category: typeof categories[number]; agent: string }
-const defaults: TaskFilters = { archived: false, query: '', category: 'All', agent: '' }
+export type TaskFilters = { archived: boolean; query: string; category: typeof categories[number]; agent: string; fullText: boolean }
+const defaults: TaskFilters = { archived: false, query: '', category: 'All', agent: '', fullText: false }
 
-// A preview is an explicit read of one original input. No snippets are
-// persisted and no Agent reply or Browser content is fetched by the list.
+// Preview and full-text search use the same original-input checks.
 function TaskPreview({ record }: { record: SurveyDeriveRecord }) {
   const { state, submission, retry } = useSurveyDeriveRestore(record)
   if (!submission) return <div role="status">{state === 'loading' ? 'Checking the original input…' : <>
@@ -35,8 +36,7 @@ function RequestSummary({ submission }: { submission: SurveyDeriveReceiptInput }
     submission.sources.map(source => source.material.title || source.material.url).join(' · ')}</div>
 }
 
-// Only index fields and the current window's submitted question. Neither the
-// page nor the input archive participates in listing, filtering or counting.
+// Fast fields are available without any archive, Browser or Agent read.
 function describe(task: Task, work: Workspace) {
   const identity = work.identities.get(task.id)
   const item = task.record ?? task.submission
@@ -48,7 +48,7 @@ function describe(task: Task, work: Workspace) {
   const operationId = task.record?.operationId ?? task.submission?.delivery?.operationId
   const category = task.draft ? 'Drafts' : task.record || state === 'saved' ? 'Saved' : 'This window'
   const agent = item && JSON.stringify([item.target.hostId, item.target.runtimeId, item.target.sessionId])
-  const search = [identity, task.title, item?.label, item?.agentName, item?.target.hostId, operationId, task.submission?.question].map(field => normalizeTaskText(field ?? ''))
+  const search = [identity, task.title, item?.label, item?.agentName, item?.target.hostId, operationId].map(field => normalizeTaskText(field ?? ''))
   return { task, identity, item, count, status, operationId, category, agent, search, manageable: !state || state === 'saved' }
 }
 
@@ -59,9 +59,11 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
   const [renamed, remember] = useState<string>()
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLElement>(null)
+  const hint = useId()
+  const restoreFocus = useRef(work.current?.focus === 'row')
   const { edits } = useContext(TaskNameState)!
   const { batch: { selected, pending, confirming }, select } = batches
-  const { query, category, agent, archived } = filters
+  const { query, category, agent, archived, fullText } = filters
   const { rows, archivedCount } = useMemo(() => {
     const all = work.local.map(task => ({ ...describe(task, work), saved: work.savedTasks.get(task.id) }))
     const archive = all.filter(row => row.saved?.organization === 'archived')
@@ -71,14 +73,37 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
   }, [work.local, work.identities, work.history.status, work.savedTasks, archived])
   const agents = new Map(rows.flatMap(({ agent, item }) => agent && item ? [[agent, item] as const] : []))
   const phrase = normalizeTaskText(query)
-  const matches = rows.filter(row => (category === 'All' || category === row.category) &&
-    (!agent || row.agent === agent) && row.search.some(field => field.includes(phrase)))
+  const scoped = useMemo(() => rows.filter(row => (category === 'All' || category === row.category) &&
+    (!agent || row.agent === agent)), [rows, category, agent])
+  const { quick, candidates } = useMemo(() => {
+    const quick = new Set<string>()
+    const candidates = []
+    for (const row of scoped) {
+      const { task, saved } = row
+      if (!phrase || row.search.some(field => field.includes(phrase)) ||
+        (!fullText && task.submission && normalizeTaskText(task.submission.question).includes(phrase))) quick.add(task.id)
+      else if (fullText && !task.draft) candidates.push({ id: task.id, record: task.record ?? saved, submission: task.submission })
+    }
+    return { quick, candidates }
+  }, [scoped, phrase, fullText])
+  const { results, searching, retry } = useSurveyTaskSearch(candidates, phrase)
+  const incomplete = results && (results.missingInputs > 0 || results.missingReplies > 0)
+  const matches = scoped.filter(({ task }) => quick.has(task.id) || results?.hits.has(task.id))
   const eligible = new Set(matches.flatMap(({ task, saved, manageable }) =>
     saved && manageable && edits.get(task.id)?.scope !== task.scope ? [saved] : []))
-  const hidden = !!renamed && rows.some(row => row.task.id === renamed) && !matches.some(row => row.task.id === renamed)
+  // Returning from details remounts the list. Defer focus until the original
+  // result is verified again, without overriding a newer edit or navigation.
+  useLayoutEffect(() => {
+    if (searching || !restoreFocus.current) return
+    restoreFocus.current = false
+    if (results && search.current === document.activeElement)
+      list.current?.querySelector<HTMLElement>('.survey-task[aria-current="true"]')?.focus()
+  }, [results, searching])
+  const hidden = !searching && !!renamed && rows.some(row => row.task.id === renamed) && !matches.some(row => row.task.id === renamed)
   useLayoutEffect(() => { if (hidden) search.current?.focus({ preventScroll: true }) }, [hidden, renamed])
   const filtering = !!phrase || !!agent || category !== 'All'
   function update(patch: Partial<TaskFilters>) {
+    restoreFocus.current = false
     select(new Set())
     preview(undefined)
     remember(undefined)
@@ -86,7 +111,7 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
     change({ ...filters, ...patch })
   }
   function view(next: boolean) {
-    update({ ...defaults, archived: next })
+    update({ ...defaults, archived: next, fullText })
   }
   function clear() {
     update({ ...defaults, archived })
@@ -103,14 +128,22 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
         {keys.trigger}
       </div>
       {keys.guide}
-      <SearchInput ref={search} aria-label="Search tasks" placeholder="Search names, actions or Agents"
-        autoComplete="off" clearLabel="Clear task search" value={query}
-        onValueChange={value => update({ query: value })}
-        onKeyDown={event => {
-          if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return
-          if (event.key === 'Escape' && query && !selected.size) { event.preventDefault(); event.stopPropagation(); update({ query: '' }) }
-          if (event.key === 'Enter' && matches.length === 1) { event.preventDefault(); work.show(matches[0]!.task.id, 'from-list') }
-        }} />
+      <div className="survey-task-search">
+        <SearchInput ref={search} aria-label="Search tasks" aria-describedby={hint}
+          placeholder={fullText ? 'Search task content' : 'Name, action, Agent or ID'}
+          autoComplete="off" clearLabel="Clear task search" value={query}
+          onValueChange={value => update({ query: value })}
+          onKeyDown={event => {
+            if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return
+            if (event.key === 'Escape' && query && !selected.size) { event.preventDefault(); event.stopPropagation(); update({ query: '' }) }
+            if (event.key === 'Enter' && !searching && !incomplete && matches.length === 1) { event.preventDefault(); work.show(matches[0]!.task.id, 'from-list') }
+          }} />
+        <button type="button" className="survey-tab-view" aria-label="Search full text" aria-pressed={fullText}
+          title="Include original requests, submitted pages and available replies"
+          onClick={() => { update({ fullText: !fullText }); search.current?.focus() }}>Full text</button>
+        <small id={hint}>{fullText ? 'Requests, submitted pages and available replies.' :
+          'Also searches requests in this window.'}</small>
+      </div>
       {!archived && <div className="survey-task-filters" role="group" aria-label="Filter Derive tasks">
         {categories.map(name => <button key={name} type="button" aria-pressed={category === name}
           onClick={() => update({ category: name })}>{name}</button>)}
@@ -133,15 +166,24 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
     <SurveyTaskBatch state={batches} available={eligible} archived={archived} view={view} />
     {hidden && <div role="status" className="survey-task-feedback">Renamed. This task no longer matches the filters.</div>}
     {work.history.failed && <div className="survey-task-feedback" role="alert">Saved tasks could not be read. <button type="button" className="survey-tab-view" onClick={work.history.retry}>Retry</button></div>}
-    <section ref={list} className="survey-task-list" aria-label="Derive task history">
-      {!matches.length && <div className="survey-task-empty">{filtering ? <>
-        <strong>No matching tasks</strong>
+    {searching && <div className="survey-task-feedback" role="status">Searching original tasks…</div>}
+    {incomplete && <div className="survey-task-feedback" role="status">
+      Search incomplete. {results.missingInputs > 0 && <>Unavailable requests · {results.missingInputs}. </>}
+      {results.missingReplies > 0 && <>Unverified replies · {results.missingReplies}. </>}
+      <button type="button" className="survey-tab-view" onClick={retry}>Retry search</button>
+    </div>}
+    <section ref={list} className="survey-task-list" aria-label="Derive task history" aria-busy={searching}>
+      {!searching && !matches.length && <div className="survey-task-empty">{filtering ? <>
+        <strong>{incomplete ? 'No matches in verified content' : 'No matching tasks'}</strong>
+        {!fullText && phrase && scoped.some(row => !row.task.draft) &&
+          <button type="button" className="survey-tab-view" onClick={() => update({ fullText: true })}>Search full text instead</button>}
         <button className="survey-tab-view" type="button" onClick={clear}>Clear filters and search</button>
       </> : !work.history.failed && (archived ? 'No archived tasks.' : archivedCount ? 'All tasks are archived.' : 'No tasks in this environment.')}</div>}
       {matches.map(({ task, identity, item, count, status, operationId, saved }) => {
         const expanded = task.id === peek
         const name = taskDisplayName(task)
-        const question = !expanded && task.submission?.question
+        const hit = results?.hits.get(task.id)
+        const question = !hit && !expanded && task.submission?.question
         const organization = saved?.organization ?? 'active'
         const checked = !!saved && selected.has(saved)
         return <article className="survey-task-entry" key={task.id} data-organization={organization} data-checked={checked}>
@@ -161,6 +203,9 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
               <strong title={name}>{name}</strong>
               <TaskIdentity label={identity} />
             </span>
+            {hit && <span className="survey-task-hit">
+              <b>{hit.field}</b> {hit.before}<mark>{hit.match}</mark>{hit.after}
+            </span>}
             {identity && question && <span className="survey-task-question" title={question}>{question}</span>}
             {task.title && item && <span title={item.label}>{item.label}</span>}
             <span title={item?.agentName}>{count}{count === 1 ? ' page' : ' pages'}{item && ' · ' + item.agentName}</span>

@@ -123,3 +123,21 @@
 .survey-task-controls { max-height: 60vh; overflow: auto; }
 .survey-derive-workspace:focus { outline: none; }
 .survey-derive-workspace:focus-visible > header { box-shadow: inset 0 -2px var(--focus-line); }
+
+.survey-task-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.survey-task-search > .survey-tab-view {
+  border: 1px solid var(--survey-edge); min-height: 28px; padding: 0 var(--sp-2); white-space: nowrap;
+}
+.survey-task-search > button[aria-pressed="true"] {
+  border-color: var(--focus-line); color: var(--text);
+  background: color-mix(in srgb, var(--focus-line) 15%, transparent);
+}
+.survey-task-search > small {
+  grid-column: 1 / -1; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45;
+}
+.survey-task > .survey-task-hit {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
+}
+.survey-task-hit b { font-weight: 500; font-size: var(--fs-meta); color: var(--text-2); margin-right: var(--sp-1); }
+.survey-task-hit mark { color: inherit; background: color-mix(in srgb, var(--focus-line) 28%, transparent); border-radius: var(--radius-sm); }

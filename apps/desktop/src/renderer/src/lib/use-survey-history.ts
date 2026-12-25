@@ -11,8 +11,8 @@ type Index = { records: SurveyDeriveRecord[]; failed?: boolean; request: number 
 const empty: Index = { records: [], request: 0 }
 const writeKey = (profileId: string | undefined, key: string) => JSON.stringify([profileId, key])
 
-// Only the Profile index is read on opening Survey. Opening one task is the
-// sole consumer of the original input, regardless of the number of saved tasks.
+// Only the Profile index is read on opening Survey. Preview, details and explicit
+// full-text queries read the original input through the same verifier.
 export function useSurveyHistory(profileId: string | undefined, visible: boolean) {
   const [indexes, setIndexes] = useState(new Map<string, Index>())
   const [attempt, setAttempt] = useState(0)

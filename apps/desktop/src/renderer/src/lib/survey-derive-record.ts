@@ -46,7 +46,7 @@ function materials(prompt: string, { materialStart, materialLength, pageCount }:
   return { question, sources: pages.map(material => ({ material })) }
 }
 
-async function restore(record: SurveyDeriveRecord, hot: AgentSteerQueueEntry | null | undefined) {
+export async function restoreSurveyInput(record: SurveyDeriveRecord, hot: AgentSteerQueueEntry | null | undefined) {
   if (hot === null) return // Ambiguous original operation.
   const { target, operationId, runId, agentName, label, citations } = record
   let entry = hot
@@ -71,7 +71,7 @@ async function restore(record: SurveyDeriveRecord, hot: AgentSteerQueueEntry | n
 
 type RestoreResult = { state: 'loading' | 'unavailable' | 'ready'; submission?: SurveyDeriveReceiptInput | undefined }
 
-/** Mount only for the opened receipt. Queue edits invalidate outstanding archive and digest reads. */
+/** The preview and receipt share the same verifier as full-text search. Queue edits invalidate outstanding archive and digest reads. */
 export function useSurveyDeriveRestore(item: SurveyDeriveRecord): RestoreResult & { retry(): void } {
   // Renaming the index entry does not invalidate a verified original input.
   const [original, keep] = useState(item)
@@ -82,7 +82,7 @@ export function useSurveyDeriveRestore(item: SurveyDeriveRecord): RestoreResult 
   const [checked, setChecked] = useState<{ record: SurveyDeriveRecord; hot: typeof hot; attempt: number; result: RestoreResult }>()
   useEffect(() => {
     let current = true
-    void restore(record, hot).catch(() => undefined).then(submission => {
+    void restoreSurveyInput(record, hot).catch(() => undefined).then(submission => {
       if (current) setChecked({ record, hot, attempt, result: submission ? { state: 'ready', submission } : { state: 'unavailable' } })
     })
     return () => { current = false }
