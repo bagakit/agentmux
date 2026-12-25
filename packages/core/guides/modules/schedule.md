@@ -138,10 +138,14 @@ support already-authorized work. Recurring greetings, external actions and a bac
 reflection loop need their own authorization.
 
 Use schedule create --data <FILE|-> with the exact target {hostId,agentSessionId,providerId,
-workspacePath}, original prompt and operationId. You can supply a public label once,
-either as `displayTitle` in JSON or as `--display-title "Weekly review"`. Use one line
-of 1–80 Unicode code points after trimming. Only use a title approved for public display.
-Leave it out when none was supplied. Never derive a title from the private prompt.
+workspacePath}, original prompt and operationId. For every new Agent-created schedule,
+provide a meaningful public title in the user's language. Use the requested public name
+or write a short action and subject from the public goal, such as “Review release risks”.
+Supply it once as `displayTitle` in JSON or `--display-title "Review release risks"`.
+Use one line of 1–80 Unicode code points after trimming. Avoid IDs, numbering and generic
+labels like “Schedule”. Never derive a title from the private prompt. When the subject
+is private, use a neutral action such as “Review pending work”. Respect a request to
+omit a title. On retries keep the original title or its absence exactly as submitted.
 
 Choose exactly one timing form:
 - calendar: an explicit civil-time once/daily/weekly/monthly/yearly rule with its timezone and policies.
@@ -269,7 +273,8 @@ Use `amux schedule update --data - [--scope single|future|all]`. Supply
 line or in JSON. The original authenticated user or device can change a plain
 direct or ordinary Thread prompt. Inspect the arrangement before editing.
 A prompt update replaces the entire body for the selected occurrences. Preserve
-the instructions you intend to keep. The first line supplies the calendar title.
+the instructions you intend to keep. Editing the message leaves the public Automation
+title unchanged. The local user can [rename the whole rule](automation.md "amux:ref code").
 For a specific time, include `originalAt` even if it is currently the next slot.
 
 - `single` (default) changes just the next scheduled occurrence. To select another,

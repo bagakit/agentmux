@@ -58,6 +58,12 @@ contain private paths. Keep them out of inventory requests and responses.
   The Host reads original rules, rechecks authority and revisions, and
   commits the outcome with the original mutation. The API and CLI guide
   ships with Core under `amux automation --skill`.
+- For rows with `rename` in `actions`, call `automation.rename` with the
+  original `ref`, `basis`, current `title` as `expectedTitle`, a new public
+  `title` and a unique `operationId`. Use `normalizeAutomationTitle` for
+  single-line names of 1–80 Unicode code points. All dates share the name.
+  A conflict requires fresh review. Retry an unknown outcome with the same
+  input and operation ID. The creation record and the schedule stay intact.
 - `automation.batch.preview` describes the effect on each selected item.
   Select at most 100 distinct items on one Host. `pause` affects future
   triggers. `resume-schedule` excludes resumptions that may immediately

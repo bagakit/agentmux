@@ -49,6 +49,8 @@ Core 在同一事务内保存[启动配置选择](settings-and-observation.md#ex
 
 [Automation 常用筛选](conversation-input.md#全局-automation-与会话安排)由本机用户文档的 `automationSavedFilters` 分片保存。只在用户命名保存或删除时写入，不保存日程正文、回执或可执行指令。主机条件在本机绑定当前用户文档，远端绑定原 Runtime。具体对象额外记录来源、目标主机、类型和对象标识。常用筛选最多 100 条，名称最长 64 个字符，新增时编码总量不超过 64 KiB。旧库缺项按空列表读取。读取失败保留原值，保存回执未知可重试，其他窗口已改动时先重读。
 
+[Automation 公开名称](conversation-input.md#全局-automation-与会话安排)由原 Host 管理。没有名称记录时按原安排展示，旧库无需批量写回。改名沿安排库的唯一写资格，在同一事务中按原规则引用保存当前名称、按操作身份保存原用户与请求摘要。改名不重写日程、原创建请求或批量预览。名称读取失败时说明覆盖不完整，保留可读的原安排，恢复后再核对。见[实现归属](../../architecture/system-ownership.md#automation)。
+
 [Automation 批量操作](conversation-input.md#全局-automation-与会话安排)分两处留证。
 
 - Desktop 在用户文档的 `automationBatches` 分片记录批次、Host、原规则、操作标识和排除原因，不存正文、凭证或可执行动作。先确认保存再分发。第一次保存失败时，把写入器中待重试的内容恢复到原批次列表。远端操作必须沿保存的原 Runtime 核对，不能从当前同名连接补写旧记录的身份。

@@ -62,8 +62,18 @@ the same access as `inspect` and never continues or republishes input.
 
 For a user-authorized timed assignment, Main uses `group schedule` with
 `sourceMote`, `groupId`, `operationId`, `body`, explicit `recipientIds` and one
-timing form from `amux --help schedule create`. The Host publishes for the
-coordinating Mote only to the selected active membership generations. In
+timing form from `amux --help schedule create`.
+
+For a new assignment, write a public `displayTitle` in the `--input` JSON.
+Name the user's goal in their language, for example “Compare weekly reports”.
+Use one line of 1–80 Unicode code points after trimming. Never copy Group
+messages or member details. If disclosure is uncertain, describe the purpose
+in general terms or omit the field if no safe title is possible.
+Check `schedule.displayTitle` in the receipt. Retry the exact original request
+with the same `operationId`, including the original title or its absence.
+
+The Host publishes for the coordinating Mote only to the selected active
+membership generations. In
 `schedule history` match `occurrenceAt` under `recorded-publications`, then
 inspect `conversationId` as `groupId` with `messageId`. An empty range cannot
 settle an unpublished round. Inspect, pause or cancel the original schedule.

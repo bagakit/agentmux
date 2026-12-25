@@ -33,6 +33,15 @@ For a timed report, also check the supplied `occurrence`.
 
 With user authorization, use `direct schedule` from Main with `mote`, `peer`,
 `operationId`, `body` and one timing form from `amux --help schedule create`.
+
+For a new assignment, write a public `displayTitle` in the `--input` JSON.
+Name the user's goal in their language, for example “Review release notes”.
+Use one line of 1–80 Unicode code points after trimming. Never copy private
+message text or participant details. If disclosure is uncertain, describe
+the purpose in general terms or omit the field if no safe title is possible.
+Check `schedule.displayTitle` in the receipt. Retry the exact original request
+with the same `operationId`, including the original title or its absence.
+
 The Host publishes for the coordinating Mote at each due occurrence.
 In `schedule history` match `occurrenceAt` under `recorded-publications`.
 Use `conversationId` as `threadId` and inspect that `messageId` for delivery

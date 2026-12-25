@@ -12,7 +12,7 @@ For a request to watch a conversation or stop watching, read [mote-watch](../act
 
 ## Review arrangements on this Host
 
-Only the original local user can read the inventory or manage batches. An Agent cannot
+Only the original local user can read the inventory, rename a rule or manage batches. An Agent cannot
 inherit these rights from a plan. Existing single-target controls keep their own rules.
 
 1. Read `amux automation list --input FILE` with `{"scope":{"kind":"authorized"},"view":"all"}`.
@@ -41,6 +41,19 @@ inherit these rights from a plan. Existing single-target controls keep their own
    submission unknown. Do not resubmit or derive a result from the current rule state.
    Apply and inspect exit nonzero on a missing receipt or any item other than
    confirmed or unchanged. Read the returned items even on a nonzero exit.
+
+## Rename a rule
+
+As the original local user, find the exact rule with `amux automation list`. If its
+actions include `rename`, use `amux automation rename --input FILE` with
+`{ref,basis,expectedTitle,title,operationId}`. Copy ref, basis and the current title
+(as expectedTitle) from that row. Choose a new operationId and a public single-line
+title of 1–80 Unicode code points. This changes the name across all occurrences in
+Automation. Timing, recipients, private instructions and original creation stay intact.
+
+Check the returned ref, basis, title and operationId. If the reply is lost, read the
+original row again and retry only the identical request. On a conflict review the
+current rule and name before deciding on a new request. A name never identifies a rule.
 
 ## Delegate one subscription
 
