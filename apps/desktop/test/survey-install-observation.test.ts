@@ -44,7 +44,8 @@ it('[survey-install-observation] public RPC through Main and Store reads the com
   const flush = vi.spyOn(api.ui, 'requestStorageFlush'); flush.mockClear()
   try {
     const observation = await inspect()
-    expect(observation.workbench.survey).toEqual({ collectedZoneIds: ['explicit-member-b', 'explicit-member-a', 'missing-original-zone'], organization, selection })
+    expect(observation.workbench.survey).toEqual({ collectedZoneIds: ['explicit-member-b', 'explicit-member-a', 'missing-original-zone'],
+      pageReferences: [], pinnedReferences: [], organization, selection })
     expect(observation.workbench.survey!.organization.groups[0]!.zoneIds).toContain('closed-original-slot')
     expect(observation.workbench.survey!.selection!.zoneId).not.toBe(observation.workbench.activeWorkspaceId)
     expect(JSON.stringify(observation)).not.toContain('PRIVATE UNSENT BODY')
@@ -59,7 +60,8 @@ it('[survey-install-observation] public RPC through Main and Store reads the com
 it('[survey-install-observation] a real empty Store observation is distinct from an older absent field', async () => {
   useAppStore.setState({ surveyCollectedZones: {}, surveyOrganization: { ungrouped: [], groups: [] }, surveyZoneSelection: null })
   const observation = await inspect()
-  expect(observation.workbench.survey).toEqual({ collectedZoneIds: [], organization: { ungrouped: [], groups: [] }, selection: null })
+  expect(observation.workbench.survey).toEqual({ collectedZoneIds: [], pageReferences: [], pinnedReferences: [],
+    organization: { ungrouped: [], groups: [] }, selection: null })
   const legacy = structuredClone(observation); delete legacy.workbench.survey
   expect(parseDesktopClientObservationForInstall(legacy).workbench).not.toHaveProperty('survey')
   fixture.noLifecycle()
