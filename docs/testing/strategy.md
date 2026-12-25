@@ -355,7 +355,7 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 pnpm --filter @agentmux/desktop benchmark:terminal-screen "$APP_BUNDLE" "$RECEIPT_JSON"
 ```
 
-逐场核对 20 个原按键和顺序。以之前各场显示上界 p95 约 27–32 ms、最慢约 36 ms 为参照，本机回归预算取[各场上界 p95 ≤ 50 ms、p99 ≤ 100 ms](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.mjs)。20 键的 p99 即最慢一键，保留首键。超限以 `window-server-latency` 失败并留下原读数。缺权限、缺原键、失焦、清理失败和未跑完都不能签通过。检查命令退出状态、`screenBudgetMs`、`foregroundPassed` 和 `cleanup`，失败另列。原 `--foreground --screen` 不加 `--check` 可单独采样，无屏幕观测的环境仍可做其他定向检查。
+逐场核对 20 个原按键和顺序。以之前各场显示上界 p95 约 27–32 ms、最慢约 36 ms 为参照，本机回归预算取[各场上界 p95 ≤ 50 ms、p99 ≤ 100 ms](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.mjs)。20 键的 p99 即最慢一键，保留首键。超限以 `window-server-latency` 失败，列出超限的键。若从派发到首次匹配之间没有可确认的有效帧，另列这些键，不能仅凭该读数判定画面持续卡顿。缺权限、缺原键、失焦、清理失败和未跑完都不能签通过。检查命令退出状态、`screenBudgetMs`、`foregroundPassed` 和 `cleanup`，失败另列。原 `--foreground --screen` 不加 `--check` 可单独采样，无屏幕观测的环境仍可做其他定向检查。
 
 **核对系统显示时间。** 每组只读[原窗口标记区域](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.swift)，不保存像素。以 ScreenCaptureKit 完整帧的 `displayTime` 和[采样前后时钟夹测](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.mjs)给出派发到首次观测到匹配帧的 `windowServerMsBound`，分场列出上下界的分位数。核对前一有效帧间隔与跳过数。标记仍留在历史时，漏采可能使测量偏晚。该时间不代表面板发光时刻。缺帧、窗口变化、时钟冲突或失焦不能报前台通过。原探针逐键等回显和像素回调，不能外推连续打字吞吐量。
 
