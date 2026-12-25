@@ -171,7 +171,7 @@ when the available schedule fields do not confirm settlement.
 ## Personal timeline
 
 Choose the official `personal-trajectory` entry from the connected Host catalog.
-It runs daily by default. Subscribe only on request, with the exact direct
+It runs daily by default. Choose timing at creation and pause or resume the original arrangement as needed. Subscribe only on request, with the exact direct
 `target` of the current private Main. Use `schedule list --self` there to check
 `selfScope.target` and the confirmed `selfScope.mote`. A Mote Thread has its own
 audience and cannot use the Main's grants. The arrangement gives no new access.
@@ -191,6 +191,10 @@ saved result. Revoking a grant or changing the Main leaves existing reports in
 place. Recheck grants and the audience before saving. Record only de-identified
 activity and minimal references to the evidence. Keep original messages and
 personal identifiers out of the result.
+
+- `amux schedule timeline` reads the personal observation journal for an authorized user or device. Use `--data -` with `{"from":"START_DAY","to":"END_DAY","limit":20}` for inclusive journal days. Replace START_DAY and END_DAY with the requested dates in YYYY-MM-DD format. Supply `scheduleId` to select one arrangement. A reporting Agent must specify its own direct subscription and still be the current private Main. Continue with the same filters and `nextCursor` as `cursor`. Refresh from the first page for later backfills.
+- The journal groups structured observations, inferences, corrections and withdrawals by original event day. Each entry retains its report's `publishedAt`, occurrence `reference` and zero-based `index`. Pass the reference to `schedule result read` for the original report. Earlier summaries without observations remain in the original schedule history. Later revocation of source access does not delete saved reports or journal entries.
+- Only the original reporting Run of the direct official arrangement may include `observations` in a summary. Use 1–32 items, each with a valid `day`, `kind` (observation, inference, correction or withdrawal), third-person `text` (up to 1024 UTF-16 units), and 1–16 `sources` from the summary. Keep raw conversations and identifiers out. Acknowledge covered scan receipts only after confirmation of the original saved report.
 
 ## Read occurrences and results
 
