@@ -717,6 +717,7 @@
     "terminal-menu-first-level": "apps/desktop/scripts/verify-terminal-region-menu.mjs",
     "survey-material-read": "apps/desktop/test/browser-view-manager.test.ts",
     "survey-derive-record": "apps/desktop/test/survey-derive-record.test.tsx",
+    "survey-derive-tasks": "apps/desktop/test/survey-derive-tasks.test.tsx",
     "survey-derive-history": "apps/desktop/test/survey-derive-history.test.tsx",
     "survey-derive-ipc": "apps/desktop/test/survey-derive-ipc.test.ts",
     "survey-derive-storage": "apps/desktop/test/survey-derive-storage.test.ts",
@@ -1268,6 +1269,7 @@
       "survey-page-rendering",
       "survey-material-read",
       "survey-derive-record",
+      "survey-derive-tasks",
       "survey-derive-history",
       "survey-derive-ipc",
       "survey-derive-storage",
@@ -1540,6 +1542,7 @@
       "survey-drag-selection",
       "survey-member-labels",
       "survey-derive-record",
+      "survey-derive-tasks",
       "survey-derive-history",
       "survey-derive-ipc",
       "survey-derive-storage",
@@ -1997,5 +2000,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "cf4627c781a5c15a69d32676eb279dc8261991a15d776e76c80e9d8582681cfa"
+  "revision": "39c0dc634e60416f91fbbbd706cc87989eff41563a522f8f52d4dee34861963c"
 }
