@@ -25,6 +25,7 @@
 .team-calendar__legend span { margin-inline-start: auto; }
 .team-calendar [data-kind=mote] { --target: var(--green-text); }
 .team-calendar [data-kind=agent] { --target: var(--blue-text, var(--blue)); }
+.aw-board .team-calendar__notice button:not(.icon-button) { color: var(--green-text); font-weight: 570; }
 .team-calendar__notice { padding-block: 5px; background: var(--surface-1); overflow-wrap: anywhere; }
 .team-calendar__checks {
   border-block-start: 1px solid var(--aw-line); gap: 4px 10px; padding-block: 5px;

@@ -12,7 +12,7 @@ import { Batch, type BatchStart } from './Batch.js'
 import { CheckHeading, RuleButton, RuleDetail } from './Rule.js'
 import { Sheet } from './Sheet.js'
 import { Timeline, useDisplayTime } from './Timeline.js'
-import { repeatedTitles, ruleReference, hasTime, kindOf, rowKey, views, presentation } from './display.js'
+import { automationRuleLabel, repeatedTitles, ruleReference, hasTime, kindOf, rowKey, views, presentation } from './display.js'
 import type { AutomationFilters, AutomationWorkbenchProps, AutomationHostView, AutomationOccurrence } from './index.js'
 
 function incomplete(host: AutomationHostView) {
@@ -120,7 +120,8 @@ export function AutomationWorkbench({
       (!targets.size || targets.has(row.target.kind) || targets.has(keyFor(row))) &&
       (!selectedRoles.length || selectedRoles.some(role => role === automationTargetRole(row))) &&
       (!kinds.length || kinds.includes(kindOf(row))) &&
-      (!query || matchesAutomationQuery(search, row) || row.target.id.toLowerCase().includes(needle))
+      (!query || matchesAutomationQuery(search, row) || row.target.id.toLowerCase().includes(needle) ||
+        automationRuleLabel(row).toLowerCase().includes(needle))
     )
   }, [directory, scopedIds, targets, kinds, query, selectedRoles])
   // The calendar has its own period. Rule tab counts always describe the list those tabs open.

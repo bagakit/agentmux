@@ -215,7 +215,8 @@
   .aw-stage { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) }
   .aw-targets { margin:7px var(--aw-inset) 0; border:1px solid var(--aw-line); border-radius:var(--radius) }
   .aw-targets[data-expanded=false] .aw-target-panel,.aw-stage[data-open=true] .aw-targets { display:none }
-  .aw-target-panel { flex:auto; max-height:min(40dvh,350px) }
+  /* Reserve the toolbar, two agenda rows and checks when the directory is open. */
+  .aw-target-panel { flex:auto; max-height:clamp(136px, 100dvh - 528px, 300px) }
   .aw-board button.aw-target-menu:not(.agent-button) { display:flex; color:var(--text); font-size:var(--fs-meta,13px) }
   .aw-target-menu span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-inline-end:auto }
   .aw-target-menu[aria-expanded=true] svg { transform:rotate(180deg) }

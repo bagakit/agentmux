@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { BatchPreview, Page, Row } from '@agentmux/automation'
 
+export { automationRuleLabel } from './display.js'
 export { automationTargetRole } from './filters.js'
 export { AutomationWorkbench } from './Workbench.js'
 

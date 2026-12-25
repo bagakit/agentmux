@@ -1,7 +1,7 @@
 import { memo, type ReactNode } from 'react'
 import type { Row } from '@agentmux/automation'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
-import { kindOf, needsReview, symbols, type Display } from './display.js'
+import { automationRuleLabel, kindOf, needsReview, symbols, type Display } from './display.js'
 import type { CheckGroup } from './agenda.js'
 import { ScheduleListItem } from '../components/ScheduleListItem.js'
 import { Button } from '../components/Button.js'
@@ -55,13 +55,14 @@ export const RuleButton = memo(function RuleButton({
       : row.target.kind === 'agent' ? 'object.agent' : 'object.automation'} size={14} />
     <span>{row.target.label}</span>
   </span>)
+  const trigger = automationRuleLabel(row)
   const rule = (
     <ScheduleListItem
       className="aw-rule"
       aria-pressed={selected}
       aria-description={[target && row.target.label, !showType && type].filter(Boolean).join(' · ') || undefined}
       onClick={() => onChoose(row)}
-      title={[row.title, reference, row.target.label, host, type, row.ruleLabel, issue, decision(row), when]
+      title={[row.title, reference, row.target.label, host, type, trigger, issue, decision(row), when]
         .filter(Boolean)
         .join(' · ')}
       when={
@@ -80,7 +81,7 @@ export const RuleButton = memo(function RuleButton({
       description={
         <>
           <span className="aw-identity">
-            {!target && row.target.label + ' · '}{host} · {row.ruleLabel}
+            {!target && row.target.label + ' · '}{host} · {trigger}
           </span>
           {reference && <span className="aw-reference">{reference}</span>}
         </>
@@ -145,7 +146,7 @@ export function RuleDetail({
         {occurrence && <h3>{t('Rule details', '所属规则')}</h3>}
         <dl>
           <dt>{t('Trigger', '触发条件')}</dt>
-          <dd>{row.ruleLabel}</dd>
+          <dd>{automationRuleLabel(row)}</dd>
           <dt>{row.ref.kind === 'schedule' ? t('Next due', '下次到期') : t('Next check', '下次检查')}</dt>
           <dd>{next(row, now)}</dd>
           <dt>{t('Time zone', '显示时区')}</dt>

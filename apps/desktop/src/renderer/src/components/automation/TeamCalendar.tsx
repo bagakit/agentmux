@@ -1,7 +1,7 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DateTime } from 'luxon'
 import { automationRuleKey, type Row } from '@agentmux/automation'
-import { automationTargetRole, type AutomationCalendarProps, type AutomationOccurrence } from '@agentmux/client-ui/automation'
+import { automationRuleLabel, automationTargetRole, type AutomationCalendarProps, type AutomationOccurrence } from '@agentmux/client-ui/automation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { sliceScheduleOccurrences } from '@agentmux/core/schedule-calendar'
 import { automationCalendarTimezone, resolveAutomationPreferences } from '../../../../shared/automation-preferences'
@@ -187,7 +187,7 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
     const event = <button type="button" key={item.key} className="team-calendar__event" data-kind={item.row.target.kind}
       title={label} aria-label={label} aria-pressed={isSelected?.(item.row, item.slot)} onClick={() => onChoose(item.row, item.slot)}>
       {content(item, link)}
-      {agenda && <span className="team-calendar__source">{hostName(item.row)} · {item.row.ruleLabel}</span>}
+      {agenda && <span className="team-calendar__source">{hostName(item.row)} · {automationRuleLabel(item.row)}</span>}
     </button>
     return link ? <div className="team-calendar__pair" data-kind={item.row.target.kind} key={item.key}>{event}{link}</div> : event
   }
@@ -230,7 +230,7 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
       Calendar unavailable on {Array.from(missing).join(', ')}. <button type="button" onClick={() => onViewRules()}>View rules</button>
     </div>}
     {filteredChecks && onViewChecks && !loading ? <div className="team-calendar__notice" role="status">
-      These types have no calendar times. <button type="button" onClick={onViewChecks}>View checks</button>
+      These types have no calendar times. <button type="button" onClick={onViewChecks}>View checks <Next size={13} /></button>
     </div> : (hiddenRules || noEntries) && <div className="team-calendar__notice" role="status">
       {hiddenRules ? <>
         {hidden} {hidden === 1 ? 'rule hidden by calendar filters.' : 'rules hidden by calendar filters.'}

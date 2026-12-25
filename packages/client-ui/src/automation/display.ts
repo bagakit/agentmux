@@ -31,6 +31,22 @@ export function ruleReference({ ref }: Row): string {
   }
 }
 
+/** Display only. Keep the catalog label intact for saved queries, RPC validation and actions. */
+export function automationRuleLabel({ ref, ruleLabel }: Row): string {
+  if (ref.kind !== 'schedule' && ref.kind !== 'progress' && ref.kind !== 'legacy') return ruleLabel
+  // Split just the fixed units emitted by the catalog. Carry the fractional digits verbatim.
+  const match = /^(once · )?(?:([1-9]\d{0,11}) min|([1-9]\d{0,12})(\.\d{1,3})? s)$/.exec(ruleLabel)
+  if (!match) return ruleLabel
+  const [, once, minutes, seconds, fraction] = match
+  const whole = minutes ? Number(minutes) * 60 : Number(seconds)
+  if (whole < (minutes ? 3600 : 60) || !Number.isSafeInteger(whole * 1000)) return ruleLabel
+  const h = Math.floor(whole / 3600)
+  const m = Math.floor(whole / 60) % 60
+  const s = whole % 60
+  const parts = [h && h + ' h', m && m + ' min', (s || fraction) && s + (fraction ?? '') + ' s']
+  return (once ?? '') + parts.filter(Boolean).join(' ')
+}
+
 export function kindOf(row: Row) {
   return row.origin === 'goal' || row.origin === 'heartbeat' ? row.origin : row.ref.kind
 }

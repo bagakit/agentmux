@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { AUTOMATION_PAGE_LIMIT, type Row } from '@agentmux/automation'
 import { Button } from '../components/Button.js'
-import { repeatedTitles, ruleReference, rowKey, type Display } from './display.js'
+import { automationRuleLabel, repeatedTitles, ruleReference, rowKey, type Display } from './display.js'
 import { Sheet } from './Sheet.js'
 import type { AutomationBatchAction, AutomationBatchController, AutomationPreview, AutomationReceipt } from './index.js'
 
@@ -33,7 +33,7 @@ function Item({
         <small>
           {row.target.label} · {host}
         </small>
-        <small>{row.ruleLabel}</small>
+        <small>{automationRuleLabel(row)}</small>
         {(!repeated || repeated.has(row.title)) && <small>{ruleReference(row)}</small>}
       </span>
       {outcome}
