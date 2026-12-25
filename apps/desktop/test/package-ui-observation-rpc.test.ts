@@ -51,16 +51,18 @@ afterEach(async () => {
 })
 
 async function fixture(mode: 'success' | 'rpc-error' | 'invalid-observation', startupDetail?: unknown, desktopDetail?: unknown, readerDelayMs = 0,
-  observationPayload: (value: DesktopClientObservation) => unknown = value => value) {
+  observationPayload: (value: DesktopClientObservation) => unknown = value => value, sdk: 'current' | 'legacy' = 'current') {
   const root = await mkdtemp(_hygiene_fixturePath("tmp/amx-ui-reader-")); roots.push(root)
   const endpoint = join(root, 'rpc.sock'), disposed = join(root, 'disposed.txt')
   const core = join(root, 'current.app/Contents/Resources/app/node_modules/@agentmux/core')
   await mkdir(join(core, 'dist'), { recursive: true })
   await writeFile(join(core, 'package.json'), JSON.stringify({ type: 'module' }))
-  // The App fixture exports the actual built public SDK. Only dispose recording is added;
-  // transport, endpoint selection, wire decoding and calls remain production Core code.
+  // Both versions use the real compiled transport. A legacy package has no
+  // local parser for opting in to Browser recovery evidence.
+  const entry = JSON.stringify(pathToFileURL(join(repository, 'packages/core/dist/index.js')).href)
   await writeFile(join(core, 'dist/index.js'), `
-import { connectAgentMuxRpc as connect } from ${JSON.stringify(pathToFileURL(join(repository, 'packages/core/dist/index.js')).href)};
+import { connectAgentMuxRpc as connect } from ${entry};
+${sdk === 'current' ? 'export { parseAgentMuxControlRequest, AGENTMUX_CONTROL_SCHEMA_VERSION } from ' + entry + ';' : ''}
 import { appendFile } from 'node:fs/promises';
 export async function connectAgentMuxRpc(...args) {
   await new Promise(resolve => setTimeout(resolve, ${readerDelayMs}));
@@ -99,8 +101,23 @@ export async function connectAgentMuxRpc(...args) {
 it('reads the current loaded identity and nonempty workbench through the actual public Unix JSON-RPC helper', async () => {
   const f = await fixture('success')
   const read = await installer.observeUiClient(f.app).then((value: unknown) => ({ ok: true, value }), (error: Error) => ({ ok: false, error: error.message }))
-  expect(read).toEqual({ ok: true, value: observation })
+  expect(read, 'error' in read ? read.error : undefined).toEqual({ ok: true, value: observation })
   expect(f.requests).toEqual([{ jsonrpc: '2.0', id: expect.any(String), method: 'app.inspect', params: {} }])
+  expect(await readFile(f.disposed, 'utf8')).toBe('disposed\n')
+  expect(f.counts()).toEqual({ connections: 1, closed: 1, open: 0 })
+})
+
+it.each(['current', 'legacy'] as const)('the inspector child negotiates Browser restore evidence in one %s SDK request', async sdk => {
+  const expected = structuredClone(observation)
+  expected.workbench.tabs[0]!.regions = [{ kind: 'browser', browserId: 'original', regionId: 'file', workspaceId: 'workspace',
+    profileId: 'profile', mode: 'normal', url: 'https://example.invalid/restored', title: '', navigationId: 'nav', error: null, loading: false }]
+  if (sdk === 'current') expected.main.browserRestoreDigests = { original: null }
+  const f = await fixture('success', undefined, undefined, 0, () => expected, sdk)
+  const read = await installer.observeUiClient(f.app, { browserRestore: true })
+  expect(f.requests, 'Expected the exact browserRestore selection for this SDK, received ' +
+    JSON.stringify(f.requests.map(request => request.params))).toEqual([{ jsonrpc: '2.0', id: expect.any(String),
+    method: 'app.inspect', params: sdk === 'current' ? { browserRestore: true } : {} }])
+  expect(read).toEqual(expected)
   expect(await readFile(f.disposed, 'utf8')).toBe('disposed\n')
   expect(f.counts()).toEqual({ connections: 1, closed: 1, open: 0 })
 })

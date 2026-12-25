@@ -1,3 +1,5 @@
+import { browserRestoreDigest } from '../src/main/browser-restore-digest'
+import { inspectDesktopClient } from '../src/main/client-observation'
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { createRequire } from 'node:module'
@@ -12,7 +14,7 @@ import { parseDesktopClientObservation, parseDesktopClientObservationForInstall,
 // External OS, RPC and packaged reader inputs are controlled. Real installer qualification,
 // polling, directory cutover, transaction receipt and process-ownership checks run.
 const io = vi.hoisted(() => ({
-  app: '', candidate: '', pid: 201, cutovers: 0, reads: 0,
+  app: '', candidate: '', pid: 201, cutovers: 0, reads: 0, restoreReads: [] as boolean[],
   before: null as DesktopClientObservation | null,
   after: null as DesktopClientObservation | null,
   failAfterRead: false, failEveryRead: false, outgoingMisses: 0, outgoingReads: 0, missesAfterLaunch: 0,
@@ -94,7 +96,8 @@ vi.mock('../scripts/package-runtime-upgrade.mjs', async original => ({
   // Supply the kernel observation separately from the bytes of those fixtures.
   inspectInstalledRuntimeImage: async () => ({ status: 'current' }),
   prepareUiRuntime: async () => io.nativePlan, confirmUiRuntime: async () => io.nativeConfirmation, closeRuntimeUpgrade: async () => {},
-  observeUiClient: async (app: string) => {
+  observeUiClient: async (app: string, { browserRestore = false } = {}) => {
+    io.restoreReads.push(browserRestore)
     expect(app).toBe(io.app)
     if (io.pid === 201) {
       io.outgoingReads++
@@ -124,6 +127,7 @@ afterEach(async () => {
 })
 
 async function fixture() {
+  io.restoreReads.length = 0
   const root = await mkdtemp(join(tmpdir(), 'agentmux-install-continuity-')); roots.push(root)
   const home = join(root, 'home'), app = join(home, 'Applications/AgentMux.app'), candidate = join(root, 'candidate.app')
   io.firstSavePending = false
@@ -753,6 +757,68 @@ it.each(['missing Region', 'changed order', 'changed focus', 'changed Run', 'ins
     expect(error.transaction.ui.workbenchContinuity).toBeUndefined()
   })
 
+it.each(['https://example.invalid/next', 'https://redirect.invalid/path'])('checks the original cold Browser address across later navigation to %s', async url => {
+  const f = await fixture()
+  const original = io.before!.workbench.tabs[1]!.regions[0]! as ReturnType<typeof browser>
+  original.mode = 'normal'
+  // Previous Main's own startup was earlier than this outgoing address.
+  io.before!.main.browserRestoreDigests = { [original.browserId]: '0'.repeat(64) }
+  io.after!.main.browserRestoreDigests = { [original.browserId]:
+    browserRestoreDigest(original.browserId, original.workspaceId, original.profileId, original.url) }
+  Object.assign(browser(), { mode: 'normal', url, navigationId: 'next-navigation' })
+  const expected = structuredClone(io.after)
+  const result = await install(f)
+  expect(result.ui.status).toBe('committed')
+  expect(result.ui.observation).toEqual(expected)
+  expect(io.restoreReads).toEqual([false, true])
+  expect(io.cutovers).toBe(1)
+})
+
+it.each(['wrong address', 'foreign owner', 'wrong workspace', 'wrong profile', 'no receipt'] as const)('does not certify a changed cold Browser target with %s', async failure => {
+  const f = await fixture()
+  const original = io.before!.workbench.tabs[1]!.regions[0]! as ReturnType<typeof browser>
+  original.mode = browser().mode = 'normal'
+  // A later navigation back to the right URL cannot disguise a wrong cold target.
+  if (failure === 'no receipt') browser().url = 'https://example.invalid/changed'
+  else io.after!.main.browserRestoreDigests = { [original.browserId]: browserRestoreDigest(
+    failure === 'foreign owner' ? 'foreign' : original.browserId, failure === 'wrong workspace' ? 'other' : original.workspaceId,
+    failure === 'wrong profile' ? 'other' : original.profileId, failure === 'wrong address' ? 'https://example.invalid/changed' : original.url) }
+  await expect(install(f)).rejects.toMatchObject({ transaction: { ui: {
+    status: 'unknown', changedWorkbenchFields: expect.arrayContaining(['tabs'])
+  } } })
+  expect(io.cutovers).toBe(1)
+})
+
+it.each(['profile', 'workspace', 'mode', 'unknown'] as const)('checks a cold Browser with identical URLs against the Main owner when %s differs', async field => {
+  const f = await fixture()
+  const original = io.before!.workbench.tabs[1]!.regions[0]! as ReturnType<typeof browser>
+  original.mode = browser().mode = 'normal'
+  const { main, workbench } = io.after!
+  const result = await inspectDesktopClient({ schemaVersion: 5, requestId: 'browser', operation: 'inspect.client', browserRestore: true }, {
+    pid: main.pid, package: main.package, renderer: () => main.renderer, generation: () => 1, runtimes: () => main.runtimes,
+    execute: async () => ({ operation: 'inspect.client', observation: workbench }),
+    browserRestoreOwner: id => field === 'unknown' || id !== original.browserId ? undefined : {
+      workspaceId: field === 'workspace' ? 'other' : original.workspaceId,
+      profileId: field === 'profile' ? 'other' : field === 'mode' ? null : original.profileId,
+      mode: field === 'mode' ? 'private' : 'normal', digest: undefined
+    }
+  })
+  if (result.operation !== 'inspect.client') throw new Error('Expected a client observation')
+  io.after = parseDesktopClientObservation(result.observation)
+  expect(browser().url).toBe(original.url)
+  expect(browser().profileId).toBe(original.profileId)
+  if (field === 'unknown') {
+    expect(io.after.main).not.toHaveProperty('browserRestoreDigests')
+    await expect(install(f)).resolves.toMatchObject({ ui: { status: 'committed' } })
+  } else {
+    await expect(install(f)).rejects.toMatchObject({ transaction: { ui: {
+      status: 'unknown', changedWorkbenchFields: expect.arrayContaining(['tabs'])
+    } } })
+    expect(io.after.main.browserRestoreDigests).toEqual({ [original.browserId]: null })
+  }
+  expect(io.cutovers).toBe(1)
+})
+
 it.each(['', 'Updated by the original page'])('actual installation preserves recovery when the page title becomes %j', async title => {
   const f = await fixture(), original = structuredClone(io.before)
   browser().title = title
@@ -772,6 +838,7 @@ it.each(['https://example.invalid/private', 'about:blank'])('actual installation
   const result = await install(f)
   expect(result.ui.status).toBe('committed')
   expect(result.ui.observation).toEqual(expected)
+  expect(io.restoreReads).toEqual([false, false])
   expect(io.before).toEqual(original); expect(io.after).toEqual(expected); expect(io.cutovers).toBe(1)
 })
 

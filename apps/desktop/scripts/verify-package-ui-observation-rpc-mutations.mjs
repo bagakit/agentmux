@@ -9,13 +9,15 @@ import { pathToFileURL } from 'node:url'
 const root = resolve(import.meta.dirname, '../../..')
 const source = 'apps/desktop/scripts/package-runtime-upgrade.mjs'
 const test = 'apps/desktop/test/package-ui-observation-rpc.test.ts'
+const config = 'apps/desktop/test/package-ui-observation-budget.config.mts'
 const evidence = join(root, '.tmp/package-ui-observation-rpc-mutations')
-const copied = [source, 'apps/desktop/src/shared/client-observation.ts',
-  'apps/desktop/src/shared/desktop-focus-observation.ts', 'packages/core/src/socket-liveness.ts']
-const inputs = [...copied, test, 'apps/desktop/tsconfig.json',
+const copied = [source, 'apps/desktop/scripts/package-binding-diagnostics.mjs', 'apps/desktop/src/shared/original-source-address.ts',
+  'apps/desktop/src/shared/client-observation.ts', 'apps/desktop/src/shared/desktop-focus-observation.ts',
+  'packages/core/src/socket-liveness.ts', 'packages/core/src/runtime-paths.ts', 'packages/core/src/ctxmux-artifact-contract.json']
+const inputs = [...copied, test, config, 'apps/desktop/tsconfig.json',
   'apps/desktop/scripts/verify-package-ui-observation-rpc-mutations.mjs',
   'packages/core/src/public-rpc-client.ts', 'packages/core/src/public-rpc.ts',
-  'packages/core/dist/index.js', 'packages/core/dist/public-rpc-client.js',
+  'packages/core/dist/index.js', 'packages/core/dist/control-codec.js', 'packages/core/dist/public-rpc-client.js',
   'packages/core/dist/public-rpc-wire.js', 'packages/core/dist/rpc-business-codec.js']
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const original = new Map(await Promise.all(inputs.map(async file => [file, await readFile(join(root, file))])))
@@ -25,13 +27,15 @@ const receipt = { schema: 'agentmux.node-source-mutation.v1', passed: false,
 const copy = await realpath(await mkdtemp(_hygiene_fixturePath("tmp/amx-ui-reader-mutation-")))
 const target = join(copy, source)
 
-async function run(label) {
+async function run(label, pattern) {
+  const report = join(evidence, label + '.json')
   const loadedPath = join(evidence, `${label}-loaded.jsonl`)
   await writeFile(loadedPath, '')
   const result = await new Promise((done, reject) => {
-    const child = spawn('pnpm', ['exec', 'vitest', 'run', test, '--maxWorkers=1',
-      '--exclude', '.tmp/**', '--exclude', 'docs/**', '--exclude', '.bagakit/**'], {
+    const child = spawn(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config,
+      '--reporter=json', '--outputFile=' + report], {
       cwd: root, env: { ...process.env, AGENTMUX_UI_OBSERVATION_SOURCE: target,
+        AGENTMUX_UI_BUDGET_TEST_PATTERN: pattern ?? '',
         AGENTMUX_UI_READER_LOAD_LOG: loadedPath,
         NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${pathToFileURL(join(copy, 'observe-load.mjs')).href}` },
       stdio: ['ignore', 'pipe', 'pipe']
@@ -43,10 +47,18 @@ async function run(label) {
   const log = `${label}.log`
   await writeFile(join(evidence, log), result.output)
   const loaded = (await readFile(loadedPath, 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
-  assert.equal(loaded.length, 3, 'Every actual helper child must load the selected source.')
-  assert.deepEqual(loaded.map(item => item.url), Array(3).fill(pathToFileURL(target).href))
-  assert.deepEqual(loaded.map(item => item.sha256), Array(3).fill(sha(await readFile(target))))
-  return { ...result, log, loaded }
+  const parsed = JSON.parse(await readFile(report, 'utf8'))
+  assert.equal(parsed.testResults.length, 1, result.output)
+  const suite = parsed.testResults[0]
+  assert.equal(resolve(suite.name), join(root, test))
+  const assertions = suite.assertionResults.filter(test => ['passed', 'failed'].includes(test.status))
+  assert.ok(assertions.length && (pattern || assertions.length === suite.assertionResults.length), suite.message || result.output)
+  assert.equal(loaded.length, assertions.length, 'Each executed case must start exactly one real reader.')
+  assert.equal(new Set(loaded.map(row => row.pid)).size, assertions.length)
+  const expected = sha(await readFile(target))
+  assert.ok(loaded.every(row => row.url === pathToFileURL(target).href && row.sha256 === expected))
+  const failures = assertions.filter(test => test.status === 'failed')
+  return { ...result, log, loaded, failures, names: assertions.map(test => test.fullName) }
 }
 
 try {
@@ -72,33 +84,36 @@ registerHooks({ load(url, context, nextLoad) {
 } });
 `)
   const baseline = await run('baseline-green')
-  assert.equal(baseline.code, 0, baseline.output)
+  assert.equal(baseline.code, 0, JSON.stringify(baseline.failures))
+  assert.ok(baseline.names.some(name => name.includes('one current SDK request')))
+  assert.ok(baseline.names.some(name => name.includes('one legacy SDK request')))
   receipt.baseline = { exit: baseline.code, log: baseline.log, loaded: baseline.loaded }
-  const before = `const { connectAgentMuxRpc } = await import(pathToFileURL(process.argv[3]).href)
-  const client = await connectAgentMuxRpc()
-  try {
-    const result = await client.call('app.inspect', {})
-    process.stdout.write(JSON.stringify(parseDesktopClientObservation(result.observation)))
-  } finally { await client.dispose() }`
-  const after = `const { requestAgentMuxControl } = await import(pathToFileURL(process.argv[3]).href)
-  const receipt = await requestAgentMuxControl({ schemaVersion: 5, requestId: randomUUID(), operation: 'inspect.client' })
-  process.stdout.write(JSON.stringify(parseDesktopClientObservation(receipt.result.observation)))`
   const text = original.get(source).toString()
+  const before = "const result = await client.call('app.inspect', params)"
   assert.equal(text.split(before).length - 1, 1, 'The public reader mutation must have exactly one source anchor.')
-  let red
-  try {
-    await writeFile(target, text.replace(before, after))
-    red = await run('removed-public-call-red')
-    assert.ok(red.code > 0 && red.signal === null, red.output)
-    assert.match(red.output, /AssertionError/)
-    assert.match(red.output, /Tests\s+[1-9]\d* failed/)
-    assert.match(red.output, /requestAgentMuxControl is not a function/)
-  } finally { await writeFile(target, original.get(source)) }
-  const green = await run('removed-public-call-restore-green')
-  assert.equal(green.code, 0, green.output)
-  receipt.cases.push({ label: 'removed-public-call', file: source, before, after,
-    exit: red.code, log: red.log, loaded: red.loaded,
-    restore: { exit: green.code, log: green.log, loaded: green.loaded } })
+  for (const { label, after, pattern, cause } of [
+    { label: 'removed-public-call', after: "const result = await sdk.requestAgentMuxControl({ schemaVersion: 5, requestId: 'legacy', operation: 'inspect.client' })",
+      pattern: 'reads the current loaded identity', cause: /requestAgentMuxControl is not a function/ },
+    { label: 'removed-browser-request', after: "const result = await client.call('app.inspect', {})",
+      pattern: 'one current SDK request', cause: /browserRestore/ }
+  ]) {
+    let red
+    try {
+      await writeFile(target, text.replace(before, after))
+      red = await run(label + '-red', pattern)
+      assert.ok(red.code > 0 && red.signal === null, red.output)
+      assert.equal(red.failures.length, 1)
+      const messages = red.failures[0].failureMessages.join('\n')
+      assert.match(messages, /AssertionError/)
+      assert.match(messages, cause)
+    } finally { await writeFile(target, original.get(source)) }
+    const green = await run(label + '-restore-green', pattern)
+    assert.equal(green.code, 0, JSON.stringify(green.failures))
+    assert.deepEqual(green.names, red.names)
+    receipt.cases.push({ label, file: source, before, after,
+      exit: red.code, log: red.log, loaded: red.loaded,
+      restore: { exit: green.code, log: green.log, loaded: green.loaded } })
+  }
   receipt.sourceAfter = hashes(new Map(await Promise.all(inputs.map(async file => [file, await readFile(join(root, file))]))))
   assert.deepEqual(receipt.sourceAfter, receipt.sourceBefore)
   receipt.copyAfter = Object.fromEntries(await Promise.all(copied.map(async file => [file, sha(await readFile(join(copy, file)))])))

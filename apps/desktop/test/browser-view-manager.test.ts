@@ -225,6 +225,7 @@ import { BrowserRefLedgerStore } from '@agentmux/browser/operations'
 import { normalizeBrowserBounds } from '../src/shared/browser-bounds.js'
 import { DEFAULT_BROWSER_ZOOM_FACTOR } from '../src/shared/browser-zoom.js'
 import { BROWSER_EVENT_CHANNEL, BROWSER_PRESENTATION_EVENT_CHANNEL, type BrowserEvent, type BrowserPresentationEvent } from '../src/shared/contracts.js'
+import { browserRestoreDigest } from '../src/main/browser-restore-digest.js'
 import type { BrowserAgentAuthority } from '../src/main/browser-agent-authority.js'
 import type { BrowserControlHandoff } from '../src/shared/contracts.js'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
@@ -651,6 +652,57 @@ describe('Browser exact Agent association and trusted handoff', () => {
     expect(manager.target('reconnect')?.control).toMatchObject({ owner: 'human', agent: null })
     expect((await manager.returnControl('reconnect', request)).control).toMatchObject({ owner: 'agent', agent: identity })
     manager.close('reconnect')
+  })
+
+  it('keeps only the original normal cold navigation across browsing and native release', async () => {
+    const f = fakeWindow(), manager = browserManager(f.window)
+    const descriptor = { id: 'cold', workspaceId: 'workspace-a', url: 'https://example.invalid/original', title: '', mode: 'normal' as const }
+    const read = (id = 'cold') => manager.browserRestoreOwner(id)?.digest
+    const expected = browserRestoreDigest('cold', 'workspace-a', 'default', descriptor.url)
+    const dispatched: string[] = []
+    fakeElectron.FakeWebContentsView.nextLoadURLImpl = async (page, url) => {
+      dispatched.push(url)
+      page.finishLoad('https://redirect.invalid/landing')
+    }
+    const first = await manager.ensure('cold', async () => descriptor)
+    expect(dispatched).toEqual([descriptor.url])
+    expect(first.url).toBe('https://redirect.invalid/landing')
+    expect(read()).toBe(expected)
+    expect(manager.browserRestoreOwner('cold')).toEqual({ workspaceId: 'workspace-a', profileId: 'default', mode: 'normal', digest: expected })
+    await manager.create('fresh', descriptor.url, descriptor.workspaceId)
+    await manager.ensure('private', async () => ({ ...descriptor, id: 'private', url: 'about:blank', mode: 'private' }))
+    expect(read('fresh')).toBeUndefined()
+    expect(read('private')).toBeUndefined()
+    expect(manager.browserRestoreOwner('private')).toMatchObject({ profileId: null, mode: 'private' })
+    const moved = await manager.navigate('cold', 'https://example.invalid/current')
+    expect(read()).toBe(expected)
+    expect(await manager.release('cold', moved.navigationId)).toMatchObject({ status: 'released' })
+    expect(read()).toBe(expected)
+    await manager.restore('cold')
+    expect(read()).toBe(expected)
+    for (const id of ['cold', 'private', 'fresh']) manager.close(id)
+    expect(read()).toBeUndefined()
+  })
+
+  it('retires the original normal cold navigation even when a closed page still needs native cleanup', async () => {
+    const f = fakeWindow(), manager = browserManager(f.window)
+    const descriptor = { id: 'closing', workspaceId: 'workspace-a', url: 'https://example.invalid/original', title: '', mode: 'normal' as const }
+    await manager.ensure('closing', async () => descriptor)
+    const read = () => manager.browserRestoreOwner('closing')
+    expect(read()).toBeDefined()
+    const page = f.children[0]!.webContents
+    const shield = new fakeElectron.FakeWebContentsView().webContents
+    const dispose = vi.fn((): void => { throw new Error('Native cleanup unavailable') })
+    const entry = Reflect.get(manager, 'entries').get('closing')
+    entry.inputShield = { contents: shield, dispose }
+    entry.inputIsolation = 'isolated'
+    page.emit('close')
+    page.close()
+    expect(f.sent).toContainEqual({ type: 'closed', id: 'closing' })
+    expect(read()).toBeUndefined()
+    await expect(manager.restore('closing')).rejects.toThrow('closed explicitly')
+    dispose.mockImplementation(() => { shield.close() })
+    manager.close('closing')
   })
 
   it('does not infer an association from a legacy descriptor or an operation author, while a saved association survives same-ID native reacquisition', async () => {

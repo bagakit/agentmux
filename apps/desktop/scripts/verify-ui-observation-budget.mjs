@@ -12,10 +12,11 @@ const root = resolve(import.meta.dirname, '../../..'), require = createRequire(j
 const product = 'apps/desktop/scripts/package-runtime-upgrade.mjs'
 const test = 'apps/desktop/test/package-ui-observation-rpc.test.ts'
 const config = 'apps/desktop/test/package-ui-observation-budget.config.mts'
-const copied = [product, 'apps/desktop/src/shared/client-observation.ts',
+const copied = [product, 'apps/desktop/scripts/package-binding-diagnostics.mjs', 'apps/desktop/src/shared/original-source-address.ts',
+  'apps/desktop/src/shared/client-observation.ts',
   'apps/desktop/src/shared/desktop-focus-observation.ts', 'packages/core/src/socket-liveness.ts',
   'packages/core/src/runtime-paths.ts', 'packages/core/src/ctxmux-artifact-contract.json']
-const sdk = ['packages/core/dist/index.js', 'packages/core/dist/public-rpc-client.js',
+const sdk = ['packages/core/dist/index.js', 'packages/core/dist/control-codec.js', 'packages/core/dist/public-rpc-client.js',
   'packages/core/dist/public-rpc-wire.js', 'packages/core/dist/rpc-native-codec.js']
 const inputs = [...copied, test, config, 'apps/desktop/scripts/verify-ui-observation-budget.mjs', ...sdk]
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -43,7 +44,10 @@ async function run(label, pattern) {
   await writeFile(join(evidence, label + '.log'), result.output)
   const parsed = JSON.parse(await readFile(report, 'utf8'))
   const assertions = parsed.testResults.flatMap(suite => suite.assertionResults).filter(test => !['pending', 'skipped', 'todo'].includes(test.status))
-  assert.equal(assertions.length, pattern ? 1 : 19, 'Exact nonempty actual consumer inventory')
+  assert.equal(parsed.testResults.length, 1)
+  assert.equal(resolve(parsed.testResults[0].name), join(root, test))
+  assert.ok(assertions.length > 0, parsed.testResults[0].message || result.output)
+  assert.equal(assertions.length, pattern ? 1 : parsed.testResults[0].assertionResults.length, 'All selected readers must run')
   const loads = (await readFile(loaded, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse)
   const readers = loads.filter(row => row.path === product)
   assert.equal(readers.length, assertions.length, 'Every actual child loaded the selected inspector')
@@ -71,7 +75,7 @@ import { appendFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 const target = pathToFileURL(process.env.AGENTMUX_UI_OBSERVATION_SOURCE).href;
-const inputs = new Map(${JSON.stringify(sdk.map(path => [pathToFileURL(join(root, path)).href, path]))});
+const inputs = new Map(${JSON.stringify(await Promise.all(sdk.map(async path => [pathToFileURL(await realpath(join(root, path))).href, path])))});
 registerHooks({ load(url, context, nextLoad) {
   const loaded = nextLoad(url, context);
   if (process.argv[2] === '--inspect-ui' && (url === target || inputs.has(url)))
