@@ -1118,7 +1118,6 @@ export class PublicationStore {
       targets.push(relation.question)
       answerTargets.set(id, targets)
     }
-    const recovering = !!page.nativeRecoveryRange && same(page.nativeRecoveryRange, this.nativeRecovery(boundary)?.range)
     const decisions = units.map(unit => ({ unit, plan: publicationContent(unit, boundary, page.checkpoint, { resolved: options.resolvedText, origin: id => this.origin(boundary, unit, id), quietGroupResponse: text => this.quietGroupResponse?.(boundary.bindingId, text), ...(options.speakers?.has(unit.event.id) ? { attributed: true } : {}) }) }))
     const questionRecords = units.flatMap(unit => unit.records.flatMap(record => {
       const reference = record.reference
@@ -1136,6 +1135,13 @@ export class PublicationStore {
       if (!row || !same(JSON.parse(String(row.checkpoint_json)), after)) throw new AgentMuxError('The retained publication frontier changed.', 'PUBLICATION_CHECKPOINT_CONFLICT')
       this.reconcileCapturedStartGap(boundary)
       if (options.queryFeedback) projectQueryFeedback(this, boundary, units, options.queryAuthorized)
+      const recovery = page.nativeRecoveryRange ? this.nativeRecovery(boundary) : null
+      const recovering = !!recovery && same(page.nativeRecoveryRange, recovery.range)
+      const recoveryId = recovering ? recovery.id : undefined
+      const retainRecovery = (rowid: number) => {
+        if (recoveryId) this.database.prepare(`UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.nativeRecoveryId',?)
+          WHERE rowid=? AND json_extract(decision_json,'$.nativeRecoveryId') IS NOT ?`).run(recoveryId, rowid, recoveryId)
+      }
       const replyProjections = options.replyMetadata ? this.acceptReplyFacts(boundary, units, recovering) : []
       for (const original of questionRecords) this.saveDecision(boundary, 'question-read-' + digest(original.question), 'current', { kind: 'question-read', ...original })
       for (const coverage of conversationCoverageWithDiagnostics(page.coverage, units)) {
@@ -1185,7 +1191,7 @@ export class PublicationStore {
               continue
             }
           }
-          this.saveDecision(boundary, gap.gapId, revision, { kind: 'gap', state: 'unresolved', sourceKey: key, gap, ...(recovering ? { nativeRecoveryId: this.nativeRecovery(boundary)!.id } : {}) })
+          this.saveDecision(boundary, gap.gapId, revision, { kind: 'gap', state: 'unresolved', sourceKey: key, gap, ...(recoveryId ? { nativeRecoveryId: recoveryId } : {}) })
         }
       }
       for (const decision of decisions) {
@@ -1232,10 +1238,24 @@ export class PublicationStore {
         if (!mappingConflict) this.saveDecision(boundary, 'event-' + digest(unit.event.id), unit.event.revision, { kind: 'event-representation', event: { id: unit.event.id, revision: unit.event.revision }, records: references, ...(plan.gaps.some(gap => gap.part) ? { sourceProofs: admissionProofs(unit) } : {}), projectionId })
         // A pending-content gap is superseded only when its replacement can actually queue.
         const pendingResolutions: number[] = []
-        const relatedGaps = unit.records.flatMap(record => this.database.prepare("SELECT rowid,decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND json_extract(decision_json,'$.kind')='gap' AND json_extract(decision_json,'$.state')='unresolved' AND json_extract(decision_json,'$.gap.part.record')=?").all(...scopeKey(boundary), encode(record.reference)))
+        const coveredResources = new Set<ConnectionDeliveryGap>()
+        const relatedGaps = unit.records.flatMap(record => this.database.prepare("SELECT rowid,source_key,decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND json_extract(decision_json,'$.kind')='gap' AND json_extract(decision_json,'$.state')='unresolved' AND json_extract(decision_json,'$.gap.part.record')=?").all(...scopeKey(boundary), encode(record.reference)))
         for (const row of relatedGaps) {
           const d = JSON.parse(String(row.decision_json))
-          if (plan.gaps.some(gap => same(gap.part, d.gap.part) && same(gap.event, d.gap.event) && (gap.reason === d.gap.reason || gap.reason === 'resource-unavailable' && d.gap.reason === 'version-unavailable'))) continue
+          const missing = plan.gaps.find(gap => same(gap.part, d.gap.part) && same(gap.event, d.gap.event) &&
+            (gap.reason === d.gap.reason || gap.reason === 'resource-unavailable' && d.gap.reason === 'version-unavailable'))
+          if (missing) {
+            // A deferred read still protects the representation, but its exact
+            // original already has a recovery owner. No new failure was observed.
+            if (missing.reason === 'resource-unavailable' && missing.part && d.gap.reason === 'version-unavailable' &&
+              row.source_key === 'unified' && d.gap.code !== 'PUBLICATION_A2A_ORIGINAL_UNAVAILABLE' &&
+              d.gap.anchor?.revision === missing.part.recordRevision && same(d.gap.anchor.record, missing.part.record) &&
+              options.resolvedText.get(publicationPartKey(missing.part))?.kind === 'resource-deferred') {
+              coveredResources.add(missing)
+              retainRecovery(Number(row.rowid))
+            }
+            continue
+          }
           if (d.kind === 'gap' && !d.inputAlias && d.gap.part && !ambiguous.has(conversationRecordId(d.gap.part.record)) && unit.records.some(r => r.id === conversationRecordId(d.gap.part.record))) {
             if (d.gap.reason === 'version-unavailable' || d.gap.code === 'PUBLICATION_PENDING_CONTENT_UNCONFIRMED') pendingResolutions.push(Number(row.rowid))
             else this.database.prepare('UPDATE connector_publication_decision SET decision_json=? WHERE rowid=?').run(encode({ ...d, state: 'resolved' }), Number(row.rowid))
@@ -1243,17 +1263,17 @@ export class PublicationStore {
         }
         this.saveDecision(boundary, 'scope-' + digest(unit.event.id), unit.event.revision, { kind: 'scope', event: { id: unit.event.id, revision: unit.event.revision }, excluded: plan.excluded })
         for (const gap of plan.gaps) {
+          // Replay must also tag an existing resource row from an older writer.
+          const covered = coveredResources.has(gap)
+          if (covered && !recovering) continue
           const stored = { ...gap, gapId: 'gap-' + digest([...scopeKey(boundary), gap.event, gap.part, gap.reason]) }
           const inputAlias = publicationInputAlias(unit, gap)
           // A replacement window does not change this missing part's original read cut.
-          const retained = this.database.prepare("SELECT 1 FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND source_revision=? AND json_extract(decision_json,'$.state')='unresolved'")
+          const retained = this.database.prepare("SELECT rowid FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND source_revision=? AND json_extract(decision_json,'$.state')='unresolved'")
             .get(...scopeKey(boundary), stored.gapId, gap.part?.recordRevision ?? unit.event.revision)
-          if (retained) {
-            if (recovering) this.database.prepare("UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.nativeRecoveryId',?) WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND source_revision=? AND json_extract(decision_json,'$.state')='unresolved'")
-              .run(this.nativeRecovery(boundary)!.id, ...scopeKey(boundary), stored.gapId, gap.part?.recordRevision ?? unit.event.revision)
-            continue
-          }
-          this.saveDecision(boundary, stored.gapId, gap.part?.recordRevision ?? unit.event.revision, { kind: 'gap', gap: stored, state: 'unresolved', ...(recovering ? { nativeRecoveryId: this.nativeRecovery(boundary)!.id } : {}), ...(inputAlias ? { inputAlias } : {}) })
+          if (retained) retainRecovery(Number(retained.rowid))
+          if (retained || covered) continue
+          this.saveDecision(boundary, stored.gapId, gap.part?.recordRevision ?? unit.event.revision, { kind: 'gap', gap: stored, state: 'unresolved', ...(recoveryId ? { nativeRecoveryId: recoveryId } : {}), ...(inputAlias ? { inputAlias } : {}) })
         }
         this.saveOrigins(boundary, plan.origins)
         if (mappingConflict) continue
@@ -1284,8 +1304,7 @@ export class PublicationStore {
       this.accountInputAliases(boundary, units)
       for (const projectionId of replyProjections) this.refreshReplyMetadata(boundary, projectionId, options.fragmentText)
       this.database.prepare('UPDATE connector_publication_frontier SET checkpoint_json=? WHERE binding_id=? AND binding_revision=? AND source_key=?').run(encode(page.checkpoint), ...scopeKey(boundary), 'unified')
-      const recovery = this.nativeRecovery(boundary)
-      if (recovery?.phase === 'replaying' && page.nativeRecoveryRange && same(page.nativeRecoveryRange, recovery.range) && page.coverage.some(coverage => coverage.source.kind === 'native' && coverage.current === 'complete-through-cut' && !coverage.gaps.length)) this.saveNativeRecovery(boundary, { ...recovery, phase: 'complete' })
+      if (recovering && recovery.phase === 'replaying' && page.coverage.some(coverage => coverage.source.kind === 'native' && coverage.current === 'complete-through-cut' && !coverage.gaps.length)) this.saveNativeRecovery(boundary, { ...recovery, phase: 'complete' })
     })
   }
   /** A public captured span represents only its exact accepted native text wrapper. */

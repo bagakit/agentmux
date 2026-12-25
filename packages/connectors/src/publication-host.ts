@@ -652,8 +652,8 @@ export class PublicationHost implements ConnectionDeliveryPort {
         const deferred = part.resourceType === 'text' && part.content?.kind === 'resource'
         if (binding.scope.publication === 'future-shared-conversation' &&
           ((part.resourceType === 'image' || deferred) && adapter.images || (part.resourceType === 'file' || deferred) && adapter.files)) {
+          if (!readResources) { result.set(key, { kind: 'resource-deferred' }); continue }
           result.set(key, { kind: part.resourceType === 'file' ? 'file-unavailable' : 'image-unavailable' })
-          if (!readResources) continue
           const input = { source: { providerId: record.reference!.source.providerId, nativeSessionId: record.reference!.source.nativeSessionId }, recordId: item.id,
             ...(item.turnId ? { turnId: item.turnId } : {}), partIndex: slot.selector.partIndex, expectedReference: part.reference }
           if ((part.resourceType === 'image' || deferred) && adapter.images) try {

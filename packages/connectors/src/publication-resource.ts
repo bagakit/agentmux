@@ -11,7 +11,7 @@ export type PublicationImage = Omit<Extract<AgentSessionHistoryResourceReadResul
 }
 export type PublicationFile = Omit<Extract<AgentSessionHistoryResourceReadResult['result'], { status: 'file' }>, 'status'> & { sha256: string; displayName: string }
 export type PublicationMarkdown = { kind: 'markdown'; text: string; segments: Array<{ text: string; image?: PublicationImage }>; complete: boolean }
-export type ResolvedPublicationPart = AgentSessionHistoryContentPart | PublicationMarkdown | { kind: 'image'; image: PublicationImage } | { kind: 'file'; file: PublicationFile } | { kind: 'image-unavailable' | 'file-unavailable' }
+export type ResolvedPublicationPart = AgentSessionHistoryContentPart | PublicationMarkdown | { kind: 'image'; image: PublicationImage } | { kind: 'file'; file: PublicationFile } | { kind: 'image-unavailable' | 'file-unavailable' | 'resource-deferred' }
 export type ImageUploadReceipt = { state: 'confirmed'; imageKey: string } | { state: 'unknown' }
 export type FileUploadReceipt = { state: 'confirmed'; fileKey: string } | { state: 'unknown' }
 export type ResourceUploadReceipt = ImageUploadReceipt | FileUploadReceipt

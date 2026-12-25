@@ -81,7 +81,7 @@ export function publicationContent(unit: ConversationUnit, binding: PublicationA
       if (quiet) { quietIngressId = quiet; excluded.push(part); continue }
       if (narrow && body.kind !== 'text' && body.kind !== 'markdown' && !(body.kind === 'resource' && body.content?.kind === 'text')) { excluded.push(part); continue }
       phase ??= original.item.messagePhase
-      if ((body.kind === 'image-unavailable' || body.kind === 'file-unavailable')) { gap('resource-unavailable'); continue }
+      if (body.kind === 'resource-deferred' || body.kind === 'image-unavailable' || body.kind === 'file-unavailable') { gap('resource-unavailable'); continue }
       if (body.kind === 'image') { pieces.push({ part, text: '', image: body.image, contentEligibility: 'public', purpose: 'conversation' }); continue }
       if (body.kind === 'file') { pieces.push({ part, text: '', file: body.file, contentEligibility: 'public', purpose: 'conversation' }); continue }
       switch (body.kind) {
