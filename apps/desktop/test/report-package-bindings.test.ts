@@ -110,7 +110,7 @@ describe('binding diagnostics follow-up', () => {
     expect(report.unknownReasons).toEqual({ localCatalogMiss: 0, missingExecution: 0, other: 0,
       projectionWithoutCurrentReceipt: 3, projectionWithoutConfiguredHost: mixed ? 1 : 0 })
     expect(report).toHaveProperty('regions', tabs.map((tab, index) => ({ tabId: tab.id, regionId: tab.regions[0]!.regionId,
-      projected: true, outcome: 'unknown', unknownReason: index < 3 ? 'projectionWithoutCurrentReceipt' : 'projectionWithoutConfiguredHost' })))
+      projected: true, outcome: 'unknown', action: 'checkOriginalSpace', cleanup: 'keep', unknownReason: index < 3 ? 'projectionWithoutCurrentReceipt' : 'projectionWithoutConfiguredHost' })))
     expect(calls.sort()).toEqual(['app inspect', 'settings hosts inspect --host=local', 'settings hosts ls', 'space state'])
   })
 
@@ -225,6 +225,27 @@ describe('binding diagnostics follow-up', () => {
     const tab = receipt(id, remote.runtimeId)
     return { ...tab, source: { ...tab.source, ownerInstanceId: 'owner' } }
   }
+  it('separates a cold check from a current reader, never authorizing deletion or disclosing history', async () => {
+    const ids = ['unconfirmed', 'no-run', 'verified', 'conflict']
+    const tabs = ids.map(id => projection(id, remote.runtimeId))
+    const sourceTabProjections = ids.slice(1).map(id => {
+      const original = observedRemote(id)
+      return { ...original, source: { ...original.source, revision: 1 } }
+    })
+    const checks = tabs.map((tab, i) => ({ tabId: tab.id, regionId: tab.regions[0]!.regionId,
+      check: i === 1 ? 'creationUnknown' : 'matchedAtRestore' }))
+    const desktop = { mountedChecks: [...checks, checks[3]] }
+    const { query } = fixture({ 'app inspect': { observation: { workbench: { tabs, sourceTabProjections, desktop } } },
+      'settings hosts ls': { hosts: [] } })
+    const report = await reportBindings(query, { details: true })
+    expect(report.counts).toMatchObject({ mountedSession: 0, unknown: 4 })
+    expect(report.actions).toEqual({ checkOriginalSpace: 2, inspectOriginalCreation: 1, openOriginalSpaceForLiveCheck: 1 })
+    expect(report).not.toHaveProperty('regions.0.restoreCheck')
+    expect(report).toHaveProperty('regions.1.restoreCheck', 'creationUnknown')
+    expect(report).toHaveProperty('regions.2', expect.objectContaining({ restoreCheck: 'matchedAtRestore', cleanup: 'keep' }))
+    expect(report).not.toHaveProperty('regions.3.restoreCheck')
+  })
+
   it('keeps independent Desktop receipts visible during a configured Host outage', async () => {
     const tabs = ['opening', 'seen', 'matched'].map(id => projection(id, remote.runtimeId))
     const sourceTabProjections = ['seen', 'matched'].map(id => {

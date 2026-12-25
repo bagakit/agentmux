@@ -83,15 +83,34 @@ function mirror(id: string, runtimeId = 'original-runtime') {
   });
   return { ...tab, source };
 }
+it('starts an exact dormant Mesh read after hydration without waiting on the device and cancels on disposal', async () => {
+  const store = await fixture(), graph = desktopSpatialGraph(workbench('Original'), []);
+  await store.commit({ expectedRevision: 0, graph });
+  const tab = mirror('mesh', 'original-peer');
+  const reference = tab.source.reference, key = spaceMountKey(reference);
+  const target = { hostId: 'mesh-space:isolated-test-route', reference, zoneId: 'source-zone', workspaceId: 'source-workspace' };
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation((_method, _input, signal) =>
+    new Promise<never>((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason))));
+  useAppStore.setState({ ...workbench('Original'), restoredWorkbench: { tabs: { [tab.id]: tab }, layouts: {} },
+    mountedSpaceInputs: { [key]: { target, drafts: {} } }, mountedSpaceObservations: {}, mountedSpaceSessions: {} });
+  const release = await useAppStore.getState().initialize();
+  try {
+    expect(calls).toHaveBeenCalledOnce();
+    expect(calls).toHaveBeenCalledWith('snapshot', { hostId: target.hostId, reference }, expect.anything());
+    expect(useAppStore.getState().tabs[tab.id]).toBeDefined();
+  } finally { release(); }
+  expect(calls.mock.calls[0]![2]?.aborted).toBe(true);
+});
+
 it('cold restore drops only detached private mirrors with exact local retirement and rechecks newer input before saving', async () => {
   const store = await fixture(), graph = desktopSpatialGraph(workbench('Original'), []);
   await store.commit({ expectedRevision: 0, graph });
   const remove = mirror('retired'), moved = mirror('placed'), remote = mirror('remote', 'other-runtime');
   const split = mirror('split'), draft = mirror('draft'), pending = mirror('reopening'), changed = mirror('changed');
-  const mounted = mirror('mounted'), stopped = mirror('stopped');
-  const retained = [moved, remote, draft, pending, changed, mounted, mirror('queued'), mirror('active'), mirror('unknown'), mirror('other-host'), mirror('foreign-run'),
+  const mounted = mirror('mounted'), stopped = mirror('stopped'), legacy = mirror('legacy');
+  const retained = [moved, remote, draft, pending, changed, mounted, mirror('reopened'), mirror('queued'), mirror('active'), mirror('unknown'), mirror('other-host'), mirror('foreign-run'),
     addWorkbenchRegion(split, split.titleRegionId, 'right', { regionId: 'private-file', kind: 'file', workspaceId: split.workspaceId, path: 'notes.md' })];
-  const tabs = Object.fromEntries([remove, stopped, ...retained].map(tab => [tab.id, tab]));
+  const tabs = Object.fromEntries([remove, stopped, legacy, ...retained].map(tab => [tab.id, tab]));
   const layouts = { [moved.workspaceId]: createWorkspaceLayout('private', [moved.id]) };
   const mount = (tab: typeof remove) => ({ target: { reference: tab.source.reference, hostId: 'local', zoneId: 'selected-elsewhere', workspaceId: 'other' }, drafts: {} });
   const mountedSpaceInputs = { [spaceMountKey(remove.source.reference)]: mount(remove), [spaceMountKey(remote.source.reference)]: mount(remote) };
@@ -101,17 +120,20 @@ it('cold restore drops only detached private mirrors with exact local retirement
   const gate = deferred<void>();
   const creation = vi.spyOn(api.sessions, 'creation').mockImplementation(async (hostId, agentSessionId) => ({
     kind: 'retired-agent', hostId, agentSessionId, source: 'user', observedAt: 42,
-    run: { runId: agentSessionId === 'stopped' ? 'run-stopped' : 'another-run' }
+    run: { runId: ['stopped', 'legacy'].includes(agentSessionId) ? 'run-' + agentSessionId : 'another-run' }
   }));
+  let reopen = false;
   const read = vi.spyOn(api.sessions, 'historySource').mockImplementation(async reference => {
     await gate.promise;
     const id = reference.agentSessionId;
+    const active = id === 'active' || id === 'reopened' && reopen;
+    if (id === 'reopened') reopen = true;
     if (id === 'unknown') throw Error('Temporary metadata outage');
     return { reference, issue: null, source: { agentSessionId: id, hostId: id === 'other-host' ? 'other' : 'local',
-      state: id === 'active' ? 'active' : 'retired', retiredAt: 42, ...(id === 'reopening' ? { pendingReopen: {} } : {}),
+      state: active ? 'active' : 'retired', retiredAt: 42, ...(id === 'reopening' ? { pendingReopen: {} } : {}),
       history: { providerId: 'codex', executorId: 'codex', workspacePath: project.path, createdAt: 1,
-        creation: { createOperationId: 'create-' + id, initialPrompt: 'confirmed',
-          createdRun: { runId: id === 'stopped' || id === 'foreign-run' ? 'prior-' + id : 'run-' + id } } } } };
+        ...(id !== 'legacy' && { creation: { createOperationId: 'create-' + id, initialPrompt: 'confirmed',
+          createdRun: { runId: id === 'stopped' || id === 'foreign-run' ? 'prior-' + id : 'run-' + id } } }) } } };
   });
   const agentComposerDrafts = { retired: 'retained ordinary draft', [originalSourceInputOwnerKey(owner.runtimeId, 'draft')]: 'source draft' };
   useAppStore.setState({ ...workbench('Original'), restoredWorkbench: { tabs, layouts }, mountedSpaceInputs, agentComposerDrafts });
@@ -134,13 +156,14 @@ it('cold restore drops only detached private mirrors with exact local retirement
   const live = useAppStore.getState(), saved = useAppStore.persist.getOptions().partialize!(live);
   expect(saved.restoredWorkbench!.tabs).not.toHaveProperty([remove.id]);
   expect(saved.restoredWorkbench!.tabs).not.toHaveProperty([stopped.id]);
+  expect(saved.restoredWorkbench!.tabs).not.toHaveProperty([legacy.id]);
   for (const tab of retained) expect(saved.restoredWorkbench!.tabs[tab.id], tab.id).toBeDefined();
   expect(saved.agentComposerDrafts).toEqual({ ...agentComposerDrafts, [changed.titleRegionId]: 'new draft' });
   expect(saved.agentSteerQueues?.[queue]?.[0]?.text).toBe('new input');
   expect(live.mountedSpaceInputs).toEqual(mountedSpaceInputs);
   expect((await store.read())!.graph.tabs).toEqual(graph.tabs);
-  expect(read.mock.calls.map(([item]) => item.agentSessionId).sort()).toEqual(['active', 'changed', 'foreign-run', 'mounted', 'other-host', 'queued', 'reopening', 'retired', 'stopped', 'unknown']);
-  expect(creation.mock.calls).toEqual([['local', 'stopped'], ['local', 'foreign-run']]);
+  expect(read.mock.calls.map(([item]) => item.agentSessionId).sort()).toEqual(['active', 'changed', 'foreign-run', 'legacy', 'legacy', 'mounted', 'other-host', 'queued', 'reopened', 'reopened', 'reopening', 'retired', 'retired', 'stopped', 'stopped', 'unknown']);
+  expect(creation.mock.calls).toEqual([['local', 'stopped'], ['local', 'legacy'], ['local', 'foreign-run']]);
 });
 function aliasSession() {
   const session = agent('original-pane-alias');

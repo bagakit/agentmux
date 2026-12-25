@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { createElement } from 'react'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
@@ -19,6 +20,12 @@ import { reportBindings } from '../scripts/report-package-bindings.mjs'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 
+import { DEFAULT_CONFIG } from '../src/main/config-store.js'
+import { meshSpaceSourceId } from '../src/shared/mesh-space-source.js'
+import { MeshSpaceConnections } from '../src/main/mesh-space-connections.js'
+import { restoreMeshSources } from '../src/renderer/src/lib/restore-mesh-sources'
+
+vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
 const dom = composerDOM()
@@ -135,4 +142,61 @@ it('diagnoses a mounted Session without another catalog, control claim or retain
   expect(released).toHaveProperty('regions.0.sourceReceipt', 'position')
   expect(Object.values(useAppStore.getState().mountedSpaceSessions[key]!.lastConfirmed)).toHaveLength(1)
   expect(f.b.inventory).not.toHaveBeenCalled()
+})
+
+it('checks three saved dormant Mesh agents through one original source and releases its reader without changing the view', async () => {
+  const f = await createSpaceSessionsFixture(cleanup)
+  const admit = async (id: string, settle: boolean) => {
+    const session = await f.b.put(id, 1, 'saved-run-' + id)
+    const entry = await f.admit('local', f.reference.runtimeId, id, 'create-' + id)
+    if (settle) await f.b.spatial.settleAgentOpen(entry.requestId, session, { workspaceId: 'original-b-project', phase: 'attached' })
+    return entry
+  }
+  const first = await admit('first', true)
+  await admit('pending', false)
+  await admit('third', true)
+  const hostId = meshSpaceSourceId({ runtimeId: f.b.owner.runtimeId, domain: 'mesh-original', peerId: 'a'.repeat(64),
+    serverId: 'mesh-endpoint', daemonPublicKeyB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' })
+  const target = { hostId, reference: f.reference, zoneId: first.address.zoneId!, workspaceId: first.address.workspaceId! }
+  const mesh = new MeshSpaceConnections(async () => connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.b.server.path } }))
+  cleanup.push(() => mesh.dispose())
+  const desktop = spaceMountTransport(cleanup, [], structuredClone(DEFAULT_CONFIG))
+  Object.assign(desktop.runtime, { meshSpace: mesh })
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(desktop.api.call)
+  const sessions = vi.spyOn(api.spaceMounts, 'sessions').mockImplementation(desktop.api.sessions)
+  useAppStore.setState({ sessions: [], tabs: {}, layouts: {}, mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {} })
+  useAppStore.getState().openOriginalSpaceLocation({ target })
+  const snapshot = await desktop.api.call('snapshot', { hostId, reference: f.reference })
+  useAppStore.getState().observeSpaceMount(target, { snapshot, reading: false })
+  await f.b.disconnect()
+  await f.b.reconnect()
+  const saved = useAppStore.persist.getOptions().partialize!(useAppStore.getState())
+  const state = JSON.parse(JSON.stringify(saved))
+  useAppStore.setState({ ...state.restoredWorkbench, mountedSpaceInputs: state.mountedSpaceInputs, mountedSpaceObservations: {}, mountedSpaceSessions: {} })
+  const before = useAppStore.getState()
+  expect(observeSourceTabProjections(before).sourceTabProjections).toHaveLength(0)
+  const controller = new AbortController()
+  await restoreMeshSources(useAppStore.getState, useAppStore.setState, controller.signal)
+  const after = useAppStore.getState()
+  expect(after.tabs).toBe(before.tabs)
+  expect(after.layouts).toBe(before.layouts)
+  expect(after.mountedSpaceSessions).toEqual({})
+  const { mountedRunMatches, mountedChecks, sourceTabProjections } = observeSourceTabProjections(after)
+  expect(sourceTabProjections).toHaveLength(3)
+  expect(sourceTabProjections.every(tab => tab.source.ownerInstanceId === f.b.owner.ownerInstanceId)).toBe(true)
+  expect(snapshot.source.ownerInstanceId).not.toBe(f.b.owner.ownerInstanceId)
+  expect(f.b.inventory).not.toHaveBeenCalled()
+  expect(f.b.runs).not.toHaveBeenCalled()
+  expect(mountedRunMatches).toEqual([])
+  expect(mountedChecks.map(item => item.check).sort()).toEqual(['creationUnknown', 'matchedAtRestore', 'matchedAtRestore'])
+  expect(calls.mock.calls.map(call => call[0])).toEqual(['snapshot', 'inspect'])
+  expect(sessions).toHaveBeenCalledOnce()
+  await restoreMeshSources(useAppStore.getState, useAppStore.setState, controller.signal)
+  expect(sessions).toHaveBeenCalledOnce()
+  const key = spaceMountKey(f.reference)
+  useAppStore.setState({ mountedSpaceObservations: {} })
+  const race = restoreMeshSources(useAppStore.getState, useAppStore.setState, controller.signal)
+  useAppStore.getState().observeSpaceMount(target, { reading: true })
+  await race
+  expect(useAppStore.getState().mountedSpaceObservations[key]).toEqual({ reading: true })
 })
