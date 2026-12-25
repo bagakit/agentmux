@@ -326,12 +326,7 @@
 .source-timing-actions .small-button:first-child { color: var(--green-text); }
 .source-timing-actions [aria-disabled=true] { opacity: .6; cursor: progress; }
 .context-settings .source-offpage { margin-inline: var(--sp-3); font-size: var(--fs-meta); }
-.context-settings [data-timing-result] {
-  margin-block: var(--sp-3);
-  padding-inline-start: var(--sp-4);
-  border-inline-start: 2px solid var(--green-line);
-}
-.context-settings [data-timing-result]:has([role=alert]) { border-color: var(--red-text); }
+.context-settings [data-timing-result] { margin: var(--sp-3) var(--sp-4); }
 .context-settings [data-timing-result] ul {
   max-height: min(15rem, 30vh);
   overflow: auto;
