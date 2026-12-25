@@ -242,6 +242,12 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
         const other = await findContent('List the open questions', identity.tasks[0])
         const reply = 'Reviewed the original pages'
         const answer = await findContent(reply, identity.renamedTask)
+        assert.ok(await evaluate(`(() => {
+          const key = document.querySelector('.survey-task-open-hint kbd')
+          const row = key?.closest('.survey-task')
+          return key?.checkVisibility() && key.textContent === 'Enter' &&
+            key.getBoundingClientRect().right <= row.getBoundingClientRect().right
+        })()`), 'The original task shows its keyboard action beside the reply match')
         await frame('derive-search-answer')
         await key('ArrowDown', 40)
         await visitByKeyboard(identity.renamedTask)
