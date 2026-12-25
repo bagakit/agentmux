@@ -354,11 +354,36 @@ it('projects a whole large index, without exposing marker data or prose in compa
   expect(projected.text.endsWith('- east [withdrawn]')).toBe(true)
   expect(projected.text).not.toContain(ticket)
   expect(projected.compact).toBe('- east [withdrawn]\nrefs/old.md')
-  expect(projectMemoryIndex(raw + '\n' + marker).compact).toBe('[memory status unknown]')
+  expect(projectMemoryIndex(raw + '\n' + marker).compact).toBe('[memory status unknown]\nrefs/old.md')
   const many = Array.from({ length: 520 }, (_, i) => marker.replaceAll('east', 'scope-' + i)).join('\n')
   const overview = projectMemoryIndex(many).compact
   expect(overview).toContain('[withdrawn] × 520')
   expect(overview).not.toContain('scope-0')
+})
+
+it('isolates duplicate scopes by original while keeping unrelated navigation and writes', async () => {
+  const f = fixture()
+  const { ticket } = await f.submit(f.begin('withdraw'))
+  const marker = f.body(index).split('\r\n')[1]!
+  const bad = marker + '\n' + marker
+  f.data.set(index, bad + '\n[help](refs/help.md)\n')
+  const address = { ...scope, scopeRef: 'west' }
+  const file = 'refs/west.md'
+  f.data.set(file, original)
+  expect(await f.inspect()).toMatchObject({ status: 'unknown', recall: 'hold' })
+  expect(await f.submit({ ...f.begin(), ...address, previousLine: null })).toMatchObject({ status: 'unknown' })
+  const west = await f.submit({ ...f.begin(), ...address, path: file, previousLine: null })
+  const draft = { ...f.draft(), path: file, expectedResource: resource(file), expectedRevision: hash(original), keep: [] }
+  expect(await f.submit({ ...address, action: 'finish', ticket: west.ticket!, draft })).toMatchObject({ status: 'current' })
+  const read = () => f.submit({ ...address, action: 'inspect', includeContent: true })
+  expect(await read()).toMatchObject({ status: 'current', content: draft.after })
+  expect(f.body(index)).toContain(bad)
+  const compact = memoryIndexForLaunch(f.body(index))
+  expect(compact).toBe('- west [inspect]\n[memory status unknown]\nrefs/help.md')
+  expect(compact).not.toContain(ticket)
+  f.data.set(index, f.body(index) + '<!-- amux-memory:v2 [private](hide.md)')
+  expect(await read()).toMatchObject({ status: 'unknown', recall: 'hold' })
+  expect(memoryIndexForLaunch(f.body(index))).toBe('[memory status unknown]\nrefs/help.md')
 })
 
 it('keeps the original subject across processes and renames without storing the ID in the index', async () => {
@@ -488,6 +513,36 @@ it('keeps v1 Home Zone compatibility local to the verified original and its own 
   }
 })
 
+it.each(['replace', 'withdraw'] as const)('repairs a shared %s only when the exact prior note is recoverable', async kind => {
+  const f = fixture()
+  f.data.set(index, sharedIndex)
+  const east = '- `memory:east` 东区周五'
+  const first = await f.submit({ ...f.begin(), keepLines: [northRoute] })
+  await f.finish(first.ticket!, f.draft(east))
+  const second = await f.submit({ ...f.begin(kind), ...north, previousLine: northRoute })
+  const read = (includeContent: true | 'entry') => f.submit({ ...scope, action: 'inspect', includeContent })
+  expect(await read(true)).not.toHaveProperty('content')
+  expect(await read('entry')).toMatchObject({ content: east })
+  const finish = { ...north, action: 'finish' as const, ticket: second.ticket!, preserve: [{ scopeRef: 'east' }] }
+  const edit = () => ({ ...f.draft(kind === 'withdraw' ? '' : '- `memory:north` 北区周四', other), keep: [] })
+  f.hooks.before = call => { if (call === 'save ' + index) f.data.set(index, f.body(index) + 'Other\n') }
+  expect(await f.submit({ ...finish, draft: edit() })).toMatchObject({ status: 'partial' })
+  f.hooks.before = () => {}
+  f.calls.length = 0
+  const saved = f.body(path)
+  f.data.set(path, saved + '\nUnexpected')
+  expect(await f.submit({ ...finish, draft: edit() })).toMatchObject({ status: 'conflict' })
+  f.data.set(path, saved)
+  if (kind === 'replace') {
+    const draft = edit()
+    expect(await f.submit({ ...finish, draft: { ...draft, keep: [draft.after] } })).toMatchObject({ status: 'conflict' })
+  }
+  expect(await f.submit({ ...finish, draft: edit() })).toMatchObject({ status: kind === 'withdraw' ? 'withdrawn' : 'current' })
+  expect(f.calls.filter(c => c.startsWith('save'))).toEqual(['save ' + index])
+  expect(f.body(index)).toContain('Other\n')
+  expect(await read('entry')).toMatchObject({ status: 'current', content: east })
+})
+
 it('binds a shared-note edit and its retry to the ticket row, even without a neighbor check', async () => {
   const f = fixture()
   f.data.set(index, sharedIndex)
@@ -523,6 +578,11 @@ it('binds a shared-note edit and its retry to the ticket row, even without a nei
   expect((await f.finish(remove.ticket!, draft(northRow, ''))).status).toBe('conflict')
   expect((await f.submit({ ...finish, ticket: remove.ticket!, draft: draft(east.replace('周五', '周三') + '\n', ''), preserve })).status).toBe('withdrawn')
   expect(await read()).toMatchObject({ status: 'current', content: northRow })
+  const again = await f.submit({ ...f.begin('replace', second.ticket, 'new-north'), ...north })
+  expect((await f.submit({ ...north, action: 'finish', ticket: again.ticket!, draft: draft('周四', '周六') })).status).toBe('current')
+  const full = await f.submit({ ...north, action: 'inspect', includeContent: true })
+  expect(full.content).toContain('北区周六')
+  expect(full.content).not.toContain('东区')
 })
 
 it.each(['', '\n', '\r\n'])('keeps the reviewed same-file neighbor readable when the withdrawal includes %j', async ending => {
@@ -618,6 +678,9 @@ it('never blesses missing, stale or unchecked neighbors and never picks between 
   expect(f.calls.filter(c => c.startsWith('save'))).toEqual([])
   expect((await f.submit(change)).status).toBe('current')
   expect(await f.inspect()).toMatchObject({ status: 'stale', recall: 'hold' })
+  const full = await f.submit({ ...north, action: 'inspect', includeContent: true })
+  expect(full).toMatchObject({ status: 'current', code: 'ENTRY_NOT_ISOLATED' })
+  expect(full).not.toHaveProperty('content')
 })
 
 it('checks unregistered evidence via the private CLI without registering or exposing the old rule', async () => {

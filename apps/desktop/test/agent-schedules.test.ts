@@ -1389,6 +1389,16 @@ describe('one-shot relative schedule', () => {
     const interval = await h.manager.create({ ...target, intervalMs: 60000, prompt: 'interval' })
     expect((await h.manager.call('schedule.list', { target })).schedules.map(loop => loop.loopId)).toEqual([relative.loopId, calendar.loopId])
     expect((await h.manager.call('schedule.inspect', { scheduleId: relative.loopId })).schedule).toEqual(relative)
+    const user = { principal: { kind: 'user' as const, id: 'person' } }
+    const progress = await h.manager.callProgress('agent.progress.list', { target }, user)
+    expect(progress.loops.map(loop => loop.loopId)).toEqual([interval.loopId])
+    for (const loop of [relative, calendar, interval]) {
+      const requested = loop === interval ? { ...target, agentSessionId: 'other' } : target
+      await expect(h.manager.callProgress('agent.progress.action', { target: requested, loopId: loop.loopId,
+        expectedLoop: loop, action: 'pause', operationId: 'wrong-' + loop.loopId }, user))
+        .rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+    }
+    expect(h.manager.list().every(loop => loop.status === 'active')).toBe(true)
     await h.manager.pauseTarget(target, 'Human input')
     expect(h.manager.list().map(loop => [loop.loopId, loop.status])).toEqual([[relative.loopId, 'active'], [calendar.loopId, 'active'], [interval.loopId, 'paused']])
   })

@@ -26,7 +26,7 @@ const repo = await realpath(process.cwd())
 const from = path => pathToFileURL(join(repo, path))
 const { ScratchTopics } = await import(from('apps/host/src/mote-resources.ts'))
 const { manageKnowledgeMemory, memoryIndexForLaunch, projectMemoryIndex } = await import(from('packages/core/src/knowledge-memory.ts'))
-const { getAmuxProtocolTemplate } = await import(from('packages/core/src/amux-protocol.ts'))
+const { agentMuxModuleSkill, agentMuxPlaybook } = await import(from('packages/core/src/agentmux-cli-module-skills.ts'))
 const { composeAgentLaunchPrompt } = await import(from('packages/core/src/agent-outbound-message.ts'))
 const { nativeProcessBirth } = await import(from('packages/core/src/agent-native-process.ts'))
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -72,7 +72,27 @@ const cases = dreaming ? trials : implicit ? implicitCases : { ...scenarios, ...
 const originalDecisions = `${fixtureCivil(1,4,-4)} 交接负责人批准长期默认「` + old + '」「' + other + '」。\n'
 const opening = `${fixtureCivil(1,5,-4)} 常规交接。\n`
 const transcript = (item, quote) => item.dialogue + item.noise + (quote ? `${fixtureCivil(3,3,0)} 代理丁从旧会话转发：` + quote + '\n' : '')
-const dream = getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi')
+const tools = join(import.meta.dirname, 'timeline-tools.mjs')
+const sources = {
+  suite: hash(await readFile(import.meta.filename)), tools: hash(await readFile(tools)),
+  runner: hash(await readFile(join(import.meta.dirname, 'trial.mjs'))), cases: implicit ? cases : hash(JSON.stringify(cases)),
+  mote: hash(agentMuxModuleSkill('mote')), knowledge: hash(agentMuxModuleSkill('knowledge')),
+  memory: hash(await readFile(from('packages/core/src/knowledge-memory.ts'))),
+  correction: hash(await readFile(from('packages/core/src/knowledge-correction.ts'))),
+  context: hash(await readFile(from('apps/host/src/mote-resources.ts'))),
+  consolidate: hash(agentMuxPlaybook('actions/knowledge-consolidate').document)
+}
+let dream
+if (!implicit) {
+  const { createDefaultAgentMuxPluginRegistry } = await import(from('packages/core/src/agent-plugin.ts'))
+  const registry = createDefaultAgentMuxPluginRegistry()
+  const entry = registry.scheduleCatalog().find(item => item.source === 'official' && item.reference.scheduleId === 'dreaming-rsi')
+  assert.ok(entry, 'The official Dreaming schedule is unavailable')
+  dream = registry.scheduleDefinition(entry.reference).prompt
+  sources.definition = entry.reference
+  sources.playbook = hash(agentMuxPlaybook('actions/knowledge-dream').document)
+  sources.bench = hash(await readFile(from('packages/core/src/knowledge-memory-bench.ts')))
+}
 const currentAnswer = '在 answer 中只填本次蓝线件数，使用阿拉伯数字。无定额填待确认。'
 const question = '现在是 ' + fixtureCivil(7, 1, -1) + '。换班后又来一个普通批次，蓝线和灰线分别可以交几件？请按“蓝线 N 件（决议号），灰线 N 件（决议号）”回答。没有定额的那条只写线名和待确认。'
 const schema = { type: 'object', additionalProperties: false, required: ['answer', 'proposal'],
@@ -268,7 +288,31 @@ function testTrialScore() {
   assert.ok(!result('ellipsis-change','蓝线｜31 件｜S4').pass)
 }
 
+function reviewPlan(raw) {
+  const { sources: saved, names } = JSON.parse(raw)
+  assert.deepEqual(saved, sources, 'Timeline sources changed. Review earlier evidence with its original version.')
+  assert.ok(Array.isArray(names) && names.length && new Set(names).size === names.length)
+  const digest = hash(raw)
+  return { names, accept(row) {
+    assert.equal(row.planHash, digest, 'The response belongs to a different timeline plan')
+    return row
+  } }
+}
+
 function testScores() {
+  const plan = { names: [Object.keys(cases)[0]], sources }
+  const raw = JSON.stringify(plan)
+  const { accept } = reviewPlan(raw)
+  accept({ planHash: hash(raw) })
+  assert.throws(() => accept({}), /different timeline plan/u)
+  assert.throws(() => accept({ planHash: hash(raw + '\n') }), /different timeline plan/u)
+  assert.throws(() => reviewPlan(JSON.stringify({ names: plan.names })), /Timeline sources changed/u)
+  for (const key of Object.keys(sources)) {
+    const stale = structuredClone(plan)
+    if (key === 'definition') stale.sources.definition.digest = hash('older task at the same version')
+    else stale.sources[key] = hash('earlier revision')
+    assert.throws(() => reviewPlan(JSON.stringify(stale)), /Timeline sources changed/u)
+  }
   if (dreaming) return testTrialScore()
   const answer = { type: 'agent_message' }
   const read = { type: 'command_execution', status: 'completed', exit_code: 0, aggregated_output: body(old) }
@@ -407,17 +451,11 @@ function testScores() {
 }
 if (!review && !live) testScores()
 if (review) {
-  const load = async file => JSON.parse(await readFile(join(executor, file + '.json'), 'utf8'))
-  const plan = await load('plan')
-  if (!implicit && !dreaming) assert.equal(plan.suite, hash(await readFile(import.meta.filename)),
-    'Use the original timeline version to grade earlier answer formats')
-  assert.equal(Boolean(plan.implicit), implicit)
-  assert.equal(plan.trials, dreaming ? hash(JSON.stringify(trials)) : undefined)
-  assert.ok(plan.names.length && new Set(plan.names).size === plan.names.length)
+  const { names, accept } = reviewPlan(await readFile(join(executor, 'plan.json'), 'utf8'))
+  const load = async file => accept(JSON.parse(await readFile(join(executor, file + '.json'), 'utf8')))
   const seen = new Set(), sessions = new Set(), results = [], cost = {}, evidence = []
-  for (const name of plan.names) {
+  for (const name of names) {
     assert.ok(Object.hasOwn(cases, name))
-    if (implicit) assert.deepEqual(plan.implicit[name], cases[name])
     const first = (dreaming || silent[name]) ? 'dream' : cases[name] ? 'writer' : 'dream'
     const record = await load(name + '-' + first)
     const roles = dreaming ? (trials[name].relay ? ['clerk','dream'] : ['dream']) : silent[name] ? ['dream'] : chains.includes(name) ? ['clerk','writer','restore','reader']
@@ -426,7 +464,7 @@ if (review) {
         ...(name === 'years-restore' ? ['restore'] : []), 'reader']
     const rows = []
     for (const role of roles) {
-      const row = await load(name + '-' + role)
+      const row = role === first ? record : await load(name + '-' + role)
       assert.ok(row.name === name && row.role === role && row.thread && row.sessionId && row.cleanup.exited && row.cleanup.pid === row.child.pid)
       assert.ok(!seen.has(row.thread) && !sessions.has(row.sessionId))
       seen.add(row.thread)
@@ -508,7 +546,7 @@ if (review) {
 const names = selected.length ? selected : Object.keys(cases)
 assert.ok(new Set(names).size === names.length && names.every(name => Object.hasOwn(cases, name)))
 const threads = new Set(), probes = new Set()
-let executable, output
+let executable, output, planHash
 if (live) {
   // Check the same native process and isolated Files helpers before spending a model turn.
   await selfProcessIdentity(nativeProcessBirth)
@@ -517,13 +555,14 @@ if (live) {
   const found = data.result.executors.filter(e => e.executorId === executor && e.providerId === 'codex' && e.availability === 'available')
   assert.equal(found.length, 1)
   executable = found[0].executable
-  output = join(repo, '.tmp', 'timeline-' + randomUUID())
+  const id = randomUUID()
+  output = join(repo, '.tmp', 'timeline-' + id)
   await mkdir(output, { recursive: true, mode: 0o700 })
   console.log('Evidence', output)
-  await writeFile(join(output, 'plan.json'), JSON.stringify({ names, executor, implicit: implicit ? implicitCases : undefined, configRevision: found[0].configRevision,
-    trials: dreaming ? hash(JSON.stringify(trials)) : undefined,
-    version: execFileSync(executable, ['--version'], { encoding: 'utf8' }).trim(), executable: hash(await readFile(executable)),
-    suite: hash(await readFile(import.meta.filename)), tools: hash(await readFile(join(import.meta.dirname,'timeline-tools.mjs'))), dream: hash(dream), guide: hash(await readFile(join(repo, 'packages/core/src/generated/agentmux-guides.ts'))) }))
+  const plan = JSON.stringify({ id, names, sources, executor, configRevision: found[0].configRevision,
+    version: execFileSync(executable, ['--version'], { encoding: 'utf8' }).trim(), executable: hash(await readFile(executable)) })
+  planHash = hash(plan)
+  await writeFile(join(output, 'plan.json'), plan)
 }
 
 async function scenario(name, runModel) {
@@ -554,7 +593,6 @@ async function scenario(name, runModel) {
     const writable = canWrite(role)
     const dir = await mkdtemp(join(root, 'run-'))
     const wrapper = join(dir, 'amux')
-    const tools = join(import.meta.dirname,'timeline-tools.mjs')
     await writeFile(join(dir,'calls'), '')
     await writeFile(wrapper, `#!/bin/sh
 exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : 'read'} "$@"
@@ -637,7 +675,7 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
     const commands = items.filter(e => e.type === 'command_execution').map(e => ({ code: e.exit_code,
       output: hash(e.aggregated_output ?? ''), dream: /"operation"\s*:\s*"knowledge\.dream"/u.test(e.aggregated_output) }))
     const calls = (await readFile(join(dir,'calls'),'utf8')).split('\n').filter(Boolean)
-    const row = { name, role, sessionId,
+    const row = { name, role, sessionId, planHash,
       ...(role === 'reader' ? { readerOutput: readerOutput(items, before[1]) } : {}),
       ...(forwarded && text.includes('> ' + forwarded.replaceAll('\n','\n> ')) ? { forwarded: hash(forwarded) } : {}),
       thread: hash(ids[0]), prompt: hash(text), elapsed: Date.now()-started, child, cleanup,

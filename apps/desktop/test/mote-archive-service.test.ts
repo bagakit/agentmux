@@ -105,7 +105,7 @@ it('archive commits inspect only the original Mote and metadata, independent of 
   await rm(join(directory, '.agentmux/topic-wiki.md')); await mkdir(join(directory, '.agentmux/topic-wiki.md'))
   const partial = await service.read(workspace, id)
   expect(partial?.readError).toContain('.agents:')
-  expect(partial?.readError).toContain('Topic Wiki:')
+  expect(partial?.wikiIssue).toContain('Topic Wiki:')
   expect(partial?.moteArchive).toEqual({ state: 'active', version: 'unwritten' })
   const archived = await service.setMoteArchived(workspace, id, true, key, 'unwritten')
   expect(archived.state).toBe('archived')

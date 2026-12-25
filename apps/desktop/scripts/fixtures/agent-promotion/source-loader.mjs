@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { acceptedPromotionSource } from './owner-mutations.mjs'
 const root = pathResolve(import.meta.dirname, '../../../../..'), prefix = pathToFileURL(root + '/').href
 export async function resolve(specifier, context, next) {
-  for (const name of ['core', 'host', 'demand']) {
+  for (const name of ['core', 'host', 'demand', 'automation']) {
     const packageName = '@agentmux/' + name
     if (specifier !== packageName && !specifier.startsWith(packageName + '/')) continue
     const directory = pathResolve(root, name === 'host' ? 'apps' : 'packages', name), manifest = JSON.parse(await readFile(pathResolve(directory, 'package.json'), 'utf8'))

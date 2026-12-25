@@ -25,7 +25,10 @@ for (const leaf of ['.agents', 'topic.md', '.agentmux/topic-wiki.md']) {
     if (leaf !== '.agents') await mkdir(path)
     const cold = new ScratchTopics(), read = await cold.read(workspace, original.id), list = await cold.list(workspace)
     expect(read).toMatchObject({ id: original.id, kind: 'mote', physicalDirectoryPath: original.physicalDirectoryPath, identityDirectoryPath: original.identityDirectoryPath, confirmedDirectoryPaths: original.confirmedDirectoryPaths })
-    expect(read?.readError).toContain(leaf === '.agentmux/topic-wiki.md' ? 'Wiki' : leaf)
+    if (leaf === '.agentmux/topic-wiki.md') {
+      expect(read?.wikiIssue).toContain('Wiki')
+      expect(read?.readError).toBeUndefined()
+    } else expect(read?.readError).toContain(leaf)
     expect(scratchMoteTopics(list).map(t => t.id)).toContain(original.id)
     expect(scratchTopicKind(original.id, list)).toBe('mote')
     expect(scratchWorkspaceFilePath(workspace, list, `${original.directoryPath}/outcome/result.md`)).toBe(`${original.physicalDirectoryPath}/outcome/result.md`)

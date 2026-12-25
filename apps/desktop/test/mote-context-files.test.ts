@@ -1,4 +1,5 @@
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
+import { composeAgentLaunchPrompt } from '@agentmux/core/agent-outbound-message'
 import { preparedContext } from './helpers/prepared-topic-context'
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 const { fixtureCivil: _hygiene_fixtureCivil } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
@@ -10,18 +11,19 @@ const { build } = createRequire(resolve('packages/core/package.json'))('esbuild'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ScratchTopics } from '../src/main/scratch-topics'
-import { SCRATCH_WORKSPACE_ID, DEFAULT_MOTE_AGENT_INSTRUCTIONS, DEFAULT_TOPIC_AGENT_INSTRUCTIONS, DEFAULT_MOTE_MEMORY } from '@agentmux/host/mote-model'
+import { SCRATCH_WORKSPACE_ID, SCRATCH_TOPIC_WIKI_PATH, SCRATCH_TOPIC_WIKI_STATE_PATH, DEFAULT_MOTE_AGENT_INSTRUCTIONS, DEFAULT_TOPIC_AGENT_INSTRUCTIONS, DEFAULT_MOTE_MEMORY } from '@agentmux/host/mote-model'
 import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { goalRoleGuidanceContract } from '@agentmux/core/goal-role-guidance'
 import { AGENT_LAUNCH_CONTEXT_BUDGET_BYTES } from '@agentmux/core/agent-prompt-budget'
 import type { WorkspaceRecord } from '../src/shared/contracts'
 
 vi.mock('electron', () => ({ nativeImage: {}, app: { getPath: () => _hygiene_fixturePath("not-used-by-this-test") } }))
-const readFault = vi.hoisted(() => ({ grow: false }))
+const readFault = vi.hoisted(() => ({ grow: false, soulReads: 0 }))
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return { ...actual, open: async (...args: Parameters<typeof actual.open>) => {
     const handle = await actual.open(...args)
+    if (String(args[0]).endsWith('/SOUL.md') && !(Number(args[1]) & actual.constants.O_CREAT)) readFault.soulReads++
     if (String(args[0]).endsWith('/AGENTS.md')) {
       const read = handle.read.bind(handle)
       handle.read = (async (...values: any[]) => {
@@ -393,6 +395,68 @@ it('keeps original memory available across actual private client process restart
   expect(await readFile(memory, 'utf8')).toBe(corrected)
 })
 
+it.each(['SOUL.md', 'BEHAVIOR.md'])('isolates unreadable %s from identity, input and other context', async file => {
+  const h = await fixture(), mote = await h.owner.ensureMote(h.workspace, 'launcher:bounded')
+  const directory = mote.physicalDirectoryPath!, path = join(directory, file)
+  const original = await readFile(path)
+  await writeFile(join(directory, 'MEMORY.md'), '[local](refs/help.md)')
+  for (const bytes of [Buffer.from([0xc3, 0x28]), Buffer.alloc(1024 * 1024 + 1, 65)]) {
+    await writeFile(path, bytes)
+    readFault.soulReads = 0
+    const prepared = await h.owner.prepareAgent(h.workspace, mote.id, { providerId: 'codex', sessionId: 'partial' })
+    expect(readFault.soulReads).toBe(1)
+    const { text: context } = composeAgentLaunchPrompt('Keep my question.', false, prepared.prompt, prepared.optionalContext)
+    expect(context).toContain('Keep my question.')
+    expect(prepared.snapshot.readError).toBeUndefined()
+    expect(prepared.snapshot.kind).toBe('mote')
+    expect(context).toContain(file)
+    expect(context).toContain(bytes.length > 2 ? 'at most 1024 KiB' : 'utf-8')
+    expect(context).toContain('refs/help.md')
+    expect(await readFile(path)).toEqual(bytes)
+  }
+  await writeFile(path, original)
+  expect(preparedContext(await h.owner.prepareAgent(h.workspace, mote.id, { providerId: 'codex', sessionId: 'repaired' })))
+    .not.toContain('could not be read')
+})
+
+it('keeps unconfirmed Wiki settings out of launch and respects an explicit repair', async () => {
+  const h = await fixture(), topic = await h.owner.ensure(h.workspace, 'launcher:wiki')
+  const directory = topic.physicalDirectoryPath!, state = join(directory, SCRATCH_TOPIC_WIKI_STATE_PATH)
+  await writeFile(join(directory, SCRATCH_TOPIC_WIKI_PATH), 'Local instruction')
+  const launch = async () => preparedContext(await h.owner.prepareAgent(h.workspace, topic.id, { providerId: 'codex', sessionId: 'wiki' }))
+  for (const broken of ['{', '{"enabled":"false"}']) {
+    await writeFile(state, broken)
+    const context = await launch()
+    const snapshot = await h.owner.read(h.workspace, topic.id)
+    expect(snapshot?.readError).toBeUndefined()
+    expect(snapshot?.wikiIssue).toContain(SCRATCH_TOPIC_WIKI_STATE_PATH)
+    expect(snapshot?.wiki?.enabled).toBe(false)
+    const { observeClientRpcSnapshot } = await import('../../host/src/snapshot-observation')
+    const rpc = await observeClientRpcSnapshot({ workspaces: [h.workspace] }, h.owner, { include: ['topics'] })
+    expect(rpc.topics?.find(record => record.topicId === topic.id)).not.toHaveProperty('wiki')
+    expect(rpc.unavailable?.some(issue => issue.message.includes(SCRATCH_TOPIC_WIKI_STATE_PATH))).toBe(true)
+    expect(context).toContain('enabled state are unknown')
+    expect(context).not.toContain('Local instruction')
+    expect(await readFile(state, 'utf8')).toBe(broken)
+  }
+  await h.owner.setWikiEnabled(h.workspace, topic.id, true)
+  expect(await launch()).toContain('Local instruction')
+})
+
+it('keeps a concurrent Topic body edit when saving a title', async () => {
+  const h = await fixture(), topic = await h.owner.ensure(h.workspace, 'launcher:concurrent')
+  const path = join(topic.physicalDirectoryPath!, 'topic.md')
+  h.owner.setNameAudit({ async run(_changes, apply) {
+    await writeFile(path, '# Original\nNew decision')
+    return apply()
+  } })
+  await expect(h.owner.renameTitle(h.workspace, topic.id, 'Later')).rejects.toThrow('changed')
+  expect(await readFile(path, 'utf8')).toBe('# Original\nNew decision')
+  await writeFile(path, '\uFEFF# Original\r\nNew decision')
+  expect((await new ScratchTopics().renameTitle(h.workspace, topic.id, 'Current $&')).title).toBe('Current $&')
+  expect(await readFile(path, 'utf8')).toBe('\uFEFF# Current $&\r\nNew decision')
+})
+
 // Multiple real CLI processes and Core discussions need a liveness deadline, separate from performance assertions.
 it('starts with blank Mote defaults, then carries public Files corrections across actual Core discussions', async () => {
   const { AgentMuxControlServer } = await import('../../../packages/core/src/public-rpc-server')
@@ -405,7 +469,7 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
   const h = await fixture(), mote = await h.owner.ensureMote(h.workspace, 'launcher:public-memory')
   const {homeZoneId,directoryIdentity}=await import('../src/shared/space-addresses')
   const zone = {zoneId:homeZoneId(directoryIdentity('local',mote.identityDirectoryPath!)),kind:'temporary',workspaceId:h.workspace.id,hostId:'local',directoryPath:mote.physicalDirectoryPath!}
-  const files = new WorkspaceFiles(id => ({id,kind:'local',label:'Private local',run:vi.fn(),exposeLoopbackPort:async port=>port,dispose:async()=>{}}))
+  const files = new WorkspaceFiles(id => ({id,kind:'local',label:'Private local',run:vi.fn(),dispose:async()=>{}}))
   const paths = new FilePathMutations({ directory: join(h.root, 'file-path-mutations'), noteLease: work => work(),
     files: new OrdinaryWorkspaceFiles({ helperPath: resolve('apps/desktop/resources/bin/agentmux-workspace-move') }) })
   const owner = new FileReadOwner({catalog:async()=>({zones:[zone],bindings:[]} as any),workspace:id=>id===h.workspace.id?h.workspace:undefined,topicForDirectory:(workspace,directory)=>h.owner.readForDirectory(workspace,directory),files,paths})
