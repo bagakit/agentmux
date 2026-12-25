@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AgentMuxCreationAuthority, inspectCreationSigner, parseOriginalCreationIdentity } from './agent-creation-authority.js'
 import { AgentMuxError } from './errors.js'
+import { whileBusy } from './session-lock.js'
 import { inspectSessionRuntimeBinding } from './agent-session-database.js'
 import type { SessionRuntimeAddress } from './runtime-address.js'
 import { parseSemanticRuntimeIdentity, readLegacyRuntimeIdentity, semanticRuntimeAuthority, type SemanticRuntimeLocation } from './legacy-runtime-address.js'
@@ -96,12 +97,20 @@ export async function retainedRuntimeAddress(location: SemanticRuntimeLocation, 
 
 /** Read-only installation preflight across the one-time data cutover. */
 export async function inspectInstalledRuntimeAddress(location: SemanticRuntimeLocation, environment?: Readonly<Record<string, string | undefined>>): Promise<string | null> {
-  const database = await inspectSessionRuntimeBinding(location.storePath)
-  if (database?.address) return database.address.runtimeId
+  return (await inspectInstalledRuntimeBinding(location, environment)).runtimeId
+}
+
+// Resolve both the original address and signer binding from one read. A writer can briefly
+// refuse admission during commit. Do not retry authorization, grant changes or service operations.
+export async function inspectInstalledRuntimeBinding(location: SemanticRuntimeLocation,
+  environment?: Readonly<Record<string, string | undefined>>) {
+  const database = await whileBusy(() => inspectSessionRuntimeBinding(location.storePath))
+  const binding = database?.address ?? null
+  if (binding) return { binding, runtimeId: binding.runtimeId }
   const prepared = !database && await prepareRuntimeAddress(location, environment)
-  if (prepared) return prepared.retained?.runtimeId ?? null
+  if (prepared) return { binding, runtimeId: prepared.retained?.runtimeId ?? null }
   const { retained, fromBackup, savedSigner } = await retainedAddress(location, database?.incarnation ?? null, environment)
-  return retained?.runtimeId ?? fromBackup?.runtimeId ?? savedSigner?.runtimeId ?? null
+  return { binding, runtimeId: retained?.runtimeId ?? fromBackup?.runtimeId ?? savedSigner?.runtimeId ?? null }
 }
 
 /** Transfer an existing address once, in the transaction establishing the Session database's address. */

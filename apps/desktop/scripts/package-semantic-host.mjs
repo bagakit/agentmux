@@ -173,6 +173,8 @@ export async function prepareSemanticHostReload(currentApp, candidateApp, ops = 
 
 /** Read the prepared namespace again; preparation is not permanent exit authority. */
 export async function inspectSemanticHostForInstall(plan, ops = operations) {
+  // The Store read can wait for a writer. Observe the live owner and process after that wait.
+  await checkAuthority(plan, plan.identity, ops)
   fail(await ops.source(plan.currentApp) === plan.originalSource, 'Another installation changed the App; its current Host is retained.')
   const identity = await ops.bootstrap(plan.currentApp, plan.runtimeDirectory)
   fail(identity.hostProcessId === plan.identity.hostProcessId && identity.storePath === plan.identity.storePath &&
@@ -182,7 +184,6 @@ export async function inspectSemanticHostForInstall(plan, ops = operations) {
   const row = assertSemanticHostOwner(plan.currentApp, identity, await ops.processRow(identity.hostProcessId), processes.nodeModes.find(mode => mode.pid === identity.hostProcessId))
   fail(row.birth === plan.owner.birth && row.command === plan.owner.command && row.uid === plan.owner.uid,
     'The original Semantic Host process changed before activation; no process was signalled.')
-  await checkAuthority(plan, identity, ops)
   return { processes, row }
 }
 

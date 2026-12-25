@@ -67,6 +67,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { observeSessionDatabaseNow, openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, promptMessageLocationSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
   canonicalSessionFile, sessionDatabaseFile, hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
 } from './agent-session-database.js'
+import { LOCK_ATTEMPTS, sqliteBusy, waitForSessionLock, whileBusy } from './session-lock.js'
 import type { SessionRuntimeAddress, SessionSignerReplacement } from './runtime-address.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { durableWriteFile, DurableWriteError } from './durable-write.js'
@@ -135,22 +136,6 @@ import type {
   AgentTurnUsage,
   RiskTier
 } from './types.js'
-// Individual text fields remain bounded; cumulative durable history is not a payload.
-/**
- * 锁重试的预算与退避。
- *
- * **退避必须带抖动，这不是可有可无的润色。** 定长退避会让所有等待者同步醒来、一起抢同一个
- * `open(wx)`，形成惊群：每一轮只有一个能进，其余全部原地再等一个整周期。实测（并发写同一份
- * store，持锁 10ms）：定长 10ms 在并发 60 时 60 个里有 9 个耗尽预算抛 BUSY、总耗时 1108ms；
- * 换成 5-15ms 抖动后 BUSY 归零，而且更快——710ms。抖动打散了醒来时刻，队列才真的排得动。
- *
- * 持锁时长这条尺子也别忘：写入走 durable write（fsync 文件 + fsync 父目录），实测约 10ms/次。
- * 也就是说重试间隔与持锁时长是同一个量级——这正是定长退避退化成惊群的原因。谁要把
- * durableWriteFile 改慢，或者把这里的退避改回定长，都得重新量一遍这组数。
- */
-const LOCK_ATTEMPTS = 300
-const LOCK_RETRY_MIN_MS = 5
-const LOCK_RETRY_JITTER_MS = 10
 
 export type AgentMuxRecoverableStopOperation = {
   daemonInstance: string
@@ -3334,44 +3319,6 @@ type AgentSessionStoreDocument = {
   retiredAgentSessions: AgentMuxRetiredAgentSession[]
 }
 
-/** SQLITE_BUSY: another connection holds the lock this step needs; nothing was applied. */
-function sqliteBusy(error: unknown): boolean {
-  return (error as { errcode?: unknown } | null)?.errcode === 5
-}
-
-/**
- * Repeat one side-effect-free read step while another connection holds the lock it needs. A
- * rollback-journal writer refuses new readers while it commits, from the first validation PRAGMA;
- * the writer's COMMIT already waits out readers, and a read waits out the writer on the same
- * budget. Only pure reads go through here: a write keeps its own single retry budget.
- */
-async function whileBusy<T>(step: () => T | Promise<T>, signal?: AbortSignal): Promise<T> {
-  for (let attempt = 1; ; attempt += 1) {
-    signal?.throwIfAborted()
-    try { return await step() } catch (error) {
-      // A failed cleanup leaves the original connection unconfirmed; opening another reader
-      // cannot confirm that release or make its failure disappear.
-      if (!sqliteBusy(error) || (error as { cleanup?: unknown[] } | null)?.cleanup?.length || attempt >= LOCK_ATTEMPTS) throw error
-      await delay(LOCK_RETRY_MIN_MS + Math.random() * LOCK_RETRY_JITTER_MS, signal)
-    }
-  }
-}
-
-function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
-  signal?.throwIfAborted()
-  return new Promise((resolve, reject) => {
-    const abort = (): void => {
-      clearTimeout(timer)
-      reject(signal?.reason)
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', abort)
-      resolve()
-    }, milliseconds)
-    signal?.addEventListener('abort', abort, { once: true })
-  })
-}
-
 export function defaultAgentMuxAgentSessionStorePath(): string {
   // The process that owns the durable location (the desktop, which knows Electron userData) tells every
   // other process — including the CLI each Agent runs — where the store lives. Core must not import Electron
@@ -6332,7 +6279,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         // A rollback-journal reader can briefly prevent COMMIT. SQLite keeps
         // this transaction active: yield for that reader, never replay mutation.
         if (!sqliteBusy(error) || !database.isTransaction || attempt + 1 >= LOCK_ATTEMPTS) throw error
-        await delay(LOCK_RETRY_MIN_MS + Math.random() * LOCK_RETRY_JITTER_MS, signal)
+        await waitForSessionLock(signal)
         signal?.throwIfAborted()
         if (!database.isTransaction) throw error
       }
@@ -6359,7 +6306,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         signal?.throwIfAborted()
         if (native.tryLock(handle.fd)) return handle
         if (attempt + 1 < attempts) {
-          await delay(LOCK_RETRY_MIN_MS + Math.random() * LOCK_RETRY_JITTER_MS, signal)
+          await waitForSessionLock(signal)
         }
       }
       throw new AgentMuxError('Agent Session store is busy. Retry the same operation.', 'AGENT_SESSION_STORE_BUSY')

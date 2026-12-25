@@ -331,8 +331,14 @@ export function sessionRuntimeAddress(db: DatabaseSync): SessionRuntimeAddress |
 /** Read only the published address, without constructing a Runtime or opening a writer. */
 export async function inspectSessionRuntimeBinding(path: string) {
   const db = await readCurrentSessionDatabase(path, { readOnly: true })
-  try { return db ? { incarnation: String(db.prepare('SELECT incarnation FROM identity').get()!.incarnation), address: sessionRuntimeAddress(db) } : null }
-  finally { db?.close() }
+  if (!db) return null
+  let binding
+  try {
+    binding = { incarnation: String(db.prepare('SELECT incarnation FROM identity').get()!.incarnation), address: sessionRuntimeAddress(db) }
+  } catch (error) { return closeAfterFailure(db, error) }
+  // Failure to release a reader is not a reason to open another one.
+  try { db.close() } catch (cause) { throw new Error('Session database reader close failed.', { cause }) }
+  return binding
 }
 
 export async function inspectSessionRuntimeAddress(path: string): Promise<SessionRuntimeAddress | null> {

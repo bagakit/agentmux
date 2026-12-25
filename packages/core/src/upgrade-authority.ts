@@ -1,10 +1,9 @@
 import { dirname } from 'node:path'
 import { AgentMuxCreationAuthority, agentCreationIntentDigest, agentSignerFingerprint, inspectCreationSigner, parseOriginalCreationIdentity } from './agent-creation-authority.js'
-import { inspectSessionRuntimeAddress } from './agent-session-database.js'
 import { inspectUpgradeDeviceAuthority } from './device-authority.js'
 import { AgentMuxError } from './errors.js'
 import { readLegacyRuntimeIdentity, type SemanticRuntimeLocation } from './legacy-runtime-address.js'
-import { inspectInstalledRuntimeAddress } from './runtime-address-initialization.js'
+import { inspectInstalledRuntimeBinding } from './runtime-address-initialization.js'
 
 /** Only opaque, purpose-specific comparisons leave the original Core. */
 export type UpgradeAuthoritySnapshot = {
@@ -29,8 +28,7 @@ export async function inspectUpgradeAuthority(location: SemanticRuntimeLocation,
   environment?: Readonly<Record<string, string | undefined>>): Promise<UpgradeAuthoritySnapshot> {
   try {
     const { storePath, stateDirectory } = location
-    const binding = await inspectSessionRuntimeAddress(storePath)
-    const runtimeId = binding?.runtimeId ?? await inspectInstalledRuntimeAddress(location, environment)
+    const { binding, runtimeId } = await inspectInstalledRuntimeBinding(location, environment)
     const legacy = binding ? null : await readLegacyRuntimeIdentity(location, environment ? { environment } : {})
     const saved = await inspectCreationSigner(stateDirectory)
     const seed = legacy?.creationIdentity
