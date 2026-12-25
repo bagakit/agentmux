@@ -79,3 +79,21 @@ it.each(['fresh', 'unknown', 'partial', 'lost-ack', 'unconfirmed', 'late'] as co
     expect(f.get()).toMatchObject({ phase: kind === 'fresh' ? 'rejected' : 'unknown', input: f.original.input })
     expect(f.submit).toHaveBeenCalledOnce()
   })
+
+it.each([
+  ['fresh', 'rejected'], ['unknown', 'unknown'], ['code-only', 'unknown'],
+  ['conflict', 'unknown'], ['partial', 'unknown'], ['ambiguous', 'unknown'], ['late', 'unknown']
+] as const)('a changed predecessor settles only an unclaimed Question (%s)', async (kind, phase) => {
+  const f = fixture(kind === 'unknown' ? 'unknown' : undefined)
+  const refusal = Object.assign(Error('predecessor changed'), {
+    code: 'AGENT_PROMPT_CONDITION_CHANGED', detail: kind === 'conflict' ? 'unknown' : undefined,
+    controlFailure: kind === 'code-only' ? undefined : {
+      disposition: kind === 'ambiguous' ? 'unknown' : 'not_applied', confirmedInputBytes: kind === 'partial' ? 1 : 0
+    }
+  })
+  if (kind === 'late') f.retain.mockImplementationOnce(f.retain.getMockImplementation()!).mockRejectedValueOnce(refusal)
+  else f.submit.mockRejectedValueOnce(refusal)
+  await expect(f.send()).rejects.toBe(refusal)
+  expect(f.get()).toMatchObject({ phase, input: f.original.input })
+  expect(f.submit).toHaveBeenCalledOnce()
+})

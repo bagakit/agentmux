@@ -389,6 +389,7 @@
     }
   },
   "checks": {
+    "input-outcome": "packages/core/test/input-outcome.test.ts",
     "control-listener-recovery": "packages/core/test/control-endpoint-publication.integration.test.ts",
     "main-native-identity": "packages/connectors/test/connection-api-consumer.test.ts",
     "native-collaboration-reading": "packages/core/test/codex-native-collaboration.test.ts",
@@ -943,5 +944,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "5dd6865ec99569de57e6cbdc1981a2906c7e64afeb30a8df64d6c2d29fa872b2"
+  "revision": "3c52bf1a92d2958132ab0665a9302984822359784157cab55f755d9292939df7"
 }

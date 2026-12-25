@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentMuxInteractionRequest } from '@agentmux/core'
+import type { AgentMuxInteractionOperationReceipt, AgentMuxInteractionRequest } from '@agentmux/core'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import { MobileApp } from '../src/MobileApp'
 import { mobileMemberSelection } from '../src/navigation/mobile-member-target'
@@ -77,11 +77,14 @@ it('opens the original multi-question form from Focus and locates only its unans
   expect(f.submit).not.toHaveBeenCalled()
 })
 
-it('keeps duplicate-SID tickets separate, reads the selected request again, and ties the answer to its exact receipt', async () => {
+it.each([['hook-written', 'confirmed'], ['connection-written', 'unknown']] as const)(
+  'keeps duplicate-SID tickets separate, reads the selected request again, and ties the answer to its exact receipt (%s)', async (delivery, phase) => {
   const f = source(), directory = catalog([region(original.hostId), region('remote')])
   f.client.forwardRpc = vi.fn().mockImplementation(async method => method === 'space.ls' ? { catalog: directory } : { catalog: directory, goals: [], unavailable: [] })
+  // Core maps the Hook's private connection-written stage to hook-written.
+  // Inject the private stage as an untrusted operation receipt for the negative case.
   f.respond.mockImplementation(async input => ({ agentSessionId: input.agentSessionId, operationId: input.operationId, expectedRequest: input.expectedRequest,
-    run: input.expectedRun, response: input.response, delivery: 'connection-written', nativeAdoption: 'unknown' }))
+    run: input.expectedRun, response: input.response, delivery: delivery as AgentMuxInteractionOperationReceipt['delivery'], nativeAdoption: 'unknown' }))
   const view = await mount(<MobileApp client={f.client} connection={{ state: 'connected', message: '已连接' }} platform={createBrowserPlatform()} />)
   await openPrimary(view.element, 'Focus')
   const cards = () => [...view.element.querySelectorAll<HTMLElement>('.mobile-needs-you-card')]
@@ -121,6 +124,7 @@ it('keeps duplicate-SID tickets separate, reads the selected request again, and 
   await act(async () => { f.emit({ type: 'agent-session', session: original }) })
   const receipt = await waitForElement<HTMLElement>(view.element, '[data-original-response]')
   expect(receipt.dataset.originalResponse).toBe(input.operationId)
-  expect(receipt.dataset.phase).toBe('confirmed')
+  expect(receipt.dataset.phase).toBe(phase)
+  expect(f.respond).toHaveBeenCalledOnce()
   expect(f.submit).not.toHaveBeenCalled()
 })

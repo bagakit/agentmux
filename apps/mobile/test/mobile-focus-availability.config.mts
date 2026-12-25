@@ -6,6 +6,11 @@ import base from './mobile-mote-default-entry.config.mts'
 
 const name = process.env.MOBILE_FOCUS_MUTATION, trace = process.env.MOBILE_FOCUS_TRACE
 const mutations: Record<string, { before: string; after: string; target: string }> = {
+  'cancel-early-preview': { before: 'finally { inFlight = false;', after: 'finally { clearTimeout(previewTimer); inFlight = false;', target: 'keeps the first title usable' },
+  'miss-late-admission': { before: 'if (awaitingAdmission && sameConnection?.()) startPreview()', after: '', target: 'resumes a due preview' },
+  'retarget-preview': { before: 'void readPreview(sameConnection)', after: 'void readPreview(client.captureControlConnection?.())', target: 'does not continue a title preview' },
+  'ignore-denial': { before: "if (code === 'CONTROL_PERMISSION_DENIED' ||", after: 'if (', target: 'does not continue a title preview' },
+  'observe-hidden-tickets': { before: '<MobileTicketVisibility.Provider value={focusActive}>', after: '<MobileTicketVisibility.Provider value={true}>', target: 'pauses .* idle Focus tickets|aborts an idle ticket inspection' },
   'omit-sdk-identity': { before: 'availableSession={focus && !row ? session : undefined}', after: 'availableSession={undefined}', target: 'distinguishes SDK-only conversations' },
   'duplicate-cold-retry': { before: '!showReadStatus && (!wide || !focusIssues.length)', after: '(!wide || !focusIssues.length)', target: 'distinguishes SDK-only conversations' },
   'wait-for-details': { before: 'const focusRows = preview?.agentPresentation ?? observation?.focusRows', after: 'const focusRows = observation?.focusRows', target: 'opens active titles|opens a cold Focus title' },
@@ -30,6 +35,6 @@ export default defineConfig({ ...base, cacheDir: resolve(import.meta.dirname, '.
     const record = { file, mutation: mutation ? name : null, applied: code !== source, originalSHA256: sha(readFileSync(file, 'utf8')), loadedSHA256: sha(code) }
     if (trace) appendFileSync(trace, JSON.stringify({ phase: 'loaded', ...record }) + '\n')
     return { code: code + '\n;globalThis.__mobileFocusAvailabilityLoaded ??= []; globalThis.__mobileFocusAvailabilityLoaded.push(' + JSON.stringify(record) + ');\n', map: null }
-  } }], test: { ...base.test, include: ['apps/mobile/test/mobile-focus-availability.test.tsx'], testNamePattern: name ? mutations[name]!.target : undefined,
+  } }], test: { ...base.test, include: ['apps/mobile/test/mobile-focus-availability.test.tsx', 'apps/mobile/test/mobile-hidden-directory-cost.test.tsx'], testNamePattern: name ? mutations[name]!.target : undefined,
     maxWorkers: 1, fileParallelism: false, testTimeout: 15000 }
 })

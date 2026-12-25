@@ -221,7 +221,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await read('mobileProductScene.holdPendingDelivery()')
   const waiting = await send(waitingBody, 'waiting')
   const waitingHistory = history(waiting)
-  await until(`document.querySelector(${JSON.stringify(`.mobile-send-status[data-original-operation=${JSON.stringify(waiting)}]`)})?.textContent.includes('正在保存这条消息…')`)
+  await until(`document.querySelector(${JSON.stringify(`.mobile-send-status[data-original-operation=${JSON.stringify(waiting)}]`)})?.textContent.includes('已请求发送，等待回执…')`)
   await read(`(()=>{
     const write = Storage.prototype.setItem
     window.inflightWorkfaceWrites = 0

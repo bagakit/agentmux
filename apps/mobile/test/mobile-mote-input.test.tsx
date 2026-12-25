@@ -1,8 +1,9 @@
 import { MOTE_INPUT_GUIDANCE } from '@agentmux/core/mote-input-source'
 import { composeAgentPrompt } from '@agentmux/core/agent-outbound-message'
+import { rpcResponseError } from '@agentmux/core/public-rpc-http'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentInputMoteSource } from '@agentmux/core'
+import type { AgentInputMoteSource, AgentMuxInteractionOperationReceipt } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { mobileQuestionKey } from '../src/conversation/question-replies'
 import { MobileApp } from '../src/MobileApp'
@@ -10,7 +11,7 @@ import { MobileConversationSurface } from '../src/conversation/MobileConversatio
 import { createLocalDrafts } from '../src/conversation/local-drafts'
 import { mobileMoteInputSource } from '../src/conversation/mote-input-source'
 import { createBrowserPlatform } from '../src/platform/browser'
-import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
+import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { acceptedPrompt, button, click, deferred, evidence, fixture, history, mount, mounted, paste, plainEnter, session } from './conversation-fixture'
 
 const sid = 'session-original', connected = { state: 'connected' as const, message: 'Connected' }
@@ -70,11 +71,67 @@ it('conditioned prompt retries retain the exact original operation and source ac
   expect(original.moteSource).toEqual(source)
   expect(original.agentMuxNote).toBe(MOTE_INPUT_GUIDANCE)
   expect(createLocalDrafts().attempts.get(JSON.stringify(['draft', sid]))).toMatchObject({ phase: 'unknown', moteSource: source })
+  await click(button(view.element, 'Send'))
+  expect(f.submit).toHaveBeenCalledOnce()
   await view.render(null)
   await view.render(surface(f, otherSource))
   await click(button(view.element, '重试发送'))
   expect(f.submit).toHaveBeenCalledTimes(2)
   expect(f.submit.mock.calls[1]![0]).toEqual(original)
+})
+
+it.each(['Enter', 'retry', 'Send'] as const)('replaces a refused member Enter only at the original Mote source on %s', async action => {
+  const f = fixture(), text = 'Member message'
+  const note = action === 'Send' ? 'Earlier frozen platform note' : MOTE_INPUT_GUIDANCE
+  if (action === 'Send') {
+    const local = createLocalDrafts(), key = JSON.stringify(['draft', sid])
+    local.drafts.set(key, text)
+    local.attempts.set(key, { operationId: 'never-requested', runId: 'run-original', draft: text,
+      phase: 'rejected', message: '', inputRequested: false, originalHostId: 'host-original', originalRuntimeId: 'original-runtime',
+      moteSource: source, agentMuxNote: note, request: { condition: { expectedRun: { runId: 'run-original' }, afterSubmissionId: null },
+        execution: 'default', explicit: false, runtimeId: 'original-runtime' } })
+    await local.save()
+  }
+  f.submit.mockRejectedValueOnce(rpcResponseError({ jsonrpc: '2.0', id: 1, error: {
+    code: -32000, message: 'Refused before admission.',
+    data: { code: action === 'Send' ? 'AGENT_TURN_END_UNCONFIRMED' : 'AGENT_PROMPT_CONDITION_CHANGED',
+      controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }
+  } }))
+  const view = await mount(surface(f, source))
+  if (action !== 'Send') await paste(view.element, text)
+  await plainEnter(view.element)
+  const [first] = f.submit.mock.calls[0]!
+  expect(first).toMatchObject({ execution: 'default', afterSubmissionId: null, moteSource: source, agentMuxNote: note })
+  const current = { ...session(), promptCompletionAdmission: {
+    operationId: 'other-phase', submissionId: 'other-input', startByte: 0, endByte: 5, acknowledged: true as const
+  } }
+  await act(async () => f.emit({ type: 'agent-session', session: current }))
+  const resend = () => action === 'Enter' ? plainEnter(view.element) : click(button(view.element, action === 'Send' ? 'Send' : '重试发送'))
+  const changed = { ...source, regionId: otherSource.regionId }
+  if (action === 'Enter') {
+    const reading = deferred<typeof current>()
+    vi.mocked(f.client.readAgentSession).mockReturnValueOnce(reading.promise)
+    await resend()
+    await view.render(surface(f, changed))
+    await act(async () => reading.resolve(current))
+  } else {
+    await view.render(surface(f, changed))
+    await resend()
+  }
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(prompt()).toMatchObject({ operationId: first.operationId, phase: 'rejected', draft: first.prompt, moteSource: source })
+  await view.render(surface(f, { ...source }))
+  expect(f.submit).toHaveBeenCalledOnce()
+  await resend()
+  expect(f.submit).toHaveBeenCalledTimes(2)
+  const [next] = f.submit.mock.calls[1]!
+  expect(next.operationId).not.toBe(first.operationId)
+  expect(next).toMatchObject({ agentSessionId: sid, expectedRun: first.expectedRun, prompt: first.prompt,
+    moteSource: source, agentMuxNote: first.agentMuxNote, ...(action === 'Send'
+      ? { execution: 'immediate', admissionIntent: { kind: 'manual-actor' } }
+      : { execution: 'default', afterSubmissionId: 'other-input' }) })
+  expect(record().attempts).toContainEqual([JSON.stringify(['refused-prompt', sid, first.operationId]),
+    expect.objectContaining({ phase: 'rejected', moteSource: source, agentMuxNote: first.agentMuxNote })])
 })
 
 it('a legacy unknown prompt never acquires a new navigation source when explicitly retried', async () => {
@@ -258,6 +315,232 @@ it.each([source, undefined])('a cold refused permission retry keeps its entire o
   expect(f.respond).toHaveBeenCalledExactlyOnceWith(original)
 })
 
+async function openSyncQuestion() {
+  const f = fixture(), original = session()
+  original.pendingInteraction = { request: { kind: 'question', agentSessionId: sid, id: 'original-question',
+    evidence: { ...evidence, source: 'acp', acpAdapterId: 'original-adapter', acpSessionId: 'original-session' },
+    questions: [{ id: 'topic', prompt: 'Choose a topic', options: [{ id: 'first', label: 'First topic' }, { id: 'second', label: 'Second topic' }] }] } }
+  f.sessions.set(sid, original)
+  const inspect = vi.fn<AgentMuxHostedClient['inspectAgentInteractionOperation']>()
+  f.client.inspectAgentInteractionOperation = inspect
+  const view = await mount(surface(f, source))
+  return { f, original, view, inspect }
+}
+
+it('only reuses the refused operation when retrying the same answer without a remount', async () => {
+  const { f, view } = await openSyncQuestion()
+  f.respond.mockRejectedValue(Object.assign(new Error('Original denied'), { code: 'UNKNOWN_AGENT_INTERACTION',
+    detail: 'interaction_unclaimed', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }))
+  for (const label of ['First topic', 'First topic', 'Second topic']) {
+    await click(button(view.element, label))
+    await vi.waitFor(() => expect(button(view.element, label).disabled).toBe(false))
+  }
+  const inputs = f.respond.mock.calls.map(([input]) => input)
+  expect(inputs).toHaveLength(3)
+  expect(inputs[1]).toEqual(inputs[0])
+  expect(inputs[2]!.operationId).not.toBe(inputs[0]!.operationId)
+  expect(record().responses.map(([, r]) => r.original?.input)).toEqual([inputs[0], inputs[2]])
+})
+
+async function savedSyncQuestion() {
+  const { f, original, view, inspect } = await openSyncQuestion()
+  f.respond.mockImplementationOnce(async input => ({ agentSessionId: sid, operationId: input.operationId, run: input.expectedRun,
+    expectedRequest: input.expectedRequest, response: input.response, delivery: 'saved', nativeAdoption: 'unknown' }))
+  await click(button(view.element, 'First topic'))
+  const input = f.respond.mock.calls[0]![0], receipt = await f.respond.mock.results[0]!.value as AgentMuxInteractionOperationReceipt
+  expect(input.moteSource).toEqual(source)
+  expect(view.element.textContent).toContain('继续发送原答复')
+  expect(button(view.element, 'Second topic').disabled).toBe(true)
+  return { f, original, view, input, receipt, inspect }
+}
+
+it.each(['saved', 'unknown'] as const)('keeps the synchronous %s receipt observed before a late initial transport refusal', async delivery => {
+  const { f, view, inspect } = await openSyncQuestion()
+  const held = deferred<AgentMuxInteractionOperationReceipt>()
+  f.respond.mockReturnValueOnce(held.promise)
+  await click(button(view.element, 'First topic'))
+  const input = f.respond.mock.calls[0]![0]
+  inspect.mockResolvedValueOnce({ agentSessionId: sid, operationId: input.operationId, run: input.expectedRun,
+    expectedRequest: input.expectedRequest, response: input.response, delivery, nativeAdoption: 'unknown' })
+  await click(button(view.element, '查询答复结果'))
+  await act(async () => held.reject(Object.assign(new Error('Late first refusal'), { code: 'CONTROL_FORBIDDEN' })))
+  expect(record().responses[0]?.[1].phase).toBe('unknown')
+  expect(button(view.element, 'Second topic').disabled).toBe(true)
+  expect(view.element.textContent).not.toContain('Late first refusal')
+  expect(view.element.textContent?.includes('继续发送原答复')).toBe(delivery === 'saved')
+  expect(f.respond).toHaveBeenCalledOnce()
+})
+
+it('does not resume the saved answer when a peer already replaced the device record before the click', async () => {
+  const { f, view, inspect, receipt } = await savedSyncQuestion()
+  const peer = new DeviceWorkfaceStore(() => localStorage)
+  await peer.replaceBackup(emptyDeviceWorkface())
+  inspect.mockResolvedValue(receipt)
+  await click(button(view.element, '继续发送原答复'))
+  expect(f.respond).toHaveBeenCalledOnce()
+  expect(view.element.textContent).toContain('设备记录已替换')
+  expect(view.element.textContent).not.toContain('继续发送原答复')
+  await click(button(view.element, '查询答复结果'))
+  expect(inspect).toHaveBeenCalledOnce()
+  expect(f.respond).toHaveBeenCalledOnce()
+  expect(peer.snapshot().record.conversation.responses).toHaveLength(0)
+})
+
+it('selects the inspected saved answer over a newer competing unknown after reopening', async () => {
+  const { f, view, input, receipt, inspect } = await savedSyncQuestion()
+  await view.render(<div />)
+  const backup = getDeviceWorkface().snapshot().record
+  const other = { ...input, operationId: 'competing-operation', response: { kind: 'question' as const,
+    requestId: input.expectedRequest.id, outcome: 'answered' as const, answers: [{ questionId: 'topic', optionId: 'second' }] } }
+  backup.conversation.responses.push([JSON.stringify([sid, input.expectedRun.runId, input.expectedRequest.id, other.operationId]),
+    { phase: 'unknown', original: { input: other, runtimeId: 'original-runtime', hostId: 'host-original' } }])
+  await getDeviceWorkface().replaceBackup(backup)
+  await view.render(surface(f, source))
+  const originalStatus = () => view.element.querySelector<HTMLElement>(`[data-original-response="${input.operationId}"]`)!
+  inspect.mockResolvedValue(receipt)
+  f.respond.mockResolvedValueOnce({ ...receipt, delivery: 'acp-acknowledged' })
+  await click(button(originalStatus(), '查询答复结果'))
+  expect(originalStatus().closest('[data-request-id]')).not.toBeNull()
+  const review = originalStatus().querySelector('details')!
+  expect(review.open).toBe(false)
+  expect(review.querySelector('summary')?.textContent).toBe('查看原答复')
+  await act(async () => review.querySelector('summary')!.click())
+  expect(review.open).toBe(true)
+  expect(review.querySelector('pre')?.textContent).toBe('First topic')
+  expect(f.respond).toHaveBeenCalledOnce()
+  await click(button(originalStatus(), '继续发送原答复'))
+  expect(f.respond.mock.calls).toEqual([[input], [input]])
+  expect(record().responses.find(([, value]) => value.original?.input.operationId === input.operationId)?.[1].phase).toBe('confirmed')
+  expect(record().responses.find(([, value]) => value.original?.input.operationId === other.operationId)?.[1].phase).toBe('unknown')
+  expect(button(view.element, 'Second topic').disabled).toBe(true)
+})
+
+it('keeps malformed imported synchronous answers readable by operation without rendering untrusted answer payloads', async () => {
+  const { f, view, input, inspect } = await savedSyncQuestion()
+  await view.render(<div />)
+  const backup = getDeviceWorkface().snapshot().record
+  backup.conversation.responses = [{ answers: {} }, { answers: [null, { questionId: 'topic', text: {} }] },
+    { answers: [{ questionId: 'topic', optionId: 'first' }] }].map((body, index) => {
+    const operationId = 'old-answer-' + index
+    const expectedRequest = { ...input.expectedRequest, questions: [{ id: 'topic', title: {}, options: {} }] }
+    const malformed = { ...input, expectedRequest, operationId, response: { ...input.response, ...body } } as unknown as typeof input
+    return [JSON.stringify([sid, input.expectedRun.runId, input.expectedRequest.id, operationId]),
+      { phase: 'unknown', original: { input: malformed, runtimeId: 'original-runtime', hostId: 'host-original' } }]
+  })
+  await getDeviceWorkface().replaceBackup(backup)
+  await view.render(surface(f, source))
+  inspect.mockResolvedValue(null)
+  const entries = view.element.querySelectorAll<HTMLElement>('[data-original-response]')
+  expect(entries).toHaveLength(3)
+  for (const entry of entries) await click(button(entry, '查询答复结果'))
+  expect(inspect.mock.calls.map(([key]) => key.operationId)).toEqual(['old-answer-0', 'old-answer-1', 'old-answer-2'])
+  expect(view.element.textContent).not.toContain('继续发送原答复')
+  expect(f.respond).toHaveBeenCalledOnce()
+})
+
+it('joins only the frozen synchronous answer and keeps an earlier inspection confirmation over a late dispatch error', async () => {
+  const { f, view, input, receipt, inspect } = await savedSyncQuestion()
+  await view.render(surface(f, otherSource))
+  const held = deferred<AgentMuxInteractionOperationReceipt>()
+  inspect.mockResolvedValueOnce(receipt).mockResolvedValueOnce({ ...receipt, delivery: 'acp-acknowledged' })
+  f.respond.mockReturnValueOnce(held.promise)
+  const resume = button(view.element, '继续发送原答复')
+  await act(async () => { resume.click(); resume.click() })
+  expect(f.respond.mock.calls).toEqual([[input], [input]])
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ agentSessionId: sid, operationId: input.operationId })
+  await click(button(view.element, '查询答复结果'))
+  await act(async () => held.reject(Object.assign(new Error('Late refusal'), { code: 'CONTROL_FORBIDDEN' })))
+  expect(record().responses).toHaveLength(1)
+  expect(record().responses[0]?.[1]).toMatchObject({ phase: 'confirmed', original: { input } })
+  expect(view.element.textContent).toContain('答复已送达')
+  expect(view.element.textContent).not.toContain('继续发送原答复')
+  expect(view.element.textContent).not.toContain('Late refusal')
+})
+
+it('requires a live matching saved question receipt on every explicit continuation', async () => {
+  const { f, view, input, receipt, inspect } = await savedSyncQuestion()
+  for (const changed of [null, { ...receipt, operationId: 'foreign-operation' },
+    { ...receipt, response: { kind: 'question' as const, requestId: receipt.expectedRequest.id, outcome: 'answered' as const,
+      answers: [{ questionId: 'topic', optionId: 'second' }] } }]) {
+    inspect.mockResolvedValueOnce(changed).mockResolvedValueOnce(receipt)
+    await click(button(view.element, '继续发送原答复'))
+    expect(view.element.textContent).not.toContain('继续发送原答复')
+    expect(f.respond).toHaveBeenCalledOnce()
+    expect(record().responses[0]?.[1]).toMatchObject({ phase: 'unknown', original: { input } })
+    await click(button(view.element, '查询答复结果'))
+  }
+})
+
+it.each(['unknown', 'completed'] as const)('stays read-only after a saved question reports %s even if an older saved observation follows', async state => {
+  const { f, view, receipt, inspect } = await savedSyncQuestion()
+  inspect.mockResolvedValueOnce(state === 'unknown' ? { ...receipt, delivery: 'unknown' } : { ...receipt, nativeCompleted: evidence })
+    .mockResolvedValueOnce(receipt)
+  await click(button(view.element, '继续发送原答复'))
+  await click(button(view.element, '查询答复结果'))
+  expect(view.element.textContent).not.toContain('继续发送原答复')
+  expect(button(view.element, 'Second topic').disabled).toBe(true)
+  expect(f.respond).toHaveBeenCalledOnce()
+})
+
+it('keeps an interrupted synchronous answer inspectable after a continuation is refused', async () => {
+  const { f, view, receipt, inspect } = await savedSyncQuestion()
+  inspect.mockResolvedValueOnce(receipt)
+  f.respond.mockRejectedValueOnce(Object.assign(new Error('Current authority lost'), { code: 'CONTROL_FORBIDDEN' }))
+  await click(button(view.element, '继续发送原答复'))
+  expect(record().responses[0]?.[1].phase).toBe('unknown')
+  expect(button(view.element, 'Second topic').disabled).toBe(true)
+  expect(view.element.textContent).not.toContain('继续发送原答复')
+  inspect.mockResolvedValueOnce({ ...receipt, delivery: 'acp-acknowledged' })
+  await click(button(view.element, '查询答复结果'))
+  expect(record().responses[0]?.[1].phase).toBe('confirmed')
+  expect(f.respond).toHaveBeenCalledTimes(2)
+})
+
+it.each(['inspect', 'continue'] as const)('ignores a late %s read after reconnecting the same client to the same Runtime', async action => {
+  const { f, view, input, receipt, inspect } = await savedSyncQuestion()
+  let epoch = 1
+  f.client.captureControlConnection = () => {
+    const captured = epoch
+    return () => epoch === captured
+  }
+  const held = deferred<AgentMuxInteractionOperationReceipt>()
+  inspect.mockReturnValueOnce(held.promise).mockResolvedValueOnce(receipt)
+  await click(button(view.element, action === 'inspect' ? '查询答复结果' : '继续发送原答复'))
+  expect(inspect).toHaveBeenCalledOnce()
+  epoch++
+  if (action === 'inspect') {
+    await click(button(view.element, '查询答复结果'))
+    expect(inspect).toHaveBeenCalledTimes(2)
+  }
+  await act(async () => held.resolve(action === 'inspect' ? { ...receipt, delivery: 'unknown' } : receipt))
+  expect(f.respond).toHaveBeenCalledOnce()
+  expect(record().responses[0]?.[1]).toMatchObject({ phase: 'unknown', original: { input } })
+  f.respond.mockResolvedValueOnce({ ...receipt, delivery: 'acp-acknowledged' })
+  inspect.mockResolvedValueOnce(receipt)
+  await click(button(view.element, '继续发送原答复'))
+  expect(f.respond.mock.calls).toEqual([[input], [input]])
+  expect(record().responses[0]?.[1].phase).toBe('confirmed')
+})
+
+it('stops the saved answer before dispatch on a changed Run or a connection replaced during the receipt check', async () => {
+  const { f, original, view, input, receipt, inspect } = await savedSyncQuestion()
+  vi.mocked(f.client.readAgentSession).mockResolvedValueOnce({ ...original, run: { runId: 'replacement-run' } })
+  await click(button(view.element, '继续发送原答复'))
+  expect(f.respond).toHaveBeenCalledOnce()
+  expect(inspect).not.toHaveBeenCalled()
+  const held = deferred<AgentMuxInteractionOperationReceipt>()
+  inspect.mockReturnValueOnce(held.promise)
+  await click(button(view.element, '继续发送原答复'))
+  expect(inspect).toHaveBeenCalledOnce()
+  await view.render(<MobileConversationSurface client={null} agentSessionId={sid} platform={platform}
+    connection={{ state: 'unavailable', message: 'Disconnected' }} />)
+  await act(async () => held.resolve(receipt))
+  await view.render(surface(f, source))
+  expect(f.respond).toHaveBeenCalledOnce()
+  expect(record().responses[0]?.[1]).toMatchObject({ phase: 'unknown', original: { input } })
+  expect(button(view.element, '查询答复结果')).toBeDefined()
+})
+
 async function openPermission(delivery: 'saved' | 'unknown') {
   const f = fixture(), original = session()
   original.pendingInteraction = { request: { kind: 'permission', agentSessionId: sid, id: 'original-permission',
@@ -285,6 +568,7 @@ async function openPermission(delivery: 'saved' | 'unknown') {
     nativeAdoption: 'unknown' as const, nativeCompleted: evidence }
   expect(input.moteSource).toEqual(source)
   expect(view.element.textContent).toContain(delivery === 'saved' ? '答复已保存' : '还没确认答复是否送达')
+  expect(view.element.textContent).not.toContain('继续发送原答复')
   expect(view.element.textContent).not.toContain('这个请求已完成')
   expect(view.element.querySelector('[data-request-id="original-permission"]')?.getAttribute('data-completed')).toBe('false')
   return { f, inspect, original, app, view, input, exact }

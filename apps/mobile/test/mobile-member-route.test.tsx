@@ -199,3 +199,20 @@ it.skipIf(process.env.MOBILE_MEMBER_REOPEN === '1')('an actual external associat
  await expect(member.client.readAgentConversation({hostId:'local',agentSessionId:sid})).rejects.toMatchObject({code:'SPACE_MEMBER_EXTERNAL_COORDINATOR'})
  expect(member.client.submitAgentPrompt).toBeUndefined();expect(local).not.toHaveBeenCalled();expect(input).not.toHaveBeenCalled()
 })
+
+it.each(['source', 'member'] as const)('invalidates a pending member inspection when the %s connection ends', async side => {
+  const f = await createSpaceSessionsFixture(cleanups), sid = 'member-inspection'
+  await f.b.put(sid)
+  const original = await f.d.put(sid)
+  const admission = await f.admit('D-in-B', f.d.owner.runtimeId, sid, 'member-inspection-C')
+  await f.b.spatial.settleAgentOpen(admission.requestId, original, {})
+  const source = await sourceClient(f.b.server.path, sid)
+  const { catalog } = await source.forwardRpc!('space.ls', { target: { spaceId: f.reference.spaceId } })
+  const { client } = await connectMobileMember(source, mobileMemberSelection(source, catalog, sid)!)
+  cleanups.push(() => client.dispose())
+  await client.connect!()
+  const current = client.captureControlConnection!()
+  expect(current()).toBe(true)
+  await (side === 'member' ? client : source).dispose()
+  expect(current()).toBe(false)
+})

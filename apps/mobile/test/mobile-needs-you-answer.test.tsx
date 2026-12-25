@@ -138,7 +138,7 @@ describe('the one-tap answer on a needs-you ticket', () => {
     f.respond.mockImplementation(async input => receipt(input, 'bytes-accepted'))
     const view = await mount(<MobileLocalDraftsOwner><MobileNeedsYouAnswer client={f.client} connected agentSessionId="waiting"
       heading={() => null} onAnswered={vi.fn()} onOpen={vi.fn()} /></MobileLocalDraftsOwner>)
-    expect(f.client.readAgentSession).toHaveBeenCalledExactlyOnceWith('waiting')
+    expect(f.client.readAgentSession).toHaveBeenCalledExactlyOnceWith('waiting', expect.objectContaining({ signal: expect.any(AbortSignal) }))
     await click(button(view.element, '方案 2'))
     expect(f.client.readAgentSession).toHaveBeenCalledTimes(2)
     expect(f.respond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: 'waiting',
@@ -344,7 +344,7 @@ describe('the one-tap answer on a needs-you ticket', () => {
 
   it('keeps focus but never carries a chosen option into a new request that reuses its choice id', async () => {
     const f = await focus(permission()), pending = deferred<AgentMuxInteractionOperationReceipt>()
-    f.respond.mockRejectedValueOnce(Object.assign(new Error('The original request closed.'), { code: 'UNKNOWN_AGENT_INTERACTION' }))
+    f.respond.mockRejectedValueOnce(Object.assign(new Error('The original request closed.'), { code: 'UNKNOWN_AGENT_INTERACTION', detail: 'interaction_unclaimed', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }))
       .mockImplementationOnce(() => pending.promise)
     await click(f.choice('允许本次'))
     await vi.waitFor(() => expect(f.card.querySelector('.mobile-ticket-answer__issue')).not.toBeNull())
@@ -395,6 +395,16 @@ describe('the one-tap answer on a needs-you ticket', () => {
     expect(f.respond).toHaveBeenCalledTimes(1)
   })
 
+  it.each([undefined, { disposition: 'not_applied', confirmedInputBytes: 0 }])(
+    'keeps the answer frozen if the Provider lost the request after Core reservation (%j)', async controlFailure => {
+    const f = await focus(permission())
+    f.respond.mockRejectedValueOnce(Object.assign(new Error('Request changed during settlement'), { code: 'UNKNOWN_AGENT_INTERACTION', controlFailure }))
+    await click(f.choice('允许本次'))
+    await vi.waitFor(() => expect(f.card.querySelector('.mobile-ticket-answer')?.getAttribute('data-phase')).toBe('unknown'))
+    expect(f.card.querySelector('.mobile-ticket-answer__choices')).toBeNull()
+    expect(f.respond).toHaveBeenCalledOnce()
+  })
+
   it('treats a thrown transport failure as unknown, and an explicit Core rejection as retryable', async () => {
     const lost = await focus(permission())
     lost.respond.mockRejectedValue(new Error('socket closed'))
@@ -404,10 +414,14 @@ describe('the one-tap answer on a needs-you ticket', () => {
     for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() }
     localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
     const refused = await focus(permission())
-    refused.respond.mockRejectedValueOnce(Object.assign(new Error('The exact original interaction request changed.'), { code: 'UNKNOWN_AGENT_INTERACTION' }))
+    refused.respond.mockRejectedValueOnce(Object.assign(new Error('The exact original interaction request changed.'), { code: 'UNKNOWN_AGENT_INTERACTION', detail: 'interaction_unclaimed', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }))
     await click(refused.choice('允许本次'))
     await vi.waitFor(() => expect(refused.card.querySelector('.mobile-ticket-answer__issue')?.textContent).toBe('没能答复，可以再试一次'))
     expect(refused.choice('允许本次').disabled).toBe(false)
+    await click(refused.choice('拒绝'))
+    const inputs = refused.respond.mock.calls.map(([input]) => input)
+    expect(inputs).toHaveLength(2)
+    expect(inputs[1]!.operationId).not.toBe(inputs[0]!.operationId)
   })
 
   it.each(['confirmed', 'unknown', 'rejected'] as const)('settles an original %s answer after its ticket unmounts', async outcome => {
@@ -418,7 +432,7 @@ describe('the one-tap answer on a needs-you ticket', () => {
     expect(original.phase).toBe('sending')
     await f.show(false)
     await act(async () => {
-      if (outcome === 'rejected') pending.reject(Object.assign(new Error('request closed'), { code: 'UNKNOWN_AGENT_INTERACTION' }))
+      if (outcome === 'rejected') pending.reject(Object.assign(new Error('request closed'), { code: 'UNKNOWN_AGENT_INTERACTION', detail: 'interaction_unclaimed', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }))
       else pending.resolve(receipt(input, outcome === 'confirmed' ? 'hook-written' : 'unknown'))
     })
     await vi.waitFor(() => expect(original.phase).toBe(outcome))

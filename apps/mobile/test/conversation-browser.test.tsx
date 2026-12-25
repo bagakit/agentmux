@@ -1,7 +1,6 @@
 import { fixtureFileUrl } from '../../../test/fixture-values.mjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBrowserPlatform, openBrowserHttpLink } from '../src/platform/browser'
-import { deliveryOutcome } from '../src/conversation/delivery'
 
 const originalCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
 afterEach(() => {
@@ -90,18 +89,5 @@ describe('explicit mobile browser IO and delivery classification', () => {
     expect(document.querySelector('textarea')).toBeNull(); expect(document.activeElement).toBe(original)
     expect(document.getSelection()!.toString()).toBe('文与选')
     expect(document.body.textContent).toBe('原文与选区')
-  })
-  it('requires an authoritative nonapplication fact; a stale post-admission error remains unknown', () => {
-    expect(deliveryOutcome({ code: 'AGENT_PROMPT_INPUT_NOT_APPLIED', detail: 'not_applied' }, 'prompt')).toBe('unknown')
-    expect(deliveryOutcome({ code: 'AGENT_INTERACTION_PENDING' }, 'prompt')).toBe('unknown')
-    expect(deliveryOutcome({ code: 'AGENT_PROMPT_SUBMISSION_STATE_INVALID' }, 'prompt')).toBe('unknown')
-    expect(deliveryOutcome({ code: 'AGENT_PROMPT_SUBMISSION_RECEIPT_MISMATCH' }, 'prompt')).toBe('unknown')
-    expect(deliveryOutcome({ code: 'INVALID_AGENT_PROMPT' }, 'prompt')).toBe('rejected')
-    expect(deliveryOutcome({ code: 'INVALID_AGENT_INTERACTION_RESPONSE' }, 'interaction')).toBe('rejected')
-    expect(deliveryOutcome({ code: 'CTXMUX_input_cursor_mismatch', detail: 'not_applied' }, 'prompt')).toBe('unknown')
-    expect(deliveryOutcome({ code: 'CTXMUX_input_cursor_mismatch', detail: 'not_applied' }, 'interaction')).toBe('rejected')
-    expect(deliveryOutcome({ code: 'STALE_AGENT_SESSION' }, 'prompt')).toBe('unknown')
-    expect(deliveryOutcome({ code: 'INVALID_AGENT_PROMPT', detail: 'unknown' }, 'prompt')).toBe('unknown')
-    expect(deliveryOutcome(new Error('socket closed'), 'prompt')).toBe('unknown')
   })
 })

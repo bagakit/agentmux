@@ -198,7 +198,7 @@ sessions.push(claude)
 if (focusAvailabilityFixture) {
   const now = Date.now()
   sessions.forEach((session, index) => {
-    session.createdAt = now - (index + 1) * 3_600_000
+    session.createdAt = now - Math.max(1, index) * 3_600_000
     session.updatedAt = now
   })
 }
@@ -1245,6 +1245,6 @@ function Scene() {
   if (connectScene) return <MobileApp key={'connect-' + connectScene.state + String(connectScene.paired)} client={null} connection={connectScene} platform={platform}
     connectionPanel={connectScene.paired === false ? undefined : connectScene.state === 'unavailable' ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button">重新检查连接</button></> : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} />
   const app = <MobileApp key={densityMount} restoreWorkface={restoreGoalDecision || attachmentDraftFixture || restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture || agentOperationDetailsFixture} client={unconfirmedClient ? null : alternateReload ? alternateReloadClient : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={snapshotScene ? gatewayObservation : webUpdateScene ? webUpdateObservation : null} />
-  return webUpdateScene ? <MobileWebUpdateSafetyProvider verifyConnection={verifyWebUpdateConnection}>{app}{topicReloadFixture && <TopicReloadUpdateControl />}</MobileWebUpdateSafetyProvider> : app
+  return webUpdateScene || pendingDeliveryFixture ? <MobileWebUpdateSafetyProvider verifyConnection={verifyWebUpdateConnection}>{app}{topicReloadFixture && <TopicReloadUpdateControl />}</MobileWebUpdateSafetyProvider> : app
 }
 createRoot(document.getElementById('root')!).render(<Scene />)

@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Window } from 'happy-dom'
 import type { AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationReceipt, AgentProvider, AgentProviderSessionHistoryObservation, AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
 import { requestRelativeConversationView } from '@agentmux/core/conversation'
+import { AgentMuxError } from '../../../packages/core/src/errors'
 import { loadAgentSessions } from '../../../packages/core/src/agent-session-store'
 import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
@@ -617,7 +618,7 @@ it('an authenticated Mobile response lost after the real Hook write survives rem
   expect(respond).toHaveBeenCalledOnce(); expect(h.inner.kernel.input).not.toHaveBeenCalled()
 }, 15000)
 
-async function acpConsumerFixture() {
+async function acpConsumerFixture(kind: 'permission' | 'question' = 'permission') {
   const h = await rpcOwnerFixture([OPERATION_SESSION_ID]); closes.push(h.close)
   vi.spyOn(h.client, 'connect').mockResolvedValue()
   // Unrelated activity probes cannot consume the deliberate dispatch-await race.
@@ -630,9 +631,12 @@ async function acpConsumerFixture() {
   const decisions: Array<{ requestId: string; decision: unknown }> = []
   const binding: AgentMuxAcpBinding = { adapterId: 'mobile-controlled-adapter', sessionId: 'mobile-original-acp',
     onEvent(listener) { receive = listener; return () => { receive = undefined } },
-    async respondPermission(requestId, decision, signal) { signal.throwIfAborted(); decisions.push({ requestId, decision }) }, async close() {} }
+    async respondPermission(requestId, decision, signal) { signal.throwIfAborted(); decisions.push({ requestId, decision }) },
+    async respondQuestion(requestId, decision, signal) { signal.throwIfAborted(); decisions.push({ requestId, decision }) }, async close() {} }
   await h.client.bindAcp(OPERATION_SESSION_ID, binding)
-  receive!({ type: 'permission', requestId: 'mobile-acp-request', title: 'Original ACP permission',
+  receive!(kind === 'question' ? { type: 'question', requestId: 'mobile-acp-question',
+    questions: [{ id: 'weekday', prompt: 'Choose a weekday', options: [{ id: 'tue', label: 'Tuesday' }, { id: 'wed', label: 'Wednesday' }] }] }
+    : { type: 'permission', requestId: 'mobile-acp-request', title: 'Original ACP permission',
     options: [{ id: 'allow', label: 'Allow original ACP', kind: 'allow-once' }, { id: 'deny', label: 'Deny original ACP', kind: 'reject-once' }] })
   const request = await vi.waitFor(() => {
     const observed = h.client.agentSession(OPERATION_SESSION_ID).pendingInteraction?.request
@@ -641,6 +645,70 @@ async function acpConsumerFixture() {
   })
   return { ...h, binding, decisions, request }
 }
+
+it.each(['AGENT_INTERACTION_UNSUPPORTED', 'INVALID_AGENT_INTERACTION_RESPONSE', 'UNKNOWN_AGENT_INTERACTION', 'CONTROL_PERMISSION_DENIED'])(
+  'retains the reserved answer after an adapter records the decision then fails with %s', async code => {
+    const h = await acpConsumerFixture('question')
+    const accept = h.binding.respondQuestion!.bind(h.binding)
+    vi.spyOn(h.binding, 'respondQuestion').mockImplementation(async (...args) => {
+      await accept(...args)
+      throw new AgentMuxError('Adapter lost the settlement', code, 'not_applied', { disposition: 'not_applied', confirmedInputBytes: 0 })
+    })
+    const transport = await authenticatedConsumer(h.client, h.root, OPERATION_SESSION_ID)
+    const view = await mount(transport.surface())
+    await vi.waitFor(() => expect(view.element.querySelector(`[data-request-id="${h.request.id}"]`)).not.toBeNull())
+    await click(button(view.element, 'Tuesday'))
+    await vi.waitFor(() => expect(saved().responses[0]?.[1].phase).toBe('unknown'))
+    const original = saved().responses[0][1].original.input
+    expect(await h.client.inspectAgentInteractionOperation(original)).toMatchObject({ delivery: 'unknown', response: original.response })
+    expect(button(view.element, 'Wednesday').disabled).toBe(true)
+    await click(button(view.element, '查询答复结果'))
+    expect(view.element.textContent).not.toContain('继续发送原答复')
+    expect(h.decisions).toHaveLength(1)
+  })
+
+it('resumes a saved synchronous question only on explicit confirmation of the same Core operation after reopening', async () => {
+  const h = await acpConsumerFixture('question')
+  // Interrupt between the real durable reservation and the original adapter claim.
+  // The resumed call uses the unmodified Core dispatch and ACP callback.
+  vi.spyOn(h.client as unknown as { dispatchAgentInteraction(): Promise<void> }, 'dispatchAgentInteraction')
+    .mockRejectedValueOnce(new Error('Controlled interruption before adapter dispatch'))
+  const transport = await authenticatedConsumer(h.client, h.root, OPERATION_SESSION_ID)
+  const respond = vi.spyOn(transport.client, 'respondAgentInteraction')
+  const view = await mount(transport.surface())
+  await vi.waitFor(() => expect(view.element.querySelector(`[data-request-id="${h.request.id}"]`)).not.toBeNull())
+  await click(button(view.element, 'Tuesday'))
+  await vi.waitFor(() => expect(saved().responses[0]?.[1].phase).toBe('unknown'))
+  const frozen = saved().responses[0][1].original
+  expect(frozen.input).toEqual(respond.mock.calls[0]![0])
+  expect(await h.client.inspectAgentInteractionOperation(frozen.input)).toMatchObject({ delivery: 'saved' })
+  expect(view.element.textContent).not.toContain('继续发送原答复')
+  expect(view.element.textContent).not.toContain('可选择同一选项重试')
+  expect(view.element.querySelector('.agent-interaction__error')).toBeNull()
+  await paste(view.element, 'Separate unsent draft')
+  await unmount(view.element)
+  const restored = await mount(transport.surface())
+  await vi.waitFor(() => expect(restored.element.querySelector('[data-original-response]')).not.toBeNull())
+  expect(restored.element.textContent).not.toContain('继续发送原答复')
+  expect(button(restored.element, 'Wednesday').disabled).toBe(true)
+  expect(restored.element.querySelector('[data-original-response] pre')?.textContent).toBe('Tuesday')
+  const inspect = vi.spyOn(transport.client, 'inspectAgentInteractionOperation')
+  await click(button(restored.element, '查询答复结果'))
+  await vi.waitFor(() => expect(restored.element.textContent).toContain('继续发送原答复'))
+  expect(respond).toHaveBeenCalledOnce()
+  expect(h.decisions).toEqual([])
+  await click(button(restored.element, '继续发送原答复'))
+  await vi.waitFor(() => expect(saved().responses[0]?.[1].phase).toBe('confirmed'))
+  expect(inspect.mock.calls).toEqual(Array(2).fill([{ agentSessionId: OPERATION_SESSION_ID, operationId: frozen.input.operationId }]))
+  expect(respond.mock.calls).toEqual([[frozen.input], [frozen.input]])
+  expect(h.decisions).toEqual([{ requestId: 'mobile-acp-question', decision: {
+    outcome: 'answered', answers: [{ questionId: 'weekday', optionId: 'tue' }] } }])
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+  expect(saved().responses).toHaveLength(1)
+  expect(saved().responses[0][1].original).toEqual(frozen)
+  expect(editor(restored.element).textContent).toContain('Separate unsent draft')
+  expect(restored.element.textContent).not.toContain('继续发送原答复')
+}, 15000)
 
 it('the authenticated Mobile card consumes the original Core ACP responder without PTY input or invented native adoption', async () => {
   const h = await acpConsumerFixture(), { binding, decisions } = h
@@ -701,6 +769,8 @@ it.each(['adapter', 'native-session', 'run', 'request'] as const)('the authentic
   await click(button(view.element, 'Deny original ACP'))
   await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce())
   await act(async () => { await expect(reply.mock.results[0]!.value).rejects.toBeDefined() })
+  if (changed === 'request') await expect(reply.mock.results[0]!.value).rejects.toMatchObject({
+    code: 'UNKNOWN_AGENT_INTERACTION', detail: 'interaction_unclaimed', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
   const phase = changed === 'request' ? 'rejected' : 'unknown'
   await vi.waitFor(() => expect(saved().responses[0]?.[1].phase).toBe(phase))
   expect(view.element.textContent).toMatch(/STALE_AGENT_SESSION|AGENT_INTERACTION_UNCONFIRMED|UNKNOWN_AGENT_INTERACTION|AGENT_INTERACTION_RESPONSE_CONFLICT/)

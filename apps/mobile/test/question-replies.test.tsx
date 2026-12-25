@@ -379,19 +379,70 @@ it.each(['member', 'changed'] as const)('does not forward async diagnostics thro
   expect(f.rpc).not.toHaveBeenCalled()
   expect(f.reply).toHaveBeenCalledTimes(1)
 })
-it('explicit unknown retries reuse the original reply identity and answers while keeping later edits separate', async () => {
+function changedQuestionCondition() {
+  return Object.assign(new Error('Another input was admitted first'), { code: 'AGENT_PROMPT_CONDITION_CHANGED',
+    controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
+}
+it('a competing input before first question admission allows only an explicit new send with the current draft and predecessor', async () => {
+  const f = questionFixture(), first = deferred<never>()
+  f.reply.mockReturnValueOnce(first.promise)
+  const surface = <MobileConversationSurface client={f.client} agentSessionId={sid}
+    connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />
+  const view = await mount(surface)
+  await click(button(view.element, 'Keep original')); await type(view.element, 'First answer')
+  await click(button(view.element, '发送答案'))
+  expect(f.reply).toHaveBeenCalledOnce()
+  const original = f.reply.mock.calls[0]![0]
+  expect(original.afterSubmissionId).toBeNull()
+  expect(attempt()).toMatchObject({ phase: 'sending', input: { operationId: original.operationId } })
+  expect(view.element.querySelector<HTMLButtonElement>('[data-question-action="send"]')?.disabled).toBe(true)
+  await type(view.element, 'Edited while waiting')
+  const selected = { questionId: 'first', answer: 'Keep original' }
+  const edited = [selected, { questionId: 'second', answer: 'Edited while waiting' }]
+  await act(async () => first.reject(changedQuestionCondition()))
+  expect(attempt()).toMatchObject({ phase: 'rejected', diagnostic: { code: 'AGENT_PROMPT_CONDITION_CHANGED' },
+    input: { ...target, operationId: original.operationId, afterSubmissionId: null,
+      answers: [selected, { questionId: 'second', answer: 'First answer' }] } })
+  expect(record().questionDrafts).toContainEqual([key, edited])
+  const notice = view.element.querySelector<HTMLDetailsElement>('.agent-interaction--async details:has(.agent-question__diagnostic)')!
+  expect(notice.querySelector('summary')?.textContent).toBe('对话已有新输入，核对草稿后再发送')
+  expect(notice.open).toBe(false)
+  expect(notice.querySelector('.agent-question__diagnostic')?.textContent).toBe('Another input was admitted first')
+  expect(view.element.textContent).not.toContain('继续原发送')
+  expect(button(view.element, '发送答案').disabled).toBe(false)
+  await view.render(<div />); await view.render(surface)
+  expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="你的答案，补充说明"]')!.value).toBe('Edited while waiting')
+  expect(f.reply).toHaveBeenCalledOnce()
+  // Only the authoritative point read sees the new predecessor. The displayed Session is stale.
+  f.sessions.set(sid, { ...f.sessions.get(sid)!, promptCompletionAdmission: {
+    operationId: 'competing-phase', submissionId: 'competing-input', acknowledged: true, startByte: 0, endByte: 1 } })
+  await click(button(view.element, '发送答案'))
+  expect(f.reply).toHaveBeenCalledTimes(2)
+  const next = f.reply.mock.calls[1]![0]
+  expect(next.operationId).not.toBe(original.operationId)
+  expect(next).toEqual({ ...original, operationId: expect.any(String), afterSubmissionId: 'competing-input', answers: edited })
+  expect(attempt()).toMatchObject({ phase: 'submitted', input: { operationId: next.operationId, answers: edited } })
+  expect(view.element.textContent).toContain('已提交，待记录')
+  expect(view.element.textContent).not.toContain('对话已有新输入，核对草稿后再发送')
+  expect(view.element.querySelector('[data-question-action="send"]')).toBeNull()
+  for (const action of [f.write, f.submit, f.respond]) expect(action).not.toHaveBeenCalled()
+})
+it.each(['lost receipt', 'changed condition'])('explicit unknown retries reuse the original reply identity and answers after a %s', async failure => {
   const f = questionFixture(), local = createLocalDrafts(); local.questions.set(key, structuredClone(held)); await local.save()
-  f.reply.mockRejectedValueOnce(new Error('Original reply acknowledgement unavailable'))
+  f.reply.mockRejectedValueOnce(failure === 'changed condition' ? changedQuestionCondition() : new Error('Original reply acknowledgement unavailable'))
   const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)
   await click(button(view.element, 'Keep original')); await type(view.element, 'Later editable answer')
   await click(button(view.element, '继续原发送'))
   expect(attempt()).toMatchObject({ phase: 'unknown', input: held.input })
+  expect(view.element.textContent).toContain('送达待核对')
+  expect(view.element.textContent).not.toContain('对话已有新输入，核对草稿后再发送')
   await click(button(view.element, '继续原发送'))
   expect(f.reply).toHaveBeenCalledTimes(2)
   expect(f.reply.mock.calls[0]![0]).toEqual({ ...held.input, agentSessionId: sid, authorHuman: true, sourceChannel: 'question-reply' })
   expect(f.reply.mock.calls[1]![0]).toEqual(f.reply.mock.calls[0]![0])
   expect(record().questionDrafts[0][1]).toContainEqual({ questionId: 'second', answer: 'Later editable answer' })
   expect(attempt().phase).toBe('submitted')
+  for (const action of [f.write, f.submit, f.respond]) expect(action).not.toHaveBeenCalled()
 })
 it('a failed device write keeps the mounted answer editable and visible without dispatching it', async () => {
   const f = questionFixture(), view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={{ state: 'connected', message: 'connected' }} platform={createBrowserPlatform()} />)

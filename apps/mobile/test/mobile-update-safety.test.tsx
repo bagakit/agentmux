@@ -6,7 +6,7 @@ import { fileUploadRevision } from '@agentmux/core/files'
 import { mobileAssetNamespace } from '@agentmux/core/mobile-web-codec'
 import { MobileAttachments, type MobileAttachmentControls } from '../src/conversation/MobileAttachments'
 import { MobileWebUpdateSafetyProvider, useMobileWebDispatchedOperations, useMobileWebUpdateSafety, useMobileWebUpdateSafetyOwner } from '../src/mobile-web/update-safety'
-import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
+import { DEVICE_WORKFACE_KEY, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { useGoalDraft } from '../src/goals/useGoalDraft'
 import { useKnowledgeDraft } from '../src/topics/useKnowledgeDraft'
 import { useMoteFileDraft } from '../src/navigation/useMoteFileDraft'
@@ -22,6 +22,7 @@ import { createBrowserPlatform } from '../src/platform/browser'
 import { newNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { NoteSnapshotTestWorker } from '../../desktop/test/note-snapshot-test-worker'
 import { acceptedPrompt, button, click, deferred, editor, fixture, mount, mounted, paste, waitForElement } from './conversation-fixture'
+import { readDeviceWorkface } from './read-device-workface'
 
 let apply: ReturnType<typeof useMobileWebUpdateSafety>['apply']
 function Action() { apply = useMobileWebUpdateSafety().apply; return null }
@@ -486,6 +487,8 @@ it('updates after the exact original send was dispatched and cold-reads it as un
   await paste(view.element, '原正文'); await click(button(view.element, 'Send'))
   await vi.waitFor(() => expect(f.submit).toHaveBeenCalledOnce())
   const original = f.submit.mock.calls[0]![0]
+  expect(view.element.querySelector('.mobile-send-status[data-phase="sending"]')?.textContent).toContain('已请求发送，等待回执')
+  expect(view.element.querySelector('[aria-label="取消发送准备"]')).toBeNull()
   expect(getDeviceWorkface().snapshot().record.conversation.attempts[0]![1]).toMatchObject({
     operationId: original.operationId, draft: '原正文', phase: 'sending', inputRequested: true })
   expect(await apply()).toEqual({ status: 'navigating' })
@@ -523,7 +526,10 @@ it('can explicitly cancel before a pending send-intent save finishes, without di
   await vi.waitFor(() => expect(blockedSave).toHaveBeenCalledOnce())
   expect(await apply()).toMatchObject({ status: 'blocked' })
   expect(f.submit).not.toHaveBeenCalled()
+  expect(view.element.textContent).toContain('正在准备发送')
+  expect(view.element.querySelector('.mobile-send-status[data-phase="sending"]')).toBeNull()
   await click(button(view.element, '取消发送准备'))
+  expect(view.element.textContent).not.toContain('等待回执')
   expect(editor(view.element).textContent).toBe('原正文')
   expect(view.element.textContent).toContain('还没确认存到这台手机上')
   expect(f.submit).not.toHaveBeenCalled()
@@ -584,14 +590,10 @@ it('does not update a dispatched send whose original intent failed to persist', 
 })
 
 it('keeps an unsaved dispatch protected after a different draft saves and releases it on a full save', async () => {
-  const source = fixture(), owner = getDeviceWorkface(), write = owner.editConversation.bind(owner)
+  const source = fixture(), key = JSON.stringify(['draft', 'session-original'])
+  const committed = () => new Map(readDeviceWorkface().conversation.attempts).get(key)
   const gate = deferred<Awaited<ReturnType<typeof acceptedPrompt>>>()
   source.submit.mockImplementation(() => gate.promise)
-  const broken = vi.spyOn(owner, 'editConversation').mockImplementation((edits, recordId) => {
-    if (edits.some(item => item.bucket === 'attempts' && (item.next as { inputRequested?: boolean })?.inputRequested))
-      return Promise.reject(new Error('Device save unavailable'))
-    return write(edits, recordId)
-  })
   let local!: ReturnType<typeof createLocalDrafts>
   function Capture() { local = useMobileLocalDrafts(); return null }
   const scene = (sessionId: string) => <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}>
@@ -600,15 +602,25 @@ it('keeps an unsaved dispatch protected after a different draft saves and releas
   </MobileWebUpdateSafetyProvider>
   const view = await mount(scene('session-original'))
   await paste(view.element, '原消息')
+  // Fail the page write before the device commits its index. A later failure
+  // publishing the synchronous view would leave a committed input to recover.
+  const write = localStorage.setItem.bind(localStorage)
+  const broken = vi.spyOn(localStorage, 'setItem').mockImplementation((name, bytes) => {
+    if (name.startsWith(DEVICE_WORKFACE_KEY + '/') && local.attempts.get(key)?.inputRequested) throw new Error('Device save unavailable')
+    write(name, bytes)
+  })
   await click(button(view.element, 'Send'))
   await vi.waitFor(() => expect(source.submit).toHaveBeenCalledOnce())
   broken.mockRestore()
+  const original = source.submit.mock.calls[0]![0]
+  expect(committed()).toMatchObject({ operationId: original.operationId, inputRequested: false })
   await view.render(scene('other'))
   await paste(view.element, '另一份草稿')
   await vi.waitFor(() => expect(createLocalDrafts().drafts.get(JSON.stringify(['draft', 'other']))).toBe('另一份草稿'))
+  expect(committed()).toMatchObject({ operationId: original.operationId, inputRequested: false })
   expect(await apply()).toMatchObject({ status: 'blocked' })
-  await act(async () => { await local.save('durable') })
-  const original = source.submit.mock.calls[0]![0]
+  await act(async () => { expect(await local.save('durable')).toBe(true) })
+  expect(committed()).toMatchObject({ operationId: original.operationId, inputRequested: true })
   expect(createLocalDrafts().attempts.get(JSON.stringify(['draft', 'session-original']))).toMatchObject({
     operationId: original.operationId, draft: '原消息', inputRequested: true, phase: 'unknown'
   })

@@ -5,11 +5,12 @@ import { rpcResponseError } from '@agentmux/core/public-rpc-http'
 import { assertAgentInputEpoch } from '@agentmux/core/prompt-condition'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MobileConversationSurface } from '../src/conversation/MobileConversationSurface'
+import { MobileLocalDraftsOwner } from '../src/conversation/local-drafts-owner'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface, parseDeviceWorkface } from '../src/recovery/device-workface'
 import { activityStatus } from './activity-status-fixture'
 import { MobileConversationHeaderFixture } from './conversation-header-fixture'
-import { acceptedPrompt, button, click, editor, fixture, mount, mounted, paste, plainEnter } from './conversation-fixture'
+import { acceptedPrompt, button, click, deferred, editor, fixture, mount, mounted, paste, plainEnter } from './conversation-fixture'
 
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 afterEach(async () => {
@@ -21,6 +22,10 @@ const group = (element: HTMLElement) => element.querySelector<HTMLElement>('.com
 const turnRefusal = () => rpcResponseError({ jsonrpc: '2.0', id: 1, error: {
   code: -32000, message: 'The previous turn has not ended.',
   data: { code: 'AGENT_TURN_END_UNCONFIRMED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }
+} })!
+const staleCondition = (bytes: number) => rpcResponseError({ jsonrpc: '2.0', id: 1, error: {
+  code: -32000, message: 'Previous input changed.',
+  data: { code: 'AGENT_PROMPT_CONDITION_CHANGED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: bytes } }
 } })!
 
 it('keeps one usable Files beside Commands through all original input modes without replacing the editor or its selection', async () => {
@@ -153,6 +158,110 @@ it.each(['refused', 'unknown', 'partial'] as const)('keeps repeated Enter regula
   await click(button(view.element, 'Send'))
   if (mode === 'refused') expect(f.submit.mock.calls[2]![0]).toMatchObject({ execution: 'immediate', admissionIntent: { kind: 'manual-actor' } })
   else expect(f.submit).toHaveBeenCalledTimes(2)
+})
+
+it.each(['fresh', 'lost', 'partial'] as const)('refreshes a refused Enter condition on explicit retry only (%s)', async mode => {
+  const f = fixture()
+  if (mode !== 'fresh') f.submit.mockRejectedValueOnce(mode === 'lost' ? Error('No reply') : staleCondition(1))
+  f.submit.mockRejectedValueOnce(staleCondition(0))
+  const view = await mount(<MobileConversationSurface client={f.client} agentSessionId="session-original"
+    connection={connection} platform={createBrowserPlatform()} />)
+  const text = 'Confirm the original recipient'
+  await paste(view.element, text)
+  await plainEnter(view.element)
+  const [first] = f.submit.mock.calls[0]!
+  expect(first.afterSubmissionId).toBeNull()
+  const original = f.sessions.get('session-original')!
+  const changed = { ...original, promptCompletionAdmission: {
+    operationId: 'another-phase', submissionId: 'another-input', startByte: 0, endByte: 8, acknowledged: true as const
+  } }
+  await act(async () => f.emit({ type: 'agent-session', session: changed }))
+  if (mode !== 'fresh') await plainEnter(view.element)
+  expect(editor(view.element).textContent).toBe(text)
+  expect(f.submit).toHaveBeenCalledTimes(mode === 'fresh' ? 1 : 2)
+  await plainEnter(view.element)
+  if (mode === 'fresh') {
+    const [second] = f.submit.mock.calls[1]!
+    expect(second).toMatchObject({ expectedRun: first.expectedRun, afterSubmissionId: 'another-input', execution: 'default', prompt: text })
+    expect(second.operationId).not.toBe(first.operationId)
+    expect(editor(view.element).textContent).toBe('')
+  } else {
+    expect(f.submit).toHaveBeenCalledTimes(3)
+    for (const [input] of f.submit.mock.calls) expect(input).toEqual(first)
+  }
+})
+
+it.each(['stale', 'turn-pending', 'accepted', 'edited', 'unknown'] as const)('settles the original Enter after its conversation unmounts (%s)', async outcome => {
+  const f = fixture(), held = deferred<void>(), id = 'session-original', text = 'Wait for this input'
+  f.submit.mockReturnValueOnce(held.promise)
+  const surface = <MobileConversationSurface client={f.client} agentSessionId={id} connection={connection} platform={createBrowserPlatform()} />
+  const page = <MobileLocalDraftsOwner>{surface}</MobileLocalDraftsOwner>
+  const view = await mount(page)
+  await paste(view.element, text)
+  await plainEnter(view.element)
+  const [first] = f.submit.mock.calls[0]!
+  const status = () => view.element.querySelector(`[data-original-operation="${first.operationId}"]`)?.getAttribute('data-phase')
+  const saved = () => getDeviceWorkface().snapshot().record.conversation.attempts.find(([, row]) => row.operationId === first.operationId)?.[1]
+  await view.render(<MobileLocalDraftsOwner>{null}</MobileLocalDraftsOwner>)
+  if (outcome !== 'stale') {
+    await view.render(page)
+    expect(status()).toBe('sending')
+  }
+  if (outcome === 'edited') await paste(view.element, 'New edit')
+  const latestText = outcome === 'edited' ? editor(view.element).textContent : text
+  if (outcome === 'edited') expect(latestText).toContain('New edit')
+  await act(async () => {
+    if (outcome === 'accepted' || outcome === 'edited') held.resolve()
+    else held.reject(outcome === 'stale' ? staleCondition(0) : outcome === 'turn-pending' ? turnRefusal() : new Error('Lost acknowledgement'))
+  })
+  if (outcome === 'stale') await view.render(page)
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(editor(view.element).textContent).toBe(latestText)
+  if (outcome === 'accepted' || outcome === 'edited') {
+    expect(saved()?.phase).toBe('confirmed')
+    expect(status()).toBeUndefined()
+    expect(getDeviceWorkface().snapshot().record.conversation.drafts).toContainEqual([JSON.stringify(['draft', id]), latestText])
+    return
+  }
+  expect(saved()?.phase).toBe(outcome === 'unknown' ? 'unknown' : 'rejected')
+  expect(status()).toBe(saved()?.phase)
+  if (outcome === 'stale') {
+    const session = f.sessions.get(id)!
+    f.sessions.set(id, { ...session, promptCompletionAdmission: {
+      operationId: 'another-phase', submissionId: 'another-input', startByte: 0, endByte: 8, acknowledged: true
+    } })
+    await click(button(view.element, '重试发送'))
+    expect(f.submit.mock.calls[1]![0]).toMatchObject({ prompt: text, execution: 'default', afterSubmissionId: 'another-input' })
+  } else {
+    await click(button(view.element, 'Send'))
+    if (outcome === 'unknown') {
+      expect(f.submit).toHaveBeenCalledOnce()
+      return
+    }
+    expect(f.submit.mock.calls[1]![0]).toMatchObject({ prompt: text, execution: 'immediate', admissionIntent: { kind: 'manual-actor' } })
+  }
+  expect(f.submit).toHaveBeenCalledTimes(2)
+  expect(f.submit.mock.calls[1]![0].operationId).not.toBe(first.operationId)
+  expect(saved()?.phase).toBe('rejected')
+})
+
+it('does not apply a late Enter refusal to a replacement device record', async () => {
+  const f = fixture(), held = deferred<void>(), device = getDeviceWorkface(), id = 'session-original'
+  f.submit.mockReturnValueOnce(held.promise)
+  const view = await mount(<MobileLocalDraftsOwner><MobileConversationSurface client={f.client} agentSessionId={id}
+    connection={connection} platform={createBrowserPlatform()} /></MobileLocalDraftsOwner>)
+  await paste(view.element, 'Original draft')
+  await plainEnter(view.element)
+  expect(f.submit).toHaveBeenCalledOnce()
+  await view.render(<MobileLocalDraftsOwner>{null}</MobileLocalDraftsOwner>)
+  await act(async () => device.replaceBackup({ ...emptyDeviceWorkface(), conversation: {
+    version: 1, drafts: [[JSON.stringify(['draft', id]), 'New record']], attempts: [], responses: []
+  } }))
+  const replacement = device.snapshot().record
+  const write = vi.spyOn(device, 'editConversation')
+  await act(async () => held.reject(staleCondition(0)))
+  expect(write).not.toHaveBeenCalled()
+  expect(device.snapshot().record).toEqual(replacement)
 })
 
 it.each(['runtime', 'host', 'run', 'epoch', 'payload'] as const)('does not replace a refused Enter if the original %s changed before Send', async change => {

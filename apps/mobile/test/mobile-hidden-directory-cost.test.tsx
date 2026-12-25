@@ -5,7 +5,7 @@ import { MobileApp } from '../src/MobileApp'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { saveMobileHome } from '../src/navigation/home-preference'
-import { button, click, deferred, editor, fixture, mount, mounted, paste, session, waitForElement } from './conversation-fixture'
+import { button, click, deferred, editor, evidence, fixture, mount, mounted, paste, session, waitForElement } from './conversation-fixture'
 import { openPrimary } from './mobile-root-navigation'
 
 const counter = vi.hoisted(() => ({ renders: 0 }))
@@ -20,6 +20,14 @@ vi.mock('../src/navigation/MobileAgentRow', async importOriginal => {
 vi.mock('../src/terminal/MobileTerminalViewer', () => ({ MobileTerminalViewer: ({ agentSessionId }: { agentSessionId: string }) => <div data-terminal-session={agentSessionId} /> }))
 
 const connected = { state: 'connected' as const, message: '原 Host' }
+const restored = { type: 'connection-state', state: 'restored', evidence, observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' } } as const
+function waitingPeer(index: number): ReturnType<typeof session> {
+  const peer = session('peer-' + index)
+  return { ...peer, pendingInteraction: { request: {
+    id: 'question-' + index, kind: 'question', agentSessionId: peer.agentSessionId, evidence: { ...evidence, source: 'native-rpc', run: peer.run },
+    questions: [{ id: 'q', prompt: '继续？', options: [{ id: 'ok', label: '继续' }] }]
+  } } }
+}
 beforeEach(async () => { window.history.replaceState(null, ''); localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()); counter.renders = 0 })
 afterEach(async () => {
   for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() }
@@ -79,14 +87,19 @@ it.each([false, true])('opens the first named Focus row with full catalog and po
   expect(f.submit).not.toHaveBeenCalled()
 })
 
-it.each([20, 480])('keeps %i hidden Focus rows stable across conversation actions and restores their original search and DOM', async size => {
+async function openFocus(size: number, waiting = false) {
   vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
   const f = fixture(), owner = getDeviceWorkface(), record = owner.recordIdentity()
   f.client.runtimeIdentity = () => ({ hostId: 'host-original', instanceId: 'original-runtime',
     buildIdentity: 'fixture', protocolVersion: 1, processId: null })
   const catalog = { spaces: [], zones: [], tabs: [], regions: [], locations: [], bindings: [],
-    agentPresentation: Array.from({ length: size }, (_, index) => ({ agentSessionId: index === 0 ? 'session-original' : `peer-${index}`,
-      providerId: 'codex', name: `Agent ${index}`, project: 'Original Project', state: 'working', group: 'working' })) }
+    agentPresentation: Array.from({ length: size }, (_, index) => {
+      const agentSessionId = index === 0 ? 'session-original' : `peer-${index}`
+      if (waiting && index) f.sessions.set(agentSessionId, session(agentSessionId))
+      return { agentSessionId, providerId: 'codex', name: `Agent ${index}`, project: 'Original Project',
+        ...(waiting ? { hostId: 'host-original' } : {}),
+        ...(waiting && index ? { state: 'waiting', group: 'attention' } : { state: 'working', group: 'working' }) }
+    }) }
   f.client.forwardRpc = vi.fn().mockImplementation(async method => {
     if (method === 'space.ls') return { catalog }
     if (method === 'goal.ls') return { goals: [] }
@@ -100,6 +113,70 @@ it.each([20, 480])('keeps %i hidden Focus rows stable across conversation action
   const view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
   await openPrimary(view.element, 'Focus')
   await vi.waitFor(() => expect(view.element.querySelectorAll('.mobile-focus-project .mobile-agent-row__open')).toHaveLength(size), { timeout: 4000, interval: 10 })
+  return { f, owner, record, view }
+}
+
+it.each([0, 2, 14])('pauses %i idle Focus tickets on hidden reconnect and refreshes them on return', async size => {
+  const { f, view } = await openFocus(size + 1, true)
+  const tickets = [...view.element.querySelectorAll('.mobile-needs-you-card')]
+  expect(tickets).toHaveLength(size)
+  expect(f.activeSubscriptions().status).toBe(size)
+  const open = button(view.element, 'Agent 0 · 更多操作').closest('li')!.querySelector<HTMLButtonElement>('.mobile-agent-row__open')!
+  const cached = vi.spyOn(f.client, 'agentSession'), reads = vi.mocked(f.client.readAgentSession)
+  reads.mockClear()
+  await click(open)
+  expect(view.element.querySelector('.mobile-conversation')?.textContent).toContain('原生回答')
+  await paste(view.element, '原对话的草稿')
+  for (let i = 1; i <= size; i++) f.sessions.delete('peer-' + i)
+  await act(async () => f.emit(restored))
+  const peers = ([id]: [string, ...unknown[]]) => id.startsWith('peer-')
+  expect(reads.mock.calls.filter(peers)).toHaveLength(0)
+  expect(cached.mock.calls.filter(peers)).toHaveLength(0)
+  expect(f.activeSubscriptions().status).toBe(0)
+  expect(editor(view.element).textContent).toBe('原对话的草稿')
+  for (let i = 1; i <= size; i++) f.sessions.set('peer-' + i, waitingPeer(i))
+  await click(button(view.element, '返回 Focus'))
+  expect(f.activeSubscriptions().status).toBe(size)
+  expect(view.element.querySelectorAll('.mobile-ticket-answer__choices')).toHaveLength(size)
+  tickets.forEach(ticket => expect(ticket.isConnected).toBe(true))
+  expect(reads.mock.calls.filter(peers)).toHaveLength(0)
+  expect(f.respond).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
+it('aborts an idle ticket inspection but follows the chosen answer through preflight, receipt and closure while hidden', async () => {
+  const { f, view } = await openFocus(3, true)
+  const reads = vi.mocked(f.client.readAgentSession)
+  const preflight = deferred<ReturnType<typeof session>>(), idle = deferred<ReturnType<typeof session>>()
+  f.sessions.set('peer-1', waitingPeer(1))
+  f.sessions.delete('peer-2')
+  reads.mockImplementation(async id => id === 'peer-2' ? idle.promise : id === 'peer-1' ? preflight.promise : f.sessions.get(id) ?? null)
+  f.respond.mockImplementation(async input => ({ ...input, run: input.expectedRun, delivery: 'bytes-accepted', nativeAdoption: 'unknown' }))
+  await act(async () => f.emit(restored))
+  const inspection = reads.mock.calls.find(([id]) => id === 'peer-2')?.[1]?.signal
+  expect(inspection?.aborted).toBe(false)
+  await click(button(view.element.querySelector<HTMLElement>('.mobile-needs-you')!, '继续'))
+  expect(reads.mock.calls.filter(([id]) => id === 'peer-1')).toHaveLength(1)
+  await click(button(view.element, 'Agent 0 · 更多操作').closest('li')!.querySelector<HTMLButtonElement>('.mobile-agent-row__open')!)
+  expect(inspection?.aborted).toBe(true)
+  expect(f.activeSubscriptions().status).toBe(1)
+  expect(f.respond).not.toHaveBeenCalled()
+  f.sessions.delete('peer-1')
+  await act(async () => f.emit(restored))
+  expect(f.activeSubscriptions().status).toBe(1)
+  expect(reads.mock.calls.filter(([id]) => id === 'peer-2')).toHaveLength(1)
+  await act(async () => { idle.resolve(waitingPeer(2)); preflight.resolve(waitingPeer(1)) })
+  expect(f.respond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: 'peer-1' }))
+  expect(view.element.querySelector('.mobile-ticket-answer')?.getAttribute('data-phase')).toBe('confirmed')
+  expect(f.activeSubscriptions().status).toBe(1)
+  await act(async () => f.emit({ type: 'agent-session', session: session('peer-1') }))
+  expect(f.activeSubscriptions().status).toBe(0)
+  expect(view.element.querySelector('.mobile-ticket-answer')).toBeNull()
+  expect(f.respond).toHaveBeenCalledOnce()
+})
+
+it.each([20, 480])('keeps %i hidden Focus rows stable across conversation actions and restores their original search and DOM', async size => {
+  const { f, owner, record, view } = await openFocus(size)
   const search = view.element.querySelector<HTMLInputElement>('[aria-label="查找"]')!
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Agent'); search.dispatchEvent(new Event('input', { bubbles: true })) })
   expect(search.value).toBe('Agent')

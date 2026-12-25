@@ -5,6 +5,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { readSpaceSnapshot } from '../src/space-authority-stream.js'
+import { classifyInputFailure } from '../src/input-outcome.js'
 import { connectSpaceMember } from '../src/space-member-client.js'
 import { parseSpaceMemberParams } from '../src/space-member-codec.js'
 import { hostRouteScope } from '../src/host-route.js'
@@ -243,9 +244,15 @@ it('an adopted member route cannot delegate answers or fall back to the direct u
   const answer = vi.spyOn(f.d.core, 'respondAgentInteraction'), reply = vi.spyOn(f.d.core, 'replySessionQuestion')
   const fence = { runtimeId: route.runtimeId, ownerInstanceId: f.d.owner.ownerInstanceId }
   const invocations: AgentMuxHostedInvocation[] = [{ method: 'respondAgentInteraction', args: [pending] }, { method: 'replySessionQuestion', args: [historical] }]
-  for (const invocation of invocations)
-    await expect(f.b.rpc.call('space.member.call', { target: route, call: { method: 'runtime.invoke', params: { consumerId: 'reader',
-      fence, invocation } } })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED', detail: 'not_applied',
-        controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
+  for (const invocation of invocations) {
+    const result = f.b.rpc.call('space.member.call', { target: route, call: { method: 'runtime.invoke', params: { consumerId: 'reader',
+      fence, invocation } } })
+    await expect(result).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED', detail: 'not_applied',
+      controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
+    const kind = invocation.method === 'respondAgentInteraction' ? 'interaction' : 'question'
+    const refusal = await result.catch(error => error)
+    expect(classifyInputFailure(kind, refusal).phase).toBe('rejected')
+    expect(classifyInputFailure(kind, refusal, { previous: 'unknown' }).phase).toBe('unknown')
+  }
   expect(answer).not.toHaveBeenCalled(); expect(reply).not.toHaveBeenCalled()
 })

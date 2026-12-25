@@ -163,6 +163,12 @@ it('sends a new manual input without catalog or predecessor gates and keeps firs
   expect(attempt().phase).toBe('confirmed')
   expect(v.element.querySelector('.message-delivery-failure')).toBeNull()
   expect(v.element.textContent).toContain('异步问题能力观察未确认')
+  const disclosure = button(v.element, '重新核对问题能力').closest('details')!
+  expect(disclosure.open).toBe(false)
+  expect(disclosure.querySelector('summary')?.textContent).toContain('异步答题待核对')
+  await act(async () => disclosure.querySelector('summary')!.click())
+  expect(disclosure.open).toBe(true)
+  expect(button(v.element, '复制问题能力诊断').closest('details')).toBe(disclosure)
   f.client.catalog = catalog
   await click(button(v.element, '重新核对问题能力'))
   expect(v.element.textContent).not.toContain('异步问题能力观察未确认')

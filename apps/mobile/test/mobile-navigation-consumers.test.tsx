@@ -104,9 +104,11 @@ it('retains the actual SDK-only fallback row and original DOM across menu suspen
   expect(list.closest('details:not([open]),[hidden],[inert]')).toBeNull()
   const row = [...list.querySelectorAll<HTMLLIElement>('li')].find(item => item.querySelector('.mobile-agent-row__open')?.textContent?.includes('Claude'))!
   expect(row).toBeDefined()
-  const more = button(row, '名称未确认 · 更多操作'), open = row.querySelector<HTMLButtonElement>('.mobile-agent-row__open')!
+  const title = row.querySelector('.mobile-row-title strong')!.textContent!
+  const more = button(row, `${title} · 更多操作`), open = row.querySelector<HTMLButtonElement>('.mobile-agent-row__open')!
   const beforeMenu = f.fullDirectory.mock.calls.length
   await click(more)
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(title)
   expect(f.fullDirectory).toHaveBeenCalledTimes(beforeMenu)
   expect(row.isConnected).toBe(true); expect(list.contains(row)).toBe(true)
   f.fullDirectory.mockImplementation(() => { throw new Error('SDK inventory temporarily unavailable') })
@@ -119,9 +121,30 @@ it('retains the actual SDK-only fallback row and original DOM across menu suspen
   expect(document.body.querySelector('.mobile-directory-issues')?.textContent).toContain('original catalog unavailable')
   await click(button(document.body, '关闭目录信息'))
   await click(open)
+  expect(f.element.querySelector('.mobile-session-title')?.textContent).toBe(title)
   expect(getDeviceWorkface().snapshot().record.selectedSessionId).toBe('peer')
   expect(getDeviceWorkface().snapshot().record.conversation.drafts).toContainEqual(['session-original', 'Original retained draft'])
   expect(f.ensure).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled()
+})
+
+it('distinguishes SDK rows created at the same instant and keeps only the exact original target after opening one', async () => {
+  const f = await app(false)
+  const rows = [...f.element.querySelectorAll<HTMLButtonElement>('.mobile-focus-available .mobile-agent-row__open')]
+    .filter(row => row.querySelector('.mobile-row-title')?.textContent?.includes('Codex'))
+  expect(rows).toHaveLength(2)
+  const titles = rows.map(row => row.querySelector('.mobile-row-title strong')!.textContent!)
+  expect(new Set(titles).size).toBe(2)
+  expect(rows[0]!.querySelector('time')!.dateTime).toBe(rows[1]!.querySelector('time')!.dateTime)
+  for (const title of titles) expect(title).not.toMatch(/session-original|other|host-original/)
+  await click(rows[1]!)
+  await waitForElement(f.element, '.mobile-conversation-panel:not([hidden]) [contenteditable="true"]')
+  expect(f.element.querySelector('.mobile-session-title')?.textContent).toBe(titles[1])
+  const record = getDeviceWorkface().snapshot().record
+  expect(record.selectedSessionId).toBe('other')
+  expect(record.presentation?.identity?.name).toBe('名称未确认')
+  expect(JSON.stringify(record)).not.toContain(titles[1])
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.ensure).not.toHaveBeenCalled()
 })
 
 it('fills a missing public Provider from the original SDK and reuses that directory across menus and all primary workfaces', async () => {

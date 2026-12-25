@@ -209,7 +209,7 @@ const activeTitle = (name = '核对上线清单'): Row => ({ ...row(name), hostI
 function slowFocus() {
   const f = source(), publish = vi.fn(), preview = vi.fn(), open = vi.fn()
   f.sessions.clear()
-  let full!: (rows?: Row[]) => void, fail!: () => void
+  let full!: (rows?: Row[]) => void, fail!: (code?: string) => void
   let light!: (rows: Row[]) => void, rejectLight!: (error: unknown) => void
   type Read = true | 'status' | 'titles'
   const calls: { mode: Read; signal: AbortSignal }[] = []
@@ -218,13 +218,13 @@ function slowFocus() {
     calls.push({ mode: presentation, signal })
     return new Promise((resolve, reject) => {
       const complete = (rows?: Row[]) => resolve({ catalog: catalog(rows) })
-      if (presentation === true) { full = complete; fail = () => reject(Error('full read failed')) }
+      if (presentation === true) { full = complete; fail = code => reject(Object.assign(Error('full read failed'), { code })) }
       else { light = complete; rejectLight = reject }
     })
   }) as never
   const render = (home: 'space' | 'focus') =>
     <MobileSpatialNavigation home={home} client={f.client} connected openSession={open} onPresentation={publish} onFocusPreview={preview} />
-  return { ...f, calls, render, publish, preview, open, rejectLight: (code: string) => rejectLight(Object.assign(Error(code), { code })), fail: () => fail(), full: (rows?: Row[]) => full(rows), light: (rows: Row[]) => light(rows) }
+  return { ...f, calls, render, publish, preview, open, rejectLight: (code: string) => rejectLight(Object.assign(Error(code), { code })), fail: (code?: string) => fail(code), full: (rows?: Row[]) => full(rows), light: (rows: Row[]) => light(rows) }
 }
 
 it('keeps a provider search through the title preview without rereading SDK inventory or per-project status', async () => {
@@ -379,14 +379,15 @@ it.each(['titles', 'status', 'attention'])('rejects a late %s response after fir
   expect(f.calls).toHaveLength(stage === 'titles' ? 2 : 3)
 })
 
-it('uses one request when Focus is promptly available', async () => {
+it.each(['rows', 'empty'])('uses one request when Focus is promptly available (%s)', async kind => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     const f = slowFocus(), view = await mount(f.render('focus'))
-    await act(async () => f.full([activeTitle('立即确认')]))
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); f.full(kind === 'empty' ? [] : [activeTitle('立即确认')]) })
     await act(async () => { await vi.advanceTimersByTimeAsync(500) })
     expect(f.calls.map(call => call.mode)).toEqual([true])
-    expect(opens(view.element)[0]?.textContent).toContain('立即确认')
+    if (kind === 'empty') expect(focus(view.element).textContent).toContain('暂无会话')
+    else expect(opens(view.element)[0]?.textContent).toContain('立即确认')
     expect(f.publish).toHaveBeenCalledOnce()
     expect(f.preview).not.toHaveBeenCalled()
   } finally { vi.useRealTimers() }
@@ -504,19 +505,72 @@ it('drops titles and ignores late details when the same client changes Runtime',
   expect(opens(view.element)[0]?.textContent).toContain('新端标题')
 })
 
-it.each(['failed', 'missing'])('keeps an in-flight title request usable when the full read is %s', async kind => {
-  const f = slowFocus(), view = await mount(f.render('focus'))
-  await settled(() => expect(f.calls).toHaveLength(2))
-  await act(async () => kind === 'failed' ? f.fail() : f.full())
-  expect(f.calls[1]!.signal.aborted).toBe(false)
-  await act(async () => f.light([activeTitle()]))
-  expect(opens(view.element)[0]?.textContent).toContain('核对上线清单')
-  expect(exposed(button(focus(view.element), '重新读取 Focus'))).toBe(true)
-  await click(opens(view.element)[0]!)
-  expect(f.open).toHaveBeenCalledExactlyOnceWith('peer', expect.objectContaining({ name: '核对上线清单' }))
-  expect(f.preview).not.toHaveBeenCalled()
-  await act(async () => f.light([activeTitle()]))
-  expect(f.preview).toHaveBeenCalledOnce()
+it.each([['failed', 20], ['missing', 20], ['failed', 180], ['missing', 180]] as const)(
+  'keeps the first title usable when the full read is %s at %i ms', async (kind, delay) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const f = slowFocus(), view = await mount(f.render('focus'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(delay) })
+      await act(async () => kind === 'failed' ? f.fail() : f.full())
+      await act(async () => { await vi.advanceTimersByTimeAsync(500 - delay) })
+      expect(f.calls.map(call => call.mode)).toEqual([true, 'titles'])
+      expect(f.calls[1]!.signal.aborted).toBe(false)
+      await act(async () => f.light([activeTitle()]))
+      const [title] = opens(view.element).filter(exposed)
+      expect(title?.textContent).toContain('核对上线清单')
+      expect(exposed(button(focus(view.element), '重新读取 Focus'))).toBe(true)
+      await click(title!)
+      expect(f.open).toHaveBeenCalledExactlyOnceWith('peer', expect.objectContaining({ name: '核对上线清单' }))
+      expect(f.preview).not.toHaveBeenCalled()
+      expect(f.publish).toHaveBeenCalledExactlyOnceWith(f.client, undefined, expect.any(String))
+      expect(f.calls.map(call => call.mode)).toEqual([true, 'titles', 'status'])
+      await act(async () => f.light([activeTitle()]))
+      expect(f.preview).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
+
+it.each(['missing', 'failed', 'empty', 'denied'])('resumes a due preview only on original late admission when full read is %s', async kind => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const f = slowFocus(), owner = f.client.runtimeOwnerIdentity()
+    let admitted = false
+    f.client.runtimeOwnerIdentity = () => admitted ? owner : null
+    f.client.captureControlConnection = () => check => check === 'not-revoked' || admitted
+    const view = await mount(f.render('focus'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(180) })
+    expect(f.calls.map(call => call.mode)).toEqual([true])
+    admitted = true
+    await act(async () => kind === 'missing' ? f.full() : kind === 'empty' ? f.full([]) : f.fail(kind === 'denied' ? 'CONTROL_PERMISSION_DENIED' : undefined))
+    if (kind === 'missing' || kind === 'failed') {
+      expect(f.calls.map(call => call.mode)).toEqual([true, 'titles'])
+      await act(async () => f.light([activeTitle()]))
+      expect(opens(view.element).filter(exposed)).toHaveLength(1)
+    } else expect(f.calls.map(call => call.mode)).toEqual([true])
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['denied', 'revoked', 'late denial'])('does not continue a title preview after the original full read is %s', async kind => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const f = slowFocus()
+    let epoch = 1
+    f.client.captureControlConnection = () => {
+      const original = epoch
+      return () => original === epoch
+    }
+    const view = await mount(f.render('focus'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(kind === 'late denial' ? 180 : 20) })
+    await act(async () => kind === 'revoked' ? f.full() : f.fail('CONTROL_PERMISSION_DENIED'))
+    if (kind === 'revoked') epoch++
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    if (kind === 'late denial') {
+      expect(f.calls[1]!.signal.aborted).toBe(true)
+      await act(async () => f.light([activeTitle()]))
+    }
+    expect(f.calls.map(call => call.mode)).toEqual(kind === 'late denial' ? [true, 'titles'] : [true])
+    expect(opens(view.element)).toHaveLength(0)
+    expect(f.preview).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
 })
 
 it.each(['INVALID_CONTROL_REQUEST', 'CONTROL_PERMISSION_DENIED', 'CONTROL_UNAVAILABLE'])('falls back only for the title selector rejection (%s)', async code => {

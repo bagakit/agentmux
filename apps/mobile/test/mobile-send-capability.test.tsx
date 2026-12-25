@@ -20,7 +20,6 @@ import type { AgentScreenEvidenceStore } from '../../../packages/core/src/screen
 import type { AgentMuxHostedRpcPort } from '../../../packages/core/src/hosted-client-contract'
 import { hostedTestOwner } from '../../../packages/core/test/helpers/hosted-runtime-port'
 import { MobileConversationSurface } from '../src/conversation/MobileConversationSurface'
-import { deliveryOutcome } from '../src/conversation/delivery'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { DEVICE_WORKFACE_KEY, DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { button, click, deferred, editor, fixture, mount, mounted, paste, plainEnter, waitForElement } from './conversation-fixture'
@@ -854,14 +853,4 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     expect(f.setAgentPosture).toHaveBeenCalledOnce()
     expect(f.submit).not.toHaveBeenCalled()
   })
-})
-
-it.each([
-  [{ code: 'AGENT_PROMPT_IMMEDIATE_UNSUPPORTED' }, 'rejected'],
-  [{ code: 'AGENT_PROMPT_IMMEDIATE_UNSUPPORTED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }, 'rejected'],
-  [{ code: 'AGENT_PROMPT_IMMEDIATE_UNSUPPORTED', detail: 'unknown' }, 'unknown'],
-  [{ code: 'AGENT_PROMPT_IMMEDIATE_UNSUPPORTED', controlFailure: { disposition: 'unknown', confirmedInputBytes: 0 } }, 'unknown'],
-  [{ code: 'AGENT_PROMPT_IMMEDIATE_UNSUPPORTED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 3 } }, 'unknown']
-])('classifies only exact unapplied immediate failures %j as %s', (error, expected) => {
-  expect(deliveryOutcome(error, 'prompt')).toBe(expected)
 })
