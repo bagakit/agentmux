@@ -1,6 +1,7 @@
+import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { useAppStore } from '../store'
 
-type RecallView = { kind: 'directory'; notebookId: string } | { kind: 'note'; noteId: string }
+type RecallView = { kind: 'trajectory'; target: MotePreferencesTarget | null } | { kind: 'directory'; notebookId: string } | { kind: 'note'; noteId: string }
 type OpenRecallView = (view: RecallView) => void
 
 let consumer: OpenRecallView | undefined
@@ -26,7 +27,7 @@ export function receiveRecallView(open: OpenRecallView) {
     const view = pending
     pending = undefined
     const state = useAppStore.getState()
-    if (view.kind === 'directory' ? view.notebookId === state.recallNotebookId : view.noteId === state.recallNoteId) open(view)
+    if (view.kind === 'trajectory' || (view.kind === 'directory' ? view.notebookId === state.recallNotebookId : view.noteId === state.recallNoteId)) open(view)
   }
   return () => { if (consumer === open) consumer = undefined }
 }

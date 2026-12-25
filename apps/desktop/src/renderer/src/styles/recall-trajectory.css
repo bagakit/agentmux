@@ -1,0 +1,47 @@
+.trajectory-toolbar h2 { flex: 1; margin: 0; color: var(--text); font-size: var(--fs-prose); font-weight: 600; }
+.trajectory-toolbar button { gap: var(--sp-2); }
+.trajectory-filters, .trajectory-filters label, .trajectory-content nav {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3);
+  color: var(--text-2); font-size: var(--fs-meta);
+}
+.trajectory-filters { flex: none; padding: var(--sp-3) var(--sp-6); }
+.trajectory-filters button:last-child { margin-inline-start: auto; }
+.trajectory-filters input, .trajectory-settings select {
+  box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 30px; padding: var(--sp-2) var(--sp-3);
+  color: var(--text); font: inherit; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.trajectory-content {
+  margin-inline: auto; max-width: var(--note-content-width, 760px);
+  padding: var(--sp-4) clamp(16px, 4vw, 36px) var(--sp-7); color: var(--text);
+  overflow-wrap: anywhere; font-size: var(--fs-body); line-height: 1.55;
+}
+.trajectory-content nav { justify-content: center; margin-block: var(--sp-6); }
+.trajectory-day + .trajectory-day { margin-top: var(--sp-7); }
+.trajectory-day ol { list-style: none; margin: 0; padding: 0; }
+.trajectory-day ol > li { padding-inline-start: var(--sp-5); border-inline-start: 2px solid var(--line); }
+.trajectory-day ol > li + li { margin-top: var(--sp-6); }
+.trajectory-day ol > li > strong { font-size: var(--fs-meta); font-weight: 550; color: var(--text-2); }
+.trajectory-day [data-observation="inference"] { border-inline-start-style: dashed; }
+.trajectory-day :is([data-observation="withdrawal"], [data-observation="correction"]) { border-inline-start-color: var(--orange); }
+.trajectory-day ol > li > p { margin-block: var(--sp-1); font-size: var(--fs-prose); white-space: pre-wrap; }
+.trajectory-day details { color: var(--text-3); font-size: var(--fs-meta); }
+.trajectory-day summary { cursor: pointer; padding-block: var(--sp-1); }
+.trajectory-day summary:hover { color: var(--text); }
+.trajectory-day details ul { padding-inline-start: var(--sp-5); }
+.trajectory-settings .trajectory-content, .trajectory-status, .trajectory-empty {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4);
+}
+.trajectory-content h3 { margin: 0; font-size: var(--fs-title); }
+.trajectory-empty, .trajectory-settings .trajectory-content { padding-block-start: var(--sp-7); }
+.trajectory-status, .trajectory-empty { justify-items: start; }
+.trajectory-settings .trajectory-content > p, .trajectory-empty p, .trajectory-status p { margin: 0; color: var(--text-2); }
+.trajectory-settings .trajectory-content > label { display: grid; gap: var(--sp-2); color: var(--text-2); }
+.trajectory-settings .schedule-subscription-dialog__options { padding-inline: 0; }
+.trajectory-settings .schedule-subscription-dialog__time { grid-column: 1 / -1; }
+.trajectory-access { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.trajectory-settings .schedule-arrangement[data-compact] .schedule-arrangement__message { grid-column: auto; margin: 0; }
+.trajectory-settings .schedule-arrangement__toggle { justify-self: end; }
+.trajectory-settings .schedule-arrangement__times { grid-column: 1 / -1; }
+@container recall-journal (max-width: 430px) {
+  .trajectory-settings .schedule-subscription-dialog__fields { grid-template-columns: minmax(0, 1fr); }
+}

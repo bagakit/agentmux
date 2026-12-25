@@ -1142,6 +1142,7 @@ const mockApi: AgentMuxDesktopApi = {
     pauseForInput: async () => {},
   },
   schedule: {
+    timeline: async () => { throw new Error('The personal timeline requires its connected Host.') },
     readResult: async () => { throw new Error('The original schedule result requires its connected Host.') },
     catalog: async () => { throw new Error('Schedule catalog requires the connected background Host.') },
     subscribe: async () => { throw new Error('Saving a subscription requires the connected background Host. Your request is retained.') },

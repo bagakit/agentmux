@@ -11,6 +11,7 @@ import type { recallDailyPages } from '../lib/recall-daily'
 import { NoteReferenceScope, ReadOnlyBlock } from './NoteBlockEditor'
 import { useRecallSourceNavigation } from './RecallOriginalRecord'
 
+const TimelineIcon = semanticIconComponent('object.history')
 const EditNoteIcon = semanticIconComponent('action.edit-note')
 const NotebookIcon = semanticIconComponent('object.notebook')
 const UpIcon = semanticIconComponent('navigation.up')
@@ -25,7 +26,8 @@ function originalBlocks(article: HTMLElement) {
   return body ? [...body.querySelectorAll<HTMLElement>('[data-block-id]')].filter(block => block.closest('.note-embedded-content') === body) : []
 }
 
-export function DailyRecallStream({ today, pages, todayAction, notebookName, onOpenNotebook, returnToNote, active, onOpenPage }: {
+export function DailyRecallStream({ today, pages, todayAction, notebookName, onOpenNotebook, returnToNote, active, onOpenPage, onTimeline, jump }: {
+  jump?: { noteId: string } | undefined; onTimeline?(day: string): void
   today: string; pages: Days; todayAction: ReactNode; notebookName: string; onOpenNotebook(): void
   returnToNote: ReactNode; active: boolean; onOpenPage: OpenPage
 }) {
@@ -78,20 +80,24 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
     position.current = next
   }, [virtualizer])
   const wasActive = useRef(false)
+  const consumed = useRef(jump)
   useLayoutEffect(() => {
     const closing = !active && wasActive.current
     const opening = active && !wasActive.current
     wasActive.current = active
     if (closing) virtualizer.measureElement(null)
-    const saved = position.current
-    if (!opening || !saved) return
+    const requested = jump && consumed.current !== jump
+    if (!active || (!opening && !requested)) return
+    consumed.current = jump
+    const saved: ReadingPosition | null = requested ? { key: 'note:' + jump.noteId, offset: 0 } : position.current
+    if (!saved) return
     const index = days.findIndex((_, index) => getItemKey(index) === saved.key)
     const offset = index < 0 ? undefined : virtualizer.getOffsetForIndex(index, 'start')
     pendingBlock.current = index >= 0 && saved.block ? saved : null
     virtualizer.scrollToOffset(offset ? offset[0] + saved.offset : 0)
     updateTodayAction()
     setPositionIssue(index < 0 ? 'Your previous Daily is outside this journal. Showing today.' : null)
-  }, [active, days, getItemKey, updateTodayAction, virtualizer])
+  }, [active, days, getItemKey, jump, updateTodayAction, virtualizer])
   const restoreBlock = useCallback((article: HTMLElement, noteId: string) => {
     const saved = pendingBlock.current, viewport = scroller.current
     if (!saved?.block || saved.key !== 'note:' + noteId || !viewport) return
@@ -149,6 +155,8 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
               <h2>{date === today ? <span>Today</span> : null}<time dateTime={date}>{label}</time></h2>
               {page ? <button type="button" className="note-text-button" onClick={() => void openPage(page)}
                 aria-label={`Edit Note for ${label}`}><EditNoteIcon size={14} /> Edit Note</button> : null}
+              {onTimeline && <button type="button" className="note-text-button recall-day-timeline" aria-label={`Timeline for ${label}`}
+                title="Personal timeline" onClick={() => { rememberPosition(true); onTimeline(date) }}><TimelineIcon size={14} /><span>Timeline</span></button>}
             </header>
             {page ? <DailyPage key={page.noteId} page={page} active={active} estimatedHeight={item.size}
               sourceName={sourceName} openLink={links.openLink} openSource={source.open} onOriginalReady={restoreBlock} /> : todayAction}

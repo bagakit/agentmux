@@ -2371,6 +2371,7 @@ export type AgentMuxDesktopApi = {
   continuousProgress: ContinuousProgressApi
   schedule: {
     readResult(params: AgentMuxRpcParams<'schedule.result.read'>): Promise<AgentMuxRpcResult<'schedule.result.read'>>
+    timeline(params: AgentMuxRpcParams<'schedule.timeline'>): Promise<AgentMuxRpcResult<'schedule.timeline'>>
     catalog(): Promise<AgentMuxRpcResult<'schedule.catalog'>>
     subscribe(params: AgentMuxRpcParams<'schedule.subscribe'>): Promise<AgentMuxRpcResult<'schedule.subscribe'>>
     list(params: AgentMuxRpcParams<'schedule.list'>): Promise<AgentMuxRpcResult<'schedule.list'>>

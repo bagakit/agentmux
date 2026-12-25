@@ -5,7 +5,7 @@ import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { parseScheduleRpcParams, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
+import { isPersonalTrajectory, parseScheduleRpcParams, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressLoop, ScheduleCatalogEntry, ScheduleCategory } from '@agentmux/core'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -17,73 +17,26 @@ import { PreviousScheduleRequests, ScheduleOperationNotice } from './ScheduleOpe
 import { scheduleRuleLabel } from './ScheduleArrangementRow'
 import { ScheduleThumbnail } from './ScheduleThumbnail'
 import { BrandIcon } from './BrandIcon'
-import { MoteScheduleThreadChoice } from './MoteScheduleThreadChoice'
+import { SubscriptionOptions, subscriptionTiming } from './ScheduleSubscriptionOptions'
+import { presentKnowledgeSurface } from '../lib/knowledge-surface-navigation'
+import { requestRecallView } from '../lib/recall-view-navigation'
+import { useAppStore } from '../store'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
-import '../styles/mote-calendar-subscriptions.css'
 
 const Close = semanticIconComponent('action.close')
 const Search = semanticIconComponent('action.search')
 const Chevron = semanticIconComponent('navigation.down')
 const Check = semanticIconComponent('status.completed')
 const Schedule = semanticIconComponent('object.schedule')
-const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const categories = [
   { value: 'general', label: 'General' },
   { value: 'agentmux', label: 'AgentMux' },
   { value: 'scenario', label: 'Scenarios' }
 ] as const satisfies readonly { value: ScheduleCategory; label: string }[]
 const categoryOf = (entry: ScheduleCatalogEntry) => entry.category ?? (entry.source === 'official' ? 'general' : 'scenario')
-function subscriptionTiming(draft?: ScheduleSubscriptionDraft) {
-  if (!draft || draft.cadence === 'default') return undefined
-  const { cadence, clock, zone, weekday, minutes } = draft
-  return cadence === 'every' ? { everyMs: Number(minutes) * 60_000 } : {
-    calendar: { kind: cadence, time: clock, timezone: zone, ...(cadence === 'weekly' ? { weekday } : {}),
-      policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } }
-  }
-}
-
 function confirmedPreviewTiming(timing: NonNullable<ReturnType<typeof subscriptionTiming>>) {
   try { return parseAgentScheduleTiming(timing) }
   catch { return undefined }
-}
-
-function SubscriptionOptions({ entry, draft, locked, busy, canSubscribe, error, formRef, onChange, onSubmit }: {
-  entry: ScheduleCatalogEntry; draft: ScheduleSubscriptionDraft; locked: boolean; busy: boolean; canSubscribe: boolean; error?: string | undefined
-  formRef: RefObject<HTMLFormElement | null>
-  onChange(patch: Partial<ScheduleSubscriptionDraft>): void
-  onSubmit(): void
-}) {
-  const { cadence, thread = 'reuse', weekday, clock, zone, minutes } = draft
-  return <form ref={formRef} className="schedule-subscription-dialog__options" aria-label={`Customize ${entry.title}`}
-    onSubmit={event => { event.preventDefault(); onSubmit() }}>
-    {entry.source === 'official' ? <small className="schedule-subscription-dialog__version">Definition v{entry.reference.version}</small> : null}
-    <fieldset disabled={locked}>
-      <div className="schedule-subscription-dialog__fields">
-        <label>Repeat
-          <select aria-label="Repeat frequency" value={cadence} onChange={event => onChange({ cadence: event.currentTarget.value as typeof cadence })}>
-            <option value="default">{scheduleRuleLabel(entry.defaultTiming)} (default)</option>
-            <option value="daily">Daily at a set time</option><option value="weekly">Weekly at a set time</option>
-            <option value="every">Fixed interval</option>
-          </select>
-        </label>
-        <MoteScheduleThreadChoice value={thread} onChange={thread => onChange({ thread })} />
-        {cadence === 'weekly' ? <label className="schedule-subscription-dialog__weekday">Day of week<select value={weekday}
-          onChange={event => onChange({ weekday: Number(event.currentTarget.value) })}>
-          {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}
-        </select></label> : null}
-        {cadence === 'every' ? <label>Interval (minutes)<input type="number" min="1" step="1" required value={minutes}
-          onChange={event => onChange({ minutes: event.currentTarget.value })} /></label> : null}
-        {cadence === 'daily' || cadence === 'weekly' ? <div className="schedule-subscription-dialog__time">
-          <label>Time<input type="time" required value={clock} onChange={event => onChange({ clock: event.currentTarget.value })} /></label>
-          <label>Time zone<input required value={zone} onChange={event => onChange({ zone: event.currentTarget.value })} /></label>
-        </div> : null}
-      </div>
-    </fieldset>
-    {error ? <p className="schedule-subscription-dialog__field-error" role="alert">{error}</p> : null}
-    <Button type="submit" variant="primary" aria-disabled={!canSubscribe || undefined} aria-busy={busy || undefined}>
-      {busy ? 'Saving…' : 'Subscribe with these settings'}
-    </Button>
-  </form>
 }
 
 type SubscriptionDialogProps = {
@@ -107,13 +60,14 @@ type EntryProps = Pick<SubscriptionDialogProps, 'draftKey' | 'mote' | 'avatar' |
   label: string
   subscribed?: ContinuousProgressLoop[] | undefined
   expanded: boolean
+  onOpenTimeline(sourceDocument: Document): void
   onExpand(): void
   onAnnounce(message: string): void
   draft?: ScheduleSubscriptionDraft | undefined
 }
 
 function SubscriptionRow({ draftKey, entryKey, entry, label, draft, expanded, subscribed, mote, avatar, timezone, care, recordsComplete,
-  onManageCare, onReceipt, onView, onExpand, onAnnounce }: EntryProps) {
+  onOpenTimeline, onManageCare, onReceipt, onView, onExpand, onAnnounce }: EntryProps) {
   const [error, setError] = useState<string>()
   const [selectedId, setSelectedId] = useState<string>()
   const count = subscribed?.length ?? 0
@@ -159,6 +113,19 @@ function SubscriptionRow({ draftKey, entryKey, entry, label, draft, expanded, su
       {requests}
     </div>
   }
+  if (isPersonalTrajectory(entry.reference)) return <li className="schedule-subscription-dialog__entry">
+    <div className="schedule-subscription-dialog__row">
+      <ScheduleThumbnail entry={entry} timing={entry.defaultTiming} avatar={avatar} showTiming />
+      <div className="schedule-subscription-dialog__summary">
+        <div className="schedule-subscription-dialog__name"><h4>{entry.title}</h4></div>
+        <p>Set up a private Main in Recall. A thread cannot read your shared context.</p>
+      </div>
+      <div className="schedule-subscription-dialog__actions">
+        <Button onClick={event => onOpenTimeline(event.currentTarget.ownerDocument)}>Open in Recall</Button>
+      </div>
+    </div>
+    {requests}
+  </li>
   const definition = entry
   const locked = operation.busy || !!operation.pending
   const blocked = !mote.target || locked
@@ -276,6 +243,13 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, avatar, ti
     return <SubscriptionRow key={key} entryKey={key} label={label} {...(entry ? { entry } : {})} subscribed={subscriptions.get(key)}
       draftKey={draftKey} mote={mote} avatar={avatar} timezone={timezone} care={care} recordsComplete={recordsComplete}
       draft={drafts[key]?.subscriptionForm} expanded={expanded === key} onExpand={() => setExpanded(expanded === key ? null : key)}
+      onOpenTimeline={sourceDocument => {
+        viewing.current = true
+        onClose()
+        requestRecallView({ kind: 'trajectory', target })
+        const state = useAppStore.getState()
+        void presentKnowledgeSurface('recall', state.setMainSurface, { inputPolicy: 'target', sourceDocument }).catch(state.reportError)
+      }}
       onManageCare={onManageCare} onReceipt={onReceipt} onView={view} onAnnounce={message => {
         setAnnouncement(message)
         setExpanded(previous => previous === key ? null : previous)

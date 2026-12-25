@@ -2412,6 +2412,8 @@ export async function registerIpc(args: {
   handleWithEvent('sessions:detach', async (event, attachmentId: string) => {
     await args.runtime.detachSession(event.sender.id, attachmentId)
   })
+  handleWithEvent('schedule:timeline', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.timeline']) =>
+    callUserRpc('schedule.timeline', input))
   handleWithEvent('schedule:catalog', async () => callUserRpc('schedule.catalog', {}))
   handleWithEvent('schedule:readResult', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.result.read']) =>
     callUserRpc('schedule.result.read', input))

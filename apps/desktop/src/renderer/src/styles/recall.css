@@ -25,7 +25,11 @@
 .recall-directory-tools .survey-notebook-new-page:hover { background: var(--wash-2); }
 .recall-directory-home { min-height: 28px; padding: var(--sp-2) var(--sp-4); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font-size: var(--fs-meta); cursor: pointer; }
 .recall-directory-home:hover, .recall-directory-home[aria-current] { color: var(--text); background: var(--wash-1); }
-.recall-directory-destinations { display: flex; flex: none; align-items: center; gap: var(--sp-1); }
+.recall-directory-destinations { display: flex; flex-wrap: wrap; flex: none; align-items: center; gap: var(--sp-1); }
+@container survey-list (max-width: 280px) {
+  .recall-directory-destinations:has(.recall-daily-tab, .recall-directory-graph) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recall-directory-destinations .recall-directory-home { text-align: start; }
+}
 @container survey-list (max-width: 210px) {
   .recall-directory-destinations .recall-directory-home { padding-inline: var(--sp-2); gap: var(--sp-1); }
   .recall-directory-tools .survey-notebook-new-page { min-width: 28px; justify-content: center; }
@@ -75,7 +79,7 @@
 .global-recall-surface[data-navigation-stacked="true"] .recall-find-field { grid-area: search; }
 .global-recall-surface[data-navigation-stacked="true"] .survey-notebook-pages { grid-area: results; align-self: stretch; max-height: 66px; }
 .global-recall-surface[data-navigation-stacked="true"] .survey-notebook-navigation[data-filtering="true"] .survey-notebook-pages { min-height: 32px; max-height: none; }
-.global-recall-surface[data-navigation-stacked="true"]:is([data-recall-view="note"], [data-recall-view="daily"]) .survey-notebook-navigation:not([data-filtering="true"]) .survey-notebook-pages { display: none; }
+.global-recall-surface[data-navigation-stacked="true"]:is([data-recall-view="note"], [data-recall-view="daily"], [data-recall-view="trajectory"]) .survey-notebook-navigation:not([data-filtering="true"]) .survey-notebook-pages { display: none; }
 
 .survey-notebook-home {
   --recall-directory-inset: clamp(12px, 3cqi, 34px);
@@ -166,8 +170,8 @@
 .global-recall-surface :is(.recall-notebook-selector, .recall-directory-home, .recall-note-card, .notebook-page-directory > button):focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .recall-preserved-workbench { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .recall-preserved-workbench[hidden] { display: none; }
-.recall-daily-tab { display: flex; align-items: center; gap: var(--sp-3); text-align: start; }
-.recall-daily-tab[aria-current="page"] { background: var(--wash-2); color: var(--text); }
+.recall-daily-tab, .recall-trajectory-tab { display: flex; align-items: center; gap: var(--sp-3); text-align: start; }
+.recall-daily-tab[aria-current="page"], .recall-trajectory-tab[aria-current="page"] { background: var(--wash-2); color: var(--text); }
 .recall-daily-toolbar {
   display: flex;
   flex: none;
@@ -213,6 +217,8 @@
   border-bottom: 1px solid var(--line-soft);
   background: var(--surface-0);
 }
+.recall-daily-day .recall-daily-heading h2 + button { margin-inline-start: auto; }
+@container recall-journal (max-width: 480px) { .recall-day-timeline span { display: none; } }
 .recall-daily-heading h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-3); min-width: 0; margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 600; line-height: 1.4; }
 .recall-daily-heading h2 span + time { color: var(--text-3); font-size: var(--fs-meta); font-weight: 500; }
 .recall-daily-heading button { flex: none; gap: var(--sp-2); min-height: 28px; padding: var(--sp-2) var(--sp-3); font-size: var(--fs-meta); }
