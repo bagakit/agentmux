@@ -2337,12 +2337,11 @@ export async function registerIpc(args: {
     }
     return await args.runtime.sessionHistorySources(options)
   })
-  handle('sessions:historyPage', async (session: import('../shared/contracts.js').SessionHistoryReference, options?: SessionHistoryPageOptions) => (
-    args.runtime.sessionHistoryPage(session, options, config)
-  ))
+  const historyReads = new SessionHistoryReadOwners()
+  handleWithEvent('sessions:historyPage', (event, session: import('../shared/contracts.js').SessionHistoryReference, options?: SessionHistoryPageOptions) =>
+    historyReads.read(event.sender, mintObjectId(), signal => args.runtime.sessionHistoryPage(session, options, config, signal)))
   const searchReads = registerSearchIpc({ handle: handleWithEvent,
     query: (input, signal) => callUserRpc('app.search', input, { signal }) })
-  const historyReads = new SessionHistoryReadOwners()
   handleWithEvent('sessions:readHistory', (event, token: string, reference: import('../shared/contracts.js').SessionHistoryReference,
     options: Omit<import('@agentmux/core').AgentSessionHistoryReadInput, 'hostId' | 'agentSessionId'>) => {
     return sessionInputOperationResult(() => historyReads.read(event.sender, token, signal => args.runtime.readSessionHistory(reference, options, signal)))

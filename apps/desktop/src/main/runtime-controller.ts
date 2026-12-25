@@ -2,6 +2,7 @@ import { openProjectTerminal } from './project-terminal.js'
 import { openProjectTerminalSurface } from './project-terminal-surface.js'
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
 import { runtimeReadInterrupted, selectRuntimeRead } from '@agentmux/core/observation-read'
+import { connectHostedHistoryReader } from '@agentmux/core/hosted'
 import { type SavedDeviceRoute, MeshSpaceConnections, openNativeMeshSpaceConnection, readMeshSpaceSource } from './mesh-space-connections.js'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
@@ -1588,6 +1589,33 @@ export class RuntimeController {
     return (await this.connectedClient(hostId)).resolveAgentCreationSessionId(createOperationId)
   }
 
+  private async withDeviceHistory<T>(device: Awaited<ReturnType<RuntimeController['retainConfiguredReader']>>,
+    read: (client: Awaited<ReturnType<typeof connectHostedHistoryReader>>) => Promise<T>) {
+    try {
+      const reader = await connectHostedHistoryReader(device)
+      try {
+        device.assertCurrent()
+        const result = await read(reader)
+        device.assertCurrent()
+        return result
+      } finally { await reader.dispose() }
+    } finally { device.dispose() }
+  }
+
+  /** These observations allocate no Session, Provider watch or reading window.
+   * A slow primary may lose the read without moving its other consumers. */
+  private async historySnapshot<T>(hostId: string, host: RuntimeHost,
+    read: (client: Pick<AgentMuxClient, 'sessionHistorySources' | 'sessionTimeline'>, signal?: AbortSignal) => Promise<T>,
+    connectedOnly = false, expectedRuntimeId?: string) {
+    return this.selectHostRead(hostId, expectedRuntimeId, undefined, async signal => {
+      if (connectedOnly) this.assertObservationHostConnection(hostId, host)
+      return { result: await read(host.client, signal), device: false }
+    }, async (carrier, signal) => {
+      const device = await this.retainConfiguredReader(host, carrier, signal)
+      return { result: await this.withDeviceHistory(device, reader => read(reader, signal)), device: true }
+    })
+  }
+
   /** Read one retained identity through its original owner, without inventory, input or Run probing. */
   async sessionHistorySource(reference: import('../shared/contracts.js').SessionHistorySourceReference): Promise<import('../shared/contracts.js').SessionHistorySourceObservation> {
     const id = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()) && !/[\0\r\n]/u.test(value)
@@ -1600,16 +1628,29 @@ export class RuntimeController {
     }
     try {
       const matches = 'hostId' in reference ? [...this.hosts].filter(([hostId]) => hostId === reference.hostId)
-        : [...this.hosts].filter(([, host]) => { const owner = runtimeOwner(host.client)
-          return owner?.availability === 'connected' && owner.runtimeId === reference.runtimeId })
+        : [...this.hosts].filter(([, host]) => {
+          const owner = runtimeOwner(host.client)
+          return owner?.availability === 'connected' && owner.runtimeId === reference.runtimeId
+        })
+      // A binding can identify the sole disconnected Host. Never let one
+      // shadow a healthy confirmed route or choose between ambiguous aliases.
+      if (!matches.length && 'runtimeId' in reference && this.savedDeviceRoutes) {
+        for (const entry of this.hosts) {
+          const { config, client } = entry[1]
+          if (config.kind !== 'ssh' || config.runtimeId !== reference.runtimeId) continue
+          const owner = runtimeOwner(client)
+          if (!owner || owner.runtimeId === reference.runtimeId) matches.push(entry)
+        }
+      }
       if (matches.length !== 1) throw new AgentMuxError(matches.length
         ? 'The original Runtime has multiple configured routes. Its reference is retained; choose its exact Host.'
         : 'The original metadata owner is not available. Its Session reference is retained.', matches.length ? 'AMBIGUOUS_AGENT_SESSION' : 'RUNTIME_UNAVAILABLE')
       const [hostId, host] = matches[0]!, owner = runtimeOwner(host.client)
-      this.assertObservationHostConnection(hostId, host)
-      const sources = await host.client.sessionHistorySources({ agentSessionId: reference.agentSessionId,
-        ...('checkOriginalSession' in reference && reference.checkOriginalSession ? { checkOriginalSession: true } : {}) })
-      if (this.hosts.get(hostId) !== host || !sameHistoryOwner(host.client, owner)) throw new AgentMuxError(
+      const { result: sources, device } = await this.historySnapshot(hostId, host, (client, signal) =>
+        client.sessionHistorySources({ agentSessionId: reference.agentSessionId, ...(signal ? { signal } : {}),
+          ...('checkOriginalSession' in reference && reference.checkOriginalSession ? { checkOriginalSession: true } : {}) }),
+        true, 'runtimeId' in reference ? reference.runtimeId : undefined)
+      if (this.hosts.get(hostId) !== host || !device && !sameHistoryOwner(host.client, owner)) throw new AgentMuxError(
         'The original metadata owner changed during this read. Retry the retained reference.', 'EXECUTOR_HOST_CHANGED')
       if (sources.length > 1 || sources.some(source => source.agentSessionId !== reference.agentSessionId)) throw new AgentMuxError(
         'The metadata owner returned another Session. The original reference is retained.', 'CONTROL_PROTOCOL_ERROR')
@@ -1633,15 +1674,16 @@ export class RuntimeController {
       const [hostId, host] = hosts[index]!
       return this.hosts.get(hostId) === host && sameHistoryOwner(host.client, owners[index]!)
     }
-    const results = await Promise.allSettled(hosts.map(async ([hostId, host]) => {
+    const results = await Promise.allSettled(hosts.map(async ([hostId, host], index) => {
       try {
-        if (options?.observation) this.assertObservationHostConnection(hostId, host)
-        const descriptors = options?.page
-          ? await host.client.sessionHistorySources({ limit: pageSize + 1,
+        const { result: descriptors, device } = await this.historySnapshot(hostId, host, (client, signal) => options?.page
+          ? client.sessionHistorySources({ limit: pageSize + 1, ...(signal ? { signal } : {}),
             ...(options.checkOriginalSession ? { checkOriginalSession: true } : {}),
             ...(options.afterAgentSessionId ? { afterAgentSessionId: options.afterAgentSessionId } : {}) })
-          : await host.client.sessionHistorySources()
+          : signal ? client.sessionHistorySources({ signal }) : client.sessionHistorySources(), options?.observation)
         if (this.hosts.get(hostId) !== host) throw new AgentMuxError('The execution Host changed while reading its retained History sources.', 'EXECUTOR_HOST_CHANGED')
+        // The selected device was fenced independently of the SSH event reader.
+        if (device) owners[index] = null
         this.observationWarnings.delete(JSON.stringify([hostId, step]))
         return descriptors.map(descriptor => ({ ...descriptor, hostId }))
       } catch (error) {
@@ -1684,7 +1726,7 @@ export class RuntimeController {
   async sessionTimeline(control: SessionHistoryReference) {
     const host = this.hosts.get(control.hostId)
     if (!host) throw new Error(`Runtime host is not configured: ${control.hostId}`)
-    const timeline = await host.client.sessionTimeline(control.agentSessionId)
+    const { result: timeline } = await this.historySnapshot(control.hostId, host, client => client.sessionTimeline(control.agentSessionId))
     if (this.hosts.get(control.hostId) !== host) throw new Error('History host configuration changed while reading. Reopen conversation history.')
     if (timeline.agentSessionId !== control.agentSessionId) {
       throw new AgentMuxError(`Timeline snapshot belongs to another Session: ${timeline.agentSessionId}`, 'TIMELINE_IDENTITY_MISMATCH')
@@ -1770,8 +1812,10 @@ export class RuntimeController {
   async sessionHistoryPage(
     control: SessionHistoryReference,
     options: SessionHistoryPageOptions | undefined,
-    config: AppConfig
+    config: AppConfig,
+    signal?: AbortSignal
   ): Promise<AgentSessionHistoryPage> {
+    signal?.throwIfAborted()
     if (typeof control.agentSessionId !== 'string' || !control.agentSessionId) throw new Error('Conversation history requires an Agent Session.')
     if (this.hostReconfigurationReservations.has(control.hostId)) {
       throw new Error(`Runtime host is being reconfigured: ${control.hostId}`)
@@ -1785,13 +1829,26 @@ export class RuntimeController {
       if (!descriptor.history) throw new Error('No native history locator was retained for this Session.')
       executor = this.sessionHistoryExecutorOptions(control.hostId, host.client, config, descriptor.history)
     }
-    const page = await host.client.sessionHistoryPage(control.agentSessionId, {
+    const request = {
       ...(options?.cursor === undefined ? {} : { cursor: options.cursor }),
       ...(options?.limit === undefined ? {} : { limit: options.limit }),
       ...(options?.refreshNativeSource === undefined ? {} : { refreshNativeSource: options.refreshNativeSource }),
-      ...(options?.nativeSource === undefined ? {} : { nativeSource: options.nativeSource }),
-      ...executor
-    })
+      ...(options?.nativeSource === undefined ? {} : { nativeSource: options.nativeSource })
+    }
+    // Even ordinary native pages can confirm input receipts. Only the identity
+    // probe may race. Send the exact page or explicit refresh once.
+    const device = host.config.kind === 'ssh'
+      ? await this.connectConfiguredConversation(control.hostId, signal ?? new AbortController().signal) : undefined
+    if (this.hosts.get(control.hostId) !== host) {
+      device?.dispose()
+      throw new Error('History host configuration changed while reading. Reopen conversation history.')
+    }
+    signal?.throwIfAborted()
+    const page = device
+      ? await this.withDeviceHistory(device, reader => reader.sessionHistoryPage(control.agentSessionId,
+        { ...request, signal: device.closed }))
+      : await host.client.sessionHistoryPage(control.agentSessionId,
+        { ...request, ...executor, ...(signal && host.config.kind === 'ssh' ? { signal } : {}) })
     if (this.hosts.get(control.hostId) !== host) {
       throw new Error('History host configuration changed while reading. Reopen conversation history.')
     }
@@ -1844,12 +1901,16 @@ export class RuntimeController {
     if (!host) throw new Error(`History host is not configured: ${control.hostId}`)
     const controller = new AbortController()
     let handle: AgentSessionHistoryObservationHandle | undefined
+    let device: Awaited<ReturnType<RuntimeController['connectConfiguredConversation']>>
+    let history: Awaited<ReturnType<typeof connectHostedHistoryReader>> | undefined
     let disposed = false
     const dispose = (): void => {
       if (disposed) return
       disposed = true
       controller.abort(signal.reason ?? new Error('History observation owner was released.'))
       handle?.dispose()
+      if (history) void history.dispose().catch(error => console.warn('Could not release the original history reader.', error))
+      device?.dispose()
       signal.removeEventListener('abort', dispose)
       host.historyObservationDisposers.delete(retire)
     }
@@ -1873,16 +1934,28 @@ export class RuntimeController {
         executor = this.sessionHistoryExecutorOptions(control.hostId, host.client, config, descriptor.history)
       }
       controller.signal.throwIfAborted()
-      const acquired = await host.client.observeSessionHistory(control.agentSessionId, observation => {
+      const receive = (observation: AgentSessionHistoryObservation) => {
         if (!disposed) listener(observation)
-      }, { ...executor, signal: controller.signal })
-      handle = acquired
+      }
+      if (host.config.kind === 'ssh') device = await this.connectConfiguredConversation(control.hostId, controller.signal)
+      if (device) {
+        history = await connectHostedHistoryReader(device)
+        if (disposed) { await history.dispose(); controller.signal.throwIfAborted() }
+        device.assertCurrent()
+        const acquired = await history.observeSessionHistory(control.agentSessionId, receive, { signal: controller.signal })
+        handle = acquired
+        if (acquired.closed.aborted) dispose()
+        else acquired.closed.addEventListener('abort', dispose, { once: true })
+      } else {
+        controller.signal.throwIfAborted()
+        handle = await host.client.observeSessionHistory(control.agentSessionId, receive, { ...executor, signal: controller.signal })
+      }
       if (disposed || this.hosts.get(control.hostId) !== host) {
-        acquired.dispose()
+        handle.dispose()
         controller.signal.throwIfAborted()
         throw new Error('History host configuration changed while observing its source.')
       }
-      return { source: acquired.source, dispose }
+      return { source: handle.source, dispose }
     } catch (error) { dispose(); throw error }
   }
 
@@ -3506,9 +3579,34 @@ export class RuntimeController {
     return { rpc, fence: context.runtimeFence }
   }
 
-  /** Only the trusted Desktop conversation bridge may borrow this device.
-   * Select on identity before opening any view. The selected loan, including
-   * its device principal and instance fence, lasts through the final return. */
+  private async retainConfiguredReader(host: RuntimeHost, carrier: ReturnType<MeshSpaceConnections['transport']>, attempt: AbortSignal) {
+    const release = carrier.retainReader()
+    const closed = new AbortController()
+    const dispose = () => {
+      if (closed.signal.aborted) return
+      closed.abort()
+      attempt.removeEventListener('abort', dispose)
+      host.historyObservationDisposers.delete(dispose)
+      release()
+    }
+    try {
+      const fence = await carrier.acquireReadingFence(attempt)
+      attempt.throwIfAborted()
+      carrier.assertCurrent()
+      attempt.addEventListener('abort', dispose, { once: true })
+      host.historyObservationDisposers.add(dispose)
+      const assertCurrent = () => {
+        carrier.assertCurrent()
+        if (carrier.readingFence() !== fence) throw new AgentMuxError('The original conversation reader changed.', 'RUNTIME_OWNER_MISMATCH')
+      }
+      return { rpc: carrier.rpc, fence, assertCurrent, closed: closed.signal, dispose,
+        releaseView: (input: AgentMuxRpcParams<'agent.conversation.release'>) =>
+          carrier.viewReleasePort(fence)('agent.conversation.release', input) }
+    } catch (cause) { dispose(); throw cause }
+  }
+
+  /** Choose a carrier before opening a view, reading a native page or acquiring
+   * a watch. The selected device principal and fence last until disposal. */
   async connectConfiguredConversation(hostId: string, signal: AbortSignal) {
     const host = this.hosts.get(hostId)
     if (!this.savedDeviceRoutes || host?.config?.kind !== 'ssh' || !host.config.runtimeId) return
@@ -3525,31 +3623,7 @@ export class RuntimeController {
       if (result && result.owner.runtimeId !== expectedRuntimeId || this.hosts.get(hostId) !== host)
         throw new AgentMuxError('The original conversation Host changed.', 'RUNTIME_OWNER_MISMATCH')
       return undefined
-    }, async (carrier, attempt) => {
-      const release = carrier.retainReader()
-      const closed = new AbortController()
-      const dispose = () => {
-        if (closed.signal.aborted) return
-        closed.abort()
-        attempt.removeEventListener('abort', dispose)
-        host.historyObservationDisposers.delete(dispose)
-        release()
-      }
-      try {
-        const fence = await carrier.acquireReadingFence(attempt)
-        attempt.throwIfAborted()
-        carrier.assertCurrent()
-        attempt.addEventListener('abort', dispose, { once: true })
-        host.historyObservationDisposers.add(dispose)
-        const assertCurrent = () => {
-          carrier.assertCurrent()
-          if (carrier.readingFence() !== fence) throw new AgentMuxError('The original conversation reader changed.', 'RUNTIME_OWNER_MISMATCH')
-        }
-        return { rpc: carrier.rpc, fence, assertCurrent, closed: closed.signal, dispose,
-          releaseView: (input: AgentMuxRpcParams<'agent.conversation.release'>) =>
-            carrier.viewReleasePort(fence)('agent.conversation.release', input) }
-      } catch (cause) { dispose(); throw cause }
-    }).catch(cause => {
+    }, (carrier, attempt) => this.retainConfiguredReader(host, carrier, attempt)).catch(cause => {
       // No device confirmed a replacement. An auxiliary observation cannot
       // take away a working configured service with its own owner fence.
       if (!signal.aborted && this.hosts.get(hostId) === host && cached?.state === 'connected' &&
