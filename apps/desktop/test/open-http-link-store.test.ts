@@ -247,6 +247,52 @@ describe('HTTP link routing ownership', () => {
     expect(workbenchSurfaces(useAppStore.getState().tabs['terminal-tab']!)).toHaveLength(1)
   })
 
+  it.each(['before opening', 'during creation'] as const)('keeps a new Browser when a sibling is closing %s', async stage => {
+    const origin = setupOrigin(), tabId = origin.tabId!
+    const create = vi.spyOn(api.browser, 'create').mockImplementation(async (id, url) => browserSnapshot(id, url))
+    const close = vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
+    await useAppStore.getState().openHttpLink(origin, 'https://example.test/page', 'right')
+    const sibling = create.mock.calls[0]![0]
+    const reserve = () => useAppStore.setState({ closingWorkbenchViews: {
+      [tabId]: { tabId, regionId: sibling, reservedSessionIds: [] }
+    } })
+    if (stage === 'before opening') reserve()
+    const opening = useAppStore.getState().openHttpLink(origin, 'https://example.test/page', 'down')
+    if (stage === 'during creation') reserve()
+    await opening
+    const page = create.mock.calls[1]![0]
+    expect(page).not.toBe(sibling)
+    const tab = useAppStore.getState().tabs[tabId]!
+    expect(tab.regions[page]).toMatchObject({ kind: 'browser', browserId: page })
+    expect(tab.regions[sibling]).toMatchObject({ kind: 'browser', browserId: sibling })
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it.each(['tab', 'origin'] as const)('does not split the closing %s to open a Browser', async kind => {
+    const origin = setupOrigin(), tabId = origin.tabId!
+    const create = vi.spyOn(api.browser, 'create')
+    useAppStore.setState({ closingWorkbenchViews: {
+      [tabId]: { tabId, ...(kind === 'origin' ? { regionId: origin.regionId! } : {}), reservedSessionIds: [] }
+    } })
+    await expect(useAppStore.getState().openHttpLink(origin, 'https://example.test/page', 'right')).rejects.toThrow()
+    expect(create).not.toHaveBeenCalled()
+    expect(Object.keys(useAppStore.getState().tabs[tabId]!.regions)).toEqual([origin.regionId])
+  })
+
+  it.each(['tab', 'launcher'] as const)('does not publish a late page into its closing %s', async kind => {
+    const origin = setupOrigin(), tabId = origin.tabId!
+    const create = vi.spyOn(api.browser, 'create').mockImplementation(async (id, url) => browserSnapshot(id, url))
+    const close = vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
+    const opening = useAppStore.getState().openHttpLink(origin, 'https://example.test/page', 'right')
+    const regionId = create.mock.calls[0]![0]
+    useAppStore.setState({ closingWorkbenchViews: {
+      [tabId]: { tabId, ...(kind === 'launcher' ? { regionId } : {}), reservedSessionIds: [] }
+    } })
+    await opening
+    expect(close).toHaveBeenCalledExactlyOnceWith(regionId)
+    expect(useAppStore.getState().tabs[tabId]!.regions[regionId]?.kind).toBe('launcher')
+  })
+
   it('never attaches or closes a different Browser returned for the link', async () => {
     const origin = setupOrigin()
     const original = useAppStore.getState().tabs[origin.tabId!]!
