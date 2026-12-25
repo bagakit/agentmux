@@ -1,28 +1,33 @@
-import { useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import type { SurveyDeriveRecord } from '../../../shared/survey-derive-history'
 import { isMacPlatform } from '../lib/host-platform'
 import type { TaskBatches } from './SurveyTaskBatch'
+import '../styles/survey-task-keys.css'
 
 const Keyboard = semanticIconComponent('object.keyboard')
 
-function TaskKeyHelp() {
+function TaskKeyHelp({ id }: { id: string }) {
   const primary = isMacPlatform() ? '⌘' : 'Ctrl'
-  return <section className="survey-task-help" aria-label="Survey shortcuts">
-    <strong>Task list</strong>
-    <span>Find tasks · Enter results</span><kbd>/ · ↓</kbd>
-    <span>Return to pages and groups</span><kbd>←</kbd>
+  return <section id={id} className="survey-task-help" aria-label="Survey shortcuts" tabIndex={0}>
+    <strong>Task rows</strong>
+    <span>Search tasks</span><kbd>/</kbd>
+    <span>From search to first result</span><kbd>↓</kbd>
+    <span>Back to pages and groups</span><kbd>←</kbd>
+    <span>Close help → clear selection → close preview</span><kbd>Esc</kbd>
     <span>Move through results</span><kbd>↑ ↓ · Home End</kbd>
-    <span>Open · Return</span><kbd>Enter · Esc</kbd>
-    <span>Rename · Preview request</span><kbd>F2 · P</kbd>
+    <span>Open task · Return to list</span><kbd>Enter · Esc</kbd>
+    <span>Preview request · Rename</span><kbd>P · F2</kbd>
     <span>Select · Select all saved results</span><kbd>Space · {primary} A</kbd>
     <span>Go to batch actions</span><kbd>B</kbd>
     <strong>Pages and groups</strong>
     <span>Move focus</span><kbd>↑ ↓ · Home End</kbd>
     <span>Toggle selection</span><kbd>{primary} Enter</kbd>
     <span>Select range</span><kbd>Shift Enter</kbd>
-    <span>Start or resume draft · Tasks</span><kbd>D · T</kbd>
+    <span>Draft from selected pages or resume</span><kbd>D</kbd>
+    <span>Search tasks</span><kbd>T</kbd>
+    <span>Expand or collapse group</span><kbd>Enter</kbd>
   </section>
 }
 
@@ -31,6 +36,7 @@ function TaskKeyHelp() {
 export function useTaskKeys(search: RefObject<HTMLInputElement | null>, batches: TaskBatches,
   eligible: Set<SurveyDeriveRecord>, collapsePreview: (() => void) | undefined) {
   const [help, setHelp] = useState(false)
+  const helpId = useId()
   const batchOrigin = useRef<HTMLElement | null>(null)
   const { selected, confirming, pending } = batches.batch
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -100,8 +106,10 @@ export function useTaskKeys(search: RefObject<HTMLInputElement | null>, batches:
   }
   return {
     onKeyDown,
-    trigger: <button type="button" className="survey-icon-button" aria-label="Keyboard shortcuts"
-      title="Keyboard shortcuts (?)" aria-keyshortcuts="?" aria-expanded={help} onClick={() => setHelp(!help)}><Keyboard size={16} /></button>,
-    guide: help && <TaskKeyHelp />
+    trigger: <button type="button" className="survey-icon-button survey-task-key-trigger" aria-label="Keyboard shortcuts"
+      title="Keyboard shortcuts (?)" aria-keyshortcuts="?" aria-expanded={help} aria-controls={help ? helpId : undefined} onClick={() => setHelp(!help)}>
+      <Keyboard size={15} /> Shortcuts <kbd aria-hidden="true">?</kbd>
+    </button>,
+    guide: help && <TaskKeyHelp id={helpId} />
   }
 }

@@ -1,0 +1,14 @@
+.survey-task-view-bar { flex-wrap: wrap; }
+.survey-task-view-bar .survey-task-key-trigger {
+  display: inline-flex; width: auto; margin-inline-start: auto; padding-inline: var(--sp-2);
+  gap: var(--sp-1); font: inherit; font-size: var(--fs-meta);
+}
+.survey-task-key-trigger kbd, .survey-derive-tools kbd {
+  flex: none; min-width: 1.45em; text-align: center; border-radius: var(--radius-sm);
+  border: 1px solid var(--survey-edge); background: var(--wash-1); color: var(--text-2);
+  font: inherit; font-size: var(--fs-meta); line-height: 1.4;
+}
+.survey-task-help:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+@container survey-navigation (232px < width < 300px) {
+  .survey-derive-tools button:not(:only-child) kbd { display: none; }
+}

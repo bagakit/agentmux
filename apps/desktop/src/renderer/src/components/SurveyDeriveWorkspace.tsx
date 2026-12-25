@@ -158,6 +158,7 @@ export function SurveyDeriveTools({ work, sources, collapsed, visible, resume }:
     {offerDraft ? <button type="button" aria-label="Derive selected pages" title={(held ? 'Resume draft · ' : 'Draft a request with Agent · ') + pageCount(count) + ' (D)'}
       onClick={() => { resume(); work.start(sources) }}>
       <DeriveIcon size={15} />{!collapsed && <span>{held ? 'Resume draft' : 'Derive · ' + pageCount(count) + '…'}</span>}
+      {!collapsed && <kbd aria-hidden="true">D</kbd>}
     </button> : null}
     {(total > 0 || problem) && <button type="button" title="Review Derive tasks (T)" aria-label="Review Derive tasks"
       aria-expanded={expanded} data-warning={!!problem} onClick={event => {
@@ -167,6 +168,7 @@ export function SurveyDeriveTools({ work, sources, collapsed, visible, resume }:
         else work.show('history', event.detail ? undefined : 'search')
       }}>
       <HistoryIcon size={15} />{!collapsed && <span>Tasks {total}{problem ? ' !' : ''}</span>}
+      {!collapsed && <kbd aria-hidden="true">T</kbd>}
     </button>}
   </div>
 }
