@@ -24,15 +24,18 @@ function deferredPage() {
   return { promise, resolve, reject }
 }
 
-async function open(failures?: number, unsupported = false) {
+async function open(failures?: number, unsupported = false, nativeTurnId?: string) {
   const session = composerSession()
   const nativeSource = { providerId: session.providerId, nativeSessionId: 'native-original' }
   const source = { kind: 'native', ...nativeSource } as const
   const original = { ...session, ...(failures === undefined ? {} : { status: { state: 'done', source: 'native-hook', observedAt: 10 } as const }), capabilities: { ...session.capabilities, followUpPrompts: 'assistant-reply' as const },
+    ...(nativeTurnId ? { mainSessionActivity: { nativeTurnId, state: 'idle', source: 'native-hook', sourceId: 'source',
+      nativeSessionId: nativeSource.nativeSessionId, run: session.control.run, hookReceiptId: 'hook', observedAt: 10, sequence: 1 } as const } : {}),
     nativeHandle: { kind: 'provider', providerId: session.providerId, sessionId: nativeSource.nativeSessionId } as const }
   const available: AgentSessionHistoryReadPage = { hostId: session.hostId, agentSessionId: session.id, source: 'native', kind: 'follow-ups',
     nativeSource, revision: 'a'.repeat(64), availability: 'available', order: 'chronological-page', nextCursor: null, budgetBytes: 65536,
-    items: [], followUpReply: { recordId: 'reply', atHead: failures === undefined, prompts: [prompt, 'Review the appearance'] } }
+    items: [], followUpReply: { recordId: 'reply', atHead: failures === undefined,
+      ...(nativeTurnId ? { turnId: 'answer', throughTurnId: 'background' } : {}), prompts: [prompt, 'Review the appearance'] } }
   const listeners: ((value: ConversationObservation) => void)[] = []
   const watches: AbortController[] = []
   vi.spyOn(api.conversation, 'observeConversation').mockImplementation(async (_reference, listener) => {
@@ -54,6 +57,19 @@ async function open(failures?: number, unsupported = false) {
   const notify = (kind: ConversationObservation['kind'], index = 0) => listeners[index]!({ kind, hostId: 'local', sourceHostId: 'local', agentSessionId: session.id, source })
   return { available, read, send, watches, notify, invalidate: () => notify('invalidated'), interrupt: () => notify('unavailable') }
 }
+
+it.each(['answer', 'background'])('rechecks the same reply across a confirmed background turn with activity on %s', async turn => {
+  const { available, read, send } = await open(0, false, turn)
+  expect(choice()?.textContent).toBe(prompt)
+  await dom.click('.composer-follow-ups__choice')
+  expect(dom.draft()).toBe(prompt)
+  read.mockResolvedValue({ ...available, followUpReply: { ...available.followUpReply!, turnId: 'other', throughTurnId: 'unrelated' } })
+  await dom.click('.composer-follow-ups__more')
+  await dom.click('.composer-follow-ups ul button')
+  expect(choice()).toBeNull()
+  expect(dom.draft()).toBe(prompt)
+  expect(send).not.toHaveBeenCalled()
+})
 
 it('keeps the click and focus when original history changes but the reply is confirmed unchanged', async () => {
   const { available, read, send, invalidate } = await open()
