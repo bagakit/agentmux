@@ -70,6 +70,19 @@
         ]
       },
       {
+        "id": "personal-trajectory",
+        "title": "Personal timeline",
+        "description": "In the private Mote Main, trace the person’s decisions and activities from newly available context, including older history added later.",
+        "defaultTiming": {
+          "everyMs": 86400000
+        },
+        "category": "agentmux",
+        "promptTemplate": [
+          "official-schedules",
+          "personal-trajectory"
+        ]
+      },
+      {
         "id": "mote-heartbeat",
         "title": "Automatic care (Heartbeat)",
         "description": "Check new events and carry forward work in this Mote’s main conversation.",
