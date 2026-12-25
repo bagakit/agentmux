@@ -486,6 +486,7 @@
     "native-queue-source": "packages/core/test/codex-durable-queue.test.ts",
     "hosted-input-owner": "packages/core/test/hosted-input-owner.test.ts",
     "hosted-exact-read": "packages/core/test/hosted-exact-first-read.test.ts",
+    "hosted-history-reader": "packages/core/test/hosted-history-reader.test.ts",
     "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts",
     "hook-launch-reentry": "packages/core/test/hook-launch-reentry.test.ts",
     "native-read-policy": "packages/core/test/provider-hook-activation.test.ts",
@@ -689,6 +690,7 @@
       "outline-window-reuse",
       "native-queue-source",
       "hosted-input-owner",
+      "hosted-history-reader",
       "hosted-exact-read",
       "hook-launch-reentry",
       "native-read-policy",
@@ -788,6 +790,7 @@
       "launch-option-precedence",
       "managed-account-preflight",
       "hosted-input-owner",
+      "hosted-history-reader",
       "hosted-exact-read",
       "input-correlation",
       "native-input-listener-cost",
@@ -940,5 +943,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "b7a7a430f513ace3c399f2a392f9ea8bb55e1d775331cd4db1b2a54ad549ca38"
+  "revision": "87b4d2aee0945da223f7bfb730a62dea2dc7243a6fc63cc4b1ebd9e9fbfc76aa"
 }

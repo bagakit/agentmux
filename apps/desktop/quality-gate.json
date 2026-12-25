@@ -741,6 +741,7 @@
     "conversation-side-question-preload": "apps/desktop/test/startup-connection-ipc.test.ts",
     "signing-settings-consumer": "apps/desktop/test/agent-signing-recovery-settings.test.tsx",
     "original-runtime-access": "apps/desktop/test/runtime-access.test.ts",
+    "ssh-native-history-access": "apps/desktop/test/ssh-native-history-access.test.ts",
     "device-home-navigation": "apps/desktop/test/device-home-navigation.test.tsx",
     "project-rail-tree": "apps/desktop/test/workspace-projects.test.ts",
     "project-navigation-cost": "apps/desktop/test/project-navigation-cost.test.tsx",
@@ -1275,6 +1276,7 @@
       "conversation-side-question",
       "conversation-side-question-storage",
       "signing-settings-consumer",
+      "ssh-native-history-access",
       "original-runtime-access",
       "projected-agent-open",
       "projected-inbox-send",
@@ -1983,5 +1985,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "68bcbfac04f51107c65703a7dc12ef178c77be30bc30c7a70b812fd2dbba107d"
+  "revision": "283614fc36b038212c629986ba6d0997b5b0948e91e06c0fd96d77235f9f8ec1"
 }
