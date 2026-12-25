@@ -693,8 +693,8 @@ it('unknown mode on a Host child retains that original worker and blocks cutover
   expect(f.signals).toEqual([]); expect(f.cutover).toBe(false)
 })
 
-it('the semantic shutdown waits for original children without signalling a lingering child', async () => {
-  const f = await fixture({ worker: true }); f.worker!.ppid = 211; f.retainNamespaceWorker = true
+async function semanticShutdownFixture() {
+  const f = await fixture({ worker: true }); f.worker!.ppid = 211
   f.gui = null; f.host!.ppid = 1
   const authority = () => inspectUpgradeAuthority({ stateDirectory: dirname(f.store), storePath: f.store })
   const plan = { authority: await authority(), currentApp: f.app, originalSource: 'a'.repeat(40), owner: { ...f.host! },
@@ -710,6 +710,28 @@ it('the semantic shutdown waits for original children without signalling a linge
     signal: (pid: number, signal: string) => process.kill(pid, signal as NodeJS.Signals),
     now: () => Date.now(), wait: async () => {}
   }
+  return { f, plan, ops }
+}
+
+it.each(['process birth', 'owner instance'])('retains a Host with the same PID when its %s changes during the authority read', async change => {
+  const { f, plan, ops } = await semanticShutdownFixture()
+  const inspect = ops.authority
+  let current = plan.identity
+  ops.bootstrap = async () => current
+  ops.authority = async () => {
+    const authority = await inspect()
+    if (change === 'process birth') f.host = { ...plan.owner, birth: _hygiene_fixturePsBirth(24022801000) }
+    else current = { ...current, owner: { ...current.owner, ownerInstanceId: 'replacement' } }
+    return authority
+  }
+  await expect(stopSemanticHostForInstall(plan, ops)).rejects.toThrow(/original Semantic Host (process|owner) changed/)
+  expect(f.signals).toEqual([])
+  expect(f.host?.pid).toBe(plan.owner.pid)
+})
+
+it('the semantic shutdown waits for original children without signalling a lingering child', async () => {
+  const { f, plan, ops } = await semanticShutdownFixture()
+  f.retainNamespaceWorker = true
   const error = await stopSemanticHostForInstall(plan, ops).then(() => null, (error: Error) => error.message)
   expect(error).toContain('No force kill')
   expect(f.signals).toEqual([[211, 'SIGTERM']]); expect(f.worker?.pid).toBe(212); expect(f.cutover).toBe(false)

@@ -848,7 +848,8 @@
       "personal-surface-authority",
       "app-page-permission",
       "app-page-navigation",
-      "member-question-authority"
+      "member-question-authority",
+      "upgrade-authority"
     ],
     "disk": [
       "projected-agent-open",
@@ -977,5 +978,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "0e8542b9199cae0aba9faefa23fa7fca4271660616c9281bbc32379c6bbd4240"
+  "revision": "182f731211cd42baa4bad9434483dc72bb53b3c4b8b86a102c25fd63cdc93ef2"
 }

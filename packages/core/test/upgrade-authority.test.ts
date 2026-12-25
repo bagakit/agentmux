@@ -1,13 +1,16 @@
 import { mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxCreationAuthority } from '../src/agent-creation-authority.js'
+import * as sessionDatabase from '../src/agent-session-database.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { assertUpgradeAuthority, inspectUpgradeAuthority, parseUpgradeAuthoritySnapshot } from '../src/upgrade-authority.js'
 
 const roots: string[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
@@ -52,6 +55,61 @@ it('leaves first use empty and reads original pins without exporting keys, paths
   assertUpgradeAuthority(parseUpgradeAuthoritySnapshot(JSON.parse(serialized)), await f.inspect())
   for (const wrong of [{ ...original, messages: undefined }, { ...original, extra: true }, { ...original, relay: 'missing' }])
     expect(() => parseUpgradeAuthoritySnapshot(wrong)).toThrow()
+})
+
+it.each(['released', 'new message grant', 'held'] as const)('checks the original authority across a SQLite write lock (%s)', async scenario => {
+  const f = await fixture(), target = await f.start(), pin = await f.approval('a')
+  await f.target.trust(pin, f.user)
+  await f.target.trustMessageSource(pin, f.user)
+  const before = await f.inspect()
+  expect(before).toMatchObject({ runtimeId: target.runtimeId, signer: target.fingerprint })
+  const writer = new DatabaseSync(f.location.storePath)
+  const read = sessionDatabase.inspectSessionRuntimeBinding
+  // Release only after the real read encounters SQLITE_BUSY, then propagate that same failure.
+  const reader = vi.spyOn(sessionDatabase, 'inspectSessionRuntimeBinding')
+  reader.mockImplementationOnce(path => read(path).catch(async error => {
+    if (error.errcode !== 5 || scenario === 'held') throw error
+    if (scenario === 'new message grant') await f.target.trustMessageSource(await f.approval('b', 'another-source'), f.user)
+    writer.exec('COMMIT')
+    throw error
+  }))
+  try {
+    writer.exec('BEGIN EXCLUSIVE')
+    if (scenario === 'held') {
+      await expect(f.inspect()).rejects.toMatchObject({ code: 'UPGRADE_AUTHORITY_UNCONFIRMED' })
+      expect(reader.mock.calls.length).toBeGreaterThan(1)
+    } else {
+      const after = await f.inspect()
+      expect(writer.isTransaction).toBe(false)
+      expect(reader.mock.calls.length).toBeGreaterThan(1)
+      expect(after).toEqual(await f.inspect())
+      if (scenario === 'released') expect(after).toEqual(before)
+      else expect(() => assertUpgradeAuthority(before, after)).toThrow('messages')
+    }
+  } finally { writer.close() }
+})
+
+it('does not retry a busy failure closing the original reader', async () => {
+  const f = await fixture()
+  await f.start()
+  const close = DatabaseSync.prototype.close
+  const reader = vi.spyOn(sessionDatabase, 'inspectSessionRuntimeBinding')
+  const release = vi.spyOn(DatabaseSync.prototype, 'close').mockImplementationOnce(function (this: DatabaseSync) {
+    close.call(this)
+    throw Object.assign(new Error('Unconfirmed close'), { errcode: 5 })
+  })
+  await expect(f.inspect()).rejects.toMatchObject({ code: 'UPGRADE_AUTHORITY_UNCONFIRMED' })
+  expect(release).toHaveBeenCalledTimes(1)
+  expect(reader).toHaveBeenCalledTimes(1)
+})
+
+it('checks a Store without a runtime address in one read', async () => {
+  const f = await fixture(), empty = await f.inspect()
+  const db = await sessionDatabase.openSessionDatabase(f.location.storePath, () => {})
+  db.close()
+  const release = vi.spyOn(DatabaseSync.prototype, 'close')
+  expect(await f.inspect()).toEqual(empty)
+  expect(release).toHaveBeenCalledTimes(1)
 })
 
 it.each(['creation', 'messages'] as const)('rejects a missing, added or replaced %s source while preserving the other purpose', async purpose => {

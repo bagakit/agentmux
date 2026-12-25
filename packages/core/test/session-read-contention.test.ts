@@ -94,13 +94,15 @@ it('cancelling a read that waits on a writer rejects with the original reason', 
   } finally { writer.release(); await rm(root, { recursive: true, force: true }) }
 })
 
-it('a failure that is not SQLITE_BUSY is reported on the first attempt', async () => {
+it.each([false, true])('reports a non-busy identity conflict without retrying (matching markers: %s)', async matching => {
   const { root, store } = await fixture()
+  // Contradictory markers fail before opening SQLite. Matching markers must still identify the original database.
   await writeFile(`${store.path}.sqlite-identity`, 'another-incarnation', { mode: 0o600 })
+  if (matching) await writeFile(`${store.path}.sqlite-identity.original`, 'another-incarnation', { mode: 0o600 })
   const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
   try {
     await expect(store.readMetadata('original')).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
-    expect(exec.mock.calls.filter(([sql]) => sql === 'PRAGMA busy_timeout = 0')).toHaveLength(1)
+    expect(exec.mock.calls.filter(([sql]) => sql === 'PRAGMA busy_timeout = 0')).toHaveLength(matching ? 1 : 0)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
@@ -245,15 +247,13 @@ it('RPC and the actual CLI read the original Session while its committed reader 
   try {
     for (const producer of ['rpc', 'cli'] as const) {
       const writer = committingWriter(h.store.path)
-      const read = h.store.readMetadata.bind(h.store)
+      // Exact inspection checks deletion before metadata. Start the interval at the first
+      // database validation, independent of CLI startup or the order of those reads.
+      const prepare = DatabaseSync.prototype.prepare
       let entered = 0
-      const observe = vi.spyOn(h.store, 'readMetadata').mockImplementation(async id => {
-        entered += 1
-        // CLI startup does not consume the contention interval. Release only after its actual
-        // server-side FileStore consumer has entered the original read implementation.
-        const pending = read(id)
-        setTimeout(() => writer.release(), 60)
-        return await pending
+      const observe = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+        if (sql === 'PRAGMA application_id' && ++entered === 1) setTimeout(() => writer.release(), 60)
+        return prepare.call(this, sql)
       })
       try {
         const result = producer === 'rpc'
@@ -264,7 +264,7 @@ it('RPC and the actual CLI read the original Session while its committed reader 
             return JSON.parse(output.stdout).result
           })()
         expect(result.session).toMatchObject({ agentSessionId: 'recipient', run: { runId: 'run-recipient' } })
-        expect(entered).toBeGreaterThan(0)
+        expect(entered).toBeGreaterThan(1)
       } finally { observe.mockRestore(); writer.release() }
     }
   } finally { await rpc.dispose(); await server.stop(); await h.close() }
