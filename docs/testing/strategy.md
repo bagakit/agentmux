@@ -295,7 +295,7 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 | Agent 用量采集 | 对声明 usage 能力的 Provider，Hook 只在原收尾事件读一次自家 transcript 尾部，不新增轮询。核对 `agent-usage-transcript.test.ts`、`agent-usage-capability.test.ts` 与 catalog 到 Hook 的 `agent-usage-env-injection.test.ts`。 |
 | Agent 用量显示 | 按[状态栏](../design/behavior/settings-and-observation.md#状态栏)核对 `agent-usage-display.test.ts` 和 `agent-roster.test.ts`。区分已有用量、已声明但尚无样本、无上报能力。缺值不补 0，真实零值按原报告显示，用量只落在所属 Agent 的名册行。 |
 | Agent exact-Run control | Native package consumer 在 provider-native Resume 后用旧 Run 调用 resize/stop，证明 `STALE_AGENT_SESSION` 发生前没有改变 rebound Run 的 runId、grid 或运行态；合法 exact Run resize 仍成功 |
-| Desktop input response | 用[装机输入与可读帧](#装机输入与可读帧)分开验收后台实际进展、原输入回显、页面正文与编辑就绪。前台可另录匹配标记的 WindowServer 显示时刻。 |
+| Desktop input response | 用[装机输入与可读帧](#装机输入与可读帧)分开验收后台实际进展、原输入回显、页面正文与编辑就绪。常态装机回归运行 Desktop 的 `benchmark:terminal-screen`，按场核对原按键、WindowServer 显示时间、前台覆盖和清理。 |
 | 隐藏终端协议与续读 | 在历史选区隐藏原 Region。让同一 PTY 依次发出由 Renderer 和 Native 负责的查询，按原输出区间、Native 应答账本和已应用输入核对每条恰好回复一次。分列逻辑批次、xterm 实际写入和字节、解析、绘制与回复。隐藏时零绘制，Native 负责的查询允许延后呈现。切回核对原 Run、进程、读位与选区，再用滚轮读到两条原回复并核对键入回显。另验实例释放后的冷接回。 |
 
 ### 工作面与文件
@@ -347,7 +347,17 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 
 **追查回显等待。** 同一键在 Renderer 的 xterm 数据事件、[原 PTY 子进程](../../apps/desktop/scripts/fixtures/terminal-product-response/pty.mjs)收字节和调用写入、Main 的 SDK 收齐原始回显处分别计时。按 Run、进程和原字节顺序匹配。同场每个读入时刻不早于派发，每个调用写入时刻不晚于 SDK 收齐。取各键给出的时钟偏移交集，空集不归因。写调用本身可能与传输重叠。跨钟区间跨过零时无法判定先后。
 
-**核对系统显示时间。** 在已解锁且具备录屏权限和 Swift 编译器的 Mac 上运行 `node apps/desktop/scripts/verify-terminal-product-response.mjs --foreground --screen APP_BUNDLE RECEIPT_JSON`。每组只读[原窗口标记区域](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.swift)，不保存像素。以 ScreenCaptureKit 完整帧的 `displayTime` 和[采样前后时钟夹测](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.mjs)给出派发到首次观测到匹配帧的 `windowServerMsBound`，分场列出上下界的分位数。核对前一有效帧间隔与跳过数。标记仍留在历史时，漏采可能使测量偏晚。该时间不代表面板发光时刻。缺帧、窗口变化、时钟冲突或失焦不能报前台通过。原探针逐键等回显和像素回调，不能外推连续打字吞吐量。
+**追查缺键。** 在每组原按键范围内记录 `keyEvents`，对照可信的 `keypress`、`beforeinput`、`input`、原 textarea 焦点、xterm 的 `onKey` 和 `onData`。同字符同类事件保留首次观察和计数。用 `terminalFocusChanges` 检查组字和焦点变化。窗口仍在前台时，按键也可能到达另一个元素。某个事件缺测只能缩小排查范围，不能据此认定没有派发。结合已应用字节、连续原回显与后续字符核对，禁止重发来补齐分母。
+
+**常态装机屏幕回归。** 终端输入、调度、渲染和后台争用的装机验收，在已解锁、有录屏权限及 Swift 编译器的 Mac 上，对指定签名包运行下列专项基准。先准备 Host 构建产物，两个参数用绝对路径，回执路径须未占用。该验证会激活隔离窗口，保持其在前台直至退出。可在 `pnpm --silent benchmark:list` 的 Desktop `benchmarkScripts` 查到。快速测试覆盖判据，装机结果须出自真实窗口。
+
+```sh
+pnpm --filter @agentmux/desktop benchmark:terminal-screen "$APP_BUNDLE" "$RECEIPT_JSON"
+```
+
+逐场核对 20 个原按键和顺序。以之前各场显示上界 p95 约 27–32 ms、最慢约 36 ms 为参照，本机回归预算取[各场上界 p95 ≤ 50 ms、p99 ≤ 100 ms](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.mjs)。20 键的 p99 即最慢一键，保留首键。超限以 `window-server-latency` 失败并留下原读数。缺权限、缺原键、失焦、清理失败和未跑完都不能签通过。检查命令退出状态、`screenBudgetMs`、`foregroundPassed` 和 `cleanup`，失败另列。原 `--foreground --screen` 不加 `--check` 可单独采样，无屏幕观测的环境仍可做其他定向检查。
+
+**核对系统显示时间。** 每组只读[原窗口标记区域](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.swift)，不保存像素。以 ScreenCaptureKit 完整帧的 `displayTime` 和[采样前后时钟夹测](../../apps/desktop/scripts/fixtures/terminal-product-response/window-server.mjs)给出派发到首次观测到匹配帧的 `windowServerMsBound`，分场列出上下界的分位数。核对前一有效帧间隔与跳过数。标记仍留在历史时，漏采可能使测量偏晚。该时间不代表面板发光时刻。缺帧、窗口变化、时钟冲突或失焦不能报前台通过。原探针逐键等回显和像素回调，不能外推连续打字吞吐量。
 
 **归因像素采集长尾。** 逐键对照[对应行绘制与首个非空采集回调](../../apps/desktop/scripts/fixtures/terminal-product-response/observers.mjs)。若第一帧就匹配，先查绘制后等帧的时间。若多帧才匹配，再查旧帧和匹配检查的开销。对齐[跨进程时钟和帧间隔](../../apps/desktop/scripts/fixtures/terminal-product-response/response-window.mjs)后，可在独立实例另录 Chromium `gpu.capture`，沿同一订阅检查 `FpsRateLimited`、`Capture` 的触发来源与起止时间。只有采集回调晚，无法判定用户看到的画面停顿了同样久。改变键间隔的对照单列，保留原负载的结果。
 
@@ -535,7 +545,7 @@ ctxmux 只支持本机同一用户的非提权 daemon。每次发信号前重验
 | 后台 Tab 和窗口变化是否打断其他工作面 | `pnpm test:renderer-input-retention` | 固定一次改动，放大保留面板，分别检查[选择器求值](../../apps/desktop/test/retained-consumer-notifications.test.tsx)和[实际提交](../../apps/desktop/test/renderer-fanout-cost.test.tsx)。独立网页还要核对展示注册、可见区域和租约归还。 |
 | 快速切换后谁归还迟到的对话页 | `pnpm test:conversation-reading-cost` | [原始读取与路由](../../packages/core/test/vitest.conversation-route-owner.config.mts)共用签发方。取消新读取时验证原窗口归还，借用已有窗口时验证原读者继续阅读。 |
 | 窗口退到后台后终端能否合批和及时应答 | [隐藏窗口调度验证](../../apps/desktop/scripts/verify-terminal-work-yield.mjs)与[实时队列测试](../../apps/desktop/test/terminal-live-queue-cost.test.tsx) | 在开启限速的真实隐藏窗口复现普通计时器延迟，核对同窗共享唤醒和最后一包。再用原终端分别验证到期、查询抢占、唤醒失败和迟到回执。记录入队事件、实际写入与绘制，分别判断。 |
-| 真实输入、切换和阅读是否被后台负载拖慢 | [装机前台测试](../../apps/desktop/scripts/verify-terminal-product-response.mjs)的 `--foreground` 模式 | 核对实际焦点、后台进展、正文与可见回显。内存另按上文的代表工作面双场长测取证。 |
+| 真实输入、切换和阅读是否被后台负载拖慢 | [装机前台测试](../../apps/desktop/scripts/verify-terminal-product-response.mjs)的 `benchmark:terminal-screen` 专项 | 核对实际焦点、后台进展、正文、可见回显与系统显示预算。内存另按上文的代表工作面双场长测取证。 |
 
 按[前台交互优先](../design/behavior/shared-rules.md#前台交互优先)选择受影响的操作。在同一候选、设备和原工作面上配对测量后台空闲与繁忙两组。固定前台动作，只增加其他任务的输出、历史读取或持久写入。记录实际重叠区间、后台完成量、失败与总请求数。未形成竞争、暂停后台任务或丢弃输出的样本不能证明隔离有效。
 
