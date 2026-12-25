@@ -716,6 +716,10 @@
     "derive-reader-navigation": "apps/desktop/test/derived-action-menu.test.tsx",
     "terminal-menu-first-level": "apps/desktop/scripts/verify-terminal-region-menu.mjs",
     "survey-material-read": "apps/desktop/test/browser-view-manager.test.ts",
+    "survey-derive-record": "apps/desktop/test/survey-derive-record.test.tsx",
+    "survey-derive-history": "apps/desktop/test/survey-derive-history.test.tsx",
+    "survey-derive-ipc": "apps/desktop/test/survey-derive-ipc.test.ts",
+    "survey-derive-storage": "apps/desktop/test/survey-derive-storage.test.ts",
     "survey-derive-delivery": "apps/desktop/test/survey-derive-delivery.test.tsx",
     "survey-derive-sources": "apps/desktop/test/survey-derive-sources.test.tsx",
     "survey-derive-preview": "apps/desktop/test/survey-derive.test.tsx",
@@ -1263,6 +1267,10 @@
       "survey-opening-latency",
       "survey-page-rendering",
       "survey-material-read",
+      "survey-derive-record",
+      "survey-derive-history",
+      "survey-derive-ipc",
+      "survey-derive-storage",
       "survey-derive-delivery",
       "survey-derive-sources",
       "survey-derive-preview",
@@ -1531,6 +1539,10 @@
       "survey-page-rendering",
       "survey-drag-selection",
       "survey-member-labels",
+      "survey-derive-record",
+      "survey-derive-history",
+      "survey-derive-ipc",
+      "survey-derive-storage",
       "survey-derive-delivery",
       "survey-derive-sources",
       "survey-derive-preview",
@@ -1985,5 +1997,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "4d3c935900a705d75a503cab183f214cdc046154a23a2dcbd3a938a052d304c4"
+  "revision": "de58ab2e670c74f00b1d8de8ab107d6eb191d62100e344445a8960aa45d29f71"
 }

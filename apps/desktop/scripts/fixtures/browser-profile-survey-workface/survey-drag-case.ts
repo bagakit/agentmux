@@ -53,6 +53,72 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     assert.deepEqual(await evaluate('profileSurveyNative.surveyGroups()'), identity.groups)
     assert.deepEqual(await recentRows(), identity.recentRows)
     assert.equal(await evaluate(`document.querySelector('.survey-list-view button[aria-pressed=true]').textContent.trim()`), 'Recent')
+    const frame = async (scene: string) => {
+      await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+      const file = 'restart-' + scene + '.png', pixels = await window.capturePage()
+      await writeFile(join(directory, file), pixels.toPNG())
+      receipt.frames.push({ file, scene, size: pixels.getSize() })
+    }
+    const open = async (selector: string) => {
+      assert.ok(await until(() => evaluate(`(() => {
+        const node = document.querySelector(${JSON.stringify(selector)})
+        if (!node) return false
+        node.click()
+        return true
+      })()`)), selector)
+    }
+    const tools = '[aria-label="Review Derive tasks"]'
+    const rows = '.survey-task-list .survey-task'
+    assert.equal(await evaluate(`!!document.querySelector('.survey-derive-workspace:not([hidden])')`), false)
+    await open(tools)
+    if (identity.tasks.length === 1) await open('[aria-label="Choose Derive task"]')
+    assert.ok(await until(() => evaluate(`document.querySelectorAll('${rows}').length === ${identity.tasks.length}`)),
+      await evaluate(`document.querySelector('.survey-derive-workspace')?.textContent`))
+    const operations = await evaluate(`[...document.querySelectorAll('${rows}')].map(row => row.querySelector('small:last-child')?.textContent)`)
+    assert.deepEqual(operations, identity.tasks, 'Only submitted tasks return, newest first')
+    const oldest = '.survey-task-entry:last-child'
+    await open(oldest + ' .survey-task-toggle')
+    assert.ok(await until(() => evaluate(`document.querySelector('.survey-task-preview')?.textContent === 'Compare the four original pages.'`)))
+    await frame('derive-tasks')
+    const browser = nativePage()!
+    const file = 'restart-derive-native.png'
+    await writeFile(join(directory, file), (await browser.webContents.capturePage()).toPNG())
+    receipt.deriveNative = { file, content: browser.webContents.id, bounds: browser.getBounds() }
+    await open(oldest + ' .survey-task')
+    const receiptState = () => evaluate(`document.querySelector('.survey-derive-receipt [data-delivery]')?.dataset.delivery`)
+    assert.ok(await until(receiptState), await evaluate(`document.querySelector('.survey-derive-workspace')?.textContent`))
+    assert.equal(await evaluate(`document.querySelector('.survey-receipt-question')?.textContent`), 'Compare the four original pages.')
+    assert.equal(await evaluate(`document.querySelectorAll('.survey-derive-references li').length`), 4)
+    assert.equal(await evaluate(`document.querySelectorAll('.survey-derive-source').length`), 0)
+    assert.ok(await evaluate(`document.querySelector('.survey-receipt-meta')?.textContent.includes(${JSON.stringify(identity.tasks.at(-1))})`))
+    const restored = await receiptState()
+    if (identity.tasks.length > 1) assert.equal(restored, 'accepted')
+    else assert.ok(['waiting', 'retained', 'unconfirmed'].includes(restored))
+    if (identity.tasks.length > 1) {
+      const answer = await until(() => evaluate(`document.querySelector('.survey-derive-answer p')?.textContent ||
+        document.querySelector('.survey-derive-check button')?.textContent`))
+      receipt.restoredAnswer = answer
+      assert.equal(answer, 'Reviewed the original pages [2].')
+    }
+    await frame('derive-receipt')
+    await open(identity.tasks.length > 1 ? '.survey-derive-citation' : '.survey-derive-references li:nth-child(2) summary')
+    assert.ok(await evaluate(`document.querySelector('.survey-derive-references li:nth-child(2) details[open]')?.textContent.includes('?tab=three')`))
+    await frame('derive-source')
+    assert.deepEqual((await state()).surveySelection, identity.selection)
+    receipt.restoredDerive = { operations, restored, sources: 4 }
+    if (operations.length > 1) {
+      const actions = '.survey-history-actions'
+      await open(actions + ' button')
+      await frame('derive-remove')
+      await open(actions + ' button:last-child')
+      assert.equal(await receiptState(), restored)
+      await open(actions + ' button')
+      await open(actions + ' button')
+      assert.ok(await until(() => evaluate(`document.querySelectorAll('${rows}').length === 1`)))
+      assert.equal(await evaluate(`document.querySelector('${rows} small:last-child')?.textContent`), operations[0])
+      receipt.removedFromHistory = operations[1]
+    }
+    await open('[aria-label="Hide Derive"]')
     // The two recovered background Browsers are disposable fixture resources.
     // Verify both actual close receipts on the native client (preview has no durable disk ACK).
     for (const id of [identity.tabs[0], identity.tabs[2]]) await evaluate(`document.querySelector(${JSON.stringify(selector(id))}).dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))`)
@@ -84,12 +150,6 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
       const surface = Object.values(tabs).map(tab => tab.regions[selected?.regionId]).find(Boolean)
       return { selected, surface, pages, error: document.querySelector('.survey-error')?.textContent }
     })()`)
-    const frame = async (scene: string) => {
-      await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
-      const file = 'restart-' + scene + '.png', pixels = await window.capturePage()
-      await writeFile(join(directory, file), pixels.toPNG())
-      receipt.frames.push({ file, scene, size: pixels.getSize() })
-    }
     const held = await until(async () => {
       const value = await recovered()
       return value.error && value.surface?.kind === 'launcher' && value
@@ -492,6 +552,13 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   if (!observed) receipt.surveyDelivery = await delivery()
   assert.equal(receipt.surveyDeriveState, expectedState, JSON.stringify(receipt.surveyDelivery))
   assert.ok(await evaluate(`document.querySelector('.survey-derive-receipt')?.textContent.includes(${JSON.stringify(receipt.surveyRecipient)})`))
+  const savedTask = async () => {
+    const saved = await until(() => evaluate(`document.querySelector('.survey-history-actions')?.textContent.includes('Saved in this environment')`))
+    assert.ok(saved, await evaluate(`document.querySelector('.survey-history-actions')?.textContent`))
+    return evaluate(`document.querySelector('.survey-receipt-meta p:nth-of-type(2)')?.textContent.split(' · ').at(-1)`)
+  }
+  const tasks = [await savedTask()]
+  assert.ok(tasks[0])
   await capture('derive-receipt-light')
   await clickAt(await center(hide))
   await clickAt(await center(history))
@@ -535,6 +602,47 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     otherSelection.active, chosen.active
   ])
   receipt.surveySourceVisits = [otherSelection.active, returned.active]
+  const newTask = '[aria-label="Derive selected pages"]'
+  if (offlineInputs) {
+    await clickAt(await center(newTask))
+    assert.ok(await until(async () => await readyExcerpts() === 4))
+    await clickAt(await center('[aria-label="Existing Agent"]'))
+    await clickAt(await until(() => center(recipient)))
+    await evaluate(`document.querySelector('${note}').scrollIntoView({block:'center'})`)
+    await clickAt(await center(note))
+    await contents.debugger.sendCommand('Input.insertText', { text: 'List the open questions.' })
+    assert.ok(await until(() => evaluate(`!!document.querySelector('${sendButton}:enabled')`)))
+    await clickAt(await center(sendButton))
+    assert.ok(await until(async () => await status() === 'accepted', 20000))
+    tasks.unshift(await savedTask())
+    assert.ok(tasks[0] && tasks[0] !== tasks[1])
+    await clickAt(await center(newTask))
+    assert.ok(await until(async () => await readyExcerpts() === 4))
+    await clickAt(await center(history))
+    const row = '.survey-task-list .survey-task'
+    assert.ok(await until(() => evaluate(`document.querySelectorAll('${row}').length === 3`)))
+    await capture('derive-tasks-light')
+    window.setContentSize(800, 600)
+    await evaluate('profileSurveyNative.appearance("dark")')
+    assert.ok(await until(() => evaluate(`document.querySelector('.survey-page-content').hidden`)))
+    await capture('derive-tasks-compact')
+    await clickAt(await center(row, 2))
+    assert.ok(await until(() => evaluate(`document.querySelector('.survey-receipt-question')?.textContent === 'Compare the four original pages.'`)))
+    // Wait for the asynchronous answer before measuring a source underneath it.
+    assert.ok(await until(() => center('.survey-derive-answer .survey-derive-citation')))
+    await follow(0)
+    assert.ok(await until(() => nativePage()?.webContents.id === originalBrowser))
+    await clickAt(await center(history))
+    assert.ok(await until(() => center(row + '[aria-current="true"]')))
+    assert.ok(await evaluate(`document.querySelector('${row}[aria-current="true"]').textContent.includes(${JSON.stringify(tasks[1])})`))
+    await capture('derive-return-compact')
+    await clickAt(await center(row + '[aria-current="true"]'))
+    assert.ok(await until(() => evaluate(`document.querySelector('.survey-receipt-question')?.textContent === 'Compare the four original pages.'`)))
+    window.setContentSize(1180, 800)
+    await evaluate('profileSurveyNative.appearance("light")')
+    assert.ok(await until(threeColumns))
+    assert.equal(offlineInputs.filter(text => text.includes('?page=alpha') && text.includes('?page=beta')).length, 2)
+  }
   await clickAt(await center(hide))
   assert.equal(await checked(), 4)
   await clickAt(await center('[aria-label="Cancel content selection"]'))
@@ -591,7 +699,7 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
   assert.deepEqual(await groupOrder(), groups, 'Manual organization is independent of recent presentation')
   await settledRows('recent-groups-light')
   await evaluate('profileSurveyNative.checkpoint()')
-  receipt.savedIdentity = { ...identity, order, visibleOrder: expected, selection: returned, pages, composed, groups, recentRows: await recentRows() }
+  receipt.savedIdentity = { ...identity, tasks, order, visibleOrder: expected, selection: returned, pages, composed, groups, recentRows: await recentRows() }
   await writeFile(identityPath, JSON.stringify(receipt.savedIdentity))
   await evaluate(`document.querySelector('[aria-label="Settings"]').click()`)
   assert.ok(await until(() => center('[data-settings-target="derived-actions"]')))
