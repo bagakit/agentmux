@@ -12,6 +12,8 @@ import { batchPages, reviewedBrowser, type BatchPage } from '../lib/survey-batch
 import type { SurveyCompositionSource } from '../lib/survey-tab-composition'
 import { surveyPageKey } from '../lib/survey-page-organization'
 import type { SurveyPageHint } from '../lib/survey-page-labels'
+import { SurveyTaskList, type TaskFilters } from './SurveyTaskList'
+import { TaskNameEditor, TaskNameState, useTaskNameState } from './SurveyTaskName'
 import { SurveyDerivePanel } from './SurveyDerivePanel'
 import { SurveyDeriveSources } from './SurveyDeriveSources'
 import '../styles/survey-derive-workspace.css'
@@ -33,7 +35,7 @@ function sameDraft(draft: Draft, pages: BatchPage[]) {
 
 const pageCount = (count: number) => count + (count === 1 ? ' page' : ' pages')
 const time = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
-type Task = { id: string; scope: string; createdAt: number } & (
+export type Task = { id: string; scope: string; createdAt: number; title?: string | undefined } & (
   { draft: Draft; submission?: never; record?: never } |
   { draft?: never; draftId: string; submission: SurveyDeriveSubmission; record?: never } |
   { draft?: never; submission?: never; record: SurveyDeriveRecord }
@@ -45,18 +47,20 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
   const next = useRef(0)
   const [tasks, setTasks] = useState<Task[]>([])
   const [current, select] = useState<Selection>()
-  const history = useSurveyHistory(__AGENTMUX_WEB_PREVIEW__ ? undefined : profileId, visible)
+  const history = useSurveyHistory(profileId, visible)
   const last = useRef(new Map<string, string>())
   const positions = useRef(new Map<string, number>())
   const local = useMemo(() => {
-    const items = tasks.filter(task => task.scope === scope)
-    const live = new Set(items.map(t => t.id))
-    for (const record of history.records) {
-      const id = surveyDeriveRecordKey(record)
-      if (!live.has(id)) items.push({ id, scope, record, createdAt: record.createdAt })
-    }
+    const stored = new Map(history.records.map(record => [surveyDeriveRecordKey(record), record]))
+    const items = tasks.filter(task => task.scope === scope).map(task => {
+      const saved = stored.get(task.id)
+      stored.delete(task.id)
+      return saved && history.status(task.id) !== 'failed' && task.title !== saved.title ? { ...task, title: saved.title } : task
+    })
+    for (const [id, record] of stored)
+      items.push({ id, scope, record, createdAt: record.createdAt, title: record.title })
     return items.sort((a, b) => b.createdAt - a.createdAt)
-  }, [tasks, scope, history.records])
+  }, [tasks, scope, history.records, history.status])
   const selected = current?.scope === scope ? current.id : undefined
   const active = local.find(task => task.id === selected)
   const listing = selected === 'history'
@@ -92,20 +96,34 @@ export function useSurveyDerive(scope: string, profileLabel: string, pageHints: 
   function submitted(draftId: string, submission: SurveyDeriveSubmission) {
     const createdAt = Date.now(), { delivery, target } = submission
     const id = delivery ? surveyDeriveRecordKey({ target, operationId: delivery.operationId }) : draftId
-    const task = { id, draftId, scope, submission, createdAt }
+    const title = local.find(task => task.id === draftId)?.title
+    const task = { id, draftId, scope, submission, createdAt, title }
     setTasks(all => [task, ...all.filter(t => t.scope !== scope || t.id !== draftId && t.id !== id)])
     show(id)
-    history.save(id, submission, createdAt)
+    history.save(id, submission, createdAt, title)
+  }
+  function savedNameConflict(task: Task) {
+    return history.status(task.id) === 'failed' && history.records.some(row => surveyDeriveRecordKey(row) === task.id)
+  }
+  async function rename(task: Task, title: string) {
+    const status = history.status(task.id)
+    if (task.record || status === 'saved' || savedNameConflict(task)) {
+      if (!await history.rename(task.id, title)) return false
+    } else if (!task.draft && status !== 'window') return false
+    // The in-window name follows a draft into a submission and survives eviction.
+    if (!task.record) setTasks(all => all.map(entry => entry.id === task.id && entry.scope === task.scope
+      ? { ...entry, title: title || undefined } : entry))
+    return true
   }
   function rejected(id: string, issue: AgentTaskDeliveryIssue) {
     setTasks(all => all.map(task => task.scope === scope && task.submission && task.draftId === id
       ? { ...task, submission: { ...task.submission, issue } } : task))
   }
-  return { scope, local, active, tasks, start, show, remove, submitted, rejected, history, listing, previous,
+  return { scope, local, active, tasks, start, show, remove, savedNameConflict, rename, submitted, rejected, history, listing, previous,
     open: !!active || listing, profileLabel, positions: positions.current }
 }
 
-type Workspace = ReturnType<typeof useSurveyDerive>
+export type Workspace = ReturnType<typeof useSurveyDerive>
 type Navigate = (page: AgentMuxSurveyPageReference) => void
 
 export function SurveyDeriveTools({ work, sources, collapsed, visible, resume }: {
@@ -134,59 +152,36 @@ export function SurveyDeriveTools({ work, sources, collapsed, visible, resume }:
   </div>
 }
 
-// A preview is an explicit read of one original input. No snippets are
-// persisted and no Agent reply or Browser content is fetched by the list.
-function TaskPreview({ record }: { record: SurveyDeriveRecord }) {
-  const { state, submission, retry } = useSurveyDeriveRestore(record)
-  if (!submission) return <div role="status">{state === 'loading' ? 'Checking the original input…' : <>
-    Could not verify the original input. <button type="button" className="survey-tab-view" onClick={retry}>Try again</button>
-  </>}</div>
-  return <div className="survey-task-preview">{submission.question.trim() ||
-    submission.sources.map(source => source.material.title || source.material.url).join(' · ')}</div>
-}
+type ReceiptProps = { work?: Workspace; onPage: Navigate; remove?: () => void; footer?: ReactNode } & (
+  { submission: SurveyDeriveReceiptInput; record?: never } | { record: SurveyDeriveRecord; submission?: never }
+)
 
-function TaskList({ work }: { work: Workspace }) {
-  const [peek, preview] = useState<string>()
-  return <section className="survey-task-list" aria-label="Derive task history">
-    <p>{work.profileLabel} · Last 50 saved tasks</p>
-    {work.history.failed && <div role="alert">Saved tasks could not be read. <button type="button" className="survey-tab-view" onClick={work.history.retry}>Retry</button></div>}
-    {!work.local.length && !work.history.failed && <p>No tasks in this environment.</p>}
-    {work.local.map(task => {
-      const item = task.submission ?? task.record
-      const count = task.draft ? batchPages(task.draft.sources).length : task.record ? task.record.pageCount : task.submission.sources.length
-      const state = work.history.status(task.id)
-      const status = task.draft ? 'Draft · This window' : state === 'window' ? 'This window'
-        : state === 'saving' ? 'Saving…' : state === 'removing' ? 'Removing…'
-          : state?.endsWith('failed') ? 'Check history' : 'Saved'
-      const operationId = task.record?.operationId ?? task.submission?.delivery?.operationId
-      const expanded = task.id === peek
-      return <article className="survey-task-entry" key={task.id}>
-        <button type="button" className="survey-task" aria-current={task.id === work.previous}
-          onClick={() => work.show(task.id)}>
-          <span><strong>{item?.label ?? 'Continue draft'}</strong><time>{time.format(task.createdAt)}</time></span>
-          <span title={item?.agentName}>{pageCount(count)}{item ? ' · ' + item.agentName : ''}</span>
-          {task.submission?.question && <span>{task.submission.question}</span>}
-          <span><small>{status}</small>{operationId && <small>{operationId}</small>}</span>
-        </button>
-        {task.record && <>
-          <button type="button" className="survey-tab-view survey-task-toggle" aria-expanded={expanded}
-            onClick={() => preview(expanded ? undefined : task.id)}>{expanded ? 'Hide preview' : 'Preview request'}</button>
-          {expanded && <TaskPreview record={task.record} />}
-        </>}
-      </article>
-    })}
-  </section>
-}
-
-export function SurveyDeriveReceipt({ submission, onPage, remove, footer }: { submission: SurveyDeriveReceiptInput; onPage: Navigate; remove?: () => void; footer?: ReactNode }) {
-  const delivery = useSurveyDeriveDelivery(submission)
-  const [navigationIssue, setNavigationIssue] = useState(false)
-  const { target, question, sources, label, agentName } = submission
+// Keep the heading and editor mounted while an archived input is being checked.
+export function SurveyDeriveReceipt({ submission, record, onPage, remove, footer, work }: ReceiptProps) {
+  const task = work?.active
+  const item = submission ?? record
+  const count = submission ? submission.sources.length : record.pageCount
   return <div className="survey-derive-receipt">
     <div className="survey-receipt-head">
+      <div className="survey-task-heading">
+        <h3>{task?.title ?? item.label}</h3>
+        {task && work && <TaskNameEditor work={work} task={task} />}
+      </div>
+      {task?.title && <span>{item.label}</span>}
+      <span>{item.agentName} · {item.target.hostId} · <span className="survey-page-count">{pageCount(count)}</span></span>
+    </div>
+    {record ? <HistoryReceipt record={record} onPage={onPage} /> : <VerifiedInput submission={submission} onPage={onPage} />}
+    {footer ?? <button type="button" className="survey-tab-view" onClick={remove}>Dismiss receipt</button>}
+  </div>
+}
+
+function VerifiedInput({ submission, onPage }: { submission: SurveyDeriveReceiptInput; onPage: Navigate }) {
+  const delivery = useSurveyDeriveDelivery(submission)
+  const [navigationIssue, setNavigationIssue] = useState(false)
+  const { target, question } = submission
+  return <>
+    <div className="survey-receipt-head">
       <div role="status" data-delivery={delivery.state}>{delivery.detail}</div>
-      <h3>{label}</h3>
-      <span>{agentName} · {target.hostId} · {pageCount(sources.length)}</span>
       <Button type="button" variant="secondary" disabled={!delivery.canOpen}
         onClick={() => setNavigationIssue(!delivery.open())}><OpenIcon size={14} />Open original conversation</Button>
       {navigationIssue || !delivery.canOpen ? <p role="alert">The original Agent is unavailable. The reviewed sources are kept here.</p> : null}
@@ -198,28 +193,26 @@ export function SurveyDeriveReceipt({ submission, onPage, remove, footer }: { su
       {submission.issue?.reason && <p>{submission.issue.reason}</p>}
     </details>
     <SurveyDeriveSources submission={submission} recipient={delivery.recipient} onPage={onPage} />
-    {footer ?? <button type="button" className="survey-tab-view" onClick={remove}>Dismiss receipt</button>}
-  </div>
+  </>
 }
 
-function HistoryReceipt({ record, onPage, footer }: { record: SurveyDeriveRecord; onPage: Navigate; footer: ReactNode }) {
+function HistoryReceipt({ record, onPage }: { record: SurveyDeriveRecord; onPage: Navigate }) {
   const restored = useSurveyDeriveRestore(record)
+  if (restored.submission) return <VerifiedInput submission={restored.submission} onPage={onPage} />
+  return <UnverifiedInput record={record} restored={restored} />
+}
+
+function UnverifiedInput({ record, restored }: { record: SurveyDeriveRecord; restored: ReturnType<typeof useSurveyDeriveRestore> }) {
   const conversation = useSurveyDeriveConversation(record.target)
-  if (restored.submission) return <SurveyDeriveReceipt submission={restored.submission} onPage={onPage} footer={footer} />
-  return <div className="survey-derive-receipt">
-    <div className="survey-receipt-head">
-      <h3>{record.label}</h3>
-      <span>{record.agentName} · {record.target.hostId} · {pageCount(record.pageCount)}</span>
-      <span>{time.format(record.createdAt)} · {record.operationId}</span>
-      {restored.state === 'loading' ? <p role="status">Checking the original input…</p> : <>
-        <p role="status">Could not verify the original input. Delivery and sources are unconfirmed.</p>
-        <Button type="button" variant="secondary" onClick={restored.retry}>Check again</Button>
-      </>}
-      <Button type="button" variant="secondary" disabled={!conversation.canOpen}
-        onClick={conversation.open}><OpenIcon size={14} />Open original conversation</Button>
-      {!conversation.canOpen && <span>The original Agent is unavailable.</span>}
-    </div>
-    {footer}
+  return <div className="survey-receipt-head">
+    <span>{time.format(record.createdAt)} · {record.operationId}</span>
+    {restored.state === 'loading' ? <p role="status">Checking the original input…</p> : <>
+      <p role="status">Could not verify the original input. Delivery and sources are unconfirmed.</p>
+      <Button type="button" variant="secondary" onClick={restored.retry}>Check again</Button>
+    </>}
+    <Button type="button" variant="secondary" disabled={!conversation.canOpen}
+      onClick={conversation.open}><OpenIcon size={14} />Open original conversation</Button>
+    {!conversation.canOpen && <span>The original Agent is unavailable.</span>}
   </div>
 }
 
@@ -232,7 +225,10 @@ function ReceiptActions({ work, task }: { work: Workspace; task: Task }) {
       status === 'saving' ? 'Saving task…' : status === 'removing' ? 'Removing…' :
         status === 'failed' ? 'Save unconfirmed' : status === 'remove-failed' ? 'Removal unconfirmed' : 'Saved in this environment'}</span>
     {status === 'failed' && submission && <button type="button" className="survey-tab-view"
-      onClick={() => work.history.save(task.id, submission, task.createdAt)}>Retry save</button>}
+      onClick={() => {
+        if (work.savedNameConflict(task)) void work.rename(task, task.title ?? '')
+        else work.history.save(task.id, submission, task.createdAt, task.title)
+      }}>{work.savedNameConflict(task) ? 'Apply name to saved task' : 'Retry save'}</button>}
     {status !== 'saving' && status !== 'removing' && (confirm || status === 'remove-failed' ? <>
       <p>Remove this task from Survey? The original message stays in the conversation.</p>
       <button type="button" className="survey-tab-view" onClick={() => work.remove(task)}>{status === 'remove-failed' ? 'Retry removal' : 'Remove task'}</button>
@@ -245,7 +241,9 @@ export function SurveyDeriveWorkspace({ work, visible, onPage }: {
   work: Workspace; visible: boolean; onPage: Navigate
 }) {
   const { active, listing, positions } = work
+  const names = useTaskNameState(work)
   const panel = useRef<HTMLElement>(null)
+  const [filters, setFilters] = useState(new Map<string, TaskFilters>())
   const scrollKey = visible && (listing ? 'history:' + work.scope : active?.id)
   useLayoutEffect(() => {
     if (!scrollKey) return
@@ -256,25 +254,26 @@ export function SurveyDeriveWorkspace({ work, visible, onPage }: {
   }, [scrollKey, positions])
   if (!work.open && !work.tasks.length) return null
   const footer = active && <ReceiptActions key={active.id} work={work} task={active} />
-  return <aside ref={panel} className="survey-derive-workspace" hidden={!work.open || !visible} aria-label="Survey Derive"
+  return <TaskNameState.Provider value={names}><aside ref={panel} className="survey-derive-workspace" hidden={!work.open || !visible} aria-label="Survey Derive"
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && event.currentTarget.contains(event.target as Node)) {
         event.preventDefault(); event.stopPropagation(); work.show(null)
       }
     }}>
     <header>
-      <DeriveIcon size={17} /><strong>{listing ? 'Derive tasks' : 'Derive'}</strong>
+      <DeriveIcon size={17} /><strong title={active?.draft ? active.title : undefined}>{listing ? 'Derive tasks' : active?.draft && active.title || 'Derive'}</strong>
       {!listing && <button type="button" className="survey-tab-view" aria-label="Choose Derive task"
         onClick={() => work.show('history')}><HistoryIcon size={14} /> Tasks {work.local.length}</button>}
       {active?.draft && <button type="button" className="survey-tab-view" onClick={() => work.remove(active)}>Discard draft</button>}
       <button type="button" className="survey-icon-button" aria-label="Hide Derive" title="Hide Derive · Keep this task"
         onClick={() => work.show(null)}><CloseIcon size={15} /></button>
     </header>
-    {visible && listing && <TaskList work={work} />}
+    {visible && listing && <SurveyTaskList key={work.scope} work={work} filters={filters.get(work.scope)}
+      change={next => setFilters(all => new Map(all).set(work.scope, next))} />}
     {work.tasks.map(task => task.draft ? <SurveyDerivePanel key={task.id} sources={task.draft.sources} pageLabels={task.draft.pageLabels}
       visible={visible && task === active} profileLabel={work.profileLabel}
       onSubmitted={value => work.submitted(task.id, value)} onDeliveryIssue={issue => work.rejected(task.id, issue)} /> : null)}
-    {visible && active?.submission && <SurveyDeriveReceipt key={active.id} submission={active.submission} onPage={onPage} footer={footer} />}
-    {visible && active?.record && <HistoryReceipt key={active.id} record={active.record} onPage={onPage} footer={footer} />}
-  </aside>
+    {visible && active?.submission && <SurveyDeriveReceipt key={active.id} work={work} submission={active.submission} onPage={onPage} footer={footer} />}
+    {visible && active?.record && <SurveyDeriveReceipt key={active.id} work={work} record={active.record} onPage={onPage} footer={footer} />}
+  </aside></TaskNameState.Provider>
 }

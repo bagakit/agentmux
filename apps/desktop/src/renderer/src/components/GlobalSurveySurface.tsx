@@ -884,7 +884,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     [page, surveyPageOwner(tabs, page, catalog)?.surface] as const)), [profileReferences, tabs, catalog])
   const { pageHints, tabHints, finderHints } = useSurveyPageLabels(profileReferences, pageBrowsers, tabsByZone, tabs)
   const derive = useSurveyDerive(selectionScope, profiles.profiles?.find(profile => profile.id === finderProfileId)?.label ??
-    (profileViewRecovery ? 'Unconfirmed environment' : profileView.kind === 'default' ? 'Default environment' : 'Unavailable environment'), pageHints, finderProfileId, visible)
+    (profileViewRecovery ? 'Unconfirmed environment' : profileView.kind === 'default' ? 'Default environment' : 'Unavailable environment'), pageHints, __AGENTMUX_WEB_PREVIEW__ ? undefined : finderProfileId, visible)
   const currentPageOwner = pageSelection && !pageReferences.some(page => page.regionId === pageSelection.regionId && page.browserId === pageSelection.browserId)
     ? surveyPageOwner(tabs, pageSelection, catalog) : null
   const pageHeaderOwner = pageSelection ? currentPageOwner ?? surveyPageOwner(tabs, pageSelection, catalog) : null

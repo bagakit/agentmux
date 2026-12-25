@@ -1,0 +1,58 @@
+.survey-task-browser { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.survey-task-controls { display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--sp-3) var(--sp-2); border-bottom: 1px solid var(--survey-edge); }
+.survey-task-controls .ui-search-field { min-width: 0; }
+.survey-task-filters {
+  display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1);
+  background: var(--wash-1); border-radius: var(--radius);
+}
+.survey-task-filters button {
+  flex: 1 0 auto; min-height: 26px; font: inherit; font-size: var(--fs-meta); color: var(--text-2);
+  background: transparent; border: 0; border-radius: var(--radius-sm); cursor: pointer; padding-inline: var(--sp-2);
+}
+.survey-task-filters button:hover { color: var(--text); background: var(--wash-2); }
+.survey-task-filters button[aria-pressed="true"] { color: var(--text); background: var(--surface-2); box-shadow: var(--elev-1); font-weight: 600; }
+.survey-task-summary {
+  display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 22px;
+  color: var(--text-2); font-size: var(--fs-meta); padding-inline: var(--sp-1);
+}
+.survey-task-summary > span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.survey-task-summary select { max-width: 44%; min-width: 0; min-height: 26px; padding-block: 0; font-size: inherit; text-overflow: ellipsis; }
+.survey-task-summary .survey-tab-view { min-height: 24px; padding: 0 var(--sp-1); }
+.survey-task-list { min-height: 0; overflow: auto; padding: var(--sp-2); overscroll-behavior: contain; }
+.survey-task-entry {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
+  padding-block: var(--sp-1); position: relative;
+}
+.survey-task-entry + .survey-task-entry { border-top: 1px solid var(--survey-edge); }
+.survey-task {
+  display: flex; flex-direction: column; gap: var(--sp-1); grid-column: 1 / -1; grid-row: 1;
+  background: transparent; font: inherit; text-align: left; width: 100%; color: var(--text);
+  padding: var(--sp-3); border: 0; border-radius: var(--radius); cursor: pointer;
+}
+.survey-task-entry > .survey-task-edit { grid-column: 2; grid-row: 1; z-index: 1; margin: var(--sp-1); }
+.survey-task-name { display: grid; align-items: center; gap: var(--sp-2); min-width: 0; width: 100%; }
+.survey-task-name > div { display: flex; gap: var(--sp-2); align-items: center; }
+.survey-task-name small { margin-right: auto; color: var(--text-2); font-size: var(--fs-meta); }
+.survey-task-entry > .survey-task-name { grid-column: 1 / -1; margin-bottom: var(--sp-2); padding-inline: var(--sp-3); }
+.survey-task-name input { min-width: 0; width: 100%; }
+.survey-task-name [role="alert"], .survey-task-feedback[role="alert"] { color: var(--red-text); }
+.survey-task-toggle { justify-self: start; margin-inline: var(--sp-1); min-height: 26px; padding-block: var(--sp-1); }
+.survey-task-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.survey-task-entry > div:not(.survey-task-name), .survey-task-feedback {
+  grid-column: 1 / -1; margin: var(--sp-1) var(--sp-3) var(--sp-2); overflow-wrap: anywhere;
+}
+.survey-task-preview {
+  border-left: 2px solid var(--survey-edge); padding-inline-start: var(--sp-3); line-height: 1.45;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.survey-task[aria-current="true"] { background: var(--wash-2); }
+.survey-task[aria-current="true"] strong { text-decoration: underline; text-underline-offset: var(--sp-1); }
+.survey-task:hover { background: var(--wash-1); }
+.survey-task:focus-visible, .survey-task-filters button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.survey-task > span, .survey-task strong { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.survey-task strong { max-width: calc(100% - 28px); font-weight: 600; line-height: 1.45; }
+.survey-task-meta { display: flex; align-items: center; width: 100%; color: var(--text-2); gap: var(--sp-2); }
+.survey-task-meta time, .survey-task-meta small { font-size: var(--fs-meta); }
+.survey-task-meta time { flex: none; font-variant-numeric: tabular-nums; }
+.survey-task-meta small:last-child { margin-left: auto; min-width: 0; text-overflow: ellipsis; overflow: hidden; }
+.survey-task-empty { display: grid; justify-items: center; padding: var(--sp-5) var(--sp-2); gap: var(--sp-2); color: var(--text-2); }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { SurveyDeriveRecord } from '../../../shared/survey-derive-history'
+import { sameSurveyDeriveInput, type SurveyDeriveRecord } from '../../../shared/survey-derive-history'
 import { useAppStore, type AgentSteerQueueEntry } from '../store'
 import { browserMaterialJSON, type BrowserMaterial } from './survey-batch'
 import type { SurveyDeriveReceiptInput, SurveyDeriveSubmission } from './survey-derive'
@@ -72,7 +72,11 @@ async function restore(record: SurveyDeriveRecord, hot: AgentSteerQueueEntry | n
 type RestoreResult = { state: 'loading' | 'unavailable' | 'ready'; submission?: SurveyDeriveReceiptInput | undefined }
 
 /** Mount only for the opened receipt. Queue edits invalidate outstanding archive and digest reads. */
-export function useSurveyDeriveRestore(record: SurveyDeriveRecord): RestoreResult & { retry(): void } {
+export function useSurveyDeriveRestore(item: SurveyDeriveRecord): RestoreResult & { retry(): void } {
+  // Renaming the index entry does not invalidate a verified original input.
+  const [original, keep] = useState(item)
+  const record = sameSurveyDeriveInput(original, item) ? original : item
+  if (record !== original) keep(record)
   const hot = useAppStore(state => surveyQueuedInput(state, record.target, record.operationId))
   const [attempt, retry] = useState(0)
   const [checked, setChecked] = useState<{ record: SurveyDeriveRecord; hot: typeof hot; attempt: number; result: RestoreResult }>()
