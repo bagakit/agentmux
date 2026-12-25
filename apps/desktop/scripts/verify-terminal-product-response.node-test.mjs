@@ -63,7 +63,11 @@ test('budgets every screen workload on complete ordered markers, including a sin
   assert.throws(check, /case-2 WindowServer p99/)
   history[1].windowServerMsBound[1] = 50.01
   history[0].windowServerMsBound[1] = 50.01
-  assert.throws(check, /case-2 WindowServer p95/)
+  history[0].windowServerFrameGapMs = 8
+  history[1].windowServerFrameGapMs = 83
+  assert.throws(check, /case-2 WindowServer p95 .* for 0, 1[.] No confirmed frame between dispatch and match for 1$/)
+  history[1].windowServerFrameGapMs = 8
+  assert.throws(check, /case-2 WindowServer p95 .* for 0, 1$/)
   history[0].windowServerMsBound[1] = 25
   for (const invalid of [null, [0, NaN], [null, 1], [2, 1], [-1, 8]]) {
     history[9].windowServerMsBound = invalid

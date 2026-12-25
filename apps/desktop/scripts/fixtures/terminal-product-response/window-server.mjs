@@ -22,8 +22,15 @@ export function verifyScreenBudget(runs, bursts) {
       return bound[1]
     }))
     for (const [quantile, limit] of Object.entries(screenBudgetMs)) {
-      assert.ok(upper[quantile] <= limit,
-        label + ' WindowServer ' + quantile + ' upper ' + upper[quantile] + ' ms exceeds ' + limit + ' ms')
+      if (upper[quantile] <= limit) continue
+      // A retained marker may first be sampled alongside a later one.
+      // Preserve the failure, but identify gaps spanning the entire key.
+      const late = samples.filter(s => s.windowServerMsBound[1] > limit)
+      const gaps = late.filter(({ windowServerFrameGapMs: gap, windowServerMsBound: [lower] }) =>
+        !Number.isFinite(gap) || gap >= lower)
+      assert.fail(label + ' WindowServer ' + quantile + ' upper ' + upper[quantile] +
+        ' ms exceeds ' + limit + ' ms for ' + late.map(s => s.key).join(', ') +
+        (gaps.length ? '. No confirmed frame between dispatch and match for ' + gaps.map(s => s.key).join(', ') : ''))
     }
   }
 }
