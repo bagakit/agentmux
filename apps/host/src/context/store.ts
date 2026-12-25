@@ -1,3 +1,4 @@
+import { advanceScan, scanPosition, scanReceipt } from './mote/scan.js'
 import { ContextChanges } from './changes.js'
 import { linkPersonal, resolvePersonalLink, unavailableLink } from './human/links.js'
 import { query, around, type NativeAccount } from './human/query.js'
@@ -109,6 +110,9 @@ export class ContextStore {
         CREATE TABLE IF NOT EXISTS subscriptions (
           id TEXT PRIMARY KEY, target TEXT NOT NULL, mote TEXT NOT NULL, source TEXT NOT NULL REFERENCES channels(source),
           grant_json TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, reviewed INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS context_scans (
+          subscription TEXT NOT NULL REFERENCES subscriptions(id), stream TEXT NOT NULL,
+          through INTEGER NOT NULL, version TEXT NOT NULL, PRIMARY KEY(subscription,stream)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS context_delivery (
           subscription TEXT PRIMARY KEY REFERENCES subscriptions(id), receiving INTEGER NOT NULL, revision INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS shared_grants ON subscriptions(id) WHERE active=1;
@@ -579,7 +583,8 @@ export class ContextStore {
     return { subscription, ...historyPage(this.db,sourceKey(subscription.source),after,limit,subscription.scope) }
   }
   subscribedContext(original: Grant & { deliveryRevision: number }, input: UserContextParamsMap['context.resolve' | 'context.events'],
-    project: Project, beforeReply?: (check: () => void) => void) {
+    project: Project, beforeReply?: (check: () => void) => void,
+    scan?: { stream: string; role: string }) {
     const witness = beforeReply && resolutionWitness(original)
     if (witness) beforeReply?.(() => this.transaction(db => {
       if (!this.receiving(original.subscriptionId,original.deliveryRevision)) denied()
@@ -592,10 +597,27 @@ export class ContextStore {
       }
       const { subscription } = this.get(original.subscriptionId)
       if (!subscription.receiving || subscription.deliveryRevision !== original.deliveryRevision) denied()
-      const page = this.events(subscription,input.after,input.limit)
+      const progress = scan && scanPosition(db,{ subscriptionId: original.subscriptionId, stream: scan.stream }).through
+      const after = input.after ?? progress
+      const page = this.events(subscription,after,input.limit)
       const contexts = page.events.map(event => resolveContext(db,subscription,event.sequence,project,witness))
-      return { ...page, contexts, events:page.events.map((event,index) => contextPreview(contexts[index]!,event)) }
+      const result = { ...page, contexts, events:page.events.map((event,index) => contextPreview(contexts[index]!,event)) }
+      if (!scan) return result
+      const receipt = scanReceipt({ subscriptionId: original.subscriptionId, stream: scan.stream,
+        deliveryRevision: original.deliveryRevision, after: after! },page.events,scan.role)
+      return { ...result, progress, receipt }
     }, 'read')
+  }
+  commitScan(request: UserContextParamsMap['context.commit-scan'], role: string) {
+    return this.transaction(db => {
+      const { subscription } = this.get(request.subscriptionId)
+      if (!subscription.receiving || subscription.deliveryRevision !== request.deliveryRevision) denied()
+      const result = advanceScan(db,request,role,() =>
+        scanReceipt(request,this.events(subscription,request.after,request.count).events,role))
+      if (this.quotaBytes !== undefined && this.storageBytes(db) > this.quotaBytes)
+        throw new AgentMuxError(contextQuotaIssue, 'CONTROL_UNAVAILABLE')
+      return result
+    })
   }
   private entry(subscription: ContextSubscription, sequence: number) {
     const { table,condition,args } = visibility(subscription.scope)

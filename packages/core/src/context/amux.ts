@@ -14,6 +14,9 @@ type Action = Ref & { operationId: string }
 export type ContextReadScope = { read: 'full' | 'summary' | 'metadata'; range?: ContextRange }
 type Grant = Ref & { receiving?: boolean; scope?: ContextReadScope; userId: 'local'; source: ContextSource; target: MotePreferencesTarget }
 export type ContextSubscription = Grant & { deliveryRevision?: number; active: boolean; reviewed: number; pending: boolean; collectedAt: number | null; more: boolean; issue: string | null }
+type Scan = Ref & { stream: string }
+type ScanReceipt = Scan & { after: number; through: number; count: number; deliveryRevision: number; version: string }
+type EventPage = { subscription: ContextSubscription; events: (ContextSignal & { sequence: number; truncated: boolean })[]; next: number | null }
 type Origin = Ref & { sequence: number }
 type Approval = Action & { source: ContextSource; text: string; origin?: Origin }
 export type ContextActionReceipt = Approval & { status: 'disclosed' | 'approved' | 'unknown' | 'sent' | 'revoked'; messageId: string | null }
@@ -25,6 +28,8 @@ export type UserContextParamsMap = HumanSourceParamsMap & {
   'context.ls': { target: MotePreferencesTarget; after?: string; subscriptionId?: string }
   'context.profile': Ref
   'context.sync': Ref & { restartWindow?: true }
+  'context.scan': Scan & { after?: number; limit?: number }
+  'context.commit-scan': ScanReceipt
   'context.events': Ref & { after?: number; limit?: number; withContext?: true }
   'context.resolve': ContextResolve
   'context.read': Ref & { sequence: number }
@@ -42,7 +47,9 @@ export type UserContextResultMap = HumanSourceResultMap & {
   'context.ls': { subscriptions: ContextSubscription[]; next: string | null }
   'context.profile': { userId: 'local'; profile: { displayName: string; about: string } | null }
   'context.sync': ContextSubscription
-  'context.events': { subscription: ContextSubscription; events: (ContextSignal & { sequence: number; truncated: boolean })[]; next: number | null; contexts?: ContextResolution[] }
+  'context.scan': EventPage & { progress: number; receipt: ScanReceipt | null; contexts: ContextResolution[] }
+  'context.commit-scan': Scan & { through: number }
+  'context.events': EventPage & { contexts?: ContextResolution[] }
   'context.resolve': ContextResolution
   'context.read': { subscriptionId: string; sequence: number; source: ContextSource; event: ContextSignal }
   'context.review': ContextSubscription
@@ -91,6 +98,7 @@ export const USER_CONTEXT_METHODS = {
   ...HUMAN_SOURCE_METHODS,
   'context.delivery': 'short', 'context.sharing': 'short',
   'context.subscribe': 'short', 'context.revoke': 'short', 'context.ls': 'short', 'context.profile': 'short',
+  'context.scan': 'short', 'context.commit-scan': 'short',
   'context.sync': 'long', 'context.events': 'short', 'context.resolve': 'short', 'context.read': 'short', 'context.review': 'short',
   'context.disclose': 'short', 'context.approve': 'short', 'context.send': 'long', 'context.inspect': 'short'
 } as const satisfies Record<UserContextMethod, 'short' | 'long'>
@@ -101,7 +109,8 @@ export const requiresLocalContextUser = (method: UserContextMethod) =>
   isHumanSourceMethod(method) || method === 'context.sharing' || method === 'context.delivery' || method === 'context.subscribe' || method === 'context.revoke' || method === 'context.disclose' || method === 'context.approve'
 
 export function requiresMoteContext(method: UserContextMethod, input: UserContextParamsMap[UserContextMethod]) {
-  return method === 'context.resolve' || method === 'context.events' && 'withContext' in input && input.withContext === true
+  return method === 'context.scan' || method === 'context.commit-scan' ||
+    method === 'context.resolve' || method === 'context.events' && 'withContext' in input && input.withContext === true
 }
 
 function readScope(value: unknown, code: Code) {
@@ -123,6 +132,7 @@ export function parseUserContextParams<M extends UserContextMethod>(method: M, v
   const keys = {
     'context.sharing': ['source','after'], 'context.delivery': ['target','receiving','expectedRevision'],
     'context.subscribe': ['userId','source','target','scope','receiving','expectedRetention'], 'context.revoke': [], 'context.ls': ['target','after','subscriptionId'],
+    'context.scan': ['stream','after','limit'], 'context.commit-scan': ['stream','after','through','count','deliveryRevision','version'],
     'context.profile': [], 'context.sync': ['restartWindow'], 'context.events': ['after','limit','withContext'], 'context.resolve': ['sequence'], 'context.read': ['sequence'],
     'context.review': ['sequence'], 'context.disclose': ['operationId','source','text','origin'],
     'context.approve': ['operationId','source','text','origin'], 'context.send': ['operationId'], 'context.inspect': ['operationId']
@@ -133,6 +143,10 @@ export function parseUserContextParams<M extends UserContextMethod>(method: M, v
   const fields = keys[method as keyof typeof keys]
   const p = rpcRecord(value, needsSubscription ? ['subscriptionId', ...fields] : fields, code)
   if (needsSubscription || 'subscriptionId' in p) id(p.subscriptionId, code)
+  if (method === 'context.scan' || method === 'context.commit-scan') {
+    if (typeof p.stream !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(p.stream)) invalid(code)
+    if (method === 'context.commit-scan') checkScanReceipt(p,code)
+  }
   if (method === 'context.ls' && 'subscriptionId' in p && 'after' in p) invalid(code)
   if (method === 'context.sharing' && 'source' in p) parseContextSource(p.source,code)
   if (method === 'context.delivery') {
@@ -156,6 +170,12 @@ export function parseUserContextParams<M extends UserContextMethod>(method: M, v
   if ('after' in p) method === 'context.ls' || method === 'context.sharing' ? id(p.after, code) : integer(p.after, code)
   if ('limit' in p && integer(p.limit, code, 1) > 20) invalid(code)
   return structuredClone(p) as UserContextParamsMap[M]
+}
+
+function checkScanReceipt(p: Record<string, unknown>, code: Code) {
+  integer(p.deliveryRevision,code)
+  if (integer(p.through,code,1) <= integer(p.after,code) || integer(p.count,code,1) > 20 ||
+      typeof p.version !== 'string' || !/^[a-f0-9]{64}$/.test(p.version)) invalid(code)
 }
 
 function subscription(value: unknown, input: UserContextParamsMap[UserContextMethod]) {
@@ -223,6 +243,26 @@ export function parseUserContextResult<M extends UserContextMethod>(method: M, v
     parseContextSource(p.source); parsePublicContextSignal(p.event)
   } else if (method === 'context.resolve') {
     parseResolution(value, input as ContextResolve)
+  } else if (method === 'context.scan') {
+    const request = input as UserContextParamsMap['context.scan']
+    const row = rpcRecord(value,['subscription','events','contexts','next','progress','receipt'],protocol)
+    const sub = subscription(row.subscription, input)
+    if (!sub.receiving || sub.deliveryRevision === undefined) invalid()
+    const progress = integer(row.progress)
+    const after = request.after ?? progress
+    checkContextPreviews(row.events,row.next,after,request.limit,sub.scope?.range)
+    checkEventContexts(row.contexts,sub,row.events)
+    if (row.events.length) {
+      const page = rpcRecord(row.receipt,['subscriptionId','stream','after','through','count','deliveryRevision','version'],protocol)
+      checkScanReceipt(page,protocol)
+      if (page.subscriptionId !== request.subscriptionId || page.stream !== request.stream ||
+          page.deliveryRevision !== sub.deliveryRevision || page.after !== after ||
+          page.through !== row.events.at(-1)!.sequence || page.count !== row.events.length) invalid()
+    } else if (row.receipt !== null) invalid()
+  } else if (method === 'context.commit-scan') {
+    const request = input as ScanReceipt
+    const row = rpcRecord(value,['subscriptionId','stream','through'],protocol)
+    if (row.subscriptionId !== request.subscriptionId || row.stream !== request.stream || row.through !== request.through) invalid()
   } else if (method === 'context.events') {
     const request = input as UserContextParamsMap['context.events']
     const enriched = request.withContext === true

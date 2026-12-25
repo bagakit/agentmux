@@ -277,10 +277,12 @@ export class ContextMux implements UserContextPort {
       const beforeReply = caller.beforeReply
       return apply(original => {
         if (!sub.receiving || original !== mote) denied()
+        if (method === 'context.commit-scan')
+          return this.store.commitScan(input as UserContextParamsMap['context.commit-scan'],roleKey)
         return this.store.subscribedContext(sub,input as UserContextParamsMap['context.resolve' | 'context.events'],this.project,
           beforeReply && (check => beforeReply({
             target: moteTargetKey(sub.target), scope: roleKey, withRole, authorize: recheck, check
-          })))
+          })), method === 'context.scan' ? { stream:(input as UserContextParamsMap['context.scan']).stream, role:roleKey } : undefined)
       })
     }
     const { subscription: sub, mote } = this.store.get(input.subscriptionId)
