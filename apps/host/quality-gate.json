@@ -1,5 +1,6 @@
 {
   "checks": {
+    "host-startup": "apps/host/scripts/host-startup.node-test.mjs",
     "exact-takeover-recipient-observation": "packages/core/test/agent-takeover.test.ts",
     "goal-human-decision": "apps/host/test/goal-decision-product.test.ts",
     "goal-decision-progress": "apps/host/test/goal-decision-progress.test.ts",
@@ -99,6 +100,7 @@
   },
   "coverage": {
     "performance": [
+      "host-startup",
       "derived-creation-and-inspection",
       "spatial-agent-presentation",
       "exact-takeover-recipient-observation",
@@ -177,5 +179,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "090ca6d9b91c9a42a4ff57f70c3ade00e9d4853419534597a3a0a5e772fdf067"
+  "revision": "beec5873f1bda245be099bff306b0fc867a2f971a2241995f9b656c65284369c"
 }
