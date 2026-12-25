@@ -606,7 +606,8 @@ it('[survey-batch] ungrouping two selected list groups preserves their independe
   await act(async () => second.dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true })))
   await openMenu(button('Actions for selected groups'))
   const headings = [...document.querySelectorAll('[role="menu"] .tab-context-menu__heading')].map(node => node.textContent)
-  expect(headings).toEqual(['Move or combine content', 'Keep research items separate'])
+  expect(document.querySelector('[role="menu"] .survey-topic-menu__notice')?.textContent).toContain('Selected groups · 2 research items · ')
+  expect(headings).toEqual(['Move or combine group contents', 'Regroup items with their tabs'])
   const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.firstElementChild?.textContent === 'Remove from group')!
   expect(remove?.querySelector('small')?.textContent).toBe('2 research items')
   await click(remove)

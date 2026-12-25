@@ -90,7 +90,7 @@ it('follows only plain citations of the original public reply and rechecks the d
   const buttons = [...dom.container.querySelectorAll<HTMLButtonElement>(citation)]
   expect(buttons.map(button => button.textContent)).toEqual(['[2]', '[1]'])
   expect(buttons[1]?.getAttribute('aria-label')).toBe('Show source [1] Same title · #5 · site.test')
-  expect([...dom.container.querySelectorAll(sourceButton + ' small')].map(node => node.textContent)).toEqual(['#5 · site.test', '#2 · site.test'])
+  expect([...dom.container.querySelectorAll(sourceButton + ' small')].map(node => node.textContent)).toEqual(['→ #5 · site.test', '→ #2 · site.test'])
   await dom.click(citation)
   expect(onPage).toHaveBeenLastCalledWith({ regionId: 'region-2', browserId: 'browser-2' })
   await dom.click('.survey-derive-check button')
