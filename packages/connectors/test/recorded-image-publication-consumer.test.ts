@@ -15,6 +15,54 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/help
 import { recordedRaster } from '../../core/test/helpers/recorded-raster.js'
 import * as diagramRenderer from '../src/mermaid-renderer.js'
 
+it('an unresolved original contribution keeps its image gap through Host refresh until the same input qualifies', async () => {
+  const f = await fixture(), host = f.services.publication!, store = host.store
+  const qualify = store.qualifyPending.bind(store), recovery = vi.spyOn(store, 'recoverPart')
+  let injected = false
+  vi.spyOn(store, 'qualifyPending').mockImplementation((...args) => {
+    const [, operation] = args
+    if (!injected && operation.payload.kind === 'image') {
+      // Reproduce an old projection that also retains an unqualified contributor.
+      // The real Store owns cancellation, recovery, and every attempted effect.
+      const legacy = { kind: 'legacy-representation', projectionId: operation.projectionId,
+        record: { ...operation.reference, source: { kind: 'captured', recordId: 'earlier-contributor' } }, operations: [], text: '' }
+      store.database.prepare(`INSERT INTO connector_publication_decision
+        (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json)
+        VALUES (?,?,'unified','legacy-contribution','current','content-accounted',?)`)
+        .run(operation.bindingId, operation.bindingRevision, JSON.stringify(legacy))
+      injected = true
+    }
+    return qualify(...args)
+  })
+  await append(f, native('held-by-contributor', [imageBlock()]))
+  host.refresh()
+  await vi.waitFor(() => expect(imageOperation(f)?.state).toBe('cancelled'), { timeout: 10_000 })
+  expect(injected).toBe(true)
+  const original = imageOperation(f)!, prior = recovery.mock.calls.length
+  const gaps = store.recoverableGaps(f.binding).map(entry => entry.gap)
+  expect(gaps.map(gap => [gap.reason, gap.code])).toContainEqual(['version-unavailable', 'PUBLICATION_PENDING_CONTENT_UNCONFIRMED'])
+  await append(f, native('healthy-neighbour', [{ type: 'text', text: 'Independent original beside the held image' }]))
+  await vi.waitFor(() => {
+    host.refresh()
+    expect(recovery.mock.calls.length).toBeGreaterThan(prior)
+    expect(JSON.stringify(posts(f))).toContain('Independent original beside the held image')
+  }, { timeout: 10_000 })
+  expect(contentOperations(store, f.binding).filter(op => op.payload.kind === 'image')).toEqual([original])
+  expect(store.recoverableGaps(f.binding).map(entry => entry.gap)).toEqual(gaps)
+  expect(f.remote.uploads).toEqual([])
+  store.database.prepare("DELETE FROM connector_publication_decision WHERE record_id='legacy-contribution'").run()
+  await vi.waitFor(() => {
+    host.refresh()
+    expect(imageWrites(f)).toHaveLength(1)
+    expect(contentOperations(store, f.binding).filter(op => op.payload.kind === 'image').map(op => op.state)).toEqual(['cancelled', 'confirmed'])
+    expect(store.recoverableGaps(f.binding)).toEqual([])
+  }, { timeout: 10_000 })
+  expect(f.remote.uploads).toEqual([png])
+  expect(await f.rpc.call('connection.delivery.inspect', { operationId: original.operationId })).toMatchObject({
+    delivery: { state: 'cancelled', reason: 'version-unavailable' },
+  })
+}, 35_000)
+
 it('the original public raster reaches the default Host, durable Outbox, official multipart SDK and original message delivery', async () => {
   const f = await fixture(), before = 'Original text before image 中文🙂', after = 'Original text after image', resource = vi.spyOn(f.port, 'resource')
   await appendFile(f.transcript, JSON.stringify({ sessionId: 'ingress-native', uuid: 'original-raster', type: 'assistant', message: { role: 'assistant', content: [

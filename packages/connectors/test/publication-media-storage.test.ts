@@ -276,6 +276,101 @@ for (const kind of ['image', 'file'] as const) {
     expect(store.next(boundary)?.operationId).toBe(original.operationId)
   })
 
+  it(`${kind} keeps one failed qualification until the same source can recover`, () => {
+    const { store, open, commit, qualify, bytes, retained, wal } = fixture(kind, 512 * 1024)
+    const page = commit(store, bytes, true)
+    const original = store.next(boundary)!
+    // A previous writer retained another contribution without a qualified
+    // original. Reading this attachment cannot repair that missing proof.
+    const prior = { kind: 'legacy-representation', projectionId: original.projectionId,
+      record: { ...original.reference, source: { kind: 'captured', recordId: 'missing-contribution' } },
+      operations: [], text: '' }
+    store.database.prepare(`INSERT INTO connector_publication_decision
+      (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json)
+      VALUES (?,?,'unified','legacy-contribution','current','content-accounted',?)`)
+      .run(boundary.bindingId, boundary.revision, JSON.stringify(prior))
+    expect(qualify(store, original)).toBe('cancelled')
+    const cancelled = store.list(boundary)
+    expect(cancelled.map(o => [o.state, o.reason, o.attempt])).toEqual([
+      ['cancelled', 'version-unavailable', undefined], ['cancelled', 'version-unavailable', undefined],
+    ])
+    const gaps = store.recoverableGaps(boundary)
+    expect(gaps.length).toBeGreaterThan(0)
+    const gap = gaps[0]!.gap
+    expect(gap.code).toBe('PUBLICATION_PENDING_CONTENT_UNCONFIRMED')
+    store.database.close()
+    const owner = open(), before = retained(owner), start = wal()
+    const retry = () => owner.recoverPart(boundary, gap, page.units[0]!, page.resolvedText, allow, 4096)
+    for (let count = 0; count < 5; count++) {
+      expect(retry(), 'the same unqualified source cannot wake another delivery').toBe(false)
+      expect(owner.next(boundary)).toBeNull()
+    }
+    expect(retained(owner)).toEqual(before)
+    expect(owner.list(boundary)).toEqual(cancelled)
+    expect(owner.recoverableGaps(boundary)).toEqual(gaps)
+    const repeatWriteBytes = wal() - start
+    expect(repeatWriteBytes, 'unchanged recovery must not persist the media again').toBe(0)
+    console.info({ kind, repeatedUnqualifiedReads: 5, repeatWriteBytes, retained: before })
+
+    // Release just the injected old-source fault. No new body, revision, or
+    // attempt is supplied to recovery. A blanket revision ban would fail here.
+    owner.database.prepare("DELETE FROM connector_publication_decision WHERE record_id='legacy-contribution'").run()
+    // A single observed part can cover older cancellation attempts. It
+    // cannot clear a different event or record revision in this Binding.
+    const historical = [
+      { ...gap, gapId: 'same-version' },
+      { ...gap, gapId: 'later-read', code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' },
+      { ...gap, gapId: 'other-event', event: { ...gap.event!, revision: 'later' } },
+      { ...gap, gapId: 'other-part', part: { ...gap.part!, recordRevision: 'later' } },
+    ]
+    for (const entry of historical) owner.database.prepare(`INSERT INTO connector_publication_decision
+      (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json)
+      VALUES (?,?,'unified',?,?,'content-accounted',?)`)
+      .run(boundary.bindingId, boundary.revision, entry.gapId, entry.part!.recordRevision, JSON.stringify({ kind: 'gap', gap: entry, state: 'unresolved' }))
+    expect(retry(), 'the original gap must recover once the complete version qualifies').toBe(true)
+    expect(owner.recoverableGaps(boundary).map(row => row.gap.gapId)).toEqual(['other-event', 'other-part'])
+    const restored = owner.next(boundary)!
+    expect(restored.sourceRevision).toBe(original.sourceRevision)
+    expect(restored.operationId).not.toBe(original.operationId)
+    expect(qualify(owner, restored)).toBe('qualified')
+    expect(Buffer.from(bytesOf(restored)).equals(bytes)).toBe(true)
+    expect(owner.inspect(original.operationId)).toEqual(cancelled[0])
+    expect(retry()).toBe(false)
+    expect(retained(owner).copies).toBe(2)
+  })
+
+  it(`${kind} does not rematerialize a cancelled version with an unconfirmed frozen reply snapshot`, () => {
+    const { store, bytes, qualify, retained, wal } = fixture(kind, 160 * 1024)
+    const result = publicationPage(boundary, { ...native, cursor: 'replay' }, [{
+      id: 'frozen', kind: 'assistant-message', messagePhase: 'final', contentParts: [
+        { kind: 'resource', resourceType: kind, reference: 'original', contentEligibility: 'public' },
+        { kind: 'text', text: 'caption', contentEligibility: 'public' },
+      ],
+    }])
+    const unit = result.units[0]!, part = { record: unit.records[0]!.reference!, selector: unit.event.content[0]!.selector }
+    result.resolvedText.set(publicationPartKey(part), resource(kind, bytes))
+    store.commitPage(boundary, store.checkpoint(boundary, 'local'), result.page, allow, { ...result, replyMetadata: true })
+    const original = store.next(boundary)!
+    const snapshot = store.database.prepare("SELECT rowid,decision_json FROM connector_publication_decision WHERE json_extract(decision_json,'$.kind')='reply-snapshot'").get()!
+    // Native replay must use its frozen witnesses. An unrelated metadata
+    // snapshot cannot authorize this same group of attachment and caption.
+    store.database.prepare("UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.metadata.agentSessionId','wrong') WHERE rowid=?").run(Number(snapshot.rowid))
+    expect(qualify(store, original)).toBe('cancelled')
+    const gap = store.recoverableGaps(boundary)[0]!.gap
+    store.database.prepare("UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.nativeRecoveryId','earlier-replay') WHERE record_id=?").run(gap.gapId)
+    const recover = () => store.recoverPart(boundary, gap, unit, result.resolvedText, allow, 4096)
+    const before = retained(store), start = wal()
+    expect(recover(), 'incomplete whole-version proof must retain the same gap').toBe(false)
+    expect(wal() - start).toBe(0)
+    expect(retained(store)).toEqual(before)
+    store.database.prepare('UPDATE connector_publication_decision SET decision_json=? WHERE rowid=?').run(String(snapshot.decision_json), Number(snapshot.rowid))
+    expect(recover()).toBe(true)
+    const next = store.next(boundary)!
+    expect(next.operationId).not.toBe(original.operationId)
+    expect(next.sourceRevision).toBe(original.sourceRevision)
+    expect(qualify(store, next)).toBe('qualified')
+  })
+
   it(`${kind} old cancelled payload history does not multiply the frozen cohort read`, () => {
     const { store, commit, bytes, qualify, upload } = fixture(kind)
     commit(store, bytes)
@@ -437,3 +532,58 @@ for (const kind of ['image', 'file'] as const) {
     expect(retainedBytes).toBeLessThan(bytes.toString('base64').length + 8 * 1024)
   })
 }
+
+it('shares only the exact first cancelled image and expands every original byte before downgrade', () => {
+  const { store, open, bytes, commit, qualify, retained, wal } = fixture('image', 128 * 1024)
+  const cancel = () => {
+    commit(store, bytes)
+    const pending = store.next(boundary)!
+    store.database.exec(`UPDATE connector_publication_decision SET decision_json=json_remove(decision_json,'$.purpose','$.contentEligibility')
+      WHERE json_extract(decision_json,'$.kind')='representation'`)
+    expect(qualify(store, pending)).toBe('cancelled')
+    return pending.operationId
+  }
+  const head = cancel(), second = cancel(), third = cancel()
+  const saved = (s: PublicationStore, id: string) => String(s.database.prepare(
+    'SELECT operation_json FROM connector_publication_operation WHERE operation_id=?').get(id)!.operation_json)
+  const before = Number(retained(store).bytes)
+  const originals = [head, second, third].map(id => saved(store, id))
+  expect(store.rewriteCancelledImage(head, 'shared-v1')).toBe(false)
+  const changeRevision = store.database.prepare(
+    'UPDATE connector_publication_operation SET binding_revision=? WHERE operation_id=?')
+  changeRevision.run(boundary.revision + 1, head)
+  expect(store.rewriteCancelledImage(second, 'shared-v1')).toBe(false)
+  changeRevision.run(boundary.revision, head)
+  store.database.prepare('INSERT INTO connector_publication_attempt(operation_id,attempt) VALUES(?,1)').run(head)
+  expect(store.rewriteCancelledImage(second, 'shared-v1')).toBe(false)
+  store.database.prepare('DELETE FROM connector_publication_attempt WHERE operation_id=?').run(head)
+  expect(store.rewriteCancelledImage(second, 'shared-v1')).toBe(true)
+  expect(store.rewriteCancelledImage(third, 'shared-v1')).toBe(true)
+  const after = Number(retained(store).bytes)
+  expect(before - after).toBeGreaterThan(bytes.length * 2)
+  expect(saved(store, head)).toBe(originals[0])
+  const start = wal()
+  expect(store.rewriteCancelledImage(second, 'shared-v1')).toBe(false)
+  expect(wal()).toBe(start)
+  store.database.close()
+  const reopened = open()
+  expect(reopened.list(boundary)).toEqual(originals.map(raw => JSON.parse(raw)))
+  expect(Buffer.from(bytesOf(reopened.inspect(third)!))).toEqual(bytes)
+  expect(reopened.next(boundary)).toBeNull()
+  const replace = (raw: string) => reopened.database.prepare(
+    'UPDATE connector_publication_operation SET operation_json=? WHERE operation_id=?').run(raw, head)
+  const original = JSON.parse(originals[0]!)
+  replace(JSON.stringify({ ...original, target: { ...original.target, application: { ...original.target.application, issuer: 'other' } } }))
+  expect(() => reopened.inspect(third)).toThrow(/original cancelled image/)
+  expect(() => reopened.rewriteCancelledImage(second, 'inline')).toThrow(/original cancelled image/)
+  original.payload.image.dataBase64 = randomBytes(bytes.length).toString('base64')
+  replace(JSON.stringify(original))
+  expect(() => reopened.inspect(second)).toThrow(/original cancelled image/)
+  replace(originals[0]!)
+  expect(reopened.rewriteCancelledImage(second, 'inline')).toBe(true)
+  expect(reopened.rewriteCancelledImage(third, 'inline')).toBe(true)
+  expect([head, second, third].map(id => saved(reopened, id))).toEqual(originals)
+  reopened.database.prepare('INSERT INTO connector_publication_attempt(operation_id,attempt) VALUES(?,1)').run(third)
+  expect(reopened.rewriteCancelledImage(third, 'shared-v1')).toBe(false)
+  console.info({ before, after, imageBytes: bytes.length })
+})

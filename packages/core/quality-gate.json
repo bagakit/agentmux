@@ -643,7 +643,8 @@
     "storage-scan": "packages/core/test/storage-scan.test.ts",
     "storage-metrics-control": "packages/core/test/storage-metrics-control.test.ts",
     "context-access": "packages/core/test/context-access.test.ts",
-    "timeline-protocol": "apps/host/test/recall-trajectory.test.ts"
+    "timeline-protocol": "apps/host/test/recall-trajectory.test.ts",
+    "session-archive": "packages/core/test/session-archive.test.ts"
   },
   "coverage": {
     "performance": [
@@ -921,7 +922,8 @@
       "storage-scan",
       "storage-metrics-control",
       "context-scan",
-      "timeline-protocol"
+      "timeline-protocol",
+      "session-archive"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -955,5 +957,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "f1a35ac090d9dcdd0150e8b44e41c2189b7f655febd9a91551d6981fa7190dcb"
+  "revision": "650b39fb88ef9e9c3172610f1a4b3f4dbef5f43376f33665d17d3a83e5e332d1"
 }

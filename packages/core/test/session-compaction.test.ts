@@ -1,4 +1,5 @@
 import { expect, it, vi, type TestContext } from 'vitest'
+import { statfsSync } from 'node:fs'
 import { mkdtemp, readFile, readlink, readdir, realpath, rm, stat, writeFile, open, unlink, symlink, rename, link } from 'node:fs/promises'
 import * as session from '../src/agent-session-database.js'
 import * as directoryWrite from '../src/directory-write.js'
@@ -13,6 +14,11 @@ import { compactSessionDatabase } from '../src/session-compaction.js'
 import { capturedStorageRecords, capturedStorageSession } from './helpers/captured-history-fixture.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import { runSourceObjectCli } from './helpers/source-object-cli.js'
+
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, statfsSync: vi.fn(fs.statfsSync) }
+})
 
 const test = it.runIf(process.platform === 'darwin')
 async function fixture(t: TestContext, padding = true) {
@@ -254,4 +260,89 @@ test('the shared-file decision stops consuming SQLite pages once retained payloa
     expect((await compactSessionDatabase(f.root, true)).status).toBe('shared')
     expect(visits).toBe(0)
   } finally { openDb.mockRestore(); allocation.mockRestore() }
+})
+
+test('inspection explains the same-volume shortfall without probing extents or staging a file', async t => {
+  const f = await fixture(t)
+  const reserve = vi.spyOn(snapshots, 'recoveryReserve').mockReturnValue(1n << 50n)
+  const extents = vi.spyOn(nativeFiles, 'darwinPrivateBytes')
+  const names = await readdir(f.root)
+  try {
+    const receipt = await compactSessionDatabase(f.root, false)
+    if (!('preflight' in receipt) || receipt.preflight?.status !== 'insufficient-space') throw new Error('Missing space decision')
+    const { requiredAvailableBytes, availableBytes, shortfallBytes } = receipt.preflight
+    expect(requiredAvailableBytes).toBe(f.before.length + 2 ** 50)
+    expect(shortfallBytes).toBe(requiredAvailableBytes - availableBytes)
+    expect(extents).not.toHaveBeenCalled()
+    expect((await readdir(f.root)).sort()).toEqual(names.sort())
+    expect((await readFile(f.physical)).equals(f.before)).toBe(true)
+  } finally { reserve.mockRestore(); extents.mockRestore() }
+})
+
+test('a failed volume probe leaves SQLite inspection available and cannot authorize offline compaction', async t => {
+  const f = await fixture(t)
+  const fail = () => { throw new Error('volume unavailable') }
+  vi.mocked(statfsSync).mockImplementationOnce(fail)
+  const receipt = await compactSessionDatabase(f.root, false)
+  expect(receipt).toMatchObject({ status: 'inspected', fileBytes: f.before.length, incremental: false })
+  expect(receipt).toHaveProperty('preflight', { status: 'unconfirmed' })
+  vi.mocked(statfsSync).mockImplementationOnce(fail)
+  await expect(compactSessionDatabase(f.root, true)).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
+  expect((await readFile(f.physical)).equals(f.before)).toBe(true)
+})
+
+test('losing an optional private allocation probe preserves the read-only SQLite observation', async t => {
+  const f = await fixture(t)
+  const extents = vi.spyOn(nativeFiles, 'darwinPrivateBytes').mockImplementation(() => { throw new Error('probe failed') })
+  try {
+    expect(await compactSessionDatabase(f.root, false)).toMatchObject({
+      status: 'inspected', fileBytes: f.before.length, incremental: false, preflight: { status: 'unconfirmed' }
+    })
+    expect((await readFile(f.physical)).equals(f.before)).toBe(true)
+  } finally { extents.mockRestore() }
+})
+
+test('the source CLI reports private allocation separately and never promises an online gain', async t => {
+  const f = await fixture(t)
+  const args = ['storage', 'session', 'compact', '--state-directory', f.root]
+  const result = await runSourceObjectCli(args, objectCliEnvironment(f.root, { HOME: f.root }), '', 30000)
+  expect(result.code, result.stderr + result.stdout).toBe(0)
+  const receipt = JSON.parse(result.stdout).result
+  expect(receipt).toMatchObject({ status: 'inspected', incremental: false, preflight: {
+    status: 'offline-check-required', requiredAvailableBytes: f.before.length + 64 * 1024 * 1024, shortfallBytes: 0
+  } })
+  expect(receipt.preflight.privateBytes + receipt.preflight.sharedBytes).toBe(receipt.allocatedBytes)
+  expect(receipt.allocationReductionBytes).toBeUndefined()
+  Object.assign(t.task.meta, receipt)
+  expect((await readFile(f.physical)).equals(f.before)).toBe(true)
+})
+
+test('reclaims a bounded existing incremental freelist offline without copying or splitting a retained clone', async t => {
+  const f = await fixture(t)
+  expect((await compactSessionDatabase(f.root, true)).status).toBe('compacted')
+  const db = new DatabaseSync(f.physical)
+  try { db.exec('CREATE TABLE old_load(x); INSERT INTO old_load VALUES(zeroblob(4194304)); DROP TABLE old_load') }
+  finally { db.close() }
+  const old = await f.history(), before = await stat(f.physical)
+  const original = await readFile(f.physical)
+  const clone = join(f.root, 'retained')
+  const held = await open(f.physical, 'r')
+  try { await nativeFiles.cloneNativeFile(held, f.root, 'retained') } finally { await held.close() }
+  const shared = await compactSessionDatabase(f.root, false)
+  expect(shared).toMatchObject({ status: 'inspected', incremental: true, preflight: { status: 'shared' } })
+  expect((await compactSessionDatabase(f.root, true)).status).toBe('shared')
+  expect((await readFile(clone)).equals(original)).toBe(true)
+  expect((await readFile(f.physical)).equals(original)).toBe(true)
+  await unlink(clone)
+  const receipt = await compactSessionDatabase(f.root, true)
+  expect(receipt.status).toBe('reclaimed')
+  if (!('after' in receipt) || !receipt.after) throw new Error('Missing reclamation receipt')
+  const after = await stat(f.physical)
+  expect(after.ino).toBe(before.ino)
+  expect(receipt.before.freePageBytes - receipt.after.freePageBytes).toBe(256 * receipt.before.pageSize)
+  expect(after.size).toBeLessThan(before.size)
+  expect(receipt.allocationReductionBytes).toBe((before.blocks - after.blocks) * 512)
+  expect(receipt.allocationReductionBytes).toBeGreaterThan(0)
+  expect(await f.history()).toEqual(old)
+  Object.assign(t.task.meta, { shared, receipt })
 })

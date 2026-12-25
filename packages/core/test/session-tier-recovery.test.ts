@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,6 +9,7 @@ import { AgentMuxStorageRecovery, hashRecoveryFile, snapshotRecoveryFile } from 
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { holdSessionInputRestore, recoveryInputNamespace } from '../src/session-input-restoration.js'
 import { assertInlineSnapshot, inlineSnapshotRevision } from '../src/session-tier-recovery.js'
+import { compactSessionDatabase } from '../src/session-compaction.js'
 import { isColdFrame } from '../src/captured-cold-file.js'
 import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
 
@@ -18,14 +19,24 @@ afterEach(async () => {
   for (const path of owned.splice(0)) await rm(path, { recursive: true, force: true })
 })
 
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'amx-tier-'))
+async function fixture(legacy = false) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-tier-')))
   owned.push(root)
-  const file = join(root, 'original.sqlite'), cold = file + '.cold'
-  const store = new AgentMuxFileAgentSessionStore(file)
+  const file = join(root, legacy ? 'agent-sessions.sqlite' : 'original.sqlite'), cold = file + '.cold'
+  const store = new AgentMuxFileAgentSessionStore(legacy ? join(root, 'agent-sessions.json') : file)
   const session = capturedStorageSession(root), id = session.agentSessionId
   await store.compareAndSwap(null, session)
   const records = capturedStorageRecords(14)
+  if (legacy) {
+    await writeFile(join(root, 'semantic-owner.lock'), '', { mode: 0o600 })
+    const db = new DatabaseSync(file)
+    try {
+      db.exec('PRAGMA auto_vacuum=NONE; VACUUM; CREATE TABLE previous_load(x); INSERT INTO previous_load VALUES(zeroblob(4194304)); DROP TABLE previous_load')
+    } finally { db.close() }
+    const at = records.at(-1)!.updatedAt + 1
+    records.push({ id: 'final', agentSessionId: id, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+      createdAt: at, updatedAt: at, title: 'Final', content: '  original final reply\n' })
+  }
   const output = mixedToolOutput('stable output', 240)
   for (const item of records) {
     if (item.kind === 'tool_call') { item.status = 'complete'; item.toolOutput = output }
@@ -87,6 +98,26 @@ it('hands off only closed process details, makes a standalone backup and returns
   expect(await f.read(copy)).toEqual(f.page)
 })
 
+it.runIf(process.platform === 'darwin')('preserves the cold segment and the original ordered record across an offline legacy rebuild', async ({ task }) => {
+  const f = await fixture(true)
+  const tier = await f.offload()
+  const segment = join(f.cold, (await readdir(f.cold))[0]!)
+  const digest = await hashRecoveryFile(segment)
+  const before = blocks(f.file)
+  const result = await compactSessionDatabase(f.root, true)
+  expect(result).toMatchObject({ status: 'compacted', before: { incremental: false }, after: { incremental: true } })
+  expect(blocks(f.file).rows).toEqual(before.rows)
+  expect(await hashRecoveryFile(segment)).toEqual(digest)
+  expect(await f.read()).toEqual(f.page)
+  const point = await f.store.captureRecovery(join(f.root, 'independent'))
+  const copy = point.members.find(m => m.kind === 'session-database')!.file
+  expect((await f.store.tierRecord({ ...f.input, tier: 'inline' })).frames).toBe(tier.frames)
+  expect(await readdir(f.cold)).toEqual([])
+  expect(await f.read()).toEqual(f.page)
+  expect(await f.read(copy)).toEqual(f.page)
+  Object.assign(task.meta, { tier, result, records: f.page.records.length })
+})
+
 it('qualifies an imported offline database against its own cold details before publishing a standalone restore', async ({ onTestFinished }) => {
   const f = await fixture()
   await f.offload()
@@ -117,6 +148,24 @@ it('qualifies an imported offline database against its own cold details before p
   expect((await hashRecoveryFile(sourcePath)).sha256).toBe(sha256)
 })
 
+it('yields after bounded input and visits an inline-only snapshot once', async ({ task }) => {
+  const db = new DatabaseSync(':memory:')
+  let reads = 0
+  try {
+    db.function('observed', { deterministic: true }, value => { reads++; return value })
+    db.exec(`CREATE TABLE captured_record_versions(raw TEXT, item_json TEXT GENERATED ALWAYS AS (observed(raw)) VIRTUAL);
+      WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<8193)
+        INSERT INTO captured_record_versions(raw) SELECT 'null' FROM seq`)
+    reads = 0
+    const pending = assertInlineSnapshot(db)
+    const first = reads
+    await pending
+    expect(first).toBe(2048)
+    expect(reads).toBe(8193)
+    Object.assign(task.meta, { first, reads })
+  } finally { db.close() }
+})
+
 it('checks the entire signed SQLite rowid range, including a batch boundary above safe integers', async () => {
   const f = await fixture()
   await f.offload()
@@ -141,6 +190,24 @@ it('checks the entire signed SQLite rowid range, including a batch boundary abov
     db.prepare('UPDATE captured_record_versions SET item_json=? WHERE rowid=?').run('null', last)
     await expect(assertInlineSnapshot(db)).resolves.toBeUndefined()
   } finally { db.close() }
+})
+
+it('refuses a fresh complete capture after losing both the segment registry and directory', async () => {
+  const f = await fixture()
+  const previous = await f.store.captureRecovery(join(f.root, 'before'))
+  const copy = previous.members.find(member => member.kind === 'session-database')!.file
+  await f.offload()
+  const db = new DatabaseSync(f.file)
+  try { db.exec('DROP TABLE captured_cold_segments') } finally { db.close() }
+  const detached = join(f.root, 'detached')
+  await rename(f.cold, detached)
+  const original = await hashRecoveryFile(f.file)
+  await expect(sessionRecoverySource(f.store).capture(join(f.root, 'missing-both')))
+    .rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' })
+  expect(await hashRecoveryFile(f.file)).toEqual(original)
+  expect(await f.read(copy)).toEqual(f.page)
+  await rename(detached, f.cold)
+  expect(await f.read()).toEqual(f.page)
 })
 
 it('checks old prepared imports and orphan locators even after losing both the registry and directory', async ({ onTestFinished }) => {

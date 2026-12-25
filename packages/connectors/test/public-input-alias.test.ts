@@ -67,6 +67,37 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('qualifies
   } finally { f.db.close() }
 })
 
+it('replaying a captured image page preserves the original unresolved gap until the identical body qualifies', () => {
+  const f = fixture({ imageFirst: true, attributed: true })
+  try {
+    f.commit([capture()], [])
+    const original = f.operations()[0]!
+    expect(original.payload.kind).toBe('image')
+    const legacy = { kind: 'legacy-representation', projectionId: original.projectionId,
+      record: { ...original.reference, source: { kind: 'captured', recordId: 'other-contributor' } }, operations: [], text: '' }
+    f.db.prepare(`INSERT INTO connector_publication_decision
+      (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json)
+      VALUES (?,?,'unified','earlier-contributor','current','content-accounted',?)`)
+      .run(binding.bindingId, binding.revision, JSON.stringify(legacy))
+    expect(f.store.qualifyPending(binding, original, new Map(), start)).toBe('cancelled')
+    const cancelled = f.operations(), gaps = f.store.recoverableGaps(binding)
+    expect(gaps).toHaveLength(1)
+    expect(cancelled.map(value => value.reason)).toEqual(['version-unavailable', 'version-unavailable'])
+    f.reopen()
+    f.commit([capture()], [])
+    expect(f.operations()).toEqual(cancelled)
+    expect(f.store.recoverableGaps(binding)).toEqual(gaps)
+    f.db.prepare("DELETE FROM connector_publication_decision WHERE record_id='earlier-contributor'").run()
+    f.commit([capture()], [])
+    const next = f.store.next(binding)!
+    expect(next.sourceRevision).toBe(original.sourceRevision)
+    expect(next.operationId).not.toBe(original.operationId)
+    expect(f.store.qualifyPending(binding, next, new Map(), start)).toBe('qualified')
+    expect(f.store.recoverableGaps(binding)).toEqual([])
+    expect(f.operations().map(value => value.state)).toEqual(['cancelled', 'cancelled', 'pending', 'pending'])
+  } finally { f.db.close() }
+})
+
 it('qualifies mixed input across an observation change while retaining its uploaded pending image', () => {
   const f = fixture({ imageFirst: true, attributed: true })
   try {
