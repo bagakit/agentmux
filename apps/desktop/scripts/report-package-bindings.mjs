@@ -75,7 +75,8 @@ export async function reportBindings(query = read, { details = false } = {}) {
   const { observation } = await query('app', 'inspect')
   const rows = unconfirmedBindings(observation.workbench)
   const counts = { retiredProjection: 0, localSession: 0, connectionFailure: 0, unknown: 0 }
-  const unknownReasons = { localCatalogMiss: 0, missingExecution: 0, projectionWithoutConfiguredHost: 0, other: 0 }
+  const unknownReasons = { localCatalogMiss: 0, missingExecution: 0,
+    projectionWithoutConfiguredHost: 0, projectionWithoutCurrentReceipt: 0, other: 0 }
   const report = { observedAt: new Date().toISOString(), total: rows.length,
     projections: rows.filter(row => row.projection).length, counts, unknownReasons,
     localStates: { running: 0, exited: 0, interrupted: 0 }, hosts: [], unavailable: [] }
@@ -96,7 +97,9 @@ export async function reportBindings(query = read, { details = false } = {}) {
   const regions = graph?.regions ?? []
   const positions = indexUnique(regions, r => position(r.tabId, r.regionId))
   const placed = new Set(regions.map(r => r.agentSessionId))
-  const observedTabs = new Set((observation.workbench.sourceTabProjections ?? []).map(tab => tab.tabId))
+  // An omitted receipt list supplies no evidence about which Tabs were observed.
+  const receipts = observation.workbench.sourceTabProjections
+  const observedTabs = Array.isArray(receipts) ? new Set(receipts.map(tab => tab.tabId)) : undefined
   const hosts = settings?.hosts ?? []
   const byHost = indexUnique(hosts, h => h.id)
   const byRuntime = indexUnique(hosts.filter(h => h.runtimeId), h => h.runtimeId)
@@ -107,7 +110,7 @@ export async function reportBindings(query = read, { details = false } = {}) {
     const p = row.projection
     // An observed projection attests to an occurrence, never to live transport health.
     // The address reader already rejects a conflicting or ambiguous projection receipt.
-    const seen = observedTabs.has(row.tabId)
+    const seen = observedTabs?.has(row.tabId)
     if (seen && !p) return {}
     if (p && p.runtimeId !== localId) {
       if (!localId) return {}
@@ -117,8 +120,8 @@ export async function reportBindings(query = read, { details = false } = {}) {
         return { host }
       }
       // A different route (e.g. a mounted Mesh Space) may still be healthy.
-      if (seen && Array.isArray(settings?.hosts) && !byRuntime.has(p.runtimeId))
-        return { reason: 'projectionWithoutConfiguredHost' }
+      if (observedTabs && Array.isArray(settings?.hosts) && !byRuntime.has(p.runtimeId))
+        return { reason: seen ? 'projectionWithoutConfiguredHost' : 'projectionWithoutCurrentReceipt' }
       return {}
     }
     const key = position(p?.tabId ?? row.tabId, p?.regionId ?? row.regionId)
