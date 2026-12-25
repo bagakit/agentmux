@@ -52,6 +52,7 @@ import { retainedSessionRecordDelete, sessionRecordDeleteKey, sameSessionRecordD
 import type { AgentSessionRecordDeleteInput } from '@agentmux/core/agent-session-record'
 import { readingProjection, sameReadingPosition, type FileViewReadingBinding, type FileViewReadingProjection, type FileViewReadings } from './lib/file-view-reading'
 import { checkpointSourceSetupDrafts, sourceSetupDraftsPending } from './lib/source-setup-draft'
+import { checkpointSurveyHistory, surveyHistoryPending } from './lib/survey-history-writes'
 import { checkpointKnowledgeDrafts, knowledgeDraftsPending } from './lib/knowledge-draft-session'
 import { checkpointSideQuestionDrafts, sideQuestionDraftsPending } from './lib/side-question-draft'
 import { checkpointAttentionQuestionDrafts, attentionQuestionDraftsPending } from './lib/attention-question-draft'
@@ -19041,11 +19042,11 @@ export async function prepareRendererUpdate(intent: 'reload' | 'quit' = 'reload'
 }
 
 function checkpointEditorDrafts(): Promise<void> {
-  return runIndependentCheckpoints([checkpointSideQuestionDrafts, checkpointAttentionQuestionDrafts, checkpointKnowledgeDrafts, checkpointSourceSetupDrafts])
+  return runIndependentCheckpoints([checkpointSideQuestionDrafts, checkpointAttentionQuestionDrafts, checkpointKnowledgeDrafts, checkpointSourceSetupDrafts, checkpointSurveyHistory])
 }
 
 function editorDraftsPending(): boolean {
-  return sideQuestionDraftsPending() || attentionQuestionDraftsPending() || knowledgeDraftsPending() || sourceSetupDraftsPending()
+  return sideQuestionDraftsPending() || attentionQuestionDraftsPending() || knowledgeDraftsPending() || sourceSetupDraftsPending() || surveyHistoryPending()
 }
 
 async function saveRendererState(intent: RendererSaveIntent): Promise<void> {

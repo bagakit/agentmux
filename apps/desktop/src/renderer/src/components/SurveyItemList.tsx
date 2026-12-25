@@ -90,10 +90,11 @@ class SurveyPointerSensor extends PointerSensor {
 const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
-export function SurveyItemList({ recent, selectionScope, groupActions, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
+export function SurveyItemList({ recent, selectionScope, groupActions, footer, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
   recent?: RecentList | undefined
   selectionScope?: string | undefined
   pageOrder?: { references: readonly AgentMuxSurveyPageReference[]; commit(next: readonly AgentMuxSurveyPageReference[], expected: readonly AgentMuxSurveyPageReference[]): void }
+  footer?(selectedZoneIds: string[]): ReactNode
   groupActions?(zoneIds: string[], clear: () => void): ReactNode
   onCancelSelection?: (() => void) | undefined
   leading?: ReactNode
@@ -320,7 +321,8 @@ export function SurveyItemList({ recent, selectionScope, groupActions, model, ti
       {peers.map(key => entries.get(key))}
     </SortableContext>
   }
-  return <div ref={listNode} className="survey-page-list" data-dragging={dragging || undefined} onKeyDown={event => {
+  const selectedZones = onCancelSelection ? [] : pickedGroups.flatMap(group => group.zoneIds)
+  return <><div ref={listNode} className="survey-page-list" data-dragging={dragging || undefined} onKeyDown={event => {
     if (event.key !== 'Escape' || event.defaultPrevented || dragging || (!onCancelSelection && !pickedGroups.length) ||
       !(event.target as Element).closest('[data-survey-content-key], .survey-composition-checkbox, .survey-list-group-toggle, .survey-drag-handle, .survey-composition-toolbar')) return
     event.preventDefault()
@@ -383,7 +385,7 @@ export function SurveyItemList({ recent, selectionScope, groupActions, model, ti
       {leading}
       {pickedGroups.length > 0 && !onCancelSelection && !sidebarCollapsed ? <div className="survey-composition-toolbar">
         <span role="status">{pickedGroups.length} {pickedGroups.length === 1 ? 'group' : 'groups'} selected</span>
-        {groupActions?.(pickedGroups.flatMap(group => group.zoneIds), clearGroups)}
+        {groupActions?.(selectedZones, clearGroups)}
         <button type="button" aria-label="Cancel group selection" onClick={clearGroups}>Cancel</button>
       </div> : null}
       {pinnedZoneIds.length || pinnedPages ? <div className="survey-pinned-items" role="group" aria-label="Pinned Survey items">
@@ -410,7 +412,7 @@ export function SurveyItemList({ recent, selectionScope, groupActions, model, ti
       {dragging && contentLabel.current ? createPortal(<SurveyDragOverlay label={contentLabel.current}
         presentation={contentPresentation.current} bounds={previewBounds.current} viewportHeight={ownerDocument.defaultView?.innerHeight ?? 0} />, ownerDocument.body) : null}
     </DndContext>
-  </div>
+  </div>{footer?.(selectedZones)}</>
 }
 
 function Ungrouped({ children, hasRows, hasGroups, composition, visible }: { children: ReactNode; hasRows: boolean; hasGroups: boolean; composition?: Composition | undefined; visible: boolean }) {

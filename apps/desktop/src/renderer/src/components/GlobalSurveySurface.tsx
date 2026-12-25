@@ -884,7 +884,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     [page, surveyPageOwner(tabs, page, catalog)?.surface] as const)), [profileReferences, tabs, catalog])
   const { pageHints, tabHints, finderHints } = useSurveyPageLabels(profileReferences, pageBrowsers, tabsByZone, tabs)
   const derive = useSurveyDerive(selectionScope, profiles.profiles?.find(profile => profile.id === finderProfileId)?.label ??
-    (profileViewRecovery ? 'Unconfirmed environment' : profileView.kind === 'default' ? 'Default environment' : 'Unavailable environment'), pageHints)
+    (profileViewRecovery ? 'Unconfirmed environment' : profileView.kind === 'default' ? 'Default environment' : 'Unavailable environment'), pageHints, finderProfileId, visible)
   const currentPageOwner = pageSelection && !pageReferences.some(page => page.regionId === pageSelection.regionId && page.browserId === pageSelection.browserId)
     ? surveyPageOwner(tabs, pageSelection, catalog) : null
   const pageHeaderOwner = pageSelection ? currentPageOwner ?? surveyPageOwner(tabs, pageSelection, catalog) : null
@@ -1080,7 +1080,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   // On narrow surfaces give the panel the page slot. A CSS overlay alone
   // cannot hide a native Browser. Keep the original workbench mounted.
   const showPanel = visible && !toolsOpen && !controlsCoverPage
-  const panelOnly = !!derive.active && showPanel && availableWidth > 0 &&
+  const panelOnly = derive.open && showPanel && availableWidth > 0 &&
     availableWidth - (sidebarCollapsed ? 40 : effectiveSidebarWidth) < 660
   useLayoutEffect(() => {
     if (!panelOnly || !onDeriveCoverChange) return
@@ -1148,7 +1148,11 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
         </div> : null}
         {batchNotice ? <div role="status" className="survey-relation-notice">{batchNotice}
           <button type="button" className="survey-tab-view" onClick={() => setBatchNotice('')}>Dismiss</button></div> : null}
-        <SurveyItemList selectionScope={selectionScope} recent={recentOrder ? {
+        <SurveyItemList selectionScope={selectionScope} footer={zoneIds => {
+          const sets = zoneIds.map(zoneId => captureContent({ kind: 'research', zoneId }))
+          const sources = sets.length ? sets.every(Boolean) ? sets.flatMap(set => set ?? []) : [] : selectedSources
+          return <SurveyDeriveTools work={derive} visible={showPanel} sources={sources} collapsed={sidebarCollapsed} resume={showDerive} />
+        }} recent={recentOrder ? {
           order: recentOrder, pages: ordinaryPages,
           render: mixed => pageItems(ordinaryPages, true, mixed),
           commit: order => useAppStore.getState().setSurveyRecents({ ...recents, order }, recents),
@@ -1204,7 +1208,6 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
         setSelectedSources(current => current?.filter(source => !movingSources.includes(source)))
         if (movingIntent?.createSurveyGroup && movingIntent.surveyGroupId) list.setRenamingGroupId(movingIntent.surveyGroupId)
       }} {...(movingIntent ?? {})} sources={movingSources} catalog={catalog} visible={visible && !controlsCoverPage} onClose={() => { setMovingSources(null); setMovingIntent(null) }} /> : null}
-      <SurveyDeriveTools work={derive} visible={showPanel} sources={selectedSources} collapsed={sidebarCollapsed} resume={showDerive} />
       <div className="survey-sidebar-actions"><button type="button" className="survey-new-page" aria-label="New webpage" title="New browser" disabled={opening} onClick={() => void openBrowser('about:blank', true)}><ThemeActionCreateBrowserIcon size={16} /><span>New browser</span></button>
         <Menu.Root modal={false} open={visible && !controlsCoverPage && createMenuOpen} onOpenChange={setCreateMenuOpen}>
           <Menu.Trigger asChild><button type="button" className="survey-icon-button" aria-label="New browser options" title="New browser options" disabled={opening}><ThemeNavigationDisclosureIcon size={12} /></button></Menu.Trigger>

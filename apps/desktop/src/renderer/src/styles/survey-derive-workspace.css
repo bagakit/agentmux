@@ -19,7 +19,7 @@
   border: 1px solid var(--survey-edge); border-radius: var(--radius); font: inherit; font-size: var(--fs-body); cursor: pointer;
 }
 .survey-derive-tools > button:only-child { width: 100%; }
-.survey-derive-tools > button + button { flex: 0 0 32px; }
+.survey-derive-tools > button + button { flex: 0 0 auto; }
 .survey-derive-tools > button:is(:hover, [aria-expanded="true"]) { background: var(--wash-2); }
 .survey-derive-tools > button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .survey-derive-tools > button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -36,3 +36,28 @@
 .survey-receipt-meta { margin-block: var(--sp-3); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--survey-edge); }
 .survey-receipt-meta summary { cursor: pointer; }
 .survey-derive-receipt > .survey-tab-view { margin-top: var(--sp-4); }
+.survey-derive-tools button[data-warning="true"], .survey-task-list [role="alert"] { color: var(--red-text); }
+.survey-task-list { min-height: 0; overflow: auto; padding: var(--sp-2); overscroll-behavior: contain; }
+.survey-task-list > p, .survey-task-list > div { margin: var(--sp-2) var(--sp-3); font-size: var(--fs-meta); color: var(--text-2); }
+.survey-task {
+  display: flex; flex-direction: column; gap: var(--sp-1); background: transparent; font: inherit; text-align: left;
+  width: 100%; padding: var(--sp-3); border: 0; border-radius: var(--radius); cursor: pointer; color: var(--text);
+}
+.survey-task-entry { padding-block: var(--sp-1); }
+.survey-task-entry + .survey-task-entry { border-top: 1px solid var(--survey-edge); }
+.survey-task-toggle { margin-inline: var(--sp-1); }
+.survey-task-entry > div { padding: var(--sp-2) var(--sp-3); overflow-wrap: anywhere; }
+.survey-task-preview { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.45; }
+.survey-task[aria-current="true"] strong { text-decoration: underline; text-underline-offset: var(--sp-1); }
+.survey-task:is(:hover, [aria-current="true"]) { background: var(--wash-2); }
+.survey-task:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.survey-task > span { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.survey-task > span:is(:first-child, :last-child) { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.survey-task strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.survey-task time, .survey-task small, .survey-history-actions { flex: none; color: var(--text-2); font-size: var(--fs-meta); }
+.survey-history-actions { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--survey-edge); }
+.survey-history-actions > span { display: block; }
+.survey-history-actions > button { margin-left: calc(-1 * var(--sp-3)); margin-right: var(--sp-3); }
+@container survey-navigation (max-width: 232px) {
+  .survey-derive-tools { flex-direction: column; align-items: stretch; }
+}
