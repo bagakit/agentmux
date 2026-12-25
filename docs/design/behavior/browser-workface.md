@@ -126,6 +126,7 @@ Browser chrome、Tab 标记和页内提示同时说明哪位 Agent 正在操作�
 - Agent 发起的元素上下文通过 Browser drive 的显式 `elementContext(ref)` 入口提供：目标必须来自当前 Browser snapshot 的授权 ref，经 Main-owned CDP 句柄解析；入口只能读取结构化字段（tagName、role、可访问名、selector、文本、邻近文本、白名单属性、净化 HTML），不能返回原始 DOM 或执行事件。入口与人工选择是两条有意分开的能力：人工选择继续由真实 `event.isTrusted` 门禁保护，Agent 入口不得删除或绕过该门禁。
 - `elementContext` 失败必须保持可区分：ref 不在当前快照、ref 解析后不是 Element、页面导航/句柄失效和提取/净化错误分别给出可行动诊断；不能静默返回空对象或把失败伪装成 Agent 没有权限。读取结果沿 Browser drive 的 typed receipt/Composer 通路交付，不能在 Renderer 另建一份 DOM 事实。
 - Browser 截屏的观察、绘图、复制与退出沿[《Browser 页面截图与标记》](#browser-页面截图与标记)的同一生命周期；系统截图入口与草稿／剪贴板交付归[原生截图合同](native-desktop.md#系统截图快捷键与选区)，两者复用同一图片编辑实现，各自保留准确采集来源与结果 owner。
+- 主窗口已有明确选中位置时，等待网页或文件打开期间在浮窗里切换输入，只改变浮窗的操作对象。结果返回后仍按原请求在主窗口显示。若用户在主窗口另选了位置，即使是同一个 Agent 的另一格，也保留后来的选择。
 - 同一标签内关闭一个分屏时，其他分屏仍能打开网页。创建前核对来源和目标，页面返回时再核对原启动位置。只关闭相邻分屏不应取消创建或回收新页面。整张标签或目标分屏关闭、原位置已换内容时，保留新占用者，迟到的页面不能覆盖它。
 - 链接打开使用统一的目的地菜单（当前 Region／分屏／新 Tab），与 Terminal 链接共享同一套目的地语汇，Browser 不另设一套打开语义。网页链接的右键菜单提供既有的分屏／Tab 打开位置，用户显式选择的位置优先。网页自身请求的新页面沿来源场景的已保存偏好放置，显式本次目的地优先，具体默认值和范围只见[《原生网页子窗口》](#原生网页子窗口)。
 - Browser Region 点击内容区时，更新其所在导航上下文的准确选择；选中边界、标题和键盘焦点消费同一原位置事实。Work 与 Survey 不因此共享选择，也不从 URL 或 hover 猜位置；新页和子 frame 的交接沿本页 Browser owner。选中态呈现见[《Browser Region 选中态》](../presentation/browser-workface.md#browser-region-选中态)。
