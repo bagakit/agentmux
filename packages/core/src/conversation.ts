@@ -464,13 +464,32 @@ export function rereadConversationReply(records: readonly AgentConversationRecor
  * Neither a queue acknowledgement nor adjacency supplies a native turn.
  */
 export function conversationPromptReply(records: readonly AgentConversationRecord[], key: AgentPromptInputKey, result?: AgentPromptNativeResult) {
-  if (key.kind !== 'prompt') return { state: 'unknown' } as const
-  const session = records.filter(record => record.agentSessionId === key.agentSessionId)
+  return conversationPromptReplies(records, key.agentSessionId)(key, result)
+}
+
+/** Prepare one Session's adoption evidence once per accepted window. Each
+ * lookup still requires its own original input key and optional receipt. */
+export function conversationPromptReplies(records: readonly AgentConversationRecord[], agentSessionId: string) {
+  const window = promptReplyWindow(records, agentSessionId)
+  return (key: AgentPromptInputKey, result?: AgentPromptNativeResult) => {
+    if (key.kind !== 'prompt' || key.agentSessionId !== agentSessionId) return { state: 'unknown' } as const
+    return matchPromptReply(window, key, result)
+  }
+}
+
+function promptReplyWindow(records: readonly AgentConversationRecord[], agentSessionId: string) {
+  const session = records.filter(record => record.agentSessionId === agentSessionId)
   const host = session[0]?.sourceHostId
-  if (session.some(record => record.sourceHostId !== host)) return { state: 'ambiguous' } as const
+  if (session.some(record => record.sourceHostId !== host)) return
   const groups = session.map(record => ({ records: record.records ?? [], context: record.event?.inputAdoption }))
   const originals = groups.flatMap(group => group.records)
   const facts = conversationInputAdoptionEdges(originals, mergeConversationInputAdoptionContexts(groups))
+  return { session, host, originals, facts }
+}
+
+function matchPromptReply(window: ReturnType<typeof promptReplyWindow>, key: AgentPromptInputKey, result?: AgentPromptNativeResult) {
+  if (!window) return { state: 'ambiguous' } as const
+  const { session, host, originals, facts } = window
   const identity = host && conversationInputIdentity(host, key)
   const witness = identity ? facts.byKey.get(identity)?.[0] : undefined
   if (identity && (facts.ambiguous.has(identity) || facts.unconfirmedKeys.has(identity) || witness?.contentDiffers)) {
@@ -496,9 +515,9 @@ export function conversationPromptReply(records: readonly AgentConversationRecor
   if (terminal?.state === 'failed' || terminal?.state === 'interrupted') return { state: terminal.state } as const
   if (!host) return { state: 'unknown' } as const
 
-  const sameTurn = session.filter(record => record.source.kind === 'native' && nativeInputSourceId(record.source) === sourceId &&
-    (!terminal || record.source.nativeSessionId === terminal.nativeSessionId) &&
-    record.original.kind === 'native' && record.original.item.turnId === turn)
+  const sameTurn = session.filter(record => record.original.kind === 'native' && record.original.item.turnId === turn &&
+    record.source.kind === 'native' && nativeInputSourceId(record.source) === sourceId &&
+    (!terminal || record.source.nativeSessionId === terminal.nativeSessionId))
   const other = facts.witnesses.some(fact => fact.turnId === turn && fact.record.hostId === host &&
     fact.record.agentSessionId === key.agentSessionId && fact.record.source.kind === 'native' &&
     nativeInputSourceId(fact.record.source) === sourceId && conversationInputWitnessKey(fact) !== identity)
