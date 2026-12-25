@@ -1220,7 +1220,8 @@
     "workspace-registration-control": "apps/desktop/test/settings-workspace-add-control.test.ts",
     "performance-storage": "apps/desktop/test/performance-storage.test.tsx",
     "performance-storage-bridge": "apps/desktop/test/performance-storage-bridge.test.ts",
-    "recall-timeline": "apps/desktop/test/recall-trajectory.test.tsx"
+    "recall-timeline": "apps/desktop/test/recall-trajectory.test.tsx",
+    "mounted-session-diagnostics": "apps/desktop/test/mounted-session-diagnostics.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1486,7 +1487,8 @@
       "workface-startup",
       "framework-resource-sharing",
       "desktop-control-bridge",
-      "project-workface-migration"
+      "project-workface-migration",
+      "mounted-session-diagnostics"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -2005,5 +2007,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "157ca8f7b5b19d447c1d7fb38a2224ee332240cb0e847aa873dbd5a97a63c828"
+  "revision": "798a079d1e3bc5242477f76094215c0be0adec34e8a8b88ed8db1138088e2d2d"
 }
