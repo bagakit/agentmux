@@ -10,7 +10,7 @@ import { desktopElementVisible } from './desktop-presentation'
 
 /** Compare only an already open reader's exact Source-local member. Expose
  * one match bit, never the source's Run ID, status, history or transport. */
-function matchesMountedRun(snapshot: SpaceSnapshot, metadata: MountedSessionObservation | undefined, item: MountedSpaceRegion) {
+export function matchesMountedRun(snapshot: SpaceSnapshot, metadata: MountedSessionObservation | undefined, item: MountedSpaceRegion) {
   const { region } = item, { runtimeId, ownerInstanceId } = snapshot.source
   const opening = metadata?.opening
   if (!opening || metadata?.error !== undefined || opening.revision !== snapshot.revision || opening.source.ownerInstanceId !== ownerInstanceId ||
@@ -31,6 +31,7 @@ type SourceObservation = Pick<OriginalSpaceSelectionState, 'tabs' | 'mountedSpac
 export function observeSourceTabProjections(input: SourceObservation) {
   const sourceTabProjections: NonNullable<DesktopWorkbenchObservation['sourceTabProjections']> = []
   const mountedRunMatches: NonNullable<DesktopWorkbenchObservation['desktop']['mountedRunMatches']> = []
+  const mountedChecks: NonNullable<DesktopWorkbenchObservation['desktop']['mountedChecks']> = []
   const indexes = new Map<string, Map<string, ReturnType<typeof mountedSpaceRegions>[number]>>()
   const occurrence = (tabId: string, regionId: string) => JSON.stringify([tabId, regionId])
   for (const tab of Object.values(input.tabs ?? {})) {
@@ -65,11 +66,15 @@ export function observeSourceTabProjections(input: SourceObservation) {
     if (!regions.length || regions.length !== surfaces.length || new Set(regions.map(region => region.sourceRegionId)).size !== regions.length) continue
     const { runtimeId, spaceId } = source.reference
     for (const match of matches) mountedRunMatches.push(match)
+    for (const region of regions) {
+      const check = observed?.recovery?.get(region.sourceRegionId)
+      if (check) mountedChecks.push({ tabId: tab.id, regionId: region.regionId, check })
+    }
     sourceTabProjections.push({ tabId: tab.id, workspaceId: tab.workspaceId,
       source: { runtimeId, spaceId, ownerInstanceId: snapshot.source.ownerInstanceId, revision: snapshot.revision,
         zoneId: source.zoneId, workspaceId: source.workspaceId, tabId: source.tabId }, regions })
   }
-  return { sourceTabProjections, mountedRunMatches }
+  return { sourceTabProjections, mountedRunMatches, mountedChecks }
 }
 
 /** Display facts only. The original Core selection and Session authority remain separate. */

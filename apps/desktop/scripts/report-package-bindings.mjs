@@ -87,6 +87,20 @@ function observeRoute(target, report) {
     target.failure = { hostId: host.id, code, regions: 0 }
 }
 
+// This reader can recommend a check. Only Desktop can see private drafts,
+// pending reopen operations and the latest confirmed placement together.
+function nextAction(outcome, reason, check) {
+  if (outcome === 'retiredProjection') return 'verifyDetachedView'
+  if (outcome === 'connectionFailure') return 'reconnectOriginalHost'
+  if (outcome !== 'unknown') return 'keepOriginalSession'
+  if (check === 'matchedAtRestore') return 'openOriginalSpaceForLiveCheck'
+  if (check === 'runUnconfirmed') return 'verifyOriginalRun'
+  if (check || reason === 'missingExecution') return 'inspectOriginalCreation'
+  if (reason === 'localCatalogMiss') return 'inspectOriginalHistory'
+  if (reason === 'projectionWithoutConfiguredHost' || reason === 'projectionWithoutCurrentReceipt') return 'checkOriginalSpace'
+  return 'inspectOriginalBinding'
+}
+
 export async function reportBindings(query = read, { details = false } = {}) {
   const { observation } = await query('app', 'inspect')
   const rows = unconfirmedBindings(observation.workbench)
@@ -96,7 +110,7 @@ export async function reportBindings(query = read, { details = false } = {}) {
   const report = { observedAt: new Date().toISOString(), total: rows.length,
     projections: rows.filter(row => row.projection).length, counts, unknownReasons,
     localStates: { running: 0, exited: 0, interrupted: 0 }, remoteStates: { running: 0, exited: 0, interrupted: 0 },
-    hosts: [], unavailable: [] }
+    hosts: [], unavailable: [], actions: {} }
   if (details) report.regions = []
   if (!rows.length) return report
 
@@ -117,6 +131,8 @@ export async function reportBindings(query = read, { details = false } = {}) {
   // An omitted receipt list supplies no evidence about which Tabs were observed.
   const receipts = observation.workbench.sourceTabProjections
   const observedTabs = Array.isArray(receipts) ? indexUnique(receipts, tab => tab.tabId) : undefined
+  const checks = observation.workbench.desktop?.mountedChecks
+  const restored = Array.isArray(checks) ? indexUnique(checks, m => position(m?.tabId, m?.regionId)) : undefined
   const matches = observation.workbench.desktop?.mountedRunMatches
   const matchingPositions = Array.isArray(matches) ? indexUnique(matches, m => position(m?.tabId, m?.regionId)) : undefined
   const hosts = settings?.hosts ?? []
@@ -210,10 +226,15 @@ export async function reportBindings(query = read, { details = false } = {}) {
       : undefined
     if (unknownReason) unknownReasons[unknownReason]++
     counts[outcome]++
+    const { tabId, regionId, projection } = rows[index]
+    const receipt = sourceReceipt(rows[index])
+    const check = receipt === 'position' ? restored?.get(position(tabId, regionId))?.check : undefined
+    const action = nextAction(outcome, unknownReason, check)
+    report.actions[action] = (report.actions[action] ?? 0) + 1
     if (details) {
-      const { tabId, regionId, projection } = rows[index]
-      const receipt = sourceReceipt(rows[index])
-      report.regions.push({ tabId, regionId, projected: !!projection, outcome,
+      report.regions.push({ tabId, regionId, projected: !!projection, outcome, action,
+        cleanup: outcome === 'retiredProjection' ? 'desktopRecheck' : 'keep',
+        ...(check && { restoreCheck: check }),
         ...(receipt && { sourceReceipt: receipt }),
         ...(unknownReason && { unknownReason }),
         ...((outcome === 'localSession' || outcome === 'remoteSession') && { state: current.state }),

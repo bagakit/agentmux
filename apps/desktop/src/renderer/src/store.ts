@@ -46,6 +46,7 @@ import { captureWorkbenchClose, validateWorkbenchClose, proposeWorkbenchClose, s
 import { acknowledgedBrowserPages, closingBrowserPages, lastClosedPage, type ClosedBrowserPage, type ReopenTarget } from './lib/browser-reopen'
 import { BROWSER_PAGE_MEMORY_MAX_ENTRIES } from '../../shared/browser-page-memory'
 import { requiresSourceWorkbenchClose } from './lib/source-workbench-close'
+import { restoreMeshSources } from './lib/restore-mesh-sources'
 import { reconcileRetiredSourceProjections } from './lib/retired-source-projections'
 import { refreshGoalDelegations } from './lib/goal-delegation-work'
 import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOpen } from './lib/pmo-teams-topic-floating'
@@ -8694,6 +8695,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       store.setState(getState())
     }
   }
+  let checkingMirrors: DesktopSpatialPersistence | undefined
+  const checkMirrors = async (owner: DesktopSpatialPersistence) => {
+    if (checkingMirrors === owner || coreSpatialPersistence !== owner || !owner.ready) return
+    checkingMirrors = owner
+    try {
+      if (owner.pendingChanges) await owner.flush()
+      await reconcileRetiredSourceProjections(getState, () => coreSpatialPersistence === owner && owner.ready &&
+        !owner.pendingChanges ? owner.current?.graph : undefined, store.setState)
+    } finally { if (checkingMirrors === owner) checkingMirrors = undefined }
+  }
   return persist<AppState, [], [], PersistedAppState>((set, get) => ({
   restoredWorkbench: null,
   mountedSpaceInputs: {},
@@ -8863,7 +8874,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const projection = ordinaryLocalOccurrence ? { mountedSpaceInputs: reconciled.mountedSpaceInputs ?? state.mountedSpaceInputs } : reconciled
       const readings = state.focusSourceDirectoryReadings
       const retained = snapshot && snapshot !== before?.snapshot ? retainFocusSourceReadings(readings, snapshot, state.mountedSpaceSessions[key]) : readings
-      return { ...projection, ...(retained !== readings ? { focusSourceDirectoryReadings: retained } : {}), mountedSpaceObservations: { ...state.mountedSpaceObservations, [key]: { ...before, ...observation,
+      return { ...projection, ...(retained !== readings ? { focusSourceDirectoryReadings: retained } : {}), mountedSpaceObservations: { ...state.mountedSpaceObservations, [key]: { ...before, ...observation, recovery: undefined,
         ...(snapshot?.scope.space ? { lastPresentSnapshot: snapshot } : {}) } } }
     })
   },
@@ -9460,6 +9471,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const owner = coreSpatialPersistence
     if (!owner) throw new Error('The original Core spatial owner is unavailable. Existing workfaces remain available; restore storage and refresh.')
     await owner.refresh()
+    void checkMirrors(owner).catch(error => get().reportError(error))
   },
   async initialize() {
     if (!api.control || typeof api.control.onRequest !== 'function') {
@@ -9589,9 +9601,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       void get().invalidateScratchTopicPaths(event.workspaceId, [event.path])
     })
     runtimeSubscriptionCount += 4
+    const meshRestore = new AbortController()
     const disposeRuntimeSubscriptions = (): void => {
       if (!observing) return
       observing = false
+      meshRestore.abort()
       a2aNotifications.dispose()
       disposeStartupProgress()
       runtimeSubscriptionCount -= 4
@@ -9955,12 +9969,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // Agent recovery candidates remain protected by the same reducer used for event-driven resync.
       // Incoming links need the restored layout. The independent label handoff can finish while they open.
       void api.ui.spatialLinksReady().catch(error => get().reportError(new Error('Spatial link startup is unconfirmed. Your workface is kept; retry its exact link. ' + presentError(error))))
+      void restoreMeshSources(get, publishRuntimeObservation, meshRestore.signal).catch(error => get().reportError(error))
       await finishSpatialNames?.()
-      if (!persistWarning && ownedSpatial?.ready) {
-        const spatial = ownedSpatial
-        void reconcileRetiredSourceProjections(get, () => observing && coreSpatialPersistence === spatial && spatial.ready &&
-          !spatial.pendingChanges ? spatial.current?.graph : undefined, set).catch(error => get().reportError(error))
-      }
+      if (!persistWarning && ownedSpatial?.ready) void checkMirrors(ownedSpatial).catch(error => get().reportError(error))
       return () => {
         disposeRuntimeSubscriptions()
         disposeOwnedSpatial()
@@ -10754,7 +10765,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const selection = desktopSelection(state, spatialCatalog(state, topics))
       const presentation = readDesktopPresentation(selection, state.tabs)
       const sessions = sessionPresentationById(state.sessions)
-      const { sourceTabProjections, mountedRunMatches } = observeSourceTabProjections(state)
+      const { sourceTabProjections, mountedRunMatches, mountedChecks } = observeSourceTabProjections(state)
       const observation: DesktopWorkbenchObservation = {
         loading: state.loading, startupProgress: state.startupProgress, startupAgentAvailability: state.startupAgentAvailability,
         activeWorkspaceId: state.activeWorkspaceId, mainSurface: state.mainSurface,
@@ -10767,7 +10778,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             aligned: !!coreSpatialPersistence?.ready && !coreSpatialPersistence.pendingChanges &&
               sameSpatialValue(captureSpatialWorkbench(coreSpatialPersistence), coreSpatialPersistence.current!.graph),
             ...(coreSpatialPersistence ? coreSpatialPersistence.saveObservation : {}) } },
-        desktop: { selection, ...presentation, ...(mountedRunMatches.length ? { mountedRunMatches } : {}),
+        desktop: { selection, ...presentation, ...(mountedChecks.length ? { mountedChecks } : {}), ...(mountedRunMatches.length ? { mountedRunMatches } : {}),
           focus: { executionSessionId: state.agentFocus.execution.sessionId, pmoSessionId: state.agentFocus.pmo.sessionId, agent: readFocusAgentPresentation(state.focusAgentReveal) } },
         mountedSpace: observeMountedSpaceWindow(state),
         sourceTabProjections,

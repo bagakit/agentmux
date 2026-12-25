@@ -66,7 +66,16 @@ function detached(state: AppState, graph: AgentMuxSpatialGraph, tabs: Iterable<W
   return result
 }
 
-/** Once after restore, off the startup path. Only exact local lookups, no catalogue or retries. */
+async function retirement(runtimeId: string, agentSessionId: string) {
+  const observed = await api.sessions.historySource({ runtimeId, agentSessionId }).catch(() => null)
+  const source = observed?.source
+  if (observed && !observed.issue && 'runtimeId' in observed.reference && observed.reference.runtimeId === runtimeId &&
+      observed.reference.agentSessionId === agentSessionId && source?.hostId === 'local' &&
+      source.agentSessionId === agentSessionId && source.state === 'retired' && !source.pendingReopen &&
+      typeof source.retiredAt === 'number') return source
+}
+
+/** Only detached mirrors on the connected owner. No remote inventory or Run action. */
 export async function reconcileRetiredSourceProjections(get: () => AppState, graph: () => AgentMuxSpatialGraph | undefined,
   publish: (update: Pick<AppState, 'tabs'>) => void): Promise<void> {
   const initial = graph()
@@ -84,31 +93,44 @@ export async function reconcileRetiredSourceProjections(get: () => AppState, gra
     if (group) group.push(tab)
     else bySession.set(agentSessionId, [tab])
   }
-  const retired = new Set<WorkbenchTab>()
+  const retired = new Map<WorkbenchTab, { at: number; first: string | undefined }>()
   for (const [agentSessionId, tabs] of bySession) {
     if (!graph()) return
-    const observed = await api.sessions.historySource({ runtimeId: owner.runtimeId, agentSessionId }).catch(() => null)
-    const source = observed?.source
-    if (!observed || observed.issue || !('runtimeId' in observed.reference) || observed.reference.runtimeId !== owner.runtimeId ||
-        observed.reference.agentSessionId !== agentSessionId || source?.hostId !== 'local' ||
-        source.agentSessionId !== agentSessionId || source.state !== 'retired' || source.pendingReopen) continue
+    const source = await retirement(owner.runtimeId, agentSessionId)
+    if (!source) continue
     // The Space can host foreign executions. Require the same local Session to
     // attest the exact Run, either at creation or at retirement.
     const first = source.history?.creation?.createdRun?.runId
-    const checkLast = source.history?.creation && tabs.some(tab => candidates.get(tab)!.runId !== first)
+    const checkLast = tabs.some(tab => candidates.get(tab)!.runId !== first)
     const last = checkLast ? await api.sessions.creation('local', agentSessionId).catch(() => null) : null
     const finalRun = last?.kind === 'retired-agent' && last.agentSessionId === agentSessionId && last.hostId === 'local' &&
       last.observedAt === source.retiredAt ? last.run.runId : undefined
     for (const tab of tabs) {
       const { runId } = candidates.get(tab)!
-      if (runId === first || runId === finalRun) retired.add(tab)
+      if (runId === first || runId === finalRun) retired.set(tab, { at: source.retiredAt!, first })
     }
   }
   if (!retired.size) return
+  const cut = graph()
+  if (!cut) return
+  // A reopen or a newly retained view may have arrived during the scan.
+  // Re-read only surviving candidates, once per Session, before publishing.
+  const survivors = detached(get(), cut, retired.keys())
+  if (!survivors.size) return
+  const checked = new Map<string, Awaited<ReturnType<typeof retirement>>>()
+  for (const { agentSessionId } of survivors.values()) {
+    if (!graph()) return
+    if (!checked.has(agentSessionId)) checked.set(agentSessionId, await retirement(owner.runtimeId, agentSessionId))
+  }
   const current = await api.spatial.owner(owner.runtimeId).then(result => result.owner, () => null)
   const latest = graph()
   if (!latest || current?.availability !== 'connected' || current.runtimeId !== owner.runtimeId || current.ownerInstanceId !== owner.ownerInstanceId) return
-  const live = get(), removable = detached(live, latest, retired)
+  const live = get(), removable = detached(live, latest, survivors.keys())
+  for (const [tab, member] of removable) {
+    const proof = retired.get(tab)!, source = checked.get(member.agentSessionId)
+    if (!source || source.retiredAt !== proof.at || source.history?.creation?.createdRun?.runId !== proof.first ||
+        member.runId !== candidates.get(tab)!.runId) removable.delete(tab)
+  }
   if (!removable.size) return
   const tabs = { ...live.tabs }
   for (const tab of removable.keys()) delete tabs[tab.id]
