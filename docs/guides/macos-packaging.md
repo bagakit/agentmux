@@ -208,7 +208,7 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 安装回执的 `ui.unconfirmedBindings` 按更新前的展示地址分列原空间投影与其他区域。投影可以指向仍在运行的会话。两组均保留原身份和缺失 Run 检查，单凭未确认总数无法推断掉线数。
 
-在本机仓库按需运行 [`pnpm package:mac:bindings`](../../apps/desktop/scripts/report-package-bindings.mjs) 复核当前工作面。命令使用现有 `amux` 的 `app inspect`、`space state`、`agent ls` 和 `settings hosts` 只读接口，可向已配置的 Host 发起查询。安装不依赖这一步。需要逐项比对时加 `--details`，原始区域地址可能包含本机路径，不要直接对外分享。
+在本机仓库按需运行 [`pnpm package:mac:bindings`](../../apps/desktop/scripts/report-package-bindings.mjs) 复核当前工作面。命令使用现有 `amux` 的 `app inspect`、`space state`、`agent ls` 和 `settings hosts` 只读接口，可向已配置的 Host 发起查询。安装不依赖这一步。需要逐项比对时加 `--details`，原始区域地址可能包含本机路径，不要直接对外分享。外部投影的可选字段 `sourceReceipt` 独立记录本次观察取得的正证据。`position` 只确认原位置，`mountedRun` 还确认同一读取器的挂载 Run 匹配。没有字段时不能推断原对象已下线。
 
 | 分组 | 判定依据 |
 | --- | --- |
