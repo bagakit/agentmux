@@ -74,6 +74,24 @@ it('uses typed original input receipts and opens the exact conversation without 
   expect(send).toHaveBeenCalledOnce()
 })
 
+it('keeps a verified input and the same reply reader when the archived queue row disappears', async () => {
+  const { operationId, inspect, send } = await submit()
+  await observe({ ...receipt(operationId), nativeAdoption: { state: 'observed', recordId: 'confirmed-input' } })
+  expect(status()).toBe('accepted')
+  const reader = dom.container.querySelector('.survey-derive-check')
+  expect(reader).not.toBeNull()
+  const queues = useAppStore.getState().agentSteerQueues
+  await act(async () => useAppStore.setState({ agentSteerQueues: {} }))
+  expect(status()).toBe('accepted')
+  expect(dom.container.querySelector('.survey-derive-check')).toBe(reader)
+  expect(inspect).not.toHaveBeenCalled()
+  const changed = queues[original.id]!.map(entry => ({ ...entry, text: 'Another input' }))
+  await act(async () => useAppStore.setState({ agentSteerQueues: { [original.id]: changed } }))
+  expect(status()).toBe('unconfirmed')
+  expect(dom.container.querySelector('.survey-derive-check')).toBeNull()
+  expect(send).toHaveBeenCalledOnce()
+})
+
 it('rejects an edited queued input with the same operation even after reopening the receipt', async () => {
   const { submission, operationId, inspectReply } = await submit()
   await act(async () => useAppStore.getState().editQueuedAgentSteer(original.id, operationId, prompt, 'Edited body'))
