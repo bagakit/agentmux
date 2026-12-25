@@ -89,7 +89,7 @@ export async function headlessFixture(options: {
   const ownerEntry = options.ownerEntry ?? (options.cli ? resolve(import.meta.dirname, '../../dist/headless-runtime-cli.js')
     : process.env.AGENTMUX_TEST_OWNER_ENTRY ?? resolve(import.meta.dirname, '../fixtures/headless-runtime-worker.mjs'))
   const ownerArgs = options.cli ? ['serve'] : []
-  const nodeArgs = [...(options.ownerNodeArgs ?? []),
+  const nodeArgs = ['--import', resolve(import.meta.dirname, 'private-runtime-home.mjs'), ...(options.ownerNodeArgs ?? []),
     ...(loadOwnerSource ? ['--import', resolve(import.meta.dirname, '../../scripts/helpers/core-source-loader.mjs')] : [])]
   const startOwner = () => spawn(process.execPath, [...nodeArgs, ownerEntry, ...ownerArgs], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let server = startOwner()
