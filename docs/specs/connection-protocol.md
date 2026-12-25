@@ -140,6 +140,9 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - **读哪些内容。** `scope.read` 为 `metadata` 时仅见标识、类型和时间等详情。`summary` 还允许最多 240 个 UTF-16 代码单元的纯文本预览，排除结构化消息、有附件引用或原生提及的消息。普通文字仍可能含个人信息。仅 `full` 可点读原件。直接调用省略范围默认全文，Desktop 的[新授权默认值](../design/behavior/motes-and-coordination.md#用户上下文与渠道订阅)更窄。
 - **读哪份存档。** 默认只看共享采集的内容。指定 `scope.range` 只看原时间落在该区间的本机存档，包含个人采集。`context.sync` 对区间授权只返回当前视图。实时订阅每次同步一页，认证后、读取前复核原授权。失败保留原进度并报告 `issue`，失败的续页可在支持时用 `restartWindow:true` 重开原窗口。心跳与手动同步共用此路径，异步采集可能晚于本轮读取，不更改已冻结的提示。
 - **谁能读。** Agent 须确认原 Session 凭据、当前私有 Main、原资源、内部成员与外部受众，且授权正在接收。Bot 绑定和资料分享不能代替。对 Main，`context.profile` 只提供 [About Me](../design/behavior/settings-and-observation.md#个人账号与来源) 允许共享的文字。
+- **任务扫描位置。** 当前私有 Main 可通过 `context.scan` 传 `{subscriptionId,stream,after?,limit?}`，`stream` 是以小写字母开头、总长 1 至 64 的小写字母、数字或连字符。省略 `after` 时使用本订阅、本任务的 `progress`，初值为零。每页默认 10 条，最多 20 条。返回同范围的 `subscription`、`events`、`contexts`、`next`，另带已确认的 `progress` 和整页 `receipt`。空页回执为 null。续页传 `next`，读取不推进位置。
+- **确认整页。** 保存结果后把原回执 `{subscriptionId,stream,after,through,count,deliveryRevision,version}` 依次传给 `context.commit-scan`。返回 `{subscriptionId,stream,through}`。只有当前角色、原授权和本页可见序号匹配时才能提交，不得跨越缺口。结果写入和页面确认分属原业务和 Context 两个事务，不确定时先重读原结果和扫描位置。
+
 - **已阅位置。** `context.events` 默认从该订阅已阅位置之后列预览，`context.read` 按当前序号点读。仅 `context.review` 用原范围内有效序号单调推进这条订阅。撤销保留本机记录与回执。
 
 ### 订阅内上下文补全

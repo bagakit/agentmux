@@ -356,6 +356,32 @@ arrivals during the pause. Live rules only trigger on new arrivals after resumpt
 Previously delivered work and other subscriptions remain independent. Revoke to end the grant
 and withdraw unused approvals. Treat the latest saved event as a receipt, not a live health check.
 
+## Process authorized changes independently
+
+<!-- amux:generated command:context.scan -->
+<!-- amux:generated command:context.commit-scan -->
+
+Only the current private Main can use these commands. Enumerate all receiving
+subscriptions again each run with `context ls`, following next. Do not filter on
+pending or reviewed. Choose one stable stream per task. Use a lowercase letter
+followed by lowercase letters, digits or hyphens, up to 64 characters total.
+
+Pass `{"subscriptionId":"ID","stream":"personal-trajectory"}` to scan. Omit after
+to resume at this stream's progress, initially zero. The page uses the same
+access checks, events and contexts as events with withContext. Sequence tracks
+local arrival, including older backfills, edits and withdrawals. Each new grant
+has independent progress. This reads the local archive only. It does not create
+grants, collect, mark anything reviewed or authorize publishing.
+
+Pass next as after for additional pages, keeping the receipt of each nonempty
+page. Limit is 1 to 20, default 10. A null next ends this pass. Save the work
+to the authorized destination before confirming its inputs. Pass each original
+receipt unchanged to commit-scan in order. A successful acknowledgement reports
+subscriptionId, stream and through. If a result is uncertain or a page has
+changed, scan from the saved progress again. A repeat can occur between
+publication and acknowledgement. Reconcile with the saved work by exact source
+and version before adding a second entry.
+
 ## Read on a Mote heartbeat
 
 <!-- amux:generated command:context.ls -->
