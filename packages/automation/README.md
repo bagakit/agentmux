@@ -63,12 +63,16 @@ contain private paths. Keep them out of inventory requests and responses.
   task type and a per-target number, for example `发布助手的LOOP任务-01`.
   Older untitled Agent-created calendar entries use their civil schedule.
   Without a verified name the public timing rule remains readable.
+  A partial `agent-names` coverage entry means a name lookup failed and
+  search results may be incomplete. Refresh before relying on an empty result.
   Explicit titles and subscriptions take precedence. Defaults preserve the
   original creation payload and do not require a database rewrite.
 - For rows with `rename` in `actions`, call `automation.rename` with the
   original `ref`, `basis`, current `title` as `expectedTitle`, a new public
   `title` and a unique `operationId`. Use `normalizeAutomationTitle` for
   single-line names of 1–80 Unicode code points. All dates share the name.
+  A saved progress title follows its original loop through a handoff.
+  Select the new recipient's rule before editing it again.
   A conflict requires fresh review. Retry an unknown outcome with the same
   input and operation ID. The creation record and the schedule stay intact.
 - `automation.batch.preview` describes the effect on each selected item.
