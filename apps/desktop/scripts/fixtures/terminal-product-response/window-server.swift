@@ -24,16 +24,20 @@ private func fail(_ reason: String) -> Never {
 }
 
 private final class Markers: NSObject, SCStreamOutput, SCStreamDelegate {
-    let codes: Set<Int>
+    private var remaining: Set<Int>
+    private var offsets: [Int] = []
+    private var columns = 0
     let count: Int
     var frames = 0
-    var previous: Double?
+    private var previous: (display: Double, callback: Double, work: Double, skipped: Int, idle: Int)?
+    var idle = 0
+    var maxWorkMs = 0.0
     var skipped = 0
-    var seen = [String: [String: Double]]()
+    var seen = [Int: [String: Double]]()
     let complete = DispatchSemaphore(value: 0)
     init(_ patterns: [String]) {
         count = patterns[0].count
-        codes = Set(patterns.compactMap { Int($0, radix: 2) })
+        remaining = Set(patterns.compactMap { Int($0, radix: 2) })
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -41,27 +45,47 @@ private final class Markers: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        let callback = Double(mach_absolute_time()) * timebase
         guard type == .screen, sample.isValid,
               let data = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]], let info = data.first,
-              let status = info[.status] as? Int, status == SCFrameStatus.complete.rawValue,
+              let status = info[.status] as? Int else { skipped += 1; return }
+        if status == SCFrameStatus.idle.rawValue { idle += 1 }
+        guard status == SCFrameStatus.complete.rawValue,
               let ticks = info[.displayTime] as? UInt64, ticks > 0,
               let image = sample.imageBuffer,
               CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA,
               CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { skipped += 1; return }
-        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(image) else { return }
         let now = Double(ticks) * timebase
-        guard now > (previous ?? 0) else { skipped += 1; return }
+        guard let base = CVPixelBufferGetBaseAddress(image), now > (previous?.display ?? 0) else {
+            CVPixelBufferUnlockBaseAddress(image, .readOnly)
+            skipped += 1
+            return
+        }
+        scan(image, base, now, callback)
+        CVPixelBufferUnlockBaseAddress(image, .readOnly)
+        let work = Double(mach_absolute_time()) * timebase - callback
+        maxWorkMs = max(maxWorkMs, work)
+        previous = (now, callback, work, skipped, idle)
+        frames += 1
+        if frames == 1 { print("ready") }
+    }
+
+    private func scan(_ image: CVPixelBuffer, _ base: UnsafeMutableRawPointer, _ now: Double, _ callback: Double) {
+        guard !remaining.isEmpty else { return }
         let stride = CVPixelBufferGetBytesPerRow(image)
         let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
+        // Derive sampling points once for each actual buffer size.
+        if columns != width {
+            offsets = (0..<count).map { (2 * $0 + 1) * width / (2 * count) * 4 }
+            columns = width
+        }
         // Two identical rows across all two-cell bars, using the same
         // thresholds and original marker bits as Electron's pixel probe.
         func row(_ y: Int) -> Int? {
             let line = base.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self)
             var code = 0
-            for i in 0..<count {
-                let x = (2 * i + 1) * width / (2 * count) * 4
+            for x in offsets {
                 let b = line[x], g = line[x + 1], r = line[x + 2]
                 code <<= 1
                 if min(b, g, r) >= 190 { code |= 1 }
@@ -70,16 +94,22 @@ private final class Markers: NSObject, SCStreamOutput, SCStreamDelegate {
             return code
         }
         for y in 0..<max(0, height - 2) {
-            if let code = row(y), codes.contains(code), seen[String(code)] == nil, row(y + 2) == code {
-                var result = ["display": now]
-                if let previous { result["previous"] = previous }
-                seen[String(code)] = result
-                if seen.count == codes.count { complete.signal() }
+            guard let code = row(y), remaining.contains(code), row(y + 2) == code else { continue }
+            // Keep native timing for each first match only. Idle notifications
+            // are evidence about the stream, never substitute display frames.
+            var hit = ["display": now, "callbackMinusDisplayMs": callback - now]
+            if let previous {
+                hit["previous"] = previous.display
+                hit["callbackGapMs"] = callback - previous.callback
+                hit["previousWorkMs"] = previous.work
+                let unchanged = idle - previous.idle
+                hit["idle"] = Double(unchanged)
+                hit["otherSkipped"] = Double(skipped - previous.skipped - unchanged)
             }
+            seen[code] = hit
+            remaining.remove(code)
+            if remaining.isEmpty { complete.signal(); break }
         }
-        previous = now
-        frames += 1
-        if frames == 1 { print("ready") }
     }
 }
 
@@ -103,7 +133,8 @@ private final class Markers: NSObject, SCStreamOutput, SCStreamDelegate {
         config.showsCursor = false
         config.minimumFrameInterval = .zero
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        let queue = DispatchQueue(label: "agentmux.private.markers")
+        let queue = DispatchQueue(label: "agentmux.private.markers", qos: .userInteractive,
+                                  autoreleaseFrequency: .workItem)
         let markers = Markers(target.patterns)
         let stream = SCStream(filter: filter, configuration: config, delegate: markers)
         try stream.addStreamOutput(markers, type: .screen, sampleHandlerQueue: queue)
@@ -113,10 +144,18 @@ private final class Markers: NSObject, SCStreamOutput, SCStreamDelegate {
             else if command == "finish" {
                 // An Electron callback can precede the last displayed frame.
                 // Drain outside the key burst, never change dispatch cadence.
-                _ = markers.complete.wait(timeout: .now() + .milliseconds(250))
+                let complete = markers.complete, deadline = DispatchTime.now() + .milliseconds(250)
+                await withCheckedContinuation { done in
+                    DispatchQueue.global().async {
+                        _ = complete.wait(timeout: deadline)
+                        done.resume()
+                    }
+                }
                 try await stream.stopCapture()
                 try queue.sync {
-                    let result: [String: Any] = ["frames": markers.frames, "skipped": markers.skipped, "seen": markers.seen]
+                    let seen = Dictionary(uniqueKeysWithValues: markers.seen.map { (String($0.key), $0.value) })
+                    let result: [String: Any] = ["frames": markers.frames, "skipped": markers.skipped, "seen": seen,
+                                                "idle": markers.idle, "maxWorkMs": markers.maxWorkMs]
                     print(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
                 }
             } else if command == "close" { return }

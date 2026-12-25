@@ -69,22 +69,29 @@ export function markerArea(target, box) {
 
 // Each clock observation brackets a native mach_absolute_time() read by
 // two private Main timestamps. Never infer the offset from pixel arrival.
-export function joinScreenFrames(runs, { seen, frames, skipped }, clocks) {
+export function joinScreenFrames(runs, { seen, frames, skipped, idle, maxWorkMs }, clocks) {
   const lower = Math.max(...clocks.map(c => c.before - c.native))
   const upper = Math.min(...clocks.map(c => c.after - c.native))
   assert.ok(clocks.length >= 2 && Number.isFinite(lower) && Number.isFinite(upper) &&
     lower <= upper && clocks.every((c, i) => c.before <= c.after &&
       (!i || clocks[i - 1].after <= c.before && clocks[i - 1].native <= c.native)), 'WindowServer clock not confirmed')
   assert.ok(Number.isSafeInteger(frames) && frames > 0, 'No WindowServer frames')
-  const used = new Set()
+  const used = new Set(), byFrame = new Map()
   for (const run of runs) {
     for (const sample of run.samples) {
       const code = parseInt(pattern(sample.key), 2)
       assert.ok(!used.has(code), 'Marker must identify exactly one key')
       used.add(code)
-      const { display: stamp, previous } = seen[code] ?? {}
+      const { display: stamp, previous, ...sampling } = seen[code] ?? {}
       const valid = Number.isFinite(stamp) && stamp >= clocks[0].native && stamp <= clocks.at(-1).native &&
         sample.dispatchAtMainMs >= clocks[0].before && stamp + lower >= sample.dispatchAtMainMs
+      // A delayed callback does not move a WindowServer timestamp. Keep
+      // its evidence separate, including when several keys first co-appear.
+      if (valid) {
+        if (!byFrame.has(stamp)) byFrame.set(stamp, [])
+        byFrame.get(stamp).push(sample.key)
+      }
+      sample.windowServerSampling = valid && Number.isFinite(sampling.callbackMinusDisplayMs) ? sampling : null
       sample.windowServerTimeMs = stamp ?? null
       sample.windowServerFrameGapMs = valid && Number.isFinite(previous) && previous < stamp ? stamp - previous : null
       sample.windowServerMsBound = valid
@@ -92,7 +99,8 @@ export function joinScreenFrames(runs, { seen, frames, skipped }, clocks) {
     }
   }
   const matched = runs.flatMap(r => r.samples).filter(s => s.windowServerMsBound).length
-  return { clocks, offsetMs: [lower, upper], frames, skipped, matched, requested: used.size }
+  return { clocks, offsetMs: [lower, upper], frames, skipped, idle, maxWorkMs,
+    sharedMatches: [...byFrame.values()].filter(keys => keys.length > 1), matched, requested: used.size }
 }
 
 export async function beginScreenProbe({ binary, main, electron, activation, box, keys }) {
