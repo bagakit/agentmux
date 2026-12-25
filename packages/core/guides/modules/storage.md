@@ -1,7 +1,7 @@
 ---
-summary: "Original storage backup generations and recovery coverage"
+summary: "Session history archives, disk reclamation and full recovery points"
 roles: "The original local Unix user"
-when: "Capture or inspect admitted storage owners without starting Agents or replaying input"
+when: "Read Session history, inspect disk use or maintain backups without starting Agents"
 ---
 
 # storage
@@ -20,25 +20,67 @@ These commands require the original local Unix user, with no managed Agent calle
 or delegated route. They accept no filesystem path, backup body or replacement
 identity. A missing owner is unavailable; another endpoint is not a substitute.
 
-To inspect an older Session database on macOS, run
-`amux storage session compact --state-directory DIR` in a local user shell.
-Use the absolute path of the original state directory containing
-`agent-sessions.json`. The command works locally without an RPC endpoint.
-Inspection reports allocation and whole free pages. A page may also have gaps.
+To save just one Session's history in a local user shell, choose an
+absolute path outside the state directory and an existing private parent.
 
-Only after all owners, clients and backup readers have exited, add
-`--apply-offline` to rebuild the original file for incremental reclamation.
-The command checks for the source file size plus 64 MiB of free space
-on the same volume before measuring APFS allocation and before writing.
-A `shared` result means the retained payload already accounts for at least
-the space the old file alone could release. The check stops at that point.
-`payloadLowerBoundBytes` counts only the payload examined. A `no-gain`
-result means the candidate failed the size or allocation check.
-Both results leave the original in place. The command preserves history, cold segments
-and existing backups. If publication is uncertain, keep the owner offline,
-inspect the original path and retry to confirm the file and directory sync.
-Compare `allocationReductionBytes` with `volumeAvailableDeltaBytes` after
-success. Concurrent writes on the volume affect the latter.
+```sh
+amux storage session archive create --state-directory "$STATE" --session "$SID" --output "$HOME/Archives/session.amux"
+amux storage session archive read --file "$HOME/Archives/session.amux" --limit 50
+```
+
+Use the original directory containing `agent-sessions.json`. Retry if the
+source changes during creation. The receipt includes the size and SHA-256.
+The new file is private (0600), compressed and **unencrypted**. It may
+contain original prompts and results. Creation never replaces a file.
+Keep the archive outside managed backups and control its lifetime yourself.
+
+The original local user can read it independently. Pass a non-null
+`nextAfter` back as `--after N` for the same file. The default limit is 50
+records (1–200). Use `--index-sha256 HEX` with the original `indexSha256`
+to reject a different index on a later page. Each decoded block and the
+index must fit within 32 MiB. Oversized values fail without truncation.
+Input receipts come first, followed by captured events in
+source sequence. Join by original identifiers. Page order alone does not
+establish admission time or success. Check `session.gaps`, individual
+`gap` fields and `session.excluded`. Tool bodies, attachments, native
+files, intermediate reply bodies and native-only answers are outside coverage.
+`originalSession` is `locator-unavailable` when there is no saved locator.
+For `unchecked`, ask the original owner with
+`amux agent history record inspect --host ID --session ID --check-original-session`.
+This history-only file cannot restore or resume a Session.
+Keep the original and complete recovery points for that purpose.
+Local file operations do not accept managed callers or RPC endpoints.
+
+To inspect a Session database on macOS, run
+`amux storage session compact --state-directory DIR` in a local user shell.
+Choose the absolute path of the original directory containing
+`agent-sessions.json`. Inspection reports file length, allocation, page size,
+whole free pages and reclamation mode. It never creates a candidate.
+The `preflight` result reports the same-volume space requirement, availability
+and shortfall before checking private allocation. `insufficient-space` skips
+that slower check. `no-free-pages` means an incremental database has no whole
+pages to reclaim. `unconfirmed` means available space or private allocation could
+not be confirmed. The SQLite observations remain available.
+Even `offline-check-required` leaves ownership and net savings to verify.
+
+Only after owners, clients and backup readers have exited, add
+`--apply-offline`. Older databases require the file length plus 64 MiB of
+available space before measuring private allocation and again before
+building the candidate. `shared` skips a rebuild if the retained payload
+already accounts for the private allocation. `payloadLowerBoundBytes` counts
+only the payload examined. `no-gain` leaves the original in place if the
+candidate fails either the size or allocation check. `compacted` confirms
+replacement with an incremental database.
+
+For an incremental database, an explicit offline call can instead reclaim
+up to 256 free pages in place. It checks for 64 MiB plus the selected page
+bytes and skips shared files. `reclaimed` reports one batch. Inspect again
+before requesting another. `already-incremental` confirms a file with no
+whole pages left. History, cold segments and existing backups stay intact.
+If publication is uncertain, keep the owner offline and inspect the original
+path. Retry to confirm file and directory sync. Compare
+`allocationReductionBytes` with `volumeAvailableDeltaBytes` after success.
+Concurrent writes affect the volume measurement.
 
 On macOS, run `amux storage backup optimize` to reduce the space used by
 existing native history while keeping every recovery point. Each call checks
