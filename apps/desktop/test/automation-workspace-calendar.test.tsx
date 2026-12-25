@@ -60,13 +60,17 @@ it('retains the complete numbered title in the week cell, hover, accessible desc
   const loop = schedule('loop', title, from + 11 * hour)
   loop.target.label = '发布助手'
   const review = schedule('review', `核对发布 ${fixtureDay(20820)}`, from + 12 * hour)
+  review.target.label = '核对'
   await open(() => page([loop, review]))
   const custom = dom.container.querySelector<HTMLElement>(`[data-calendar-hour="${fixtureDay(20815)}:12"] strong`)!
   expect(custom.title).toBe(review.title)
   expect(custom.hasAttribute('data-repeat-target')).toBe(false)
   const cell = `[data-calendar-hour="${fixtureDay(20815)}:11"]`
   const button = dom.container.querySelector(cell)!
-  expect(button.querySelector('strong bdi')?.textContent).toBe(title)
+  const caption = button.querySelector('strong bdi')!
+  expect(caption.textContent).toBe(title)
+  expect(caption.querySelector('span')?.textContent).toBe('发布助手的')
+  expect(caption.lastChild?.textContent).toBe('LOOP任务-102')
   expect(button.querySelector('strong')?.hasAttribute('data-repeat-target')).toBe(true)
   expect(button.querySelector('strong')?.title).toBe(title)
   expect(button.getAttribute('aria-description')).toContain(title)
