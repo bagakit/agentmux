@@ -1,3 +1,4 @@
+import { latestFollowUpReply } from '../src/agent-follow-up-prompts.js'
 import { agentInputIdentity } from '../src/agent-input-identity.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentMuxClientEventPublisher } from '../src/client-event-publisher.js'
@@ -347,7 +348,15 @@ it.each(['admitted', 'unknown'] as const)('joins exact original notification wir
     conversation: { nativeInput: { source, semanticItemId: 'original-semantic-item', turnId: 'native-idle-turn', clientCorrelation: plan!.clientCorrelation! } } }
   const adopt = (value: AgentSessionHistoryItem, original: AgentPromptSubmissionRecord = record) => confirmNativeInputAdoption(value,
     { hostId: 'local', agentSessionId: 'recipient' }, source, async () => original)
-  expect((await adopt(item)).conversation?.adoptedInput).toEqual({ key: f.key, purpose: 'a2a-notification' })
+  const adopted = await adopt(item)
+  expect(adopted.conversation?.adoptedInput).toEqual({ key: f.key, purpose: 'a2a-notification' })
+  const reply: AgentSessionHistoryItem = { kind: 'assistant-message', id: 'answer', contentParts: [], followUpPrompts: ['Why?'] }
+  const ack: AgentSessionHistoryItem = { kind: 'assistant-message', id: 'ack', turnId: item.turnId!, contentParts: [] }
+  expect(latestFollowUpReply([reply, adopted, ack])?.item).toBe(reply)
+  const observation = await adopt({ ...item, kind: 'activity', id: 'observation', conversation: { nativeInput: {
+    source, turnId: item.turnId!, semanticItemId: 'observation', userMessageRecordId: item.id, clientCorrelation: plan!.clientCorrelation! } } })
+  expect(latestFollowUpReply([reply, item, observation, ack])?.item).toBe(reply)
+  expect(latestFollowUpReply([reply, { ...item, id: 'another' }, observation, ack])).toBeUndefined()
   for (const edited of [{ ...item, contentParts: [{ kind: 'text' as const, text: wire + ' manual edit' }] },
     { ...item, contentParts: [...item.contentParts, { kind: 'text' as const, text: 'another part' }] }]) {
     const result = await adopt(edited)
@@ -361,7 +370,9 @@ it.each(['admitted', 'unknown'] as const)('joins exact original notification wir
   admission.native = { plan: manualPlan, outcome: 'admitted', turnId: item.turnId! }
   admission.intent = { ...admission.intent, plan: manualPlan, execution: 'immediate',
     admissionIntent: { kind: 'native-conversation', source, expectedRun: f.key.expectedRun }, message: { userContent: wire, authorHuman: true } }
-  expect((await adopt(item, manual)).conversation?.adoptedInput).toEqual({ key: f.key })
+  const human = await adopt(item, manual)
+  expect(human.conversation?.adoptedInput).toEqual({ key: f.key })
+  expect(latestFollowUpReply([reply, human, ack])).toBeUndefined()
 })
 
 

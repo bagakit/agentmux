@@ -3,8 +3,11 @@ import { join } from 'node:path'
 import { appendFile, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AGENTMUX_PROTOCOL_CATALOG, renderAmuxProtocol } from '../src/amux-protocol.js'
+import type { AgentSessionHistoryItem } from '../src/types.js'
+import { renderAgentMuxMessageEnvelope } from '../src/agent-message-render.js'
+import { parseAgentSessionHistoryReadPage } from '../src/session-history-read-codec.js'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
-import { normalizeFollowUpPrompts, projectFollowUpPage } from '../src/agent-follow-up-prompts.js'
+import { latestFollowUpReply, normalizeFollowUpPrompts, projectFollowUpPage } from '../src/agent-follow-up-prompts.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import type { AgentConversationReadPage } from '../src/conversation.js'
 import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
@@ -187,3 +190,81 @@ it('selects the physical AGY tail before public history fragmentation and fences
   expect((await load('follow-ups', run.runId)).followUpReply).toMatchObject({ recordId: `${nativeId}:5`, atHead: false, prompts })
   for (const control of fixture.controls) expect(control).not.toHaveBeenCalled()
 }, 30_000)
+
+it('keeps the original draft across three confirmed background turns but never crosses an unobserved human prompt or recovery', async () => {
+  const f = await nativeHistoryFixture('claude', jsonl([claudeMessage('answer', output)]))
+  closes.push(f.close)
+  const { agentSessionId, run } = f.session
+  const page = await f.client.sessionHistoryPage(agentSessionId)
+  const reply = { ...page.items.at(-1)!, turnId: 'human', startedAt: 1000, messagePhase: 'final' as const }
+  const items = [reply] as typeof page.items
+  const history = vi.spyOn(f.client, 'sessionHistoryPage').mockImplementation(async () => ({ ...page, items }))
+  const request = { hostId: 'local', agentSessionId, source: 'native', kind: 'follow-ups', expectedRun: run } as const
+  const read = async () => parseAgentSessionHistoryReadPage(await f.client.readAgentSessionHistory(request), request)
+  const original = await read()
+  const key = { kind: 'prompt' as const, agentSessionId, expectedRun: run, submissionId: 'notice' }
+  const notice = { id: 'input', turnId: 'peer', startedAt: 3000, kind: 'user-message' as const, contentParts: [],
+    conversation: { adoptedInput: { key, purpose: 'a2a-notification' as const } } }
+  const system = (turnId: string) => ({ id: turnId, turnId, kind: 'system-message' as const, contentParts: [] })
+  const prompt = async (observedAt: number) => {
+    const stored = (await f.store.readMetadata(agentSessionId))!
+    await f.store.compareAndSwapMetadata(stored, { ...stored, latestNativeUserPrompt: { run, nativeSessionId: page.source.nativeSessionId, observedAt } })
+  }
+  await prompt(3000)
+  items.push(notice, { id: 'progress', turnId: 'peer', kind: 'assistant-message', messagePhase: 'progress', contentParts: [] },
+    { id: 'ack', turnId: 'peer', kind: 'assistant-message', messagePhase: 'final', contentParts: [] },
+    system('one'), { ...system('one'), id: 'more' }, system('two'))
+  const retained = await read()
+  expect(retained).toMatchObject({ revision: original.revision, followUpReply: {
+    recordId: reply.id, prompts, atHead: false, turnId: 'human', throughTurnId: 'two' } })
+  expect(history).toHaveBeenCalledTimes(2)
+  for (const invalid of [{ atHead: true }, { throughTurnId: '' }]) {
+    expect(() => parseAgentSessionHistoryReadPage({ ...retained,
+      followUpReply: { ...retained.followUpReply, ...invalid } }, request)).toThrow()
+  }
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'),
+    coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start()
+  closes.push(() => server.stop())
+  const cli = await runCompiledObjectCli(['agent', 'history', '--host', 'local', '--session', agentSessionId,
+    '--source', 'native', '--kind', 'follow-ups', '--run', run.runId], objectCliEnvironment(f.root))
+  expect(cli.code, cli.stderr).toBe(0)
+  expect(JSON.parse(cli.stdout).result.followUpReply).toEqual(retained.followUpReply)
+  items.push(system('three'))
+  expect((await read()).followUpReply).toBeUndefined()
+  items.pop()
+  await prompt(5000)
+  expect((await read()).followUpReply).toBeUndefined()
+  const stored = (await f.store.readMetadata(agentSessionId))!
+  await f.store.compareAndSwapMetadata(stored, { ...stored, latestNativeUserPrompt: { run, nativeSessionId: page.source.nativeSessionId, observedAt: 3000 },
+    reopenedFrom: { run: { runId: 'previous' }, source: 'user', observedAt: 2000 } })
+  expect((await read()).followUpReply).toBeUndefined()
+})
+
+it('requires exact peer or system provenance and preserves dialogue boundaries on the original page', () => {
+  const reply: AgentSessionHistoryItem = { id: 'answer', turnId: 'original', kind: 'assistant-message', followUpPrompts: prompts, contentParts: [] }
+  const key = { kind: 'message' as const, expectedRun: { runId: 'run' }, agentSessionId: 'agent', messageId: 'original-message' }
+  const text = renderAgentMuxMessageEnvelope({ messageId: key.messageId, sender: { kind: 'agent-session', agentSessionId: 'other' },
+    senderSessionId: 'other', body: 'Report' })
+  const input: AgentSessionHistoryItem = { id: 'peer', turnId: 'background', kind: 'user-message',
+    conversation: { adoptedInput: { key } }, contentParts: [{ kind: 'text', text }] }
+  const ack: AgentSessionHistoryItem = { id: 'ack', turnId: input.turnId!, kind: 'assistant-message', messagePhase: 'final', contentParts: [] }
+  const human: AgentSessionHistoryItem = { ...input, id: 'manual', conversation: {} }
+  const read = (...tail: AgentSessionHistoryItem[]) => latestFollowUpReply([reply, ...tail])?.item
+  expect(read(input, ack)).toBe(reply)
+  expect(read(input, { kind: 'activity', id: 'metrics', contentParts: [] }, ack)).toBe(reply)
+  expect(read({ kind: 'system-message', id: 'system', turnId: 'original', contentParts: [] })).toBe(reply)
+  const question: AgentSessionHistoryItem = { ...reply, id: 'question', questionRequest: { delivery: 'async', questions: [] } }
+  expect(latestFollowUpReply([question, reply])?.item).toBe(reply)
+  expect(read(question)).toBeUndefined()
+  expect(read({ ...input, conversation: { adoptedInput: { key, trigger: 'heartbeat' } } }, ack)).toBe(reply)
+  expect(read({ ...input, kind: 'activity', conversation: {}, collaboration: { kind: 'message',
+    source: { providerId: 'peer', nativeSessionId: 'native' } } }, ack)).toBe(reply)
+  expect(read(human)).toBeUndefined()
+  expect(read(input, human, ack)).toBeUndefined()
+  expect(read({ ...input, conversation: { adoptedInput: { key: { ...key, messageId: 'different' } } } })).toBeUndefined()
+  expect(read(input, { ...ack, turnId: 'different' })).toBeUndefined()
+  expect(read(input, { ...ack, messagePhase: 'progress' })).toBeUndefined()
+  expect(read(input, { ...ack, turnOutcome: { status: 'interrupted' } })).toBeUndefined()
+  expect(read(input, { ...ack, questionRequest: { delivery: 'async', questions: [] } })).toBeUndefined()
+})
