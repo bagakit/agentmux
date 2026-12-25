@@ -644,7 +644,13 @@
     "storage-metrics-control": "packages/core/test/storage-metrics-control.test.ts",
     "context-access": "packages/core/test/context-access.test.ts",
     "timeline-protocol": "apps/host/test/recall-trajectory.test.ts",
-    "session-archive": "packages/core/test/session-archive.test.ts"
+    "session-archive": "packages/core/test/session-archive.test.ts",
+    "upgrade-authority": "packages/core/test/upgrade-authority.test.ts",
+    "upgrade-device-authority": "packages/core/test/upgrade-device-authority.test.ts",
+    "remote-core-upgrade-authority": "packages/core/test/remote-core-upgrade-authority.test.ts",
+    "remote-core-upgrade": "packages/core/test/remote-core-upgrade.test.ts",
+    "remote-core-stage-current": "packages/core/test/remote-core-stage-current.test.ts",
+    "remote-core-stage-offline": "packages/core/test/remote-core-stage-offline.test.ts"
   },
   "coverage": {
     "performance": [
@@ -769,7 +775,11 @@
       "app-page-forwarding",
       "captured-cold-reads",
       "context-scan",
-      "timeline-protocol"
+      "timeline-protocol",
+      "upgrade-authority",
+      "upgrade-device-authority",
+      "remote-core-upgrade-authority",
+      "remote-core-upgrade"
     ],
     "fluency": [
       "prompt-reply-association",
@@ -923,7 +933,13 @@
       "storage-metrics-control",
       "context-scan",
       "timeline-protocol",
-      "session-archive"
+      "session-archive",
+      "upgrade-authority",
+      "upgrade-device-authority",
+      "remote-core-upgrade-authority",
+      "remote-core-upgrade",
+      "remote-core-stage-current",
+      "remote-core-stage-offline"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -957,5 +973,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "5485d949f2a7f141d5ac4fada254586bf21c6ed6338255f59fe460fc1bfcd1fe"
+  "revision": "ac8dd803364952e48bd5a59ed1b5ed766ecfb8f506bdb73215a363b5aa0b4259"
 }

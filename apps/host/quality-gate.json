@@ -94,7 +94,8 @@
     "context-message-presentation": "apps/host/test/context-message-presentation.test.ts",
     "phone-snapshot-retention": "apps/host/test/mobile-snapshots.test.ts",
     "mobile-web-delivery": "apps/host/test/mobile-web.test.ts",
-    "timeline-ledger": "apps/host/test/recall-trajectory.test.ts"
+    "timeline-ledger": "apps/host/test/recall-trajectory.test.ts",
+    "macos-service-authority": "apps/host/test/macos-service-authority.test.ts"
   },
   "coverage": {
     "performance": [
@@ -163,7 +164,8 @@
       "subscription-context",
       "context-reactions",
       "context-message-presentation",
-      "timeline-ledger"
+      "timeline-ledger",
+      "macos-service-authority"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -175,5 +177,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "db5ee2073b925f46d233e4827279a5e30317cef7a9bf09c8cbb96d688ff98b9b"
+  "revision": "40e21e84254c461784980123712d39d13d1296c24175e82c39d8b4b56fdb18f4"
 }

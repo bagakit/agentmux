@@ -1222,7 +1222,9 @@
     "performance-storage": "apps/desktop/test/performance-storage.test.tsx",
     "performance-storage-bridge": "apps/desktop/test/performance-storage-bridge.test.ts",
     "recall-timeline": "apps/desktop/test/recall-trajectory.test.tsx",
-    "mounted-session-diagnostics": "apps/desktop/test/mounted-session-diagnostics.test.ts"
+    "mounted-session-diagnostics": "apps/desktop/test/mounted-session-diagnostics.test.ts",
+    "package-semantic-host-reload": "apps/desktop/test/package-semantic-host-reload.test.ts",
+    "host-core-maintenance-public": "apps/desktop/test/host-core-maintenance-public.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1490,7 +1492,10 @@
       "framework-resource-sharing",
       "desktop-control-bridge",
       "project-workface-migration",
-      "mounted-session-diagnostics"
+      "mounted-session-diagnostics",
+      "package-semantic-host-reload",
+      "normal-install-quit",
+      "host-core-maintenance-public"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -2010,5 +2015,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "41c3e65af1a5d92c785d5f51dcc56eedab7f04cc68863dc6be11910a4c8294ec"
+  "revision": "80bd7783e943aa01b2802a8e5e341e1956928b8905f4eabe07f87dd632735666"
 }
