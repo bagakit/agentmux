@@ -2313,7 +2313,8 @@ export async function readConversationChanges(input: ConversationChangesInput, p
   return await read(parseConversationChangesInput(input), port, 'changes') as ConversationChangesPage
 }
 
-type RouteCursor = { version: 'conversation-route.v1'; routeHostId: string; agentSessionId: string; sourceHostId: string; cursor: string }
+type RouteReader = { id: string; viewId: string }
+type RouteCursor = { version: 'conversation-route.v1'; routeHostId: string; agentSessionId: string; sourceHostId: string; cursor: string; reader?: RouteReader }
 function routeCursor(value: RouteCursor): string {
   const body = cursorPrefix(value.cursor) + Buffer.from(JSON.stringify(value)).toString('base64url')
   return body + '.' + createHmac('sha256', key).update('conversation-route\0').update(body).digest('base64url')
@@ -2324,22 +2325,35 @@ function originalRouteCursor(cursor: string, input: ConversationRef): RouteCurso
     const expected = createHmac('sha256', key).update('conversation-route\0').update(body).digest(), actual = Buffer.from(signature, 'base64url')
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw Error()
     const encoded = body.slice(cursorPrefix(body).length)
-    const p = rpcRecord(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')), ['version', 'routeHostId', 'agentSessionId', 'sourceHostId', 'cursor'])
+    const p = rpcRecord(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')), ['version', 'routeHostId', 'agentSessionId', 'sourceHostId', 'cursor', 'reader'])
+    const reader = p.reader === undefined ? undefined : rpcRecord(p.reader, ['id', 'viewId'])
     if (p.version !== 'conversation-route.v1' || p.routeHostId !== input.hostId || p.agentSessionId !== input.agentSessionId ||
+      reader && (typeof reader.id !== 'string' || !reader.id || typeof reader.viewId !== 'string' || !reader.viewId) ||
       typeof p.sourceHostId !== 'string' || !p.sourceHostId || typeof p.cursor !== 'string' || !p.cursor) throw Error()
     return p as RouteCursor
   } catch { return fail('This conversation continuation belongs to another original route, Session or source. Retain its checkpoint.') }
 }
+/** Only positions issued by a temporary reader in this process select it.
+ * All other positions stay with their ordinary route for full validation. */
+export function conversationRouteReader(input: ConversationTimelineReadInput): RouteReader | undefined {
+  const token = input.view ?? input.cursor
+  if (typeof token !== 'string' || token.length > 131_072) return
+  try { return originalRouteCursor(originalRelativeConversationView(token) ?? token, input).reader }
+  catch { return }
+}
 /** The selected route owner unwraps only its own envelope. Original source bytes,
  * frontier refs, anchors and opaque source cursors are never relabelled. */
-export function forwardConversationInput<T extends ConversationTimelineReadInput | ConversationChangesInput>(input: T): { input: T; sourceHostId?: string } {
+export function forwardConversationInput<T extends ConversationTimelineReadInput | ConversationChangesInput>(input: T, readerId?: string): { input: T; sourceHostId?: string; viewId?: string } {
   const unwrap = (token: string) => {
     const relative = originalRelativeConversationView(token)
     const position = originalRouteCursor(relative ?? token, input)
+    if (position.reader?.id !== readerId) return fail('This position belongs to another original conversation reader.')
     return relative ? { ...position, cursor: requestRelativeConversationView(position.cursor) } : position
   }
   const continuation = input.cursor ? unwrap(input.cursor) : undefined
   const view = input.view ? unwrap(input.view) : undefined
+  if (continuation && view && continuation.reader?.viewId !== view.reader?.viewId)
+    return fail('The continuation and view belong to different original windows.')
   const checkpoint = 'checkpoint' in input ? input.checkpoint : input.anchor?.frontier
   const recordHostId = 'record' in input ? input.record?.hostId : undefined
   const sourceHostId = checkpoint?.sourceHostId ?? recordHostId ?? continuation?.sourceHostId ?? view?.sourceHostId
@@ -2347,14 +2361,14 @@ export function forwardConversationInput<T extends ConversationTimelineReadInput
   return { input: { ...input, hostId: 'local', ...(continuation ? { cursor: continuation.cursor } : {}), ...(view ? { view: view.cursor } : {}),
     ...('checkpoint' in input ? { checkpoint: { ...input.checkpoint, hostId: 'local' }, ...(input.through?{through:{...input.through,hostId:'local'}}:{}), ...(input.recover?{recover:{...input.recover,hostId:'local'}}:{}) } : {}),
     ...('anchor' in input && input.anchor ? { anchor: { ...input.anchor, frontier: { ...input.anchor.frontier, hostId: 'local' } } } : {}) },
-    ...(sourceHostId ? { sourceHostId } : {}) }
+    ...(sourceHostId ? { sourceHostId } : {}), ...(view?.reader ? { viewId: view.reader.viewId } : {}) }
 }
-export function forwardConversationPage<T extends AgentConversationReadPage>(page: T, input: ConversationTimelineReadInput, expectedSourceHostId?: string): T {
+export function forwardConversationPage<T extends AgentConversationReadPage>(page: T, input: ConversationTimelineReadInput, expectedSourceHostId?: string, readerId?: string): T {
   if (page.hostId !== 'local' || page.agentSessionId !== input.agentSessionId || expectedSourceHostId !== undefined && expectedSourceHostId !== page.sourceHostId) return fail('The selected original route returned another conversation source.')
   const wrap = (cursor: string) => {
     const relative = originalRelativeConversationView(cursor)
     const wrapped = routeCursor({ version: 'conversation-route.v1', routeHostId: input.hostId, agentSessionId: input.agentSessionId,
-      sourceHostId: page.sourceHostId, cursor: relative ?? cursor })
+      sourceHostId: page.sourceHostId, cursor: relative ?? cursor, ...(readerId ? { reader: { id: readerId, viewId: page.window.id } } : {}) })
     return relative ? requestRelativeConversationView(wrapped) : wrapped
   }
   return { ...page, ...(page.items.some(entry => entry.kind === 'group' || entry.kind === 'fragment' && entry.groupRead) ? {
@@ -2372,8 +2386,8 @@ export function forwardConversationPage<T extends AgentConversationReadPage>(pag
 /** The same original read is reduced to fit its exact final route envelope. No
  * fragments are reassembled, re-encoded or acknowledged by this transport step. */
 export async function readRoutedConversation<I extends ConversationTimelineReadInput | ConversationChangesInput, T extends AgentConversationReadPage>(input: I,
-  readOriginal: (request: I) => Promise<T>, releaseOriginal: (view: string) => Promise<ConversationViewReleaseResult>, signal?: AbortSignal): Promise<T> {
-  const forwarded = forwardConversationInput(input)
+  readOriginal: (request: I) => Promise<T>, releaseOriginal: (view: string) => Promise<ConversationViewReleaseResult>, signal?: AbortSignal, readerId?: string): Promise<T> {
+  const forwarded = forwardConversationInput(input, readerId)
   const locatesGroup = 'record' in input && input.record !== undefined && input.view !== undefined
   const opensView = opensConversationView(forwarded.input)
   const budget = input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES
@@ -2390,7 +2404,7 @@ export async function readRoutedConversation<I extends ConversationTimelineReadI
         delete request.record
       }
       const page = await readOriginal(request)
-      const result = forwardConversationPage(page, input, forwarded.sourceHostId)
+      const result = forwardConversationPage(page, input, forwarded.sourceHostId, readerId)
       if (opensView) unreturnedView ??= page.window.view ?? page.window.replay
       signal?.throwIfAborted()
       const overflow = Buffer.byteLength(JSON.stringify(result)) - budget

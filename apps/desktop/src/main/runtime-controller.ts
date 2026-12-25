@@ -3513,12 +3513,16 @@ export class RuntimeController {
     const host = this.hosts.get(hostId)
     if (!this.savedDeviceRoutes || host?.config?.kind !== 'ssh' || !host.config.runtimeId) return
     const expectedRuntimeId = host.config.runtimeId
-    const owner = runtimeOwner(host.client)
-    if (owner?.runtimeId === expectedRuntimeId && owner.availability === 'connected' &&
-      host.client.remoteTransportObservation?.()?.state === 'connected') return
+    // Cached transport state cannot prove that a new opening will reach its
+    // owner. Probe once before allocating a window, never replay its opening.
+    const cached = hostTransportSnapshot(host.client)
     return this.selectHostRead(hostId, expectedRuntimeId, signal, async attempt => {
-      const { owner } = await callOriginalDesktopHost(host.client, 'runtime.owner.identity', { expectedRuntimeId }, attempt ? { signal: attempt } : {})
-      if (owner.runtimeId !== expectedRuntimeId || this.hosts.get(hostId) !== host)
+      const result = await callOriginalDesktopHost(host.client, 'runtime.owner.identity', { expectedRuntimeId }, attempt ? { signal: attempt } : {})
+        .catch(cause => {
+          if (cause instanceof AgentMuxError && cause.code === 'RPC_METHOD_NOT_FOUND') return
+          throw cause
+        })
+      if (result && result.owner.runtimeId !== expectedRuntimeId || this.hosts.get(hostId) !== host)
         throw new AgentMuxError('The original conversation Host changed.', 'RUNTIME_OWNER_MISMATCH')
       return undefined
     }, async (carrier, attempt) => {
@@ -3545,6 +3549,12 @@ export class RuntimeController {
           releaseView: (input: AgentMuxRpcParams<'agent.conversation.release'>) =>
             carrier.viewReleasePort(fence)('agent.conversation.release', input) }
       } catch (cause) { dispose(); throw cause }
+    }).catch(cause => {
+      // No device confirmed a replacement. An auxiliary observation cannot
+      // take away a working configured service with its own owner fence.
+      if (!signal.aborted && this.hosts.get(hostId) === host && cached?.state === 'connected' &&
+          cached.runtimeId === expectedRuntimeId && runtimeReadInterrupted(cause)) return undefined
+      throw cause
     })
   }
 

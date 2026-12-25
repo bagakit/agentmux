@@ -1,7 +1,7 @@
 import type { WebContents } from 'electron'
-import { AgentMuxError, forwardConversationInput, readRoutedConversation, type AgentMuxRpcSubscriptionOptions } from '@agentmux/core'
+import { AgentMuxError, conversationRouteReader, forwardConversationInput, mintObjectId, readRoutedConversation, type AgentMuxRpcSubscriptionOptions } from '@agentmux/core'
 import { observeRead } from '@agentmux/core/observation-read'
-import { originalRelativeConversationView, parseConversationWatchInput, parseConversationWatchOpening, parseConversationViewReleaseResult,
+import { parseConversationWatchOpening, parseConversationViewReleaseResult,
   type ConversationChangesInput, type ConversationTimelineReadInput, type ConversationViewReleaseInput,
   type ConversationWatchInput } from '@agentmux/core/conversation'
 import { retainDocumentRead } from './session-history-read.js'
@@ -16,20 +16,15 @@ type Watch = AgentMuxRpcSubscriptionOptions<'agent.conversation.watch'>
 /** The ordinary bridge owns only the windows it opened over a device.
  * Core retains the signed route, source identity, byte budget and page state. */
 function deviceReader(device: Device, ref: Ref) {
+  const readerId = mintObjectId()
   const local = { ...ref, hostId: 'local' }
-  const views = new Map<string, { first: string; latest: string }>()
+  const views = new Map<string, string>()
   const pending = new Set<Set<string>>()
   const giveBack = (view: string) => device.releaseView({ ...local, view })
-  const owner = (view: string) => {
-    const token = originalRelativeConversationView(view) ?? view
-    for (const [id, held] of views) if (held.first === token || held.latest === token) return id
-    throw new AgentMuxError('Keep the window with its original conversation reader.', 'CONTROL_PERMISSION_DENIED')
-  }
   async function release(input: ConversationViewReleaseInput) {
-    const id = owner(input.view)
-    const { input: original, sourceHostId } = forwardConversationInput(input)
+    const { input: original, sourceHostId, viewId: id } = forwardConversationInput(input, readerId)
     // Transfer custody once. Losing the reply must not replay this return.
-    views.delete(id)
+    if (!id || !views.delete(id)) throw new AgentMuxError('The original conversation window closed.', 'CONTROL_CANCELLED')
     for (const returned of pending) returned.add(id)
     const result = parseConversationViewReleaseResult(await giveBack(original.view), original)
     if (result.viewId !== id || result.sourceHostId !== sourceHostId)
@@ -38,26 +33,23 @@ function deviceReader(device: Device, ref: Ref) {
   }
   async function read(input: Read, signal?: AbortSignal) {
     device.assertCurrent()
-    if (input.view) owner(input.view)
     const context = { runtimeFence: device.fence, ...(signal ? { signal } : {}) }
     const returned = new Set<string>()
     pending.add(returned)
     try {
       const page = await readRoutedConversation(input, request => 'checkpoint' in request
         ? device.rpc.call('agent.conversation.changes', request, context)
-        : device.rpc.call('agent.conversation.inspect', request, context), giveBack, signal)
+        : device.rpc.call('agent.conversation.inspect', request, context), giveBack, signal, readerId)
       const { id, view, replay } = page.window
       if (returned.has(id)) throw new AgentMuxError('The original conversation window closed.', 'CONTROL_CANCELLED')
-      const latest = view ?? replay
-      views.set(id, { first: views.get(id)?.first ?? latest, latest })
+      views.set(id, view ?? replay)
       device.assertCurrent()
       return page
     } finally { pending.delete(returned) }
   }
   async function watch(input: ConversationWatchInput, handlers: Watch) {
     device.assertCurrent()
-    if (input.view) owner(input.view)
-    const { input: original, sourceHostId } = forwardConversationInput(parseConversationWatchInput(input))
+    const { input: original, sourceHostId } = forwardConversationInput(input, readerId)
     const signal = handlers.signal ? AbortSignal.any([handlers.signal, device.closed]) : device.closed
     signal.throwIfAborted()
     let ended = false
@@ -98,10 +90,11 @@ function deviceReader(device: Device, ref: Ref) {
     } catch (error) { signal.removeEventListener('abort', abort); throw error }
   }
   async function close() {
-    try { await Promise.allSettled(Array.from(views.values(), view => release({ ...ref, view: view.latest }))) }
+    try { await Promise.allSettled(Array.from(views.values(), view => release({ ...ref, view }))) }
     finally { device.dispose() }
   }
-  return { read, watch, release, close, hasViews: () => views.size > 0 }
+  return { read, watch, release, close, hasViews: () => views.size > 0,
+    owns: (id: string, viewId: string) => readerId === id && views.has(viewId) }
 }
 
 /** Share a single opening between the first watch and initial page. No
@@ -148,15 +141,19 @@ export function configuredConversationReaders(open?: Open) {
         if (reader) return { reader, done }
       } finally { if (!ready || signal?.aborted) done() }
     }
-    return { borrow, close }
+    return { borrow, close, owns: (id: string, viewId: string) => ready?.owns(id, viewId) }
   }
   function borrow(sender: WebContents, input: Read, signal?: AbortSignal) {
-    if (!open || !input || input.hostId === 'local') return
+    if (!open || input.hostId === 'local') return
     const { hostId, agentSessionId } = input
     const key = JSON.stringify([sender.id, hostId, agentSessionId])
     let entry = active.get(key)
-    if (!entry) {
-      if (input.view || input.cursor || 'checkpoint' in input) return
+    if (input.view || input.cursor || 'checkpoint' in input) {
+      const reader = conversationRouteReader(input)
+      if (!reader) return
+      if (!entry?.owns(reader.id, reader.viewId))
+        throw new AgentMuxError('Keep the position with its original conversation reader.', 'CONTROL_PERMISSION_DENIED')
+    } else if (!entry) {
       entry = create(sender, { hostId, agentSessionId }, key)
       active.set(key, entry)
     }
