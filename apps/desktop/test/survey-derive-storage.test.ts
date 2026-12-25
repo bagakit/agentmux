@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
-import { surveyDeriveRecordKey, surveyTaskTitle, type SurveyDeriveHistoryChange, type SurveyDeriveRecord } from '../src/shared/survey-derive-history'
+import { surveyDeriveRecordKey, surveyTaskTitle, type SurveyDeriveHistoryChange, type SurveyDeriveRecord, type SurveyTaskAction } from '../src/shared/survey-derive-history'
 import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 
 const profile = 'dRft35RmB27a', other = 'da0b33be-b86e-44ab-a53e-165768c139cb'
@@ -14,6 +14,7 @@ const task: SurveyDeriveRecord = {
   citations: true, pageCount: 2, promptHash: 'c'.repeat(64), materialStart: 33, materialLength: 79
 }
 const add = (record = task) => ({ kind: 'add' as const, record })
+const manage = (action: SurveyTaskAction, ...expected: SurveyDeriveRecord[]) => ({ kind: 'manage' as const, action, expected })
 const remove = (record = task) => ({ kind: 'remove' as const, key: surveyDeriveRecordKey(record) })
 const root = JSON.stringify({ version: 1, state: { agentSteerQueues: {
   view: [{ operationId: task.operationId, text: 'Private input belongs only to this queue.' }]
@@ -93,6 +94,9 @@ it('rejects malformed references and extra data before creating a database', asy
     await expect(store.surveyDeriveHistory(profileId, add())).rejects.toThrow('Profile')
   }
   for (const edit of [
+    manage('pin'), manage('remove', task, task), manage('restore', task), add({ ...task, organization: 'pinned' }),
+    { ...manage('pin', task), action: 'replace' }, { ...manage('archive', task), sources: [] },
+    ...['archive', 'pin', 'unpin'].map(action => ({ ...manage('pin', { ...task, organization: 'archived' }), action })),
     { ...add(), body: 'foreign' }, { kind: 'remove', key: task.operationId }, { ...remove(), url: 'foreign' },
     ...[{ prompt: 'foreign' }, { sources: [] }, { target: { ...task.target, url: 'foreign' } }, { runId: '' }, { operationId: '' },
       { pageCount: 0 }, { pageCount: 0.5 }, { materialStart: 0 }, { materialLength: 0 }, { materialStart: Number.MAX_SAFE_INTEGER },
@@ -109,11 +113,13 @@ it('refuses to replace corrupt, duplicated or cross-Profile rows, even on remova
   try {
     for (const broken of ['null', 'sensitive-material', JSON.stringify({ profileId: other, records: [task] }),
       JSON.stringify({ profileId: profile, records: [task, task] }),
+      JSON.stringify({ profileId: profile, records: [{ ...task, organization: 'hidden' }] }),
       JSON.stringify({ profileId: profile, records: [{ ...task, excerpt: 'foreign' }] })]) {
       db.prepare("UPDATE document_rows SET body = ? WHERE scope = 'surveyDeriveHistory'").run(broken)
       await expect(store.surveyDeriveHistory(profile)).rejects.toThrow('retained')
       await expect(store.surveyDeriveHistory(profile, add())).rejects.toThrow()
       await expect(store.surveyDeriveHistory(profile, remove())).rejects.toThrow()
+      await expect(store.surveyDeriveHistory(profile, manage('remove', task))).rejects.toThrow()
       expect(db.prepare("SELECT body FROM document_rows WHERE scope = 'surveyDeriveHistory'").get()?.body).toBe(broken)
     }
   } finally { db.close() }
@@ -149,7 +155,13 @@ it('commits history and backup revision together, retaining the original row on 
 
 it('keeps reads and writes local to one Profile as unrelated history grows', async () => {
   const store = testWorkbenchUserState()
-  await store.surveyDeriveHistory(profile, add())
+  const another = { ...task, operationId: 'other', createdAt: 11 }
+  const pinned = [another, task].map(row => ({ ...row, organization: 'pinned' as const }))
+  async function seed() {
+    await store.surveyDeriveHistory(profile, add())
+    await store.surveyDeriveHistory(profile, add(another))
+  }
+  await seed()
   async function sample() {
     const prepare = DatabaseSync.prototype.prepare
     const cost = { rows: 0, bytes: 0, writes: 0 }
@@ -176,15 +188,17 @@ it('keeps reads and writes local to one Profile as unrelated history grows', asy
       return stmt
     })
     try {
-      expect(await store.surveyDeriveHistory(profile)).toEqual([task])
-      expect(await store.surveyDeriveHistory(profile, remove())).toEqual([])
+      expect(await store.surveyDeriveHistory(profile)).toEqual([another, task])
+      expect(await store.surveyDeriveHistory(profile, manage('pin', task, another))).toEqual(pinned)
+      expect(await store.surveyDeriveHistory(profile, remove())).toEqual([pinned[0]])
+      expect(await store.surveyDeriveHistory(profile, manage('remove', pinned[0]!))).toEqual([])
       return cost
     } finally { observer.mockRestore() }
   }
   const base = await sample()
-  expect(base.writes).toBe(2)
+  expect(base.writes).toBe(6) // One Profile row and one recovery revision per edit, even for two tasks.
   expect(base.rows).toBeGreaterThan(1)
-  await store.surveyDeriveHistory(profile, add())
+  await seed()
   const db = new DatabaseSync(store.databasePath)
   try {
     const insert = db.prepare("INSERT INTO document_rows VALUES ('surveyDeriveHistory', ?, ?)")
@@ -258,4 +272,90 @@ it('validates only the single-line user title and rolls back a failed rename wit
     db.exec("CREATE TRIGGER repeated BEFORE UPDATE ON document_rows BEGIN SELECT RAISE(ABORT, 'repeated'); END")
     expect(await store.surveyDeriveHistory(profile, edit)).toEqual(saved)
   } finally { db.close() }
+})
+
+it('manages a mixed selection by full target without changing the queue, original order or another Profile', async () => {
+  const store = testWorkbenchUserState()
+  const older = { ...task, title: 'Mine' }
+  const newer = { ...task, createdAt: 11, target: { ...task.target, runtimeId: 'another' } }
+  await store.write(root)
+  await store.surveyDeriveHistory(profile, add(older))
+  await store.surveyDeriveHistory(profile, add(newer))
+  await store.surveyDeriveHistory(other, add(older))
+  const edit = (action: SurveyTaskAction, ...items: SurveyDeriveRecord[]) => store.surveyDeriveHistory(profile, manage(action, ...items))
+  const pin = { ...older, organization: 'pinned' as const }
+  expect(await edit('pin', older)).toEqual([newer, pin])
+  expect(await edit('pin', pin, newer)).toEqual([{ ...newer, organization: 'pinned' }, pin])
+  expect(await edit('unpin', { ...newer, organization: 'pinned' })).toEqual([newer, pin])
+  expect(await edit('unpin', pin, newer)).toEqual([newer, older])
+  await edit('pin', older)
+  const archived = [newer, older].map(row => ({ ...row, organization: 'archived' as const }))
+  expect(await edit('archive', pin, newer)).toEqual(archived)
+  expect(await edit('restore', archived[1]!)).toEqual([archived[0], older])
+  expect(await edit('remove', older, archived[0]!)).toEqual([])
+  expect(await edit('remove', older, archived[0]!)).toEqual([])
+  expect(await store.surveyDeriveHistory(other)).toEqual([older])
+  expect(JSON.parse((await store.read())!)).toEqual(JSON.parse(root))
+})
+
+it('aborts the whole selection on a changed input, rename, organization conflict or missing task', async () => {
+  const store = testWorkbenchUserState(), second = new WorkbenchUserStateStore(store.path)
+  const newer = { ...task, operationId: 'newer', createdAt: 11 }
+  await store.surveyDeriveHistory(profile, add())
+  await store.surveyDeriveHistory(profile, add(newer))
+  for (const stale of [
+    { ...task, title: 'Old name' }, { ...task, organization: 'pinned' as const }, { ...task, promptHash: 'd'.repeat(64) },
+    { ...task, target: { ...task.target, presentationSessionId: 'different' } }, { ...task, runId: 'different' }
+  ]) {
+    expect(await second.surveyDeriveHistory(profile, manage('remove', newer, stale))).toEqual([newer, task])
+  }
+  const selected = manage('archive', newer, task)
+  const pinned = { ...task, organization: 'pinned' as const }
+  await second.surveyDeriveHistory(profile, manage('pin', task))
+  expect(await store.surveyDeriveHistory(profile, selected)).toEqual([newer, pinned])
+  await second.surveyDeriveHistory(profile, remove())
+  expect(await store.surveyDeriveHistory(profile, selected)).toEqual([newer])
+  expect(await store.surveyDeriveHistory(profile, manage('remove', newer, task))).toEqual([newer])
+  expect(await second.surveyDeriveHistory(profile)).toEqual([newer])
+})
+
+it('rolls back a failed batch and retries a lost receipt without rewriting the committed row', async () => {
+  const store = testWorkbenchUserState(), another = { ...task, operationId: 'other' }
+  await store.surveyDeriveHistory(profile, add())
+  const before = await store.surveyDeriveHistory(profile, add(another))
+  const batch = manage('pin', ...before)
+  const db = new DatabaseSync(store.databasePath)
+  try {
+    db.exec("CREATE TRIGGER blocked BEFORE UPDATE ON document_rows WHEN old.scope = 'recoveryRevisions' BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+    await expect(store.surveyDeriveHistory(profile, batch)).rejects.toThrow('blocked')
+    expect(await store.surveyDeriveHistory(profile)).toEqual(before)
+    db.exec('DROP TRIGGER blocked')
+    const after = await store.surveyDeriveHistory(profile, batch)
+    expect(after).toEqual(before.map(item => ({ ...item, organization: 'pinned' })))
+    db.exec("CREATE TRIGGER repeated BEFORE UPDATE ON document_rows BEGIN SELECT RAISE(ABORT, 'repeated'); END")
+    expect(await store.surveyDeriveHistory(profile, batch)).toEqual(after)
+    expect(await store.surveyDeriveHistory(profile, manage('pin', ...after))).toEqual(after)
+  } finally { db.close() }
+})
+
+it('keeps organized tasks beyond 50 and recovers even a large restored selection until the next new task', async () => {
+  const store = testWorkbenchUserState()
+  const row = (createdAt: number) => ({ ...task, operationId: String(createdAt), createdAt })
+  const pinned = { ...row(1), organization: 'pinned' as const }, archived = { ...row(2), organization: 'archived' as const }
+  await store.surveyDeriveHistory(profile, add(row(1)))
+  await store.surveyDeriveHistory(profile, manage('pin', row(1)))
+  await store.surveyDeriveHistory(profile, add(row(2)))
+  await store.surveyDeriveHistory(profile, manage('archive', row(2)))
+  for (let at = 3; at <= 53; at++) await store.surveyDeriveHistory(profile, add(row(at)))
+  const recent = Array.from({ length: 50 }, (_, i) => row(53 - i))
+  expect(reopenHistory(store.path)).toEqual([[...recent, archived, pinned], []])
+  await store.surveyDeriveHistory(profile, manage('restore', archived))
+  const ordinary = [...recent, row(2), row(1)]
+  expect(await store.surveyDeriveHistory(profile, manage('unpin', pinned))).toEqual(ordinary)
+  const all = await store.surveyDeriveHistory(profile, manage('archive', ...ordinary))
+  expect(await store.surveyDeriveHistory(profile, manage('restore', ...all))).toEqual(ordinary)
+  expect(await store.surveyDeriveHistory(profile, add(row(2)))).toEqual(ordinary)
+  expect(await store.surveyDeriveHistory(profile, add(row(0)))).toEqual(ordinary)
+  expect(reopenHistory(store.path)).toEqual([ordinary, []])
+  expect(await store.surveyDeriveHistory(profile, add(row(54)))).toEqual([row(54), ...recent.slice(0, 49)])
 })

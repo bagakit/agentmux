@@ -223,3 +223,100 @@ it.each(['My title', ''])('clears an earlier conflicting add warning only after 
   expect(history.status(key)).toBe('saved')
   expect(history.records[0]?.title).toBe(title || undefined)
 })
+
+it('checkpoints an entire batch in a single request and refreshes only the changed task references', async () => {
+  const bystander = { ...item, operationId: 'other' }
+  const batch = Array.from({ length: 50 }, (_, i) => ({ ...item, operationId: String(i) }))
+  const updated = batch.map(row => ({ ...row, organization: 'pinned' as const }))
+  const wait = Promise.withResolvers<SurveyDeriveRecord[]>()
+  const archive = vi.spyOn(api.ui, 'readWorkbenchInputArchive')
+  const index = vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValueOnce([bystander, ...batch]).mockReturnValueOnce(wait.promise)
+  await open()
+  const original = history.records[0]
+  let writing!: Promise<boolean>
+  act(() => { writing = history.manage(history.records.slice(1), 'pin') })
+  expect(surveyHistoryPending()).toBe(true)
+  const checkpoint = checkpointSurveyHistory()
+  await open('work', false)
+  expect(index.mock.calls).toEqual([['work'], ['work', { kind: 'manage', action: 'pin', expected: batch }]])
+  await act(async () => {
+    wait.resolve(structuredClone([bystander, ...updated]))
+    await checkpoint
+    expect(await writing).toBe(true)
+  })
+  expect(history.records[0]).toBe(original)
+  expect(history.records.slice(1)).toEqual(updated)
+  expect(surveyHistoryPending()).toBe(false)
+  expect(archive).not.toHaveBeenCalled()
+})
+
+it('excludes drafts, foreign selections, stale references and window-only rows from batch management', async () => {
+  const index = vi.spyOn(api.ui, 'surveyDeriveHistory').mockImplementation(async () => structuredClone([item]))
+  await open()
+  const row = history.records[0]!
+  expect(await history.manage([], 'pin')).toBe(false)
+  expect(await history.manage([row, row], 'archive')).toBe(false)
+  expect(await history.manage([row], 'restore')).toBe(false)
+  const stale = history.manage
+  await open('other')
+  expect(await stale([row], 'remove')).toBe(false)
+  expect(await history.manage([{ ...row, operationId: 'draft' }], 'remove')).toBe(false)
+  expect(await history.manage([row], 'pin')).toBe(false)
+  await open()
+  const privatePage = { ...page, mode: 'private' as const }
+  await act(async () => {
+    history.save(key, { ...task, sources: [{ page: { regionId: page.regionId, page: privatePage }, material }] }, 11)
+    await checkpointSurveyHistory()
+  })
+  expect(history.status(key)).toBe('window')
+  expect(await history.manage([row], 'archive')).toBe(false)
+  expect(index.mock.calls).toEqual([['work'], ['other']])
+})
+
+it('retries the same batch after an uncertain write and rejects partial success or a changed input', async () => {
+  const other = { ...item, operationId: 'another' }
+  const batch = [item, other], pinned = batch.map(row => ({ ...row, organization: 'pinned' as const }))
+  const changed = { ...item, organization: 'archived' as const, runId: 'replacement' }
+  const conflict = [changed, { ...other, organization: 'archived' as const }]
+  const index = vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValueOnce(batch)
+    .mockRejectedValueOnce(new Error('lost ACK')).mockResolvedValueOnce(pinned).mockResolvedValueOnce(conflict)
+  await open()
+  const original = history.records
+  await act(async () => { expect(await history.manage(original, 'pin')).toBe(false) })
+  expect(history.records).toBe(original)
+  await act(async () => { expect(await history.manage(original, 'pin')).toBe(true) })
+  expect(index.mock.calls[1]).toEqual(index.mock.calls[2])
+  const saved = history.records
+  await act(async () => { expect(await history.manage(saved, 'archive')).toBe(false) })
+  expect(history.records).toEqual(conflict)
+  expect(await history.manage(saved, 'remove')).toBe(false)
+  expect(index).toHaveBeenCalledTimes(4)
+  expect(surveyHistoryPending()).toBe(false)
+})
+
+it('never revives tasks on a late batch reply and clears only confirmed removals in their original Profile', async () => {
+  const wait = Promise.withResolvers<SurveyDeriveRecord[]>()
+  const foreign = { ...item, title: 'Other Profile' }
+  const index = vi.spyOn(api.ui, 'surveyDeriveHistory').mockResolvedValueOnce([]).mockResolvedValueOnce([item])
+    .mockReturnValueOnce(wait.promise).mockResolvedValueOnce([]).mockResolvedValueOnce([foreign])
+  await open()
+  await act(async () => { history.save(key, task, 10); await checkpointSurveyHistory() })
+  expect(history.status(key)).toBe('saved')
+  const original = history.records
+  let pinning!: Promise<boolean>
+  act(() => { pinning = history.manage(original, 'pin') })
+  await act(async () => { expect(await history.manage(original, 'remove')).toBe(true) })
+  expect(history.records).toEqual([])
+  expect(history.status(key)).toBeUndefined()
+  await open('other')
+  await act(async () => {
+    wait.resolve([{ ...item, organization: 'pinned' }])
+    expect(await pinning).toBe(false)
+    await checkpointSurveyHistory()
+  })
+  expect(history.records).toEqual([foreign])
+  await open()
+  expect(history.records).toEqual([])
+  expect(await history.manage(original, 'pin')).toBe(false)
+  expect(index).toHaveBeenCalledTimes(5)
+})

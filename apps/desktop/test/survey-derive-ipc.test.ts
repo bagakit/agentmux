@@ -36,7 +36,19 @@ it('admits Derive references only from the original Desktop document without a H
     for (const extra of [{ ...rename, prompt: 'foreign' }, { ...rename, expected: invalid }]) {
       await expect(api.ui.surveyDeriveHistory(profile, extra)).rejects.toThrow('Invalid Derive')
     }
-    expect(await api.ui.surveyDeriveHistory(profile, rename)).toEqual([{ ...record, title: 'A human title' }])
+    const named = { ...record, title: 'A human title' }
+    expect(await api.ui.surveyDeriveHistory(profile, rename)).toEqual([named])
+    const newer = { ...record, operationId: 'another', createdAt: 2 }
+    await api.ui.surveyDeriveHistory(profile, { kind: 'add', record: newer })
+    const manage = { kind: 'manage' as const, action: 'archive' as const, expected: [named, newer] }
+    expect(() => handler({ sender, senderFrame: {} }, profile, manage)).toThrow('Untrusted application')
+    for (const expected of [[newer, invalid], [named, named], []]) {
+      await expect(api.ui.surveyDeriveHistory(profile, { ...manage, expected })).rejects.toThrow('Invalid Derive')
+    }
+    expect(await workbenchUserState.surveyDeriveHistory(profile)).toEqual([newer, named])
+    const archived = [newer, named].map(item => ({ ...item, organization: 'archived' as const }))
+    expect(await api.ui.surveyDeriveHistory(profile, manage)).toEqual(archived)
+    expect(await api.ui.surveyDeriveHistory(profile, { ...manage, action: 'remove', expected: [archived[0]!] })).toEqual([archived[1]])
     expect(await api.ui.surveyDeriveHistory(profile, remove)).toEqual([])
     expect(await api.ui.surveyDeriveHistory(profile, rename)).toEqual([])
     expect(await workbenchUserState.surveyDeriveHistory(profile)).toEqual([])
