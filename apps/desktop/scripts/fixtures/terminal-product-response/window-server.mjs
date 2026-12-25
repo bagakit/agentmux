@@ -41,7 +41,7 @@ export function markerArea(target, box) {
 
 // Each clock observation brackets a native mach_absolute_time() read by
 // two private Main timestamps. Never infer the offset from pixel arrival.
-export function joinScreenFrames(runs, { seen, frames }, clocks) {
+export function joinScreenFrames(runs, { seen, frames, skipped }, clocks) {
   const lower = Math.max(...clocks.map(c => c.before - c.native))
   const upper = Math.min(...clocks.map(c => c.after - c.native))
   assert.ok(clocks.length >= 2 && Number.isFinite(lower) && Number.isFinite(upper) &&
@@ -54,16 +54,17 @@ export function joinScreenFrames(runs, { seen, frames }, clocks) {
       const code = parseInt(pattern(sample.key), 2)
       assert.ok(!used.has(code), 'Marker must identify exactly one key')
       used.add(code)
-      const stamp = seen[code]
+      const { display: stamp, previous } = seen[code] ?? {}
       const valid = Number.isFinite(stamp) && stamp >= clocks[0].native && stamp <= clocks.at(-1).native &&
         sample.dispatchAtMainMs >= clocks[0].before && stamp + lower >= sample.dispatchAtMainMs
       sample.windowServerTimeMs = stamp ?? null
+      sample.windowServerFrameGapMs = valid && Number.isFinite(previous) && previous < stamp ? stamp - previous : null
       sample.windowServerMsBound = valid
         ? [lower, upper].map(offset => stamp + offset - sample.dispatchAtMainMs) : null
     }
   }
   const matched = runs.flatMap(r => r.samples).filter(s => s.windowServerMsBound).length
-  return { clocks, offsetMs: [lower, upper], frames, matched, requested: used.size }
+  return { clocks, offsetMs: [lower, upper], frames, skipped, matched, requested: used.size }
 }
 
 export async function beginScreenProbe({ binary, main, electron, activation, box, keys }) {
@@ -113,9 +114,10 @@ export async function beginScreenProbe({ binary, main, electron, activation, box
       async finish(runs, current) {
         assert.deepEqual(current, box, 'Terminal moved during measurement')
         assert.deepEqual(await area(), target, 'Private capture target moved')
-        await sync()
-        child.stdin.end('finish\n')
+        child.stdin.write('finish\n')
         const record = JSON.parse(await read())
+        await sync()
+        child.stdin.end('close\n')
         assert.equal(await closed, 0, stderr)
         return { target, ...joinScreenFrames(runs, record, clocks) }
       }

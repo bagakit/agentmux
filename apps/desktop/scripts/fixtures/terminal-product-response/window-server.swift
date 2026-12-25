@@ -27,7 +27,10 @@ private final class Markers: NSObject, SCStreamOutput, SCStreamDelegate {
     let codes: Set<Int>
     let count: Int
     var frames = 0
-    var seen = [String: Double]()
+    var previous: Double?
+    var skipped = 0
+    var seen = [String: [String: Double]]()
+    let complete = DispatchSemaphore(value: 0)
     init(_ patterns: [String]) {
         count = patterns[0].count
         codes = Set(patterns.compactMap { Int($0, radix: 2) })
@@ -45,9 +48,11 @@ private final class Markers: NSObject, SCStreamOutput, SCStreamDelegate {
               let ticks = info[.displayTime] as? UInt64, ticks > 0,
               let image = sample.imageBuffer,
               CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA,
-              CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return }
+              CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { skipped += 1; return }
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(image) else { return }
+        let now = Double(ticks) * timebase
+        guard now > (previous ?? 0) else { skipped += 1; return }
         let stride = CVPixelBufferGetBytesPerRow(image)
         let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
         // Two identical rows across all two-cell bars, using the same
@@ -66,9 +71,13 @@ private final class Markers: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         for y in 0..<max(0, height - 2) {
             if let code = row(y), codes.contains(code), seen[String(code)] == nil, row(y + 2) == code {
-                seen[String(code)] = Double(ticks) * timebase
+                var result = ["display": now]
+                if let previous { result["previous"] = previous }
+                seen[String(code)] = result
+                if seen.count == codes.count { complete.signal() }
             }
         }
+        previous = now
         frames += 1
         if frames == 1 { print("ready") }
     }
@@ -102,14 +111,16 @@ private final class Markers: NSObject, SCStreamOutput, SCStreamDelegate {
         while let command = readLine() {
             if command == "clock" { print(Double(mach_absolute_time()) * timebase) }
             else if command == "finish" {
+                // An Electron callback can precede the last displayed frame.
+                // Drain outside the key burst, never change dispatch cadence.
+                _ = markers.complete.wait(timeout: .now() + .milliseconds(250))
                 try await stream.stopCapture()
                 try queue.sync {
-                    let result: [String: Any] = ["frames": markers.frames, "seen": markers.seen]
+                    let result: [String: Any] = ["frames": markers.frames, "skipped": markers.skipped, "seen": markers.seen]
                     print(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
                 }
-                return
-            }
+            } else if command == "close" { return }
         }
-        try await stream.stopCapture()
+        try? await stream.stopCapture()
     }
 }

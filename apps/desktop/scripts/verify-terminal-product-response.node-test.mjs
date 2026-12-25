@@ -35,11 +35,12 @@ test('joins each original display timestamp across clock brackets without substi
   const clocks = [{ before: 1, native: 1000, after: 3 }, { before: 202, native: 1200, after: 203 }]
   const samples = [...'aBCd'].map((key, i) => ({ key, dispatchAtMainMs: 20 + i * 40, matchingFrameCallbackMs: 500 }))
   const code = key => parseInt(markerBits(key.charCodeAt(0)).join(''), 2)
-  const frames = { frames: 20, seen: { [code('a')]: 1040, [code('B')]: 1045, [code('d')]: 1320 } }
+  const frames = { frames: 20, seen: { [code('a')]: { display: 1040, previous: 1030 }, [code('B')]: { display: 1045 }, [code('d')]: { display: 1320 } } }
   const runs = [{ samples }]
   const result = joinScreenFrames(runs, frames, clocks)
   assert.deepEqual(result.offsetMs, [-998, -997])
   assert.equal(result.matched, 1)
+  assert.deepEqual(samples.map(s => s.windowServerFrameGapMs), [10, null, null, null])
   assert.equal(result.requested, 4)
   assert.deepEqual(samples.map(s => s.windowServerMsBound), [[22, 23], null, null, null])
   assert.throws(() => joinScreenFrames(runs, frames, [clocks[0], { ...clocks[1], native: 1210 }]), /clock/)

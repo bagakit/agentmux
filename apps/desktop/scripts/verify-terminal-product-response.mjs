@@ -65,7 +65,7 @@ const receipt = {
     unmeasured: ['Desktop Raw/Renderer receipt for individual output records', screenRequired ? 'Physical panel scan-out' : 'OS presentation timestamp'] },
 }
 const bursts = ['abcdefghijklmnopqrst', 'ABCDEFGHIJKLMNOPQRST', '0123456789uvwxyzUVWX']
-let screenProbe
+let screenProbe, binaryForScreen
 let completed = false
 const children = new Set(), connections = new Set()
 let desktop, main, renderer, monitor, control, chat, phase = 'prepare'
@@ -265,6 +265,10 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
   if (background) assert.equal(await view(background.regionId), null, 'Expected a hidden background PTY View')
   const terminal = await waitFor('the visible focused terminal', () => view(foreground.regionId))
   assert.equal(terminal.focused, true)
+  if (screenRequired) {
+    screenProbe = await beginScreenProbe({ binary: binaryForScreen, main, electron: electronApp.slice(0, -4),
+      activation: receipt.activation, box: terminal.box, keys })
+  }
   const clockBefore = await main.evaluate('probe.frames.clockBracket()')
   const readBusy = async () => {
     const { metrics } = await renderer.call('Performance.getMetrics')
@@ -307,6 +311,14 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
   measurement.bitmapMs = stats(measurement.samples.map(row => row.capture?.bitmapMs))
   measurement.priorChecksMs = stats(measurement.samples.map(row => row.capture?.priorChecksMs))
   measurement.requested = keys.length
+  if (screenProbe) {
+    measurement.windowServer = await screenProbe.finish([measurement], (await view(foreground.regionId)).box)
+    screenProbe = undefined
+    receipt.windowServer.frames += measurement.windowServer.frames
+    receipt.windowServer.matched += measurement.windowServer.matched
+    measurement.windowServerMs = { lower: stats(measurement.samples.map(s => s.windowServerMsBound?.[0])),
+      upper: stats(measurement.samples.map(s => s.windowServerMsBound?.[1])) }
+  }
   assert.equal(measurement.appliedInputBytes, keys.length)
   assert.equal(measurement.ptyMs.count, keys.length, label + ' must witness every original PTY echo')
   assert.equal(measurement.matchingFrameCallbackMs.count, keys.length, label + ' must capture matching pixels for every key')
@@ -351,7 +363,11 @@ try {
     appearance: { terminalTheme: 'graphite' }, notifications: { mode: 'off' },
     browser: { agentAutomation: false, toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } },
   }))
-  const binaryForScreen = screenRequired && await buildScreenProbe(root)
+  if (screenRequired) {
+    phase = 'build-window-server-probe'
+    binaryForScreen = await buildScreenProbe(root)
+    receipt.windowServer = { frames: 0, matched: 0, requested: bursts.join('').length }
+  }
   const executable = await realpath(join(application, 'Contents/MacOS/AgentMux'))
   phase = 'open-private-desktop'
   receipt.launchObservations = []
@@ -444,11 +460,6 @@ try {
   await main.evaluate(`probe.attachFrames(${installFrameProbe}, ${JSON.stringify({
     sdkPath, socketPath, runId: foreground.runId,
   })})`)
-  if (screenRequired) {
-    phase = 'window-server'
-    screenProbe = await beginScreenProbe({ binary: binaryForScreen, main, electron: electronApp.slice(0, -4),
-      activation: receipt.activation, box: readyTerminal.box, keys: bursts.join('') })
-  }
   phase = 'idle'
   await runCase('idle', bursts[0], foreground, sdk)
   phase = 'background-pty'
@@ -505,14 +516,6 @@ try {
   } finally { await Promise.all(history.map(connection => connection.dispose())) }
 
   await renderer.evaluate('productTerminalProbe.dispose()')
-  if (screenProbe) {
-    phase = 'window-server'
-    receipt.windowServer = await screenProbe.finish(receipt.runs, (await view(foreground.regionId)).box)
-    for (const run of receipt.runs) {
-      run.windowServerMs = { lower: stats(run.samples.map(s => s.windowServerMsBound?.[0])),
-        upper: stats(run.samples.map(s => s.windowServerMsBound?.[1])) }
-    }
-  }
   phase = 'active-terminal-reading'
   receipt.activeReading = {}
   await verifyActiveReading({ foreground, background, renderer, monitor, sdk, view, waitFor, click, assertOutput,
