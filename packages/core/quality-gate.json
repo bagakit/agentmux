@@ -413,6 +413,7 @@
     "codex-async-messages": "packages/core/test/codex-saved-question-request.test.ts",
     "cold-startup-same-native-turn": "packages/core/test/startup-recovery-reboot.integration.test.ts",
     "durable-source-fork": "apps/desktop/test/current-agent-fork.test.ts",
+    "prompt-reply-association": "packages/core/test/conversation-prompt-reply.test.ts",
     "input-entity-adoption": "packages/core/test/conversation-input-entity.test.ts",
     "startup-input-adoption": "packages/core/test/launch-input-reading.test.ts",
     "mesh-domain-independent-reads": "packages/core/test/mesh-network.test.ts",
@@ -760,6 +761,7 @@
       "captured-cold-reads"
     ],
     "fluency": [
+      "prompt-reply-association",
       "foreground-human-input-receipts",
       "exact-frontstage-response",
       "local-input-reader-isolation",
@@ -938,5 +940,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "f3611eae80bd32c40c3f9e80fd66bcda697619eb94d0d5d3e03503d630a64bf1"
+  "revision": "786e1f8e9ea17316f7477071d673aa645b856c61103170e144e5360e0ded809d"
 }
