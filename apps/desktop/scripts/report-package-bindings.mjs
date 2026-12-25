@@ -25,33 +25,40 @@ function indexUnique(items, key) {
   return result
 }
 
-// Only retain matching local identities. A partial catalog cannot prove retirement.
-async function localCatalog(query, wanted) {
-  const found = [], seen = new Set(), uncertain = new Set()
+// A Session ID is unique only within its original route. Share one bounded
+// discovery pass between local and remote observations.
+const sessionKey = (hostId, id) => JSON.stringify([hostId, id])
+async function sessionCatalog(query, wanted) {
+  const found = [], seen = new Set(), uncertain = new Set(), incompleteHosts = new Set()
   let complete = true
   if (wanted.size) {
     let cursor
     do {
       const page = await query('agent', 'ls', '--limit', '500', ...(cursor ? ['--cursor=' + cursor] : []))
-      // A page can succeed while a local catalog source is unavailable. A
-      // status issue for another Session does not erase this Session's facts.
+      // A failure on another route or Session does not erase this Session's facts.
       if (!Array.isArray(page.errors)) complete = false
       else for (const issue of page.errors) {
-        if (issue.hostId !== 'local') continue
-        if (!issue.agentSessionId) complete = false
-        else uncertain.add(issue.agentSessionId)
+        if (!issue.hostId) complete = false
+        else if (!issue.agentSessionId) incompleteHosts.add(issue.hostId)
+        else uncertain.add(sessionKey(issue.hostId, issue.agentSessionId))
       }
-      for (const { routeHostId, session, run } of [...page.sessions, ...page.unavailableSessions]) {
+      for (const { routeHostId, session } of page.unavailableSessions) {
+        const key = sessionKey(routeHostId, session.agentSessionId)
+        if (wanted.has(key)) found.push({ key })
+      }
+      for (const { routeHostId, session, run } of page.sessions) {
         const id = session.agentSessionId
-        if (wanted.has(id) && routeHostId === 'local' && session.hostId === 'local') {
-          const state = run?.agentSessionId === id && run.runId && run.runId === session.run?.runId ? run.state : undefined
-          found.push({ id, state })
-        }
+        const key = sessionKey(routeHostId, id)
+        if (!wanted.has(key)) continue
+        // Forwarded catalog entries name the Session on the original Host as local.
+        const state = session.hostId === 'local' && run?.agentSessionId === id &&
+          run.runId && run.runId === session.run?.runId ? run.state : undefined
+        found.push({ key, state })
       }
       for (const record of page.retired) {
-        const id = record.agentSessionId
-        if (wanted.has(id) && record.hostId === 'local' && record.routeHostId === 'local' && record.state === 'retired')
-          found.push({ id, state: 'retired' })
+        const key = sessionKey(record.routeHostId, record.agentSessionId)
+        if (wanted.has(key) && record.hostId === 'local' && record.state === 'retired')
+          found.push({ key, state: 'retired' })
       }
       cursor = page.nextCursor
       if (cursor !== null && (typeof cursor !== 'string' || !cursor || seen.has(cursor)))
@@ -59,27 +66,37 @@ async function localCatalog(query, wanted) {
       seen.add(cursor)
     } while (cursor)
   }
-  const entries = indexUnique(found, record => record.id)
-  return { entries, confirmed: id => complete && !uncertain.has(id) }
+  const entries = indexUnique(found, record => record.key)
+  return (hostId, id) => {
+    const key = sessionKey(hostId, id)
+    const confirmed = complete && !incompleteHosts.has(hostId) && !uncertain.has(key)
+    return { state: entries.get(key)?.state, confirmed, missing: confirmed && !entries.has(key) }
+  }
 }
 
-function failedTransport(host, report) {
+function observeRoute(target, report) {
+  const { host } = target
   if (report?.routeHostId !== host.id || report.configuration?.id !== host.id ||
-      !host.runtimeId || report.configuration.runtimeId !== host.runtimeId ||
-      report.owner?.state !== 'unavailable' || report.remoteTransport?.state !== 'disconnected') return
-  const code = report.diagnostics?.state === 'unavailable' && report.diagnostics.code
-  if (code === 'CONTROL_CONNECTION_FAILED' || code === 'CONTROL_TIMEOUT') return code
+      !host.runtimeId || report.configuration.runtimeId !== host.runtimeId) return
+  const { owner, remoteTransport, diagnostics } = report
+  if (remoteTransport?.state === 'connected' && owner?.state === 'available' && owner.value?.runtimeId === host.runtimeId)
+    target.ownerInstanceId = owner.value.ownerInstanceId
+  if (remoteTransport?.state !== 'disconnected' || owner?.state !== 'unavailable') return
+  const code = diagnostics?.state === 'unavailable' && diagnostics.code
+  if (code === 'CONTROL_CONNECTION_FAILED' || code === 'CONTROL_TIMEOUT')
+    target.failure = { hostId: host.id, code, regions: 0 }
 }
 
 export async function reportBindings(query = read, { details = false } = {}) {
   const { observation } = await query('app', 'inspect')
   const rows = unconfirmedBindings(observation.workbench)
-  const counts = { retiredProjection: 0, localSession: 0, connectionFailure: 0, unknown: 0 }
+  const counts = { retiredProjection: 0, localSession: 0, remoteSession: 0, connectionFailure: 0, unknown: 0 }
   const unknownReasons = { localCatalogMiss: 0, missingExecution: 0,
     projectionWithoutConfiguredHost: 0, projectionWithoutCurrentReceipt: 0, other: 0 }
   const report = { observedAt: new Date().toISOString(), total: rows.length,
     projections: rows.filter(row => row.projection).length, counts, unknownReasons,
-    localStates: { running: 0, exited: 0, interrupted: 0 }, hosts: [], unavailable: [] }
+    localStates: { running: 0, exited: 0, interrupted: 0 }, remoteStates: { running: 0, exited: 0, interrupted: 0 },
+    hosts: [], unavailable: [] }
   if (details) report.regions = []
   if (!rows.length) return report
 
@@ -99,11 +116,15 @@ export async function reportBindings(query = read, { details = false } = {}) {
   const placed = new Set(regions.map(r => r.agentSessionId))
   // An omitted receipt list supplies no evidence about which Tabs were observed.
   const receipts = observation.workbench.sourceTabProjections
-  const observedTabs = Array.isArray(receipts) ? new Set(receipts.map(tab => tab.tabId)) : undefined
+  const observedTabs = Array.isArray(receipts) ? indexUnique(receipts, tab => tab.tabId) : undefined
   const hosts = settings?.hosts ?? []
   const byHost = indexUnique(hosts, h => h.id)
   const byRuntime = indexUnique(hosts.filter(h => h.runtimeId), h => h.runtimeId)
-  const targets = new Map(), wanted = new Set()
+  const targets = new Map()
+  function targetFor(host) {
+    if (!targets.has(host.id)) targets.set(host.id, { host })
+    return targets.get(host.id)
+  }
   // A projection on another Core identifies a route to that Core, not a local Session.
   const evidence = rows.map(row => {
     if (row.kind !== 'agent') return {}
@@ -116,8 +137,8 @@ export async function reportBindings(query = read, { details = false } = {}) {
       if (!localId) return {}
       const host = byRuntime.get(p.runtimeId)
       if (host && host.id !== 'local' && byHost.get(host.id) === host) {
-        targets.set(host.id, host)
-        return { host }
+        const ownerInstanceId = observedTabs?.get(row.tabId)?.source?.ownerInstanceId
+        return { target: targetFor(host), id: p.agentSessionId, ownerInstanceId }
       }
       // A different route (e.g. a mounted Mesh Space) may still be healthy.
       if (observedTabs && Array.isArray(settings?.hosts) && !byRuntime.has(p.runtimeId))
@@ -128,7 +149,6 @@ export async function reportBindings(query = read, { details = false } = {}) {
     const id = p?.agentSessionId ?? row.sessionId
     const region = positions.get(key)
     if (!positions.has(key) && Array.isArray(graph?.regions) && !placed.has(id) && !seen && p && localId) {
-      wanted.add(id)
       return { id, absent: true }
     }
     if (region?.kind !== 'agent' || region.agentSessionId !== id) return {}
@@ -136,43 +156,43 @@ export async function reportBindings(query = read, { details = false } = {}) {
     if (!execution) return execution === null ? { reason: 'missingExecution' } : {}
     const runtimeId = execution.hostId === 'local' ? localId : byHost.get(execution.hostId)?.runtimeId
     if (execution.runtimeId && execution.runtimeId !== runtimeId) return {}
-    if (execution.hostId === 'local' && localId) {
-      wanted.add(id)
-      return { id }
-    }
+    if (execution.hostId === 'local' && localId) return { id }
     const host = byHost.get(execution.hostId)
-    if (host?.runtimeId && host.id !== 'local') {
-      targets.set(host.id, host)
-      return { host }
-    }
+    if (host?.runtimeId && host.id !== 'local') return { target: targetFor(host) }
     return {}
   })
-  const failed = new Map()
-  const catalog = await optional('agent-catalog', () => localCatalog(query, wanted))
   // At most one inspection per distinct pinned route. No SSH commands, retries or repairs.
-  for (const host of targets.values()) {
-    const result = await optional('host:' + host.id, () => query('settings', 'hosts', 'inspect', '--host=' + host.id))
-    const code = failedTransport(host, result)
-    if (code) {
-      const summary = { hostId: host.id, code, regions: 0 }
-      failed.set(host.id, summary)
-      report.hosts.push(summary)
-    }
+  for (const target of targets.values()) {
+    const { id } = target.host
+    observeRoute(target, await optional('host:' + id, () => query('settings', 'hosts', 'inspect', '--host=' + id)))
+    if (target.failure) report.hosts.push(target.failure)
   }
-  for (const [index, { id, absent, host, reason }] of evidence.entries()) {
-    const current = catalog?.entries.get(id)
-    const link = host && failed.get(host.id)
+  const wanted = new Set()
+  for (const item of evidence) {
+    const { target, id, ownerInstanceId } = item
+    // A source address without the same observed owner cannot attest to a remote Run.
+    if (!id || (target && (typeof ownerInstanceId !== 'string' || !ownerInstanceId || ownerInstanceId !== target.ownerInstanceId))) continue
+    item.route = target?.host.id ?? 'local'
+    wanted.add(sessionKey(item.route, id))
+  }
+  const catalog = await optional('agent-catalog', () => sessionCatalog(query, wanted))
+  for (const [index, { id, absent, target, route, reason }] of evidence.entries()) {
+    const current = route && catalog?.(route, id)
+    const link = target?.failure
     let outcome = 'unknown'
     if (link) {
       outcome = 'connectionFailure'
       link.regions++
-    } else if (absent && current?.state === 'retired' && catalog.confirmed(id)) outcome = 'retiredProjection'
-    else if (!absent && Object.hasOwn(report.localStates, current?.state)) {
+    } else if (absent && current?.state === 'retired' && current.confirmed) outcome = 'retiredProjection'
+    else if (!absent && target && current?.confirmed && Object.hasOwn(report.remoteStates, current.state)) {
+      outcome = 'remoteSession'
+      report.remoteStates[current.state]++
+    } else if (!absent && !target && Object.hasOwn(report.localStates, current?.state)) {
       outcome = 'localSession'
       report.localStates[current.state]++
     }
     const unknownReason = outcome === 'unknown'
-      ? reason ?? (id && !absent && catalog?.confirmed(id) && !catalog.entries.has(id) ? 'localCatalogMiss' : 'other')
+      ? reason ?? (!target && !absent && current?.missing ? 'localCatalogMiss' : 'other')
       : undefined
     if (unknownReason) unknownReasons[unknownReason]++
     counts[outcome]++
@@ -180,7 +200,8 @@ export async function reportBindings(query = read, { details = false } = {}) {
       const { tabId, regionId, projection } = rows[index]
       report.regions.push({ tabId, regionId, projected: !!projection, outcome,
         ...(unknownReason && { unknownReason }),
-        ...(outcome === 'localSession' && { state: current.state }), ...(link && { hostId: link.hostId }) })
+        ...((outcome === 'localSession' || outcome === 'remoteSession') && { state: current.state }),
+        ...((link || outcome === 'remoteSession') && { hostId: target.host.id }) })
     }
   }
   return report
