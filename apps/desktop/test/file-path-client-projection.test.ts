@@ -13,6 +13,7 @@ import { AgentMuxNotebookStore, AgentMuxNotesStorage } from '@agentmux/core/note
 import { noteHistoryRevision } from '@agentmux/core/note-history'
 import { newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { NoteFileWriter } from '../../host/src/note-file-writer.js'
+import { workspaceZoneId } from '../src/shared/space-addresses'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state.js'
 import { OrdinaryWorkspaceFiles } from '../../host/src/ordinary-files.js'
 import { sourceFilesHosts } from './helpers/source-files-hosts.js'
@@ -208,6 +209,43 @@ async function connectFolder(f: Awaited<ReturnType<typeof fixture>>) {
   if (original.status !== 'registration-required') throw new Error('Original directory packet required')
   expect((await f.store.getState().useFilesSourceFolder(f.workspace.id, original.registration)).status).toBe('located')
 }
+
+it.runIf(business)('keeps the draft but drops its text watcher when a rename makes the File read-only, including cold restore', async () => {
+  const f = await fixture()
+  await connectFolder(f)
+  const { documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const original = 'original.txt', media = 'moved.png', source = 'editable.svg', workspace = f.workspace.id
+  const key = documentKey(workspace, media), draft = 'Original unsaved body'
+  const sibling = 'neighbor.txt'
+  await writeFile(join(f.source.project, sibling), 'Sibling on disk')
+  for (const path of [sibling, original]) {
+    expect(await f.store.getState().openFile(path, 'file-group', undefined, workspace)).toBe(true)
+    const tab = Object.values(f.store.getState().tabs).find(tab => Object.values(tab.regions).some(region => region.kind === 'file' && region.path === path))!
+    f.store.getState().updateDocument(tab.id, path === sibling ? 'Sibling draft' : draft, tab.titleRegionId)
+  }
+  const originalBytes = await readFile(join(f.source.project, original))
+  await f.store.getState().renamePath(original, media, workspace)
+  expect(await readFile(join(f.source.project, media))).toEqual(originalBytes)
+  expect(f.store.getState().documents[key]?.content).toBe(draft)
+  expect(f.store.getState().dirtyDocuments[key]).toBe(true)
+  expect(f.api.files.unobserve).toHaveBeenCalledWith(workspace, original)
+  expect(vi.mocked(f.api.files.observe).mock.calls.map(([, path]) => path)).not.toContain(media)
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store.js')
+  await prepareRendererUpdate('reload')
+  f.dispose()
+  vi.restoreAllMocks()
+  const recovered = await fixture({}, f)
+  expect(recovered.store.getState().documents[key]?.content).toBe(draft)
+  expect(recovered.store.getState().dirtyDocuments[key]).toBe(true)
+  expect(vi.mocked(recovered.api.files.observe).mock.calls.map(([, path]) => path)).not.toContain(media)
+  const reads = vi.mocked(recovered.api.sourceFiles.call).mock.calls.filter(([, method]) => method === 'file.read')
+  expect(reads.map(([, , request]) => request)).toEqual([expect.objectContaining({ path: sibling })])
+  expect(recovered.store.getState().documents[documentKey(workspace, sibling)]?.content).toBe('Sibling draft')
+  await recovered.store.getState().renamePath(media, source, workspace)
+  expect(await readFile(join(f.source.project, source))).toEqual(originalBytes)
+  expect(recovered.api.files.observe).toHaveBeenCalledWith(workspace, source)
+  expect(recovered.store.getState().documents[documentKey(workspace, source)]?.content).toBe(draft)
+}, 60000)
 
 it.runIf(business)('recovers and saves same-path editors independently on their original Source owners', async () => {
   const path = 'original.txt', tabId = 'shared-path-tab', left = 'left-file', right = 'right-file', mirror = 'mirrored-file', cold = 'cold-file'
@@ -1321,7 +1359,7 @@ it.runIf(business).each(['file', 'directory'] as const)('a confirmed delete of a
   expect(await readFile(join(f.source.project, 'kept-original', ...(kind === 'directory' ? ['child.txt'] : [])), 'utf8')).toBe(original.content)
 }, 60000)
 
-it.runIf(business)('a failed original UserState checkpoint refuses only the unsent Source mutation and keeps its request and draft', async () => {
+it.runIf(business)('a failed UserState checkpoint releases the unsent mutation and preserves the draft for explicit retry', async () => {
   const f = await fixture(); await connectFolder(f)
   await f.store.getState().openFile('original.txt', 'file-group', undefined, f.workspace.id)
   const state = f.store.getState(), key = f.workspace.id + '\0original.txt', tab = Object.values(state.tabs).find(tab => Object.values(tab.regions).some(region => region.kind === 'file' && region.path === 'original.txt'))!
@@ -1329,12 +1367,16 @@ it.runIf(business)('a failed original UserState checkpoint refuses only the unse
   vi.mocked(f.api.ui.writeWorkbenchState).mockRejectedValue(Error('Private UserState ACK failure'))
   const call = f.bridge.files.call, dispatched: string[] = []
   vi.mocked(f.api.sourceFiles.call).mockImplementation(async (...args) => { if (args[1] === 'file.mkdir') dispatched.push(args[1]); return await call(...args) })
-  await expect(f.store.getState().createPath({ path: 'must-not-be-published', kind: 'directory' }, f.workspace.id)).rejects.toThrow('Private UserState ACK failure')
+  await expect(f.store.getState().createPath({ path: 'publish-on-explicit-retry', kind: 'directory' }, f.workspace.id)).rejects.toThrow('Private UserState ACK failure')
   expect(dispatched).toEqual([])
-  await expect(stat(join(f.source.project, 'must-not-be-published'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(stat(join(f.source.project, 'publish-on-explicit-retry'))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(f.store.getState().documents[key]?.content).toBe('Original unsaved draft during storage failure')
-  expect(Object.values(f.store.getState().sourceFilesInputs.pending)).toHaveLength(1)
+  expect(f.store.getState().sourceFilesInputs.pending).toEqual({})
   vi.mocked(f.api.ui.writeWorkbenchState).mockImplementation(value => f.user.write(value))
+  await f.store.getState().createPath({ path: 'publish-on-explicit-retry', kind: 'directory' }, f.workspace.id)
+  expect(dispatched).toEqual(['file.mkdir'])
+  expect((await stat(join(f.source.project, 'publish-on-explicit-retry'))).isDirectory()).toBe(true)
+  expect(f.store.getState().documents[key]?.content).toBe('Original unsaved draft during storage failure')
 }, 60000)
 
 it.runIf(business)('a full Source read opened before a real deletion cannot clear its newer disk observation', async () => {
@@ -1420,11 +1462,19 @@ async function repeatedWorkingLocations() {
   const { readSpaceSnapshot } = await import('@agentmux/core')
   const snapshot = await readSpaceSnapshot(rpc, saved.reference)
   const zone = snapshot.scope.zones.find(zone => zone.zoneId === saved.zoneId)!
+  // A second position alone still refers to the same registration.
+  const other = { ...zone, workspaceId: 'other-folder', zoneId: workspaceZoneId(saved.reference.spaceId, 'other-folder') }
+  const configuration = JSON.parse(await readFile(f.source.configurationPath, 'utf8'))
+  configuration.workspaces.push({ id: other.workspaceId, hostId: 'local', path: f.source.project, name: 'Other folder' })
+  await writeFile(f.source.configurationPath, JSON.stringify(configuration))
   await rpc.call('space.apply', { reference: saved.reference, expectedRevision: snapshot.revision, changes: {
-    zones: [{ ...zone, zoneId: 'another-working-position' }], bindings: [...snapshot.scope.bindings, { spaceId: saved.reference.spaceId, zoneId: 'another-working-position' }]
+    zones: [{ ...zone, zoneId: 'another-working-position' }, other],
+    bindings: [...snapshot.scope.bindings, { spaceId: saved.reference.spaceId, zoneId: 'another-working-position' },
+      { spaceId: saved.reference.spaceId, zoneId: other.zoneId }]
   } })
   const ambiguous = await f.bridge.files.resolve({ hostId: f.source.id, expectedRuntimeId: f.source.identity.runtimeId }, { kind: 'directory', path: f.source.project })
   expect(ambiguous.status).toBe('selection-required')
+  if (ambiguous.status === 'selection-required') expect(ambiguous.registrations).toHaveLength(2)
   return { ...f, saved, ambiguous }
 }
 
@@ -1606,8 +1656,9 @@ it.runIf(business)('Topic and Mote mutations use their own directory when the co
   expect(await Promise.all([aPath, bPath].map(async path => (await stat(join(path, 'result'))).isDirectory()))).toEqual([true, true])
   await app.inspectFilesMutation(operationId)
   const inspected = vi.mocked(call).mock.settledResults.at(-1)
-  expect(inspected).toMatchObject({ value: { result: { result: { action: 'mkdir', filesystem: 'created', durability: 'unconfirmed' } } } })
-  expect(f.store.getState().sourceFilesInputs.pending[operationId]?.request).toEqual(held.request)
+  // The original Host can now confirm the durable journal entry after a lost reply.
+  expect(inspected).toMatchObject({ value: { result: { operationId, result: { action: 'mkdir', filesystem: 'created', durability: 'confirmed' } } } })
+  expect(f.store.getState().sourceFilesInputs.pending[operationId]).toBeUndefined()
   expect(f.store.getState().sourceFilesInputs.selections[workspace.id]).toBe(common)
   expect(vi.mocked(call).mock.calls.filter(([, method]) => method === 'file.mkdir')).toHaveLength(3)
   // A Source may contain an ordinary folder whose name happens to look like this Mote's address.

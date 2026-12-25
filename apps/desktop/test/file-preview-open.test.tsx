@@ -3,15 +3,18 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 import { act } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 vi.mock('../src/renderer/src/monaco', () => ({}))
 vi.mock('@monaco-editor/react', () => ({ default: ({ value }: { value: string }) => <textarea value={value} readOnly /> }))
 import { api } from '../src/renderer/src/lib/api'
+import type { BrowserSnapshot } from '../src/shared/contracts'
 import { useAppStore } from '../src/renderer/src/store'
 import { FileSurfaceView } from '../src/renderer/src/components/FileSurfaceView'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { addWorkbenchRegion, createWorkbenchTab, documentKey, fileTabId, initialWorkbenchRegionId, type FileWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { projectPersistedWorkbench, restorePersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence'
 
@@ -28,19 +31,29 @@ beforeEach(() => {
   vi.spyOn(api.files, 'unobserve').mockResolvedValue(undefined)
   vi.spyOn(api.files, 'read').mockImplementation(async (_workspaceId, path) => ({ status: 'read', document: { path, content: '# Source', revision: 'original' } }))
   vi.spyOn(api.files, 'readPreview').mockResolvedValue({ status: 'unavailable', code: 'TEST_NO_READ', message: 'Native bytes are tested in the pane suite.' })
-  vi.spyOn(api.sessions, 'historyPage').mockResolvedValue({ agentSessionId: 'agent-1', source: { providerId: 'codex', nativeSessionId: 'native' }, items: [], nextCursor: null })
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 async function mountFile(path: string, dirty = false) {
   await useAppStore.getState().openFile(path, 'group', undefined, 'workspace')
   const id = fileTabId('workspace', path), file = Object.values(useAppStore.getState().tabs[id]!.regions)[0] as FileWorkbenchSurface
   if (dirty) useAppStore.getState().updateDocument(id, '<html>UNSAVED</html>', file.regionId)
-  await act(async () => root.render(<FileSurfaceView tabId={id} surface={file} />)); await act(async () => { await vi.dynamicImportSettled(); await new Promise(resolve => setTimeout(resolve, 0)) })
+  const reference = { displayWorkspaceId: 'workspace', groupId: 'group', tabId: id, regionId: file.regionId }
+  await act(async () => root.render(<WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, reference }}>
+    <FileSurfaceView tabId={id} surface={file} />
+  </WorkbenchPresentationContext.Provider>))
+  await act(async () => { await vi.dynamicImportSettled(); await new Promise(resolve => setTimeout(resolve, 0)) })
   return { id, file, key: documentKey('workspace', path) }
 }
 async function click(text: string) {
   const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === text)
   expect(button, container.textContent ?? '').toBeDefined(); await act(async () => button!.click())
+}
+function mockPreviewBrowser(title: string) {
+  return vi.spyOn(api.browser, 'create').mockImplementation(async (id, url): Promise<BrowserSnapshot> => ({
+    id, url, title, navigationId: `${id}:navigation`, mode: 'normal', profileId: 'profile:default',
+    viewport: 'responsive', loading: false, canGoBack: false, canGoForward: false,
+    error: null, driving: false, appLinkPrompt: null
+  }))
 }
 async function clickFileAction(text: string) {
   // Radix restores trigger focus in a macrotask after the prior selection; finish that owner before
@@ -92,7 +105,22 @@ describe('the common file-open owner', () => {
     expect([...container.querySelectorAll('button')].map(button => button.textContent?.trim())).not.toContain('Save')
     expect(useAppStore.getState().documents[key]).toBe(oldDoc); expect(useAppStore.getState().dirtyDocuments[key]).toBe(true)
     const write = vi.spyOn(api.files, 'write'); await useAppStore.getState().saveDocument(id, file.regionId); expect(write).not.toHaveBeenCalled()
-    expect(Object.keys(useAppStore.getState().tabs)).toEqual([id]); expect(api.files.read).not.toHaveBeenCalled()
+    expect(Object.keys(useAppStore.getState().tabs)).toEqual([id])
+    expect(api.files.read).not.toHaveBeenCalled()
+    expect(api.files.observe).not.toHaveBeenCalled()
+    expect(api.files.readPreview).toHaveBeenCalledWith('workspace', 'original.png', undefined)
+  })
+  it('reattaches the text watcher on first open of a retained editable SVG draft', async () => {
+    const path = 'source.svg', key = documentKey('workspace', path)
+    const draft = { path, content: '<svg><title>Unsaved</title></svg>', revision: 'original' }
+    useAppStore.setState({ documents: { [key]: draft }, dirtyDocuments: { [key]: true } })
+    expect(await useAppStore.getState().openFile(path, 'group', undefined, 'workspace')).toBe(true)
+    await vi.waitFor(() => expect(api.files.read).toHaveBeenCalledWith('workspace', path))
+    expect(await useAppStore.getState().openFile(path, 'group', undefined, 'workspace')).toBe(true)
+    expect(api.files.observe).toHaveBeenCalledExactlyOnceWith('workspace', path, true)
+    expect(api.files.read).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().documents[key]).toEqual(draft)
+    expect(useAppStore.getState().dirtyDocuments[key]).toBe(true)
   })
   it('nested Markdown hrefs resolve from the document directory with parent references confined to the workspace', async () => {
     const { id, file, key } = await mountFile('docs/readme.md')
@@ -116,7 +144,7 @@ describe('the common file-open owner', () => {
       useAppStore.getState().updateDocument(id, text, file.regionId)
     })
     const bookmark = vi.spyOn(api.files, 'readBookmark').mockResolvedValue({ url: 'https://example.test/saved', binary: false })
-    const browser = vi.spyOn(api.browser, 'create').mockImplementation(async (browserId, url) => ({ id: browserId, url: url!, title: 'Saved link', loading: false, canGoBack: false, canGoForward: false }))
+    const browser = mockPreviewBrowser('Saved link')
     await click('Preview')
     const images = [...container.querySelectorAll('.file-markdown-image')]
     expect(images).toHaveLength(2)
@@ -132,7 +160,7 @@ describe('the common file-open owner', () => {
     expect(api.files.read).toHaveBeenCalledTimes(1)
     await act(async () => links[2]!.click())
     expect(bookmark).toHaveBeenCalledWith('workspace', 'docs/Research & Notes.webloc')
-    expect(browser).toHaveBeenCalledWith(expect.any(String), 'https://example.test/saved', 'workspace')
+    expect(browser).toHaveBeenCalledWith(expect.any(String), 'https://example.test/saved', 'workspace', undefined, undefined)
     const surfaces = Object.values(useAppStore.getState().tabs).flatMap(tab => Object.values(tab.regions))
     expect(surfaces.filter(surface => surface.kind === 'browser')).toEqual([expect.objectContaining({ kind: 'browser', workspaceId: 'workspace', bookmarkOrigin: { path: 'docs/Research & Notes.webloc', binary: false } })])
     expect(useAppStore.getState().tabs[id]).toEqual(originalTab)
@@ -169,9 +197,9 @@ describe('the common file-open owner', () => {
   it('HTML saved-file preview leaves dirty source intact; explicit Save & Preview uses the original revision and exact workspace Browser', async () => {
     const { key } = await mountFile('index.html', true)
     let sequence = 0
-    const create = vi.spyOn(api.browser, 'create').mockImplementation(async (id, url) => ({ id, url: url!, title: 'Saved HTML', loading: false, canGoBack: false, canGoForward: false }))
+    const create = mockPreviewBrowser('Saved HTML')
     await clickFileAction('Preview saved file')
-    expect(create).toHaveBeenCalledWith(expect.any(String), _hygiene_fixturePath("repo/index.html"), 'workspace'); expect(useAppStore.getState().dirtyDocuments[key]).toBe(true); expect(useAppStore.getState().documents[key]?.content).toBe('<html>UNSAVED</html>')
+    expect(create).toHaveBeenCalledWith(expect.any(String), _hygiene_fixturePath("repo/index.html"), 'workspace', undefined, undefined); expect(useAppStore.getState().dirtyDocuments[key]).toBe(true); expect(useAppStore.getState().documents[key]?.content).toBe('<html>UNSAVED</html>')
     const write = vi.spyOn(api.files, 'write').mockImplementation(async () => ({ status: 'written', revision: `saved-${++sequence}` }))
     await clickFileAction('Save & Preview')
     expect(write).toHaveBeenCalledWith('workspace', { path: 'index.html', content: '<html>UNSAVED</html>', expectedRevision: 'original' }); expect(create).toHaveBeenCalledTimes(2); expect(useAppStore.getState().dirtyDocuments[key]).toBe(false)
@@ -186,28 +214,48 @@ describe('the common file-open owner', () => {
     await clickFileAction('Save & Preview'); await act(async () => useAppStore.setState({ activeWorkspaceId: 'other' }))
     await act(async () => release({ status: 'written', revision: 'late-saved' })); expect(create).not.toHaveBeenCalled(); expect(useAppStore.getState().activeWorkspaceId).toBe('other'); expect(useAppStore.getState().documents[key]?.content).toBe('<html>UNSAVED</html>')
   })
-  it('actual SessionPane conversation PNG click carries its source workspace even while another project is active', async () => {
-    const session = composerSession()
-    const tab = createWorkbenchTab('agent-tab', { regionId: 'agent-region', kind: 'agent', sessionId: session.id, workspaceId: 'workspace' })
+  it.each([
+    { description: 'conversation PNG click carries its source workspace even while another project is active',
+      content: 'See [the image](diagram.png)', selector: 'a.md-link--file', path: 'diagram.png' },
+    { description: 'encoded image href retains the message workspace and never chooses the active other project',
+      content: '![图片](images/photo%20one.png)', selector: 'button.md-image-attachment', path: 'images/photo one.png' }
+  ])('actual SessionPane $description', async ({ content, selector, path }) => {
+    const session = composerSession('preview-agent')
+    const tab = createWorkbenchTab('agent-tab', { regionId: 'agent-region', kind: 'agent', phase: 'attached', sessionId: session.id, workspaceId: 'workspace' })
     const open = vi.fn().mockResolvedValue(true)
-    useAppStore.setState({ sessions: [session], tabs: { 'agent-tab': tab }, layouts: { workspace: createWorkspaceLayout('group', ['agent-tab']), other: createWorkspaceLayout('other-group') }, openFile: open, activeWorkspaceId: 'other', viewModes: { [session.id]: 'activity' },
-      timelines: { [session.id]: { agentSessionId: session.id, revision: 1, items: [{ id: 'answer', agentSessionId: session.id, kind: 'assistant_message', status: 'complete', source: 'native-hook', createdAt: 1, updatedAt: 1, title: 'Image result', content: 'See [the image](diagram.png)' }] } } })
-    await act(async () => { root.render(<SessionPane sessionId={session.id} surfaceKind="agent" visible readOnly interactiveResize={false} linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'group', tabId: 'agent-tab', regionId: 'agent-region', sessionId: session.id }} />); await new Promise(done => setTimeout(done, 0)) })
-    await act(async () => vi.dynamicImportSettled())
-    const link = container.querySelector<HTMLButtonElement>('button[title="diagram.png"]'); expect(link, container.textContent ?? '').not.toBeNull()
-    await act(async () => link!.click()); expect(open.mock.calls).toEqual([['diagram.png', 'group', undefined, 'workspace', undefined, expect.objectContaining({ displayWorkspaceId: 'workspace', resource: { hostId: 'local', path: _hygiene_fixturePath("repo") } })]])
-  })
-  it('actual SessionPane encoded image href retains the message workspace and never chooses the active other project', async () => {
-    const session = composerSession(), tab = createWorkbenchTab('agent-tab', { regionId: 'agent-region', kind: 'agent', sessionId: session.id, workspaceId: 'workspace' })
-    const open = vi.fn().mockResolvedValue(true)
-    useAppStore.setState({ sessions: [session], tabs: { 'agent-tab': tab }, layouts: { workspace: createWorkspaceLayout('group', ['agent-tab']), other: createWorkspaceLayout('other-group') }, openFile: open, activeWorkspaceId: 'other', viewModes: { [session.id]: 'activity' },
-      timelines: { [session.id]: { agentSessionId: session.id, revision: 1, items: [{ id: 'answer', agentSessionId: session.id, kind: 'assistant_message', status: 'complete', source: 'native-hook', createdAt: 1, updatedAt: 1, title: 'Image result', content: '![图片](images/photo%20one.png)' }] } } })
-    await act(async () => { root.render(<SessionPane sessionId={session.id} surfaceKind="agent" visible readOnly interactiveResize={false} linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'group', tabId: 'agent-tab', regionId: 'agent-region', sessionId: session.id }} />); await new Promise(done => setTimeout(done, 0)) })
-    await act(async () => vi.dynamicImportSettled())
-    const links = [...container.querySelectorAll<HTMLButtonElement>('button.md-image-attachment')]
-    expect(links.map(link => link.title)).toEqual(['images/photo one.png'])
-    await act(async () => links[0]!.click())
-    expect(open.mock.calls).toEqual([['images/photo one.png', 'group', undefined, 'workspace', undefined, expect.objectContaining({ displayWorkspaceId: 'workspace', resource: { hostId: 'local', path: _hygiene_fixturePath("repo") } })]])
-    expect(useAppStore.getState().activeWorkspaceId).toBe('other'); expect(useAppStore.getState().tabs['agent-tab']).toBe(tab)
+    useAppStore.setState({ sessions: [session], tabs: { 'agent-tab': tab },
+      layouts: { workspace: createWorkspaceLayout('group', ['agent-tab']), other: createWorkspaceLayout('other-group') },
+      openFile: open, activeWorkspaceId: 'other', viewModes: { [session.id]: 'activity' } })
+    const source = { providerId: 'codex', nativeSessionId: 'native' }
+    const conversation = await conversationPagePortFixture(session.control, source, async agentSessionId => ({
+      agentSessionId, source, items: [], nextCursor: null
+    }))
+    onTestFinished(conversation.close)
+    await conversation.publishCaptured([{ id: 'answer', agentSessionId: session.id, kind: 'assistant_message', status: 'complete',
+      source: 'native-hook', createdAt: 1, updatedAt: 1, title: 'Image result', content }])
+    // The projected reader owns its local selection while another project stays active in Space.
+    const reference = { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'agent-tab', regionId: 'agent-region' }
+    const onSelectRegion = vi.fn()
+    await act(async () => root.render(<WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, reference, onSelectRegion }}>
+      <SessionPane sessionId={session.id} surfaceKind="agent" visible readOnly interactiveResize={false}
+        linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'group', tabId: 'agent-tab', regionId: 'agent-region', sessionId: session.id }} />
+    </WorkbenchPresentationContext.Provider>))
+    const original = () => container.querySelector<HTMLButtonElement>('[data-captured-reply-observation="answer"] button[aria-expanded]')
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+      expect(original()?.getAttribute('aria-expanded'), container.textContent ?? '').toBe('false')
+    }, { interval: 0 })
+    await act(async () => original()!.click())
+    const show = container.querySelector<HTMLButtonElement>('[data-captured-reply-observation="answer"] [data-conversation-body-presented="false"] button')
+    if (show) await act(async () => show.click())
+    const links = () => [...container.querySelectorAll<HTMLElement>(selector)]
+    expect(links().map(link => link.title), container.textContent ?? '').toEqual([path])
+    await act(async () => links()[0]!.click())
+    expect(onSelectRegion).toHaveBeenCalledWith('agent-region')
+    expect(open.mock.calls).toEqual([[path, 'group', undefined, 'workspace', undefined, expect.objectContaining({
+      displayWorkspaceId: 'workspace', resource: { hostId: 'local', path: _hygiene_fixturePath("repo") }
+    })]])
+    expect(useAppStore.getState().activeWorkspaceId).toBe('other')
+    expect(useAppStore.getState().tabs['agent-tab']).toBe(tab)
   })
 })

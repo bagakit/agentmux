@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { ClusterNodeSettingsPane } from '../src/renderer/src/components/settings/ClusterNodeSettingsPane'
 import { HostSettingsPane } from '../src/renderer/src/components/settings/HostSettingsPane'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -43,8 +44,7 @@ async function graph(id: string) {
   await mode('Topology')
   await vi.waitFor(() => expect(dom.container.querySelector(`[data-host-node="${id}"]`)).not.toBeNull())
   const node = dom.container.querySelector<HTMLButtonElement>(`[data-host-node="${id}"]`)!
-  node.focus()
-  await act(async () => node.click())
+  await act(async () => { node.focus(); node.click() })
   return node
 }
 
@@ -66,23 +66,30 @@ it('graph: an actual topology node selects the exact Host overview without movin
   expect(onSave).not.toHaveBeenCalled()
 })
 
-it('topology-hidden: switching the actual workbench to List cancels layout without restarting it', async () => {
-  const workers: Array<{ terminated: boolean }> = []
+function trackLayoutWorkers() {
+  const workers: WorkerProbe[] = []
   class WorkerProbe {
     terminated = false
     constructor() { workers.push(this) }
-    postMessage() {}
+    postMessage = vi.fn()
     terminate() { this.terminated = true }
   }
   vi.stubGlobal('Worker', WorkerProbe)
-  try {
-    await show()
-    await vi.waitFor(() => expect(workers).toHaveLength(1))
-    await mode('List')
-    expect(workers[0]!.terminated, 'Inactive topology cancels the original layout').toBe(true)
-    await act(async () => useAppStore.setState({ sessions: [composerSession('unrelated-observation')] }))
-    expect(workers, 'Inactive topology does not restart layout on an unrelated observation').toHaveLength(1)
-  } finally { vi.unstubAllGlobals() }
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  return workers
+}
+
+it('topology-hidden: switching the actual workbench to List cancels layout without restarting it', async () => {
+  const workers = trackLayoutWorkers()
+  await show()
+  await mode('Topology')
+  expect(workers).toHaveLength(1)
+  expect(workers[0]!.postMessage).toHaveBeenCalledOnce()
+  expect(workers[0]!.terminated).toBe(false)
+  await mode('List')
+  expect(workers[0]!.terminated, 'Inactive topology cancels the original layout').toBe(true)
+  await act(async () => useAppStore.setState({ sessions: [composerSession('unrelated-observation')] }))
+  expect(workers, 'Inactive topology does not restart layout on an unrelated observation').toHaveLength(1)
 })
 
 it('mode changes and same-name Host nodes preserve the original connection draft and explicit edit navigation', async () => {
@@ -104,13 +111,33 @@ it('mode changes and same-name Host nodes preserve the original connection draft
   expect(onSave).not.toHaveBeenCalled()
 })
 
-it('inactive Settings release the graph while the original Host draft remains available on return', async () => {
-  await show(); await leaf(H)
+it('inactive Settings release layout work and retain the original graph and Host draft on return', async () => {
+  const workers = trackLayoutWorkers()
+  vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue(null)
+  const connections = { section: 'network-node', field: 'mesh-devices' } as const
+  const showNode = (active: boolean) => dom.render(<ClusterNodeSettingsPane config={config} active={active}
+    onClose={onClose} onNavigate={vi.fn()} navigationRequest={connections} />)
+  await showNode(true)
+  expect(workers, 'The default List does not start layout').toHaveLength(0)
+  await leaf(H)
   await fill(dom.container.querySelector<HTMLInputElement>('[data-host-name]')!, 'Retained while away')
-  await graph(H)
-  await show(false)
-  expect(dom.container.querySelector('[data-host-node]')).toBeNull()
-  await show(true); await leaf(H)
+  const node = await graph(H)
+  expect(workers).toHaveLength(1)
+  expect(workers[0]!.terminated).toBe(false)
+  await showNode(false)
+  expect(workers[0]!.terminated, 'Inactive Settings stop layout').toBe(true)
+  await act(async () => useAppStore.setState({ sessions: [composerSession('while-away')] }))
+  expect(workers).toHaveLength(1)
+  await showNode(true)
+  expect(workers, 'The interrupted layout resumes on return').toHaveLength(2)
+  expect(workers[1]!.terminated).toBe(false)
+  await dom.click('[role="tab"][aria-controls$="-incoming"]')
+  expect(node.closest('[hidden][inert]')).not.toBeNull()
+  expect(workers[1]!.terminated, 'Leaving Connections stops layout').toBe(true)
+  await dom.click('[role="tab"][aria-controls$="-mesh-devices"]')
+  expect(dom.container.querySelector(`[data-host-node="${H}"]`)).toBe(node)
+  expect(node.closest('[hidden], [inert]')).toBeNull()
+  await leaf(H)
   expect(dom.container.querySelector<HTMLInputElement>('[data-host-name]')!.value).toBe('Retained while away')
 })
 
@@ -310,7 +337,8 @@ it('provenance: a node shows the original check time and drops a result for an e
   expect(node().querySelector('time')?.getAttribute('datetime')).toBe(new Date(at).toISOString())
   expect(node().textContent).toContain('Ready')
   config = { ...config, hosts: config.hosts.map(host => host.id === H && host.kind === 'ssh' ? { ...host, hostname: 'different-route.invalid' } : host) }
-  useAppStore.setState({ config }); await show()
+  await act(async () => useAppStore.setState({ config }))
+  await show()
   expect(node().querySelector('time')).toBeNull()
   expect(node().textContent).toContain('Not tested')
   expect(node().getAttribute('data-check-state')).toBe('idle')

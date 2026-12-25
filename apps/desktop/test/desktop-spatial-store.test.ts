@@ -17,6 +17,10 @@ import { editTabLabel } from './helpers/spatial-label-edit';
 import { agent } from './helpers/workface-control-fixture';
 import { deferred } from './helpers/deferred';
 import { historySourcesReader } from './helpers/startup-observation-api-fixture';
+import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from '../../../packages/core/src/runtime-owner-protocol';
+import { originalSourceRegionProjectionId, originalSourceSessionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from '../src/shared/original-source-address';
+import { spaceMountKey } from '../src/shared/space-mount';
+import { originalSourceInputOwnerKey } from '../src/renderer/src/lib/original-space-navigation';
 const project = { id: 'resource', name: 'Project', hostId: 'local', path: _hygiene_fixturePath("project"), kind: 'folder' } as const;
 const config: AppConfig = {
   version: 9, hosts: [{ id: project.hostId, kind: 'local', label: 'Local' }], executors: {}, workspaces: [project],
@@ -69,6 +73,75 @@ function splitWorkbench() {
   file.space = { spaceId, zoneId: workspaceZoneId(spaceId, 'resource') };
   return { ...work, tabs: { file }, projectGroups: [] };
 }
+function mirror(id: string, runtimeId = 'original-runtime') {
+  const source = { reference: { runtimeId, spaceId: 'original-space' }, zoneId: 'source-zone', workspaceId: 'source-workspace', tabId: 'tab-' + id };
+  const region = 'region-' + id;
+  const tab = createWorkbenchTab(originalSourceTabProjectionId(source, source.tabId), {
+    kind: 'agent', phase: 'attached', workspaceId: originalSourceWorkspaceId(source),
+    regionId: originalSourceRegionProjectionId(source, region), sessionId: originalSourceSessionId(source, source.tabId, region, id),
+    source: { ...source, regionId: region, agentSessionId: id, runId: 'run-' + id }
+  });
+  return { ...tab, source };
+}
+it('cold restore drops only detached private mirrors with exact local retirement and rechecks newer input before saving', async () => {
+  const store = await fixture(), graph = desktopSpatialGraph(workbench('Original'), []);
+  await store.commit({ expectedRevision: 0, graph });
+  const remove = mirror('retired'), moved = mirror('placed'), remote = mirror('remote', 'other-runtime');
+  const split = mirror('split'), draft = mirror('draft'), pending = mirror('reopening'), changed = mirror('changed');
+  const mounted = mirror('mounted'), stopped = mirror('stopped');
+  const retained = [moved, remote, draft, pending, changed, mounted, mirror('queued'), mirror('active'), mirror('unknown'), mirror('other-host'), mirror('foreign-run'),
+    addWorkbenchRegion(split, split.titleRegionId, 'right', { regionId: 'private-file', kind: 'file', workspaceId: split.workspaceId, path: 'notes.md' })];
+  const tabs = Object.fromEntries([remove, stopped, ...retained].map(tab => [tab.id, tab]));
+  const layouts = { [moved.workspaceId]: createWorkspaceLayout('private', [moved.id]) };
+  const mount = (tab: typeof remove) => ({ target: { reference: tab.source.reference, hostId: 'local', zoneId: 'selected-elsewhere', workspaceId: 'other' }, drafts: {} });
+  const mountedSpaceInputs = { [spaceMountKey(remove.source.reference)]: mount(remove), [spaceMountKey(remote.source.reference)]: mount(remote) };
+  const owner = { availability: 'connected' as const, runtimeId: remove.source.reference.runtimeId, ownerInstanceId: 'original-instance',
+    protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: 1, ctxmux: null } as const;
+  vi.spyOn(api.spatial, 'owner').mockResolvedValue({ owner });
+  const gate = deferred<void>();
+  const creation = vi.spyOn(api.sessions, 'creation').mockImplementation(async (hostId, agentSessionId) => ({
+    kind: 'retired-agent', hostId, agentSessionId, source: 'user', observedAt: 42,
+    run: { runId: agentSessionId === 'stopped' ? 'run-stopped' : 'another-run' }
+  }));
+  const read = vi.spyOn(api.sessions, 'historySource').mockImplementation(async reference => {
+    await gate.promise;
+    const id = reference.agentSessionId;
+    if (id === 'unknown') throw Error('Temporary metadata outage');
+    return { reference, issue: null, source: { agentSessionId: id, hostId: id === 'other-host' ? 'other' : 'local',
+      state: id === 'active' ? 'active' : 'retired', retiredAt: 42, ...(id === 'reopening' ? { pendingReopen: {} } : {}),
+      history: { providerId: 'codex', executorId: 'codex', workspacePath: project.path, createdAt: 1,
+        creation: { createOperationId: 'create-' + id, initialPrompt: 'confirmed',
+          createdRun: { runId: id === 'stopped' || id === 'foreign-run' ? 'prior-' + id : 'run-' + id } } } } };
+  });
+  const agentComposerDrafts = { retired: 'retained ordinary draft', [originalSourceInputOwnerKey(owner.runtimeId, 'draft')]: 'source draft' };
+  useAppStore.setState({ ...workbench('Original'), restoredWorkbench: { tabs, layouts }, mountedSpaceInputs, agentComposerDrafts });
+  disposers.push(await useAppStore.getState().initialize());
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  expect(useAppStore.getState().tabs[remove.id]).toBeDefined();
+  expect(useAppStore.getState().tabs[split.id]?.regions['private-file']?.kind).toBe('file');
+  const queue = originalSourceInputOwnerKey(owner.runtimeId, 'queued');
+  const key = spaceMountKey(mounted.source.reference);
+  useAppStore.setState({ agentComposerDrafts: { ...agentComposerDrafts, [changed.titleRegionId]: 'new draft' },
+    agentSteerQueues: { [queue]: [{ operationId: 'original', text: 'new input', status: 'queued' }] },
+    mountedSpaceObservations: { [key]: { reading: false, snapshot: {
+      reference: mounted.source.reference, source: owner, revision: 7,
+      scope: { space: { ...graph.spaces[0]!, spaceId: mounted.source.reference.spaceId }, bindings: [], zones: [],
+        tabs: [{ ...graph.tabs[0]!, tabId: mounted.source.tabId }], regions: [] }
+    } } }
+  });
+  gate.resolve();
+  await vi.waitFor(() => expect(useAppStore.getState().tabs[remove.id]).toBeUndefined());
+  const live = useAppStore.getState(), saved = useAppStore.persist.getOptions().partialize!(live);
+  expect(saved.restoredWorkbench!.tabs).not.toHaveProperty([remove.id]);
+  expect(saved.restoredWorkbench!.tabs).not.toHaveProperty([stopped.id]);
+  for (const tab of retained) expect(saved.restoredWorkbench!.tabs[tab.id], tab.id).toBeDefined();
+  expect(saved.agentComposerDrafts).toEqual({ ...agentComposerDrafts, [changed.titleRegionId]: 'new draft' });
+  expect(saved.agentSteerQueues?.[queue]?.[0]?.text).toBe('new input');
+  expect(live.mountedSpaceInputs).toEqual(mountedSpaceInputs);
+  expect((await store.read())!.graph.tabs).toEqual(graph.tabs);
+  expect(read.mock.calls.map(([item]) => item.agentSessionId).sort()).toEqual(['active', 'changed', 'foreign-run', 'mounted', 'other-host', 'queued', 'reopening', 'retired', 'stopped', 'unknown']);
+  expect(creation.mock.calls).toEqual([['local', 'stopped'], ['local', 'foreign-run']]);
+});
 function aliasSession() {
   const session = agent('original-pane-alias');
   return { ...session, hostId: project.hostId, workspacePath: project.path,
