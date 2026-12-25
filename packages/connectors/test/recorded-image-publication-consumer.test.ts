@@ -40,11 +40,11 @@ it('an unresolved original contribution keeps its image gap through Host refresh
   expect(injected).toBe(true)
   const original = imageOperation(f)!, prior = recovery.mock.calls.length
   const gaps = store.recoverableGaps(f.binding).map(entry => entry.gap)
-  expect(gaps.map(gap => [gap.reason, gap.code])).toContainEqual(['version-unavailable', 'PUBLICATION_PENDING_CONTENT_UNCONFIRMED'])
+  expect(gaps.map(gap => [gap.reason, gap.code])).toEqual([['version-unavailable', 'PUBLICATION_PENDING_CONTENT_UNCONFIRMED']])
   await append(f, native('healthy-neighbour', [{ type: 'text', text: 'Independent original beside the held image' }]))
   await vi.waitFor(() => {
     host.refresh()
-    expect(recovery.mock.calls.length).toBeGreaterThan(prior)
+    expect(recovery.mock.calls.slice(prior).some(([, gap]) => gap.gapId === gaps[0]!.gapId)).toBe(true)
     expect(JSON.stringify(posts(f))).toContain('Independent original beside the held image')
   }, { timeout: 10_000 })
   expect(contentOperations(store, f.binding).filter(op => op.payload.kind === 'image')).toEqual([original])

@@ -70,7 +70,7 @@ function fixture(kind: 'image' | 'file', size = 96 * 1024) {
     coalesce(sum(length(CAST(operation_json AS BLOB))),0) AS bytes FROM connector_publication_operation
     WHERE binding_id=? AND binding_revision=? AND json_extract(operation_json,'$.payload.kind')=?`)
     .get(boundary.bindingId, boundary.revision, kind)!
-  return { store, open, bytes, commit, qualify, upload, wal, retained }
+  return { store, open, bytes, page, commit, qualify, upload, wal, retained }
 }
 
 function measuredMediaRows(store: PublicationStore, minimumSize: number, run: () => void) {
@@ -277,7 +277,7 @@ for (const kind of ['image', 'file'] as const) {
   })
 
   it(`${kind} keeps one failed qualification until the same source can recover`, () => {
-    const { store, open, commit, qualify, bytes, retained, wal } = fixture(kind, 512 * 1024)
+    const { store, open, page: nextPage, commit, qualify, bytes, retained, wal } = fixture(kind, 512 * 1024)
     const page = commit(store, bytes, true)
     const original = store.next(boundary)!
     // A previous writer retained another contribution without a qualified
@@ -311,6 +311,19 @@ for (const kind of ['image', 'file'] as const) {
     const repeatWriteBytes = wal() - start
     expect(repeatWriteBytes, 'unchanged recovery must not persist the media again').toBe(0)
     console.info({ kind, repeatedUnqualifiedReads: 5, repeatWriteBytes, retained: before })
+
+    // A deferred page and then an unsuccessful anchored read must each
+    // retain the existing retry target, including its original ordinal.
+    const refresh = nextPage(bytes, true), key = publicationPartKey(gap.part!)
+    refresh.resolvedText.set(key, { kind: 'resource-deferred' })
+    owner.commitPage(boundary, owner.checkpoint(boundary, 'local'), refresh.page, allow, refresh)
+    expect(owner.recoverableGaps(boundary)).toEqual(gaps)
+    const unavailable = new Map(page.resolvedText).set(key, { kind: kind === 'image' ? 'image-unavailable' : 'file-unavailable' })
+    const priorRead = wal()
+    expect(owner.recoverPart(boundary, gap, page.units[0]!, unavailable, allow, 4096)).toBe(false)
+    expect(wal() - priorRead).toBe(0)
+    expect(owner.recoverableGaps(boundary)).toEqual(gaps)
+    expect(owner.list(boundary)).toEqual(cancelled)
 
     // Release just the injected old-source fault. No new body, revision, or
     // attempt is supplied to recovery. A blanket revision ban would fail here.
@@ -356,8 +369,19 @@ for (const kind of ['image', 'file'] as const) {
     // snapshot cannot authorize this same group of attachment and caption.
     store.database.prepare("UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.metadata.agentSessionId','wrong') WHERE rowid=?").run(Number(snapshot.rowid))
     expect(qualify(store, original)).toBe('cancelled')
-    const gap = store.recoverableGaps(boundary)[0]!.gap
-    store.database.prepare("UPDATE connector_publication_decision SET decision_json=json_set(decision_json,'$.nativeRecoveryId','earlier-replay') WHERE record_id=?").run(gap.gapId)
+    const gaps = store.recoverableGaps(boundary), gap = gaps[0]!.gap
+    const after = store.checkpoint(boundary, 'local')
+    const range = { from: native, through: { ...native, cursor: 'replay' } }
+    // Replay the same page over an existing qualification gap. The Store
+    // must attach the replay identity to the original, not a second gap.
+    store.database.prepare('INSERT INTO connector_publication_native_recovery VALUES(?,?,?)')
+      .run(boundary.bindingId, boundary.revision, JSON.stringify({ id: 'earlier-replay', phase: 'replaying',
+        original: after, checkpoint: after, range, effectAfter: 0, validatedAfter: 0 }))
+    const resolvedText = new Map(result.resolvedText).set(publicationPartKey(part), { kind: 'resource-deferred' })
+    store.commitPage(boundary, after, { ...result.page, nativeRecoveryRange: range }, allow, { ...result, resolvedText, replyMetadata: true })
+    expect(store.recoverableGaps(boundary)).toEqual(gaps)
+    expect(store.database.prepare("SELECT json_extract(decision_json,'$.nativeRecoveryId') AS replay FROM connector_publication_decision WHERE record_id=?")
+      .get(gap.gapId)?.replay).toBe('earlier-replay')
     const recover = () => store.recoverPart(boundary, gap, unit, result.resolvedText, allow, 4096)
     const before = retained(store), start = wal()
     expect(recover(), 'incomplete whole-version proof must retain the same gap').toBe(false)

@@ -39,7 +39,8 @@
     "slack-content": "packages/connectors/test/slack-content.test.ts",
     "feishu-structured": "packages/connectors/test/feishu-structured.test.ts",
     "feishu-reactions": "packages/connectors/test/feishu-reactions.test.ts",
-    "slack-context-reactions": "packages/connectors/test/slack-context-reactions.test.ts"
+    "slack-context-reactions": "packages/connectors/test/slack-context-reactions.test.ts",
+    "recorded-image-publication-consumer": "packages/connectors/test/recorded-image-publication-consumer.test.ts"
   },
   "coverage": {
     "performance": [
@@ -74,11 +75,12 @@
     },
     "disk": [
       "publication-media-storage",
-      "publication-media-recovery"
+      "publication-media-recovery",
+      "recorded-image-publication-consumer"
     ],
     "memory": {
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "45e488e3096ef22d1f09fd432ab6d9f5155ccfe0cc0c7f49a2305a5049845a6c"
+  "revision": "9f0041a3a0c5652b45d97ea57af3a355ffc86f980d3b1659138fcc6d745c79aa"
 }
