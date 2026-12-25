@@ -26,6 +26,7 @@ const row = {
 // the product traverses its real CLI argument, environment and stream handling.
 const fixture = `#!${process.execPath}
 const fs = require('node:fs')
+const original = process.cwd()
 process.chdir(process.env.LARKSUITE_CLI_CONFIG_DIR)
 const args = process.argv.slice(2)
 const config = JSON.parse(fs.readFileSync('fixture', 'utf8'))
@@ -57,7 +58,23 @@ else if (args[0] === 'whoami') {
       console.error('private token and profile details')
       process.exit(3)
     }
-    print(config.reply)
+    if (args[0] === 'im' && args[1] === '+messages-resources-download') {
+      const location = require('node:path').join(original, config.output || 'resource.bin')
+      const bytes = Buffer.from(config.bytes || '', 'base64')
+      if (config.error) {
+        console.error(JSON.stringify(config.error))
+        process.exit(1)
+      }
+      if (config.overflow) {
+        const fd = fs.openSync(location, 'w')
+        for (let n = 0; n < 9; n++) fs.writeSync(fd, Buffer.alloc(1024 * 1024))
+        fs.closeSync(fd)
+      } else if (config.symlink) {
+        fs.writeFileSync('outside', bytes)
+        fs.symlinkSync(require('node:path').join(process.cwd(), 'outside'), location)
+      } else fs.writeFileSync(location, bytes)
+      print({ok:true, identity:'user', data:{saved_path:location, size_bytes:bytes.length, ...config.receipt}})
+    } else print(config.reply)
   }
 }
 `
@@ -99,8 +116,7 @@ afterEach(() => {
 it('isolates the two transports and enumerates only available CLI users without a network read', async () => {
   const channel = createUserContextChannels(dir).find(c => c.adapterId === source.adapterId)!
   expect(channel.send).toBeUndefined()
-  expect(channel.openLiveWindow).toBeUndefined()
-  expect(channel.capabilities).toEqual(expect.arrayContaining(['history', 'on-demand', 'scheduled-history']))
+  expect(channel.capabilities).toEqual(expect.arrayContaining(['history', 'on-demand', 'scheduled-history', 'all-history']))
   expect(channel.capabilities).not.toContain('automation')
   expect(channel.capabilities).not.toContain('send')
   expect(calls()).toEqual([])
@@ -447,4 +463,74 @@ it('reads the CLI message and the sender thumbnail under one account without for
     expect(init).toMatchObject({credentials:'omit',redirect:'error'})
     expect(init?.headers).toBeUndefined()
   }
+})
+
+it('opens all available history without touching the account until the first read', async () => {
+  const cursor = channel.openLiveWindow!(source, 0)
+  expect(calls()).toEqual([])
+  await channel.collect(source, cursor, current)
+  expect(requests()[1]?.params).toMatchObject({ start_time: '0', end_time: String(Math.floor(Date.now() / 1000)) })
+})
+
+const video = {
+  id: 'om_clip', at, kind: 'video' as const, senderId: 'ou_author',
+  text: JSON.stringify({ file_name: 'clip.mov', file_key: 'file_video', image_key: 'img_cover' }),
+  resources: ['file_video', 'img_cover']
+}
+const clip = Buffer.from('0000001466747970717420200000000071742020', 'hex')
+const cover = Buffer.from('89504e470d0a1a0a', 'hex')
+
+it('collects a video and downloads the movie and its cover separately as the original CLI user', async () => {
+  page([{ ...row, message_id: video.id, msg_type: 'media', body: { content: video.text } }])
+  const { events } = await channel.collect(source, null, current)
+  expect(events[0]).toMatchObject(video)
+  const verify = vi.fn(current)
+  for (const [key, type, bytes, output] of [
+    ['file_video', 'file', clip, 'resource.mov'],
+    ['img_cover', 'image', cover, 'resource.png']
+  ] as const) {
+    configure({ output, bytes: bytes.toString('base64') })
+    expect(await channel.resource!(source, events[0]!, key, verify)).toEqual(bytes)
+    const download = calls().findLast(({ args }) => args[1] === '+messages-resources-download')
+    expect(download?.args).toEqual(['im', '+messages-resources-download', '--as', 'user', '--profile', self.profile,
+      '--json', '--message-id', video.id, '--file-key', key, '--type', type, '--output', 'resource.bin'])
+  }
+  expect(verify).toHaveBeenCalledTimes(4)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([
+  { receipt: { size_bytes: clip.length + 1 } },
+  { receipt: { saved_path: '../resource.bin' } },
+  { receipt: { saved_path: join(tmpdir(), 'resource.bin') } },
+  { symlink: true }
+])('rejects an incomplete or unconfined download even if the requested output exists: %o', async options => {
+  configure({ bytes: clip.toString('base64'), ...options })
+  await expect(channel.resource!(source, video, 'file_video', current)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+})
+
+it('keeps the original message and the profile pinned throughout the download', async () => {
+  configure({ bytes: clip.toString('base64'), change: true })
+  await expect(channel.resource!(source, video, 'file_other', current)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(calls().filter(call => call.args[0] === 'im')).toHaveLength(0)
+  await expect(channel.resource!(source, video, 'file_video', current)).rejects.toMatchObject({ code: 'FEISHU_CLI_ACCOUNT_MISMATCH' })
+})
+
+it('separates confirmed permission denial from an unconfirmed download without reflecting CLI details', async () => {
+  const error = { type: 'authorization', subtype: 'missing_scope', message: 'private account', hint: 'private link' }
+  configure({ error: { ok: false, identity: 'user', error } })
+  await expect(channel.resource!(source, video, 'img_cover', current)).rejects.toMatchObject({
+    code: 'FEISHU_CLI_ATTACHMENT_DENIED', message: expect.not.stringContaining('private')
+  })
+  configure({ error: { ok: false, identity: 'user', error: { message: 'private account', type: 'unknown' } } })
+  await expect(channel.resource!(source, video, 'img_cover', current)).rejects.toMatchObject({
+    code: 'FEISHU_CLI_READ_UNCONFIRMED', message: expect.stringMatching(/^Lark CLI .*attachment.*8 MiB/u)
+  })
+})
+
+it.skipIf(process.platform === 'win32')('explains the resource limit when an oversized video hits the local write bound', async () => {
+  configure({ overflow: true })
+  await expect(channel.resource!(source, video, 'file_video', current)).rejects.toMatchObject({
+    code: 'FEISHU_CLI_READ_UNCONFIRMED', message: expect.stringContaining('8 MiB')
+  })
 })
