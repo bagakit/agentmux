@@ -11,7 +11,10 @@ const variants = {
   'hosted-paste-context': ['hosted-runtime-service.ts', 'rawAgentInput ? [invocation.args[0], rawContext]', "rawAgentInput ? [invocation.args[0], invocation.method === 'pasteAgent' ? undefined : rawContext]"],
   'hosted-terminal-context': ['hosted-runtime-service.ts', 'rawTerminalInput ? [invocation.args[0], invocation.args[1], invocation.args[2], rawContext]', 'rawTerminalInput ? [invocation.args[0], invocation.args[1], invocation.args[2]]'],
   'hosted-context-forgery': ['hosted-runtime-service.ts', '(controlledInput || rawAgentInput) && invocation.args.length !== 1 || rawTerminalInput && (invocation.args.length < 2 || invocation.args.length > 3)', 'controlledInput && invocation.args.length !== 1'],
-  'raw-final-authority': ['client.ts', "await diagnostic.measure('input-authority', () => this.assertRawInputCurrent(call))\n      assertAgentBinding?.()", '/* Original final authority omitted. */\n      assertAgentBinding?.()'],
+  'raw-binding-at-dispatch': ['client.ts', 'if (!proof && call.author) {', 'if (false) {'],
+  'raw-binding-reuse': ['client.ts', 'this.rawTerminalChecks.set(owner, { runId, revision: proof })', 'void 0'],
+  'raw-binding-stale': ['client.ts', 'if (proof && proof !== store?.[terminalInputRevision](runId, proof)) {', 'if (false) {'],
+  'raw-final-authority': ['client.ts', "await authorize()\n        assertAgentBinding?.()", '/* Original final authority omitted. */\n        assertAgentBinding?.()'],
   'raw-preemption-authority': ['client.ts', 'this.assertRawInputCurrent(call).then(preempt)', 'Promise.resolve().then(preempt)'],
   'raw-author-order': ['client.ts', 'if (preparation) void preparation.catch(() => {})', 'if (preparation) await preparation'],
   'raw-author-observation': ['client.ts', 'await observePromptInput(call.signal, async () => { await call.author!() })', 'await call.author()'],
@@ -55,7 +58,7 @@ export default defineConfig({ root, cacheDir: resolve(root, '.tmp/raw-input-auth
       const row = { path, originalSHA256: sha(original), servedSHA256: sha(code), ...(code === original ? {} : { mutation }) }
       return { code: "import { appendFileSync as __rawOwnerLoaded } from 'node:fs'; __rawOwnerLoaded(" + JSON.stringify(report) + ', ' + JSON.stringify(JSON.stringify(row) + '\n') + ');\n' + code, map: null }
     }
-  }], test: { include: ['packages/core/test/raw-input-authority.test.ts', 'packages/core/test/input-authority-cancellation.test.ts',
+  }], test: { include: ['packages/core/test/terminal-input-ownership.test.ts', 'packages/core/test/raw-input-authority.test.ts', 'packages/core/test/input-authority-cancellation.test.ts',
     'packages/core/test/client-raw-input-cross-client.test.ts', 'packages/core/test/client-raw-input-render-preemption.test.ts',
     'packages/core/test/ctxmux-input-channel-lifetime.test.ts'],
     setupFiles: [resolve(root, 'vitest.setup.ts'), resolve(root, 'packages/core/test/helpers/raw-input-private-state.ts')], environment: 'node', passWithNoTests: false,
