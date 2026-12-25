@@ -46,6 +46,12 @@
   inline-size: max-content; max-inline-size: min(100%, 26rem); pointer-events: auto;
 }
 .composer-follow-ups:not([data-stack='0']) { min-inline-size: min(100%, 12rem); }
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+  .composer-follow-ups:not(:hover):not(:has(:focus-visible, [aria-busy='true'], [role='status'])) {
+    opacity: .14;
+    @media (prefers-reduced-motion: no-preference) { transition: opacity var(--dur-fast) ease-out; }
+  }
+}
 .composer-follow-ups__status {
   display: flex; align-items: center; gap: var(--sp-1);
   margin-block-end: var(--sp-1); padding-inline-start: var(--sp-2);
