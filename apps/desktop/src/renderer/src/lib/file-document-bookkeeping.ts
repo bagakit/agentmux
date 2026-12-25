@@ -5,6 +5,7 @@ import { mainFileReaderMatches } from './file-source-workspace'
 import { fileViewReadSource } from './file-view-path'
 import { isScratchWorkspaceId, type AppConfig } from '../../../shared/contracts'
 import { scratchTopicIdFromDirectoryName } from '@agentmux/host/mote-model'
+import { workspaceFileFormat } from '@agentmux/editor-extensions/catalog'
 import { isPathWithinSubtree } from './workspace-paths'
 import {
   documentKey,
@@ -154,7 +155,9 @@ export function reconcileFileViewOwners(previous: AppState, next: AppState, orig
     if (native) observed.add(documentKey(surface.workspaceId, surface.path))
   const tabs = Object.fromEntries(entering.map(tab => [tab.id, tab]))
   for (const [key, { surface, native }] of openFileRefs({ ...next, tabs })) {
-    if (!native || !next.documents[key]) continue
+    // A retained draft can outlive a rename to a read-only format. Only its
+    // preview owns the bytes, even when this is the first restored View.
+    if (!native || !next.documents[key] || !workspaceFileFormat(surface.path).sourceEditable) continue
     const { workspaceId, path } = surface, nativeKey = documentKey(workspaceId, path)
     if (observed.has(nativeKey) || pendingFileObservations.has(nativeKey) || hasFileDocumentConsumer(nativeKey)) continue
     observed.add(nativeKey)

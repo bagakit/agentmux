@@ -46,6 +46,7 @@ import { captureWorkbenchClose, validateWorkbenchClose, proposeWorkbenchClose, s
 import { acknowledgedBrowserPages, closingBrowserPages, lastClosedPage, type ClosedBrowserPage, type ReopenTarget } from './lib/browser-reopen'
 import { BROWSER_PAGE_MEMORY_MAX_ENTRIES } from '../../shared/browser-page-memory'
 import { requiresSourceWorkbenchClose } from './lib/source-workbench-close'
+import { reconcileRetiredSourceProjections } from './lib/retired-source-projections'
 import { refreshGoalDelegations } from './lib/goal-delegation-work'
 import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOpen } from './lib/pmo-teams-topic-floating'
 import { retainedSessionRecordDelete, sessionRecordDeleteKey, sameSessionRecordDelete } from './lib/session-record-delete'
@@ -8654,6 +8655,7 @@ function prepareSourceFileEffect(location: FileMutationLocation): (effect: FileM
     })
     for (const path of moved) {
       try { await api.files.unobserve(workspaceId, path.from) } catch (cause) { useAppStore.getState().reportError(cause) }
+      if (!workspaceFileFormat(path.to).sourceEditable) continue
       try { await api.files.observe(workspaceId, path.to) } catch (cause) { useAppStore.getState().reportError(cause) }
     }
     await checkpointMountedSpaceInputs()
@@ -9935,6 +9937,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const separator = key.indexOf('\0')
         if (separator < 0) continue
         const workspaceId = key.slice(0, separator), path = key.slice(separator + 1)
+        if (!workspaceFileFormat(path).sourceEditable) continue
         const display = fileSourceDisplayWorkspaceId(workspaceId), workspace = config.workspaces.find(item => item.id === display)
         if (!workspace && display === workspaceId) continue
         const observation = workspace && mainFileReaderMatches(display, workspace, path, get().documents[key]?.readSource)
@@ -9953,6 +9956,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // Incoming links need the restored layout. The independent label handoff can finish while they open.
       void api.ui.spatialLinksReady().catch(error => get().reportError(new Error('Spatial link startup is unconfirmed. Your workface is kept; retry its exact link. ' + presentError(error))))
       await finishSpatialNames?.()
+      if (!persistWarning && ownedSpatial?.ready) {
+        const spatial = ownedSpatial
+        void reconcileRetiredSourceProjections(get, () => observing && coreSpatialPersistence === spatial && spatial.ready &&
+          !spatial.pendingChanges ? spatial.current?.graph : undefined, set).catch(error => get().reportError(error))
+      }
       return () => {
         disposeRuntimeSubscriptions()
         disposeOwnedSpatial()
