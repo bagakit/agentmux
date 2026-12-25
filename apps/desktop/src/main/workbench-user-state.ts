@@ -20,6 +20,9 @@ import { terminalRegionReadingRecord, type TerminalRegionReadingRecord } from '.
 import { captureFileViewReadingOwner, encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, parseWorkbenchInputArchiveQuery,
   type FileViewReadingOwner, type FileViewReadingRecord, type FileViewReadingReceipt } from '../shared/workbench-user-state.js'
 import { readSourceSetupDraft, type SavedSourceSetupDraft } from '../shared/source-setup-draft.js'
+import { profileIdSchema } from '../shared/browser-profile-id.js'
+import { readSurveyDeriveHistory, surveyDeriveChange, updateSurveyDeriveHistory,
+  type SurveyDeriveHistoryChange, type SurveyDeriveRecord } from '../shared/survey-derive-history.js'
 import type { DraftScope } from './workbench-user-database.js'
 import { readKnowledgeDraft, type SavedKnowledgeDraft } from '../shared/topic-knowledge-draft.js'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../shared/side-question-draft.js'
@@ -399,8 +402,8 @@ export class WorkbenchUserStateStore {
   private readDraft<T>(scope: DraftScope, key: string, decode: (value: unknown) => T): Promise<T | null> {
     return this.queue(async () => {
       if (!await this.openRoot()) return null
-      const original = await this.database.readDraft(scope, key)
-      return original === null ? null : decode(original)
+      const original = await this.database.readPrivateRow(scope, key)
+      return original == null ? null : decode(original)
     })
   }
 
@@ -431,6 +434,25 @@ export class WorkbenchUserStateStore {
     })
   }
 
+  async surveyDeriveHistory(profileId: string, change?: SurveyDeriveHistoryChange): Promise<SurveyDeriveRecord[]> {
+    if (!profileIdSchema.safeParse(profileId).success) throw new Error('Choose the original Browser Profile to review Derive tasks.')
+    const key = digest(profileId), edit = change === undefined ? undefined : surveyDeriveChange(change)
+    return this.queue(async () => {
+      if (!await this.openRoot()) {
+        if (edit?.kind !== 'add') return []
+        const empty = JSON.stringify({ version: 1, state: {} })
+        await this.confirmReceipt(await this.database.create(empty, decodeWorkbenchUserState(empty)))
+      }
+      if (!edit) return readSurveyDeriveHistory(profileId, await this.database.readPrivateRow('surveyDeriveHistory', key))
+      const { value, before, after } = await this.database.editPrivateRow('surveyDeriveHistory', key, original => {
+        const records = updateSurveyDeriveHistory(readSurveyDeriveHistory(profileId, original), edit)
+        return records.length ? { profileId, records } : undefined
+      })
+      if (this.confirmedDatabaseFile === before) this.confirmedDatabaseFile = after
+      return value?.records ?? []
+    })
+  }
+
   readAttentionQuestionDraft(owner: AttentionQuestionDraftOwner): Promise<AttentionQuestionDraft> {
     const { original, version } = attentionQuestionDraftAddress(owner)
     const prefix = digest(original)
@@ -450,7 +472,7 @@ export class WorkbenchUserStateStore {
         const empty = JSON.stringify({ version: 1, state: {} })
         await this.confirmReceipt(await this.database.create(empty, decodeWorkbenchUserState(empty)))
       }
-      const { draft, before, after } = await this.database.editAttentionQuestionDraft(name, original => {
+      const { value: draft, before, after } = await this.database.editPrivateRow('attentionQuestionDraft', name, original => {
         const answers = new Map((original === undefined ? [] : validateAttentionQuestionAnswers(owner, original)).map(answer => [answer.questionId, answer]))
         for (const edit of edits) answers.set(edit.questionId, edit)
         return [...answers.values()]

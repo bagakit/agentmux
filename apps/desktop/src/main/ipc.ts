@@ -1883,6 +1883,8 @@ export async function registerIpc(args: {
   handleWithEvent('ui:writeFileViewReading', (_event, record: import('../shared/workbench-user-state').FileViewReadingRecord) => ipcResult(() => {
     return workbenchUserState.writeFileViewReading(record)
   }))
+  handle('ui:surveyDeriveHistory', (profileId: string, change?: import('../shared/survey-derive-history.js').SurveyDeriveHistoryChange) =>
+    ipcResult(() => workbenchUserState.surveyDeriveHistory(profileId, change)))
   handleWithEvent('ui:readSourceSetupDraft', event => ipcResult(() => {
     assertAppDocumentSender(event, contents, args.appDocumentSources())
     return workbenchUserState.readSourceSetupDraft()

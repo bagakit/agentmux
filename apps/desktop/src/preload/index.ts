@@ -560,6 +560,8 @@ const api: AgentMuxPreloadApi = {
     writeTerminalRegionReading: (regionId, value) => ipcRenderer.invoke('ui:writeTerminalRegionReading', regionId, value).then(unwrapIpcResult<void>),
     readFileViewReading: owner => ipcRenderer.invoke('ui:readFileViewReading', owner).then(unwrapIpcResult<import('../shared/workbench-user-state').FileViewReadingRecord | null>),
     writeFileViewReading: record => ipcRenderer.invoke('ui:writeFileViewReading', record).then(unwrapIpcResult<import('../shared/workbench-user-state').FileViewReadingReceipt | null>),
+    surveyDeriveHistory: (profileId, change) => ipcRenderer.invoke('ui:surveyDeriveHistory', profileId, change)
+      .then(unwrapIpcResult<import('../shared/survey-derive-history').SurveyDeriveRecord[]>),
     readSourceSetupDraft: () => ipcRenderer.invoke('ui:readSourceSetupDraft').then(unwrapIpcResult<import('../shared/source-setup-draft').SavedSourceSetupDraft | null>),
     writeSourceSetupDraft: (expected, value) => ipcRenderer.invoke('ui:writeSourceSetupDraft', expected, value).then(unwrapIpcResult<string | null>),
     readKnowledgeDraft: key => ipcRenderer.invoke('ui:readKnowledgeDraft', key).then(unwrapIpcResult<import('../shared/topic-knowledge-draft').SavedKnowledgeDraft | null>),

@@ -121,6 +121,13 @@ function selectedRows(database: DatabaseSync, scope: string): JsonObject {
   return Object.fromEntries(rows.map(row => [String(row.name), JSON.parse(String(row.body))]))
 }
 
+function privateRow(database: DatabaseSync, scope: string, name: string): unknown {
+  const row = database.prepare('SELECT body FROM document_rows WHERE scope = ? AND name = ?').get(scope, name)
+  if (!row) return
+  try { return JSON.parse(String(row.body)) }
+  catch { throw issue('The original Desktop record could not be read. Its saved data is retained.', 'WORKBENCH_USER_STATE_INVALID') }
+}
+
 function currentDocument(database: DatabaseSync): Document {
   const top = selectedRows(database, 'top')
   const state = selectedRows(database, 'state')
@@ -404,11 +411,8 @@ export class WorkbenchUserDatabase {
     return after
   }
 
-  async readDraft(scope: DraftScope, key: string): Promise<unknown> {
-    return this.use(database => {
-      const row = database.prepare("SELECT body FROM document_rows WHERE scope = ? AND name = ?").get(scope, key)
-      return row ? JSON.parse(String(row.body)) : null
-    }, true)
+  async readPrivateRow(scope: DraftScope | 'surveyDeriveHistory', key: string): Promise<unknown> {
+    return this.use(database => privateRow(database, scope, key), true)
   }
 
   async writeDraft(scope: DraftScope, key: string, expected: string | null, body: string | null): Promise<{ before: string; after: string }> {
@@ -440,17 +444,18 @@ export class WorkbenchUserDatabase {
     }, true)
   }
 
-  async editAttentionQuestionDraft<T>(name: string, edit: (original: unknown) => T): Promise<{ draft: T; before: string; after: string }> {
-    const { value, before, after } = await this.update(database => {
-      const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'attentionQuestionDraft' AND name = ?").get(name)
-      const draft = edit(row ? JSON.parse(String(row.body)) : undefined)
-      const changed = database.prepare(`INSERT INTO document_rows VALUES ('attentionQuestionDraft', ?, ?)
-        ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(name, JSON.stringify(draft))
-      if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', 'attentionQuestionDraft', ?)
-        ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(JSON.stringify(randomUUID()))
-      return draft
+  /** Read and edit a single private row under the same SQLite writer lock. */
+  editPrivateRow<T>(scope: 'attentionQuestionDraft' | 'surveyDeriveHistory', name: string, edit: (original: unknown) => T) {
+    return this.update(database => {
+      const value = edit(privateRow(database, scope, name))
+      const changed = value === undefined
+        ? database.prepare('DELETE FROM document_rows WHERE scope = ? AND name = ?').run(scope, name)
+        : database.prepare(`INSERT INTO document_rows VALUES (?, ?, ?)
+          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(scope, name, JSON.stringify(value))
+      if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', ?, ?)
+        ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(scope, JSON.stringify(randomUUID()))
+      return value
     })
-    return { draft: value, before, after }
   }
 
   /** Read the requested fields without loading drafts or opening a writer. */
@@ -675,7 +680,7 @@ export class WorkbenchUserDatabase {
     try {
       let revision = metadata(snapshot).contentDigest
       const marker = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'recoveryRevisions' AND name = ?")
-      for (const scope of ['sideQuestionDraft', 'attentionQuestionDraft', 'topicKnowledgeDraft', 'sourceSetupDraft']) {
+      for (const scope of ['sideQuestionDraft', 'attentionQuestionDraft', 'topicKnowledgeDraft', 'sourceSetupDraft', 'surveyDeriveHistory']) {
         const body = marker.get(scope)?.body
         if (typeof body === 'string') revision = digest(JSON.stringify([revision, body]))
       }

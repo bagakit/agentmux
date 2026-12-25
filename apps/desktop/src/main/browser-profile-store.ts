@@ -14,6 +14,7 @@ import { dirname, join, isAbsolute } from 'node:path'
 import { app } from 'electron'
 import { durableWriteFile, DurableWriteError } from '@agentmux/core'
 import { z } from 'zod'
+import { profileIdSchema } from '../shared/browser-profile-id.js'
 import { clearsSemanticHues } from '../renderer/src/lib/conversation-avatar-color.js'
 import { BROWSER_PROFILE_COOKIE_SKIP_REASONS } from '../shared/browser-profile-import-skip.js'
 import { formatBrowserProfileProxyServer, normalizeBrowserProfileNetwork, type BrowserProfileStoredNetwork } from '../shared/browser-profile-network.js'
@@ -31,9 +32,7 @@ const BROWSER_PROFILE_FILE_NAME = 'browser-profiles.json'
 const BROWSER_PROFILE_PARTITION_PREFIX = 'persist:agentmux-browser-profile:'
 const BROWSER_PROFILE_LABEL_MAX_LENGTH = 128
 const BROWSER_PROFILE_NOTES_MAX_LENGTH = 2000
-const PROFILE_UUID_RE = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 
-const profileIdSchema = z.string().refine(value => isObjectId(value) || PROFILE_UUID_RE.test(value), 'Browser Profile id must be a stored object identity')
 const profileLabelSchema = z
   .string()
   .min(1)

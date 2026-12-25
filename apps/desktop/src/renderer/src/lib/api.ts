@@ -956,6 +956,7 @@ const mockApi: AgentMuxDesktopApi = {
     writeTerminalRegionReading: async () => {},
     readFileViewReading: async () => null,
     writeFileViewReading: async () => null,
+    surveyDeriveHistory: async () => { throw new Error('Saved Derive history is only available in Desktop.') },
     readSourceSetupDraft: async () => previewSourceSetupDraft,
     writeSourceSetupDraft: async (expected, value) => {
       if ((previewSourceSetupDraft?.revision ?? null) !== expected) throw new Error('The saved source draft changed.')

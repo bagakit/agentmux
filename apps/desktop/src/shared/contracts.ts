@@ -2223,6 +2223,7 @@ export type AgentMuxDesktopApi = {
     writeTerminalRegionReading(regionId: string, value: import('./workbench-user-state').TerminalRegionReadingRecord | null): Promise<void>
     readFileViewReading(owner: import('./workbench-user-state').FileViewReadingOwner): Promise<import('./workbench-user-state').FileViewReadingRecord | null>
     writeFileViewReading(record: import('./workbench-user-state').FileViewReadingRecord): Promise<import('./workbench-user-state').FileViewReadingReceipt | null>
+    surveyDeriveHistory(profileId: string, change?: import('./survey-derive-history').SurveyDeriveHistoryChange): Promise<import('./survey-derive-history').SurveyDeriveRecord[]>
     readSourceSetupDraft(): Promise<import('./source-setup-draft').SavedSourceSetupDraft | null>
     writeSourceSetupDraft(expected: string | null, value: import('./source-setup-draft').SavedSourceSetupDraft | null): Promise<string | null>
     readKnowledgeDraft(key: string): Promise<import('./topic-knowledge-draft').SavedKnowledgeDraft | null>
