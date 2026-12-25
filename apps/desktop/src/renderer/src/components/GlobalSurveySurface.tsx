@@ -1047,15 +1047,18 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
           {surveyCount(unavailable, groups ? 'research item' : 'item')} unavailable · Check the original selection.
         </Menu.Label>}
         {sources.length > 0 && <>
+          {groups && whole && <Menu.Label className="survey-topic-menu__notice">
+            {unavailable ? 'Available in selected groups' : 'Selected groups'} · {grouping} · {contents}
+          </Menu.Label>}
           <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => void copyPages(sources, false)}>{label('Copy links', web)}</Menu.Item>
           <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => void copyPages(sources, true)}>{label('Copy page summaries', web)}</Menu.Item>
           <Menu.Item className="tab-context-menu__item" disabled={!pages} onSelect={() => { showDerive(); derive.start(sources) }}>{label('Derive with Agent…', web)}</Menu.Item>
-          <Menu.Label className="tab-context-menu__heading">Move or combine content</Menu.Label>
+          <Menu.Label className="tab-context-menu__heading">{groups ? 'Move or combine group contents' : 'Move or combine content'}</Menu.Label>
           <Menu.Item className="tab-context-menu__item" onSelect={() => { setMovingIntent(null); setMovingSources(sources) }}>{label('Move selected to research…', contents)}</Menu.Item>
           <Menu.Item className="tab-context-menu__item" onSelect={() => { setMovingIntent({ intent: { kind: 'new-research', zoneId: mintObjectId() }, requestId: mintObjectId() }); setMovingSources(sources) }}>{label('New research from selected…', contents)}</Menu.Item>
           {sources.some(source => source.zoneId && collected[source.zoneId] && (source.kind === 'page' || (tabsByZone.get(source.zoneId)?.length ?? 0) > 1))
             ? <Menu.Item className="tab-context-menu__item" onSelect={() => open('detach')}>{label('Move out of research…', contents)}</Menu.Item> : null}
-          <Menu.Label className="tab-context-menu__heading">{whole ? 'Keep research items separate' : 'Group as one research item'}</Menu.Label>
+          <Menu.Label className="tab-context-menu__heading">{!whole ? 'Group as one research item' : groups ? 'Regroup items with their tabs' : 'Keep research items separate'}</Menu.Label>
           <Menu.Item className="tab-context-menu__item" onSelect={() => void organize(mintObjectId(), true)}>{label(whole ? 'New list group' : 'New list group…', grouping)}</Menu.Item>
           <Menu.Sub><Menu.SubTrigger className="tab-context-menu__item">{label('Move selected to list group', grouping)}</Menu.SubTrigger>
             <Menu.SubContent className="tab-context-menu">{[{ groupId: null, name: 'Ungrouped' }, ...list.stored.groups].map(group =>
