@@ -20,6 +20,13 @@ import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-valu
 
 const rules = (kind: AgentScheduleCalendar['kind'], fields: Partial<AgentScheduleCalendar> = {}): AgentScheduleCalendar => ({ kind, timezone: 'UTC', time: _hygiene_fixtureClock(9, 30), policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' }, ...fields })
 const target = { hostId: 'local', agentSessionId: 'agent', providerId: 'generic', workspacePath: _hygiene_fixturePath("repo") }
+// Schedule admission can read the Host epoch without starting a Session or delivering input.
+function epochOnlyClient() {
+  const unexpected = (): never => { throw new Error('Saving a subscription must not use a Session') }
+  return { readAgentInputEpoch: async () => undefined, inspectAgentCreation: unexpected, inspectAgentInput: unexpected,
+    readAgentIdentity: unexpected, adoptAgentIdentitySession: unexpected, listHostExecutors: unexpected,
+    ensureAgentContinuity: unexpected, rejoinAgentInputWaiting: unexpected, submitAgentPrompt: unexpected }
+}
 const pendingPermission: AgentMuxPendingInteraction = { request: { kind: 'permission', id: 'permission',
   agentSessionId: target.agentSessionId, title: 'Private permission request',
   options: [{ id: 'allow-once', kind: 'allow-once', label: 'Allow' }],
@@ -325,7 +332,7 @@ describe('original schedule owner', () => {
       inspectAgentInput: async ({ key }: { key: { submissionId: string } }) => receipts.get(key.submissionId) ?? null,
       submitAgentPrompt: async (input: { agentSessionId: string; expectedRun: { runId: string }; operationId: string }) => {
         const key = { kind: 'prompt', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
-        const receipt = { key, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
+        const receipt = { key, ref: { key }, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
         receipts.set(key.submissionId, receipt)
         return receipt
       }
@@ -417,7 +424,7 @@ describe('original schedule owner', () => {
       path: join(h.dir, 'threads.sqlite'),
       resource: async () => { arrived.resolve(); await release.promise; return { path: target.workspacePath, executors: () => [] } },
       launch: async () => { throw new Error('Saving a subscription starts no Thread') },
-      client: () => { throw new Error('Saving a subscription starts no Session') }
+      client: epochOnlyClient
     }))
     const actor = (id: string) => ({ caller: { agentSessionId: id, capability: 'fixture' },
       scheduleCreator: { hostId: target.hostId, agentSessionId: id } })
@@ -466,7 +473,7 @@ describe('original schedule owner', () => {
     const actions = vi.fn(async () => { throw new Error('Unexpected Thread mutation') })
     const threads = createMoteScheduleThreads({ path, launch: actions,
       resource: async () => ({ path: target.workspacePath, executors: () => [] }),
-      client: () => ({ inspectAgentInput: inspect, inspectAgentCreation: async () => ({ kind: 'agent' }),
+      client: () => ({ inspectAgentInput: inspect, inspectAgentCreation: async () => ({ kind: 'agent', agentSessionId: sessionId, run, workspacePath: target.workspacePath }),
         listHostExecutors: actions, rejoinAgentInputWaiting: actions, submitAgentPrompt: actions
       } as unknown as ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>)
     })
@@ -479,14 +486,17 @@ describe('original schedule owner', () => {
     try {
       db.exec('CREATE TABLE inputs (schedule TEXT, occurrence INTEGER, body TEXT, accepted INTEGER, PRIMARY KEY(schedule,occurrence))')
       db.prepare('INSERT INTO inputs VALUES(?,?,?,0)').run(tick.scheduleId, tick.occurrenceAt, JSON.stringify(claim))
+      await expect(dispatch()).rejects.toThrow('Definition was removed')
+      const submitted = { ...claim, submission: { phase: 'submitted', owner: 'original-host', pid: process.pid } }
+      db.prepare('UPDATE inputs SET body=? WHERE schedule=? AND occurrence=?').run(JSON.stringify(submitted), tick.scheduleId, tick.occurrenceAt)
     } finally { db.close() }
-    await expect(dispatch()).rejects.toThrow('Definition was removed')
-    inspect.mockResolvedValueOnce({ persistence: 'confirmed', continuation: 'rejoin-wait', key, ref: { key }, control: { state: 'enabled', ref: { key } } })
+    inspect.mockResolvedValueOnce({ persistence: 'confirmed', continuation: 'rejoin-wait', status: 'waiting', observation: 'rejoin-needed',
+      key, ref: { key }, control: { state: 'enabled', ref: { key } } })
     await expect(dispatch()).rejects.toThrow('Definition was removed')
     denied.mockClear()
     inspect.mockRejectedValueOnce(new Error('Original receipt unavailable'))
     await expect(dispatch()).rejects.toThrow('Original receipt unavailable')
-    inspect.mockResolvedValueOnce({ persistence: 'confirmed', status: 'admitted', key, control: { ref: { key } } })
+    inspect.mockResolvedValueOnce({ persistence: 'confirmed', status: 'admitted', key, ref: { key }, control: { ref: { key } } })
     const original = { conversationId: claim.threadId, messageId: operationId, agentSessionId: sessionId, runId: run.runId }
     await expect(dispatch()).resolves.toEqual(original)
     inspect.mockClear()
@@ -510,7 +520,7 @@ describe('original schedule owner', () => {
       const launch = vi.fn(async () => { throw new Error('A history read cannot launch a Thread') })
       fixture.manager.setMoteScheduleThreads(createMoteScheduleThreads({ path, launch,
         resource: async () => ({ path: target.workspacePath, executors: () => [] }),
-        client: () => ({ inspectAgentInput: inspect } as unknown as ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>)
+        client: () => ({ ...epochOnlyClient(), inspectAgentInput: inspect } as unknown as ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>)
       }))
       const { schedule } = await fixture.rpc.call('schedule.create', { mote: { target: { spaceId: 'history-mote', zoneId: 'history-home',
         expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: target.workspacePath } } },
@@ -618,7 +628,7 @@ describe('original schedule owner', () => {
     const launch = vi.fn(async () => threadAgent.agentSessionId)
     const submit = vi.fn(async ({ operationId }: { operationId: string }) => {
       const key = { kind: 'prompt', agentSessionId: threadAgent.agentSessionId, expectedRun: threadAgent.run, submissionId: operationId }
-      receipt = { key, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
+      receipt = { key, ref: { key }, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
       throw new Error('The original Core response was lost.')
     })
     type Client = ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>
@@ -677,7 +687,7 @@ describe('original schedule owner', () => {
     const session = { kind: 'agent', agentSessionId: 'original-thread-agent', run: { runId: 'original-run' }, workspacePath: target.workspacePath }
     const submit = vi.fn(async (input: { operationId: string }) => {
       const key = { kind: 'prompt', agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: input.operationId }
-      return { key, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
+      return { key, ref: { key }, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
     })
     type Client = ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>
     const client = { listHostExecutors: async () => ({ executors: ready ? [{ executorId: 'executor', availability: 'available' }] : [] }),
@@ -788,8 +798,11 @@ describe('original schedule owner', () => {
 
   it('manages official automatic care through its original Mote', async () => {
     const h = await owner()
-    h.manager.setMoteScheduleThreads({ resource: async () => ({ path: target.workspacePath, executors: () => [] }),
-      dispatch: async () => { throw new Error('Reading or rejecting a managed entry starts no Thread') }, reportingInput: async () => null, readHistory: async () => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null }) })
+    h.manager.setMoteScheduleThreads(createMoteScheduleThreads({
+      path: join(h.dir, 'threads.sqlite'), client: epochOnlyClient,
+      resource: async () => ({ path: target.workspacePath, executors: () => [] }),
+      launch: async () => { throw new Error('Reading or rejecting a managed entry starts no Thread') }
+    }))
     const entry = (await h.manager.call('schedule.catalog', {})).definitions.find(item => item.management === 'mote-heartbeat')!
     expect(entry).toMatchObject({ source: 'official', category: 'agentmux', defaultTiming: { everyMs: 1_800_000 } })
     const direct = await h.manager.call('schedule.subscribe', { target, definition: entry.reference, operationId: 'duplicate-heartbeat' })
@@ -1739,7 +1752,7 @@ it.each(['mote', 'space'] as const)('migrates an original direct arrangement thr
   const receipts = new Map<string, unknown>()
   const submit = vi.fn(async (input: { operationId: string; agentSessionId: string; expectedRun: { runId: string }; prompt: string }) => {
     const key = { kind: 'prompt', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
-    const receipt = { key, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
+    const receipt = { key, ref: { key }, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
     receipts.set(input.operationId, receipt)
     return receipt
   })
@@ -1755,9 +1768,11 @@ it.each(['mote', 'space'] as const)('migrates an original direct arrangement thr
     } as unknown as ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>)
   }))
   setup(h.manager)
-  const request = { scheduleId: schedule.loopId, expectedRevision: 1, operationId: 'migrate-original', ...(kind === 'mote' ? { mote } : { space: mote }), prompt: 'Corrected future body' }
+  const migration = (destination: typeof mote) => ({ scheduleId: schedule.loopId, expectedRevision: 1, operationId: 'migrate-original',
+    ...(kind === 'mote' ? { mote: destination } : { space: destination }), prompt: 'Corrected future body' })
+  const request = migration(mote)
   const foreign = { ...mote, spaceId: 'another-space' }
-  await expect(h.manager.call('schedule.migrate', { ...request, ...(kind === 'mote' ? { mote: foreign } : { space: foreign }) }, person))
+  await expect(h.manager.call('schedule.migrate', migration(foreign), person))
     .rejects.toMatchObject({ code: 'SCHEDULE_MIGRATION_TARGET_UNAVAILABLE' })
   const save = h.store.save.bind(h.store)
   const fault = vi.spyOn(h.store, 'save').mockImplementationOnce(async records => { await save(records); throw new Error('Migration ACK lost') })
