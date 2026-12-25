@@ -93,7 +93,8 @@
     "context-reactions": "apps/host/test/context-reactions.test.ts",
     "context-message-presentation": "apps/host/test/context-message-presentation.test.ts",
     "phone-snapshot-retention": "apps/host/test/mobile-snapshots.test.ts",
-    "mobile-web-delivery": "apps/host/test/mobile-web.test.ts"
+    "mobile-web-delivery": "apps/host/test/mobile-web.test.ts",
+    "timeline-ledger": "apps/host/test/recall-trajectory.test.ts"
   },
   "coverage": {
     "performance": [
@@ -161,7 +162,8 @@
       "context-scan",
       "subscription-context",
       "context-reactions",
-      "context-message-presentation"
+      "context-message-presentation",
+      "timeline-ledger"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -173,5 +175,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "50b2ebbed24dca2050ffc61451e5164f2b2935f2fd6c9f7ba416b92ec1860c7e"
+  "revision": "6bcb1388e542a772c449f8dfcc3d94fd48dc2f8e314d61d10846778fb6e027fa"
 }

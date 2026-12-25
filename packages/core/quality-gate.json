@@ -642,7 +642,8 @@
     "captured-process-compression": "packages/core/test/captured-process-compression.test.ts",
     "storage-scan": "packages/core/test/storage-scan.test.ts",
     "storage-metrics-control": "packages/core/test/storage-metrics-control.test.ts",
-    "context-access": "packages/core/test/context-access.test.ts"
+    "context-access": "packages/core/test/context-access.test.ts",
+    "timeline-protocol": "apps/host/test/recall-trajectory.test.ts"
   },
   "coverage": {
     "performance": [
@@ -766,7 +767,8 @@
       "native-stream-reconnect",
       "app-page-forwarding",
       "captured-cold-reads",
-      "context-scan"
+      "context-scan",
+      "timeline-protocol"
     ],
     "fluency": [
       "prompt-reply-association",
@@ -918,7 +920,8 @@
       "captured-process-compression",
       "storage-scan",
       "storage-metrics-control",
-      "context-scan"
+      "context-scan",
+      "timeline-protocol"
     ],
     "memory": [
       "toolkit-throughput-rpc",
@@ -952,5 +955,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "984a8843e86d72b4425c4a2d713060e91bf437b34715368faf7a6569c1a303d7"
+  "revision": "c0d6c873b7d1748dd6af8ae5be6bedc07a5c7335c8644d43ed0c98ac0e89c11d"
 }
