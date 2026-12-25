@@ -210,6 +210,7 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 | `retiredProjection` | 同一原本机 Runtime 有明确退役记录，当前本机空间图没有对应位置和会话，且未见原位置仍在的回执 |
 | `localSession` | 原位置、会话、执行端和当前 Run 的身份可核实。这里只报告当前状态，不证明更新前后的 Run 连续性 |
 | `remoteSession` | 外部原空间的位置回执、唯一绑定该 Runtime 的 Host 及当前 owner 实例一致，远端传输已连接，同一路由的可见目录能核对唯一 Session 和 Run。按 `remoteStates` 汇总当前状态。读到状态不代表投影已接回控制，也不能证明升级前后是同一 Run。 |
+| `mountedSession` | 外部原空间没有对应的已配置 Host。桌面已打开的挂载读取器在同一原实例、空间修订和位置上，核对了该来源本机执行的 Session 和 Run 引用。`app inspect` 的可选 `workbench.desktop.mountedRunMatches` 只列出匹配的展示标签和区域，须与同一观察的 `sourceTabProjections` 核对。未核实进程状态、控制或升级前后连续性。 |
 | `connectionFailure` | 精确 Host 和配置的 Runtime 相符，传输已断开，owner 不可用且诊断明确返回连接失败或超时。按关联区域计数，Host 单独列出。仅说明该配置 Host 的传输失败，原投影可能正经其他路径读取，Session 和 Run 状态仍须另查 |
 | `unknown` | 其余证据不足或冲突，包括能确认原位置却没有运行证据的投影。辅助查询错误另见 `unavailable` |
 
@@ -217,11 +218,11 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 - `localCatalogMiss` 表示原位置和本机执行身份匹配，完整翻页后本机当前和退役目录均未列出该会话。保留原身份，不能据此认定已退役或永久丢失。
 - `missingExecution` 表示图中同一位置和会话的执行信息为空。不能据此指定执行主机。
-- `projectionWithoutConfiguredHost` 表示已观察到外部原位置，主机清单没有绑定该 Runtime 的条目。原空间仍可能经 Mesh 等路径可读，位置回执不能证明 Run 状态。
+- `projectionWithoutConfiguredHost` 表示已观察到外部原位置，主机清单没有绑定该 Runtime 的条目，且未取得挂载读取器的匹配回执。旧版桌面、已释放的读取器和过期观察都可能没有这项回执。原空间仍可能经 Mesh 等路径可读，位置回执不能证明 Run 状态。
 - `projectionWithoutCurrentReceipt` 表示外部原空间投影地址仍在，主机清单没有绑定该 Runtime 的条目，且本次返回的投影回执列表未列出该标签页。缺少当前回执不能证明原空间已离线、授权已失效或会话已结束。
 - `other` 保留其余证据不足或冲突的情况，包括未返回整份投影回执列表、主机清单缺失或对应条目有歧义。分页中断或涉及目标的本机目录错误都不能证明会话缺失。
 
-统计按区域出现次数计，`projections` 是其中属于原空间投影的数量，不能和五个分组相加。报告不替代更新前的原始回执，也不执行重连修复、清理、停止或恢复。
+统计按区域出现次数计，`projections` 是其中属于原空间投影的数量，不能和六个分组相加。报告不替代更新前的原始回执，也不执行重连修复、清理、停止或恢复。
 
 ## 必要核对与触发式补查
 
