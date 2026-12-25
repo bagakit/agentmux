@@ -37,6 +37,12 @@ export function useTaskKeys(search: RefObject<HTMLInputElement | null>, batches:
   eligible: Set<SurveyDeriveRecord>, collapsePreview: (() => void) | undefined) {
   const [help, setHelp] = useState(false)
   const helpId = useId()
+  const helpButton = useRef<HTMLButtonElement>(null)
+  function toggleHelp() {
+    const button = helpButton.current
+    if (button?.ownerDocument.activeElement?.id === helpId) button.focus()
+    setHelp(!help)
+  }
   const batchOrigin = useRef<HTMLElement | null>(null)
   const { selected, confirming, pending } = batches.batch
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -57,7 +63,7 @@ export function useTaskKeys(search: RefObject<HTMLInputElement | null>, batches:
       return
     }
     if (key === 'Escape' && !event.shiftKey) {
-      if (help) handle(() => setHelp(false))
+      if (help) handle(toggleHelp)
       else if (selected.size && !pending) handle(() => {
         if (target.closest('.survey-task-bulk')) {
           const origin = batchOrigin.current
@@ -78,7 +84,7 @@ export function useTaskKeys(search: RefObject<HTMLInputElement | null>, batches:
       return
     }
     if (target.closest('input, select, textarea, [contenteditable], [role="combobox"]')) return
-    if (key === '?') { handle(() => setHelp(value => !value)); return }
+    if (key === '?') { handle(toggleHelp); return }
     if (event.shiftKey) return
     if (key === '/') { handle(() => { setHelp(false); search.current?.focus(); search.current?.select() }); return }
     if (!row) return
@@ -106,8 +112,8 @@ export function useTaskKeys(search: RefObject<HTMLInputElement | null>, batches:
   }
   return {
     onKeyDown,
-    trigger: <button type="button" className="survey-icon-button survey-task-key-trigger" aria-label="Keyboard shortcuts"
-      title="Keyboard shortcuts (?)" aria-keyshortcuts="?" aria-expanded={help} aria-controls={help ? helpId : undefined} onClick={() => setHelp(!help)}>
+    trigger: <button ref={helpButton} type="button" className="survey-icon-button survey-task-key-trigger" aria-label="Keyboard shortcuts"
+      title="Keyboard shortcuts (?)" aria-keyshortcuts="?" aria-expanded={help} aria-controls={help ? helpId : undefined} onClick={toggleHelp}>
       <Keyboard size={15} /> Shortcuts <kbd aria-hidden="true">?</kbd>
     </button>,
     guide: help && <TaskKeyHelp id={helpId} />
