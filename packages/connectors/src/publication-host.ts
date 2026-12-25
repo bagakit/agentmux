@@ -8,7 +8,7 @@ import { isCompleteConversationRecord } from '@agentmux/core/conversation'
 import { publicationMarkdown } from './publication-markdown.js'
 import { AgentMuxError, parseAgentInputResourceResult, parseProviderSessionHistoryResourceReadResult, readSessionHistoryTextResource, type AgentSessionHistoryContentPart, type AgentSessionHistoryResourceRequest, type AgentSessionHistoryResourceReadResult } from '@agentmux/core'
 import { consumeJsonReadEntry, consumeConversationWindowPage, parseConversationChangesPageForWindow, parseConversationCheckpointPage, parseConversationReadPageForWindow, parseConversationUnit, conversationRecordId, conversationSourceKey, CONVERSATION_MAX_READ_BYTES, CONVERSATION_MAX_UNIT_BYTES, type JsonReadAssembly, type ConversationWindowAssembly, type ConversationWatchInput, type ConversationObservation, type ConversationObservationHandle, type ConversationSourceRef, type ConversationCheckpointInput, type ConversationChangesInput, type ConversationChangesPage, type ConversationCheckpoint, type ConversationCheckpointPage, type ConversationTimelineReadInput, type AgentConversationReadPage, type ConversationUnit, type ConversationContentRef, type ConversationRef } from '@agentmux/core/conversation'
-import { readRoomPublicationBinding, roomPublicationReference, connectionDiagnosisCheckpointKey, connectionDiagnosisSourceCode, type ConnectionDeliverySourceObservation, parseConnectionDeliveryParams, parseRoomBindingAuthority, type ConnectionDeliveryObservation, type ConnectionDeliveryPort, type ConnectionDeliveryListInput, type ConnectionDeliveryRetryInput, type ConnectionDeliveryOperationInput, type RoomBinding, type RoomBindingCallContext, type RoomBindingReadPort } from '@agentmux/core/connections'
+import { readRoomPublicationBinding, roomPublicationReference, connectionDiagnosisCheckpointKey, connectionDiagnosisSourceCode, type ConnectionDeliverySourceObservation, parseConnectionDeliveryParams, parseRoomBindingAuthority, type ConnectionDeliveryObservation, type ConnectionDeliveryGap, type ConnectionDeliveryPort, type ConnectionDeliveryListInput, type ConnectionDeliveryRetryInput, type ConnectionDeliveryOperationInput, type RoomBinding, type RoomBindingCallContext, type RoomBindingReadPort } from '@agentmux/core/connections'
 import type { ConnectionHost } from './connection-host.js'
 import { credentialLookupFailure } from './credential-observation.js'
 import { parsePreparedPublication } from './publication-wire.js'
@@ -42,6 +42,38 @@ export interface PublicationPermissionsPort {
 export type PublicationObservation = ConnectionDeliveryObservation
 type LaneWatch = { handle?: ConversationObservationHandle; viewId: string | undefined; failure?: { code?: string } }
 type SourceRead = { observation: ConnectionDeliverySourceObservation; checkpoint: ConversationCheckpoint | null }
+// Only an out-of-order sibling spends this budget. A stalled read must not
+// hold this original's ready parts, other records or the Host dispatch lane.
+const siblingReadWindowMs = 50
+function originalPartBatch(read: (gaps: ConnectionDeliveryGap[]) => Promise<ConversationUnit[]>) {
+  const gaps: ConnectionDeliveryGap[] = []
+  let reading: Promise<ConversationUnit[]> | undefined
+  const units = () => reading ??= read(gaps)
+  const pending = new Set<number>()
+  const ready = new Map<number, () => void>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const flush = () => {
+    const firstMissing = Math.min(...pending)
+    for (const index of [...ready.keys()].sort((a, b) => a - b)) {
+      if (index > firstMissing) break
+      ready.get(index)!()
+      ready.delete(index)
+    }
+    if (ready.size && !timer) timer = setTimeout(() => {
+      pending.clear()
+      flush()
+    }, siblingReadWindowMs)
+    if (!ready.size && timer) { clearTimeout(timer); timer = undefined }
+  }
+  const inOrder = (index: number) => new Promise<void>(release => {
+    pending.delete(index)
+    ready.set(index, release)
+    // Register this await before releasing any earlier waiter in source order.
+    queueMicrotask(flush)
+  })
+  return { gaps, pending, units, inOrder }
+}
+
 type Lane = { rateLimitAfter?: PublicationRateLimitCursor; rateLimitPendingAfter?: PublicationRateLimitPendingCursor; portraitAfter?: string; queryInput?: PublicationQueryInputObserver; querySkipAfter?: string | undefined; binding: RoomBinding; abort: AbortController; dirty: boolean; notice?: PublicationOperation; work?: Promise<void> | undefined; inspection?: Promise<void> | undefined; originalReading?: Promise<void> | undefined; contentReads?: Map<string, Promise<void>>; inspectionAfter?: string; watch?: LaneWatch | undefined; permissionStop?: (() => void) | undefined; observation: PublicationObservation; sourceRead?: SourceRead; gapAfter?: number; nativeRecoveryWork?: Promise<void> | undefined; nativeScan?: { view?: string | undefined; cursor?: string; pending?: ConversationWindowAssembly } | undefined; view?: string | undefined; viewId?: string | undefined; read?: { view?: string | undefined; after: ConversationCheckpoint; cursor?: string; recover?: ConversationCheckpoint; pending?: ConversationWindowAssembly | undefined } | undefined }
 export type MoteReplyPublication = { bindingId: string; ingressId: string; deliveryOperationIds: string[]; address?: PublicationAddress; payloads: Array<Extract<import('./publication-store.js').PublicationPayload, { kind: 'speech' }>> }
 export type PublicationBindingsPort = RoomBindingReadPort & { discover?: import('./binding-discovery.js').BindingDiscovery; readMoteReply?(operationId: string): MoteReplyPublication | null }
@@ -696,7 +728,8 @@ export class PublicationHost implements ConnectionDeliveryPort {
     }
     return result
   }
-  private async gapUnits(lane: Lane, gap: import('@agentmux/core/connections').ConnectionDeliveryGap): Promise<ConversationUnit[]> {
+  private async gapUnits(lane: Lane, gaps: readonly ConnectionDeliveryGap[]): Promise<ConversationUnit[]> {
+    const gap = gaps[0]!
     const binding = lane.binding, reference = { hostId: binding.executionHostId, agentSessionId: binding.agentSessionId }, signal = lane.abort.signal
     let cursor: string | undefined, pending: JsonReadAssembly | undefined
     const units: ConversationUnit[] = []
@@ -716,7 +749,8 @@ export class PublicationHost implements ConnectionDeliveryPort {
           if (pending) throw Error('Original part fragments are incomplete')
           if (!units.length) {
             const failure = page.coverage.flatMap(c => c.gaps).find(g => g.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
-            if (failure) this.store.versionUnavailable(binding, gap, failure.code)
+            if (failure && !signal.aborted && this.authorized(binding))
+              for (const target of gaps) this.store.versionUnavailable(binding, target, failure.code)
           }
           return units
         }
@@ -727,12 +761,12 @@ export class PublicationHost implements ConnectionDeliveryPort {
     } finally { await this.releaseRead(binding, reading) }
   }
   /** One cancellable related journal read cannot hold this Binding's ordinary speech lane. */
-  private recoverOriginalMessages(lane: Lane, adapter: PublicationAdapter, gap: import('@agentmux/core/connections').ConnectionDeliveryGap): void {
+  private recoverOriginalMessages(lane: Lane, adapter: PublicationAdapter, gap: ConnectionDeliveryGap): void {
     if (lane.originalReading) return
     const binding = lane.binding, signal = lane.abort.signal
     let recovered = false
     lane.originalReading = Promise.resolve().then(async () => {
-      for (const unit of await this.gapUnits(lane, gap)) {
+      for (const unit of await this.gapUnits(lane, [gap])) {
         const originals = await this.originalMessages(binding, [unit], signal)
         signal.throwIfAborted()
         this.store.recoverOriginalMessages(binding, gap, unit, originals.get(unit.event.id) ?? [], () => this.authorized(binding), adapter.fragmentBytesFor?.(binding) ?? adapter.fragmentBytes, adapter.fragmentText ? (payload, speaker, originalMessage) => adapter.fragmentText!(payload, binding, speaker, originalMessage) : undefined)
@@ -749,6 +783,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
     if (active.size >= 4) return
     const gaps = this.store.recoverableGaps(binding, lane.gapAfter ?? 0)
     if (!gaps.length) { delete lane.gapAfter; return }
+    const batches = new Map<string, ReturnType<typeof originalPartBatch>>()
     for (const { ordinal, gap } of gaps) {
       if (!gap.anchor || signal.aborted || !this.authorized(binding)) continue
       if (gap.code === 'PUBLICATION_A2A_ORIGINAL_UNAVAILABLE') {
@@ -759,11 +794,20 @@ export class PublicationHost implements ConnectionDeliveryPort {
       if (!gap.part) continue
       const key = JSON.stringify([publicationPartKey(gap.part), gap.part.recordRevision])
       if (active.has(key)) continue
+      const origin = JSON.stringify([gap.anchor, gap.event])
+      const batch = batches.get(origin) ?? originalPartBatch(targets => this.gapUnits(lane, targets))
+      batches.set(origin, batch)
+      batch.gaps.push(gap)
+      const selector = gap.part.selector
+      if (selector.kind === 'native-part') batch.pending.add(selector.partIndex)
       let progressed = false
       const work = Promise.resolve().then(async () => {
-        for (const unit of await this.until(this.gapUnits(lane, gap), signal)) {
+        signal.throwIfAborted()
+        for (const unit of await this.until(batch.units(), signal)) {
           const speakers = await this.speakers(reference, [unit], signal)
+          signal.throwIfAborted()
           const resolved = await this.until(this.resolve(reference, [unit], signal, binding, adapter, gap.part), signal)
+          if (batch.gaps.length > 1 && selector.kind === 'native-part') await batch.inOrder(selector.partIndex)
           signal.throwIfAborted()
           const questions = adapter.questionActions ? this.options.permissions?.questions?.(binding, [unit]) : undefined
           progressed = this.store.recoverPart(binding, gap, unit, resolved, () => this.authorized(binding), adapter.fragmentBytesFor?.(binding) ?? adapter.fragmentBytes, adapter.fragmentText ? (payload, speaker, originalMessage) => adapter.fragmentText!(payload, binding, speaker, originalMessage) : undefined, speakers.get(unit.event.id), adapter.replyMetadata, questions) || progressed
