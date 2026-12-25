@@ -84,6 +84,10 @@
 .team-calendar__who { display: flex; align-items: center; gap: 4px; font-size: var(--fs-micro); color: var(--target, var(--text-2)); }
 .team-calendar__who time { font-weight: 620; }
 .team-calendar__who span, .team-calendar__event strong, .team-calendar__bucket strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Clip from the start of numbered labels. The inner bdi keeps the title's own reading order. */
+.team-calendar :is(.team-calendar__bucket, .team-calendar__previews) .team-calendar__numbered {
+  direction: rtl; text-align: left; margin-inline: -3px;
+}
 .team-calendar__previews { display: grid; gap: 3px; }
 .aw-board .team-calendar .team-calendar__previews button { min-height: 20px; padding-block: 1px; font-size: var(--fs-micro); }
 .aw-board .team-calendar .team-calendar__agenda .team-calendar__event {

@@ -378,6 +378,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     ...(configurationPath ? { settingsResources: createHostSettingsResourceRead(configurationPath), appearance: createHostAppearanceObservation(configurationPath) } : {}),
     ...content,
     ...(automation ? { automation: createAutomationPort({ progress: automation.progress, store: automation.store,
+      readLocalAgentDisplayNames: () => spatialState.readLocalAgentDisplayNames(),
       readAgentIdentity: id => originalRuntime().client.readAgentIdentity(id),
       ...(userContext && { readSharing: userContext.readSharing }) }),
       progress: { call: automation.progress.callProgress.bind(automation.progress) }, schedules: automation.progress, automaticInput: automation.automaticInput } : {}),

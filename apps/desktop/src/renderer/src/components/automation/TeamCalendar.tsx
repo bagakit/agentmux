@@ -175,7 +175,9 @@ export function TeamCalendar({ calendar, rows, missingCalendars, now, partial, l
     return <>
       <span className="team-calendar__who"><time>{clock.format(slot.at)}</time>{!link && <><Target size={12} aria-hidden />
         <span>{row.target.label}</span></>}</span>
-      <strong>{row.title}</strong>
+      {/-\d{2,}$/u.test(row.title)
+        ? <strong className="team-calendar__numbered" title={row.title}><bdi>{row.title}</bdi></strong>
+        : <strong>{row.title}</strong>}
       {row.assignment && <small>{row.assignment.kind === 'direct' ? 'Direct assignment' : 'Group assignment'}</small>}
       {slot.repeat && slot.repeat.count > 1 && <small>×{slot.repeat.count}</small>}
       {status !== 'Planned' && status !== 'Next due' && <small>{status}</small>}

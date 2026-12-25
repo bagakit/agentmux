@@ -45,7 +45,7 @@ type SpatialZone = AgentMuxSpatialGraph['zones'][number];
 type SpatialSpace = AgentMuxSpatialGraph['spaces'][number];
 type SpatialRegion = AgentMuxSpatialGraph['regions'][number];
 type SpatialIndexCache<T> = { current?: { stamp: string; load: Promise<T> } | undefined };
-type NameSnapshot = { stamp: string; labels: AgentMuxDisplayLabelDocument['labels'];
+type NameSnapshot = { stamp: string; nonlocal: Set<string>; labels: AgentMuxDisplayLabelDocument['labels'];
   all: AgentMuxNameChangeRecord[]; byTarget: Map<string, AgentMuxNameChangeRecord[]> };
 type SpaceAgentSnapshot = {
   spaces: Map<string, SpatialSpace>; zones: Map<string, SpatialZone>; bindings: Set<string>;
@@ -811,7 +811,7 @@ export class AgentMuxSpatialStateStore {
     });
   }
   /** Current labels and history share the same validated file. Retain no unrelated layout. */
-  private async readNames<T>(select: (snapshot: NameSnapshot) => T): Promise<T> {
+  private async readNames<T>(select: (snapshot: NameSnapshot, stable: boolean) => T): Promise<T> {
     const page = await this.readIndexed(this.names, async file => {
       const { graph } = this.decode(await file.readFile('utf8'));
       // decode already validated the original document. Never expose its records to callers.
@@ -822,18 +822,32 @@ export class AgentMuxSpatialStateStore {
         if (group) group.push(record);
         else byTarget.set(key, [record]);
       }
-      return { labels: document?.labels ?? {}, all, byTarget, stamp: spatialFileStamp(await file.stat({ bigint: true })) };
-    }, snapshot => ({ value: structuredClone(select(snapshot)) }));
+      const nonlocal = new Set<string>();
+      for (const region of graph.regions) {
+        if (region.kind === 'agent' && region.agentSessionId && region.execution?.hostId !== 'local')
+          nonlocal.add(region.agentSessionId);
+      }
+      return { nonlocal, labels: document?.labels ?? {}, all, byTarget, stamp: spatialFileStamp(await file.stat({ bigint: true })) };
+    }, (snapshot, stable) => ({ value: select(snapshot, stable) }));
     if (page) return page.value;
     await this.missingSpatialState();
     return this.absentState();
   }
+  /** Resolve one page of original local Session names from the same file revision.
+   * A retained label can outlive its view. A conflicting live route makes it unusable.
+   * Only immutable strings escape, never the layout, label objects or name history. */
+  async readLocalAgentDisplayNames(): Promise<(agentSessionId: string) => string | undefined> {
+    return this.readNames(({ labels, nonlocal }, stable) => id => {
+      if (!stable || nonlocal.has(id)) return undefined;
+      return labels[nameTargetKey({ kind: 'agent-session', id })]?.value ?? undefined;
+    });
+  }
   async readAgentDisplayLabel(agentSessionId: string) {
     const key = nameTargetKey({ kind: 'agent-session', id: agentSessionId });
-    return this.readNames(snapshot => snapshot.labels[key] ?? null);
+    return this.readNames(snapshot => structuredClone(snapshot.labels[key] ?? null));
   }
   private async readNameHistory<T>(target: AgentMuxNameTarget | undefined, select: (records: AgentMuxNameChangeRecord[]) => T): Promise<T> {
-    return this.readNames(snapshot => select(target ? snapshot.byTarget.get(nameTargetKey(target)) ?? [] : snapshot.all));
+    return this.readNames(snapshot => structuredClone(select(target ? snapshot.byTarget.get(nameTargetKey(target)) ?? [] : snapshot.all)));
   }
   async listNameChanges(target?: AgentMuxNameTarget, limit = 50): Promise<AgentMuxNameChangeRecord[]> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) invalid('Name history limit must be between 1 and 1000.');

@@ -3,8 +3,11 @@ import { selectAutomationPage, type Boundary, type Candidate } from '@agentmux/a
 import { AgentMuxError, automationHomeRef, canForecastSchedule, continuousProgressRequestDigest as digest, isAgentSchedule, mintObjectId, projectScheduleOccurrences,
   type ContinuousProgressLoop, type ContinuousProgressScheduler, type AutomationHook, type AutomationHookRule } from '@agentmux/core'
 import type { HookSubscription } from './context/store.js'
+import { automationDefaultName } from './automation-default-name.js'
 
 export type TimingSource = Pick<ContinuousProgressScheduler, 'get' | 'lastSavedOrdinal' | 'savedLoopIdAt' | 'scheduleCandidates'>
+  & Partial<Pick<ContinuousProgressScheduler, 'automationNameIndex'>>
+type SessionName = (agentSessionId: string) => string | undefined
 export type ReadSharing = (after: string, subscriptionId?: string) => {
   items: { subscription: HookSubscription; hook: AutomationHook }[]
   next: string | null
@@ -69,12 +72,17 @@ function duration(ms: number): string {
   return [h && h + ' h', m && m + ' min', s && s + ' s'].filter(Boolean).join(' ')
 }
 
-// A title describes the original public timing rule, never the private message,
-// a storage position, an execution path or a moving countdown.
-function timingTitle(loop: ContinuousProgressLoop, calendarTime: string): string {
+// Only the saved execution Session owns this name. A creator, successor,
+// remote namesake or the coordinator of a Mote assignment cannot supply it.
+function timingTitle(loop: ContinuousProgressLoop, calendarTime: string, timing: TimingSource, sessionName?: SessionName): string {
   const schedule = isAgentSchedule(loop)
   if (schedule && loop.displayTitle) return loop.displayTitle
   if (loop.subscription?.definition.title) return firstLine(loop.subscription.definition.title)
+  if (sessionName && loop.hostId === hostId && loop.agentSessionId && !loop.moteWork) {
+    const label = sessionName(loop.agentSessionId)
+    const title = label && automationDefaultName(loop, label, timing.automationNameIndex?.(loop.loopId))
+    if (title) return title
+  }
   const category = loop.taskSource?.kind === 'goal' ? 'Goal supervision' : loop.managedSource ? 'Mote heartbeat'
     : loop.checkIn ? 'Quiet follow-up' : loop.moteWork?.kind === 'group' ? 'Group assignment'
     : loop.moteWork?.kind === 'direct' ? 'Private assignment' : !schedule ? 'Continuous progress' : undefined
@@ -98,7 +106,7 @@ function named(row: Row, titles?: Titles): Row {
   return row
 }
 
-function timingRow(loop: ContinuousProgressLoop, now: number): Row {
+function timingRow(loop: ContinuousProgressLoop, now: number, timing: TimingSource, sessionName?: SessionName, titles?: Titles): Row {
   const ref = reference(loop)
   const goalId = loop.taskSource?.kind === 'goal' ? loop.taskSource.goalId : undefined
   const spaceId = loop.moteWork?.mote.spaceId ?? loop.threadSpace?.spaceId
@@ -124,7 +132,8 @@ function timingRow(loop: ContinuousProgressLoop, now: number): Row {
   const actions = ['inspect']
   if (!loop.managedSource && !goalId) actions.push('manage')
   for (const action of ['pause','resume-schedule'] as const) if (assess(loop, action, now).eligibility === 'ready') actions.push(action)
-  return { ref, target, title: timingTitle(loop, calendarTime), ruleLabel,
+  const title = titles?.size ? titles.get(automationRuleKey(ref)) : undefined
+  return { ref, target, title: title ?? timingTitle(loop, calendarTime, timing, sessionName), ruleLabel,
     origin, basis: basis(loop), state: loop.status, actions, targetHostId: loop.hostId,
     ...(loop.agentSessionId && { agentSessionId: loop.agentSessionId }), ...(homeRef && { homeRef }), ...(goalId && { goalId }),
     ...(issue && { issue }),
@@ -193,7 +202,7 @@ export class AutomationCatalog {
   constructor(private readonly timing: () => TimingSource | undefined, private readonly sharing?: ReadSharing) {}
 
   /** Resolve the original reference without reading activity or projecting occurrences. */
-  current(ref: RuleRef, asOf: number, saved: (id: string) => ContinuousProgressLoop | undefined): Row | undefined {
+  current(ref: RuleRef, asOf: number, saved: (id: string) => ContinuousProgressLoop | undefined, sessionName?: SessionName): Row | undefined {
     if (ref.kind === 'event' || ref.kind === 'recording') {
       if (!this.sharing) return
       const query = { scope: { kind: 'authorized' }, view: 'all', kind: ref.kind } as const
@@ -202,12 +211,14 @@ export class AutomationCatalog {
       return
     }
     const id = ref.kind === 'schedule' ? ref.scheduleId : ref.kind === 'progress' ? ref.loopId : ref.sourceRef
-    const loop = this.timing()?.get(id)
+    const timing = this.timing()
+    if (!timing) return
+    const loop = timing.get(id)
     const durable = loop && saved(id)
-    if (loop && durable && basis(loop) === basis(durable)) return timingRow(durable, asOf)
+    if (loop && durable && basis(loop) === basis(durable)) return timingRow(durable, asOf, timing, sessionName)
   }
 
-  list(actor: string, query: Query, asOf: number, titles?: Titles): Page {
+  list(actor: string, query: Query, asOf: number, titles?: Titles, sessionName?: SessionName): Page {
     const { cursor, ...filter } = query
     const binding = digest([actor, filter])
     const previous = cursor ? this.cursors.get(cursor) : undefined
@@ -228,7 +239,7 @@ export class AutomationCatalog {
           const scope = query.scope.kind === 'agent' ? { targetAgentId: query.scope.id } : {}
           for (const { record, ordinal } of timing.scheduleCandidates(scope, start ? Number(start.slice(2)) : -1, through)) {
             if (query.kind && reference(record).kind !== query.kind) continue
-            const row = named(timingRow(record, asOf), titles)
+            const row = timingRow(record, asOf, timing, sessionName, titles)
             const candidate: Candidate = { position: '0:' + String(ordinal).padStart(16, '0'), row }
             if (query.window && row.ref.kind === 'schedule') candidate.project = window => {
               const work = record.moteWork

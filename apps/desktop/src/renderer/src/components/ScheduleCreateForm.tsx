@@ -193,7 +193,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
     <label>Message<ComposerTextarea syntax="markdown" aria-label="Arranged message" rows={calendarEditor ? 2 : 3} value={form.prompt} disabled={locked}
       placeholder={mote ? 'What should this Mote do?' : calendarEditor ? 'What should this discussion do?' : undefined} onValueChange={prompt => update({ prompt })} /></label>
     <label>Title (optional)
-      <TextInput aria-label="Arrangement title" placeholder="Review release risks" aria-describedby={titleHint} aria-invalid={titleInvalid || undefined}
+      <TextInput aria-label="Arrangement title" placeholder={mote ? 'Review release risks' : 'Auto-name by Agent and task type'} aria-describedby={titleHint} aria-invalid={titleInvalid || undefined}
         value={form.displayTitle ?? ''} disabled={locked} onChange={event => update({ displayTitle: event.target.value })} />
       <span id={titleHint} className="continuous-progress-control__help">Visible in Automation and the team calendar. Up to 80 characters.</span>
     </label>

@@ -1,6 +1,6 @@
-import type { AutomationMethod, AutomationParamsMap, AutomationResultMap, BatchPreview } from '@agentmux/automation'
+import type { AutomationMethod, AutomationParamsMap, AutomationResultMap, BatchPreview, RuleRef } from '@agentmux/automation'
 import { AutomationPlans, type Selection } from '@agentmux/automation/runtime'
-import { AgentMuxError, continuousProgressRequestDigest as digest, mintObjectId, type AgentMuxClient, type AgentMuxRpcCallContext, type AutomationPort } from '@agentmux/core'
+import { AgentMuxError, continuousProgressRequestDigest as digest, mintObjectId, type AgentMuxClient, type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore, type AutomationPort } from '@agentmux/core'
 import { AutomationBatches, type BatchMutation } from './automation-batches.js'
 import { AutomationCatalog, executionTarget, qualify, type ReadSharing } from './automation-catalog.js'
 import type { ContinuousProgressLoopManager } from './continuous-progress-loop-manager.js'
@@ -11,6 +11,7 @@ type Options = {
   store: ContinuousProgressLoopStore
   readSharing?: ReadSharing
   readAgentIdentity?: AgentMuxClient['readAgentIdentity']
+  readLocalAgentDisplayNames?: AgentMuxSpatialStateStore['readLocalAgentDisplayNames']
   now?: () => number
 }
 
@@ -18,11 +19,15 @@ function changed(): never {
   throw new AgentMuxError('Inspect the original Automation item and preview again.', 'SCHEDULE_REVISION_CONFLICT')
 }
 
-export function createAutomationPort({ progress, store, readSharing, readAgentIdentity, now = Date.now }: Options): AutomationPort {
+export function createAutomationPort({ progress, store, readSharing, readAgentIdentity, readLocalAgentDisplayNames, now = Date.now }: Options): AutomationPort {
   const timing = () => progress.timingSource()
   const catalog = new AutomationCatalog(timing, readSharing)
   const plans = new AutomationPlans('local', mintObjectId, now)
   const batches = new AutomationBatches(store)
+  async function readSessionNames(kind?: RuleRef['kind']) {
+    if (kind === 'event' || kind === 'recording') return
+    try { return await readLocalAgentDisplayNames?.() } catch { return undefined }
+  }
   function read({ ref }: BatchPreview['items'][number]) {
     if (ref.hostId !== 'local') return
     if (ref.kind === 'schedule') return timing()?.get(ref.scheduleId)
@@ -40,8 +45,10 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
       await authorize()
       const run = async () => {
         if (method === 'automation.list') {
-          const titles = await store.titles.read().catch(() => undefined)
-          const page = catalog.list(actor, params as AutomationParamsMap['automation.list'], now(), titles)
+          const query = params as AutomationParamsMap['automation.list']
+          const [titles, sessionName] = await Promise.all([store.titles.read().catch(() => undefined),
+            query.scope.kind === 'thread' ? undefined : readSessionNames(query.kind)])
+          const page = catalog.list(actor, query, now(), titles, sessionName)
           if (!titles) page.coverage.push({ source: 'titles', state: 'partial', issue: 'automation-titles-unconfirmed' })
           else if (store.hasWriter) for (const row of page.rows) row.actions = [...row.actions, 'rename']
           const sessions = new Map<string, string | undefined>()
@@ -66,7 +73,13 @@ export function createAutomationPort({ progress, store, readSharing, readAgentId
         }
         if (method === 'automation.rename') {
           const input = params as AutomationParamsMap['automation.rename']
-          return store.titles.rename(actor, input, saved => catalog.current(input.ref, now(), saved), authorize)
+          // Re-read inside the original writer queue so a name changed since
+          // listing (or while waiting for a write) cannot satisfy expectedTitle.
+          let sessionName: Awaited<ReturnType<typeof readSessionNames>>
+          return store.titles.rename(actor, input, saved => catalog.current(input.ref, now(), saved, sessionName), async () => {
+            sessionName = await readSessionNames(input.ref.kind)
+            await authorize()
+          })
         }
         if (method === 'automation.batch.preview') {
           const input = params as BatchPreview

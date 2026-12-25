@@ -223,6 +223,26 @@ export function isAgentSchedule(loop: Pick<ContinuousProgressLoop, 'calendar' | 
   return loop.calendar !== undefined || loop.afterMs !== undefined || loop.everyMs !== undefined
 }
 
+export type AutomationNameKind = 'once' | 'calendar' | 'loop' | 'progress' | 'heartbeat' | 'check-in' | 'goal' | 'group' | 'direct'
+
+/** Existing Agent-created calendar rules use their original civil time instead of a number. */
+export function usesAutomationCalendarCaption(loop: Readonly<ContinuousProgressLoop>): loop is Readonly<ContinuousProgressLoop> & {
+  calendar: AgentScheduleCalendar; createdByAgent: ScheduleCreator; checkIn?: never; displayTitle?: never; subscription?: never
+} {
+  return !!loop.createdByAgent && !!loop.calendar && !loop.checkIn && loop.displayTitle === undefined && !loop.subscription
+}
+
+/** Stable rule family for public naming, independent of delivery state or message text. */
+export function automationNameKind(loop: Readonly<ContinuousProgressLoop>): AutomationNameKind {
+  if (loop.taskSource?.kind === 'goal') return 'goal'
+  if (loop.managedSource) return 'heartbeat'
+  if (loop.checkIn) return 'check-in'
+  if (loop.moteWork?.kind === 'group' || loop.moteWork?.kind === 'direct') return loop.moteWork.kind
+  if (loop.afterMs !== undefined || loop.calendar?.kind === 'once') return 'once'
+  if (loop.calendar) return 'calendar'
+  return loop.everyMs !== undefined ? 'loop' : 'progress'
+}
+
 export type ContinuousProgressSchedulerOptions = {
   now?: () => number
   id?: () => string
@@ -262,6 +282,8 @@ export class ContinuousProgressScheduler {
   private readonly targetLoops = new Map<string, ScheduleOrder>()
   private readonly agentLoops = new Map<string, ScheduleOrder>()
   private readonly creationLoops = new Map<string, ScheduleOrder>()
+  private readonly unnamedLoops = new Map<string, ScheduleOrder>()
+  private readonly nameIndexes = new Map<string, number>()
   private order: ScheduleOrder = new Map()
   private readonly orderedIndexes = new WeakMap<ScheduleOrder, SchedulePosition[]>()
 
@@ -281,6 +303,8 @@ export class ContinuousProgressScheduler {
     this.creationLoops.clear()
     this.sourceLoops.clear()
     this.scheduledLoops.clear()
+    this.unnamedLoops.clear()
+    this.nameIndexes.clear()
     this.order = new Map()
     this.orderedIndexes.set(this.order, [])
     for (const loop of this.loops.values()) {
@@ -338,6 +362,10 @@ export class ContinuousProgressScheduler {
   lastSavedOrdinal(): number { return this.order.size - 1 }
 
   savedLoopIdAt(ordinal: number): string | undefined { return this.ordered(this.order)[ordinal]?.[0] }
+
+  /** One-based position in saved order for rules using a numbered default.
+   * Display overrides belong to the reader and leave the original position occupied. */
+  automationNameIndex(loopId: string): number | undefined { return this.nameIndexes.get(loopId) }
 
   /** Only identity positions are indexed. Callers copy a record after it qualifies for the page. */
   *scheduleCandidates(scope: ContinuousProgressScheduleScope, after: number, through: number):
@@ -428,7 +456,20 @@ export class ContinuousProgressScheduler {
     this.orderedIndexes.delete(index)
   }
 
-  private indexLoop(loop: ContinuousProgressLoop, ordinal: number): void {
+  private nameGroup(loop: ContinuousProgressLoop): string | undefined {
+    if (loop.displayTitle !== undefined || loop.subscription || usesAutomationCalendarCaption(loop)) return undefined
+    const owner = loop.targetAgentId ? 'agent:' + loop.targetAgentId
+      : loop.moteWork ? 'mote:' + this.moteKey(loop.moteWork.mote)
+      : 'session:' + this.targetKey(loop)
+    return automationNameKind(loop) + ':' + owner
+  }
+
+  private renumberGroup(key: string): void {
+    let position = 0
+    for (const [id] of this.ordered(this.unnamedLoops.get(key))) this.nameIndexes.set(id, ++position)
+  }
+
+  private indexLoop(loop: ContinuousProgressLoop, ordinal: number, previous?: ContinuousProgressLoop): void {
     if (loop.status === 'stopped') this.scheduledLoops.delete(loop.loopId)
     else this.scheduledLoops.add(loop.loopId)
     this.addIndex(this.targetLoops, this.targetKey(loop), loop.loopId, ordinal)
@@ -437,6 +478,20 @@ export class ContinuousProgressScheduler {
     this.addIndex(this.directoryLoops, this.directoryKey(loop), loop.loopId, ordinal)
     if (loop.moteWork) this.addIndex(this.moteLoops, this.moteKey(loop.moteWork.mote), loop.loopId, ordinal)
     if (loop.managedSource) this.addIndex(this.sourceLoops, loop.managedSource.sourceId, loop.loopId, ordinal)
+
+    const group = this.nameGroup(loop), former = previous && this.nameGroup(previous)
+    if (group === former) return
+    if (former !== undefined) {
+      this.removeIndex(this.unnamedLoops, former, loop.loopId)
+      this.nameIndexes.delete(loop.loopId)
+      this.renumberGroup(former)
+    }
+    if (group !== undefined) {
+      this.addIndex(this.unnamedLoops, group, loop.loopId, ordinal)
+      // New and restored rules arrive in saved order. A transferred rule can precede existing members.
+      if (previous) this.renumberGroup(group)
+      else this.nameIndexes.set(loop.loopId, this.unnamedLoops.get(group)!.size)
+    }
   }
 
   private setLoop(loop: ContinuousProgressLoop): void {
@@ -461,7 +516,7 @@ export class ContinuousProgressScheduler {
         this.removeIndex(this.sourceLoops, previous.managedSource.sourceId, loop.loopId)
     }
     this.loops.set(loop.loopId, loop)
-    this.indexLoop(loop, this.order.get(loop.loopId)!)
+    this.indexLoop(loop, this.order.get(loop.loopId)!, previous)
   }
 
   create(input: ContinuousProgressTarget & { intervalMs: number; prompt: string; taskSource?: ContinuousProgressTaskSource; operationId?: string; inputEpoch?:string; initialDelivery?: ContinuousProgressLoop['initialDelivery']; creationRequestDigest?: string; goalInstruction?: string; targetAgentId?: string }): ContinuousProgressLoop {
