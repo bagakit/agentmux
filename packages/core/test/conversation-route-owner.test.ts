@@ -29,6 +29,12 @@ function routedEncodings(hostId: string) {
   }
 }
 
+function expectOriginalContribution(page: AgentConversationReadPage) {
+  expect(page.items).toMatchObject([{ kind: 'item', item: { records: [
+    { original: { kind: 'native', item: { id: 'original-record' } } }
+  ] } }])
+}
+
 it('the original Client and publication port retain complete items through inspect and changes routes', async () => {
   const f = await fixture(), signal = new AbortController().signal
   const reference = { ...f.input, hostId: 'selected-route' }
@@ -44,17 +50,19 @@ it('the original Client and publication port retain complete items through inspe
   })
   const checkpoint = await port.checkpoint({ ...reference, nativePosition: 'beginning' }, signal)
   const checkEncodings = routedEncodings(reference.hostId)
-  for (const read of [() => port.inspect(reference, signal), () => port.changes({ ...reference, checkpoint: checkpoint.checkpoint }, signal)]) {
-    const page = await read()
+  const checkRoute = (page: AgentConversationReadPage) => {
     checkEncodings()
-    expect(page.items.length).toBeGreaterThan(0)
-    expect(page.items.every(entry => entry.kind === 'item')).toBe(true)
     expect(page).toMatchObject({ hostId: 'selected-route', sourceHostId: 'local', window: { checkpoint: { hostId: 'selected-route', frontier: { hostId: 'local' } } } })
     expect(page.items, 'Route envelopes must not copy original immutable content').toBe(sourcePage!.items)
     expect(consumeConversationWindowPage(page).kind).toBe('complete')
     expect(digest, 'The real publication consumer must not rehash the original Reader response').not.toHaveBeenCalled()
     expect(Object.isFrozen(page.items)).toBe(true)
+    return page
   }
+  // The first inspect may only carry an opening receipt. Check every envelope, including its continuation.
+  const opened = await settledConversationOpening(async input => checkRoute(await port.inspect(input, signal)), reference)
+  expectOriginalContribution(opened)
+  expectOriginalContribution(checkRoute(await port.changes({ ...reference, checkpoint: checkpoint.checkpoint }, signal)))
   expect(f.controls.every(control => control.mock.calls.length === 0)).toBe(true)
 })
 
@@ -87,24 +95,24 @@ it('the public RPC service retains validated inspect and changes items without r
   vi.spyOn(f.client, 'readConversationChanges').mockImplementation(async (...args) => {
     const page = await changes(...args); original = page; digest.mockClear(); return page
   })
-  const calls = [
-    () => service.call('agent.conversation.inspect', reference),
-    () => service.call('agent.conversation.changes', { ...reference, checkpoint: { ...checkpoint, hostId: reference.hostId } })
-  ]
   const checkEncodings = routedEncodings(reference.hostId)
-  for (const call of calls) {
-    const page = await call()
+  const checkRoute = (page: AgentConversationReadPage) => {
     checkEncodings()
-    expect(page.items.length).toBeGreaterThan(0)
     expect(page).toMatchObject({ hostId: reference.hostId, sourceHostId: 'local', window: { complete: true } })
     expect(digest, 'The public service must reuse the original validated content').not.toHaveBeenCalled()
     expect(page.items).toBe(original!.items)
     expect(consumeConversationWindowPage(page).kind).toBe('complete')
+    return page
   }
+  const opened = await settledConversationOpening(async input => checkRoute(await service.call('agent.conversation.inspect', input)), reference)
+  expectOriginalContribution(opened)
+  const changesInput = { ...reference, checkpoint: { ...checkpoint, hostId: reference.hostId } }
+  expectOriginalContribution(checkRoute(await service.call('agent.conversation.changes', changesInput)))
 })
 
 it('route reuse keeps source, scope, shape and raw accessor validation at the original parser boundary', async () => {
-  const f = await fixture(), original = await f.client.readAgentConversation(f.input)
+  const f = await fixture(), original = await settledConversationOpening(request => f.client.readAgentConversation(request), f.input)
+  expectOriginalContribution(original)
   const input = { ...f.input, hostId: 'selected-route' }, routed = forwardConversationPage(original, input)
   const sourceChanged = { ...routed, sourceHostId: 'foreign-source', window: { ...routed.window,
     checkpoint: { ...routed.window.checkpoint, sourceHostId: 'foreign-source', frontier: { ...routed.window.checkpoint.frontier, hostId: 'foreign-source' } } } }
@@ -127,11 +135,15 @@ it('route expansion reduces the original source budget before accepting its enve
   const f = await fixture('Original larger routed contribution '.repeat(1100))
   const input: ConversationTimelineReadInput = { ...f.input, hostId: 'selected-route', limit: 1, maxBytes: 16_384 }
   const budgets: number[] = [], pages: AgentConversationReadPage[] = []
-  const page = await readRoutedConversation(input, async request => {
-    budgets.push(request.maxBytes!)
-    const source = await f.client.readAgentConversation(request)
-    pages.push(source); return source
-  }, view => f.client.releaseConversationView({ ...f.input, view }))
+  const page = await settledConversationOpening(query => {
+    // Count budget retries within the request that delivers the fragment.
+    budgets.length = 0; pages.length = 0
+    return readRoutedConversation(query, async request => {
+      budgets.push(request.maxBytes!)
+      const source = await f.client.readAgentConversation(request)
+      pages.push(source); return source
+    }, view => f.client.releaseConversationView({ ...f.input, view }))
+  }, input)
   expect(budgets.length, 'The fixture must exercise real route-envelope expansion').toBeGreaterThan(1)
   expect(budgets[1]).toBeLessThan(budgets[0]!)
   expect(page.items).toBe(pages.at(-1)!.items)
