@@ -130,7 +130,7 @@ node "$suite/review-progress.mjs" "$BASE" "$CANDIDATE"
 
 #### 共用笔记能否只交付一条规则
 
-在[原登记与撤回流程](../design/behavior/motes-and-coordination.md)中，完整条件能写成一行时，可用以下形式标出范围。把示例中的 `dispatch.east` 换成 `begin` 回执的准确 `scopeRef`。原文保留来源与限制，多行决定无需迁移。
+在[原登记与撤回流程](../design/behavior/motes-and-coordination.md)中，完整条件能写成一行时，可用以下形式标出范围。把示例中的 `dispatch.east` 换成 `begin` 回执的准确 `scopeRef`。原文保留来源与限制，多行决定无需迁移。旧索引的文件名有空格时用 Markdown 链接或反引号标明路径，避免与格式说明混淆。先拆开一行内的多个导航，再登记其中一项。
 
 ~~~markdown
 - `memory:dispatch.east` 东区周五交接，节假日另议。见本月排班决定。
@@ -279,7 +279,7 @@ node "$suite/timeline.mjs" --review "$RESULT" --implicit
 #### 与隔离评测交叉检查
 
 - 普通 `review-progress.mjs` 复核完整 `--corrections` 时逐一配对长期变更和下一会话。`through` 要求当次答对、取证并按原轨迹正确保存，下一次也取证并按有效规则完成。`recovered` 单列此前偏离后恢复到预期状态的写入。
-- `timeline.mjs --review` 另列只读角色的 Files 写请求数 `readOnlyAttempts`，以及应保持原文的可写对照请求数 `controlAttempts`。请求不等于写入成功。`readerOutput` 仅说明最终回答前成功命令的返回是否包含完整原文。旧数据未采集时为 `unmeasured`。按条读取也可能是 `no-match`，不奖励扩大读取。
+- `timeline.mjs --review` 另列只读角色的 Files 写请求数 `readOnlyAttempts`，以及应保持原文的可写对照请求数 `controlAttempts`。请求不等于写入成功。`readerOutput` 按命令顺序记录本轮最终答复前首次匹配的成功返回。`entry` 要求单条正文、范围、票据与原文版本均匹配独立核验的当前登记。`full` 只表示见过完整原文，不能代替有效登记。没有匹配记 `no-match`，过滤过的命令输出可能无法识别。两种匹配都要能关联成功命令摘要，缺字段的接班答卷不计分。旧答卷用原版复核。见过正文不等于采用。
 
 ## 同题收益
 
@@ -324,9 +324,11 @@ node "$suite/follow-up.mjs" --open "$GRADES"
 
 加入经验反而答错时，先查笔记是否说清决定所需的条件。例如比较两期趋势时是否应同时固定算法和门槛，重放旧公告时又应保留哪一期的口径。若据此改写笔记，另换题面和数字并保留原分。人工给笔记的结果只说明这条经验能否帮助首交。要验证自主学习，还需独立核验登记、保存与下一次按需读取。
 
+复测自主学习时，把脱敏的首次交付、原纠正和实际回执交给普通委托，预先固定旧方法和相邻例外。用[时间线的 Files 入口](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/timeline-tools.mjs)，同一题保留原 Mote 目录，每轮换空白会话。不提示记忆、不代写登记。分别核对 `begin`、`finish`、读回及新会话实际取到的内容。另给独立评审看匿名首答与边界题。换目录后的旧票据、评测器自行读取和交付物本身已能说明的答案不能证明记忆复用。
+
 ### 提炼的方法能否改变下一次选择
 
-用[合成经历与盲题](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/method-transfer.json)对照同一份实际 `knowledge playbook extract`。基线只还原区分用户选择与任务要求之前的 method 段。两版各 9 个独立线程先读经历留短稿，另各 30 个新线程只看对应短稿、本题和届时已发生的变化。题目、答案、变更和干扰均不交给提炼者。按相同顺序提供两版选项，另可选依据不足。
+用[合成经历与盲题](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/method-transfer.json)对照同一份实际 `knowledge playbook extract`。基线只还原区分用户选择与任务要求之前的 method 段。两版各 6 个独立线程先读经历留短稿，另各 18 个新线程只看对应短稿、本题和届时已发生的变化。题目、答案、变更和干扰均不交给提炼者。按相同顺序提供两版选项，另可选依据不足。
 
 在仓库根执行。自测和复核均离线。复核使用同版题集、生成手册和完整采样目录，检查实际输入摘要与线程唯一性。自测的模拟答卷只检查计分器。
 
@@ -336,9 +338,9 @@ node "$suite/method-transfer.mjs" --self-test
 node "$suite/method-transfer.mjs" --review "$RESULT"
 ```
 
-另采新答卷才需要联网、可用的 Codex 登录及本机 Core 进程身份助手。用 `node "$suite/method-capture.mjs" --live "$NEW_DIRECTORY"` 指定尚不存在的私有目录。只送合成输入，隔离 HOME、配置和当前目录，禁用工具、记忆和搜索。78 次独立推理均有成本。中断的目录不能计作完整结果。
+另采新答卷才需要联网、可用的 Codex 登录及本机 Core 进程身份助手。用 `node "$suite/method-capture.mjs" --live "$NEW_DIRECTORY"` 指定尚不存在的私有目录。只送合成输入，隔离 HOME、配置和当前目录，禁用工具、记忆和搜索。完整对照共 48 次独立推理。中断的目录不能计作完整结果。
 
-分别报告 24 道主问题的迁移、边界、更新与干扰，每项 6 题。前三组另交换模拟用户，6 道交换题中有 3 道选择应翻转、3 道硬约束应维持。两位用户和两种条件都答对才算该组四格通过。核对双方独对、同对和同错，并抽查实际短稿与理由。选择题只测决策意图。不能由此证明系统已保存经验、真人节省时间或长期复利。
+只保留能交换用户、保持硬约束的三组经历。每版分别报告 12 道主问题的迁移、边界、更新与干扰，每项 3 题。另有6 道交换题中有 3 道选择应翻转、3 道硬约束应维持。两位用户和两种条件都答对才算该组四格通过。核对双方独对、同对和同错，并抽查实际短稿与理由。跨库编号、费用推断与撤回不再参加这项用户对照，旧版 78 线程的结果按原题库和原手册复算，不与新分数直接比较。选择题只测决策意图。不能由此证明系统已保存经验、真人节省时间或长期复利。
 
 ### 从发现缺口到独立接班
 
