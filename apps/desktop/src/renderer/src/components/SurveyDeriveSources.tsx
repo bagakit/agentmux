@@ -1,0 +1,105 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { AgentMuxSurveyPageReference } from '@agentmux/core/control'
+import { useAppStore } from '../store'
+import { openOriginalReply, readQueryReply, type Reading } from '../lib/focus-replies'
+import type { QueryRecipient } from '../lib/focus-query-rounds'
+import type { SurveyDeriveSubmission } from '../lib/survey-derive'
+import { surveyCitations, surveyDerivePage, type SurveyDeriveSource } from '../lib/survey-derive-source'
+import { surveyPageTitle } from '../lib/survey-page-labels'
+import '../styles/survey-derive-sources.css'
+
+type Props = {
+  submission: SurveyDeriveSubmission
+  recipient?: QueryRecipient | undefined
+  onPage(page: AgentMuxSurveyPageReference): void
+}
+type Follow = (source: SurveyDeriveSource) => void
+
+function sourceName(source: SurveyDeriveSource) {
+  const title = surveyPageTitle(source.page.page)
+  return source.label ? title + ' · ' + source.label : title
+}
+
+export function SurveyDeriveSources({ submission, recipient, onPage }: Props) {
+  const [missing, setMissing] = useState<SurveyDeriveSource>()
+  const { target, sources, delivery } = submission
+  const input = recipient?.input, agent = recipient?.agent
+  // The delivery owner withdraws the recipient after an edit. Never carry a pinned
+  // reply from another read or accept a queue acknowledgement as response evidence.
+  const confirmed = recipient?.receipt !== 'Edited in queue' && recipient?.receipt !== 'Not queued' &&
+    input?.runId && input.operationId === delivery?.operationId &&
+    (!delivery.runId || delivery.runId === input.runId) && agent?.sid === target.sessionId &&
+    agent.contextId === target.presentationSessionId && agent.hostId === target.hostId && agent.runtimeId === target.runtimeId
+  function follow(source: SurveyDeriveSource) {
+    const page = surveyDerivePage(source, useAppStore.getState().tabs)
+    setMissing(page ? undefined : source)
+    if (page) onPage(page)
+  }
+  return <section className="survey-derive-references" aria-label="Request sources">
+    {confirmed && recipient ? <Reply key={JSON.stringify([agent.hostId, agent.runtimeId, agent.sid, agent.contextId, input.operationId, input.runId])}
+      submission={submission} recipient={recipient} follow={follow} /> : null}
+    <strong>Sources</strong>
+    {missing && sources.includes(missing) ? <p role="status">The original page [{missing.material.index}] changed or is unavailable. Review the saved material below.</p> : null}
+    <ol>{sources.map(source => {
+      const { index, excerpt, url } = source.material
+      return <li key={index}>
+        <button type="button" className="survey-derive-source" onClick={() => follow(source)}
+          title={sourceName(source)} aria-label={'Show source [' + index + '] ' + sourceName(source)}>
+          <span>[{index}]</span><span className="survey-derive-name">{surveyPageTitle(source.page.page)}</span>
+          {source.label ? <small>{source.label}</small> : null}
+        </button>
+        <details>
+          <summary>{excerpt ? 'Link and excerpt' : 'Link'}</summary>
+          <div>{url}</div>
+          {excerpt ? <p>{excerpt}</p> : null}
+        </details>
+      </li>
+    })}</ol>
+  </section>
+}
+
+function Reply({ submission, recipient, follow }: {
+  submission: SurveyDeriveSubmission; recipient: QueryRecipient; follow: Follow
+}) {
+  // One bounded read per original operation and explicit refresh, while this panel is open.
+  const [request] = useState<QueryRecipient>(() => ({ agent: recipient.agent, receipt: recipient.receipt, input: recipient.input! }))
+  const [attempt, refresh] = useState(0)
+  const [reading, setReading] = useState<Reading>({ state: 'checking' })
+  const [issue, setIssue] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    const update = (next: Reading) => { if (!controller.signal.aborted) setReading(next) }
+    void readQueryReply(request, [], controller.signal).then(update, () => update({ state: 'unavailable' }))
+    return () => controller.abort()
+  }, [request, attempt])
+  const answer = reading.state === 'reply' ? reading : undefined
+  const { citations, sources } = submission
+  const matches = useMemo(() => answer && citations ? surveyCitations(answer.text, sources) : [], [answer, citations, sources])
+  if (!answer) return <div className="survey-derive-check">
+    {reading.state === 'checking' ? <span role="status">Checking for a reply…</span> : <>
+      <span role="status">{reading.state === 'ambiguous' ? 'Could not match a reply to this request.' : 'No verified reply yet.'}</span>
+      <button type="button" onClick={() => { setReading({ state: 'checking' }); refresh(n => n + 1) }}>Check reply</button>
+    </>}
+  </div>
+  const parts: ReactNode[] = []
+  let cursor = 0
+  for (const { offset, token, source } of matches) {
+    parts.push(answer.text.slice(cursor, offset), <button type="button" key={offset} className="survey-derive-citation"
+      title={sourceName(source)} aria-label={'Show source ' + token + ' ' + sourceName(source)} onClick={() => follow(source)}>{token}</button>)
+    cursor = offset + token.length
+  }
+  parts.push(answer.text.slice(cursor))
+  return <div className="survey-derive-answer">
+    <div className="survey-derive-check"><strong>Agent reply</strong>
+      <button type="button" onClick={() => {
+        setIssue('')
+        void openOriginalReply(request.agent, [], answer.location.record).then(result => {
+          if (result?.kind === 'unavailable') setIssue(result.message)
+        }, () => setIssue('Could not open the original reply. Try again in the conversation.'))
+      }}>View in conversation</button>
+    </div>
+    {issue ? <p role="status">{issue}</p> : null}
+    <p>{parts}</p>
+    {citations && !matches.length ? <small>No matching citations. Review the sources below.</small> : null}
+  </div>
+}
