@@ -20,9 +20,9 @@ import { createHostMotePresence } from '../src/mote-presence.js'
 const source = { adapterId: 'example', accountId: 'person', channelId: 'design' }
 const ref = { subscriptionId: 'design-review' }
 const loader = new URL('../../../packages/core/test/fixtures/agent-takeover-source-loader.mjs', import.meta.url)
-type ReadMethod = 'context.sources' | 'context.item' | 'context.history' | 'context.events' | 'context.resolve' | 'context.search'
+type ContextCliMethod = 'context.sources' | 'context.item' | 'context.history' | 'context.events' | 'context.resolve' | 'context.search' | 'context.scan' | 'context.commit-scan'
 
-async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts' | 'structuredParts' | 'inlineReactions' | 'messagePresentation'>) {
+async function privateMainFixture(display?: Pick<UserContextChannel, 'messageParts' | 'structuredParts' | 'inlineReactions' | 'messagePresentation'>) {
   const owner = await createMoteInputFixture()
   onTestFinished(owner.close)
   const { root, spatial, coreClients } = owner
@@ -50,18 +50,6 @@ async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts
     agentAudience: async () => connections, channels: [{ adapterId: source.adapterId, account: async () => source.accountId,
       capabilities: display?.inlineReactions ? ['history', 'automation', 'message-reactions'] : ['history', 'automation'], collect, send: unexpected, ...display }] })
   onTestFinished(() => context.close())
-  const server = new AgentMuxControlServer({ socketPath: join(root, 'reading.sock'), coreClients,
-    userContext: context.owner, automationHooks: context.automationHooks })
-  await server.start()
-  onTestFinished(() => server.stop())
-  const endpoint = { transport: 'unix' as const, path: server.path }
-  const user = await connectAgentMuxRpc({ endpoint })
-  onTestFinished(() => user.dispose())
-  await user.call('context.source', { source, enabled: true, retention: 'full' })
-  await user.call('context.subscribe', { ...ref, target, source, userId: 'local' })
-  await user.call('automation.hook', { ...ref, target, enabled: true })
-  expect((await user.call('context.events', ref)).events).toEqual([])
-
   owner.idle()
   const provider = owner.client.providers.get('codex')
   owner.client.providers.replace({ ...provider, observeSessionStatus: async observer => {
@@ -75,16 +63,51 @@ async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts
   const schedules = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(root, 'loops.json')),
     (...args) => deliverContinuousProgress(runtime, ...args), () => now, runtime.observeContinuousProgress, runtime)
   onTestFinished(() => schedules.stop())
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'reading.sock'), coreClients,
+    schedules, userContext: context.owner, automationHooks: context.automationHooks })
+  await server.start()
+  onTestFinished(() => server.stop())
+  const endpoint = { transport: 'unix' as const, path: server.path }
+  const user = await connectAgentMuxRpc({ endpoint })
+  onTestFinished(() => user.dispose())
+  function run<Method extends ContextCliMethod>(method: Method, input: UserContextParamsMap[Method], session?: string) {
+    const env = objectCliEnvironment(root, { HOME: root, TMPDIR: root, NODE_OPTIONS: '--experimental-transform-types --no-warnings',
+      ...(session && { AGENTMUX_AGENT_SESSION_ID: session, AGENTMUX_AGENT_CAPABILITY: owner.capability }) })
+    return runSourceObjectCli(['--endpoint', 'unix:' + server.path, ...method.split('.'), '--input', '-'],
+      env, JSON.stringify(input), 30_000, loader)
+  }
+  async function cli<Method extends ContextCliMethod>(method: Method, input: UserContextParamsMap[Method], session?: string): Promise<UserContextResultMap[Method]> {
+    const reply = await run(method, input, session)
+    expect(reply.code, reply.stderr + reply.stdout).toBe(0)
+    const envelope = JSON.parse(reply.stdout)
+    expect(envelope).toMatchObject({ ok: true, operation: method })
+    return envelope.result
+  }
+  const check = async (at: number) => {
+    now = at
+    await schedules.check(now)
+  }
+  return { owner, target, configurationPath, files, main, schedules, context, check, endpoint, cli, run, user, collect, unexpected }
+}
+
+async function heartbeatFixture(display?: Parameters<typeof privateMainFixture>[0]) {
+  const { owner, target, configurationPath, files, main, schedules, context, check, endpoint, cli, run, user, collect, unexpected } =
+    await privateMainFixture(display)
+  const { spatial, coreClients } = owner
+  await user.call('context.source', { source, enabled: true, retention: 'full' })
+  await user.call('context.subscribe', { ...ref, target, source, userId: 'local' })
+  await user.call('automation.hook', { ...ref, target, enabled: true })
+  expect((await user.call('context.events', ref)).events).toEqual([])
+
   const presence = createHostMotePresence({ configurationPath, spatial, files, main, schedules,
     clients: coreClients, contextHeartbeat: context.heartbeat })
   onTestFinished(() => presence.dispose())
   await presence.start()
-  await schedules.check(now)
+  await check(1)
   const original = presence.read(target)
   expect(original).toMatchObject({ status: 'active', schedule: { agentSessionId: 'primary' } })
-  now = original.schedule!.nextCheckAt
-  await schedules.check(now)
-  await schedules.check(now + 1)
+  await check(original.schedule!.nextCheckAt)
+  await check(original.schedule!.nextCheckAt + 1)
   const sent = schedules.inspectLoop(original.schedule!.loopId)!
   expect(sent, sent.lastDecision).toMatchObject({ lastOutcome: 'sent', lastInputRef: { inputKey: { agentSessionId: 'primary' } } })
   const { agentSessionId, submissionId } = sent.lastInputRef!.inputKey
@@ -95,21 +118,82 @@ async function heartbeatFixture(display?: Pick<UserContextChannel, 'messageParts
   const agent = await connectAgentMuxRpc({ endpoint, credentials: { agentSessionId, capability: owner.capability } })
   onTestFinished(() => agent.dispose())
 
-  function run<Method extends ReadMethod>(method: Method, input: UserContextParamsMap[Method], session?: string) {
-    const env = objectCliEnvironment(root, { HOME: root, TMPDIR: root, NODE_OPTIONS: '--experimental-transform-types --no-warnings',
-      ...(session && { AGENTMUX_AGENT_SESSION_ID: session, AGENTMUX_AGENT_CAPABILITY: owner.capability }) })
-    return runSourceObjectCli(['--endpoint', 'unix:' + server.path, ...method.split('.'), '--input', '-'],
-      env, JSON.stringify(input), 30_000, loader)
-  }
-  async function cli<Method extends ReadMethod>(method: Method, input: UserContextParamsMap[Method], session?: string): Promise<UserContextResultMap[Method]> {
-    const reply = await run(method, input, session)
-    expect(reply.code, reply.stderr + reply.stdout).toBe(0)
-    const envelope = JSON.parse(reply.stdout)
-    expect(envelope).toMatchObject({ ok: true, operation: method })
-    return envelope.result
-  }
   return { cli, run, agentSessionId, user, agent, collect, unexpected }
 }
+
+it('delivers Personal timeline to the private Main and saves the report on that original scheduled input', async () => {
+  const { owner, main, target, schedules, endpoint, user, check, unexpected, collect, cli } = await privateMainFixture()
+  const moteId = owner.graph.spaces[0]!.topicId!
+  main.roles.setTargets([{ target, mapping: moteId }])
+  main.roles.begin(target)(await main.readCurrentMoteMain(target))
+  schedules.setScheduleMainReader(main)
+  schedules.setMoteScheduleScope(async () => ({ moteId, directoryPaths: [owner.root] }))
+  const connect = async (agentSessionId: string) => {
+    const rpc = await connectAgentMuxRpc({ endpoint, credentials: { agentSessionId, capability: owner.capability } })
+    onTestFinished(() => rpc.dispose())
+    return rpc
+  }
+  const agent = await connect('primary')
+  const member = await connect('member')
+  const role = (await agent.call('schedule.list', { self: true })).selfScope!
+  expect(role).toMatchObject({ target: { agentSessionId: 'primary' }, mote: target })
+  expect(role.issue).toBeUndefined()
+  expect((await member.call('schedule.list', { self: true })).selfScope?.mote).toBeUndefined()
+  const catalog = await user.call('schedule.catalog', {})
+  const entry = catalog.definitions.find(value => value.reference.scheduleId === 'personal-trajectory')!
+  expect(entry).toMatchObject({ source: 'official', defaultTiming: { everyMs: 86_400_000 } })
+  const { schedule } = await user.call('schedule.subscribe', {
+    operationId: 'timeline-direct', definition: entry.reference, target: role.target
+  })
+  expect(await agent.call('context.ls', { target })).toEqual({ subscriptions: [], next: null })
+  expect(collect).not.toHaveBeenCalled()
+  expect(owner.writes).toHaveLength(0)
+  // A new grant can appear after subscribing. A completed Main review must
+  // leave the newly visible historical records available to this work.
+  await user.call('context.subscribe', { ...ref, target, source, userId: 'local' })
+  await user.call('context.sync', ref)
+  await agent.call('context.review', { ...ref, sequence: 3 })
+  await check(schedule.nextCheckAt)
+  await check(schedule.nextCheckAt + 1)
+  const sent = schedules.inspectLoop(schedule.loopId)!
+  expect(sent, sent.lastDecision).toMatchObject({ lastOutcome: 'sent', lastInputRef: { inputKey: { agentSessionId: 'primary' } } })
+  expect(owner.writes).toHaveLength(1)
+  const wire = owner.writes[0]!.wire
+  expect(wire).toContain('amux schedule list --self')
+  expect(wire).toContain('amux context scan --input -')
+  expect(wire).toContain('amux context commit-scan --input -')
+  expect(wire).toContain('amux schedule result publish')
+  expect(wire).toContain('personal-trajectory')
+  const { inputKey } = sent.lastInputRef!
+  const reference = { scheduleId: schedule.loopId, occurrenceAt: schedule.nextCheckAt,
+    inputOperationId: inputKey.attemptId ?? inputKey.submissionId }
+  const scan = { ...ref, stream: entry.reference.scheduleId, limit: 2 }
+  await expect(member.call('context.scan', scan)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const page = await cli('context.scan', scan, role.target.agentSessionId)
+  expect(page).toMatchObject({ subscription: { pending: false, reviewed: 3 }, progress: 0, next: 2,
+    events: [{ id: 'proposal' }, { id: 'reply' }], contexts: [{ sequence: 1 }, { sequence: 2 }] })
+  const last = await agent.call('context.scan', { ...scan, after: page.next! })
+  expect(last).toMatchObject({ progress: 0, next: null, events: [{ id: 'other' }] })
+  const report = { reference, result: { kind: 'summary' as const,
+    summary: 'The designer proposed a blue background and the editor agreed. No decision is attributed to the account holder.',
+    sources: [ref.subscriptionId + '/1-3'] } }
+  await expect(member.call('schedule.result.publish', report)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const published = await agent.call('schedule.result.publish', report)
+  expect(published).toMatchObject({ diskDurability: 'confirmed', record: {
+    ...report, author: { agentSessionId: 'primary' }, definition: entry.reference
+  } })
+  await expect(member.call('schedule.result.read', reference)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(await agent.call('schedule.result.read', reference)).toEqual({ record: published.record })
+  expect(await user.call('schedule.result.read', reference)).toEqual({ record: published.record })
+  expect((await agent.call('context.scan', scan)).progress).toBe(0)
+  expect(await cli('context.commit-scan', page.receipt!, role.target.agentSessionId)).toMatchObject({ through: 2 })
+  expect(await agent.call('context.commit-scan', last.receipt!)).toMatchObject({ through: 3 })
+  expect(await agent.call('context.scan', scan)).toMatchObject({
+    progress: 3, events: [], receipt: null, subscription: { reviewed: 3 }
+  })
+  expect(collect).toHaveBeenCalledOnce()
+  expect(unexpected).not.toHaveBeenCalled()
+})
 
 it('reads the delivered private Main heartbeat through the original Session CLI without reviewing the subscription', async () => {
   const { cli, run, agentSessionId, user, agent, collect, unexpected } = await heartbeatFixture()

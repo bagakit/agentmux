@@ -742,7 +742,8 @@ describe('original schedule owner', () => {
     const catalog = await h.manager.call('schedule.catalog', {})
     expect(catalog.definitions.filter(entry => entry.source === 'official').map(({ title, reference }) => [reference.scheduleId, title])).toEqual([
       ['dreaming-rsi', 'DreamingRSI'], ['daily-work-plan', 'Daily work plan'], ['weekly-work-review', 'Weekly work review'],
-      ['commitment-review', 'Commitment follow-up'], ['goal-progress-review', 'Goal progress check'], ['mote-heartbeat', 'Automatic care (Heartbeat)']
+      ['commitment-review', 'Commitment follow-up'], ['goal-progress-review', 'Goal progress check'],
+      ['personal-trajectory', 'Personal timeline'], ['mote-heartbeat', 'Automatic care (Heartbeat)']
     ])
     const entry = catalog.definitions.find(item => item.reference.pluginId === 'example.review')!
     expect(entry).not.toHaveProperty('prompt')
