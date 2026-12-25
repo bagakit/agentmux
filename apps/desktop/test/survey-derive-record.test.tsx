@@ -369,7 +369,9 @@ it('exposes partial matches, stops without losing them and never inspects late m
   const inspect = vi.spyOn(api.sessions, 'inspectInput')
   await list()
   await typeSearch('alpine')
-  await dom.click('.survey-task-empty button')
+  expect(active()).toBe('false')
+  expect(dom.container.querySelector('.survey-task-expand')?.textContent).toContain('Search full text')
+  await dom.click('.survey-task-empty .survey-task-expand')
   expect(document.activeElement).toBe(search())
   await vi.waitFor(async () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })

@@ -885,7 +885,7 @@ export async function surveyDragCase({ offlineInputs, phase, directory, window, 
     await taskText('Search tasks', 'Reading list Z')
     assert.ok(await until(async () => (await operationsInView()).length === 0))
     await taskCount('0 / 3')
-    assert.ok(await center('.survey-task-empty button'), 'The empty result offers a way back to all tasks')
+    assert.ok(await center('.survey-task-empty .survey-task-reset'), 'The empty result offers a way back to all tasks')
     await capture('derive-empty-compact')
     await taskText('Search tasks', '')
     await allTasks()

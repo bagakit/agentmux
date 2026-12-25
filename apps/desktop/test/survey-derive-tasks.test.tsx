@@ -60,7 +60,7 @@ it('combines multi-word Unicode phrase search and exact Agent filters without op
   await type(search, 'QUERY-SECOND')
   expect(names()).toEqual([])
   expect(dom.container.textContent).toContain('No matching tasks')
-  await dom.click('.survey-task-empty button')
+  await dom.click('.survey-task-empty .survey-task-reset')
   expect(names()).toEqual([second.title, first.title])
   expect(document.activeElement).toBe(input(search))
   await type(search, 'QUERY-FIRST')
