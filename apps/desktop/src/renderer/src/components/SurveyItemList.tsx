@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import type { SurveyContentDrag, SurveyPageDrop, SurveyTabDrop, SurveyContentReference, SurveyCompositionDropTarget } from '../lib/survey-composition-drag'
 import type { SurveyListOrganizationModel } from '../hooks/useSurveyListOrganization'
-import { useSurveySelection } from '../lib/survey-selection'
+import { surveyCount, useSurveySelection } from '../lib/survey-selection'
 import { moveSurveyListItem } from '../lib/survey-list'
 import { moveSurveyRecents, surveyPageOrderKey, surveyZoneOrderKey as itemKey, surveyGroupOrderKey as groupKey } from '../lib/survey-recents'
 import { reorderSurveyPages, type SurveyPageOrderDrop } from '../lib/survey-page-order'
@@ -90,11 +90,12 @@ class SurveyPointerSensor extends PointerSensor {
 const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
-export function SurveyItemList({ recent, selectionScope, groupActions, footer, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
+export function SurveyItemList({ recent, selectionScope, groupActions, groupPageCount, footer, model, titles, renderItem, visible, selectedZoneId, selectionKey, sidebarCollapsed, onCancelSelection, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
   recent?: RecentList | undefined
   selectionScope?: string | undefined
   pageOrder?: { references: readonly AgentMuxSurveyPageReference[]; commit(next: readonly AgentMuxSurveyPageReference[], expected: readonly AgentMuxSurveyPageReference[]): void }
   footer?(selectedZoneIds: string[]): ReactNode
+  groupPageCount?(zoneIds: readonly string[]): number | undefined
   groupActions?(zoneIds: string[], clear: () => void): ReactNode
   onCancelSelection?: (() => void) | undefined
   leading?: ReactNode
@@ -309,7 +310,7 @@ export function SurveyItemList({ recent, selectionScope, groupActions, footer, m
   const rows = (members: string[], groupId: string | null, enabled = visible) => <SortableContext items={members.map(itemKey)} strategy={verticalListSortingStrategy}>
     {members.map((zoneId, index) => <SortableItem index={index} key={zoneId} zoneId={zoneId} groupId={groupId} title={titles.get(zoneId)!} visible={enabled} render={renderItem} />)}
   </SortableContext>
-  const groupRow = (group: typeof groups[number]) => <SurveyListGroup key={groupKey(group.groupId)} group={group} model={model} visible={visible} composition={composition} selected={group === selectedGroup} picked={picked.has(group.groupId)} onSelectGroup={selectGroup}>
+  const groupRow = (group: typeof groups[number]) => <SurveyListGroup key={groupKey(group.groupId)} group={group} pages={groupPageCount?.(group.zoneIds)} model={model} visible={visible} composition={composition} selected={group === selectedGroup} picked={picked.has(group.groupId)} onSelectGroup={selectGroup}>
     {rows(group.zoneIds, group.groupId, visible && !group.collapsed)}
   </SurveyListGroup>
   const mixedRows = (pages: ReadonlyMap<string, ReactNode>) => {
@@ -439,7 +440,7 @@ function SortableItem({ zoneId, groupId, title, visible, render, index }: { inde
   </div>
 }
 
-function SurveyListGroup({ group, model, children, visible, selected, composition, picked, onSelectGroup }: { picked: boolean; onSelectGroup(id: string, event: React.MouseEvent): boolean; group: AgentMuxSurveyOrganization['groups'][number]; model: SurveyListOrganizationModel; children: ReactNode; visible: boolean; selected: boolean; composition?: Composition | undefined }) {
+function SurveyListGroup({ group, pages, model, children, visible, selected, composition, picked, onSelectGroup }: { pages: number | undefined; picked: boolean; onSelectGroup(id: string, event: React.MouseEvent): boolean; group: AgentMuxSurveyOrganization['groups'][number]; model: SurveyListOrganizationModel; children: ReactNode; visible: boolean; selected: boolean; composition?: Composition | undefined }) {
   const { active, collisions } = useDndContext()
   const { setNodeRef, attributes, listeners, transform, transition, isDragging, isOver, activeIndex, overIndex } = useSortable({ id: groupKey(group.groupId), data: { kind: 'group', groupId: group.groupId } satisfies Target, disabled: !visible })
   const [menuOpen, setMenuOpen] = useState(false)
@@ -455,7 +456,8 @@ function SurveyListGroup({ group, model, children, visible, selected, compositio
   useEffect(() => { if (!visible) setMenuOpen(false) }, [visible])
   const cancel = () => { ++generation.current; setEdit(null); model.setRenamingGroupId(null) }
   const current = selected && group.collapsed
-  const description = `${group.zoneIds.length} research ${group.zoneIds.length === 1 ? 'item' : 'items'}${current ? ' · Contains current item' : ''}`
+  const count = pages ? surveyCount(pages, 'page') : surveyCount(group.zoneIds.length, 'item')
+  const description = [surveyCount(group.zoneIds.length, 'research item'), pages && count, current && 'Contains current item'].filter(Boolean).join(' · ')
   const edge = isOver ? collisions?.[0]?.data?.insertionEdge ?? (activeIndex < 0 || activeIndex === overIndex ? undefined : activeIndex < overIndex ? 'after' : 'before') : undefined
   return <section ref={setNodeRef} data-sort-edge={edge} className="survey-list-group"  data-survey-list-group={group.groupId} data-collapsed={group.collapsed} data-selected={selected || undefined} data-dragging={isDragging || undefined} data-drop-over={!edge && isOver && acceptsContainer(active?.data.current as Target | undefined, group.groupId) || undefined} style={{ transform: CSS.Translate.toString(transform), transition }}>
     <CompositionDestination target={{ kind: 'list-group', groupId: group.groupId }} composition={composition} visible={visible && !edit} label={group.name || 'Unnamed group'}><div className="survey-list-group-heading" data-survey-group-header={group.groupId} onPointerDown={event => {
@@ -488,7 +490,10 @@ function SurveyListGroup({ group, model, children, visible, selected, compositio
           aria-description={description} aria-current={current ? 'location' : undefined} aria-pressed={picked} aria-expanded={!group.collapsed} aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} survey group: ${group.name}`} onClick={event => {
           if (onSelectGroup(group.groupId, event)) return
           void model.commit({ ...model.editable, groups: model.editable.groups.map(original => original.groupId === group.groupId ? { ...original, collapsed: !original.collapsed } : original) }, model.stored)
-        }}><DisclosureIcon size={12} />{picked && <span aria-hidden="true"><ConfirmIcon size={12} /></span>}<strong>{group.name || 'Unnamed group'}</strong><span>{group.zoneIds.length}</span></button>
+        }}>
+          <DisclosureIcon size={12} />{picked && <span aria-hidden="true"><ConfirmIcon size={12} /></span>}
+          <span className="survey-group-label"><strong>{group.name || 'Unnamed group'}</strong><span>{count}</span></span>
+        </button>
         <Menu.Root modal={false} open={visible && menuOpen} onOpenChange={open => { if (open) menuBaseline.current = { expected: model.stored, editable: model.editable }; setMenuOpen(open) }}>
           <Menu.Trigger asChild><button type="button" className="survey-group-options" aria-label={`Options for survey group: ${group.name}`}><MoreIcon size={14} /></button></Menu.Trigger>
           <Menu.Portal><Menu.Content className="tab-context-menu survey-item-menu" align="start" sideOffset={4} collisionPadding={8}>
