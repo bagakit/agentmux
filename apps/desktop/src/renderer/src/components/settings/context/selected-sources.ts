@@ -6,7 +6,7 @@ import { sourceKey } from '../../../lib/context-source'
 // Only pinned source rows need timing capabilities. Grant previews keep the basic read.
 export async function readSavedSource(source: ContextSource, timingReader?: () => boolean) {
   const { sources } = await readContextPage('context.sources', {
-    source, ...(timingReader && { includeCapabilities: true, acceptCapabilities: ['scheduled-history'] })
+    source, ...(timingReader && { includeCapabilities: true, includeCheckStatus: true, acceptCapabilities: ['scheduled-history'] })
   }, timingReader ?? (() => true))
   const current = sources[0]
   if (!current || sourceKey(current.source) !== sourceKey(source)) throw new Error('Saved source unavailable.')

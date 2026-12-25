@@ -7,7 +7,7 @@ import { api } from '../../../lib/api'
 
 type ReadMethod = 'context.events' | 'context.read' | 'context.connectors' | 'context.accounts' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item'
 
-export function readContextPage<M extends ReadMethod>(method: M, input: UserContextParamsMap[M], current: () => boolean) {
+export function readContextPage<M extends ReadMethod>(method: M, input: UserContextParamsMap[M], current: () => boolean): Promise<UserContextResultMap[M]> {
   return api.userContext.call(method, input).catch(error => {
     // An older directory reader may reject the projection. Keep the exact filter and cursor.
     if (!invalidRequest(error) || !current()) throw error
@@ -16,6 +16,11 @@ export function readContextPage<M extends ReadMethod>(method: M, input: UserCont
       return api.userContext.call(method, original as UserContextParamsMap[M])
     }
     if (method === 'context.connectors' && 'acceptCapabilities' in input) return api.userContext.call(method, {} as UserContextParamsMap[M])
+    if (method === 'context.sources' && 'includeCheckStatus' in input) {
+      // A Host can support automatic checks before it can report their progress.
+      const { includeCheckStatus, ...original } = input
+      return readContextPage(method, original as UserContextParamsMap[M], current)
+    }
     if (method !== 'context.sources' || !('includeCapabilities' in input)) throw error
     const { acceptCapabilities, includeCapabilities, ...original } = input
     return api.userContext.call(method, original as UserContextParamsMap[M])

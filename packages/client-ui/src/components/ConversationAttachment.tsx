@@ -75,6 +75,7 @@ export function ConversationAttachment({ id, name, label, kind, className = '', 
   saving?: boolean; saveError?: ReactNode
   onPreview(button: HTMLButtonElement): void; onSave(button: HTMLButtonElement): void; onError(): void
 }) {
+  const commonFailure = typeof error === 'string' && !!error && error === saveError
   return <span ref={previewRef} className={'conversation-attachment ' + className} data-kind={kind} data-thumbnail={thumbnail || undefined}>
     <span className="conversation-attachment__row">
       <ConversationFileVisual name={name} />
@@ -87,9 +88,9 @@ export function ConversationAttachment({ id, name, label, kind, className = '', 
       </button>
     </span>
     {busy && <small role="status">{busy === 'thumbnail' ? 'Loading preview…' : 'Loading original…'}</small>}
-    {error && <small role="alert">Preview unavailable. {error}</small>}
+    {error && <small role="alert">{commonFailure ? 'Could not preview or save.' : 'Preview unavailable.'} {error}</small>}
     {saving && <small role="status">Saving…</small>}
-    {saveError && <small role="alert">Could not save. {saveError}</small>}
+    {!commonFailure && saveError && <small role="alert">Could not save. {saveError}</small>}
     {preview && kind !== 'file' && <Media file={preview} id={id} kind={kind} name={name} images={images} thumbnail={thumbnail} onError={onError} />}
   </span>
 }

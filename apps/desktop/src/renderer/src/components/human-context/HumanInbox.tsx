@@ -237,7 +237,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const pendingDates = current && hasPendingBackfill(current)
   const timingId = useId()
   const timing = mode === 'off' ? 'Collection off' : mode === 'on' ? 'On demand'
-    : pendingDates ? 'Waiting for backfill' : failedPage ? 'Check source' : 'Background'
+    : failedPage ? 'Check source' : 'Background'
   const canImport = current?.enabled && canBackfill && (!failedPage || !current.more && !pendingDates)
   const needsText = canImport && current.retention === 'metadata'
 

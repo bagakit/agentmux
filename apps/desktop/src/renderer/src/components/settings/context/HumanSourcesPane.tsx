@@ -25,6 +25,8 @@ import { SourceAccount } from './HumanConnectors'
 import { HumanConnectorIcon, humanConnectorName, humanConnectorPage, sourceCapabilities } from './HumanConnectorCatalog'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
+import { useContextSyncUnavailable } from '../../../lib/context-observation'
+import { SourceCheck, checkDetails } from './SourceCheck'
 import { useInlinePanel } from './useInlinePanel'
 import { forSelected, readSavedSource, readSelected } from './selected-sources'
 import {
@@ -49,13 +51,6 @@ function PageResult({ received, written }: NonNullable<Check['page']>) {
   return <strong data-collection-page>{!received ? <SourceHint label="No records returned"
     detail="This page was empty. The source may have older records. Check earlier dates where supported." />
     : received + ' received · ' + (written ? written + ' new or updated' : 'No changes')}</strong>
-}
-
-function shortCheck(at: number) {
-  const date = new Date(at)
-  if (Number.isNaN(date.getTime())) return 'Unknown'
-  const pair = (n: number) => String(n).padStart(2, '0')
-  return pair(date.getMonth() + 1) + '/' + pair(date.getDate()) + ' ' + pair(date.getHours()) + ':' + pair(date.getMinutes())
 }
 
 function sourceLabel({ displayName, source: { channelId } }: HumanSource) {
@@ -83,7 +78,8 @@ function SourceTitle({ item, distinguish, document }: { item: HumanSource; disti
   </ConversationIdentity>
 }
 
-function SourceRow({ changingTiming, selecting, distinguish, item, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
+function SourceRow({ interrupted, changingTiming, selecting, distinguish, item, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
+  interrupted: boolean
   changingTiming: boolean
   selecting: boolean
   distinguish: boolean
@@ -103,6 +99,12 @@ function SourceRow({ changingTiming, selecting, distinguish, item, receipt, visi
   const [expanded, expand] = useState(false)
   const [check, setCheck] = useState<Check>()
   const { source, enabled, continuous = false, issue, more, range, retention } = item
+  // A restored connection only requests a fresh read. The pre-disconnect
+  // snapshot is still stale until that read has returned for this exact row.
+  const [stale, retire] = useState<ListedSource['checkStatus']>()
+  useLayoutEffect(() => {
+    if (interrupted) retire(item.checkStatus)
+  }, [interrupted, item.checkStatus])
   const [tool, setTool] = useState<'background' | 'account' | 'policy' | 'history' | 'range' | 'cancel'>()
   const backfill = useInlinePanel()
   const [editor, setEditor] = useState<{ name: string; policy: Policy }>()
@@ -189,9 +191,12 @@ function SourceRow({ changingTiming, selecting, distinguish, item, receipt, visi
   const scheduled = mode === 'background'
   const timing = mode === 'off' ? 'Paused' : scheduled ? 'Automatic' : 'On demand'
   const automatic = supportsPersonalChecks(item.capabilities)
+  const progress = scheduled ? item.checkStatus : undefined
   const unconfirmed = scheduled && !automatic
+  const automaticIssue = progress?.issue
+  const outdated = interrupted || !!stale && stale === progress
   const timingHelp = mode === 'off' ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
-    : scheduled ? pendingRange ? 'Finish or stop the pending backfill to resume automatic checks.'
+    : scheduled ? pendingRange && progress ? 'Automatic checks for recent messages run separately from this date backfill.'
       : document ? 'This Host checks the latest edit automatically.'
       : automatic ? automaticCheckHelp : 'Automatic checks are configured. This Host has not confirmed support.'
     : automatic ? 'Choose Automatic to check for updates on this Host without changing what you save.'
@@ -221,7 +226,7 @@ function SourceRow({ changingTiming, selecting, distinguish, item, receipt, visi
           checked={selected} onChange={event => onSelect(item, event.target.checked)} />
         <SourceTitle item={item} document={document} distinguish={distinguish} />
       </div>
-      <strong className="context-source-state" aria-live="polite" data-enabled={scheduled && !issue && !pendingRange && automatic}>
+      <strong className="context-source-state" aria-live="polite" data-enabled={scheduled && automatic && !outdated && (progress ? !automaticIssue : !issue && !pendingRange)}>
         {enabled && (automatic || scheduled) && <Switch checked={scheduled} aria-label={'Automatic collection · ' + subject}
           title={editing ? 'Finish editing this source first.' : scheduled ? 'Switch to on-demand collection' : automaticCheckHelp}
           disabled={editing || tool === 'cancel'} aria-disabled={action.saving || changingTiming || undefined}
@@ -232,9 +237,7 @@ function SourceRow({ changingTiming, selecting, distinguish, item, receipt, visi
           onClick={() => choose('policy')}>{timing}</SourceAction>
       </strong>
       <p className="source-policy-line"><SourceHint label={document ? 'Latest edit' : retentionTitles[retention]} detail={keepHint} /></p>
-      <span className="source-checked" title={item.collectedAt === null ? 'No successful check yet' : 'Last successful check ' + new Date(item.collectedAt).toLocaleString()}>
-        {item.collectedAt === null ? 'Not yet' : shortCheck(item.collectedAt)}
-      </span>
+      <SourceCheck automatic={scheduled} check={progress} collectedAt={item.collectedAt} interrupted={outdated} />
       <fieldset disabled={action.saving || changed} className="context-actions source-row-actions" data-expanded={expanded || undefined}>
         {enabled && <SourceAction detail={issue ? 'Retry the original check. ' + checkHint : checkHint}
           disabled={changingTiming} icon="action.download" className="source-collect" data-short={issue ? 'Retry' : more ? 'Next' : pendingRange ? 'Resume' : undefined}
@@ -253,13 +256,16 @@ function SourceRow({ changingTiming, selecting, distinguish, item, receipt, visi
       </fieldset>
     </div>
     {distinguish && <SourceCoordinates source={source} />}
-    <div className="source-facts" hidden={!expanded && !page && !issue && !pendingRange && !unconfirmed && !receipt && !changed}>
-      <p data-collection-status role="status" hidden={selecting && !expanded && !issue && !page && !more && !pendingRange && !unconfirmed}>
+    <div className="source-facts" hidden={!expanded && !page && !issue && !automaticIssue && !pendingRange && !unconfirmed && !receipt && !changed}>
+      <p data-collection-status role="status" hidden={selecting && !expanded && !issue && !automaticIssue && !page && !more && !pendingRange && !unconfirmed}>
         {page && <><PageResult {...page} /> · </>}
         {unconfirmed && 'Automatic checks unconfirmed · '}
-        {scheduled && pendingRange && 'Waiting for backfill · '}
-        {item.collectedAt === null ? 'No successful check yet' : <>Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
-        {document && ' · Latest edit only'}{more && ' · More available'}
+        {scheduled && pendingRange && (progress ? 'Automatic checks run separately from the date backfill · ' : 'Date backfill pending · ')}
+        {progress ? checkDetails(progress, outdated)
+          : item.collectedAt === null ? 'No successful check yet' : <>Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
+        {progress && item.collectedAt !== null && item.collectedAt !== progress.lastSuccessAt &&
+          <> · Last successful check <time>{new Date(item.collectedAt).toLocaleString()}</time></>}
+        {document && ' · Latest edit only'}{more && !progress?.more && ' · More available'}
       </p>
       {item.savedSpan && <details className="saved-coverage">
         <summary>{savedSpanLabel(item.savedSpan, true)}</summary>
@@ -269,13 +275,14 @@ function SourceRow({ changingTiming, selecting, distinguish, item, receipt, visi
     </div>
     {range && <p hidden={!pendingRange && !expanded}>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
     {issue && <p role="alert">{issue}</p>}
+    {automaticIssue && automaticIssue !== issue && <p role="alert">Automatic check failed. {automaticIssue}</p>}
     {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
       <Button onClick={() => { setBase(item.revision); action.resolve() }}>Keep draft on current revision</Button>
       <Button onClick={discard}>Use saved settings</Button>
     </p>}
     <fieldset disabled={action.saving || changed} hidden={!expanded && !tool}>
       <div className="context-actions source-extra" hidden={!expanded}>
-        {issue && accountPage && <SourceAction detail="Verify the original account without changing this source."
+        {(issue || automaticIssue) && accountPage && <SourceAction detail="Verify the original account without changing this source."
           aria-expanded={tool === 'account'} onClick={() => choose('account')}>Review account</SourceAction>}
         {enabled && issue && more && <SourceAction disabled={changingTiming} detail="Read the same period again from its first page. Keep saved records."
           onClick={() => collect({ restartWindow: true })}>Restart this window</SourceAction>}
@@ -398,7 +405,8 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     onNavigate(values.length === 1 ? { section: 'context-access', humanSource: values[0] }
       : { section: 'context-access', humanSources: values })
   }
-  const { page, error, reload, update } = useContextRead(active, 'context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'], ...(after && { after }) })
+  const interrupted = useContextSyncUnavailable()
+  const { page, error, reload, update } = useContextRead(active, 'context.sources', { includeCheckStatus: true, includeCapabilities: true, acceptCapabilities: ['scheduled-history'], ...(after && { after }) })
   const listed = new Map(page?.sources.map(item => [sourceKey(item.source), item]))
   const pinned = new Set<string>()
   if (active && (page || error)) for (const [key, entry] of saved) {
@@ -594,15 +602,15 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         !visible.size && !adding && <p>{query.trim() ? 'No matching sources on this page.' : after ? 'No more sources.' : 'Add a source from a personal account to get started.'}</p>}
       {!!visible.size && <details className="context-home">
         <summary>What does a check cover?</summary>
-        <p>Choose the timing beside a source to change it. {automaticCheckHelp} Saving full messages does not change the schedule.</p>
+        <p>Choose the timing beside a source to change it. {automaticCheckHelp} Open More for the last automatic page count and schedule. Saving full messages does not change the schedule.</p>
         <p>The first check uses your starting range. When available, choose all history or the last 7 days. Each check reads one page. A successful check can return no records. Counts apply to that page only.
           Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>
       </details>}
       {!!visible.size && <div className="source-columns" aria-hidden="true">
-        <span>Source</span><span>Auto collect</span><span>Keep</span><span>Last check</span><span>Actions</span>
+        <span>Source</span><span>Auto collect</span><span>Keep</span><span>Check status</span><span>Actions</span>
       </div>}
       <ul>{[...rows].map(([key, item]) =>
-        <SourceRow distinguish={duplicate.has(sourceLabel(item))} selecting={selected.size > 0} key={key} item={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.get(key)} retain={retain} changingTiming={!!timing.pending?.has(key)}
+        <SourceRow interrupted={interrupted || !!error || !!saved.get(key)?.error} distinguish={duplicate.has(sourceLabel(item))} selecting={selected.size > 0} key={key} item={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.get(key)} retain={retain} changingTiming={!!timing.pending?.has(key)}
           onCreated={value => { filter(''); created([savedReceipt(value)]) }}
           openAccounts={() => {
             const page = item.backgroundSource && humanConnectorPage(item.backgroundSource.adapterId)
