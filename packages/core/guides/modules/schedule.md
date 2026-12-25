@@ -168,6 +168,30 @@ Read list/inspect for the current positive revision. The returned `schedule.loop
 reports its operation and phase in `lastMutation`. Use original operation inspection
 when the available schedule fields do not confirm settlement.
 
+## Personal timeline
+
+Choose the official `personal-trajectory` entry from the connected Host catalog.
+It runs daily by default. Subscribe only on request, with the exact direct
+`target` of the current private Main. Use `schedule list --self` there to check
+`selfScope.target` and the confirmed `selfScope.mote`. A Mote Thread has its own
+audience and cannot use the Main's grants. The arrangement gives no new access.
+
+Each occurrence considers newly available versions in the Home's active
+[Context subscriptions](context.md "amux:ref"). This includes older messages
+added within an authorized archive range. Newly shared subscriptions start from
+their own beginning. The `personal-trajectory` stream belongs to each subscription.
+Running a second copy for the same Home shares those positions. Unrelated
+review activity does not advance them. Only acknowledge pages after the exact
+occurrence's result has been saved durably. A missed acknowledgement can
+lead to a repeated page. Reconcile it by original evidence and retry from the
+confirmed position. Only the person can share another source or historical range.
+
+An authorized user or device and the original reporting Session can read the
+saved result. Revoking a grant or changing the Main leaves existing reports in
+place. Recheck grants and the audience before saving. Record only de-identified
+activity and minimal references to the evidence. Keep original messages and
+personal identifiers out of the result.
+
 ## Read occurrences and results
 
 A user or device can use `amux schedule history --data <FILE|->` at the original
