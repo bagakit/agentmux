@@ -12,6 +12,26 @@ export const accountChanged = () => new AgentMuxError(
 export const unconfirmed = () => new AgentMuxError(
   'Lark CLI read unconfirmed. Check the installed CLI, connection and user permissions, then retry.', 'FEISHU_CLI_READ_UNCONFIRMED')
 
+// Lark CLI writes the failure envelope to stderr. Consume only its documented
+// classification. Paths, upstream messages, credentials and hints stay private.
+function downloadFailure(code: number | null, signal: NodeJS.Signals | null, stderr: Buffer[], timeout: boolean) {
+  if (timeout) return unconfirmedDownload('Lark CLI timed out downloading this attachment. Retry or open it in the original conversation.')
+  if (signal === 'SIGXFSZ') return unconfirmedDownload('This attachment exceeds the 8 MiB limit. Open it in the original conversation.')
+  if (stderr.length) {
+    try {
+      const receipt = JSON.parse(Buffer.concat(stderr).toString('utf8'))
+      if (receipt?.ok === false && receipt.identity === 'user' && receipt.error?.type === 'authorization')
+        return new AgentMuxError('Lark denied this attachment download. Check the original user and app permissions.', 'FEISHU_CLI_ATTACHMENT_DENIED')
+    } catch { /* An unrecognized error is not proof of a permissions failure. */ }
+  }
+  if (code === 3) return loginRequired()
+  return unconfirmedDownload()
+}
+
+function unconfirmedDownload(message = 'Lark CLI could not download this attachment. Retry or open it in the original conversation (8 MiB limit).') {
+  return new AgentMuxError(message, 'FEISHU_CLI_READ_UNCONFIRMED')
+}
+
 /** A fixed local CLI environment per operation. Never forward credential, auth
  * proxy, workspace, default profile or shell initialization overrides. */
 export function larkCli(signal?: AbortSignal) {
@@ -20,7 +40,7 @@ export function larkCli(signal?: AbortSignal) {
   if (!isAbsolute(directory)) throw loginRequired()
   const env = {
     HOME: home, PATH: (process.env.PATH || '').split(delimiter).filter(isAbsolute).join(delimiter),
-    LARKSUITE_CLI_CONFIG_DIR: directory, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1',
+    LARKSUITE_CLI_CONFIG_DIR: directory, LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1',
     LARKSUITE_CLI_STRICT_MODE: process.env.LARKSUITE_CLI_STRICT_MODE,
     LARKSUITE_CLI_CONTENT_SAFETY_MODE: process.env.LARKSUITE_CLI_CONTENT_SAFETY_MODE
   }
@@ -51,7 +71,16 @@ export function larkCli(signal?: AbortSignal) {
       const command = bounded ? '/bin/bash' : 'lark-cli'
       const argv = bounded ? ['--noprofile', '--norc', '-c', 'ulimit -f "$1" || exit 1; shift; exec lark-cli "$@"',
         'amux-download', String(CONTEXT_RESOURCE_LIMIT / 1024), ...args] : args
-      const child = spawn(command, argv, { cwd: downloadDirectory ?? home, env, detached: group, stdio: ['pipe', 'pipe', 'ignore'] })
+      const options = { cwd: downloadDirectory ?? home, env, detached: group }
+      const child = downloadDirectory ? spawn(command, argv, options)
+        : spawn(command, argv, { ...options, stdio: ['pipe', 'pipe', 'ignore'] })
+      const diagnostics: Buffer[] = []
+      let diagnosticBytes = 0
+      child.stderr?.on('data', (chunk: Buffer) => {
+        diagnosticBytes += chunk.length
+        if (diagnosticBytes <= 16_384) diagnostics.push(chunk)
+        else diagnostics.length = 0
+      })
       const chunks: Buffer[] = []
       let bytes = 0
       function cancel() {
@@ -68,13 +97,15 @@ export function larkCli(signal?: AbortSignal) {
         if (bytes > limit) cancel()
         else chunks.push(chunk)
       })
-      child.on('close', code => {
+      child.on('close', (code, exitSignal) => {
         stop.removeEventListener('abort', cancel)
         if (signal?.aborted) return reject(signal.reason)
+        if (downloadDirectory && (code !== 0 || stop.aborted || bytes > limit))
+          return reject(downloadFailure(code, exitSignal, diagnostics, timeout.aborted))
         if (code === 3) return reject(loginRequired())
         if (code !== 0 || stop.aborted || bytes > limit) return reject(unconfirmed())
         try { resolve(JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(chunks)))) }
-        catch { reject(unconfirmed()) }
+        catch { reject(downloadDirectory ? unconfirmedDownload() : unconfirmed()) }
       })
     })
   }

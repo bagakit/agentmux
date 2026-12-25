@@ -1,6 +1,6 @@
-import { mkdtemp, lstat, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, lstat, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { CONTEXT_RESOURCE_LIMIT, type ContextSignal } from '@agentmux/core'
 import { feishuMessageParts, feishuMessagePresentation, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
 import { resourceUnavailable } from './message-resource.js'
@@ -21,6 +21,22 @@ const identityPath = '/authen/v1/user_info'
 const sourceInvalid = () => new AgentMuxError(
   'Select a verified Lark CLI user profile and an exact chat ID.', 'FEISHU_CLI_SOURCE_INVALID')
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+// Some CLI versions report the path after resolving an extension. Only a
+// single regular file in this operation's private directory can be returned.
+async function readDownload(folder: string, data: unknown) {
+  const receipt = isRecord(data) ? data : {}
+  const path = 'saved_path' in receipt ? receipt.saved_path : 'resource.bin'
+  if (typeof path !== 'string' || !path || path.includes('\0')) return resourceUnavailable()
+  const saved = resolve(folder, path)
+  if (dirname(saved) !== folder && dirname(saved) !== await realpath(folder)) return resourceUnavailable()
+  const file = join(folder, basename(saved))
+  const info = await lstat(file)
+  if (!info.isFile() || info.nlink !== 1 || !info.size || info.size > CONTEXT_RESOURCE_LIMIT ||
+      'size_bytes' in receipt && receipt.size_bytes !== info.size) return resourceUnavailable()
+  const bytes = await readFile(file)
+  return bytes.length === info.size ? bytes : resourceUnavailable()
+}
 
 function parseAccount(id: string) {
   if (typeof id !== 'string') return
@@ -126,10 +142,9 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
         if ((await whoami(cli, self.profile)).accountId !== self.accountId) throw accountChanged()
         check()
         await current()
-        const file = join(folder, 'resource.bin')
-        const info = await lstat(file).catch(resourceUnavailable)
-        if (!info.isFile() || !info.size || info.size > CONTEXT_RESOURCE_LIMIT) return resourceUnavailable()
-        return await readFile(file).catch(resourceUnavailable)
+        const bytes = await readDownload(folder, reply.data).catch(resourceUnavailable)
+        check()
+        return bytes
       } finally {
         await rm(folder, { recursive: true, force: true }).catch(resourceUnavailable)
       }
