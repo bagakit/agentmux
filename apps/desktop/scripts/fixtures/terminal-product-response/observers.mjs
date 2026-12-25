@@ -72,7 +72,7 @@ export function installTerminalProbe(terminal) {
     if (key && !times.has(key)) times.set(key, performance.now())
   }
   const dataSubscription = terminal.onData(key => {
-    if (key.length === 1 && (!markers || keySubscription && markers.has(key)) && !input.has(key)) input.set(key, performance.now())
+    if (keySubscription && markers.has(key) && !input.has(key)) input.set(key, performance.now())
   })
   const parseSubscription = terminal.onWriteParsed(() => observe(parsed))
   const renderSubscription = terminal.onRender(range => observe(rendered, range))

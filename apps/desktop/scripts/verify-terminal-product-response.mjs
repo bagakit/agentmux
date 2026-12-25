@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { macosHostServiceAddress, macosHostServiceRegistration } from '../../host/dist/macos-service.js'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
-import { correlateKeyFrames, correlatePtyEcho, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
+import { stats, correlateKeyFrames, correlatePtyEcho, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { verifyActiveReading } from './fixtures/terminal-product-response/active-reading.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
 import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork, verifyRevealedWork } from './fixtures/terminal-product-response/protocol.mjs'
@@ -21,12 +21,13 @@ import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-pro
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
 import { findVisibleTerminal, findVisibleTerminalRecord, installFrameProbe, installWindowProbe, installHiddenProtocolProbe, installTerminalProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
-import { beginScreenProbe, buildScreenProbe } from './fixtures/terminal-product-response/window-server.mjs'
+import { beginScreenProbe, buildScreenProbe, screenBudgetMs, verifyScreenBudget } from './fixtures/terminal-product-response/window-server.mjs'
 
 const foregroundRequired = process.argv[2] === '--foreground'
 const screenRequired = foregroundRequired && process.argv[3] === '--screen'
-const [application, output, codexExecutable = process.env.AGENTMUX_REAL_CODEX_COMMAND] = process.argv.slice(screenRequired ? 4 : foregroundRequired ? 3 : 2)
-assert.ok(application && output && !application.startsWith('--'), 'Usage: node verify-terminal-product-response.mjs [--foreground [--screen]] APP_BUNDLE RECEIPT_JSON [CODEX_EXECUTABLE]')
+const checkScreen = screenRequired && process.argv[4] === '--check'
+const [application, output, codexExecutable = process.env.AGENTMUX_REAL_CODEX_COMMAND] = process.argv.slice(checkScreen ? 5 : screenRequired ? 4 : foregroundRequired ? 3 : 2)
+assert.ok(application && output && !application.startsWith('--'), 'Usage: node verify-terminal-product-response.mjs [--foreground [--screen [--check]]] APP_BUNDLE RECEIPT_JSON [CODEX_EXECUTABLE]')
 const payload = await realpath(join(application, 'Contents/Resources/app'))
 const exec = promisify(execFile)
 const hashFile = async file => createHash('sha256').update(await readFile(file)).digest('hex')
@@ -53,6 +54,7 @@ async function unregisterPrivateHost() {
 const receipt = {
   schema: 'agentmux.desktop-terminal-product-response.v3',
   runs: [], foregroundRequired, screenRequired,
+  ...(checkScreen && { screenBudgetMs }),
   clocks: {
     frames: 'Renderer monotonic callback arrivals. frames counts positive intervals, framesOver50Ms excludes boundaries, maxFrameGapMs includes both boundaries.',
     latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and matching pixel capture callback',
@@ -115,11 +117,6 @@ async function openTerminal(shellCommand) {
 const view = regionId => renderer.evaluate(`(${readTerminalView})((${findVisibleTerminal})(${JSON.stringify(regionId)}))`)
 const quote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'"
 const encode = args => args.map(quote).join(' ')
-const stats = values => {
-  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b)
-  const percentile = p => sorted[Math.ceil(p * sorted.length) - 1] ?? null
-  return { count: sorted.length, p50: percentile(.5), p95: percentile(.95), p99: percentile(.99) }
-}
 
 async function servingDaemon() {
   const { stdout } = await exec('/bin/ps', ['-axo', 'pid=,command='])
@@ -571,6 +568,10 @@ try {
   if (screenRequired) {
     phase = 'window-server-coverage'
     assert.equal(receipt.windowServer.matched, bursts.join('').length, 'Missing original WindowServer markers')
+    if (checkScreen) {
+      phase = 'window-server-latency'
+      verifyScreenBudget(receipt.runs, bursts)
+    }
   }
   completed = true
 } catch (error) {

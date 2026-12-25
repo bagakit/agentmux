@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
 
+export const stats = values => {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b)
+  const percentile = p => sorted[Math.ceil(p * sorted.length) - 1] ?? null
+  return { count: sorted.length, p50: percentile(.5), p95: percentile(.95), p99: percentile(.99) }
+}
+
 // Serialized into the private Main only for an explicit foreground run.
 // Match the child, profile and the document reached through Renderer CDP.
 export async function activatePrivateWindow({ app }, owner, expected) {

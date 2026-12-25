@@ -3,9 +3,30 @@ import { execFile, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { stats } from './response-window.mjs'
 import { markerBits } from './marker.mjs'
 
 const pattern = key => markerBits(key.charCodeAt(0)).join('')
+
+// Local packaged regression. Use the conservative upper endpoint of each
+// original marker, not an aggregate across workloads or a capture callback.
+export const screenBudgetMs = { p95: 50, p99: 100 }
+
+export function verifyScreenBudget(runs, bursts) {
+  assert.equal(runs.length, bursts.length, 'Missing screen workload')
+  for (const [index, { label, samples }] of runs.entries()) {
+    assert.deepEqual(samples.map(s => s.key), [...bursts[index]], label + ' changed keyboard workload')
+    const upper = stats(samples.map(({ key, windowServerMsBound: bound }) => {
+      assert.ok(bound?.length === 2 && Number.isFinite(bound[0]) && Number.isFinite(bound[1]) &&
+        bound[0] >= 0 && bound[0] <= bound[1], label + ' missing or invalid display time for ' + key)
+      return bound[1]
+    }))
+    for (const [quantile, limit] of Object.entries(screenBudgetMs)) {
+      assert.ok(upper[quantile] <= limit,
+        label + ' WindowServer ' + quantile + ' upper ' + upper[quantile] + ' ms exceeds ' + limit + ' ms')
+    }
+  }
+}
 
 export async function buildScreenProbe(root) {
   assert.equal(process.platform, 'darwin', 'WindowServer timestamps require macOS')

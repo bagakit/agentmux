@@ -20,7 +20,7 @@ import { measureConversationNavigation, navigationSample, readReplySources, veri
 import { attachPaneReadings, privatePaneAuthority } from './fixtures/terminal-product-response/chat-reading.mjs'
 import { contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
-import { joinScreenFrames, markerArea } from './fixtures/terminal-product-response/window-server.mjs'
+import { joinScreenFrames, markerArea, verifyScreenBudget } from './fixtures/terminal-product-response/window-server.mjs'
 
 test('restricts the WindowServer source to marker cells in the original zoomed window', () => {
   const target = { pid: 7, window: 80, display: 5, bounds: { x: -1500, y: 10, width: 1200, height: 900 }, zoom: 1.5 }
@@ -47,6 +47,34 @@ test('joins each original display timestamp across clock brackets without substi
   assert.throws(() => joinScreenFrames(runs, frames, [clocks[0], { ...clocks[1], native: 1210 }]), /clock/)
   assert.throws(() => joinScreenFrames(runs, { ...frames, frames: 0 }, clocks), /No WindowServer/)
   assert.throws(() => joinScreenFrames([...runs, ...runs], frames, clocks), /one key/)
+})
+
+test('budgets every screen workload on complete ordered markers, including a single slow tail', () => {
+  const bursts = ['abcdefghijklmnopqrst', 'ABCDEFGHIJKLMNOPQRST', '0123456789uvwxyzUVWX']
+  const runs = bursts.map((keys, i) => ({ label: 'case-' + i, samples: [...keys].map(key => ({
+    key, windowServerMsBound: [18, 25], matchingFrameCallbackMs: 500
+  })) }))
+  const check = () => verifyScreenBudget(runs, bursts)
+  const history = runs[2].samples
+  history[0].windowServerMsBound[1] = 50
+  history[1].windowServerMsBound[1] = 100
+  check()
+  history[1].windowServerMsBound[1] = 100.01
+  assert.throws(check, /case-2 WindowServer p99/)
+  history[1].windowServerMsBound[1] = 50.01
+  history[0].windowServerMsBound[1] = 50.01
+  assert.throws(check, /case-2 WindowServer p95/)
+  history[0].windowServerMsBound[1] = 25
+  for (const invalid of [null, [0, NaN], [null, 1], [2, 1], [-1, 8]]) {
+    history[9].windowServerMsBound = invalid
+    assert.throws(check, /display time for 9/)
+  }
+  history.splice(9, 1)
+  assert.throws(check, /keyboard workload/)
+  history.push(history[0])
+  assert.throws(check, /keyboard workload/)
+  runs.pop()
+  assert.throws(check, /Missing screen workload/)
 })
 
 const background = { id: 'background', pid: 123 }
@@ -137,13 +165,15 @@ test('times a parsed key only when xterm renders its row in the current reading 
   const active = { baseY: 10, cursorY: 3, viewportY: 8,
     getLine: line => ({ translateToString: () => line === 12 ? '  KEY_a' : 'history' }) }
   const terminal = { buffer: { active },
+    textarea: { ownerDocument: new EventTarget() },
+    onKey() { return { dispose() {} } },
     onData(callback) { data = callback; return { dispose() { data = undefined } } },
     onWriteParsed(callback) { parse = callback; return { dispose() {} } },
     onRender(callback) { draw = callback; return { dispose() {} } }
   }
   const probe = runInNewContext(`(${installTerminalProbe})(terminal)`, { terminal, performance: { now: () => now } })
   const timing = () => probe.read('a')[0]
-  assert.equal(timing().dataAtRendererMs, null)
+  probe.begin('a')
   now = 4; data('ab')
   now = 5; data('a')
   now = 8; data('a')
