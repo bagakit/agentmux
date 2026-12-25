@@ -71,6 +71,7 @@ export function AgentAsyncQuestionCard({ language, request, recordedAnswers, att
   // An unconfirmed attempt already discloses the original diagnostic beside its frozen answers.
   const diagnosticInDetails = zh && attempt?.phase === 'unknown' && !renderNotice &&
     attempt.diagnostic?.code === 'QUESTION_REPLY_UNCONFIRMED' && attempt.original?.diagnostic?.message === attempt.diagnostic.message
+  const conditionChanged = zh && phase === 'rejected' && attempt?.diagnostic?.code === 'AGENT_PROMPT_CONDITION_CHANGED'
   const retryHint = zh ? '继续发送会沿用上次答案，保留新草稿。' : '原发送结果未确认，继续发送沿用原操作与原答案；新草稿独立保留。'
   const recordedCount = request.questions.length - unanswered.length
   const status = () => {
@@ -120,7 +121,10 @@ export function AgentAsyncQuestionCard({ language, request, recordedAnswers, att
     {attempt?.phase === 'unknown' && answered ? <p className="agent-interaction__error" role="status">{zh ? '已有答案记录，原答复是否送达仍待核对。' : 'A native answer is recorded. The original reply operation remains unconfirmed.'}</p> : null}
     {sendError && sendError !== attempt?.diagnostic?.message ? <p className="agent-interaction__error" role="status">{sendError}</p> : null}
     {draftNotice ? <p className="agent-interaction__error" role="status">{draftNotice}</p> : null}
-    {attempt?.diagnostic && !diagnosticInDetails ? renderNotice ? renderNotice(attempt.diagnostic) : <p className="agent-interaction__error" role="status">{attempt.diagnostic.message}</p> : null}
+    {attempt?.diagnostic && !diagnosticInDetails ? renderNotice ? renderNotice(attempt.diagnostic)
+      : conditionChanged ? <details className="agent-question__write"><summary>对话已有新输入，核对草稿后再发送</summary>
+        <p className="agent-question__diagnostic">{attempt.diagnostic.message}</p>
+      </details> : <p className="agent-interaction__error" role="status">{attempt.diagnostic.message}</p> : null}
     {(!answered && (!zh || phase !== 'submitted') || attempt?.phase === 'unknown') ? <div className="agent-question__footer">
       <span>{phase === 'unknown' ? retryHint : phase === 'submitted' ? '答案已提交，等待原生记录确认。' : canSend ? sendHint : '准确回复通道暂不可用，草稿与原会话保持可用。'}</span>
       {canSend && (!answered && phase !== 'submitted' && phase !== 'confirmed' || phase === 'unknown') ? <button className="is-primary" type="button" data-question-action="send"

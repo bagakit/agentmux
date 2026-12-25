@@ -1,3 +1,4 @@
+import { classifyInputFailure } from '@agentmux/core/input-outcome'
 import type { ConversationQuestionInput } from '@agentmux/core/conversation'
 import type { AgentSessionQuestionReplyReceipt } from '@agentmux/core'
 import { questionReplyReceiptMatches } from '@agentmux/core/conversation'
@@ -33,19 +34,7 @@ export function parseQuestionReplyAttempt(value: unknown): QuestionReplyAttempt 
 }
 /** A dispatched command failure describes its phase, never the whole original input. */
 export function questionReplyFailurePhase(previous: QuestionReplyPhase | undefined, dispatched: boolean): 'unknown' | 'rejected' {
-  if (previous === 'unknown' || previous === 'sending' || previous === 'submitted' || dispatched) return 'unknown'
-  return 'rejected'
-}
-
-// Only a typed pre-dispatch rejection can settle this attempt. A previous
-// unknown operation stays unknown, even when reopening its channel failed.
-function refusedBeforeDispatch(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const { code, detail, controlFailure } = error as { code?: unknown; detail?: unknown;
-    controlFailure?: { disposition?: unknown; confirmedInputBytes?: unknown } }
-  if (controlFailure?.disposition !== 'not_applied' || controlFailure.confirmedInputBytes !== 0) return false
-  return code === 'CONTROL_PERMISSION_DENIED' && detail === 'not_applied' ||
-    code === 'AGENT_PROMPT_PREPARATION_FAILED' && detail !== 'unknown'
+  return classifyInputFailure('question', undefined, { previous, dispatched }).phase
 }
 
 /** Hosts retain their own records; both clients share the one explicit reply transition. */
@@ -75,8 +64,8 @@ export async function submitQuestionReply<T extends QuestionReplyAttempt>({ sess
       ? error.code : 'QUESTION_REPLY_UNCONFIRMED', message: presentError(error) }
     // A failed save may already have retained the record in memory. Never replace another callback's result.
     if (get() === attempt) {
-      const mayHaveDispatched = returned || dispatched && !refusedBeforeDispatch(error)
-      await retain({ ...attempt, phase: questionReplyFailurePhase(previous?.phase, mayHaveDispatched), diagnostic }, attempt).catch(() => {})
+      const phase = classifyInputFailure('question', error, { previous: previous?.phase, dispatched, returned }).phase
+      await retain({ ...attempt, phase, diagnostic }, attempt).catch(() => {})
     }
     throw error
   }

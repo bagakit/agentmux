@@ -54,6 +54,10 @@ export async function connectMobileMember(source: AgentMuxHostedClient, selectio
   }) as NonNullable<MobileConversationClient['readMessage']>
   if (control) {
     for (const key of controlMethods) Object.assign(client, { [key]: control[key].bind(control) })
+    client.captureControlConnection = () => {
+      const parent = source.captureControlConnection?.(), member = control.captureControlConnection()
+      return check => parent?.(check) !== false && member(check)
+    }
     Object.assign(client, { providers: control.providers, questionOnlyInteractions: true })
   }
   return { client }

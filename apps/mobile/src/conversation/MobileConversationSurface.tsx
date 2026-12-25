@@ -24,7 +24,7 @@ import { createMobileMoteInputReader } from './mote-input-reader'
 import { createPortal } from 'react-dom'
 import { agentLocationKey } from '../navigation/mobile-agent-locations'
 import { mobileCapability, type MobileConversationClient } from './mobile-conversation-client'
-import type { AgentInputMoteSource, AgentSessionUserMessage } from '@agentmux/core'
+import type { AgentInputMoteSource, AgentMuxAgentInteractionInput, AgentSessionUserMessage } from '@agentmux/core'
 import { conversationInputReading, type InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
@@ -84,6 +84,28 @@ function permissionAnswer(attempt?: ResponseAttempt) {
     <span>你的答复</span>
     {option ? <PermissionOptionText option={option} labels={mobileInteractionLabels} /> : mobileInteractionLabels.cancel}
   </div>
+}
+
+// An older imported device record guarantees a lookup key, not a complete
+// display payload. Its receipt stays queryable even if the choices are unreadable.
+function originalQuestionAnswer({ expectedRequest: request, response }: AgentMuxAgentInteractionInput) {
+  if (request.kind !== 'question' || response.kind !== 'question' || response.outcome !== 'answered') return null
+  if (!Array.isArray(request.questions) || !Array.isArray(response.answers)) return <span>原答复内容不完整</span>
+  const questions = new Map(request.questions.map(question => [question?.id, question]))
+  return <details className="mobile-send-status__diagnosis">
+    <summary>查看原答复</summary>
+    {response.answers.map((answer, index) => {
+      const question = questions.get(answer?.questionId)
+      const title = question?.title
+      const option = typeof answer?.optionId === 'string' && Array.isArray(question?.options)
+        ? question.options.find(item => item?.id === answer.optionId) : undefined
+      const value = answer?.text ?? option?.label ?? answer?.optionId
+      return <div key={index}>{response.answers.length > 1 && typeof title === 'string' && <strong>{title}</strong>}
+        {(response.answers.length > 1 || Boolean(title)) && typeof question?.prompt === 'string' && question.prompt !== title && <p>{question.prompt}</p>}
+        <pre>{typeof value === 'string' ? value : '原答复内容不完整'}</pre>
+      </div>
+    })}
+  </details>
 }
 
 /** Touch has no hover. A completed click settles the active message's copy and details. */
@@ -440,8 +462,12 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
     return copied
   }
   const { request, requestKey, runtimeId: requestRuntimeId, responseUnavailableReason, responseEntry, responseAttempt, responseDisabled,
-    respond, inspectResponse, retainedResponses, unidentifiedResponses } = useMobileInteractionController({ local, client,
+    respond, operationIdForResponse, resumeQuestion, inspectResponse, retainedResponses, unidentifiedResponses } = useMobileInteractionController({ local, client,
       agentSessionId, session, available })
+  const originalResponse = responseAttempt?.original?.input.response
+  const reviewQuestion = responseDisabled && responseAttempt?.phase === 'unknown' && !responseUnavailableReason &&
+    request?.kind === 'question' && !request.responseUnavailableReason && originalResponse?.kind === 'question' && originalResponse.outcome === 'answered'
+  const questionHeading = reviewQuestion && request.questions.length === 1 ? request.questions[0]?.prompt : undefined
   const focusRequestChanged = Boolean(focusRequest && (focusRequest.request ? !isMobileFocusRequest(focusRequest, requestKey, request) : !request))
   const sameFocusOwner = !focusRequest?.request || session?.agentSessionId === focusRequest.request.agentSessionId &&
     session.hostId === focusRequest.hostId && requestRuntimeId === focusRequest.runtimeId
@@ -454,14 +480,19 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   })
   function responseStatus(key: string, attempt: ResponseAttempt, active = false) {
     const input = attempt.original!.input, request = input.expectedRequest
-    const title = request.kind === 'permission' ? request.title : request.questions[0]?.title || request.questions[0]?.prompt || mobileInteractionLabels.question
+    const title = request.kind === 'permission' ? request.title : request.questions?.[0]?.title || request.questions?.[0]?.prompt
+    const inspect = <button type="button" onClick={() => { void inspectResponse(key, attempt).catch(() => {}) }}>查询答复结果</button>
     return <aside key={key} className="mobile-send-status" data-phase={attempt.phase} data-original-response={input.operationId} data-original-request={request.id}>
       <MobileNotice identity={[input.operationId, attempt.phase, attempt.message]} role="status" dismissible={!active}>
         <div className="mobile-send-status__subject">
-          {!active ? <strong>{title}</strong> : null}
+          {!active ? <strong>{typeof title === 'string' && title || mobileInteractionLabels.question}</strong> : null}
           <span className="mobile-send-status__line">{attempt.message}</span>
+          {attempt.phase === 'unknown' && originalQuestionAnswer(input)}
         </div>
-        <button type="button" onClick={() => { void inspectResponse(key, attempt).catch(() => {}) }}>查询答复结果</button>
+        {active && resumeQuestion ? <div className="mobile-question-review-actions">
+          {inspect}
+          <button className="is-primary" type="button" onClick={() => { void resumeQuestion().catch(() => {}) }}>继续发送原答复</button>
+        </div> : inspect}
       </MobileNotice>
     </aside>
   }
@@ -582,6 +613,10 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   const pressedAction = useRef<HTMLButtonElement | null>(null)
   const renderPromptAttempt = ([key, original]: [string, PromptAttempt]) => {
     const receipt = original.inputReceipt
+    // The live operation, not the saved 'sending' phase, tells us the request left this page.
+    const inFlight = original.phase === 'sending' && !receipt && isDispatchedPrompt(key, original)
+    if (original.phase === 'sending' && !receipt && key === attemptKey && !inFlight && (preparing || preparationIssue)) return null
+    const progress = inFlight ? '已请求发送，等待回执…' : '发送结果待确认…'
     const waiting = receipt?.control.waiting
     const accepted = originalInputAcceptance(receipt)
     const actions = promptActions(key, original)
@@ -627,7 +662,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
             {actions.cancelStop && <button type="button" onClick={actions.cancelStop.run}>{actions.cancelStop.label}</button>}
           </div>}
           {controlledInput ? <>
-            {original.phase === 'sending' && !original.inputReceipt ? <p role="status">正在保存这条消息…</p>
+            {original.phase === 'sending' && !original.inputReceipt ? <p role="status">{progress}</p>
               : <MobileDeliveryDetails key={original.operationId} actionKey={actions.selection} body={original.draft} {...diagnostic}
                 onRetry={actions.stopped || wakeThread ? undefined : retry}
                 originalActions={<>
@@ -646,7 +681,7 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
 
           </> : <>
           <div className="mobile-send-status__summary">
-            <span>{original.phase === 'sending' ? '正在发送…' : original.movedToDraft ? '正文已移至草稿 · 原投递待核对'
+            <span>{original.phase === 'sending' ? progress : original.movedToDraft ? '正文已移至草稿 · 原投递待核对'
               : key !== attemptKey
               ? original.phase === 'unknown' ? '之前的消息还没确认送达' : '之前的消息没有发送'
               : summary}</span>
@@ -697,10 +732,12 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
   return <ClientUiProvider platform={conversationPlatform}><MobileNoticeScope owner={client} identity={[ agentSessionId, session?.run.runId]}>
     <section className="mobile-conversation" aria-label="会话" data-agent-surface-mode="activity" data-agent-session-id={agentSessionId ?? ''}>
       {readers}
-      {questionCapability.issue ? <MobileNotice identity={[questionCapability.issue]} className="mobile-conversation__notice" role="status">
-        异步问题能力观察未确认，普通输入照常可用。
-        <button type="button" onClick={questionCapability.retry}>重新核对问题能力</button>
-        <NoticeDiagnostics text={questionCapability.issue} identity={agentSessionId ?? undefined} copyLabel="复制问题能力诊断" />
+      {questionCapability.issue ? <MobileNotice identity={[questionCapability.issue]} className="mobile-conversation__notice mobile-compact-notice" role="status">
+        <NoticeDetails key={agentSessionId} summary={<><SemanticIcon name="status.info" size={15} />异步答题待核对 · 仍可输入</>}>
+          <p>异步问题能力观察未确认，普通输入照常可用。</p>
+          <button className="mobile-text-button" type="button" onClick={questionCapability.retry}>重新核对问题能力</button>
+          <NoticeDiagnostics text={questionCapability.issue} identity={agentSessionId ?? undefined} copyLabel="复制问题能力诊断" />
+        </NoticeDetails>
       </MobileNotice> : null}
       {local.notice ? <MobileNotice identity={[local.notice]} className="mobile-conversation__notice" role="status">{local.notice}
         {local.canSave ? <button type="button" onClick={() => { void local.save().then(() => { if (mounted.current) redraw(value => value + 1) }); redraw(value => value + 1) }}>重试保存</button> : null}
@@ -786,8 +823,9 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
           <button type="button" className="mobile-text-button" onClick={onReturnFocus}>返回 Focus</button>
         </MobileNotice>
       </aside> : null}
-      {request && requestKey && !focusRequestChanged ? <div className="mobile-conversation__interaction" data-kind={request.kind}>
-        <AgentInteractionCard key={requestKey} request={request} labels={mobileInteractionLabels} disabled={responseDisabled} questionMarker={<SemanticIcon name="action.confirm" size={12} />}
+      {request && requestKey && !focusRequestChanged ? <div className="mobile-conversation__interaction" data-kind={request.kind} data-review-answer={reviewQuestion || undefined}>
+        <AgentInteractionCard key={requestKey} request={request} labels={questionHeading ? { ...mobileInteractionLabels, question: questionHeading } : mobileInteractionLabels} disabled={responseDisabled} questionMarker={<SemanticIcon name="action.confirm" size={12} />}
+          operationIdForResponse={operationIdForResponse}
           getMoteSource={() => moteSource}
           responseUnavailableReason={responseUnavailableReason}
           permissionAnswer={permissionAnswer(responseAttempt)}
@@ -810,7 +848,6 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
           onPendingContentChange={setHasPendingAttachments}
           promptOperationId={attempt?.operationId ?? null} confirmedPrompt={confirmedAttachmentPrompt}
           {...(hasDraftText ? { onSendBodyOnly: sendBodyOnly } : {})}
-          onCancelPreparation={() => cancelPreparation()} preparing={preparing}
           bodyOnlyDisabled={attempt?.phase === 'sending'}
           insert={async (resolve, original) => {
             const originalClient = current.current.client, selectedId = current.current.agentSessionId
@@ -886,6 +923,12 @@ export function MobileConversationSurface({ client, agentSessionId, preferFirstP
               event.stopPropagation()
             }
           }}>
+        {preparing ? <aside className="mobile-send-status" data-phase="preparing" aria-live="polite">
+          <div className="mobile-send-status__summary">
+            <span>正在准备发送…</span>
+            <button type="button" className="mobile-text-button" aria-label="取消发送准备" onClick={() => cancelPreparation()}>取消准备</button>
+          </div>
+        </aside> : null}
         {attempt && showAttempt && !representedByConversation(attempt) ? renderPromptAttempt([attemptKey, attempt]) : null}
         {preparationIssue ? <MobileNotice identity={[agentSessionId,preparationIssue]} role="status" className="mobile-compact-notice">{preparationDetail
           ? <NoticeDetails key={agentSessionId} summary={<><SemanticIcon name="status.info" size={15} />{preparationIssue}</>}>

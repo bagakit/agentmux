@@ -30,12 +30,16 @@ export function agentInteractionRequestsMatch(left: AgentMuxInteractionRequest, 
   return dequal(agentInteractionRequestTarget(left), agentInteractionRequestTarget(right))
 }
 
+export function agentInteractionResponsesMatch(left: AgentMuxAgentInteractionInput['response'], right: AgentMuxAgentInteractionInput['response']): boolean {
+  return dequal(left, right)
+}
+
 /** Match one original response intent; JSON property order and mutable Hook observations are not identity. */
 export function agentInteractionOperationReceiptMatches(input: AgentMuxAgentInteractionInput, receipt: AgentMuxInteractionOperationReceipt): boolean {
   return receipt.agentSessionId === input.agentSessionId && receipt.operationId === input.operationId &&
     receipt.run.runId === input.expectedRun.runId &&
     agentInteractionRequestsMatch(receipt.expectedRequest, input.expectedRequest) &&
-    dequal(receipt.response, input.response)
+    agentInteractionResponsesMatch(receipt.response, input.response)
 }
 
 /** The original Hook owner correlated completion to this request's native invocation. */

@@ -4,7 +4,7 @@ import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
  * missing operation from the connected Source's namesake Session. */
 export type MobileConversationClient = Pick<AgentMuxHostedClient, 'dispose' | 'readAgentInputEpoch' | 'readAgentConversation' | 'conversationCheckpoint' |
   'readConversationChanges' | 'releaseConversationView' | 'observeConversation' | 'readAgentSessionHistory' | 'sessionHistoryResource' | 'readAgentInputMailbox'> & Partial<Pick<AgentMuxHostedClient,
-  'connect' | 'agentSession' | 'agentSessions' | 'catalog' | 'providers' | 'onEvent' | 'runtimeOwnerIdentity' |
+  'connect' | 'captureControlConnection' | 'agentSession' | 'agentSessions' | 'catalog' | 'providers' | 'onEvent' | 'runtimeOwnerIdentity' |
   'statusAgent' | 'readAgentSession' | 'sessionHistorySources' | 'sessionObservation' |
   'forwardRpc' | 'readMessage' | 'inspectMoteInput' | 'submitAgentPrompt' | 'inspectAgentInput' |
   'inspectAgentPromptSubmission' | 'stopAgentInputWaiting' | 'rejoinAgentInputWaiting' |

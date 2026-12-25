@@ -17,7 +17,7 @@ import { isAffirmative, permissionPlan, permissionTierClassName, questionPlan } 
 import { AgentQuestionChoices } from './AgentQuestionChoices.js'
 import { presentError } from '../lib/error-presentation.js'
 import { ConversationDisclosure } from './ConversationDisclosure.js'
-import { interactionReceiptPhase } from '../lib/interaction-receipt-presentation.js'
+import { canAdoptInteractionReceipt, interactionReceiptPhase } from '@agentmux/core/input-outcome'
 
 const defaultLabels = {
   readOnly: 'Read-only · Answer in the original Session', sending: 'Sending answer…',
@@ -99,6 +99,7 @@ export function AgentInteractionCard({
   onOpenTerminal,
   onInspect,
   getMoteSource,
+  operationIdForResponse,
   renderReceipt,
   onRespond
 }: {
@@ -119,6 +120,8 @@ export function AgentInteractionCard({
   sourceNotice?: ReactNode
   /** Client-owned edits qualified to the displayed original form. */
   questionDraft?: { answers: ReadonlyMap<string, AgentMuxQuestionAnswer>; onAnswer(answer: AgentMuxQuestionAnswer): void } | undefined
+  /** A host with a durable answer owner selects the same operation across views. */
+  operationIdForResponse?(response: AgentMuxInteractionResponse): string
   getMoteSource?(): import('@agentmux/core').AgentInputMoteSource | undefined
   renderReceipt?(receipt: AgentMuxInteractionOperationReceipt): ReactNode
   onOpenTerminal?(): void
@@ -157,8 +160,10 @@ export function AgentInteractionCard({
     if (!isCurrent(original)) return
     const matched = value !== null && matches(original, value)
     setObservation(current => {
-      if (interactionReceiptPhase(current.receipt) === 'completed') return current
-      return { receipt: matched ? value : current.receipt, failure: null, receiptUnconfirmed: !matched }
+      if (matched) return canAdoptInteractionReceipt(current.receipt, value)
+        ? { receipt: value, failure: null, receiptUnconfirmed: false } : current
+      const phase = interactionReceiptPhase(current.receipt)
+      return phase === 'completed' || phase === 'submitted' ? current : { ...current, receiptUnconfirmed: true }
     })
   }
   async function inspect(original: AgentMuxInteractionOperationIntent) {
@@ -181,9 +186,10 @@ export function AgentInteractionCard({
     setObservation(current => ({ ...current, failure: null }))
     let original = operation.current
     try {
-      if (!original) {
+      const selectedId = operationIdForResponse?.(response)
+      if (!original || selectedId && selectedId !== original.operationId) {
         const moteSource = getMoteSource?.()
-        original = { operationId: mintObjectId(), expectedRequest: structuredClone(request), ...(moteSource ? { moteSource: structuredClone(moteSource) } : {}) }
+        original = { operationId: selectedId ?? mintObjectId(), expectedRequest: structuredClone(request), ...(moteSource ? { moteSource: structuredClone(moteSource) } : {}) }
         operation.current = original
       }
       originalResponse.current = response
@@ -220,15 +226,17 @@ export function AgentInteractionCard({
     : reason ? labels.pending
     : disabled ? labels.unavailable
     : labels.needed
-  const needsInspection = retainedReceipt === null && phase === 'awaiting' && !completed && operation.current !== null &&
+  // When the host retains and locks this operation it also owns its recovery controls.
+  const hostRecovering = responseStatus != null && disabled
+  const needsInspection = !hostRecovering && retainedReceipt === null && phase === 'awaiting' && !completed && operation.current !== null &&
     (receiptPhase === 'unknown' || receiptPhase === 'saved')
   const requestStatus = <>
     {responseStatus ?? <div>
       <p className="agent-interaction__status" role="status" aria-live="polite">{status}</p>
       {activeReceipt && renderReceipt ? renderReceipt(activeReceipt) : null}
     </div>}
-    {retainedReceipt === null && receiptUnconfirmed ? <p className="agent-interaction__error" role="status" aria-live="polite">{labels.receiptUnconfirmed ?? defaultRecoveryLabels.receiptUnconfirmed}</p> : null}
-    {failure && permissionAnswer == null ? <p className="agent-interaction__error" role="status" aria-live="polite">{failure}
+    {!hostRecovering && retainedReceipt === null && receiptUnconfirmed ? <p className="agent-interaction__error" role="status" aria-live="polite">{labels.receiptUnconfirmed ?? defaultRecoveryLabels.receiptUnconfirmed}</p> : null}
+    {!hostRecovering && failure && permissionAnswer == null ? <p className="agent-interaction__error" role="status" aria-live="polite">{failure}
       {phase === 'idle' && retryHint ? <><br />{retryHint}</> : null}
     </p> : null}
     {needsInspection ? <div className="agent-interaction__actions">

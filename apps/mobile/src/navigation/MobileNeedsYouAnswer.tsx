@@ -1,7 +1,6 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxAgentSession, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxPermissionOption } from '@agentmux/core'
-import { mintObjectId } from '@agentmux/core/object-id'
 import { isAffirmative, permissionPlan, questionPlan } from '@agentmux/client-ui/agent-interaction-plan'
 import { PermissionOptionText, PermissionRequestContent } from '@agentmux/client-ui/components/AgentInteractionCard'
 import { mobileInteractionLabels } from '../presentation/interaction'
@@ -14,6 +13,7 @@ import { useMobileWebUpdateSafetyOwner } from '../mobile-web/update-safety'
 
 /** Choices that fit one tap on a ticket; anything larger opens the conversation. */
 const MAX_PERMISSION_OPTIONS = 3, MAX_QUESTION_OPTIONS = 4
+export const MobileTicketVisibility = createContext(true)
 
 export type MobileTicketChoice = { id: string; label: string; permission?: AgentMuxPermissionOption; primary: boolean; response: AgentMuxInteractionResponse }
 
@@ -32,8 +32,8 @@ export function mobileTicketChoices(request: AgentMuxInteractionRequest | undefi
   return { title: question.title || question.prompt, choices: choices.map(({ option, response }) => ({ id: option.id, label: option.label, primary: false, response })) }
 }
 
-function readSession(client: AgentMuxHostedClient | null, id: string): AgentMuxAgentSession | null {
-  try { return client?.agentSession(id) ?? null } catch { return null }
+function readSession(client: AgentMuxHostedClient, id: string): AgentMuxAgentSession | null {
+  try { return client.agentSession(id) } catch { return null }
 }
 
 /**
@@ -46,36 +46,46 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
   heading(open: () => void): ReactNode; onOpen(origin?: MobileFocusRequest): void; onAnswered(): void
 }) {
   const local = useMobileLocalDrafts()
-  // Use the local projection on the common path. A missing directory does not
-  // prevent one exact read of this visible ticket on the authenticated client.
-  const [observed, observe] = useState(0)
-  const selection = useMemo(() => ({ cached: readSession(client, agentSessionId) }), [client, agentSessionId, observed, connected])
-  const [exact, setExact] = useState<{ selection: typeof selection; session: AgentMuxAgentSession }>()
-  const session = selection.cached ?? (exact?.selection === selection ? exact.session : null)
-  useEffect(() => {
-    if (selection.cached || !client || !connected) return
-    let live = true
-    const owner = client.runtimeOwnerIdentity()?.runtimeId
-    void client.readAgentSession(agentSessionId).then(value => {
-      if (live && value?.agentSessionId === agentSessionId && (!owner || owner === client.runtimeOwnerIdentity()?.runtimeId))
-        setExact({ selection, session: value })
-    }).catch(() => { /* The ticket still opens the original conversation for a new read. */ })
-    return () => { live = false }
-  }, [client, agentSessionId, selection, connected])
+  const visible = useContext(MobileTicketVisibility)
+  const [observed, observe] = useState<{ client: AgentMuxHostedClient; session: AgentMuxAgentSession; checking?: boolean } | null>(null)
+  const session = observed?.client === client && observed.session.agentSessionId === agentSessionId ? observed.session : null
   const [chosen, setChosen] = useState<{ requestKey: string | null; choiceId: string } | null>(null)
-  useEffect(() => {
-    if (!client) return
-    return client.onStatusEvent(event => {
-      if (event.type === 'agent-session' && event.session.agentSessionId === agentSessionId ||
-          event.type === 'connection-state' && event.state === 'restored') observe(value => value + 1)
-    })
-  }, [client, agentSessionId])
-  const { request, requestKey, runtimeId, responseAttempt, responseDisabled, respond } = useMobileInteractionController({ local, client, agentSessionId, session, available: connected && Boolean(session) })
-  const operation = useRef<{ requestKey: string | null; operationId: string } | null>(null)
+  const { request, requestKey, runtimeId, responseAttempt, responseDisabled, respond, operationIdForResponse } = useMobileInteractionController({ local, client, agentSessionId, session, available: connected && Boolean(session) && !observed?.checking })
   const plan = mobileTicketChoices(request)
   // The controller owns the answer's phase, including a receipt that is unknown or a call that threw.
   const phase = responseAttempt?.phase
   const settled = phase === 'confirmed'
+  const sending = phase === 'sending'
+  // A chosen answer may still be in preflight. Follow it through confirmation
+  // and closure even after leaving Focus. Idle tickets refresh only on reveal.
+  const observing = visible || sending || settled || Boolean(requestKey && chosen?.requestKey === requestKey && !phase)
+  useLayoutEffect(() => {
+    if (!client || !observing) return
+    let reading: AbortController | undefined
+    const refresh = () => {
+      reading?.abort()
+      const cached = readSession(client, agentSessionId)
+      if (cached) { observe({ client, session: cached }); return }
+      // Losing the cache on reconnect cannot close an outstanding answer.
+      // Preserve its request while disabling new choices until revalidated.
+      observe(previous => previous && { ...previous, checking: true })
+      if (!connected) return
+      const owner = client.runtimeOwnerIdentity()?.runtimeId
+      const sameConnection = client.captureControlConnection?.()
+      const controller = new AbortController()
+      reading = controller
+      void client.readAgentSession(agentSessionId, { signal: controller.signal }).then(value => {
+        if (!controller.signal.aborted && value?.agentSessionId === agentSessionId && sameConnection?.() !== false &&
+            (!owner || owner === client.runtimeOwnerIdentity()?.runtimeId)) observe({ client, session: value })
+      }).catch(() => { /* The ticket still opens the original conversation for a new read. */ })
+    }
+    const unsubscribe = client.onStatusEvent(event => {
+      if (event.type === 'agent-session' && event.session.agentSessionId === agentSessionId ||
+          event.type === 'connection-state' && event.state === 'restored') refresh()
+    })
+    refresh()
+    return () => { unsubscribe(); reading?.abort() }
+  }, [client, agentSessionId, observing, connected])
   // A page update must not cut an answer mid-flight, even when no conversation is open.
   useMobileWebUpdateSafetyOwner(() => responseAttempt?.phase === 'sending' ? '答复正在发送，请稍等再更新网页。' : null)
   // Refresh once when the answer is confirmed, and once more when Core closes that request, so the
@@ -85,14 +95,12 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
     if (settled && requestKey && answeredRequest.current !== requestKey) { answeredRequest.current = requestKey; onAnswered() }
     else if (answeredRequest.current && requestKey !== answeredRequest.current) { answeredRequest.current = null; onAnswered() }
   }, [settled, request, requestKey, onAnswered])
-  const sending = responseAttempt?.phase === 'sending'
   async function choose(choice: MobileTicketChoice) {
     if (responseDisabled || sending || !request) return
-    if (operation.current?.requestKey !== requestKey) operation.current = { requestKey, operationId: mintObjectId() }
     setChosen({ requestKey, choiceId: choice.id })
     // A refused or unknown outcome is recorded by the controller; this view only reads it back.
     const moteSource = mobileMoteInputSource(identity ?? null, agentSessionId, agentSessionId)
-    await respond(choice.response, { operationId: operation.current.operationId, expectedRequest: structuredClone(request),
+    await respond(choice.response, { operationId: operationIdForResponse(choice.response), expectedRequest: structuredClone(request),
       ...(moteSource ? { moteSource } : {}) }).catch(() => {})
   }
   const open = () => onOpen(request && requestKey && runtimeId && session

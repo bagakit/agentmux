@@ -26,6 +26,10 @@
       "types": "./dist/image-text.d.ts",
       "import": "./dist/image-text.js"
     },
+    "./input-outcome": {
+      "types": "./dist/input-outcome.d.ts",
+      "import": "./dist/input-outcome.js"
+    },
     "./input-receipt-projection": {
       "types": "./dist/input-receipt-projection.d.ts",
       "import": "./dist/input-receipt-projection.js"

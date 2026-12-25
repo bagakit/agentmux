@@ -10,7 +10,7 @@ import type { SpaceMemberTarget, SpaceMemberReadingTarget, SpaceMemberRoute } fr
 type Interaction = Parameters<AgentMuxHostedClient['respondAgentInteraction']>[0]
 type Reply = Parameters<AgentMuxHostedClient['replySessionQuestion']>[0]
 
-export type SpaceMemberClient = Pick<AgentMuxHostedClient, 'connect' | 'dispose' | 'onEvent' | 'onRunEvent' | 'runtimeOwnerIdentity' | 'runtimeIdentity' |
+export type SpaceMemberClient = Pick<AgentMuxHostedClient, 'connect' | 'dispose' | 'onEvent' | 'onRunEvent' | 'captureControlConnection' | 'runtimeOwnerIdentity' | 'runtimeIdentity' |
   'readAgentInputEpoch' | 'catalog' | 'providers' | 'agentSessions' | 'agentSession' | 'readAgentSession' | 'reattachAgent' |
   'refreshRunAttachment' | 'readRunReplay' | 'releaseRunAttachment' | 'resizeAgent' | 'writeAgent' | 'pasteAgent' |
   'submitAgentPrompt' | 'statusAgent' | 'inspectAgentInteractionOperation' | 'inspectAgentInput' | 'inspectAgentPromptSubmission' |

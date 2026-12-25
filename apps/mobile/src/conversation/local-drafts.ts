@@ -242,6 +242,9 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   // Reading a directory alone should not scan the delivery backlog.
   let diagnostics: ClientDeliveryDiagnostics | undefined
   const state = { get diagnostics() { return diagnostics ??= new ClientDeliveryDiagnostics() },
+    // A retained operation belongs to the record opened by this page, even if
+    // another page has already replaced the device record before the click.
+    isOriginalRecord: () => owner.recordIdentity() === recordId,
     drafts, moteTextSources, attachmentDrafts, saveAttachmentDraft, savePrompt, saveReply, saveQuestionDraft, questionDraft, questionDraftCopyIndex: answerBranch.index, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
     get saveIssue(): string | null { return owner.snapshotIssue() ?? (failed.size ? state.notice : null) },
     get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision || unconfirmedFullRevision !== undefined || failed.size > 0 } }

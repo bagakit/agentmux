@@ -14,6 +14,8 @@ import { MobileAvatarNotice } from '../notices/MobileNotice'
 const ThemeStatusWarningIcon = semanticIconComponent('status.warning')
 type Catalog = AgentMuxRpcResult<'space.ls'>['catalog']
 export type MobileObjectIdentity = { name: string; project: string; context?: AgentMuxSpaceAddress;
+  /** SDK row label for this visit only. Never retained as the Agent's name. */
+  provisionalTitle?: string;
   member?: import('./mobile-member-target').MobileMemberSelection | undefined;
   mote?: { spaceId: string; name?: string; conversationName?: string | undefined; contentReference?: AgentMuxMotePresentation['content']; facts?: AgentMuxMotePresentation | undefined; appearance?: NonNullable<Catalog['appearance']>[number] | undefined } }
 export function MobileIdentity({ identity, session, client, connected, size = 32, visible = true, objectSpaceId, appearance, appearanceRevision }: {

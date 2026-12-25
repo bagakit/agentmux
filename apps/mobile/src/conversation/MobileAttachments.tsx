@@ -27,13 +27,12 @@ type Props = {
   agentSessionId?: string | null;
   promptOperationId: string | null; confirmedPrompt: ConfirmedAttachmentPrompt | null;
   onSendBodyOnly?(): void; bodyOnlyDisabled?: boolean;
-  onCancelPreparation?(): void; preparing?: boolean;
   controls: Ref<MobileAttachmentControls>; insert(resolve: () => Promise<string | null>, original: MobileFileUpload): Promise<void>;
   pickFile?: (signal?: AbortSignal) => Promise<LocalAttachment | null>
   onPendingContentChange?: (pending: boolean) => void
 }
 /** A local selection and one original Host receipt, beside the maintained shared Composer. */
-export function MobileAttachments({ owner: providedOwner, client, session, agentSessionId, connected, promptOperationId, confirmedPrompt, onSendBodyOnly, bodyOnlyDisabled, onCancelPreparation, preparing, controls, insert, pickFile = signal => pickLocalAttachment(undefined, undefined, signal), onPendingContentChange }: Props) {
+export function MobileAttachments({ owner: providedOwner, client, session, agentSessionId, connected, promptOperationId, confirmedPrompt, onSendBodyOnly, bodyOnlyDisabled, controls, insert, pickFile = signal => pickLocalAttachment(undefined, undefined, signal), onPendingContentChange }: Props) {
   const owner = useMobileWebAttachmentOwner(providedOwner), ownerRevision = useSyncExternalStore(owner.subscribe, () => owner.revision, () => owner.revision)
   const uploads = owner.uploads.current
   const [notice, setNotice] = useState<string | null>(null)
@@ -449,7 +448,6 @@ export function MobileAttachments({ owner: providedOwner, client, session, agent
       </div>}</div>
     })}
     {visible.some(upload => upload.phase !== 'inserted') && !bodyOnlyToolbar && visibleSelections.length === 0 && onSendBodyOnly && <button type="button" className="mobile-text-button" disabled={bodyOnlyDisabled} onClick={onSendBodyOnly}>本次仅发送正文</button>}
-    {preparing && onCancelPreparation && <button type="button" className="mobile-text-button" onClick={onCancelPreparation}>取消发送准备</button>}
     {notice && <MobileNotice identity={[session?.agentSessionId,notice]} className="mobile-attachment-notice" role="status">{notice}</MobileNotice>}
   </div>
 }

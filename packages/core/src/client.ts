@@ -130,6 +130,7 @@ import { nativeCatalogIssue, nativeIdentityObservation, type NativeIdentityObser
 import { retainedHookEnvironment } from './providers/shared.js'
 import { prepareManagedHookRuntime, reclaimManagedHookInterpreters, type ManagedHookLaunch, type ManagedHookReconciliation, type ManagedHookRuntime, type ManagedHookRuntimeUse } from './managed-hook-runtime.js'
 import { agentForkIdentityReminder, assertAgentForkSource, parseAgentForkSource } from './agent-fork.js';
+import { classifyInputFailure } from './input-outcome.js'
 import { agentInteractionActiveRequest, agentInteractionResponseUnavailableReason, agentInteractionResponseSettled, agentInteractionRequestTarget } from './agent-interaction-state.js'
 import { normalizeLaunchOptionSelection } from './agent-launch-option.js';
 import {
@@ -11602,7 +11603,12 @@ export class AgentMuxClient {
       if (prior?.goalApproval && !canResumeSavedApproval(prior)) return current
       const request = [current.pendingInteraction?.request, ...(current.pendingInteraction?.additionalRequests ?? [])].find(candidate => candidate?.id === response.requestId)
       if (!request || request.agentSessionId !== input.agentSessionId || !isDeepStrictEqual(agentInteractionRequestTarget(request), expected) ||
-          !sameNativeHandle(current.nativeHandle, requested.nativeHandle)) throw new AgentMuxError('The exact original interaction request changed.', 'UNKNOWN_AGENT_INTERACTION')
+          !sameNativeHandle(current.nativeHandle, requested.nativeHandle)) {
+        // This same error can also occur *after* a Provider has accepted an answer.
+        // Only the original reservation boundary can attest that no operation was claimed.
+        throw new AgentMuxError('The exact original interaction request changed.', 'UNKNOWN_AGENT_INTERACTION', prior ? undefined : 'interaction_unclaimed',
+          prior ? undefined : { disposition: 'not_applied', confirmedInputBytes: 0 })
+      }
       const competing = Object.values(current.interactionOperations ?? {}).find(receipt => sameRun(receipt.run, input.expectedRun) &&
         isDeepStrictEqual(agentInteractionRequestTarget(receipt.expectedRequest), expected) && receipt.operationId !== input.operationId)
       if (competing) throw new AgentMuxError('The original request already has another response operation.', 'AGENT_INTERACTION_RESPONSE_CONFLICT')
@@ -11617,7 +11623,18 @@ export class AgentMuxClient {
         ...(input.externalAction ? { externalAction: structuredClone(input.externalAction) } : {}),
         ...(current.nativeHandle ? { nativeHandle: current.nativeHandle } : {}), delivery: 'saved', nativeAdoption: 'unknown' } }, updatedAt: Date.now() }
     })
-    if (send) await this.dispatchAgentInteraction(input, context)
+    if (send) {
+      try { await this.dispatchAgentInteraction(input, context) }
+      catch (error) {
+        // A downstream rejection describes only its dispatch stage. It cannot
+        // release Core's durable reservation, even if it resembles a broker refusal.
+        if (classifyInputFailure('interaction', error).phase !== 'rejected') throw error
+        const failure = new AgentMuxError(error instanceof Error ? error.message : String(error),
+          'AGENT_INTERACTION_UNCONFIRMED', 'unknown', undefined, error instanceof AgentMuxError ? error.logId : undefined)
+        Object.defineProperty(failure, 'cause', { value: error })
+        throw failure
+      }
+    }
     return (await this.inspectAgentInteractionOperation(input))!
   }
 

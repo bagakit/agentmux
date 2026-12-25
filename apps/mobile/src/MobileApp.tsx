@@ -19,6 +19,7 @@ import { MobileAgentActions } from './conversation/MobileAgentActions'
 import { MobileConversationStatusDetails, mobileConversationStatusLabel, type MobileConversationStatus } from './conversation/MobileConversationStatus'
 import { recoverMobileAgent } from './conversation/mobile-agent-recovery'
 import { MobileAgentLocations } from './navigation/MobileAgentLocations'
+import { agentLocationKey } from './navigation/mobile-agent-locations'
 import { MobileAgentMenuContext, type MobileAgentMenuTarget } from './navigation/MobileAgentRow'
 import type { MobileConnection } from './conversation/MobileConversationSurface'
 import { mobileMoteInputSource } from './conversation/mote-input-source'
@@ -336,7 +337,6 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         setNotice('研究对应的 Topic 未能打开。请返回研究列表重新核对。', error instanceof Error ? error.message : String(error))
     })
   }
-  const sessionTitle = objectIdentity?.name ?? null
   const [sheet, updateSheet] = useState<'connection' | 'settings' | 'identity' | 'actions' | 'agent' | 'create' | 'notices' | 'snapshot' | 'team' | 'groups' | null>(restoreWorkface && initial.current.presentation?.profile ? 'identity' : null)
   const [groupMoteId, setGroupMoteId] = useState<string | null>(null)
   const [groupBack, setGroupBack] = useState<(() => void) | null>(null)
@@ -706,6 +706,10 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   }), [basePlatform, hostAppearance.conversationDetailLevel, hostAppearance.conversationShowSendReceipts, hostAppearance.conversationConfirmedSendReceipt])
   const attentionPaused = directoryVisible || focusVisible || !exposed || openingConversation
   const attention = useMobileAttentionCatalog(client, connected && workspaceVisible, attentionPaused, focusShown)
+  const provisionalTitle = identityRecipient === workface.selectedSessionId ? objectIdentity?.provisionalTitle : undefined
+  const publishedName = provisionalTitle && selected && conversationClient === client
+    ? attention.names.get(agentLocationKey(selected.hostId, selected.agentSessionId)) : undefined
+  const sessionTitle = publishedName ?? provisionalTitle ?? objectIdentity?.name ?? null
   const needsYou = attention.items
   const needsYouElsewhere = mobileNeedsYouElsewhere(needsYou, current.session ? workface.selectedSessionId : null, selected?.hostId)
   const threadsVisible = current.threads
@@ -835,6 +839,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const backBadge = !rootPage && (attention.unconfirmed || needsYouElsewhere > 0)
   const headerName = moteConversation && !threadDetail ? moteTitle : sessionTitle ?? selected?.providerId ?? '对话'
   const headerContext = moteConversation && !threadDetail ? null : objectIdentity?.mote ? moteTitle
+    : provisionalTitle && !publishedName ? '名称待确认'
     : objectIdentity?.project && objectIdentity.project !== headerName ? objectIdentity.project : null
   const sessionHeading = <>
     <MobileIdentity identity={objectIdentity ?? { name: sessionTitle ?? '对话', project: pageName }} session={selected} client={client} connected={connected} size={30} visible={exposed} />
@@ -1051,7 +1056,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         }
         if (!current.focusComposer()) setNotice('输入区暂时未准备好，请稍后再试。')
       }}>
-        <MobileSheetHeader onClose={() => setSheet(null)} title={sheet === 'groups' ? '群聊' : sheet === 'team' ? `${team?.name ?? moteTitle} · 团队` : sheet === 'agent' ? menuTarget?.identity.name ?? 'Agent' : sheet === 'snapshot' ? '分享排障截图' : sheet === 'notices' ? '提醒与诊断' : sheet === 'identity' ? profileIdentity?.mote ? profileIdentity.mote.name ?? 'Mote 名称未确认' : profileIdentity?.name ?? 'Mote' : sheet === 'actions' ? '当前对话' : sheet === 'settings' ? 'AgentMux' : workspaceVisible ? '连接与设备' : '连接你的 Mac'} closeLabel="关闭面板" />
+        <MobileSheetHeader onClose={() => setSheet(null)} title={sheet === 'groups' ? '群聊' : sheet === 'team' ? `${team?.name ?? moteTitle} · 团队` : sheet === 'agent' ? menuTarget?.identity.provisionalTitle ?? menuTarget?.identity.name ?? 'Agent' : sheet === 'snapshot' ? '分享排障截图' : sheet === 'notices' ? '提醒与诊断' : sheet === 'identity' ? profileIdentity?.mote ? profileIdentity.mote.name ?? 'Mote 名称未确认' : profileIdentity?.name ?? 'Mote' : sheet === 'actions' ? '当前对话' : sheet === 'settings' ? 'AgentMux' : workspaceVisible ? '连接与设备' : '连接你的 Mac'} closeLabel="关闭面板" />
         {sheet === 'groups' ? <>
           <Dialog.Description id="mobile-sheet-description" className="mobile-mote-groups-description">{groupMoteId ? '查看这个 Mote 参与的群聊' : '打开或创建群聊'}</Dialog.Description>
           <MobileMoteGroups loadWhen={sheet === 'groups'} loadingReturn={false} onLoadReturn={requestBack} client={client} connected={connected} positions={groupReadingPositions} openHttpLink={openBrowserHttpLink} onBackChange={registerGroupBack} {...(groupMoteId ? { moteId: groupMoteId } : {})} />
@@ -1110,7 +1115,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         </> : sheet === 'agent' && menuTarget ? <>
           <Dialog.Description id="mobile-sheet-description">{menuTarget.identity.project}</Dialog.Description>
           {menuIssue && <MobileNotice owner={client} identity={[menuTarget.agentSessionId, menuIssue]} role="status">{menuIssue}</MobileNotice>}
-          {menuTarget.location && <MobileAgentLocations client={client} catalog={menuTarget.location.catalog} locations={menuTarget.location.group} agentSessionId={menuTarget.agentSessionId} name={menuTarget.identity.name} visible={sheet === 'agent'} open={positionOverlay} onOpenChange={setPositionOverlay}
+          {menuTarget.location && <MobileAgentLocations client={client} catalog={menuTarget.location.catalog} locations={menuTarget.location.group} agentSessionId={menuTarget.agentSessionId} name={menuTarget.identity.provisionalTitle ?? menuTarget.identity.name} visible={sheet === 'agent'} open={positionOverlay} onOpenChange={setPositionOverlay}
             beforeChoose={() => validateMenuSource() && (menuTarget.location?.current?.() ?? false)} onChoose={choice => { menuTarget.location?.onChoose(choice); setSheet(null) }} />}
           <MobileAgentActions key={menuTarget.agentSessionId} client={menuMember.client} agentSessionId={menuTarget.agentSessionId} connected={connected} copyText={platform.copyText} beforeAction={validateMenuSource} statusSource={menuTarget} />
           <button className="mobile-menu-row" onClick={() => { if (validateMenuSource()) { openListedSession(menuTarget.agentSessionId, menuTarget.identity); setSheet(null) } }}><ThemeObjectConversationIcon size={18} /><span>打开对话</span></button>

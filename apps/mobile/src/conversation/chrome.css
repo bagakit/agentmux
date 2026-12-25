@@ -137,6 +137,15 @@
   margin: 0; padding: var(--sp-4) var(--sp-5) var(--sp-2); background: var(--question-surface);
 }
 .mobile-conversation__interaction[data-kind="question"]:has([data-original-response]:is([data-phase="unknown"], [data-phase="confirmed"])) form > .agent-interaction__actions { display: none; }
+/* The frozen answer holds the original prompts and choices. Keep the form
+ * mounted but never show a second, disabled copy underneath the answer. */
+.mobile-conversation__interaction[data-review-answer]:has(.mobile-send-status__diagnosis) .agent-interaction__body { display: none; }
+.mobile-app .mobile-conversation__interaction[data-review-answer] .mobile-notice__body:has(.mobile-question-review-actions) {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1);
+}
+.mobile-question-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.mobile-question-review-actions > button { flex: 1 0 auto; min-height: 44px; border-radius: var(--mobile-radius-sm); }
+.mobile-composer-feedback > .mobile-send-status:is([data-phase="preparing"], [data-phase="sending"]) { min-height: 44px; color: var(--text-2); }
 .mobile-conversation__interaction[data-kind="question"] .agent-interaction__summary .agent-interaction__status { color: var(--text-2); }
 .mobile-conversation__interaction[data-kind="question"] .conversation-disclosure__clip { overflow: clip; }
 .mobile-conversation__interaction[data-kind="question"] .agent-question__field { margin-block-start: var(--sp-3); }
@@ -298,6 +307,8 @@
  * the original identity readable beside History, Terminal and More. */
 @media (max-width: 359px) {
   .mobile-app .mobile-session-tool-slot .mobile-conversation__goal { display: none; }
+  .mobile-app .mobile-session-toolbar { gap: 0; }
+  .mobile-app .mobile-session-toolbar > .mobile-session-identity { padding-inline: 0; gap: var(--sp-2); }
 }
 
 /* A status mark uses the existing 44px More entry. Its appearance never reserves a row or changes
