@@ -1,4 +1,4 @@
-import { fixtureEpoch, fixtureDay, fixtureClock } from '../../../test/fixture-values.mjs'
+import { fixturePath, fixtureEpoch, fixtureDay, fixtureClock } from '../../../test/fixture-values.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { scopeKey } from '../src/automation-hook-journal.js'
 import { fixture, identity, person, ref, source, target } from './helpers/context-heartbeat.js'
@@ -721,6 +721,125 @@ it('seeks one head per schedule for sparse and absent recordings, even across re
     expect(await read('recording')).toEqual({ rows: [], queries: [] })
     expect(c.send).not.toHaveBeenCalled()
   } finally { db.close() }
+})
+
+const morning = { kind: 'daily', time: fixtureClock(10, 45), timezone: 'Asia/Shanghai',
+  policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } } as const
+
+async function namedAutomation(records: core.ContinuousProgressLoop[] = []) {
+  const root = await mkdtemp(join(tmpdir(), 'automation-names-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const spatial = new core.AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  const label = (id: string, value: string, expectedNameRevision = 0) => spatial.mutateDisplayLabel({
+    target: { kind: 'agent-session', id }, operationId: 'name-' + id + '-' + expectedNameRevision,
+    expectedNameRevision, value, source: 'manual'
+  }, { actor: { kind: 'user', id: 'owner', verified: true }, source: 'manual', entryPoint: 'test',
+    transport: 'unix', location: {} }, { initializeAgentLabel: true })
+  const readNames = vi.fn(() => spatial.readLocalAgentDisplayNames())
+  const target = { hostId: 'local', agentSessionId: 'receiver', providerId: 'provider', workspacePath: root }
+  await label(target.agentSessionId, '发布助手')
+  const store = ContinuousProgressLoopStore.forUserData(root)
+  if (records.length) await store.save(records)
+  const now = () => 100
+  const deliver = vi.fn(async () => { throw new Error('No delivery endpoint') })
+  const progress = new ContinuousProgressLoopManager(store, deliver, now, deliver, { saveFutureIntent: async () => {} })
+  progress.setAutomationAgentOwner({
+    async readScope(target) { return { target, agentId: 'receiver-agent' } },
+    async resolve() { return { target, agentId: 'receiver-agent', retired: false, run: { runId: 'run' } } },
+    async readIdentity() { throw new Error('No live identity lookup') }
+  })
+  await progress.start()
+  cleanup.push(() => progress.stop())
+  const automation = createAutomationPort({ progress, store, now, readLocalAgentDisplayNames: readNames })
+  const service = new AgentMuxRpcService({ coreClients: () => [], automation, schedules: progress })
+  cleanup.push(() => service.dispose())
+  return { service, target, label, readNames, store, deliver, list: () => service.call('automation.list', all, user) }
+}
+
+it('names original user schedules by type and order while keeping explicit and subscription names', async () => {
+  const f = await namedAutomation()
+  const base = { target: f.target, prompt: 'Private instruction' }
+  for (const request of [
+    { operationId: 'first', afterMs: 60_000 }, { operationId: 'named', everyMs: 60_000, displayTitle: '手动标题' },
+    { operationId: 'second', afterMs: 90_000 }, { operationId: 'loop', everyMs: 120_000 }, { operationId: 'morning', calendar: morning }
+  ]) await f.service.call('schedule.create', { ...base, ...request }, user)
+  const definition = (await f.service.call('schedule.catalog', {}, user)).definitions.find(entry => entry.management !== 'mote-heartbeat')!
+  await f.service.call('schedule.subscribe', { operationId: 'subscribe', target: f.target, definition: definition.reference,
+    timing: { everyMs: 60_000 } }, user)
+  const saved = await f.store.load()
+  const { rows } = await f.list()
+  expect(rows.map(row => row.title)).toEqual(['发布助手的一次性任务-01', '手动标题', '发布助手的一次性任务-02',
+    '发布助手的LOOP任务-01', '发布助手的日历任务-01', definition.title])
+  expect(f.readNames).toHaveBeenCalledTimes(1)
+  const search = await f.service.call('automation.list', { ...all, query: '发布助手的一次性任务-02' }, user)
+  expect(search.rows).toEqual([rows[2]])
+  expect(JSON.stringify(rows)).not.toContain(base.prompt)
+  expect(await f.store.load()).toEqual(saved)
+  expect(f.deliver).not.toHaveBeenCalled()
+})
+
+it('names historical rules only from the original local execution Session and degrades to public timing', async () => {
+  const agentSessionId = 'receiver'
+  const createdByAgent = { hostId: 'local', agentSessionId: 'author' }
+  const calendar = arrangement('calendar', { agentSessionId, createdByAgent, calendar: morning })
+  const manual = arrangement('manual', { agentSessionId, targetAgentId: calendar.targetAgentId!, calendar: morning })
+  const legacy = arrangement('legacy', { agentSessionId, status: 'stopped' })
+  const mote = arrangement('dispatch', { agentSessionId, workspacePath: target.expectedResource.workspacePath,
+    moteWork: { kind: 'direct', mote: target, peer: { ...target, spaceId: 'peer' } } })
+  delete calendar.everyMs
+  delete manual.everyMs
+  delete legacy.targetAgentId
+  delete legacy.everyMs
+  delete mote.futureIntentId
+  delete mote.targetAgentId
+  const f = await namedAutomation([calendar, legacy, arrangement('pulse', { agentSessionId, managedSource: { sourceId: 'pulse', revision: 'v1' } }),
+    arrangement('remote', { hostId: 'other', agentSessionId }), arrangement('missing', { createdByAgent }),
+    arrangement('path'), arrangement('raw'), mote, manual])
+  await f.label('author', '创建人')
+  await f.label('original-path', fixturePath('private/file'))
+  await f.label('original-raw', 'original-raw')
+  const { rows } = await f.list()
+  expect(rows.map(row => row.title)).toEqual([`发布助手 · 每天 ${fixtureClock(10, 45)}`, '发布助手的持续推进任务-01', '发布助手的心跳任务-01',
+    'Every 1 min', 'Every 1 min', 'Every 1 min', 'Every 1 min', 'Private assignment · every 1 min', '发布助手的日历任务-01'])
+  expect(rows[1]!.ref.kind).toBe('legacy')
+  f.readNames.mockRejectedValueOnce(new Error('Unconfirmed Session names'))
+  const fallback = (await f.list()).rows
+  expect(fallback.slice(0, 3).map(row => row.title)).toEqual([`Daily · ${fixtureClock(10, 45)}`, 'Continuous progress · every 1 min', 'Mote heartbeat · every 1 min'])
+  expect(fallback.map(row => row.basis)).toEqual(rows.map(row => row.basis))
+  expect((await f.list()).rows).toEqual(rows)
+})
+
+it('rechecks the public Session name inside the writer queue and keeps a manual rename across later changes', async () => {
+  const f = await namedAutomation([arrangement('loop', { agentSessionId: 'receiver' })])
+  const saved = await f.store.load()
+  const first = (await f.list()).rows[0]!
+  const write = f.store.writeBatch.bind(f.store)
+  vi.spyOn(f.store, 'writeBatch').mockImplementationOnce(async (...args) => {
+    await f.label('receiver', '校对助手', 1)
+    return write(...args)
+  })
+  await expect(f.service.call('automation.rename', rename(first, '过期编辑', 'stale'), user))
+    .rejects.toMatchObject({ code: 'SCHEDULE_REVISION_CONFLICT' })
+  const fresh = (await f.list()).rows[0]!
+  expect(fresh).toEqual({ ...first, title: '校对助手的LOOP任务-01' })
+  const request = rename(fresh, '发版前审核', 'confirmed')
+  const receipt = await f.service.call('automation.rename', request, user)
+  await f.label('receiver', '终审助手', 2)
+  expect(await f.service.call('automation.rename', request, user)).toEqual(receipt)
+  expect((await f.list()).rows).toEqual([{ ...first, title: request.title }])
+  expect(await f.store.load()).toEqual(saved)
+  expect(f.deliver).not.toHaveBeenCalled()
+})
+
+it.each([4, 1024])('resolves one public name snapshot for a sparse search across %i schedules', async count => {
+  const f = await namedAutomation(Array.from({ length: count }, (_, i) =>
+    arrangement('item-' + i, { agentSessionId: 'receiver', targetAgentId: 'receiver-agent' })))
+  const query = '发布助手的LOOP任务-' + String(count).padStart(2, '0')
+  const { rows } = await f.service.call('automation.list', { ...all, query, limit: 1 }, user)
+  expect(rows).toMatchObject([{ ref: { scheduleId: 'item-' + (count - 1) }, title: query }])
+  for (const kind of ['event', 'recording'] as const) await f.service.call('automation.list', { ...all, kind }, user)
+  expect(f.readNames).toHaveBeenCalledTimes(1)
+  expect(f.deliver).not.toHaveBeenCalled()
 })
 
 function rename({ ref, basis, title: expectedTitle }: Row, title: string, operationId: string) {

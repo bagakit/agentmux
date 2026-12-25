@@ -1,12 +1,130 @@
-import { fixturePath } from './helpers/fixture-values.js'
+import { fixtureClock, fixtureDay, fixturePath } from './helpers/fixture-values.js'
 import { describe, expect, it, vi } from 'vitest'
 import { AutomationClock } from '@agentmux/cadence'
-import { ContinuousProgressScheduler, isAgentSchedule } from '../src/continuous-progress-scheduler.js'
+import { automationNameKind, ContinuousProgressScheduler, isAgentSchedule, usesAutomationCalendarCaption,
+  type ContinuousProgressLoop } from '../src/continuous-progress-scheduler.js'
+import { DEFAULT_AGENT_SCHEDULE_CHECK_IN } from '../src/agent-schedule.js'
 import { parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, validateScheduleRpcResult } from '../src/public-rpc-schedules.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 
 describe('ContinuousProgressScheduler', () => {
+  it('numbers unnamed automation rules in saved order by original owner and public rule family', () => {
+    const base = { hostId: 'local', agentSessionId: 'original', providerId: 'generic', workspacePath: fixturePath('w'),
+      prompt: 'Private input', intervalMs: 1000, nextCheckAt: 100, status: 'active' as const }
+    const calendar = { kind: 'daily', timezone: 'UTC', time: fixtureClock(9, 30),
+      policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } } as const
+    const everyMs = 60_000
+    const digest = '1'.repeat(64)
+    const subscription = { definition: { source: 'official' as const, title: 'Published', description: 'Schedule', defaultTiming: { everyMs },
+      reference: { pluginId: 'sample', version: '1', scheduleId: 'published', digest } }, requestDigest: digest }
+    const home = (spaceId: string) => ({ spaceId, zoneId: 'home-' + spaceId,
+      expectedResource: { hostId: 'local', workspaceId: 'scratch', workspacePath: fixturePath('homes') } })
+    const mote = home('source')
+    const internal = { kind: 'internal', thread: 'reuse', mote } as const
+    const direct = { kind: 'direct' as const, mote, peer: home('recipient') }
+    const examples: [Partial<ContinuousProgressLoop>, string, number | undefined][] = [
+      [{ afterMs: 1000 }, 'once', 1],
+      [{ afterMs: 2000, displayTitle: 'User named' }, 'once', undefined],
+      [{ calendar: { ...calendar, kind: 'once', date: fixtureDay(1) } }, 'once', 2],
+      [{ calendar, createdByAgent: { hostId: 'local', agentSessionId: 'author' }, subscription }, 'calendar', undefined],
+      [{ calendar }, 'calendar', 1],
+      [{ calendar: { ...calendar, kind: 'weekly', weekday: 1 } }, 'calendar', 2],
+      [{ calendar, checkIn: DEFAULT_AGENT_SCHEDULE_CHECK_IN }, 'check-in', 1],
+      [{ everyMs, managedSource: { sourceId: 'heartbeat', revision: 'one' } }, 'heartbeat', 1],
+      [{ everyMs, subscription }, 'loop', undefined],
+      [{ everyMs, status: 'stopped' }, 'loop', 1],
+      [{ everyMs, hostId: 'other' }, 'loop', 1],
+      [{ everyMs, agentSessionId: 'other' }, 'loop', 1],
+      [{ everyMs, status: 'paused', prompt: 'Different input' }, 'loop', 2],
+      [{}, 'progress', 1],
+      [{ taskSource: { kind: 'goal', goalId: 'goal', alignmentRevision: 1 } }, 'goal', 1],
+      [{ everyMs, moteWork: internal, agentSessionId: '' }, 'loop', 1],
+      [{ everyMs, moteWork: { ...internal, mote: home('other') }, agentSessionId: '' }, 'loop', 1],
+      [{ everyMs, moteWork: internal, agentSessionId: '' }, 'loop', 2],
+      [{ everyMs, moteWork: direct }, 'direct', 1],
+      [{ afterMs: 1000, moteWork: direct, agentSessionId: 'successor' }, 'direct', 2],
+      [{ everyMs, moteWork: { kind: 'group', mote, groupId: 'room', recipients: [{ moteId: 'peer', generation: 'one' }] } }, 'group', 1]
+    ]
+    const records = examples.map(([fields], i) => ({ ...base, ...fields, loopId: 'rule-' + i }))
+    const s = new ContinuousProgressScheduler()
+    s.restore(records)
+    expect(records.map(loop => [automationNameKind(loop), s.automationNameIndex(loop.loopId)]))
+      .toEqual(examples.map(([, kind, position]) => [kind, position]))
+    expect(records.filter(usesAutomationCalendarCaption)).toEqual([])
+    expect(s.list()).toEqual(records)
+    expect(s.automationNameIndex('missing')).toBeUndefined()
+  })
+
+  it('keeps Agent calendar captions out of manual automation name positions across creation and restore', () => {
+    const s = new ContinuousProgressScheduler()
+    const target = { hostId: 'local', agentSessionId: 'recipient', providerId: 'generic', workspacePath: fixturePath('w'),
+      nextDue: 1000, prompt: 'Private input' }
+    const agent = { ...target, createdByAgent: { hostId: 'local', agentSessionId: 'author' } }
+    const daily = { kind: 'daily', timezone: 'UTC', time: fixtureClock(9, 30),
+      policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } } as const
+    const once = { ...daily, kind: 'once' as const, date: fixtureDay(1) }
+    const checkIn = DEFAULT_AGENT_SCHEDULE_CHECK_IN
+    const records = [
+      s.createSchedule({ ...agent, calendar: daily, operationId: 'caption' }),
+      s.createSchedule({ ...target, calendar: daily, operationId: 'manual' }),
+      s.createSchedule({ ...agent, calendar: daily, operationId: 'named', displayTitle: 'Explicit name' }),
+      s.createSchedule({ ...target, calendar: daily, operationId: 'another' }),
+      s.createSchedule({ ...agent, calendar: once, operationId: 'one-off-caption' }),
+      s.createSchedule({ ...target, calendar: once, operationId: 'one-off-manual' }),
+      s.createSchedule({ ...agent, afterMs: 1000, operationId: 'countdown' }),
+      s.createSchedule({ ...agent, calendar: daily, checkIn, operationId: 'quiet' }),
+      s.createSchedule({ ...target, calendar: daily, checkIn, operationId: 'manual-quiet' })
+    ]
+    const read = (owner: ContinuousProgressScheduler) => owner.list().map(loop =>
+      [usesAutomationCalendarCaption(loop), owner.automationNameIndex(loop.loopId)])
+    expect(read(s)).toEqual([[true, undefined], [false, 1], [false, undefined], [false, 2],
+      [true, undefined], [false, 1], [false, 2], [false, 1], [false, 2]])
+    const restored = new ContinuousProgressScheduler()
+    restored.restore(records)
+    expect(read(restored)).toEqual(read(s))
+  })
+
+  it('preserves automation name positions across execution changes, pagination and restart', () => {
+    const s = new ContinuousProgressScheduler()
+    const target = { hostId: 'local', agentSessionId: 'one', providerId: 'generic', workspacePath: fixturePath('w') }
+    const schedule = (operationId: string, targetAgentId: string) => s.createSchedule({ ...target, targetAgentId, operationId,
+      everyMs: 60_000, nextDue: 1000, prompt: 'Private input' })
+    const a = schedule('first', 'source'), b = schedule('second', 'source'), c = schedule('third', 'other')
+    const positions = (owner: ContinuousProgressScheduler) => [a, b, c].map(loop => owner.automationNameIndex(loop.loopId))
+    s.replace(a.loopId, { ...a, agentSessionId: 'successor', originalAutomationTarget: target })
+    s.stop(a.loopId)
+    expect(positions(s)).toEqual([1, 2, 1])
+    const page = [...s.scheduleCandidates({ targetAgentId: 'source' }, 0, s.lastSavedOrdinal())]
+    expect(page.map(({ record }) => [record.loopId, s.automationNameIndex(record.loopId)])).toEqual([[b.loopId, 2]])
+    // Moving an older rule into an existing group must use its original saved position.
+    s.replace(a.loopId, { ...s.get(a.loopId)!, targetAgentId: 'other' })
+    expect(positions(s)).toEqual([1, 1, 2])
+    const restored = new ContinuousProgressScheduler()
+    restored.restore(s.list())
+    expect(positions(restored)).toEqual(positions(s))
+    restored.restore([c])
+    expect(positions(restored)).toEqual([undefined, undefined, 1])
+  })
+
+  it.each([1, 1024])('looks up a name and claims a tick without visiting %i other positions', count => {
+    const s = new ContinuousProgressScheduler({ id: () => 'tick' })
+    const base = { hostId: 'local', agentSessionId: 'one', providerId: 'generic', workspacePath: fixturePath('w'),
+      intervalMs: 1000, everyMs: 60_000, prompt: 'Private input', nextCheckAt: 100, status: 'active' as const }
+    s.restore([...Array.from({ length: count }, (_, n) => ({ ...base, loopId: 'history-' + n })),
+      { ...base, loopId: 'due' }])
+    const reads = vi.spyOn(Map.prototype, 'get')
+    const writes = vi.spyOn(Map.prototype, 'set')
+    try {
+      const before = s.automationNameIndex('due')
+      const claim = s.claimTick('due', 100)
+      const after = s.automationNameIndex('due')
+      const visited = [...reads.mock.calls, ...writes.mock.calls].filter(([id]) => typeof id === 'string' && id.startsWith('history-'))
+      expect([before, claim?.loop.loopId, after]).toEqual([count + 1, 'due', count + 1])
+      expect(visited).toEqual([])
+    } finally { writes.mockRestore(); reads.mockRestore() }
+  })
+
   it('preserves a public schedule title independently of the private prompt and rejects a mismatched creation receipt', () => {
     const scheduler = new ContinuousProgressScheduler()
     const target = { hostId: 'local', agentSessionId: 'agent', providerId: 'generic', workspacePath: fixturePath('w') }

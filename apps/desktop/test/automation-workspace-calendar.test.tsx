@@ -55,6 +55,18 @@ function withPeer(connected: boolean) {
       fallback: false, observedAt: 1, establishedAt: 1 } } : {} })
 }
 
+it('retains the complete numbered title in the week cell, hover, accessible description and selected detail', async () => {
+  const title = '发布助手的LOOP任务-102'
+  await open(() => page([schedule('loop', title, from + 11 * hour)]))
+  const cell = `[data-calendar-hour="${fixtureDay(20815)}:11"]`
+  const button = dom.container.querySelector(cell)!
+  expect(button.querySelector('strong bdi')?.textContent).toBe(title)
+  expect(button.querySelector('strong')?.title).toBe(title)
+  expect(button.getAttribute('aria-description')).toContain(title)
+  await dom.click(cell)
+  expect(text('.aw-detail')).toContain(title)
+})
+
 it('shows a precise one-shot duration consistently in the agenda and the original rule', async () => {
   const once = { ...schedule('one', 'Hand off', from + 12 * hour), ruleLabel: 'once · 151342.243 s' }
   const read = await open(() => page([once]))

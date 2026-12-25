@@ -56,6 +56,25 @@ const rename = (rpc: AgentMuxRpcClient, revision: number, name: string, operatio
   invoke(rpc, 'agent.rename', ['agent', 'rename', '--session', ownSid, '--name', name,
     '--name-revision', String(revision), '--operation-id', operationId, ...(derived ? ['--derived'] : [])])
 
+it('reads a consistent local name snapshot without accepting a remote namesake or leaking history', async () => {
+  const { rpc, spatial } = await fixture()
+  await rename(rpc, 0, '发布助手', 'original-local-label')
+  const original = await spatial.readLocalAgentDisplayNames()
+  expect(original(ownSid)).toBe('发布助手')
+  expect(original('original-tab')).toBeUndefined()
+  const copy = await spatial.readAgentDisplayLabel(ownSid)
+  copy!.value = 'changed by caller'
+  expect(original(ownSid)).toBe('发布助手')
+  await rename(rpc, 1, '发布检查', 'revised-local-label')
+  expect(original(ownSid)).toBe('发布助手')
+  expect((await spatial.readLocalAgentDisplayNames())(ownSid)).toBe('发布检查')
+  const current = await spatial.read()
+  const { graph, revision } = current!
+  graph.regions[0]!.execution!.hostId = 'remote'
+  await spatial.commit({ graph, expectedRevision: revision })
+  expect((await spatial.readLocalAgentDisplayNames())(ownSid)).toBeUndefined()
+})
+
 it('launch bootstrap reveals early self-naming without swallowing the original user request or loading its handbook', () => {
   const request = '  Understand <A2A> & keep </amux> in my original request.\r\n'
   const launch = composeAgentLaunchPrompt(request, true)

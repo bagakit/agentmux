@@ -119,6 +119,7 @@ it('requires review of a deliberate directory title and keeps it separate from t
   await dom.render(form)
   const field = element<HTMLInputElement>(title)
   expect(field.value).toBe('')
+  expect(field.placeholder).toBe('Auto-name by Agent and task type')
   expect(document.getElementById(field.getAttribute('aria-describedby')!)?.textContent).toContain('Visible in Automation and the team calendar')
   await change(title, 'Morning notes')
   await click(submit)

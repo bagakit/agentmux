@@ -40,6 +40,7 @@
     "thread-wait-and-ownership": "apps/host/test/automation-targets.test.ts",
     "automation-delegation": "apps/host/test/automation-delegation.test.ts",
     "automation-workspace": "apps/host/test/automation-workspace.test.ts",
+    "automation-default-name": "apps/host/test/automation-default-name.test.ts",
     "automation-main": "apps/host/test/automation-main.test.ts",
     "hook-original-versions": "apps/host/test/automation-live.test.ts",
     "hook-wait-recovery": "apps/host/test/automation-wait.test.ts",
@@ -172,5 +173,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "7c99dd9a5295e347a07a45e4aede8fa2b89041774ddd8c3430f8f8fd748d122d"
+  "revision": "50b2ebbed24dca2050ffc61451e5164f2b2935f2fd6c9f7ba416b92ec1860c7e"
 }
