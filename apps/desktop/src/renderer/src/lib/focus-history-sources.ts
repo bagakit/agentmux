@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSessionHistoryDescriptor, AgentSessionRecordDeletionReceipt } from '@agentmux/core'
 import type { RuntimeEndpointWarning, SessionHistoryReference } from '../../../shared/contracts'
-import { originalSessionBindingKey } from './original-session-binding'
+import { originalSessionBindingKey, withoutOriginalSessionCheck } from './original-session-binding'
 import { api } from './api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
@@ -105,8 +105,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     let changed = false
     const expire = (key: string, source?: AgentSessionHistoryDescriptor) => {
       if (source?.originalSession === undefined) return
-      const { originalSession: _, ...saved } = source
-      retained.current.set(key, saved)
+      retained.current.set(key, withoutOriginalSessionCheck(source))
       changed = true
     }
     if (only !== undefined) expire(only, retained.current.get(only))
@@ -125,7 +124,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
       // The durable location can still refer to the prior binding after a live change.
       const stale = live && source.state === 'active' && source.originalSession !== undefined &&
         (!source.history || originalSessionBindingKey(source.history) !== live)
-      const next = keepHistorySource(previous, stale ? { ...source, originalSession: 'unconfirmed' } : source)
+      const next = keepHistorySource(previous, stale ? { ...withoutOriginalSessionCheck(source), originalSession: 'unconfirmed' } : source)
       if (next !== previous) { retained.current.set(key, next); changed = true }
     }
     if (changed) {

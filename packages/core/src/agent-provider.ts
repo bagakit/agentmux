@@ -50,7 +50,7 @@ import type {
   AgentProviderNativeSessionDiscovery,
   AgentProviderNativeSessionDiscoveryContext,
   AgentProviderNativeSessionListContext,
-  AgentOriginalSessionObservation,
+  AgentOriginalSessionProbe,
   AgentProviderNativeResumeContext,
   AgentNativeSessionCatalog,
   AgentProviderSessionHistoryContext,
@@ -284,7 +284,7 @@ export type AgentProvider = {
   listNativeSessions?(context: AgentProviderNativeSessionListContext): Promise<Omit<AgentNativeSessionCatalog, 'capabilities'>>
   /** Only a retained locator supplied by Core. Never enumerate, read a transcript body or attempt resume. */
   checkOriginalSession?(context: Pick<AgentProviderSessionHistoryContext, 'source' | 'workspacePath' | 'env' | 'signal'> &
-    { transcriptPath: string }): Promise<AgentOriginalSessionObservation>
+    { transcriptPath: string }): Promise<AgentOriginalSessionProbe>
   /** Recheck only this exact selected source before starting its native resume. */
   assertNativeResumeSource?(context: AgentProviderNativeResumeContext): Promise<void>
   /** Original native recovery cohort; this read grants neither input nor resume authority. */

@@ -859,7 +859,7 @@ turnOutcome reports completed, failed or interrupted independently of metrics an
     { '--host': 'data', '--session': 'data', '--operation-id': 'data', '--check-original-session': 'boolean' },
     f => ({ hostId: id(f, '--host', true), agentSessionId: id(f, '--session', true), ...fields(f, { '--operation-id': 'operationId' }),
       ...(f.booleans.has('--check-original-session') ? { checkOriginalSession: true } : {}) }),
-    'Check only the retained Provider location. originalSession reports path-present, not-found or unconfirmed when supported. This observation cannot establish deletion or resumability.'),
+    'At the retained Provider location, originalSession reports path-present, not-found or unconfirmed. When missing, originalSessionGzip=path-present indicates a readable .gz sibling. Neither check verifies contents, deletion or resumability.'),
   command('agent.history.record.tier', '--host local --session ID --retired-at MS --retirement-revision REV --tier cold|inline [--after-sequence N]',
     'Move eligible tool details of one retired Session to cold storage or restore them inline.',
     { '--host': 'data', '--session': 'data', '--retired-at': 'value', '--retirement-revision': 'data', '--tier': 'value', '--after-sequence': 'value' },

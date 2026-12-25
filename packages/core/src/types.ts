@@ -939,7 +939,17 @@ export type AgentSessionHistoryMetadata = Pick<AgentMuxStoredAgentSession,
 /** A point observation at the retained Provider path. Neither existence nor absence proves recoverability or deletion. */
 export type AgentOriginalSessionObservation = 'not-found' | 'path-present' | 'unconfirmed'
 
-export type AgentSessionHistoryDescriptor = {
+/** Only the Provider observes the sibling. It is never a replacement locator. */
+export type AgentOriginalSessionProbe = AgentOriginalSessionObservation | 'not-found-with-gzip-sibling'
+
+export type AgentOriginalSessionCheck = {
+  /** Omitted when not requested or no original source can be checked. Never persisted. */
+  originalSession?: AgentOriginalSessionObservation
+  /** A readable .gz sibling at the missing original path. Contents and ownership remain unchecked. */
+  originalSessionGzip?: 'path-present'
+}
+
+export type AgentSessionHistoryDescriptor = AgentOriginalSessionCheck & {
   agentSessionId: string
   hostId: string
   state: 'active' | 'retired' | 'deleted'
@@ -950,8 +960,6 @@ export type AgentSessionHistoryDescriptor = {
   pendingReopen?: { operationId?: string }
   /** Absence means no retained locator, not an invitation to infer one. */
   history?: AgentSessionHistoryMetadata
-  /** Omitted when not requested or no original source can be checked. Never persisted. */
-  originalSession?: AgentOriginalSessionObservation
 }
 
 /** Read one exact identity, or a bounded page ordered by Session ID (UTF-8 bytes).

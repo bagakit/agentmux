@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { AgentMuxError } from '../errors.js'
 import { NativeJsonlHistoryReader } from '../native-jsonl-history-reader.js'
 import { observeRecoveryFileRevision, recoveryFileRevision } from '../storage-snapshot.js'
-import type { AgentNativeSessionCatalog, AgentOriginalSessionObservation, AgentProviderNativeSessionListContext } from '../types.js'
+import type { AgentNativeSessionCatalog, AgentOriginalSessionProbe, AgentProviderNativeSessionListContext } from '../types.js'
 
 function nativeChild(root: string, path: string): string | undefined {
   const child = relative(root, path)
@@ -26,7 +26,7 @@ async function originalLocation(path: string, roots: readonly string[], signal: 
 
 /** Only the leaf lookup can establish absence. A missing mount, replaced parent,
  * unreadable file or redirected ancestor leaves the retained location unconfirmed. */
-export async function checkOriginalNativeFile(locator: string, roots: readonly string[], signal: AbortSignal): Promise<AgentOriginalSessionObservation> {
+export async function checkOriginalNativeFile(locator: string, roots: readonly string[], signal: AbortSignal): Promise<AgentOriginalSessionProbe> {
   const location = await originalLocation(locator, roots, signal)
   if (!location) return 'unconfirmed'
   const { path, root, physical } = location
@@ -46,11 +46,24 @@ export async function checkOriginalNativeFile(locator: string, roots: readonly s
     if (!leaf.isFile()) return 'unconfirmed'
     await access(path, constants.R_OK)
   }
+  // A compressed sibling is only a lead. Never open it, follow symlinks or
+  // let a failed sibling probe erase a trustworthy result for the original.
+  let gzip = false
+  if (!leaf) {
+    signal.throwIfAborted()
+    const sibling = path + '.gz'
+    try {
+      if ((await lstat(sibling)).isFile()) {
+        await access(sibling, constants.R_OK)
+        gzip = true
+      }
+    } catch { /* optional sibling unavailable */ }
+  }
   signal.throwIfAborted()
   const after = await lstat(parent, { bigint: true })
   if (before.dev !== after.dev || before.ino !== after.ino || before.ctimeNs !== after.ctimeNs ||
       await realpath(parent) !== parent || await realpath(root) !== physical) return 'unconfirmed'
-  return leaf ? 'path-present' : 'not-found'
+  return leaf ? 'path-present' : gzip ? 'not-found-with-gzip-sibling' : 'not-found'
 }
 
 export function nativeCatalogIssue(error: unknown): AgentNativeSessionCatalog['issues'][number] {

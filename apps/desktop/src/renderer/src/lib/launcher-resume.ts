@@ -7,7 +7,7 @@ import { workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
 import { resolveAgentName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { workspaceProjectId } from './workspace-projects'
 import { launcherNativeLocatorKey } from './launcher-native-discovery'
-import { originalSessionBindingKey } from './original-session-binding'
+import { originalSessionBindingKey, withoutOriginalSessionCheck } from './original-session-binding'
 import { recoveryPresentation } from './session-presentation'
 
 export type LauncherNativeCandidate = Pick<AgentSessionRecoveryCandidate,
@@ -54,8 +54,7 @@ function checkedSource(source: SessionHistoryDescriptor, current: LauncherManage
       (!current || current.nativeHandle && (!current.nativeSessionId || current.nativeSessionId === handle.sessionId) &&
       originalSessionBindingKey(current) === binding)) return source
   }
-  const { originalSession: _, ...saved } = source
-  return saved
+  return withoutOriginalSessionCheck(source)
 }
 
 /** Running Sessions remain resumable even when they already have a Runtime projection. */

@@ -211,7 +211,7 @@ import type { AgentMuxExecutorProbeResult } from './control.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import { isGoalReportCandidate } from './goal-delegation-source.js'
 import { observeRead } from './observation-read.js'
-import type { AgentOriginalSessionObservation, AgentSessionHistorySourcesOptions } from './types.js'
+import type { AgentOriginalSessionProbe, AgentSessionHistorySourcesOptions } from './types.js'
 import { observeMessageJournal } from './agent-message-observer.js'
 import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import { agentInputIdentity, type AgentInputIdentity } from './agent-input-identity.js'
@@ -4009,7 +4009,7 @@ export class AgentMuxClient {
     const checked = source?.originalSession && source.state === (active ? 'active' : 'retired') &&
       source.hostId === (active?.hostId ?? retired?.hostId) && source.retiredAt === retired?.observedAt &&
       isDeepStrictEqual(originalSessionBinding(source.history), originalSessionBinding(active ? sessionHistoryMetadata(active) : retired?.history))
-      ? { originalSession: source.originalSession } : {}
+      ? { originalSession: source.originalSession, ...(source.originalSessionGzip && { originalSessionGzip: source.originalSessionGzip }) } : {}
     if (active) return { ...base, ...checked, state: 'active' }
     if (!retired) return { ...base, state: 'absent' }
     const pending = await this.store.readLifecycleReservation(input.agentSessionId)
@@ -4554,8 +4554,8 @@ export class AgentMuxClient {
     const sources = await loadSessionHistorySources(this.store, scope)
     const checks = new Map<string, {
       entry: AgentSessionHistoryDescriptor
-      check(signal: AbortSignal, invocations?: ReadonlyMap<string, unknown>): Promise<AgentOriginalSessionObservation>
-      fact?: AgentOriginalSessionObservation
+      check(signal: AbortSignal, invocations?: ReadonlyMap<string, unknown>): Promise<AgentOriginalSessionProbe>
+      fact?: AgentOriginalSessionProbe
     }>()
     const privateIds: string[] = []
     const hostConfigs = new Map<string, Promise<AgentSessionHistoryPageOptions>>()
@@ -4603,7 +4603,7 @@ export class AgentMuxClient {
         for (const request of checks.values()) {
           try {
             const fact = await lifetime.read(request.check(reader, invocations))
-            if (fact === 'path-present' || fact === 'not-found') request.fact = fact
+            if (fact === 'path-present' || fact === 'not-found' || fact === 'not-found-with-gzip-sibling') request.fact = fact
           } catch { reader.throwIfAborted() }
           reportSessionHistoryProgress(reader)
         }
@@ -4621,7 +4621,10 @@ export class AgentMuxClient {
     return current.map(entry => {
       const result = checks.get(entry.agentSessionId)
       if (!result || entry.state === 'deleted') return entry
-      return { ...entry, originalSession: result.fact && isDeepStrictEqual(result.entry, entry) ? result.fact : 'unconfirmed' }
+      const fact = result.fact && isDeepStrictEqual(result.entry, entry) ? result.fact : 'unconfirmed'
+      return fact === 'not-found-with-gzip-sibling'
+        ? { ...entry, originalSession: 'not-found', originalSessionGzip: 'path-present' }
+        : { ...entry, originalSession: fact }
     })
   }
 
