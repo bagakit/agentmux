@@ -195,51 +195,47 @@ const address = (request: Address) => ({ path: 'MEMORY.md', expectedResource: re
 
 // Parse only the row about to be replaced. Labels and titles are not destinations.
 function routesTo(row: string, path: string) {
-  if (row.indexOf('](') !== row.lastIndexOf('](')) return false
-  const links: string[] = [], code: string[] = [], prose: string[] = []
+  const linkStart = row.indexOf('](')
+  if (linkStart !== row.lastIndexOf('](')) return false
+  let routes = 0, matches = false
+  const record = (exact: boolean, link = false) => {
+    routes++
+    // A malformed Markdown link must not fall back to its label or raw text.
+    matches ||= exact && (link || linkStart < 0)
+  }
+  const namedRoute = (value: string, link = false) => {
+    const relative = value.replace(/^\.\//u, '')
+    const exact = relative === path || relative.startsWith(path + '#')
+    if (link || exact || /.\.md(?:#|$)/iu.test(value)) record(exact, link)
+  }
+  // Check the stem at each extension, without searching the whole prefix.
+  // "refs/name .md" is a filename, while a standalone ".md" is prose.
+  const hasStem = /(?<=\S|\/[^/\s]+\s+)/uy
+  const prose = (text: string) => {
+    // Keep quoted filenames intact, ignoring word-internal apostrophes.
+    const bare = text.replace(/"([^"]*)"|(?<![a-z0-9])'([^']*)'(?![a-z0-9])/giu, (_, double, single) => {
+      namedRoute(double ?? single)
+      return ' '
+    })
+    for (const end of bare.matchAll(/\.md(?=$|[\s\p{Ps}\p{Pe}>#,:;，。；：、]|\.(?:\s|$))/giu)) {
+      const i = end.index + end[0].length - path.length
+      const endsWithPath = i >= 0 && bare.startsWith(path, i)
+      hasStem.lastIndex = end.index
+      if (!endsWithPath && !hasStem.test(bare)) continue
+      const start = i >= 2 && bare.startsWith('./', i - 2) ? i - 2 : i
+      record(endsWithPath && (!start || /[\s(<:（：]/u.test(bare[start - 1]!)))
+      if (routes > 1) return
+    }
+  }
   const visit = (node: Root | RootContent): void => {
-    if (node.type === 'link' || node.type === 'image') links.push(node.url)
-    else if (node.type === 'inlineCode') code.push(node.value)
-    else if (node.type === 'text') prose.push(node.value)
+    if (routes > 1) return
+    if (node.type === 'link' || node.type === 'image') namedRoute(node.url, true)
+    else if (node.type === 'inlineCode') namedRoute(node.value)
+    else if (node.type === 'text') prose(node.value)
     else if ('children' in node) node.children.forEach(visit)
   }
   visit(unified().use(remarkParse).parse(row.trimStart()))
-  const exact = (target: string) => {
-    const relative = target.replace(/^\.\//u, '')
-    return relative === path || relative.startsWith(path + '#')
-  }
-  // Replacing the row consumes all its destinations, including legacy paths
-  // next to a Markdown link. A link label or title is never a second route.
-  const isRoute = (value: string) => exact(value) || /.\.md(?:#|$)/iu.test(value)
-  const quoted = code.filter(isRoute)
-  let bareRoutes = 0
-  let matchesBare = false
-  for (const text of prose) {
-    // A quoted filename can contain spaces. Word-internal apostrophes
-    // cannot open or close a quoted filename.
-    const bare = text.replace(/"([^"]*)"|(?<![a-z0-9])'([^']*)'(?![a-z0-9])/giu, (_, double, single) => {
-      const value = double ?? single
-      if (isRoute(value)) quoted.push(value)
-      return ' '
-    })
-    // Opening and closing brackets can both separate a path from an annotation.
-    for (const end of bare.matchAll(/\.md(?=$|[\s\p{Ps}\p{Pe}>#,:;，。；：、]|\.(?:\s|$))/giu)) {
-      const i = end.index + end[0].length - path.length
-      if (i >= 0 && bare.startsWith(path, i)) {
-        const start = i >= 2 && bare.startsWith('./', i - 2) ? i - 2 : i
-        matchesBare = !start || /[\s(<:（：]/u.test(bare[start - 1]!)
-      } else {
-        // A bare extension is prose unless attached to a filename or
-        // preceded by a directory-qualified stem such as "refs/name .md".
-        const prefix = bare.slice(0, end.index)
-        if (!/(?<=\S|\/[^/\s]+\s+)$/u.test(prefix)) continue
-      }
-      if (++bareRoutes > 1) return false
-    }
-  }
-  if (links.length + quoted.length + bareRoutes !== 1) return false
-  if (links.length || row.includes('](')) return links.length === 1 && exact(links[0]!)
-  return matchesBare || quoted.some(exact)
+  return routes === 1 && matches
 }
 
 function editLine(body: string, previous: string | null, replacement: string, neighbors: Map<string, string>): string | null {

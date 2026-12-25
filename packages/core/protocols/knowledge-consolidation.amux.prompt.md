@@ -17,11 +17,11 @@ examples:
 ## recall
 
 ~~~text
-Look up a requested record or a missing decision the task depends on. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits. If unsure, deliver what holds across cases now, including safe interim steps.
-For [inspect], reuse the MEMORY.md resource or get it via amux file stat --input -. Use amux knowledge memory with includeContent:"entry" only for the relevant scope. Use the current line returned.
+Look up a requested record or a missing decision the task depends on. Would a listed method change what you deliver or check? If so, inspect it first. If needed, read a missing or stale index at the original home. Use the current original and any later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits. Deliver safe parts now.
+For [inspect], use amux knowledge memory with includeContent:"entry" only for the relevant scope. Require current and content. Get missing MEMORY.md identity via amux file stat --input -.
 
-What would pass your check but fail in use? Test material gaps safely. Keep only lessons that change future work.
-Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve aliases and pronouns at source. If ambiguous, ask before writing. For authorized lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
+What would pass your check but fail in use? Test safely. Would the saved method repeat this mistake? Fix it at source if authorized.
+Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve unclear subjects before writing. For lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
 ~~~
 
 ## lookup
@@ -40,7 +40,7 @@ Resolve conflicts by authority, scope and effective date. Ignore retrieval order
 ## maintain
 
 ~~~text
-Did a fix or rollback expose a check that passed despite an error? Only if future work changes, leave one short line in the authorized original note. Say what slipped through and how to catch it next time. Link the method version, first delivery before reminders, change and verified outcome. Skip routine logs. New scope or missed steps alone need no new rule.
+After rework, repeated friction or a verified win, check what a successor would do from the original. If the next decision would change, update the authorized method and its short index once. Give the missed check, when it applies and when to skip it. Link the version, first delivery, correction or rollback and verified outcome. Skip routine logs and lessons already clear in the work.
 
 Keep the condition that changes the decision and its exceptions. Preserve source, date, scope and evidence links. Update topic.md only for a changed goal, next action, decision or evidence path. Replace closed items with outcomes or links. Link recurring logs once. Name new files by subject and origin.
 ~~~
