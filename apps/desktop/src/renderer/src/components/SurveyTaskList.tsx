@@ -211,8 +211,9 @@ export function SurveyTaskList({ work, batches, filters = defaults, change }: {
             <span className="survey-task-title">
               <strong title={name}>{name}</strong>
               <TaskIdentity label={identity} />
+              {hit && <span className="survey-task-open-hint" aria-hidden="true">Open task <kbd>Enter</kbd></span>}
             </span>
-            {hit && <span className="survey-task-hit" title="Open task with Enter">
+            {hit && <span className="survey-task-hit">
               <b>{hit.field}</b> {hit.before}<mark>{hit.match}</mark>{hit.after}
             </span>}
             {identity && question && <span className="survey-task-question" title={question}>{question}</span>}

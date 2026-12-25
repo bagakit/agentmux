@@ -125,6 +125,11 @@
 .survey-task-search > small {
   grid-column: 1 / -1; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45;
 }
+.survey-task-open-hint {
+  margin-inline-start: auto; flex: none; display: inline-flex; align-items: center; gap: var(--sp-1);
+  color: var(--text-2); font-size: var(--fs-meta);
+}
+.survey-task-open-hint kbd { border: 1px solid var(--survey-edge); border-radius: var(--radius-sm); padding-inline: var(--sp-1); font: inherit; }
 .survey-task > .survey-task-hit {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
   white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
