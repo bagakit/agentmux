@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
 import { activateRuntime, type CtxmuxClient, type RuntimeActivation, type RunId } from '@ctxmux/sdk'
 import { AgentMuxError } from '../src/errors.js'
 import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
@@ -171,10 +172,13 @@ it.runIf(process.platform === 'darwin' && process.arch === 'arm64')('keeps cold 
       expect(await peer.writeAgent({ agentSessionId: sid, expectedRun: { runId: active.runId }, data: 'agent-key', source: 'user' })).toMatchObject({ runId: active.runId })
       expect((await peer.attachTerminal(raw.runId)).run.kind).toBe('terminal')
       expect((await peer.readRunReplay({ runId: raw.runId })).run.kind).toBe('terminal')
-      const indexed = vi.spyOn(store, 'hasAgentRun')
-      await peer.writeTerminalBytes({ runId: raw.runId }, 'a')
-      await peer.writeTerminalBytes({ runId: raw.runId }, 'b')
-      expect(indexed.mock.calls).toEqual([[{ runId: raw.runId }], [{ runId: raw.runId }]])
+      // Observe the real query without replacing the Store's ownership method.
+      const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare')
+      try {
+        await peer.writeTerminalBytes({ runId: raw.runId }, 'a')
+        await peer.writeTerminalBytes({ runId: raw.runId }, 'b')
+        expect(prepared.mock.calls.filter(([sql]) => sql.includes('FROM run_bindings WHERE run_id='))).toHaveLength(1)
+      } finally { prepared.mockRestore() }
       expect(await peer.writeTerminalBytes({ runId: raw.runId }, 'raw-key')).toMatchObject({ runId: raw.runId })
       expect((await peer.resizeTerminal({ runId: raw.runId }, 88, 25)).cols).toBe(88)
       let live = ''

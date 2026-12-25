@@ -1,5 +1,5 @@
 import { fixturePath } from './helpers/fixture-values.js'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +9,6 @@ import {
   defaultAgentMuxAgentSessionStorePath
 } from '../src/agent-session-store.js'
 import { terminalEnvironment } from '../src/client.js'
-import { defaultAgentMuxRuntimeDirectory } from '../src/runtime-paths.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
 
 // The bug this guards: the desktop moved the Agent Session store onto durable userData, but the CLI each
@@ -55,10 +54,22 @@ describe('cross-process Agent Session store path', () => {
     expect(new AgentMuxFileAgentSessionStore().path).toBe(injected)
   })
 
-  it('falls back to the machine-level runtime temp path when the variable is absent', () => {
-    delete process.env.AGENTMUX_AGENT_SESSION_STORE
-    expect(defaultAgentMuxAgentSessionStorePath())
-      .toBe(join(defaultAgentMuxRuntimeDirectory(), 'agent-sessions.json'))
+  it('keeps default Session data in the durable state directory across runtime changes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agentmux-default-store-'))
+    roots.push(root)
+    const state = join(root, 'state')
+    try {
+      vi.stubEnv('AGENTMUX_AGENT_SESSION_STORE', undefined)
+      vi.stubEnv('AGENTMUX_STATE_DIRECTORY', state)
+      vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', join(root, 'runtime-a'))
+      const writer = new AgentMuxFileAgentSessionStore()
+      expect(writer.path).toBe(join(state, 'agent-sessions.json'))
+      await writer.compareAndSwap(null, storedSession())
+      vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', join(root, 'runtime-b'))
+      const reader = new AgentMuxFileAgentSessionStore()
+      expect(reader.path).toBe(writer.path)
+      expect((await reader.load()).map(session => session.agentSessionId)).toEqual(['semantic-1'])
+    } finally { vi.unstubAllEnvs() }
   })
 
   it('rejects a relative injected path rather than silently reading a different store', () => {
