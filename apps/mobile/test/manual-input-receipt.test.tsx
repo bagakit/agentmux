@@ -200,6 +200,58 @@ it('does not turn a late first-save ACK or captured timeline into terminal adopt
   expect(attempt().draft).toBe(body)
 })
 
+it.each(['Enter', 'Send'] as const)('guards the restored %s draft across a second reload and releases a new edit', async action => {
+  const f = fixture(), view = await mount(<MobileConversationSurface {...props(f)} />)
+  f.submit.mockRejectedValueOnce(Object.assign(new Error('Lost return path'), { code: 'CONTROL_UNAVAILABLE' }))
+  await paste(view.element, body)
+  if (action === 'Enter') await plainEnter(view.element)
+  else await click(button(view.element, 'Send'))
+  await settled(() => expect(attempt()).toMatchObject({ phase: 'unknown', inputRequested: true }))
+  const input = f.submit.mock.calls[0]![0]
+  await view.render(null)
+  if (action === 'Enter') {
+    expect(input.execution).toBe('default')
+    const at = _liveTailFixtureEpoch(0, 0, 1)
+    f.setTimeline({ agentSessionId: input.agentSessionId, revision: 2, items: [{
+      id: `prompt:${input.operationId}`, agentSessionId: input.agentSessionId, kind: 'user_message', content: body,
+      status: 'complete', title: 'Original input', source: 'agentmux', createdAt: at, updatedAt: at
+    }] })
+  } else {
+    f.client.runtimeOwnerIdentity = () => null
+    f.inspectInput.mockResolvedValue(await receiptFor(input))
+  }
+  await view.render(<MobileConversationSurface {...props(f)} />)
+  await settled(() => expect(attempt()).toMatchObject({ operationId: input.operationId, phase: 'confirmed' }))
+  await view.render(null)
+  await view.render(<MobileConversationSurface {...props(f)} />)
+  expect(editor(view.element).textContent).toBe(body)
+  await plainEnter(view.element)
+  expect(button(view.element, '按普通方式另发').disabled).toBe(false)
+  await click(button(view.element, '已发过，查看发送选项'))
+  expect(button(view.element, '作为新消息发送').disabled).toBe(false)
+  expect(f.submit).toHaveBeenCalledOnce()
+
+  await view.render(<MobileConversationSurface {...props(f)} agentSessionId="other" />)
+  expect(view.element.textContent).not.toContain('作为新消息发送')
+  await view.render(<MobileConversationSurface {...props(f)} />)
+  expect(view.element.textContent).not.toContain('作为新消息发送')
+  await click(button(view.element, '已发过，查看发送选项'))
+  await paste(view.element, ' new edit')
+  expect(view.element.textContent).not.toContain('作为新消息发送')
+  await act(async () => {
+    const node = editor(view.element), range = document.createRange()
+    node.focus()
+    range.selectNodeContents(node)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+  })
+  await paste(view.element, body)
+  expect(editor(view.element).textContent).toBe(body)
+  await click(button(view.element, 'Send'))
+  await settled(() => expect(f.submit).toHaveBeenCalledTimes(2))
+  expect(f.submit.mock.calls[1]![0].operationId).not.toBe(input.operationId)
+})
+
 it('cold-reads the original manual key without replay and explicitly rejoins its exact generation', async () => {
   const f = fixture()
   let saved: AgentInputSubmissionReceipt | undefined

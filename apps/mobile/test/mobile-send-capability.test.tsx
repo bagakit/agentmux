@@ -256,6 +256,64 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     await settle(view, 'confirmed', f); expectHumanInput(f.writes, 'EXACT_ORIGINAL_PROVIDER')
   })
 
+  it.each(['immediate', 'default'] as const)('keeps a confirmed restored draft after a lost Hosted reply until explicit repeat (%s)', async execution => {
+    const f = await hostedFixture('ordinary'), body = 'DELIVERED_BEFORE_DISCONNECT'
+    const submit = f.client.submitAgentPrompt.bind(f.client)
+    const lost = vi.spyOn(f.client, 'submitAgentPrompt').mockImplementationOnce(async input => {
+      await submit(input)
+      await f.terminalConfirmation
+      throw new AgentMuxError('Lost return path', 'CONTROL_UNAVAILABLE')
+    })
+    const onEvent = f.client.onEvent.bind(f.client)
+    const disconnected = vi.spyOn(f.client, 'onEvent').mockImplementation(listener =>
+      onEvent(event => { if (event.type !== 'agent-input') listener(event) }))
+    const view = await originalSurface(f)
+    await paste(view.element, body)
+    await click(button(view.element, 'Send'))
+    await settle(view, 'unknown', f)
+    const { operationId } = f.submit.mock.calls[0]![0]
+    const saved = () => readDeviceWorkface().conversation.attempts[0]?.[1]
+    await vi.waitFor(() => expect(saved()).toMatchObject({ operationId, phase: 'unknown', inputRequested: true }))
+    expectHumanInput(f.writes, body)
+    await view.render(null)
+    lost.mockRestore()
+    disconnected.mockRestore()
+
+    const read = vi.spyOn(f.client, 'inspectAgentInput')
+    const cold = await originalSurface(f)
+    await vi.waitFor(() => expect(saved()).toMatchObject({ operationId, phase: 'confirmed' }))
+    expect(read).toHaveBeenCalledWith({ key: (await f.terminalConfirmation).key })
+    expect(editor(cold.element).textContent).toBe(body)
+    await click(button(cold.element, '已发过，查看发送选项'))
+    await vi.waitFor(() => expect(f.writes.length === 2 || cold.element.textContent?.includes('作为新消息发送')).toBe(true))
+    expectHumanInput(f.writes, body)
+    await plainEnter(cold.element)
+    expect(button(cold.element, '按普通方式另发').disabled).toBe(false)
+    await click(button(cold.element, '已发过，查看发送选项'))
+    expect(f.submit).toHaveBeenCalledOnce()
+    expectHumanInput(f.writes, body)
+    expect(saved()?.operationId).toBe(operationId)
+
+    if (execution === 'default') {
+      const trigger = button(cold.element, 'Send options')
+      await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+      const items = document.getElementById(trigger.getAttribute('aria-controls')!)!.querySelectorAll<HTMLElement>('[role="menuitem"]')
+      expect(items[1]?.textContent).toBe('Send if ready')
+      await click(items[1]!)
+    }
+    expect(f.submit).toHaveBeenCalledOnce()
+    await click(button(cold.element, execution === 'default' ? '按普通方式另发' : '作为新消息发送'))
+    await vi.waitFor(() => expect(f.submit).toHaveBeenCalledTimes(2))
+    const repeated = f.submit.mock.calls[1]![0]
+    expect(repeated.operationId).not.toBe(operationId)
+    expect(repeated).toMatchObject({ agentSessionId: 'original', prompt: body, execution })
+    if (execution === 'default') expect(repeated).not.toHaveProperty('admissionIntent')
+    else {
+      await vi.waitFor(() => expect(f.writes).toHaveLength(2))
+      expectHumanInput(f.writes.slice(1), body)
+    }
+  })
+
   it('retains a real partial ordinary input and its original operation after a lost Hosted/Core receipt without automatic replay', async () => {
     const f = await hostedFixture('ordinary'), view = await originalSurface(f)
     f.loseAck()

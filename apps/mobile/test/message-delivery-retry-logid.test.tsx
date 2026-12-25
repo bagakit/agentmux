@@ -90,6 +90,9 @@ it('does not repeat Enter after a peer confirms the same operation between a los
   expect(f.submit).toHaveBeenCalledOnce()
   expect(storedAttempt()).toMatchObject({ operationId: f.submit.mock.calls[0]![0].operationId, phase: 'confirmed' })
   expect(view.element.textContent).not.toContain('重试发送')
+  await click(button(view.element, '已发过，查看发送选项'))
+  expect(button(view.element, '作为新消息发送').disabled).toBe(false)
+  expect(f.submit).toHaveBeenCalledOnce()
 })
 
 it.each(['digest', 'quota', 'listener'] as const)('releases the fresh Mobile sending phase and retries the exact original request under %s diagnostic failure', async fault => {
