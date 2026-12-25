@@ -1,9 +1,10 @@
+import { CheckProgress, progressSchema, type CheckPosition } from './check-progress.js'
 import type { ContextChanges } from '../changes.js'
 import { personalDisplay, preview, savedTime } from './signals.js'
 import { markdownCaption } from '@agentmux/client-ui/agent-markdown'
 import { hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { AgentMuxError, parseContextSource, type ContextRange, type ContextSignal, type ContextMessagePart, type ContextSource, type HumanSource, type UserContextParamsMap } from '@agentmux/core'
+import { AgentMuxError, parseContextSource, type ContextRange, type ContextSignal, type ContextMessagePart, type ContextSource, type HumanSource, type UserContextParamsMap, type UserContextChannel } from '@agentmux/core'
 
 /** Same canonical channel, different collection authority. A replay never advances the live cursor. */
 export const personalSchema = `
@@ -18,6 +19,7 @@ export const personalSchema = `
   CREATE TABLE IF NOT EXISTS personal_checks (
     source TEXT PRIMARY KEY REFERENCES personal_sources(source), due INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS by_due_check ON personal_checks(due);
+  ${progressSchema}
 `
 
 export function sourceKey(source: ContextSource) {
@@ -25,7 +27,7 @@ export function sourceKey(source: ContextSource) {
 }
 
 export type Collection = { source: ContextSource } & (
-  { subscriptionId: string; deliveryRevision?: number } | { generation: number; retention: HumanSource['retention'] }
+  { subscriptionId: string; deliveryRevision?: number } | { generation: number; retention: HumanSource['retention']; check?: CheckPosition }
 )
 export function sourceConflict(): never {
   throw new AgentMuxError('Check the original source, collection setting and outstanding page before retrying.', 'INVALID_CONTROL_REQUEST')
@@ -140,8 +142,10 @@ function entry(db: DatabaseSync, { earliestAt, latestAt, latest, ...row }: Sourc
 }
 
 export class PersonalSources {
+  readonly progress: CheckProgress
+
   constructor(private readonly db: DatabaseSync, private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
-    private readonly changes: ContextChanges) {}
+    private readonly changes: ContextChanges) { this.progress = new CheckProgress(db) }
 
   list(after?: ContextSource, previews = false, order?: 'sent', project?: Project) {
     const rows = this.db.prepare(selectPersonal(previews, order)+' WHERE p.source>? ORDER BY p.source LIMIT 51')
@@ -245,6 +249,23 @@ export class PersonalSources {
   // A late profile fill changes local history without advancing collection or the source revision.
   profilesChanged(source: ContextSource) {
     this.changes.publish({ kind: 'collection', source })
+  }
+
+  automatic(source: ContextSource, channel: UserContextChannel, expected?: string) {
+    const row = this.row(source, expected ? { expectedRevision: expected } : undefined)
+    if (!row.continuous || !row.enabled) sourceConflict()
+    return this.progress.plan(sourceKey(source), source, channel,
+      { cursor: row.cursor, replay: row.replay_cursor !== null, more: !!row.more, issue: row.issue })
+  }
+
+  checkFailed(source: ContextSource, check: CheckPosition, prior: string | null, issue?: string, retryAt?: number) {
+    const message = issue ?? 'Collection unconfirmed. No new page was saved. Check the connection and retry.'
+    this.transaction(() => {
+      if (check.recent) {
+        if (!this.progress.matches(sourceKey(source), prior)) sourceConflict()
+      } else this.issue(source, prior, message)
+      this.progress.finish(sourceKey(source), check, { issue: message, ...(retryAt && { retryAt }) })
+    })
   }
 
   checkpoint(source: ContextSource, expected?: Pick<UserContextParamsMap['context.collect'], 'expectedRevision'> & { trigger?: 'manual' | 'scheduled' }) {

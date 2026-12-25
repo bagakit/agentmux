@@ -2,9 +2,8 @@ import type { HumanSource } from '@agentmux/core'
 import type { ContextStore } from '../store.js'
 import type { HumanContext } from './index.js'
 import { sourceKey } from './sources.js'
+import { interval, pageDelay } from './check-progress.js'
 
-const interval = 60_000
-const pageDelay = 1_000
 const concurrency = 4
 
 /** Durable opt-in belongs to the personal source. A manual backfill owns its frozen window. */
@@ -12,9 +11,17 @@ export class PersonalChecks {
   private closed = false
   private timer?: NodeJS.Timeout
   private wakeAt = Infinity
-  private readonly active = new Map<string, { stop: AbortController; retention: HumanSource['retention'] }>()
+  private readonly active = new Map<string, { stop: AbortController; startedAt: number; retention: HumanSource['retention'] }>()
 
   constructor(private readonly store: ContextStore, private readonly human: HumanContext) {}
+
+  statuses(rows: HumanSource[]) {
+    const keys = rows.filter(row => row.enabled && row.continuous).map(row => sourceKey(row.source))
+    return this.store.sources.progress.statuses(keys, key => {
+      const task = this.active.get(key)
+      return task && !task.stop.signal.aborted ? task.startedAt : undefined
+    })
+  }
 
   changed(saved: HumanSource) {
     const task = this.active.get(sourceKey(saved.source))
@@ -64,11 +71,13 @@ export class PersonalChecks {
       // Persist a retry time even if the Host exits before the page receipt.
       sources.delay(source, Date.now() + interval)
       const observed = sources.info(source)
-      if (!observed.continuous || !observed.enabled || observed.range && observed.coverage === 'partial') continue
+      if (!observed.continuous || !observed.enabled) continue
       const stop = new AbortController()
-      this.active.set(key, { stop, retention: observed.retention })
+      this.active.set(key, { stop, startedAt: Date.now(), retention: observed.retention })
+      this.store.changes.publish({ kind: 'collection', source })
       void this.check(observed, stop.signal).catch(() => this.retry()).finally(() => {
         this.active.delete(key)
+        if (!this.closed) this.store.changes.publish({ kind: 'collection', source })
         // A slow sibling must not hold a ready continuation or the next due source.
         this.schedule()
       })
@@ -82,17 +91,18 @@ export class PersonalChecks {
     const timer = setTimeout(() => deadline.abort(), 30_000)
     timer.unref()
     try {
-      const result = await this.human.personal({ source, expectedRevision: revision }, {
+      await this.human.personal({ source, expectedRevision: revision }, {
         signal: AbortSignal.any([stopped, deadline.signal]), assertCurrent: async () => stopped.throwIfAborted()
       }, 'scheduled')
-      if (result.more && !result.issue && !stopped.aborted) this.store.sources.delay(source, Date.now() + pageDelay)
     } catch {
       if (stopped.aborted) return
       // A changed policy, manual check or backfill owns its own receipt. Report only our unchanged page.
       const sources = this.store.sources
       if (sources.info(source).revision === revision) {
-        const { cursor } = sources.checkpoint(source)
-        sources.commit(source, cursor, undefined, 'Scheduled check unavailable. Check the account and source settings.')
+        const { cursor, replay } = sources.checkpoint(source)
+        const issue = 'Scheduled check unavailable. Check the account and source settings.'
+        if (!replay) sources.commit(source, cursor, undefined, issue)
+        sources.progress.unavailable(sourceKey(source), issue)
       }
     } finally { clearTimeout(timer) }
   }

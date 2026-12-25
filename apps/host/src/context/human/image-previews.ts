@@ -1,8 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { UserContextParamsMap } from '@agentmux/core'
+import type { ContextSignal, ContextSource, UserContextParamsMap } from '@agentmux/core'
+import { revision, visibility } from './signals.js'
 import { sourceKey } from './sources.js'
 
 type Request = UserContextParamsMap['context.resource']
+const capacity = 96
 
 // A small FIFO of derived pixels, never originals or permissions. The sequence
 // is the exact stored version. Edits, withdrawals and policy changes retire it
@@ -14,7 +16,7 @@ const schema = `
     image BLOB NOT NULL CHECK(length(image) <= 262144), UNIQUE(source,seq,resource));
   CREATE TRIGGER IF NOT EXISTS limit_personal_images AFTER INSERT ON personal_image_previews BEGIN
     DELETE FROM personal_image_previews WHERE rowid <=
-      (SELECT rowid FROM personal_image_previews ORDER BY rowid DESC LIMIT 1 OFFSET 96);
+      (SELECT rowid FROM personal_image_previews ORDER BY rowid DESC LIMIT 1 OFFSET ${capacity});
   END;
   CREATE TRIGGER IF NOT EXISTS expire_source_images AFTER UPDATE OF generation ON personal_sources
     WHEN NEW.generation <> OLD.generation BEGIN
@@ -30,6 +32,47 @@ const schema = `
 export class PersonalImagePreviews {
   private ready = false
   constructor(private readonly db: DatabaseSync) {}
+
+  // Keep only exact references, never page bodies. Queued work cannot outgrow
+  // the preview cache and never holds a collection slot or a write transaction.
+  private readonly pending = new Map<string, () => Promise<void>>()
+  private running: string | undefined
+
+  enqueue(source: ContextSource, events: ContextSignal[], generation: number, stopped: AbortSignal,
+    request: (entry: Request) => Promise<void>) {
+    const selected = new Map(events.filter(event => !event.deleted && !event.retained && event.resources?.length)
+      .map(event => [event.id, event]))
+    if (!selected.size || stopped.aborted) return
+    const key = sourceKey(source)
+    const rows = this.db.prepare(`SELECT seq,data FROM ${visibility(undefined, true).table}
+      WHERE source=? AND native IN (${Array(selected.size).fill('?').join(',')}) ORDER BY seq`)
+      .all(key, ...selected.keys())
+    for (const row of rows) {
+      const current = JSON.parse(String(row.data)) as ContextSignal
+      const event = selected.get(current.id)
+      if (!event || current.deleted || current.retained || revision(current) !== revision(event)) continue
+      for (const resourceId of event.resources!) {
+        if (!current.resources?.includes(resourceId)) continue
+        const entry = { source, sequence: Number(row.seq), resourceId, purpose: 'preview' as const }
+        const identity = JSON.stringify([key, generation, entry.sequence, resourceId])
+        if (this.running === identity || this.pending.has(identity)) continue
+        if (this.pending.size >= capacity) this.pending.delete(this.pending.keys().next().value!)
+        this.pending.set(identity, () => request(entry))
+      }
+    }
+    if (!this.running) void this.drain(stopped)
+  }
+
+  private async drain(stopped: AbortSignal) {
+    for (const [key, run] of this.pending) {
+      this.pending.delete(key)
+      if (stopped.aborted) { this.pending.clear(); break }
+      this.running = key
+      try { await run() }
+      catch { /* A reader can still request the same preview or the original. */ }
+      finally { this.running = undefined }
+    }
+  }
 
   read({source,sequence,resourceId}: Request, generation: number) {
     try {

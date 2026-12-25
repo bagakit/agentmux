@@ -5,6 +5,7 @@ import { CONTEXT_PRESENTATION_PAGE_BYTES, parseContextMessagePresentation, type 
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { sourceKey } from '../human/sources.js'
 import { PersonalChecks } from '../human/checks.js'
 import { HumanContext, type HumanContextOptions } from '../human/index.js'
 import { humanChannels, supportsDiscovery, supportsSend } from '../connectors/human.js'
@@ -174,22 +175,21 @@ export class ContextMux implements UserContextPort {
         return { adapterId: channel.adapterId, accountId }
       }
       case 'context.sources': {
-        const { source, after, previews, order, rich, includeCapabilities, acceptCapabilities } = input as UserContextParamsMap['context.sources']
+        const { source, after, previews, order, rich, includeCapabilities, includeCheckStatus, acceptCapabilities } = input as UserContextParamsMap['context.sources']
         const project = rich === 'structured' ? this.project : isStyledHistory(rich) ? this.adapters.messageParts : undefined
         let budget = 256 * 1024
+        const saved = source && this.store.sources.find(source, previews, order, project)
+        const page = source ? { sources: saved ? [saved] : [], next: null } : this.store.sources.list(after, previews, order, project)
+        const statuses = includeCheckStatus ? this.checks.statuses(page.sources) : undefined
         const preview = (row: HumanSource) => {
           const avatarDataUrl = previews && this.store.avatars.read(row.source, budget)
           if (avatarDataUrl) budget -= avatarDataUrl.length
           const capabilities = includeCapabilities ? this.adapters.capabilities(row.source.adapterId) : undefined
-          return { ...this.describeSource(row, rich), ...(avatarDataUrl && { avatarDataUrl }),
+          const checkStatus = statuses?.get(sourceKey(row.source))
+          return { ...this.describeSource(row, rich), ...(avatarDataUrl && { avatarDataUrl }), ...(checkStatus && { checkStatus }),
             ...(capabilities !== undefined && { capabilities: contextCapabilitiesForReader(capabilities, acceptCapabilities) }) }
         }
-        if (!source) {
-          const page = this.store.sources.list(after, previews, order, project)
-          return { sources: page.sources.map(preview), next: page.next }
-        }
-        const saved = this.store.sources.find(source, previews, order, project)
-        return { sources: saved ? [preview(saved)] : [], next: null }
+        return { sources: page.sources.map(preview), next: page.next }
       }
       case 'context.source':
         return this.saveSource(input as UserContextParamsMap['context.source'])

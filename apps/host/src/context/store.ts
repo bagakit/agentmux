@@ -412,7 +412,8 @@ export class ContextStore {
     const saved = this.transaction(db => {
       if ('generation' in access) {
         this.sources.access(access.source, access.generation)
-        if (this.sources.checkpoint(access.source).cursor !== prior) conflict()
+        if (access.check?.recent ? !this.sources.progress.matches(key, prior)
+          : this.sources.checkpoint(access.source).cursor !== prior) conflict()
       } else {
         if (!this.receiving(access.subscriptionId,access.deliveryRevision)) denied()
         if (!db.prepare('SELECT 1 FROM channels WHERE source=? AND cursor IS ?').get(key,prior)) conflict()
@@ -421,14 +422,21 @@ export class ContextStore {
       const admission = this.runContextPage(db,page.events,
         pageEvents => {
           written = appendSignals(db,key,access,pageEvents,resourceKeys)
-          if ('generation' in access) this.sources.commit(access.source,prior,page)
-          else if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
+          if ('generation' in access) {
+            if (!access.check?.recent) this.sources.commit(access.source,prior,page)
+            if (access.check) this.sources.progress.finish(key, access.check, {
+              cursor: page.cursor, more: page.more, received: page.events.length, written
+            })
+          } else if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
             .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
         },
         retractions => { if (retractions.length) appendSignals(db,key,access,retractions) })
       if (!admission.advance) {
-        if ('generation' in access) this.sources.issue(access.source,prior,admission.issue ?? contextQuotaIssue)
-        else if (!db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
+        if ('generation' in access) {
+          const issue = admission.issue ?? contextQuotaIssue
+          if (!access.check?.recent) this.sources.issue(access.source, prior, issue)
+          if (access.check) this.sources.progress.finish(key, access.check, { issue })
+        } else if (!db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
           .run(admission.issue ?? contextQuotaIssue,key,prior).changes) conflict()
       } else if ('generation' in access) {
         // Bind the counts to this commit, not to a subsequent check of the same source.
@@ -436,7 +444,8 @@ export class ContextStore {
       }
     })
     if (page.events.length) this.prepareReplies(key)
-    this.changes.publish({ kind: 'collection', source: access.source })
+    // A scheduled page publishes once its active marker has also cleared.
+    if (!('generation' in access) || !access.check) this.changes.publish({ kind: 'collection', source: access.source })
     return saved
   }
   query(input:UserContextParamsMap['context.query'], nativeAccount: NativeAccount) {

@@ -5,6 +5,7 @@ import { contextCollectionIssue } from '@agentmux/connectors'
 import { supportsRange, supportsReactions, supportsTopic } from '../connectors/human.js'
 import type { ContextStore } from '../store.js'
 import { sourceConflict, sourceKey, type Collection } from './sources.js'
+import { cacheCollectedImages } from './message-resource.js'
 import { resolveUserProfile, type UserProfile } from './profile.js'
 
 export type HumanContextOptions = {
@@ -105,7 +106,8 @@ export class HumanContext {
     // Existing schedules and live grants outlive a particular adapter mount.
     const scheduled = personal && request?.trigger === 'scheduled'
     const channel = this.options.channel(source.adapterId, scheduled ? 'scheduled' : !personal || !request)
-    const key = (personal ? access.generation : 'shared') + sourceKey(source)
+    const check = scheduled && this.store.sources.automatic(source, channel, request.expectedRevision)
+    const key = (check && check.recent ? 'recent/' : '') + (personal ? access.generation : 'shared') + sourceKey(source)
     // A manual page already owns this source. A timer never adopts its window or blocks on its UI.
     if (scheduled && this.collecting.has(key)) return
     // Only a conditional request needs to verify the page before sharing a read.
@@ -115,6 +117,13 @@ export class HumanContext {
       await current()
       if (shared && !restart && !range) return
     }
+    const read = async (start: string | null, prior: string | null, window: ContextRange | null) => {
+      const authority = personal && check ? { ...access, check } : access
+      const next = this.fetchPage(channel, authority, start, prior, window, current, signal, request?.trigger === 'manual')
+      this.collecting.set(key, next)
+      try { return await next } finally { this.collecting.delete(key) }
+    }
+    if (check && check.recent) return read(check.cursor, check.cursor, null)
     const state = personal ? this.store.sources.checkpoint(source, request) : this.sharedCheckpoint(access.subscriptionId)
     const { cursor, more, issue } = state
     if (restart && (!channel.openWindow || !more || !issue))
@@ -128,11 +137,7 @@ export class HumanContext {
       if (personal) this.store.sources.begin(source,start,range)
       else this.store.begin(source,start)
     }
-    const prior = range ? start : cursor ?? start
-    const window = range ?? state.range
-    const next = this.fetchPage(channel,access,start,prior,window,current,signal,request?.trigger === 'manual')
-    this.collecting.set(key,next)
-    try { return await next } finally { this.collecting.delete(key) }
+    return read(start, range ? start : cursor ?? start, range ?? state.range)
   }
 
   private sharedCheckpoint(id: ContextSubscription['subscriptionId']) {
@@ -166,13 +171,15 @@ export class HumanContext {
         ? retry : undefined
       const issue = retryAt ? 'Channel rate limited. Retry the same page after ' + new Date(retryAt).toISOString() : contextCollectionIssue(error)
       if ('generation' in access) {
-        if (!explicit && retryAt) this.store.sources.delay(access.source, retryAt)
-        this.store.sources.commit(access.source, prior, undefined, issue)
+        if (access.check) this.store.sources.checkFailed(access.source, access.check, prior, issue, retryAt)
+        else this.store.sources.commit(access.source, prior, undefined, issue)
       } else this.store.fail(access.source,prior,issue)
       return
     }
     await current()
     const saved = this.store.append(access,prior,page,channel.resourceKeys)
+    if (saved?.page.written && 'generation' in access && access.check)
+      cacheCollectedImages(this.store, channel, saved, page.events, access.generation)
     // Scheduled pages may reuse local signatures but have no directory authority.
     // Only an ordinary manual empty page may supplement the recent archive.
     if (saved && !isDocumentOnlyChannel(channel.capabilities) && (page.events.length || explicit && !range))

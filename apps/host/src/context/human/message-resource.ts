@@ -1,4 +1,4 @@
-import { AgentMuxError, CONTEXT_RESOURCE_LIMIT, observeRead, type UserContextCaller, type UserContextChannel, type UserContextParamsMap } from '@agentmux/core'
+import { AgentMuxError, CONTEXT_RESOURCE_LIMIT, observeRead, type ContextSignal, type HumanSource, type UserContextCaller, type UserContextChannel, type UserContextParamsMap } from '@agentmux/core'
 import { boundedThumbnail } from '../../image-thumbnail.js'
 import { resizeRaster } from '../../raster-resize.js'
 import { denied, type ContextStore } from '../store.js'
@@ -60,4 +60,29 @@ export async function messageResource(store: ContextStore, channel: UserContextC
   if (!thumbnail) throw new AgentMuxError('Preview unavailable. Open the original image.', 'CONTROL_UNAVAILABLE')
   store.images?.save(input, generation, thumbnail.bytes)
   return { ...input, mimeType: thumbnail.mime, base64: thumbnail.bytes.toString('base64') }
+}
+
+// The automatic collector can prepare the same bounded preview as the timeline.
+// It never exports a file or reads a video, the original stays with the connector.
+export function cacheCollectedImages(store: ContextStore, channel: UserContextChannel, saved: HumanSource,
+  events: ContextSignal[], generation: number) {
+  if (!saved.enabled || !saved.continuous || saved.retention !== 'full' || !channel.resource ||
+      !channel.messageParts || store.signal.aborted) return
+  try {
+    const images = store.images
+    if (!images) return
+    const candidates: ContextSignal[] = []
+    for (const event of events) {
+      if (!event.resources?.length || event.deleted || event.retained) continue
+      const ids = new Set(channel.messageParts(event)?.flatMap(part => part.kind === 'image' ? [part.resourceId] : []))
+      if (ids.size) candidates.push({ ...event, resources: event.resources.filter(id => ids.has(id)) })
+    }
+    images.enqueue(saved.source, candidates, generation, store.signal, async input => {
+      const assertCurrent = async () => {
+        store.signal.throwIfAborted()
+        store.sources.access(input.source, generation)
+      }
+      await messageResource(store, channel, input, { assertCurrent, signal: AbortSignal.timeout(30_000) })
+    })
+  } catch { /* Cache setup never changes the committed page receipt. */ }
 }
