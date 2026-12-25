@@ -692,6 +692,233 @@ it.each([
   expect(client.mock.calls.map(([name]) => name)).toEqual(['context.sources', 'context.source', 'context.source'])
 })
 
+type ListedSource = UserContextResultMap['context.sources']['sources'][number]
+
+function timingRow(channelId: string, patch: Partial<ListedSource> = {}): ListedSource {
+  return { ...row({ source: { ...source, channelId } }), capabilities: ['history', 'automation'], ...patch }
+}
+
+function timingWrite(item: HumanSource, continuous: boolean) {
+  return ['context.source', { source: item.source, enabled: true, retention: item.retention, continuous, expectedRevision: item.revision }]
+}
+
+// Resolve concurrent writes by identity, independently of the Host's response order.
+function answerTimingWrites(write: (input: UserContextParamsMap['context.source']) => Promise<HumanSource>) {
+  const client = vi.mocked(api.userContext.call)
+  const read = client.getMockImplementation()!
+  client.mockImplementation(<M extends DesktopContextMethod,>(method: M, input: UserContextParamsMap[M]) => {
+    if (method === 'context.source' && 'enabled' in input) return write(input) as Promise<UserContextResultMap[M]>
+    return read(method, input)
+  })
+  return client
+}
+
+it.each([1, 49])('batches automatic collection across filtered pages with constant requests (unrelated sources: %i)', async count => {
+  const first = timingRow(source.channelId, { displayName: 'Design' })
+  const second = timingRow(source.channelId, {
+    source: { ...source, accountId: 'TOTHER:U12345' }, displayName: 'Design', revision: 'second'
+  })
+  const others = Array.from({ length: count }, (_, i) => timingRow('OTHER' + i))
+  const client = answerTimingWrites(async input => row({ source: input.source, displayName: 'Design',
+    retention: input.retention, continuous: true, revision: 'updated' }))
+  client.mockResolvedValueOnce({ sources: [first], next: first.source })
+    .mockResolvedValueOnce({ sources: [second, ...others], next: null })
+  await render()
+  await click('Select visible')
+  await click('Next page')
+  const filter = dom.container.querySelector<HTMLInputElement>('[aria-label="Filter personal sources"]')!
+  await change(filter, 'Design')
+  await click('Select visible')
+  await click('Deselect visible')
+  expect(dom.container.textContent).toContain('Selected sources (1)')
+  expect(dom.container.querySelector<HTMLInputElement>('[data-personal-source] [role=checkbox]')?.checked).toBe(false)
+  await click('Select visible')
+  expect(client.mock.calls).toEqual([listSources, ['context.sources', { ...listSources[1], after: first.source }]])
+
+  // A different window changed the off-page policy. Preserve it without widening the sharing draft.
+  const current = { ...first, retention: 'full' as const, revision: 'new-policy' }
+  items = [current]
+  await click('Enable automatic')
+  expect(client.mock.calls.slice(2)).toHaveLength(3)
+  expect(client.mock.calls.slice(2)).toEqual(expect.arrayContaining([
+    ['context.sources', { ...listSources[1], source: first.source }], timingWrite(current, true), timingWrite(second, true)
+  ]))
+  expect(filter.value).toBe('Design')
+  expect(dom.container.querySelector<HTMLInputElement>('[data-personal-source] [role=switch]')?.checked).toBe(true)
+  const selected = [first, second].map(({ source, retention, displayName }) => ({ source, retention, displayName }))
+  await checkpointSourceSetupDrafts()
+  expect((await api.ui.readSourceSetupDraft())?.draft.selected).toEqual(selected)
+  await click('Review access')
+  expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: selected })
+})
+
+it('batches automatic collection only for eligible changes while preserving a busy row and a policy draft', async () => {
+  const editing = timingRow('EDIT')
+  const busy = timingRow('BUSY')
+  const manual = timingRow('MANUAL', { retention: 'full', capabilities: ['history', 'scheduled-history', 'on-demand'] })
+  const scheduled = timingRow('SCHEDULED', { continuous: true })
+  items = [editing, busy, manual, scheduled, timingRow('PAUSED', { enabled: false }),
+    timingRow('UNSUPPORTED', { capabilities: ['history', 'on-demand'] })]
+  await render()
+  await dom.click('[data-personal-source=EDIT] .context-source-state button')
+  await change(dom.container.querySelector('[data-personal-source=EDIT] .context-detail input')!, 'Keep this draft')
+  await dom.click('[data-option=full]')
+  const pending = pendingContext<'context.collect'>()
+  const client = vi.mocked(api.userContext.call)
+  client.mockReturnValueOnce(pending.promise)
+  await dom.click('[data-personal-source=BUSY] .source-collect')
+  expect(client).toHaveBeenLastCalledWith('context.collect', { source: busy.source, expectedRevision: busy.revision })
+  await click('Select visible')
+  client.mockClear()
+  const saved = { ...manual, continuous: true, revision: 'automatic' }
+  client.mockResolvedValueOnce(saved)
+  await click('Enable automatic')
+  expect(client.mock.calls).toEqual([timingWrite(manual, true)])
+  expect(dom.container.querySelectorAll('[role=switch]:checked')).toHaveLength(2)
+  const result = dom.container.querySelector('[data-timing-result]')?.textContent
+  expect(result).toContain('1 updated')
+  expect(result).toContain('1 unchanged')
+  expect(result).toContain('4 skipped')
+  await click('Turn off automatic')
+  expect(client.mock.calls.slice(1)).toHaveLength(2)
+  expect(client.mock.calls.slice(1)).toEqual(expect.arrayContaining([timingWrite(saved, false), timingWrite(scheduled, false)]))
+  for (const item of [manual, scheduled]) {
+    expect(dom.container.querySelector<HTMLInputElement>(`[data-personal-source="${item.source.channelId}"] [role=switch]`)?.checked).toBe(false)
+  }
+  await act(async () => pending.resolve({ ...busy, revision: 'collected', page: { received: 2, written: 1 } }))
+  expect(dom.container.querySelector('[data-personal-source=BUSY] [data-collection-page]')?.textContent).toContain('2 received')
+  await click('Save changes')
+  expect(client).toHaveBeenLastCalledWith('context.source', {
+    source: editing.source, enabled: true, continuous: false, retention: 'full', displayName: 'Keep this draft', expectedRevision: editing.revision
+  })
+})
+
+it('includes an off-page source in automatic collection once its manual check finishes while hidden', async () => {
+  const checking = timingRow('CHECKING')
+  const client = vi.mocked(api.userContext.call)
+  client.mockResolvedValueOnce({ sources: [checking], next: checking.source })
+  await render()
+  const pending = pendingContext<'context.collect'>()
+  client.mockReturnValueOnce(pending.promise)
+  await dom.click('[data-personal-source=CHECKING] .source-collect')
+  expect(client).toHaveBeenLastCalledWith('context.collect', { source: checking.source, expectedRevision: checking.revision })
+  await click('Select visible')
+  client.mockResolvedValueOnce({ sources: [timingRow('OTHER')], next: null })
+  await click('Next page')
+  client.mockClear()
+  await click('Enable automatic')
+  expect(client).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('[data-timing-result]')?.textContent).toContain('1 skipped')
+  const current = { ...checking, revision: 'collected', collectedAt: 1000 }
+  items = [current]
+  await act(async () => pending.resolve(current))
+  await click('Enable automatic')
+  expect(client.mock.calls).toEqual([
+    ['context.sources', { ...listSources[1], source: checking.source }], timingWrite(current, true)
+  ])
+  expect(dom.container.querySelector('[data-timing-result]')?.textContent).toContain('1 updated')
+})
+
+it('retries failed automatic collection changes against fresh settings without replaying a success', async () => {
+  const confirmed = timingRow('CONFIRMED')
+  const failed = timingRow('FAILED')
+  items = [confirmed, failed]
+  await render()
+  await click('Select visible')
+  const client = answerTimingWrites(async input => {
+    if (input.source.channelId === failed.source.channelId && input.expectedRevision === failed.revision) {
+      throw new Error('Source revision changed')
+    }
+    return row({ source: input.source, continuous: true, retention: input.retention, revision: 'saved' })
+  })
+  client.mockClear()
+  await click('Enable automatic')
+  expect(client.mock.calls).toHaveLength(2)
+  expect(client.mock.calls).toEqual(expect.arrayContaining([timingWrite(confirmed, true), timingWrite(failed, true)]))
+  const result = () => dom.container.querySelector('[data-timing-result]')?.textContent
+  expect(result()).toContain('Source revision changed')
+  expect(result()).toContain('FAILED')
+  expect(dom.container.querySelector<HTMLInputElement>('[data-personal-source=CONFIRMED] [role=switch]')?.checked).toBe(true)
+  expect(dom.container.querySelector<HTMLInputElement>('[data-personal-source=FAILED] [role=switch]')?.checked).toBe(false)
+  const current = { ...failed, revision: 'newer', retention: 'full' as const }
+  items = [current]
+  await click('Retry failed')
+  expect(client.mock.calls.slice(2)).toEqual([
+    ['context.sources', { ...listSources[1], source: failed.source }], timingWrite(current, true)
+  ])
+  expect(dom.container.querySelectorAll('[role=switch]:checked')).toHaveLength(2)
+  expect(dom.container.textContent).not.toContain('Retry failed')
+})
+
+it('releases each automatic collection row on confirmation and keeps failed details after changing selection', async () => {
+  const quick = timingRow('QUICK')
+  const slow = timingRow('SLOW')
+  const failed = timingRow('FAILED')
+  items = [quick, slow, failed]
+  await render()
+  await click('Select visible')
+  const pending = pendingContext<'context.source'>()
+  const saved = { ...quick, continuous: true, revision: 'confirmed' }
+  const client = answerTimingWrites(async input => {
+    if (input.source.channelId === slow.source.channelId) return pending.promise
+    if (input.source.channelId === failed.source.channelId) throw new Error('Host refused this change')
+    return input.continuous ? saved : { ...quick, revision: 'manual' }
+  })
+  client.mockClear()
+  await click('Enable automatic')
+  expect(client.mock.calls).toHaveLength(3)
+  const toggle = (channelId: string) => dom.container.querySelector<HTMLInputElement>(
+    `[data-personal-source="${channelId}"] [role=switch]`)!
+  expect(toggle('SLOW').checked).toBe(false)
+  expect(toggle('QUICK').checked).toBe(true)
+  await act(async () => toggle('QUICK').click())
+  expect(client.mock.calls.slice(3)).toEqual([timingWrite(saved, false)])
+  await act(async () => pending.resolve({ ...slow, continuous: true, revision: 'later' }))
+  expect(toggle('SLOW').checked).toBe(true)
+  expect(toggle('QUICK').checked).toBe(false)
+  expect(dom.container.textContent).toContain('Retry failed')
+  await dom.click('[data-personal-source=FAILED] [role=checkbox]')
+  const result = dom.container.querySelector('[data-timing-result]')?.textContent
+  expect(result).toContain('FAILED')
+  expect(result).toContain('Host refused this change')
+  expect(dom.container.textContent).not.toContain('Retry failed')
+  await dom.click('[data-personal-source=FAILED] [role=checkbox]')
+  expect(dom.container.textContent).not.toContain('Retry failed')
+  await click('Dismiss')
+  expect(dom.container.querySelector('[data-timing-result]')).toBeNull()
+  expect(client.mock.calls).toHaveLength(4)
+})
+
+it('bounds automatic collection writes, ignores duplicate actions and keeps the selection made while waiting', async () => {
+  const selected = Array.from({ length: 6 }, (_, i) => timingRow('TARGET' + i))
+  const other = timingRow('OTHER')
+  items = [...selected, other]
+  await render()
+  await click('Select visible')
+  await dom.click('[data-personal-source=OTHER] [role=checkbox]')
+  const pending = pendingContext<'context.source'>()
+  const client = answerTimingWrites(async input => {
+    await pending.promise
+    return row({ source: input.source, continuous: true, revision: 'saved' })
+  })
+  client.mockClear()
+  await click('Enable automatic')
+  expect(client.mock.calls).toHaveLength(4)
+  await click('Enable automatic')
+  await click('Turn off automatic')
+  await dom.click('[data-personal-source=TARGET0] [role=switch]')
+  expect(client.mock.calls).toHaveLength(4)
+  expect(dom.container.querySelectorAll('[role=switch]:checked')).toHaveLength(0)
+  await click('Clear selection')
+  await dom.click('[data-personal-source=OTHER] [role=checkbox]')
+  await act(async () => pending.resolve(row()))
+  expect(client.mock.calls).toHaveLength(selected.length)
+  expect(client.mock.calls).toEqual(expect.arrayContaining(selected.map(item => timingWrite(item, true))))
+  expect(dom.container.querySelectorAll('[role=switch]:checked')).toHaveLength(selected.length)
+  await click('Review access')
+  expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSource: { source: other.source, retention: other.retention } })
+})
+
 it('keeps the original timing after a rejected change and keeps policy drafts separate from quick changes', async () => {
   const sources = [{ ...row({ displayName: 'Work' }), capabilities: ['history', 'scheduled-history', 'on-demand'] as const },
     { ...row({ source: { ...source, channelId: 'paused' }, enabled: false }), capabilities: ['history'] as const },

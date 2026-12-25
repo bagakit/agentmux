@@ -6,6 +6,7 @@
   "include": [
     "../src/renderer/src/global.d.ts",
     "settings-human-sources.test.tsx",
+    "source-timing-batch.test.ts",
     "settings-human-connectors.test.tsx"
   ]
 }

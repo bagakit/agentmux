@@ -1003,6 +1003,7 @@
     "settings-connector-identity": "apps/desktop/test/settings-connector-groups.test.tsx",
     "settings-human-connectors": "apps/desktop/test/settings-human-connectors.test.tsx",
     "settings-human-sources": "apps/desktop/test/settings-human-sources.test.tsx",
+    "source-timing-batch": "apps/desktop/test/source-timing-batch.test.ts",
     "personal-source-refresh": "apps/desktop/test/personal-source-refresh.integration.test.tsx",
     "human-inbox": "apps/desktop/test/settings-human-inbox.test.tsx",
     "human-inbox-discovery": "apps/desktop/test/human-inbox-discovery.test.tsx",
@@ -1424,6 +1425,7 @@
       "derive-recipient-routes",
       "personal-source-refresh",
       "settings-human-sources",
+      "source-timing-batch",
       "settings-context-consumption",
       "settings-context-live",
       "settings-private-chat",
@@ -1636,6 +1638,7 @@
       "settings-profile-draft",
       "personal-source-refresh",
       "settings-human-sources",
+      "source-timing-batch",
       "human-inbox",
       "human-inbox-discovery",
       "human-message-timeline",
@@ -2007,5 +2010,5 @@
       "framework-resource-sharing"
     ]
   },
-  "revision": "46be244f71212d80aba34c2870333fe2abd29a59f6f3b75d981b69ae3ca2acb8"
+  "revision": "459167e43bcc9171e998bb3681536802e00918e4988ac70ff5a0916c9be113a1"
 }
