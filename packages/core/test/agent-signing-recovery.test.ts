@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentMuxCreationAuthority, mintAgentSigner } from '../src/agent-creation-authority.js'
+import { AgentMuxCreationAuthority, agentSignerFingerprint, mintAgentSigner } from '../src/agent-creation-authority.js'
 import { inspectSessionRuntimeAddress } from '../src/agent-session-database.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxSigningRecovery } from '../src/agent-signing-recovery.js'
@@ -16,18 +16,19 @@ import { headlessFixture } from './helpers/headless-runtime-fixture.js'
 const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
-it('continues the same candidate across interrupted custody and binding publication', async () => {
+it.each([false, true])('continues the same candidate across interrupted custody and binding publication (previous binding %s)', async bound => {
   const stateDirectory = await mkdtemp(join(tmpdir(), 'amx-signing-repair-'))
   cleanups.push(() => rm(stateDirectory, { recursive: true, force: true }))
   const storePath = join(stateDirectory, 'sessions.sqlite'), store = new AgentMuxFileAgentSessionStore(storePath)
-  let address = await store.initializeRuntimeAddress(async () => ({ runtimeId: 'original-runtime', signerPublicKey: null }))
+  const previous = bound ? mintAgentSigner('original-runtime').publicKey : null
+  let address = await store.initializeRuntimeAddress(async () => ({ runtimeId: 'original-runtime', signerPublicKey: previous }))
   const backup = new AgentMuxStorageRecovery(join(stateDirectory, 'recovery'), address.runtimeId, [])
   cleanups.push(() => backup.dispose())
   const recovery: AgentMuxSigningRecovery = new AgentMuxSigningRecovery({ stateDirectory, storePath }, store, () => address,
     current => { address = current }, () => backup, () => signer)
   const signer = new AgentMuxCreationAuthority({ stateDirectory, runtimeId: address.runtimeId, requireOriginalIdentity: true,
     expectedPublicKey: () => address.signerPublicKey ?? undefined, recoveryIdentity: () => recovery.boundSigner() })
-  const input = { operationId: 'original-replacement', runtimeId: address.runtimeId, expectedFingerprint: null }
+  const input = { operationId: 'original-replacement', runtimeId: address.runtimeId, expectedFingerprint: previous && agentSignerFingerprint(previous) }
   const commit = store.commitSignerReplacement.bind(store)
   vi.spyOn(store, 'commitSignerReplacement').mockRejectedValueOnce(Error('before binding')).mockImplementationOnce(async change => {
     await commit(change)
@@ -41,6 +42,7 @@ it('continues the same candidate across interrupted custody and binding publicat
   await expect(signer.identity()).rejects.toMatchObject({ code: 'AGENT_CREATION_AUTHORITY_INVALID' })
   await expect(recovery.replace(input)).rejects.toThrow('after binding')
   await expect(lstat(join(stateDirectory, 'agent-creation-identity.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await signer.authorityHistory()).events).toEqual([])
   address = (await inspectSessionRuntimeAddress(storePath))!
   const committed = await store.signerReplacement(input.operationId)
   expect(committed?.publicKey).toBe(address.signerPublicKey)
@@ -48,6 +50,11 @@ it('continues the same candidate across interrupted custody and binding publicat
   expect(complete).toMatchObject({ runtimeId: input.runtimeId, state: 'available', operation: { operationId: input.operationId, state: 'complete' } })
   expect((await signer.identity()).publicKey).toBe(committed?.publicKey)
   expect(await recovery.replace(input)).toEqual(complete)
+  const history = await signer.authorityHistory()
+  expect(history.comparison).toEqual({ added: 0, missing: 0, changed: 0 })
+  expect(history.events).toMatchObject([
+    { purpose: 'signer', kind: bound ? 'updated' : 'observed', fingerprint: complete.fingerprint, previousFingerprint: input.expectedFingerprint }
+  ])
   await expect(recovery.replace({ ...input, operationId: 'another-replacement' })).rejects.toMatchObject({ code: 'STALE_SIGNING_RECOVERY' })
 })
 
@@ -80,7 +87,7 @@ it('preserves a matching backup, rejects nonlocal replacement and checks the cur
   }
   const originalBytes = join(stateDirectory, 'old-copy')
   await writeFile(originalBytes, JSON.stringify(original), { mode: 0o600 })
-  const prepared = { id: 'agent-creation-identity.json', target: signerPath, file: originalBytes, kind: 'file' as const,
+  const prepared = { id: 'agent-creation-identity.json', operationId: 'restore-original', target: signerPath, file: originalBytes, kind: 'file' as const,
     capturedAt: 1, ...(await hashRecoveryFile(originalBytes)) }
   restoreBinding = mintAgentSigner(runtimeId).publicKey
   expect(await source.restoreMissing!(prepared)).toBe('conflict')
@@ -95,7 +102,7 @@ it('uses the original Unix CLI and keeps the original Agent and terminal across 
     command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] })
   const runtime = f.owner.runtimeId
   const originalNative = f.owner.ctxmux?.instanceId
-  const original = await client.createAgent({ providerId: 'codex', executorId: 'codex', workspacePath: f.root,
+  const original = await client.createAgent({ providerId: 'codex', executorId: 'codex', workspacePath: f.root, injectAgentMuxGuide: false,
     createOperationId: 'keep-agent', commandOverride: resolve(import.meta.dirname, 'fixtures/fake-codex-cli.mjs'), inputRuntimeId: runtime })
   await client.dispose()
   const cli = promisify(execFile)
