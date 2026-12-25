@@ -517,6 +517,7 @@
     "signalled-run-recovery": "packages/core/test/startup-recovery-lifecycle.test.ts",
     "input-claim-read-cost": "packages/core/test/session-input-recovery.test.ts",
     "native-sdk-archive": "packages/core/test/ctxmux-sdk-archive.test.ts",
+    "terminal-input-ownership": "packages/core/test/terminal-input-ownership.test.ts",
     "terminal-input-receipt": "packages/core/test/current-terminal-prompt.test.ts",
     "terminal-readiness": "packages/core/test/prompt-receipt-preservation.test.ts",
     "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts",
@@ -659,6 +660,7 @@
       "native-task-evidence",
       "retained-task-directory",
       "terminal-readiness",
+      "terminal-input-ownership",
       "terminal-input-receipt",
       "routed-launch-authority",
       "session-metadata-cas",
@@ -782,6 +784,7 @@
       "remote-core-upgrade"
     ],
     "fluency": [
+      "terminal-input-ownership",
       "prompt-reply-association",
       "foreground-human-input-receipts",
       "exact-frontstage-response",
@@ -854,6 +857,7 @@
       "retained-task-directory",
       "message-journal-contract",
       "terminal-readiness",
+      "terminal-input-ownership",
       "terminal-input-receipt",
       "session-metadata-cas",
       "foreground-human-input-receipts",
@@ -973,5 +977,5 @@
       "context-message-presentation"
     ]
   },
-  "revision": "dda03ec86e37594e0ee79ade262eed3461f8c50d77653770334c7cbaf5bd4397"
+  "revision": "64c69d8b21a341bb74e42cd57aee35f73bea3cffddf7b4395b23bf4f03853696"
 }
