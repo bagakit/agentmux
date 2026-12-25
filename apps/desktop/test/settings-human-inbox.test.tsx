@@ -56,7 +56,7 @@ beforeEach(() => {
 })
 
 it.each([
-  { more: false, range: { from: 1, to: 100 }, coverage: 'partial', timing: 'Waiting for backfill', action: 'Review dates', detail: 'Pending dates' },
+  { more: false, range: { from: 1, to: 100 }, coverage: 'partial', timing: 'Background', action: 'Review dates', detail: 'Pending dates' },
   { more: true, range: null, coverage: 'partial', timing: 'Background', action: 'Collect next page', detail: 'A regular check is unfinished.' },
   { more: false, range: { from: 1, to: 100 }, coverage: 'unknown', timing: 'Background', action: 'Choose dates', detail: 'Collect by date' }
 ] as const)('shows the saved timing without negotiating live access and offers $action', async ({ action, detail, timing, ...progress }) => {
@@ -72,7 +72,7 @@ it.each([
 
 it.each([
   { enabled: true, continuous: true, pending: false, expected: 'Check source' },
-  { enabled: true, continuous: true, pending: true, expected: 'Waiting for backfill' },
+  { enabled: true, continuous: true, pending: true, expected: 'Check source' },
   { enabled: true, continuous: false, pending: false, expected: 'On demand' },
   { enabled: false, continuous: false, pending: true, expected: 'Collection off' }
 ])('keeps $expected separate from the last successful page after a failure', async ({ enabled, continuous, pending, expected }) => {

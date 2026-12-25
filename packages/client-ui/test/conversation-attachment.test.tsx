@@ -80,3 +80,21 @@ it('opens an authorized photo without another read, snapshots order, and retires
   expect(image()).toBeUndefined()
   expect(revoke).toHaveBeenCalledWith('blob:initial')
 })
+
+it('shows the same failed media read once and keeps independent failures and retry actions', async () => {
+  const onSave = vi.fn(), onPreview = vi.fn()
+  const card = (saveError?: string) => <ConversationAttachment id="a" name="clip.mov" kind="video"
+    onSave={onSave} onPreview={onPreview} onError={vi.fn()} busy={false}
+    error="Source unavailable." saveError={saveError} />
+  const alerts = () => [...host.querySelectorAll('[role=alert]')].map(row => row.textContent)
+  await render(card('Source unavailable.'))
+  expect(alerts()).toEqual(['Could not preview or save. Source unavailable.'])
+  const buttons = host.querySelectorAll('button')
+  await act(async () => { buttons.forEach(button => button.click()) })
+  expect(onSave).toHaveBeenCalledOnce()
+  expect(onPreview).toHaveBeenCalledOnce()
+  await render(card('Target unavailable.'))
+  expect(alerts()).toEqual(['Preview unavailable. Source unavailable.', 'Could not save. Target unavailable.'])
+  await render(card())
+  expect(alerts()).toEqual(['Preview unavailable. Source unavailable.'])
+})

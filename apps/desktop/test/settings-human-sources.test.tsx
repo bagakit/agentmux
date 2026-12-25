@@ -24,7 +24,7 @@ function pendingContext<M extends DesktopContextMethod>() {
 const dom = composerDOM()
 const { Pane } = contextSourcesSettingsModule
 const navigate = vi.fn()
-const listSources = ['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }] as const
+const listSources = ['context.sources', { includeCheckStatus: true, includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }] as const
 const saveButton = () => dom.container.querySelector<HTMLButtonElement>('.source-setup__actions .primary-button')
 const source = { adapterId: 'slack', accountId: 'TABCDE:U12345', channelId: 'CROOM123' }
 const event = { kind: 'text' as const, id: 'original', senderId: 'U124', at: 123, text: 'Design notes' }
@@ -399,10 +399,11 @@ it('retries the exact page without capability hints when the original Host rejec
   const second = { ...source, channelId: 'CNEXT' }
   client.mockResolvedValueOnce({ sources: items, next: source })
     .mockRejectedValueOnce(Object.assign(new Error('Unsupported field'), { code: 'INVALID_CONTROL_REQUEST' }))
+    .mockRejectedValueOnce(Object.assign(new Error('Unsupported field'), { code: 'INVALID_CONTROL_REQUEST' }))
     .mockResolvedValueOnce({ sources: [row({ source: second })], next: null })
   await render()
   await click('Next page')
-  expect(client.mock.calls).toEqual([listSources,
+  expect(client.mock.calls).toEqual([listSources, ['context.sources', { ...listSources[1], after: source }],
     ['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'], after: source }], ['context.sources', { after: source }]])
   expect(dom.container.textContent).toContain(second.channelId)
 })
@@ -428,7 +429,7 @@ it('retires late pages and uses the exact source cursor without observing hidden
   expect(dom.container.textContent).not.toContain('Old page')
   expect(dom.container.textContent).toContain('Next page')
   await click('Next page')
-  expect(calls.at(-1)).toEqual(['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'], after: source }])
+  expect(calls.at(-1)).toEqual(['context.sources', { ...listSources[1], after: source }])
   await click('First page')
   expect(calls.at(-1)).toEqual(listSources)
 })
@@ -701,6 +702,119 @@ function timingRow(channelId: string, patch: Partial<ListedSource> = {}): Listed
 function timingWrite(item: HumanSource, continuous: boolean) {
   return ['context.source', { source: item.source, enabled: true, retention: item.retention, continuous, expectedRevision: item.revision }]
 }
+
+const clockAt = (at: number) => new Date(at).toTimeString().slice(0, 8)
+
+it.each(['switch', 'selection'])('keeps the %s save separate from actual automatic pages updated within a minute', async trigger => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const item = timingRow('LIVE')
+  items = [item]
+  await render()
+  if (trigger === 'switch') await dom.click('.context-source-state [role=switch]')
+  else {
+    await click('Select visible')
+    await click('Enable automatic')
+  }
+  const summary = () => dom.container.querySelector<HTMLElement>('.source-checked')!
+  const details = () => dom.container.querySelector('[data-collection-status]')!
+  expect(summary().textContent).toContain('Awaiting status')
+  expect(summary().textContent).not.toContain('Checking')
+  const notify = watch.mock.calls[0]![0]
+  const at = new Date().setHours(10, 40, 0, 0)
+  const update = async (checkStatus: NonNullable<ListedSource['checkStatus']>) => {
+    const next = { ...item, continuous: true, checkStatus }
+    items = [next]
+    notify({ kind: 'collection', source: item.source })
+    notify({ kind: 'collection', source: item.source })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await update({})
+    expect(summary().textContent).toBe('Scheduled')
+    await update({ startedAt: at })
+    expect(summary().textContent).toContain('Checking')
+    expect(summary().textContent).toContain(clockAt(at))
+    await update({ lastSuccessAt: at + 1000, received: 7, written: 3, more: true, nextAt: at + 2000 })
+    expect(summary().textContent).toContain(clockAt(at + 1000) + ' · More')
+    expect(summary().textContent).toContain('Next ' + clockAt(at + 2000))
+    expect(summary().title).toContain('7 received · 3 new or updated')
+    expect(summary().closest('[hidden]')).toBeNull()
+    await dom.click('.source-more')
+    expect(details().closest('[hidden]')).toBeNull()
+    expect(details().textContent).toContain('7 received · 3 new or updated · More pages available')
+    expect(details().textContent).toContain('Next check scheduled for ' + new Date(at + 2000).toLocaleString())
+    await update({ lastSuccessAt: at + 3000, received: 0, written: 0, nextAt: at + 63000 })
+    expect(summary().textContent).toContain(clockAt(at + 3000))
+    expect(summary().textContent).not.toContain('More')
+    expect(summary().textContent).toContain('Next ' + clockAt(at + 63000))
+    expect(details().textContent).toContain('No records returned')
+    expect(details().textContent).not.toContain('7 received')
+    expect(dom.container.querySelector('[data-collection-page]')).toBeNull()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(calls).toEqual([listSources, timingWrite(item, true), ...Array(4).fill(listSources)])
+  } finally { vi.useRealTimers() }
+})
+
+it('retains a failed date page and the next source check without assuming which window it will read', async () => {
+  const at = new Date().setHours(11, 6, 2, 0)
+  const pending = { continuous: true, range, coverage: 'partial' as const, issue: 'Check the selected dates', collectedAt: at }
+  items = [
+    timingRow('RECENT', { ...pending, checkStatus: { lastSuccessAt: at, received: 12, written: 0, nextAt: at + 60000 } }),
+    timingRow('RETRY', { ...pending, checkStatus: { lastSuccessAt: at - 5000, more: true, issue: 'Rate limited', nextAt: at + 70000 } })
+  ]
+  await render()
+  const [recent, retry] = dom.container.querySelectorAll('[data-personal-source]')
+  expect(recent!.querySelector('.source-checked')!.textContent).toContain(clockAt(at))
+  expect(recent!.textContent).toContain('Automatic checks run separately')
+  expect(recent!.textContent).toContain('12 received · No changes')
+  expect(recent!.querySelector('.source-collect')!.textContent).toContain('Retry page')
+  const status = retry!.querySelector<HTMLElement>('.source-checked')!
+  expect(status.textContent).toContain('Check failed')
+  expect(status.textContent).toContain('Next ' + clockAt(at + 70000))
+  expect(status.title).toContain('More pages available')
+  expect(status.title).toContain('Next check scheduled for ' + new Date(at + 70000).toLocaleString())
+  expect(retry!.textContent).toContain('Check the selected dates')
+  expect(retry!.textContent).toContain('Rate limited')
+  await click('Select visible')
+  expect(retry!.querySelector('.source-checked')!.closest('[hidden]')).toBeNull()
+  expect(calls).toEqual([listSources])
+})
+
+it('requires a fresh Host snapshot after losing observation of an in-flight automatic check', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const item = timingRow('ACTIVE', { continuous: true, checkStatus: { startedAt: Date.now() } })
+  items = [item]
+  await render()
+  const status = () => dom.container.querySelector('.source-checked')!.textContent
+  const connection = watch.mock.calls[0]![1]
+  expect(status()).toContain('Checking')
+  await act(async () => connection('unavailable'))
+  expect(status()).toContain('Status unknown')
+  const pending = pendingContext<'context.sources'>()
+  vi.mocked(api.userContext.call).mockReturnValueOnce(pending.promise)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await act(async () => { connection('ready'); await vi.advanceTimersByTimeAsync(200) })
+    expect(status()).toContain('Status unknown')
+    await act(async () => pending.resolve({ sources: [{ ...item, checkStatus: { lastSuccessAt: Date.now(), nextAt: Date.now() + 60000 } }], next: null }))
+    expect(status()).toContain('Next')
+    expect(status()).not.toContain('Checking')
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps automatic switches when a Host supports timing but declines check status', async () => {
+  const client = vi.mocked(api.userContext.call)
+  const item = timingRow('EARLIER', { continuous: true, collectedAt: Date.now() })
+  client.mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce({ sources: [item], next: null })
+  await render()
+  expect(client.mock.calls).toEqual([listSources, ['context.sources', { includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }]])
+  expect(dom.container.querySelector<HTMLInputElement>('.context-source-state [role=switch]')!.checked).toBe(true)
+  expect(dom.container.querySelector('.source-checked')!.textContent).toContain('Awaiting status')
+  await dom.click('.context-source-state [role=switch]')
+  expect(client.mock.calls.at(-1)).toEqual(timingWrite(item, false))
+  expect(dom.container.querySelector('.source-checked')!.textContent).not.toContain('Awaiting status')
+})
 
 // Resolve concurrent writes by identity, independently of the Host's response order.
 function answerTimingWrites(write: (input: UserContextParamsMap['context.source']) => Promise<HumanSource>) {
@@ -983,11 +1097,11 @@ it('keeps unconfirmed automatic checks visible for an older Host, even during se
   expect(calls).toEqual([listSources])
 })
 
-it('distinguishes a paused automatic schedule during a backfill from a successful regular check', async () => {
+it('keeps the pending dates separate from a successful check without a scheduler projection', async () => {
   items = [row({ continuous: true, collectedAt: 900, coverage: 'partial', range, issue: 'Check account' })]
   await render()
   expect(dom.container.querySelector('[data-collection-status]')?.textContent).toContain('Last successful check')
-  expect(dom.container.querySelector('[data-collection-status]')?.textContent).toContain('Waiting for backfill')
+  expect(dom.container.querySelector('[data-collection-status]')?.textContent).toContain('Date backfill pending')
   expect(dom.container.querySelector('.source-collect')?.textContent).toContain('Retry page')
   expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Check account')
   expect(calls).toEqual([listSources])
@@ -1011,7 +1125,7 @@ it('keeps automatic timing distinct from support, a first backfill page and a re
   function facts(id: string) {
     const row = dom.container.querySelector('[data-personal-source="' + id + '"]')!
     const timing = row.querySelector<HTMLElement>('.context-source-state')!
-    return [timing.textContent, timing.dataset.enabled, row.textContent?.includes('Waiting for backfill'),
+    return [timing.textContent, timing.dataset.enabled, row.textContent?.includes('Date backfill pending'),
       row.querySelector('.source-collect')?.textContent]
   }
   expect(facts('regular')).toEqual(['Automatic', 'true', false, 'Collect next page'])
@@ -2724,9 +2838,11 @@ it('retries an unsupported off-page projection with only the same source identit
   const saved = row({ continuous: true, retention: 'full' })
   client.mockClear()
   client.mockResolvedValueOnce(saved).mockResolvedValueOnce({ sources: [], next: source })
+    .mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' })
     .mockRejectedValueOnce({ code: 'INVALID_CONTROL_REQUEST' }).mockResolvedValueOnce({ sources: [saved], next: null })
   await click('Save source')
-  expect(client.mock.calls.slice(1)).toEqual([listSources, ['context.sources', { ...listSources[1], source }], ['context.sources', { source }]])
+  expect(client.mock.calls.slice(1)).toEqual([listSources, ['context.sources', { ...listSources[1], source }],
+    ['context.sources', { source, includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }], ['context.sources', { source }]])
   expect(dom.container.querySelector('[data-just-saved]')?.textContent).toContain('Automatic checks unconfirmed')
 })
 

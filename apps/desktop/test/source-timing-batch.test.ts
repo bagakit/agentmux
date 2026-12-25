@@ -15,7 +15,7 @@ const initial: ListedSource = {
   more: true, issue: null, collectedAt: null, coverage: 'partial', range: { from: 1, to: 2 },
   capabilities: ['history', 'on-demand', 'scheduled-history']
 }
-const lookup = { source, includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }
+const lookup = { source, includeCheckStatus: true, includeCapabilities: true, acceptCapabilities: ['scheduled-history'] }
 const enable = { source, enabled: true, retention: 'full', continuous: true, expectedRevision: 'seen' }
 const saved = { ...initial, revision: 'saved', continuous: true }
 
@@ -57,14 +57,15 @@ it('allows turning off existing automatic checks after an old Host rejects capab
   const old = { ...saved, capabilities: undefined }
   const manual = { ...old, continuous: undefined, revision: 'manual' }
   const unsupported = { code: 'INVALID_CONTROL_REQUEST' }
-  call.mockRejectedValueOnce(unsupported).mockResolvedValueOnce({ sources: [old] }).mockResolvedValueOnce(manual)
-    .mockRejectedValueOnce(unsupported).mockResolvedValueOnce({ sources: [manual] })
+  call.mockRejectedValueOnce(unsupported).mockRejectedValueOnce(unsupported).mockResolvedValueOnce({ sources: [old] }).mockResolvedValueOnce(manual)
+    .mockRejectedValueOnce(unsupported).mockRejectedValueOnce(unsupported).mockResolvedValueOnce({ sources: [manual] })
   const target = { source }
   const off = await apply([target], false)
   expect(off).toEqual({ commits: [[old, manual]], results: [{ target, state: 'changed' }] })
   const on = await apply([target])
   expect(on).toEqual({ commits: [], results: [{ target, state: 'skipped', observed: manual, detail: expect.stringMatching(/not confirmed/) }] })
-  const reads = [['context.sources', lookup], ['context.sources', { source }]]
+  const { includeCheckStatus: _, ...previous } = lookup
+  const reads = [['context.sources', lookup], ['context.sources', previous], ['context.sources', { source }]]
   expect(call.mock.calls).toEqual([...reads, ['context.source', { ...enable, continuous: false, expectedRevision: 'saved' }], ...reads])
 })
 
