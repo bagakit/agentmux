@@ -1,6 +1,6 @@
 import { appendFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
-import { conversationPromptReply, conversationItemRef, conversationRevision, projectConversationRecords, rereadConversationReply } from '../src/conversation.js'
+import { conversationPromptReplies, conversationPromptReply, conversationItemRef, conversationRevision, projectConversationRecords, rereadConversationReply } from '../src/conversation.js'
 import { createNativeInputCorrelation, nativeInputSourceId } from '../src/native-input-correlation.js'
 import type { AgentPromptNativeResult, AgentPromptSubmissionRecord, AgentSessionHistoryItem } from '../src/types.js'
 import { jsonl, paginatedFixture, source, turn, user } from './helpers/codex-paginated.js'
@@ -55,6 +55,39 @@ const textInput = (id: string): AgentSessionHistoryItem => ({
   id, turnId: turn, kind: 'user-message', contentParts: [{ kind: 'text', text: 'Same prompt' }],
   conversation: { nativeInput: { source, semanticItemId: id, textMessage: true, messageId: 'message-' + id },
     adoptedInput: { key: { ...key, submissionId: id } } }
+})
+
+it('reads shared originals once for many independently adopted prompts in one window', () => {
+  const ids = Array.from({ length: 50 }, (_, i) => 'query-' + i)
+  const records = project(ids.flatMap(id => [
+    { ...textInput(id), turnId: 'turn-' + id },
+    { ...reply, id: 'answer-' + id, turnId: 'turn-' + id }
+  ]))
+  let reads = 0
+  const lookup = conversationPromptReplies(records.map(row => ({
+    ...row, get records() { reads++; return row.records! }
+  })), key.agentSessionId)
+  for (const submissionId of ids) {
+    expect(lookup({ ...key, submissionId })).toMatchObject({
+      state: 'reply', turnId: 'turn-' + submissionId, source: { recordId: 'answer-' + submissionId }
+    })
+  }
+  expect(reads).toBe(records.length)
+})
+
+it('scopes the prepared lookup to one Session and window without carrying receipts between queries', () => {
+  const records = project([reply])
+  const lookup = conversationPromptReplies(records, key.agentSessionId)
+  expect(lookup(key, receipt)).toMatchObject({ state: 'reply', text: 'answer' })
+  expect(lookup(key).state).toBe('unknown')
+  expect(lookup({ ...key, agentSessionId: 'different' }, receipt).state).toBe('unknown')
+  expect(lookup({ ...key, kind: 'message', messageId: key.submissionId }, receipt).state).toBe('unknown')
+  expect(lookup({ ...key, expectedRun: { runId: 'new' } }, receipt).state).toBe('unknown')
+  expect(lookup({ ...key, attemptId: 'retry' }, receipt).state).toBe('unknown')
+  expect(lookup(key, { ...receipt, state: 'failed' }).state).toBe('failed')
+  const changed = conversationPromptReplies(project([reply, { ...reply, id: 'another' }]), key.agentSessionId)
+  expect(changed(key, receipt).state).toBe('ambiguous')
+  expect(lookup(key, receipt).state).toBe('reply')
 })
 
 // The captured prompt is the public row. The original native user message inside
