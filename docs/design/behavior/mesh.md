@@ -48,6 +48,12 @@ Mesh 按具名网络域呈现成员资格、当前入口与从本设备出发的
 
 Core 持有唯一 Mesh 持久配置、网络身份、启动代次和原操作回执，Desktop 与 Headless 消费同一 owner；已有 SSH／Host 配置继续由其原 writer 保存。独立 relay 进程由自己的装配 owner 保管网络私钥与启动代次。共享网络包只持有当前连接、拓扑、选路和 circuit，不写 Core、AppConfig、Session 或业务权限事实。
 
+### 本机跨 Runtime 的 Mesh 身份冲突
+
+同一系统用户下，持有同一 Mesh peer 的原 Runtime 可以参加多个域，多个不同 Runtime 不得同时以它发布。新建身份和显式启用时，Core 将 peer 绑定到持久 Runtime。旧配置没有归属记录时，启动只获取排他使用权，读取或抢先启动不能确立永久归属。已确认归属冲突时仅拒绝冲突的 Mesh 使用，保留原资料、会话、其他 peer 的能力和已有授权。用户从原 Runtime 继续，禁止用自动换钥、删除文件或补授权消除冲突。
+
+Desktop 的本机诊断和 `mesh.diagnose` 比对原资料与独立资料。Core 只读核验持久 Runtime、签名身份、Mesh 私钥与公开锚点，投影绑定状态。两个不同持久 Runtime 的已验证 peer 相同才报告 `MESH_PEER_SHARED_BY_RUNTIMES`。资料不可读、只有服务名或身份不完整时保留未知。离线可比对，在线附带原服务的审计覆盖与计数，不复制授权明细、密钥或原始异常。
+
 ## 原 Runtime 的默认访问
 
 从 Focus、Space 或其他日常入口打开同一原对象时，只要有一条连接能确认原 Runtime，并获准完成本次操作，就沿这条连接继续。项目登记时使用的 Host、工作面上次使用的路径和此刻的连接方式可以不同。一次接入失败只说明该连接的情况。无需另开设备窗口、改项目、重绑 Host 或重新创建 Session。

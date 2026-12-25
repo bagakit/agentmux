@@ -20,6 +20,24 @@ These commands require the original local Unix user, with no managed Agent calle
 or delegated route. They accept no filesystem path, backup body or replacement
 identity. A missing owner is unavailable; another endpoint is not a substitute.
 
+## Identity and source approval history
+
+Run `amux storage authority history --limit 20` as the original local Unix user.
+This read-only report compares current signing and Mesh identities, Agent creation
+pins and Agent message pins with retained evidence. Pass the returned `nextBefore`
+unchanged to `--before` on the same Runtime for older events. A null cursor ends
+the list. Each page accepts 1 to 200 events, newest first.
+
+Only explicit successful saves establish approval or replacement. The first
+observation of an existing pin cannot establish who granted it. A missing event
+records when absence was observed. It cannot date a deletion or establish
+revocation. Check each observation and history coverage before interpreting counts.
+Missing or unreadable history cannot establish that no approval ever existed.
+The report never restores keys or grants access. Keep source IDs and fingerprints
+private when sharing diagnostics.
+
+## Session history export
+
 To save just one Session's history in a local user shell, choose an
 absolute path outside the state directory and an existing private parent.
 

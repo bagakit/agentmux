@@ -18,6 +18,16 @@ become a business signer, local user or managed Agent.
 [share a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code")
 [read a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code.read")
 
+## Check a local identity conflict
+
+Use `amux mesh diagnose` on the original Desktop. Its `identityComparison` checks
+validated peers in the original and separate profiles even when both services
+are offline. `MESH_PEER_SHARED_BY_RUNTIMES` identifies distinct durable Runtimes
+with the same peer. Preserve both profiles and use the original owner. Unknown
+coverage cannot establish which Runtime should publish. A service may also
+report authority history coverage. Only the original local user can inspect
+full events with `amux storage authority history`.
+
 ## Independent Mesh domains
 
 One original Core can participate in multiple Mesh domains. Use `amux mesh networks` on
