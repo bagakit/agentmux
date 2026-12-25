@@ -156,6 +156,21 @@ it('keeps attention consistent across rendering and wire validation, independent
   expect(() => list(page, input)).toThrow()
 })
 
+it('validates a held input independently of the last receipt without relaxing the calendar contract', () => {
+  const input: Query = { ...query, view: 'attention', window: { from: 10, to: 20 } }
+  const pending: Row = { ...row, ref: { kind: 'schedule', hostId, scheduleId: 'held' },
+    state: 'paused', forecastBlocked: true, inputUnconfirmed: true }
+  const read = (candidate: Row, request = input) => list({ ...page, rows: [candidate] }, request)
+  expect(read(pending).rows).toEqual([pending])
+  const { inputUnconfirmed, ...pause } = pending
+  expect(read(pause, { ...input, view: 'all' }).rows).toEqual([pause])
+  expect(() => read(pause)).toThrow()
+  expect(() => read(pending, { ...query, view: 'attention' })).toThrow()
+  expect(() => read({ ...pending, state: 'active' })).toThrow()
+  expect(() => read({ ...pending, forecastBlocked: false })).toThrow()
+  expect(() => read({ ...pending, ref: event })).toThrow()
+})
+
 it('rejects extra source content, ambiguous identities and unrenderable dates', () => {
   const latest = 8_640_000_000_000_000
   expect(list({ ...page, asOf: latest }).asOf).toBe(latest)

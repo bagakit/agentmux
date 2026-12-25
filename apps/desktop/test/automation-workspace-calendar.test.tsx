@@ -359,6 +359,50 @@ it('honors an explicit heartbeat query without overwriting the original calendar
   expect(read).toHaveBeenCalledOnce()
 })
 
+it('reviews unresolved checks once across purposes without mixing calendar or paused-only rules', async () => {
+  const progress: Row = { title: 'Normal loop', target: { kind: 'agent', id: 'team', label: 'Editorial' },
+    ref: { kind: 'progress', hostId: 'local', agentId: 'team', loopId: 'ordinary' },
+    state: 'active', basis: '1', actions: ['inspect'], ruleLabel: '30 min', nextEligibleAt: from + hour, origin: 'manual' }
+  const loop = (id: string): Row['ref'] => ({ kind: 'progress', hostId: 'local', agentId: 'team', loopId: id })
+  const event = (event: string): Row => ({ ...progress, title: 'Event ' + event, origin: 'subscription', homeRef: 'home',
+    nextEligibleAt: undefined, ref: { kind: 'event', hostId: 'local', homeRef: 'home', subscriptionId: 'watch', event },
+    last: { kind: event, at: from } })
+  const read = await open(() => page([
+    progress, event('completed'), event('pending'), event('cancelled'),
+    { ...progress, title: 'Resting', state: 'paused', ref: loop('paused'), nextEligibleAt: undefined },
+    { ...schedule('message', 'Timed message', from + hour), last: { at: from, kind: 'failed' } },
+    { ...progress, ref: loop('goal'), goalId: 'audit', origin: 'goal', title: 'Ordinary goal' },
+    { ...progress, ref: loop('blocked'), title: 'Report', state: 'paused', issue: 'preparation-unconfirmed',
+      nextEligibleAt: undefined, last: { at: from, kind: 'blocked' } },
+    event('unknown'),
+  ]))
+  await dom.click('.aw-tabs [data-view=checks]')
+  const headings = Array.from(dom.container.querySelectorAll('.aw-check-group'), el => el.textContent)
+  expect(headings[0]).toMatch(/Review first\s*2/)
+  expect(headings.slice(1).join(' ')).toMatch(/Goal supervision.*Continuous progress.*Event triggers/)
+  const shown = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('.aw-rule'), el => el.title.split(' · ')[0])
+  expect(shown.slice(0, 2).sort()).toEqual(['Event unknown', 'Report'])
+  expect(shown).toHaveLength(8)
+  expect(new Set(shown).size).toBe(8)
+  expect(shown).not.toContain('Timed message')
+  expect(text('.aw-results')).toMatch(/Continuous.*Report.*Preparation unconfirmed/)
+  expect(text('.aw-results')).toMatch(/Event.*Event unknown.*Unconfirmed/)
+  expect(text('.aw-results')).toContain('Turn ended')
+  expect(text('.aw-results')).toContain('Pending')
+  expect(text('.aw-results')).toContain('Cancelled')
+  await dom.click('.aw-rule[title^="Event unknown"]')
+  expect(text('.aw-detail')).toContain('The action may have taken effect')
+  await dom.click('.aw-detail-back button')
+  await dom.click('.aw-rule[title^="Report"]')
+  expect(text('.aw-detail')).toContain('Preparation unconfirmed')
+  await dom.click('.aw-detail-back button')
+  await dom.click('.aw-filter-button')
+  await pickFilter('Type', 'goal')
+  expect(text('.aw-results')).not.toContain('Review first')
+  expect(text('.aw-results')).toContain('Ordinary goal')
+  expect(read).toHaveBeenCalledOnce()
+})
+
 it('keeps supervision discoverable across calendar periods, without forecasting checks or triggering an action', async () => {
   const progress: Row = { title: 'Draft review', target: { kind: 'agent', id: 'team', label: 'Editorial' },
     ref: { kind: 'progress', hostId: 'local', agentId: 'team', loopId: 'advance' },

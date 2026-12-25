@@ -284,13 +284,33 @@ it('keeps a published assignment bound to its coordinating Mote without exposing
   expect((await f.list()).rows[0]).not.toHaveProperty('assignment')
 })
 
-it('distinguishes an input awaiting confirmation from manual and preparation pauses only in the calendar', async () => {
+it('finds input awaiting confirmation before the first tick in a windowed attention query over RPC', async () => {
   const f = await open((['input-unconfirmed', 'manual', 'preparation'] as const).map(reason =>
     arrangement(reason, { status: 'paused', pause: { reason }, lastOutcome: 'unknown' })))
-  const page = await f.service.call('automation.list', { ...all, window: { from: 0, to: 90_000 } }, user)
+  const server = new core.AgentMuxControlServer({ socketPath: join(f.root, 'list.sock'), coreClients: () => [], automation: f.automation })
+  await server.start()
+  cleanup.push(() => server.stop())
+  const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanup.push(async () => rpc.dispose())
+  const input = { ...all, window: { from: 0, to: 90_000 } }
+  const page = await rpc.call('automation.list', input)
   expect(page.rows.map(row => row.inputUnconfirmed)).toEqual([true, undefined, undefined])
   expect(page.rows[0]).toMatchObject({ forecastBlocked: true, occurrences: [{ kind: 'next-due', at: 60_100 }] })
-  expect((await f.list()).rows[0]).not.toHaveProperty('inputUnconfirmed')
+  const attention = await rpc.call('automation.list', { ...input, view: 'attention' })
+  expect(attention.rows).toEqual([page.rows[0], page.rows[2]])
+  vi.spyOn(core, 'projectScheduleOccurrences').mockImplementationOnce(() => { throw new Error('Calendar unavailable') })
+  const first = { ...input, view: 'attention', limit: 1 } as const
+  const partial = await rpc.call('automation.list', first)
+  expect(partial.rows).toMatchObject([{ ref: { scheduleId: 'input-unconfirmed' }, inputUnconfirmed: true, forecastBlocked: true }])
+  expect(partial.rows[0]).not.toHaveProperty('occurrences')
+  expect(partial.coverage).toContainEqual({ source: 'timing', state: 'partial', issue: 'schedule-occurrences-unconfirmed' })
+  expect(partial.nextCursor).toBeTruthy()
+  expect((await rpc.call('automation.list', { ...first, cursor: partial.nextCursor! })).rows).toEqual([page.rows[2]])
+  expect((await rpc.call('automation.list', { ...input, view: 'latest' })).rows).toEqual([])
+  const inventory = await rpc.call('automation.list', all)
+  expect(inventory.rows[0]).not.toHaveProperty('inputUnconfirmed')
+  expect((await rpc.call('automation.list', { ...all, view: 'attention' })).rows).toEqual([inventory.rows[2]])
+  expect(f.probes).toEqual([])
 })
 
 it('keeps the inventory and confirmed calendar rows when one timezone becomes unavailable', async () => {
@@ -320,7 +340,9 @@ it('keeps the inventory and confirmed calendar rows when one timezone becomes un
 })
 
 it.each([4, 1024])('projects only the returned calendar page among %i schedules and binds its window', async count => {
-  const f = await open(Array.from({ length: count }, (_, i) => arrangement('row-' + i, { nextCheckAt: 60_000 + count - i })))
+  const records = Array.from({ length: count }, (_, i) => arrangement('row-' + i, { nextCheckAt: 60_000 + count - i }))
+  records.push(arrangement('pending', { status: 'paused', pause: { reason: 'input-unconfirmed' } }))
+  const f = await open(records)
   const metadata = vi.spyOn(f.store, 'readReceipt')
   const project = vi.spyOn(core, 'projectScheduleOccurrences')
   const read = vi.spyOn(f.progress.timingSource()!, 'get')
@@ -336,8 +358,10 @@ it.each([4, 1024])('projects only the returned calendar page among %i schedules 
     .rejects.toMatchObject({ code: 'SCHEDULE_LIST_SCOPE_CHANGED' })
   const next = await f.service.call('automation.list', { ...input, cursor }, user)
   const upcoming = await f.service.call('automation.list', { ...input, view: 'upcoming' }, user)
+  const attention = await f.service.call('automation.list', { ...input, view: 'attention' }, user)
+  expect(attention.rows).toMatchObject([{ ref: { scheduleId: 'pending' }, inputUnconfirmed: true }])
   const projected = project.mock.calls.flatMap(([records]) => records.map(record => record.loopId))
-  expect(projected).toEqual(['row-0', 'row-1', 'row-2', 'row-3', 'row-' + (count - 1), 'row-' + (count - 2)])
+  expect(projected).toEqual(['row-0', 'row-1', 'row-2', 'row-3', 'row-' + (count - 1), 'row-' + (count - 2), 'pending'])
   expect(metadata).toHaveBeenCalledOnce()
   expect(read).not.toHaveBeenCalled()
   for (const row of [...first.rows, ...next.rows, ...upcoming.rows]) {
