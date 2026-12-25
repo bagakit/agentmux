@@ -41,7 +41,7 @@ export type BlockNode =
   | { kind: 'list'; ordered: boolean; start?: number; checked?: (boolean | null)[]; items: BlockNode[][] }
   | { kind: 'quote'; children: BlockNode[] }
   | { kind: 'rule' }
-  | { kind: 'table'; align: TableAlign[]; header: InlineNode[][]; rows: InlineNode[][][] }
+  | { kind: 'table'; source: string; align: TableAlign[]; header: InlineNode[][]; rows: InlineNode[][][] }
   | { kind: 'footnotes'; items: MarkdownFootnote[] }
   /** `<div align>` and definition bodies: grouping with an alignment or indent, no other meaning. */
   | { kind: 'container'; align?: HtmlAlign; indent?: boolean; cardId?: string; children: BlockNode[] }
@@ -236,7 +236,12 @@ function blocksFrom(nodes: readonly RootContent[], context: ParseContext, projec
         break
       case 'table': {
         const [header, ...rows] = node.children
-        out.push({ kind: 'table', align: (node.align ?? []).map(value => value ?? null),
+        const start = node.position?.start.offset, end = node.position?.end.offset
+        const raw = start !== undefined && end !== undefined ? context.source.slice(start, end) : ''
+        // remark excludes the first line's container prefix, but includes it on continuation lines.
+        const indent = (node.position?.start.column ?? 1) - 1
+        const source = indent ? raw.replace(/([\r\n])([ \t>]+)/g, (_, eol, prefix) => eol + prefix.slice(indent)) : raw
+        out.push({ kind: 'table', source, align: (node.align ?? []).map(value => value ?? null),
           header: (header?.children ?? []).map(cell => inlineFrom(cell.children, context)),
           rows: rows.map(row => row.children.map(cell => inlineFrom(cell.children, context))) })
         break

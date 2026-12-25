@@ -31,7 +31,7 @@ export function useContentCopyAction(identity: unknown, write: ClientUiPlatform[
     action.controller.abort(); action.pending = false; actionRef.current = null
     setCopy(null)
   }, [])
-  async function copyContent(content: string | ((signal: AbortSignal) => Promise<string>), onError?: (error: unknown) => void) {
+  async function copyContent(content: string | ((signal: AbortSignal) => Promise<string | (() => Promise<boolean>)>), onError?: (error: unknown) => void) {
     if (!write || !active || !mounted.current || latestOwner.current !== owner || (actionRef.current?.owner === owner && actionRef.current.pending)) return
     onIntent?.()
     const action: CopyAction = { owner, pending: true, writing: false, failed: false, controller: new AbortController() }
@@ -47,7 +47,7 @@ export function useContentCopyAction(identity: unknown, write: ClientUiPlatform[
       const text = typeof content === 'string' ? content : await content(action.controller.signal)
       if (!current()) return
       action.writing = true
-      const accepted = await write(text, failed) === true
+      const accepted = typeof text === 'string' ? await write(text, failed) === true : await text() === true
       action.pending = false
       if (current() && !action.failed) setCopy({ owner, state: accepted ? 'copied' : 'failed' })
     } catch (error) { failed(error) }

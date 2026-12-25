@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { ContextMessageStyle } from '@agentmux/core'
 import { semanticIconComponent } from '../theme/icons.js'
 import { observeThemePalette, readResolvedTheme } from '../theme/runtime.js'
@@ -16,8 +16,7 @@ import { MarkdownReadingLayoutControl, type MarkdownReadingLayout } from './Mark
 import { objectLinkReference, splitObjectLinkReferences } from '../lib/object-link-reference.js'
 import { useObjectLinkRenderer, useMarkdownDiagramRenderer, useMarkdownPngPreview, useCapsuleEmbedRenderer, type ClientUiPlatform } from '../platform.js'
 import { MarkdownCodeBlock, markdownDiagramLanguage } from './MarkdownCodeBlock.js'
-import { MarkdownPngButton } from './MarkdownPngButton.js'
-import { ContentCopyButton } from './ContentCopyButton.js'
+import { MarkdownTableActions, type MarkdownTableNode } from './MarkdownTableActions.js'
 import { MarkdownMath } from './MarkdownMath.js'
 import { ConversationImageCollection } from './ConversationImageCollection.js'
 import { markdownImageReferences, pastedMarkdownImageReference } from '../lib/conversation-image-references.js'
@@ -264,29 +263,6 @@ function textOnlyLinkLabel(nodes: InlineNode[]): boolean {
     (node.kind === 'strong' || node.kind === 'emphasis' || node.kind === 'strike' || node.kind === 'html-mark') && textOnlyLinkLabel(node.children))
 }
 
-function tableCellText(nodes: InlineNode[]): string {
-  return nodes.map(node => 'children' in node ? tableCellText(node.children) : 'text' in node ? node.text :
-    node.kind === 'break' ? '\n' : node.kind === 'image' ? node.alt || node.href : String(node.number)).join('')
-}
-
-type MarkdownTableNode = Extract<BlockNode, { kind: 'table' }>
-
-function tableRows(node: MarkdownTableNode) {
-  return [node.header, ...node.rows].map(row => row.map(tableCellText))
-}
-
-function spreadsheetCell(value: string) {
-  return /["\t\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value
-}
-
-function MarkdownTableActions({ node, onExport }: { node: MarkdownTableNode; onExport: NonNullable<InlineContext['previewPng']> }) {
-  const copyTable = useCallback(async () => tableRows(node).map(row => row.map(spreadsheetCell).join('\t')).join('\n'), [node])
-  return <div className="md-table-actions" data-reading-find-exclude>
-    <ContentCopyButton text={copyTable} identity={node} label="Copy table" title="Copy table as tab-separated text" resetAfterMs={1600} />
-    <MarkdownPngButton kind="table" onExport={onExport} block={() => ({ kind: 'table', align: node.align, rows: tableRows(node) })} />
-  </div>
-}
-
 function MarkdownTable({ node, context }: { node: MarkdownTableNode | MessageTable; context: InlineContext }) {
   const viewport = useVisibleWork<HTMLTableElement>(context.visible && !context.readOnly)
   const reading = useHorizontalReading<HTMLDivElement>(viewport.visible, node)
@@ -301,7 +277,7 @@ function MarkdownTable({ node, context }: { node: MarkdownTableNode | MessageTab
   </div>
   if (!context.previewPng || node.kind === 'message-table') return table
   return <div className="md-export-block">{table}
-    <MarkdownTableActions node={node} onExport={context.previewPng} />
+    <MarkdownTableActions node={node} visible={context.visible} onExport={context.previewPng} />
   </div>
 }
 

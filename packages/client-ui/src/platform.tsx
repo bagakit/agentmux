@@ -82,6 +82,8 @@ export type ClientUiPlatform = ClientUiOverlayHost & {
   renderCapsuleEmbed?(input: CapsuleEmbedInput): ReactNode
   /** Explicit snapshot of the selected reading block. The host owns preview and output. */
   previewMarkdownPng?(request: MarkdownPngRequest): void
+  /** Defer the clipboard write until the requesting block confirms it still owns the copy. */
+  prepareMarkdownPngCopy?(block: MarkdownPngBlock, signal: AbortSignal): Promise<() => Promise<boolean>>
   /** Optional transient diagram presentation. The host owns cancelable, isolated computation. */
   renderMarkdownDiagram?(input: MarkdownDiagramInput): ReactNode
   /** Original Note resource owns relative image reads; no inferred local filesystem. */

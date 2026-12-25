@@ -174,7 +174,18 @@ export function DesktopClientUiProvider({ children, document: presentationDocume
   })))
   const contextDocument = useWorkbenchDocument()
   const ownerDocument = presentationDocument ?? contextDocument
-  const platform = useMemo<ClientUiPlatform>(() => ({ ...desktopPlatform, ...(typeof __AGENTMUX_WEB_PREVIEW__ === 'undefined' || !__AGENTMUX_WEB_PREVIEW__ ? { previewMarkdownPng: setPng } : {}), ownerDocument, conversationDetailLevel: resolveConversationDetailLevel(detailLevel),
+  const platform = useMemo<ClientUiPlatform>(() => ({ ...desktopPlatform, ...(typeof __AGENTMUX_WEB_PREVIEW__ === 'undefined' || !__AGENTMUX_WEB_PREVIEW__ ? {
+    previewMarkdownPng: setPng,
+    async prepareMarkdownPngCopy(block, signal) {
+      const { renderMarkdownPng } = await import('../lib/markdown-png')
+      signal.throwIfAborted()
+      const png = await renderMarkdownPng(block, ownerDocument, signal)
+      return async () => {
+        await api.ui.writeClipboardImage(png)
+        return true
+      }
+    }
+  } : {}), ownerDocument, conversationDetailLevel: resolveConversationDetailLevel(detailLevel),
     ...(selfName ? { conversationSelfName: selfName } : {}),
     conversationShowSendReceipts: resolveConversationShowSendReceipts(showSendReceipts),
     conversationConfirmedSendReceipt: resolveConversationConfirmedSendReceipt(confirmedSendReceipt),
