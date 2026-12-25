@@ -560,6 +560,7 @@ import { pruneTerminalRegionReading } from './lib/terminal-region-reading'
 import { assertUnreachableSurface, isAgentOrLauncherSurface, isSessionSurface, surfaceCloseObligations } from './lib/workbench-surface-kinds'
 import { resolveSpatialCommit } from './lib/control-spatial-commit'
 import {
+  closingWorkbenchReservations,
   sameWorkbenchSurfaceOwner,
   workbenchViewCloseAllowsSession,
   workbenchViewCloseAllowsView,
@@ -15768,8 +15769,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       : inheritedTopicIdForNewTab(workspaceId, layout, state.tabs, tabGroupId)
     const targetTab = launcherTab ?? newLauncherTab(workspaceId, inheritedTopicId)
     const tabId = targetTab.id
-    if (!workbenchViewCloseAllowsView(state.closingWorkbenchViews, tabId)) throw new Error('The View is closing')
     const regionId = launcher?.regionId ?? targetTab.layout.activeRegionId
+    if (closingWorkbenchReservations(state.closingWorkbenchViews)(targetTab, regionId)) throw new Error('The View is closing')
     const pendingLauncher = targetTab.regions[regionId]
     if (pendingLauncher?.kind !== 'launcher') throw new Error('Launcher Region is no longer available')
     if (!launcher) {
@@ -15820,7 +15821,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           recovery && (currentOwner.tab.space?.zoneId !== recovery.zoneId || currentOwner.tab.workspaceId !== workspaceId ||
             Object.keys(currentOwner.tab.regions).length !== 1 || !current.layouts[displayWorkspaceId!]?.groups.some(group =>
               group.id === tabGroupId && group.tabOrder.includes(tabId))) ||
-          !workbenchViewCloseAllowsView(current.closingWorkbenchViews, currentOwner.tab.id)
+          closingWorkbenchReservations(current.closingWorkbenchViews)(currentOwner.tab, regionId)
         ) return current
         attached = true
         return {
@@ -15973,7 +15974,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         placementError = new Error('Link origin Region is no longer available')
         return current
       }
-      if (!workbenchViewCloseAllowsView(current.closingWorkbenchViews, originTab.id)) {
+      if (closingWorkbenchReservations(current.closingWorkbenchViews)(originTab, placementOrigin.regionId!)) {
         placementError = new Error('The View is closing')
         return current
       }
