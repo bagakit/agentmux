@@ -1,4 +1,6 @@
-import { inspectRuntimeAddress } from './runtime-address.js'
+import { inspectSessionRuntimeAddress } from './agent-session-database.js'
+import { inspectCreationSigner } from './agent-creation-authority.js'
+import { inspectMeshPeerIdentity } from './mesh-network-identity.js'
 import { addAbortListener } from 'node:events'
 import { lstat, opendir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -53,10 +55,42 @@ export async function inspectLocalRuntimeFiles(scope: { stateDirectory: string; 
   const names = ['agent-creation-identity.json',
     'agent-creation-identity.json.original', 'mesh-network-peer.json', 'mesh-network-identity.json', 'mesh-network.json', 'node-publication.json']
   const paths = [...names.map(name => join(scope.stateDirectory, name)), scope.storePath]
-  const [files, recoveryGenerations, identity] = await Promise.all([
+  const [files, recoveryGenerations, address, signer, peer] = await Promise.all([
     Promise.all(paths.map(async path => [basename(path), await inspectLocalFileMetadata(path, signal)] as const)),
     observeLocalDiagnostic(() => generationCount(scope.stateDirectory, signal), signal),
-    observeLocalDiagnostic(() => inspectRuntimeAddress(scope.storePath), signal)
+    observeLocalDiagnostic(() => inspectSessionRuntimeAddress(scope.storePath), signal),
+    observeLocalDiagnostic(() => inspectCreationSigner(scope.stateDirectory), signal),
+    observeLocalDiagnostic(() => inspectMeshPeerIdentity(scope.stateDirectory, signal), signal)
   ])
-  return { files: Object.fromEntries(files), recoveryGenerations, durableRuntimeId: identity }
+  // Project only the comparison. The inputs contain private signer material and binding keys.
+  const binding = address.state === 'read' ? address.value : null
+  const durableRuntimeId = address.state === 'read' ? { state: 'read' as const, value: binding?.runtimeId ?? null } : address
+  const metadata = Object.fromEntries(files)
+  const signingIdentity = signer.state === 'unavailable' ? signer : { state: 'read' as const, value:
+    !signer.value ? address.state === 'unavailable' ? 'unknown' : binding?.signerPublicKey ? 'missing' : 'absent'
+      : !binding ? 'unknown'
+      : signer.value.runtimeId !== binding.runtimeId || binding.signerPublicKey && signer.value.publicKey !== binding.signerPublicKey ? 'mismatch'
+      : metadata['agent-creation-identity.json']?.state === 'missing' ? 'recovery-copy-only'
+      : binding.signerPublicKey ? 'confirmed' : 'unbound' }
+  const meshIdentity = peer.state === 'unavailable' ? peer : { state: 'read' as const, value: peer.value && {
+    peerId: peer.value.peerId, boundRuntimeId: peer.value.boundRuntimeId,
+    binding: !binding ? 'unknown' : !peer.value.boundRuntimeId ? 'unbound'
+      : peer.value.boundRuntimeId === binding.runtimeId ? 'confirmed' : 'mismatch' } }
+  return { files: metadata, recoveryGenerations, durableRuntimeId, signingIdentity, meshIdentity }
+}
+
+type LocalIdentity = Pick<Awaited<ReturnType<typeof inspectLocalRuntimeFiles>>, 'meshIdentity' | 'durableRuntimeId'>
+
+// Only validated peer IDs and durable semantic owners are comparable. A socket, profile name
+// or two separate network memberships alone cannot establish two distinct Runtimes.
+export function compareLocalRuntimePeers(left?: LocalIdentity, right?: LocalIdentity) {
+  const identity = (profile?: LocalIdentity) => profile?.meshIdentity.state === 'read' && profile.meshIdentity.value &&
+    profile.durableRuntimeId.state === 'read' && profile.durableRuntimeId.value
+    ? { runtimeId: profile.durableRuntimeId.value, peerId: profile.meshIdentity.value.peerId } : null
+  const a = identity(left), b = identity(right)
+  if (!a || !b) return { state: 'unknown' as const }
+  if (a.runtimeId === b.runtimeId) return { state: 'same-runtime' as const }
+  if (a.peerId !== b.peerId) return { state: 'distinct' as const }
+  return { state: 'conflict' as const, code: 'MESH_PEER_SHARED_BY_RUNTIMES', peerId: a.peerId,
+    runtimeIds: [a.runtimeId, b.runtimeId] }
 }

@@ -1,7 +1,7 @@
 import type { LocalRuntimeRecoveryStatus } from '../shared/contracts.js'
 import { homedir } from 'node:os'
 import { dirname, sep } from 'node:path'
-import { connectAgentMuxRpc, defaultAgentMuxControlSocketPath, inspectLocalRuntimeFiles, inspectLocalFileMetadata, observeLocalDiagnostic as observe } from '@agentmux/core'
+import { compareLocalRuntimePeers, connectAgentMuxRpc, defaultAgentMuxControlSocketPath, inspectLocalRuntimeFiles, inspectLocalFileMetadata, observeLocalDiagnostic as observe } from '@agentmux/core'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
 import type { DesktopPackageIdentity } from '../shared/client-observation.js'
 import type { WorkbenchUserStateStore } from './workbench-user-state.js'
@@ -45,7 +45,7 @@ async function inspectService(scope: Scope, signal: AbortSignal) {
     const { runtimeId, ownerInstanceId, availability, processId, protocolVersion, ctxmux } = owner
     const service = { runtimeId, ownerInstanceId, availability, processId, protocolVersion, ctxmux }
     const options = { signal, runtimeFence: { runtimeId, ownerInstanceId } }
-    const [settings, meshSnapshot, node, resources, routes] = await Promise.all([
+    const [settings, meshSnapshot, node, resources, routes, authorityHistory] = await Promise.all([
       observe(async () => settingsSummary(await client.call('settings.mesh.inspect', { observationOnly: true }, options))),
       observe(() => client.call('mesh.inspect', {}, options)),
       observe(async () => { const p = await client.call('node.inspect', { hostId: 'local', expectedRuntimeId: runtimeId, observationOnly: true }, options)
@@ -53,7 +53,15 @@ async function inspectService(scope: Scope, signal: AbortSignal) {
       observe(async () => { const r = await client.call('settings.node.resources', { observationOnly: true }, options)
         return { state: r.status, runtimeId: r.node.runtimeId, observedAt: r.status === 'available' ? r.sample.observedAt : null, code: r.status === 'unavailable' ? r.code : null } }),
       observe(async () => { const r = await client.call('route.edges', { observationOnly: true }, options)
-        return { runtimeId: r.identity.runtimeId, observedAt: r.observedAt, savedRelayEdges: r.edges.filter(e => e.kind === 'relay').length } })
+        return { runtimeId: r.identity.runtimeId, observedAt: r.observedAt, savedRelayEdges: r.edges.filter(e => e.kind === 'relay').length } }),
+      observe(async () => {
+        const page = await client.call('storage.authority.history', { limit: 1 }, options)
+        if (page.runtimeId !== runtimeId) throw Object.assign(new Error(), { code: 'RUNTIME_OWNER_MISMATCH' })
+        // The copyable report carries coverage and counts only. Full history stays with the original Unix user.
+        const last = page.events[0]
+        return { history: page.history, observations: page.observations, comparison: page.comparison,
+          latest: last ? { kind: last.kind, purpose: last.purpose, observedAt: last.observedAt } : null }
+      })
     ])
     // Inspect only configured outbound peers with no confirmed connection. Bound repeat topology reads.
     const mesh = meshSnapshot.state === 'read' ? { state: 'read', value: networkSummary(meshSnapshot.value) } : meshSnapshot
@@ -63,7 +71,7 @@ async function inspectService(scope: Scope, signal: AbortSignal) {
       const { peerDial } = await client.call('mesh.inspect', { peerId }, options)
       return peerDial ? { lastFailure: peerDial.lastFailure, guidanceCode: peerDial.guidance?.code ?? null } : null
     }) })))
-    return { owner: service, settings, mesh, node, resources, routes, dial, dialCandidatesInReportedPeers: candidates.length }
+    return { owner: service, settings, mesh, node, resources, routes, authorityHistory, dial, dialCandidatesInReportedPeers: candidates.length }
   } finally { await client.dispose() }
 }
 async function inspectScope(scope: Scope, signal: AbortSignal) {
@@ -106,7 +114,9 @@ export async function readMeshLocalDiagnostics(source: Source, signal?: AbortSig
     observe(() => source.savedDevices(), bounded)
   ])
   signal?.throwIfAborted()
-  return JSON.stringify({ schema: 'agentmux.mesh-local-diagnostics.v1', collectedAt, finishedAt: Date.now(), build: source.build,
+  const identityComparison = compareLocalRuntimePeers(original.state === 'read' ? original.value : undefined,
+    separate.state === 'read' && 'meshIdentity' in separate.value ? separate.value : undefined)
+  return JSON.stringify({ identityComparison, schema: 'agentmux.mesh-local-diagnostics.v1', collectedAt, finishedAt: Date.now(), build: source.build,
     appVersion: source.appVersion, rendererId: source.rendererId, original, separate, savedDevices,
     lastRecoveryCheck: source.lastRecoveryCheck, lastLocalRouteRead: source.lastLocalRouteRead }, null, 2)
 }
