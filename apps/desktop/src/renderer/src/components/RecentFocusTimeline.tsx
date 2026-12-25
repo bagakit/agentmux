@@ -1,3 +1,4 @@
+import { distinctExcerpt, narrowClipCaption } from '../lib/focus-clip-caption'
 import { focusQuestionTrail } from '../lib/focus-question-trail'
 import { FocusTimelineMailProvider, useMailSource, useTrackMail } from './FocusTimelineMail'
 import { useFocusTimeNavigation } from '../lib/use-focus-time-navigation'
@@ -229,21 +230,6 @@ function shortCaption(fit: ReturnType<typeof captionFit> | 'shared') {
   return fit === 'narrow' || fit === 'compact' || fit === 'short' || fit === 'line'
 }
 
-// At a cut, spend the first visible characters on what differs from the
-// adjoining caption. Only skip complete shared words, never split a glyph.
-let captionWords: Intl.Segmenter | undefined
-function distinctExcerpt(text: string, neighbor?: string) {
-  if (!neighbor || neighbor === text || text.length <= 4 || text[0] !== neighbor[0]) return text
-  captionWords ??= new Intl.Segmenter(undefined, { granularity: 'word' })
-  let start = 0
-  for (const word of captionWords.segment(text)) {
-    if (!neighbor.startsWith(word.segment, word.index)) break
-    start = word.index + word.segment.length
-  }
-  const remaining = text.slice(start).trimStart()
-  return start >= 2 && remaining.length >= 2 ? remaining : text
-}
-
 // Share only the printed caption. Separate time boxes, original labels,
 // keyboard stops and hover targets remain on the underlying buttons.
 type CaptionSpan = { first: number; last: number; left: number; width: number; text: string; formatted?: ReactNode }
@@ -294,7 +280,8 @@ function clipQuery(fit: ReturnType<typeof captionFit> | 'shared', cue: FocusClip
   if (plain !== text) return { plain, formatted: markdown?.formatted ?? plain }
 }
 
-function FocusWorkLabel({ text, cue, insets, fit, formatted, query }: {
+function FocusWorkLabel({ text, cue, insets, fit, formatted, query, distinct }: {
+  distinct?: boolean
   formatted?: ReactNode
   query: ReturnType<typeof clipQuery>
   fit: ReturnType<typeof captionFit>
@@ -320,20 +307,28 @@ function FocusWorkLabel({ text, cue, insets, fit, formatted, query }: {
     if (!text) return !shortCaption(fit) && <span aria-hidden="true" className="recent-focus__activity">
       <ThemeObjectHistoryIcon size={11} />Activity
     </span>
-    // Only balance short tokens. Long excerpts and image labels keep the
-    // usual line breaking without measuring every clip during a zoom.
     const compact = shortCaption(fit)
-    const label = compact ? text.match(/(?:^|\s)([A-Z][A-Z0-9]{1,3})(?=$|[\s.,:])/u)?.[1] ?? text : text
-    const token = compact && !captionBelow && !cue?.image && label && label.length <= 8 && !/\s/u.test(label)
+    // A marker leaves a single baseline. Keep an already distinct opening
+    // rather than taking another suffix and losing the difference.
+    let label = text
+    if (compact && cue && !cue.image) {
+      const singleLineFit = fit === 'short' || (fit === 'compact' && distinct) ? 'compact' : 'narrow'
+      const available = fit === 'line' || captionBelow ? singleLineFit : fit
+      label = narrowClipCaption(cue, text, available, distinct)
+    }
+    const token = compact && !captionBelow && !cue?.image && label.length <= 10 && !/\s/u.test(label)
     const stack = token && (fit === 'narrow' && /^[A-Z0-9]{3}$/.test(label) ||
       fit !== 'short' && /^\p{Script=Han}{3}$/u.test(label))
-    const tight = token && fit === 'compact' && /^[A-Za-z0-9]{3,6}$/.test(label)
+    const tight = token && (fit === 'compact' || fit === 'short' && label.length > 4)
     const mark = (fit === 'wide' || fit === 'dialogue') && !captionBelow
+    const body = dialogue ?? (compact ? label : formatted ?? label)
+    // Ellipsize the words, not the question mark, on the one-line strip.
+    const question = captionBelow && !compact && !cue?.image && typeof body === 'string' && /[?？]$/u.test(body)
     return <span aria-hidden="true" className="recent-focus__clip-body" data-plain={fit}
       data-token={stack ? 'stack' : tight ? 'tight' : token ? 'balance' : undefined}
       data-caption-below={captionBelow} dir="auto" style={captionBelow ? undefined : offsets}>
       {!dialogue && (cue?.image || mark) && <Mark size={cue?.image ? 11 : 10} />}
-      {dialogue ?? (compact ? label : formatted ?? label)}
+      {question ? <><span className="recent-focus__question-stem">{body.slice(0, -1)}</span>{body.slice(-1)}</> : body}
     </span>
   }
   const caption = fit !== 'mark' && fit !== 'hidden' && text && <span aria-hidden="true" className="recent-focus__clip-body">
@@ -565,7 +560,7 @@ const FocusHistoryClip = memo(function FocusHistoryClip({
     onClick={event => context ? onSelect(context.id, context) : onInspectWork(segment, track, event.currentTarget)}
     onContextMenu={event => { event.preventDefault(); onInspectWork(segment, track, event.currentTarget) }}>
     {fit !== 'shared' && (mail ? <FocusMailLabel mail={mail} fit={fit} below={!!insets} formatted={markdown?.formatted} />
-      : <FocusWorkLabel fit={fit} insets={insets} text={excerpt} formatted={excerpt === plain ? markdown?.formatted : undefined} cue={cue} query={query} />)}
+      : <FocusWorkLabel fit={fit} insets={insets} text={excerpt} distinct={excerpt !== plain} formatted={excerpt === plain ? markdown?.formatted : undefined} cue={cue} query={query} />)}
   </button>
 })
 

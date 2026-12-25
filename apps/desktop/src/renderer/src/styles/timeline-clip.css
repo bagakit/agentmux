@@ -95,6 +95,11 @@
   font-size: 9px;
   letter-spacing: -.5px;
 }
+.recent-focus__working > .recent-focus__clip-body[data-plain='narrow'][data-token='balance'] {
+  line-height: 9px;
+  max-height: 27px;
+  letter-spacing: -.5px;
+}
 .recent-focus__working > .recent-focus__clip-body[data-token='stack'] {
   width: 1em;
   font-size: 9px;
@@ -123,7 +128,27 @@
 .recent-focus__working > .recent-focus__clip-body[data-plain][data-caption-below] {
   max-height: 11px;
   line-height: 11px;
-  white-space: normal;
-  word-break: break-all;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   text-align: start;
+}
+.recent-focus__question-stem {
+  display: inline-block;
+  max-width: calc(100% - 1em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+/* Preserve the caption's hit area below the marker. Only the lettering
+   is condensed and the seam stays at its original time. */
+.recent-focus__working > .recent-focus__clip-body:is([data-plain='narrow'], [data-plain='compact'], [data-plain='short'], [data-plain='line'])[data-caption-below] {
+  padding-inline: 0;
+  font-size: 9px;
+  letter-spacing: -.7px;
+  text-align: center;
+}
+.recent-focus__working > .recent-focus__clip-body:is([data-plain='narrow'], [data-plain='compact'], [data-plain='line'])[data-caption-below] {
+  width: calc(100% / .82);
+  scale: .82 1;
+  transform-origin: left;
 }
