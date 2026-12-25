@@ -29,6 +29,8 @@ Desktop 负责格式、时间窗口、原始记录和选择。[比例适配](../
 
 [片段摘录](../../apps/desktop/src/renderer/src/components/FocusExcerpt.tsx) 只解析有 Markdown 特征的有界消息。静态排印和短标题共用解析结果，标尺宽度变化无需重新解析相同的可见摘录。原文和媒体资格由记录来源决定。
 
+[窄片段标题](../../apps/desktop/src/renderer/src/lib/focus-clip-caption.ts) 在 Desktop 从纯文字摘录选取连续原文。按片段对象弱引用缓存当前文本的候选词和各宽度档的结果。缩放复用已有宽度档，不读 DOM 尺寸，不重做消息投影。共享时间轴库只负责时间与空间的映射，不解释对话。悬停、可访问名称和查找仍使用原内容。
+
 [Goal 执行时间轴](../../apps/desktop/src/renderer/src/components/GoalExecutionTimeline.tsx) 使用原尝试的请求、报告、执行人和核验项，只有打开预览才统计核验项。Goal 复用时间映射和标尺，事件入口由本地的 `timelinePoints` 排布。相邻事件共用入口时优先保留报告的锚点，为胶片留出空间。每项事件的时间不变。[胶片组件](../../apps/desktop/src/renderer/src/components/TimelineFilm.tsx) 复用已有可见帧和缓存。指针移动更新局部播放头，切帧时才换图，不触发会话查询。缩略图、头像、文字和悬停选择均不写入 Runtime，也不新增 JSON-RPC 或 CLI 能力。
 
 ## 标记分组与原文
