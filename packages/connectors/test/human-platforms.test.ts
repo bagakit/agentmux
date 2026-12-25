@@ -84,9 +84,9 @@ it('derives display sender IDs only from exact account shapes and never performs
 it('discovers both identities from the actual built-ins without opening a connection or requiring credentials', () => {
   const channels = createUserContextChannels(join(directory, 'empty'))
   expect(channels.map(({ adapterId, capabilities }) => ({ adapterId, capabilities }))).toEqual([
-    { adapterId: 'feishu', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'edits', 'deletions', 'send', 'automation'] },
-    { adapterId: 'feishu-cli', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'edits', 'deletions', 'on-demand', 'scheduled-history'] },
-    { adapterId: 'slack', capabilities: ['account', 'discover', 'history', 'message-reactions', 'range', 'edits', 'automation'] },
+    { adapterId: 'feishu', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'all-history', 'edits', 'deletions', 'send', 'automation'] },
+    { adapterId: 'feishu-cli', capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'message-reactions', 'range', 'all-history', 'edits', 'deletions', 'on-demand', 'scheduled-history'] },
+    { adapterId: 'slack', capabilities: ['account', 'discover', 'history', 'message-reactions', 'range', 'all-history', 'edits', 'automation'] },
     { adapterId: 'feishu-docx', capabilities: ['account', 'document', 'automation'] }
   ])
   expect(channels.find(item => item.adapterId === 'slack')?.send).toBeUndefined()
@@ -563,4 +563,30 @@ it('projects Slack native mentions without interpreting examples, ordinary prose
     {kind:'text',text:'@U1'.repeat(1100)},{kind:'image',resourceId:'F01',name:'image.png'}
   ])
   expect(transport).toHaveBeenCalledTimes(2)
+})
+
+it.each([feishu,slack])('loads older available messages on $adapterId then only the next incremental window', async source => {
+  const open = () => createUserContextChannels(directory).find(item => item.adapterId === source.adapterId)!
+  const first = open()
+  expect(first.capabilities).toContain('all-history')
+  const position = first.openLiveWindow!(source,0)
+  expect(transport).not.toHaveBeenCalled()
+  const older = historySecond * 1000
+  const page = (initial:boolean) => {
+    if (source === slack) return slackPage(initial ? [message(`${historySecond}.000000`)] : [])
+    ack({ code:0,data:{open_id:source.accountId} })
+    const row = { message_id:'om_older',create_time:String(older),msg_type:'text',chat_id:source.channelId,
+      sender:{id:'ou_peer'},body:{content:JSON.stringify({text:'older'})} }
+    ack({ code:0,data:{items:initial?[row]:[],has_more:false} })
+  }
+  page(true)
+  const result = await open().collect(source, position, current)
+  expect(result.events.map(item => item.at)).toEqual([older])
+  const start = (call:number) => Number(url(call).searchParams.get(source === slack ? 'oldest' : 'start_time') ?? -1)
+  expect(start(1)).toBe(0)
+  vi.mocked(Date.now).mockReturnValue((syncSecond+60)*1000)
+  page(false)
+  await open().collect(source,result.cursor,current)
+  expect(start(3)).toBe(syncSecond-1)
+  expect(transport).toHaveBeenCalledTimes(4)
 })

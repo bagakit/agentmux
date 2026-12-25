@@ -49,8 +49,8 @@ it('refreshes the open chat from the scheduled original CLI source without anoth
     Object.assign(desktop.client, { forwardRpc: rpc.call.bind(rpc), subscribeRpc: rpc.subscribe.bind(rpc) })
     const now = Date.now()
     const policy = { source, enabled: true, retention: 'full' as const }
-    channel.save('First item', now - 5_000)
-    await rpc.call('context.source', { ...policy, continuous: false })
+    channel.save('First item', now - 30 * 86_400_000)
+    await rpc.call('context.source', { ...policy, createOnly: true, initialHistory: 'all', continuous: false })
     await tick(65_000)
     expect(channel.reads()).toBe(0)
     await act(async () => root.render(<HumanInbox />))

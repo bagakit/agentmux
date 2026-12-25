@@ -522,3 +522,13 @@ it('confines channel capabilities to an explicitly requested directory projectio
     expect(() => result('context.sources', page(value), request)).toThrow()
   }
 })
+
+it('negotiates an all-history first window only when adding an enabled source', () => {
+  const request = { source, enabled: true, retention: 'full', createOnly: true, initialHistory: 'all' }
+  expect(params('context.source', request)).toEqual(request)
+  for (const invalid of [{ enabled:false }, {createOnly:undefined}, {initialHistory:true}, {initialHistory:'all-time'}, {expectedRevision:'later'}])
+    expect(() => params('context.source', { ...request, ...invalid })).toThrow()
+  const capabilities = ['history','all-history'] as const
+  expect(contextCapabilitiesForReader(capabilities)).toEqual(['history'])
+  expect(contextCapabilitiesForReader(capabilities,['all-history'])).toEqual(capabilities)
+})

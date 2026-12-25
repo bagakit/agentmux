@@ -462,3 +462,43 @@ it('continues an empty scheduled page after one second and returns to idle after
   expect(adapter.collect).toHaveBeenCalledTimes(3)
   expect((await owner.call('context.history', { source }, person)).events).toMatchObject([{ text: note.text }])
 })
+
+it('persists the chosen first window with a new source and continues after restart without resetting duplicates', async () => {
+  vi.useFakeTimers()
+  const adapter = { ...channel(['history','all-history','on-demand','scheduled-history']),
+    openLiveWindow: vi.fn(() => 'full'), openWindow: vi.fn(() => 'recent') }
+  const f = fixture(false, undefined, undefined, [adapter])
+  const request = { ...settings, createOnly:true, continuous:true, initialHistory:'all' } as const
+  const first = await f.host.owner.call('context.source', request, person)
+  expect(adapter.openLiveWindow).toHaveBeenCalledWith(source,0)
+  expect(adapter.collect).not.toHaveBeenCalled()
+  expect(first.collectedAt).toBeNull()
+  f.reopen()
+  adapter.collect.mockResolvedValueOnce({cursor:'resume',events:[],more:true})
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(adapter.collect.mock.calls[0]?.[1]).toBe('full')
+  const same = await f.host.owner.call('context.source',{...request,continuous:false,retention:'metadata'},person)
+  expect(same).toMatchObject({existing:true,continuous:true,retention:'full',more:true})
+  expect(adapter.openLiveWindow).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1_000)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(adapter.collect.mock.calls.map(call => call[1])).toEqual(['full','resume','next'])
+  expect(adapter.openWindow).not.toHaveBeenCalled()
+})
+
+it('does not promise all-history without both the connector capability and a cursor constructor', async () => {
+  const adapter = channel(['history','all-history'])
+  const f = fixture(false, undefined, undefined, [adapter])
+  const {owner} = f.host
+  const input = { ...settings,createOnly:true,initialHistory:'all' } as const
+  const catalogue = () => owner.call('context.connectors',{acceptCapabilities:['all-history']},person)
+  const advertised = async () => (await catalogue()).connectors.find(row => row.identity === 'human' && row.adapterId === source.adapterId)?.capabilities
+  expect(await advertised()).not.toContain('all-history')
+  await expect(owner.call('context.source',input,person)).rejects.toMatchObject(denied)
+  Object.assign(adapter,{openLiveWindow:()=>'full',capabilities:['history']})
+  await expect(owner.call('context.source',input,person)).rejects.toMatchObject(denied)
+  expect((await owner.call('context.sources',{},person)).sources).toHaveLength(0)
+  await owner.call('context.source',settings,person)
+  expect(await owner.call('context.source',input,person)).toMatchObject({existing:true})
+  expect(adapter.collect).not.toHaveBeenCalled()
+})
