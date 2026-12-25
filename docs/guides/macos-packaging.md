@@ -200,6 +200,7 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 - 候选携带来源身份 `package-identity.json`：源码 commit、tree、应用版本、平台与架构。安装前后核对同一身份；版本号相同不等于产物相同，排障不能只看 `CFBundleVersion`。
 - 重启从 `~/Applications/AgentMux.app` 发起，把运行进程的真实 executable path 与 bundle 内的 `package-identity.json` 对上；对不上时报告「启动了其他副本」，不能解释成代码回滚。
 - 热更的 `frontend_update_requested` 只说明已发请求，`frontend_already_active=true` 只说明候选与磁盘上的选择相同。核对本次 `frontend_update_applied` 或原操作状态。
+- 如原工作面含普通 Browser，重启后的核验按 [app.inspect](../design/behavior/public-control.md) 请求新 Main 的冷恢复摘要。与重启前最后保存的原 Browser、工作区、Profile 和完整地址逐项核对。首个地址不符时，即使随后跳回原网址也不能确认；首个地址匹配后的正常导航保留在实时观察中。明确的持有者冲突即使同地址也不能确认恢复。旧接口或无摘要时仍严格核对原地址。私密页面重启后仍须为 `about:blank`。
 - 用 `connectAgentMuxRpc()` 的只读 `app.inspect` 核对实际加载的 UI 身份和完整工作面，成败都释放连接。观察失败保留原状态，不能据此判定 Main、Session 或 Run 失效或停机。
 - 交付说明里的关键用户能力沿用任务验收已有的「设计约束 → 生产实现 → 测试调用者」三段证据。删除了实现文件时，指出替代实现与仍在生产路径上的调用者，或标为待人工复核；单元测试本身不能证明能力没有被并发改动从产品路径上去掉。
 

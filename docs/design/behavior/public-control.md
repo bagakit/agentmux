@@ -61,6 +61,8 @@ Settings 是原主画面之上的覆盖面，`app focus` 可按原 Settings cata
 
 ### 对话消费者的只读观察
 
+`app.inspect` 可带 `{"browserRestore":true}`。CLI 通过 `app inspect --input` 提交同一 JSON。此选项与 `conversation` 互斥。只对当前工作面上普通 Browser 的原生持有者，Main 在 `main.browserRestoreDigests` 按 Browser ID 提供冷恢复首次导航的摘要，绑定 Browser、工作区、Profile 和完整地址。后续导航只更新工作面中的实时地址。已确认持有者与所报工作区、Profile 或模式冲突时，值为 `null`，不能确认恢复。私密页、已关闭页面和无证据的页面不提供摘要。默认请求仍返回原有结构，不唤醒任何页面。
+
 `app.inspect` 可带 `conversation` 查询，CLI 以 `app inspect --input` 消费同一参数：准确 Host／Session、可选预期 Run／consumer，以及带来源身份的原记录引用。不带查询继续返回原客户端观察；带查询返回独立的 `agentmux.conversation-consumer-observation.v1`，只读取已挂载消费者。没有消费者返回空集合，身份或文档来源未知保持 unknown，不冒充 Session 不存在或记录缺失。
 
 观察沿现有 Main／Renderer 通道返回已加载 owner、实际 DOM 所属窗口与文档代次、原消费者的读取资格、已接受和因阅读保护暂缓提交的窗口、checkpoint／来源覆盖、在途与订阅状态，以及准确记录是否在原窗口中。挂载消息卡、正文是否被折叠／隐藏，以及原记录展开控件分别表达；正文未隐藏不证明处于屏幕可视范围或像素已经绘制。记录成员关系不证明原生采用、消息送达或正文已完整读到。
